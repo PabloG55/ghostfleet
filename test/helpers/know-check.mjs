@@ -2237,6 +2237,14 @@ await section('the owner\'s answers', async () => {
   row('...a lead\'s words after a question carry no question at all', 'no', yes(leadWords.items.some(i => i.asked)));
   const brief = L.addPrompt(base0, { text: `Here is a whole new brief. ${'Do the next thing carefully. '.repeat(30)}`, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked }, [], []);
   row('...nor a new brief that happens to come next', '0', L.ledgerChanges(base0, brief).filter(c => c.op === 'answer').length);
+  // A NEW QUESTION AFTER A LEAD'S QUESTION IS NOT AN ANSWER. The lead's turn ended on a question, and
+  // the owner's next message was about something else ("what is open? are the fixes merged?"): it was
+  // recorded as the owner's answer, which never decays and rides every briefing.
+  const asked2 = 'Your gap-list question is still open. Which do you want next? 1. Ship the migration 2. Fix the exporter';
+  const answerCount = (text) => L.ledgerChanges(base0, L.addPrompt(base0, { text, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked: asked2 }, [], [])).filter(c => c.op === 'answer').length;
+  row('a new question on another subject after a lead\'s question is not an answer', '0', answerCount('hey what is open? are the fixes already merged? what about the other one'));
+  row('...while "2", "yes" and "do it" still are', '1 1 1', `${answerCount('2')} ${answerCount('yes')} ${answerCount('do it')}`);
+  row('...and so is one that shares the question\'s words, even with a question in it', '1 1', `${answerCount('ship the migration first')} ${answerCount('yes, and why is the exporter broken?')}`);
   const W = bfRig('bf-live-answer', { live: false });
   fs.writeFileSync(path.join(W.fl, 's-live2.json'), JSON.stringify({ session_id: 's-live2', sock: 'cf-acme-api', slot: 'api-fix' }));
   run(WRITER, ['ledger', 'session=s-live2', `fleet=${W.fl}`, 'via=mod'], { home: W.h, input: JSON.stringify(ch) });
@@ -2515,6 +2523,63 @@ await section('recall has a cap', () => {
   const code = `const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))}); const o = R.recall({ prompt: 'Is the ledger rebuild finished?', fleetDir: ${JSON.stringify(B.fl)}, sock: 'cf-acme-api', rows: 99 }); process.stdout.write(JSON.stringify({ n: o.ids.length, chars: o.text.length, cap: R.RECALL_CAP }));`;
   const lib = (() => { try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: B.h }).stdout); } catch { return { n: 0, chars: 0, cap: 0 }; } })();
   row('...and with no limit on rows, still under the cap in characters', 'yes yes', `${yes(lib.n >= 1 && lib.n < 40)} ${yes(lib.chars <= lib.cap && lib.cap === 1200)}`);
+});
+
+// ══ recall: what no longer holds, and words that match only where they start ═════
+await section('recall: noise', () => {
+  const B = briefRig('recall-noise');
+  seed(B);
+  const t0 = Date.now() - 3 * DAYMS;
+  noise(B, 40, t0);
+  const ids = (prompt) => recallOf(B, ups(B, prompt));
+  // A decision a later one supersedes is not recalled; the one that replaced it is.
+  const d1 = K.record('decision', { text: 'Hibernation parks idle sessions after ten minutes', source: 'stated' }, onApi(B, t0, OWNER_SRC));
+  const Q1 = 'Do hibernation parks still wait for idle sessions?';
+  row('recall: a decision with nothing after it is recalled', 'yes', yes(ids(Q1).includes(d1.id)));
+  const d2 = K.record('decision', { text: 'Hibernation parks idle sessions after an hour', source: 'stated', supersedes: d1.id }, onApi(B, t0 + 10, OWNER_SRC));
+  const r1 = ids(Q1);
+  row('...once a later decision supersedes it, only the later one comes back', 'no yes', `${yes(r1.includes(d1.id))} ${yes(r1.includes(d2.id))}`);
+  // A rule superseded, or closed, stops applying.
+  const ru1 = K.record('rule', { text: 'Workers never push the staging branch directly', scope: 'profile' }, onApi(B, t0 + 20, OWNER_SRC));
+  const Q2 = 'Can workers push the staging branch directly?';
+  row('a rule in force is recalled', 'yes', yes(ids(Q2).includes(ru1.id)));
+  const ru2 = K.record('rule', { text: 'Workers push the staging branch only through a pull request', scope: 'profile', supersedes: ru1.id }, onApi(B, t0 + 30, OWNER_SRC));
+  const r2 = ids(Q2);
+  row('...a rule superseded is not, and the one that replaced it is', 'no yes', `${yes(r2.includes(ru1.id))} ${yes(r2.includes(ru2.id))}`);
+  const ru3 = K.record('rule', { text: 'Every deploy log is kept for a fortnight', scope: 'profile' }, onApi(B, t0 + 40, OWNER_SRC));
+  const Q3 = 'How long is the deploy log kept?';
+  const on3 = yes(ids(Q3).includes(ru3.id));
+  K.record('rule.close', { target: ru3.id, reason: 'no longer needed' }, onApi(B, t0 + 50, OWNER_SRC));
+  row('...and a rule that was closed is not', 'yes no', `${on3} ${yes(ids(Q3).includes(ru3.id))}`);
+  // A fact whose key has a newer value, or was turned off.
+  const f1 = K.record('fact', { key: 'release.freeze', value: 'Friday afternoon freeze window' }, onApi(B, t0 + 60, LEAD_SRC));
+  const Q4 = 'Is the release freeze window still Friday afternoon?';
+  const on4 = yes(ids(Q4).includes(f1.id));
+  const f2 = K.record('fact', { key: 'release.freeze', value: 'Monday morning freeze window' }, onApi(B, t0 + 70, LEAD_SRC));
+  const r4 = ids('Is the release freeze window Monday morning or Friday afternoon?');
+  row('a fact is recalled, and once its key has a newer value only the newer is', 'yes no yes', `${on4} ${yes(r4.includes(f1.id))} ${yes(r4.includes(f2.id))}`);
+  const f3 = K.record('fact', { key: 'canary.rollout', value: 'Canary rollout runs on the staging cluster' }, onApi(B, t0 + 80, LEAD_SRC));
+  const Q5 = 'Does the canary rollout still run on the staging cluster?';
+  const on5 = yes(ids(Q5).includes(f3.id));
+  K.record('fact', { key: 'canary.rollout', off: true }, onApi(B, t0 + 90, LEAD_SRC));
+  row('...and a fact whose key was turned off is not', 'yes no', `${on5} ${yes(ids(Q5).includes(f3.id))}`);
+
+  // Words match where a word STARTS, and short ones only whole.
+  row('"bro" is not in "browser" or "broken", "open" not in "opencode", "merg" is in "merged"', 'no no no no yes yes',
+    [[{ t: 'bro' }, 'the browser is broken'], [{ t: 'bro' }, 'a broken pipe'], [{ t: 'open' }, 'the opencode adapter'], [{ t: 'open' }, 'reopen it'], [{ t: 'merg', pre: true }, 'it merged'], [{ t: 'open' }, 'it opened twice']]
+      .map(([t, hay]) => yes(KR.occurs(hay, t))).join(' '));
+  row('...a three-letter word only whole, and a number only whole', 'yes no no yes', `${yes(KR.occurs('the api is up', { t: 'api' }))} ${yes(KR.occurs('the apis are up', { t: 'api' }))} ${yes(KR.occurs('in 1980', { t: '80', num: true }))} ${yes(KR.occurs('the 80 renewals', { t: '80', num: true }))}`);
+  row('...and the owner\'s slang is not a word to search', '', KR.terms('hey bro pls pues ya q').map(x => x.t).join(' '));
+  // THE OWNER'S OWN MESSAGE, against rows that share only its slang and its stems: none come back.
+  const unrelated = [
+    K.record('decision', { text: 'The browser extension is broken on the old build, so memory use stays flat', source: 'stated' }, onApi(B, t0 + 100, OWNER_SRC)),
+    K.record('decision', { text: 'The opencode adapter reads one memory file per session', source: 'stated' }, onApi(B, t0 + 101, OWNER_SRC)),
+    K.record('decision', { text: 'A broken build of opencode left the memory limit unset', source: 'stated' }, onApi(B, t0 + 102, OWNER_SRC)),
+  ];
+  const real = K.record('decision', { text: 'The memory fixes merged last week stay in the release', source: 'stated' }, onApi(B, t0 + 103, OWNER_SRC));
+  const probe = ids('hey bro what is open is the fixes already merged? what about the memory one');
+  row('the owner\'s message brings none of the rows that share only "bro" and "open"', 'no no no yes',
+    `${yes(probe.includes(unrelated[0].id))} ${yes(probe.includes(unrelated[1].id))} ${yes(probe.includes(unrelated[2].id))} ${yes(probe.includes(real.id))}`);
 });
 
 await section('recall and privacy', () => {

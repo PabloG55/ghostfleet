@@ -249,7 +249,7 @@ export function addPrompt(ledger, { text, at, turnId, source, queued, whole = fa
   // A message that is not bare but still the next thing the person said after a numbered question
   // answers it too. Once, on the first of its asks: the rest of the message is more asks. Past a
   // paragraph it is a new brief that happens to come next, and an owner's decision never decays.
-  let answers = !queued && choiceTurn && source === 'user' && requestText(text).length <= ANSWER_MAX ? asked : ''
+  let answers = !queued && choiceTurn && source === 'user' && requestText(text).length <= ANSWER_MAX && answersQuestion(text, asked) ? asked : ''
   const asks = whole ? [requestItem(text)].filter(Boolean) : requestAsks(text)
   if (!asks.length) return null
   const prompt = (Number(ledger.prompt) || 0) + 1
@@ -374,6 +374,27 @@ export function endsOnChoice(answer) {
 }
 const OWED = new Set(['open', 'waiting', 'stale'])
 const ANSWER_MAX = 500
+// Is this message plausibly the answer to the question the turn before it ended on? Only then is
+// it recorded as the owner's answer, which never decays and rides every briefing. The one before
+// recorded any message of a paragraph or less that came next, so "what is open? is the fix merged?"
+// typed after a lead's closing question became "the owner already answered" it. It counts when it:
+//   - is a bare choice: a number, yes, no, both (isBareChoice), or opens with one ("2, but later");
+//   - shares the question's words (two content words, mentions), which is how "the second, the
+//     cheaper one" and "ship the migration first" pick an option without naming its number.
+// A message that OPENS with an answer word counts even when it goes on to ask something ("yes, and
+// why is it off?"). A message with a question mark in it and no such opening is a question of its
+// own, and counts only on the stricter reading of shared words (half the question's words, or a
+// number): a new question on another subject shares a word or none, and one about the same thing
+// is asking back, not deciding.
+const ANSWER_OPEN = /^(?:#?\d+\b|yes\b|yeah\b|yep\b|no\b|nope\b|s[ií]\b|dale\b|both\b|all\b|none\b|do it\b|go ahead\b|go for it\b|let'?s do\b|hazlo\b|adelante\b)/i
+const ANSWER_WEAK = /^(?:ok\b|okay\b|sure\b|fine\b|vale\b|listo\b)/i
+export function answersQuestion(text, asked) {
+  const said = requestText(text)
+  if (!said || !asked) return false
+  if (isBareChoice(text) || ANSWER_OPEN.test(said.trim())) return true
+  if (said.includes('?')) return mentions(asked, said)
+  return ANSWER_WEAK.test(said.trim()) || mentions(asked, said, { loose: true })
+}
 // The question a numbered choice put, as a reply will need it quoted: the options and the line that
 // leads into them, because "2" says nothing without them. From the window endsOnChoice read.
 export function askedIn(answer, n = 400) {
