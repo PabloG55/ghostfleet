@@ -352,6 +352,19 @@ await section('ledger', async () => {
   const n = lines(LOGF).length;
   fl();
   row('...and a read writes nothing', '0', lines(LOGF).length - n);
+  // ONLY THE OWNER'S WORDS ARE THE OWNER'S ANSWER. A lead closing a question with its proof
+  // ("PR #1190 merged") was recorded as the owner having said so, a decision that never decays
+  // and rides every briefing. `answer` is the person's words; `close` is the agent's proof.
+  rec('s-qs', 'rate-limit');
+  let ql = L.emptyLedger();
+  for (const t of ['Merge PR #1190 once CI is green?', 'Which plan tier gets the rate limit?']) ql = L.addItem(ql, { text: t, at: Date.now(), source: 'question' });
+  fs.writeFileSync(L.ledgerFile(FL, 's-qs'), JSON.stringify(ql));
+  const flq = (...a) => run(path.join(ROOT, 'bin', 'fleet-ledger'), ['-s', 'cf-acme-api', 'rate-limit', ...a], { home: H, env: { CLAUDE_FLEET_DIR: FL } });
+  const said = () => evs('decision').filter(e => /^s-qs\//.test(e.f.req || ''));
+  flq('close', '1', 'PR #1190 merged');
+  row('fleet-ledger close on a question records no decision of the owner\'s', '0 done', `${said().length} ${(evs('request.state', 'fleet-ledger').find(e => e.f.req === 's-qs/1') || { f: {} }).f.state}`);
+  flq('answer', '2', 'the pro tier');
+  row('...while fleet-ledger answer records the owner\'s, with their words', '1 s-qs/2 the pro tier', `${said().length} ${(said()[0] || { f: {} }).f.req} ${(said()[0] || { f: {} }).f.answer}`);
   // the mod's path: what applyLedger hands the writer after each write
   run(WRITER, ['ledger', 'session=s-led', `fleet=${FL}`, 'via=mod'], { home: H, input: JSON.stringify([{ op: 'open', id: '2', text: 'Add a rate limit', source: 'user', state: 'open', t: Date.now() }]) });
   row('the mod\'s ledger call lands once', '1 s-led/2', `${evs('request.open', 'mod').length} ${(evs('request.open', 'mod')[0] || { f: {} }).f.req}`);
@@ -2245,6 +2258,18 @@ await section('the owner\'s answers', async () => {
   row('a new question on another subject after a lead\'s question is not an answer', '0', answerCount('hey what is open? are the fixes already merged? what about the other one'));
   row('...while "2", "yes" and "do it" still are', '1 1 1', `${answerCount('2')} ${answerCount('yes')} ${answerCount('do it')}`);
   row('...and so is one that shares the question\'s words, even with a question in it', '1 1', `${answerCount('ship the migration first')} ${answerCount('yes, and why is the exporter broken?')}`);
+  // PICKS IN THE OWNER'S OWN WORDS. Each was a real answer the rule above turned away: the option's
+  // number inside a sentence, an option named by a word only it has (written the owner's way), and
+  // a who, which or how long answered with what the question offered.
+  const pickCount = (asked, text) => L.ledgerChanges(base0, L.addPrompt(base0, { text, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked }, [], [])).filter(c => c.op === 'answer').length;
+  row('an option\'s number inside a short message picks it', '1 1', `${answerCount('vamos con la 2')} ${answerCount('ok, 1 then, and keep going')}`);
+  row('...an option named by a word only it has, run together or not', '1 1',
+    `${pickCount('Which name for the CLI? 1. Tool Box 2. Scratch Pad', 'make it responsive and change it to ToolBox')} ${pickCount('Which name for the CLI? 1. Tool Box 2. Scratch Pad', 'scratchpad, and keep the old alias')}`);
+  row('...a which or who answered with the names it offered', '1 1',
+    `${pickCount('Which repos get the new CI: Acme, Toolbox or Billing?', 'todos menos Billing')} ${pickCount('Who should get the release notes, Acme or someone else?', 'not to Acme, to Toolbox and Billing')}`);
+  row('...a how long answered with a quantity in its unit', '1', pickCount('How long should the demo slot be, 15 or 30 minutes?', 'I think 20 minutes, do a normal half split'));
+  row('...but not a number past the options, a number in a question back, or a name it never offered', '0 0 0',
+    `${answerCount('lo 7 primero')} ${answerCount('what does 2 change?')} ${pickCount('Which repos get the new CI: Acme, Toolbox or Billing?', 'ask Scratch first')}`);
   const W = bfRig('bf-live-answer', { live: false });
   fs.writeFileSync(path.join(W.fl, 's-live2.json'), JSON.stringify({ session_id: 's-live2', sock: 'cf-acme-api', slot: 'api-fix' }));
   run(WRITER, ['ledger', 'session=s-live2', `fleet=${W.fl}`, 'via=mod'], { home: W.h, input: JSON.stringify(ch) });
@@ -2271,6 +2296,96 @@ await section('the owner\'s answers', async () => {
   const ev = K.record('decision', K.answerFields('s-q/1', { answer: '2', question: 'Which format? 1. CSV 2. Parquet' }), onApi(B, Date.now() - HOUR, { via: 'mod', session: 's-q', slot: 'api-fix' }));
   const ctx = B.ctxOf(B.start());
   row('a lead\'s briefing shows it', `- ${ev.id} [owner] The owner already answered "2" (Parquet) to: Which format? 1. CSV 2. Parquet`, ctx.split('\n').find(l => l.includes(ev.id)));
+});
+
+// ══ what waits on the owner: closed where it was opened, and gone once its PR merged ══════
+// Two leaks, measured on one machine's memory. A close was folded onto the project its WRITER
+// reported, not the one its question was opened in: a stopped session has no record, so its
+// writer reported "unknown", and the close missed, leaving six answered questions on the owner's
+// list for days. And nothing closed a question once the PR it was about had merged: a worker
+// stopped after its merge, or a lead's "Merge PR #N?" that the owner merged by hand, sat there
+// for good. Each row stands beside the one that must not move.
+const waitRig = (fl, project = 'acme-api') => {
+  const T = Date.now() - 2 * DAY, at = (min) => T + min * 60e3;
+  const rec = (kind, f, src, t, p = project) => K.record(kind, f, { fleetDir: fl, project: p, sock: 'cf-acme-api', t, rec: t, src });
+  const lead = { via: 'ledger', session: 's-lead', slot: 'master' }, spawner = { via: 'fleet-spawn', slot: 'master' }, gh = { via: 'fleet-merged' };
+  const w1 = { via: 'mod', session: 's-w1', slot: 'api-fix' }, w2 = { via: 'mod', session: 's-w2', slot: 'docs-pass' };
+  rec('session.start', { repo: 'acme/acme-api', branch: 'main' }, { via: 'hook', session: 's-lead', slot: 'master' }, at(0));
+  for (const [worker, branch] of [['api-fix', 'fix/w1'], ['docs-pass', 'docs/w2']]) rec('spawn', { worker, branch, repo: 'acme/acme-api', task: `Work for ${worker}` }, spawner, at(1));
+  rec('session.start', { repo: 'acme/acme-api', branch: 'fix/w1' }, { via: 'hook', session: 's-w1', slot: 'api-fix' }, at(2));
+  rec('session.start', { repo: 'acme/acme-api', branch: 'docs/w2' }, { via: 'hook', session: 's-w2', slot: 'docs-pass' }, at(2));
+  const ask = (src, id, text) => rec('request.open', { req: `${src.session}/${id}`, text, source: 'question', state: 'open' }, src, at(10));
+  ask(w1, 1, 'Merge the CSV fix once CI is green? 1. yes 2. no');
+  ask(w2, 1, 'Should the docs keep the old flag name?');
+  ask(lead, 1, 'Merge PR #1181 now that review is done?');
+  ask(lead, 2, 'Merge acme/acme-web#1182 as well?');
+  ask(lead, 3, 'Review PR #1183 when you can?');
+  ask(lead, 5, 'Which plan tier gets the rate limit?');
+  ask(lead, 6, 'Rename the export endpoint to v2?');
+  // answered, by writers that reported the wrong project: the session's own, once its record was
+  // gone, and a hand-run close from another project's checkout
+  rec('request.state', { req: 's-lead/5', state: 'done', proof: 'the owner picked the pro tier' }, lead, at(20), 'unknown');
+  rec('request.state', { req: 's-lead/6', state: 'done', proof: 'the owner said yes' }, { via: 'fleet-ledger', slot: 'master' }, at(20), 'acme-web');
+  for (const [n, branch] of [[1180, 'fix/w1'], [1181, 'feat/export'], [1183, 'feat/cache']]) rec('pr.open', { repo: 'acme/acme-api', number: n, branch }, gh, at(5));
+  rec('pr.merge', { repo: 'acme/acme-api', number: 1180, branch: 'fix/w1' }, gh, at(90));
+  rec('pr.merge', { repo: 'acme/acme-api', number: 1181, branch: 'feat/export' }, gh, at(90));
+  rec('pr.merge', { repo: 'acme/acme-web', number: 1182, branch: 'feat/web' }, gh, at(90), 'acme-web');
+};
+const WAIT_ROWS = [['the CSV fix', /Merge the CSV fix/], ['old flag', /old flag name/], ['#1181', /Merge PR #1181/], ['acme-web#1182', /acme-web#1182/],
+  ['#1183', /Review PR #1183/], ['plan tier', /Which plan tier/], ['export v2', /Rename the export endpoint/]];
+const waitSays = (text) => WAIT_ROWS.map(([k, re]) => `${k}:${yes(re.test(text))}`).join(' ');
+
+await section('waiting on the owner', async () => {
+  const X = newHome('waiting-close');
+  waitRig(X.fl);
+  const n0 = lines(X.log).filter(e => !/^know\./.test(e.kind)).length;
+  const w = kh(X, ['waiting']).stdout;
+  row('waiting: a close its writer filed under "unknown" or another project still closes the question', 'no no',
+    `${yes(/Which plan tier/.test(w))} ${yes(/Rename the export endpoint/.test(w))}`);
+  row('...read off a log written before the fix, adding no event to it', String(n0), lines(X.log).filter(e => !/^know\./.test(e.kind)).length);
+  row('a worker\'s question leaves once its PR merges, and a question naming PR #N once #N merges', 'no no',
+    `${yes(/Merge the CSV fix/.test(w))} ${yes(/Merge PR #1181/.test(w))}`);
+  row('...while these stay: another repo\'s #N, a PR still open, a worker with no PR', 'yes yes yes',
+    `${yes(/acme-web#1182/.test(w))} ${yes(/Review PR #1183/.test(w))} ${yes(/old flag name/.test(w))}`);
+  const j = kjson(X, ['waiting']);
+  const WANT = 'the CSV fix:no old flag:yes #1181:no acme-web#1182:yes #1183:yes plan tier:no export v2:no';
+  row('...and its JSON says the same', WANT, waitSays(JSON.stringify(j.rows || [])));
+  // A SNAPSHOT FOLDED BY THE OLD RULE IS NOT TRUSTED. Its version (6) is the one before closes moved
+  // to the request's own project; a reader that still took it would go on showing what it held.
+  const snap = JSON.parse(text(X.snap));
+  for (const [k, e] of Object.entries(snap.graph.edges)) if (/^request-in\|request:s-lead\/5\|/.test(k)) e.m = e.m.filter(x => x[1] !== 'close');
+  fs.writeFileSync(X.snap, JSON.stringify({ ...snap, v: 6 }));
+  row('...and a snapshot saved by the old rule is rebuilt, not read', 'no', yes(/Which plan tier/.test(kh(X, ['waiting']).stdout)));
+  // A WRITER WITH NO SESSION RECORD (stopped, its <sid>.json gone) files under the project the log
+  // already knows the session by, and never under "unknown"
+  const ch = [{ op: 'state', id: '3', state: 'done', proof: 'reviewed', t: Date.now() }];
+  run(WRITER, ['ledger', 'session=s-lead', `fleet=${X.fl}`, 'via=mod'], { home: X.h, input: JSON.stringify(ch) });
+  const last = lines(X.log).filter(e => e.kind === 'request.state' && e.f.req === 's-lead/3').pop() || {};
+  row('a writer with no session record files its close under the session\'s project, not "unknown"', 'acme-api', last.project);
+  row('...so that close takes the question off the list', 'no', yes(/Review PR #1183/.test(kh(X, ['waiting']).stdout)));
+  // THE BRIEFING AND THE MCP read the same list
+  const B = briefRig('brief-waiting');
+  B.on(); waitRig(B.fl);
+  const ctx = B.ctxOf(B.start());
+  row('the lead\'s briefing agrees', WANT, waitSays(ctx));
+  await new Promise((res) => {
+    const ch2 = spawn('node', [path.join(ROOT, 'mcp', 'fleet-mcp.mjs')], { env: { ...base(), HOME: X.h, CLAUDE_FLEET_SOCK: 'cf-acme-api', CLAUDE_FLEET_SLOT: 'master' }, stdio: ['pipe', 'pipe', 'ignore'] });
+    let buf = '', got = '';
+    ch2.stdout.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n')) >= 0;) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const o = JSON.parse(l); if (o.id === 2) got = (((o.result || {}).content || [])[0] || {}).text || ''; } catch {} }
+    });
+    ch2.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: {} }) + '\n');
+    ch2.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'fleet_know', arguments: { waiting: true } } }) + '\n');
+    const end = Date.now() + 25000;
+    const tick = () => {
+      if (!got && Date.now() < end) { setTimeout(tick, 50); return; }
+      ch2.kill();
+      row('...and so does fleet_know waiting, the reviewed one gone from both', `${WANT.replace('#1183:yes', '#1183:no')} same`, `${waitSays(got)} ${waitSays(got) === waitSays(kh(X, ['waiting']).stdout) ? 'same' : 'differs'}`);
+      res();
+    };
+    tick();
+  });
 });
 
 await section('history', () => {

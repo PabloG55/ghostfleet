@@ -17386,6 +17386,26 @@ NODE
   is "a worker whose PR is still open carries its items, with its branch and PR" \
      "1|[docs-pass] rewrite the setup docs:open:feat/inflight:89" \
      "$(grep -c "carried 1 unfinished ledger item to 'master'" <<< "$out" || true)|$(jq -r '.items[]|select(.carried)|"\(.text):\(.state):\(.carried.branch):\(.carried.pr)"' "$LM/fleet/m-1.ledger")"
+  # THE RECORD IS GONE BEFORE THE CARRY READS IT. Claude's SessionEnd hook deletes <sid>.json as
+  # the kill ends the session, and the records are how the carry finds the worker's ledgers:
+  # measured on one machine, 17 of 32 stops of a worker that owed something found none, and
+  # closed nothing on a merged PR, silently. This pane deletes its own record when it is hung
+  # up, as that hook does.
+  git -C "$LM/repo" worktree add -q "$LM/repo/.worktrees/racing" -b feat/racing 2>/dev/null
+  printf 'feat/inflight\x1f89\x1fOPEN\nfeat/landed\x1f88\x1fMERGED\nfeat/racing\x1f90\x1fMERGED\n' > "$LM/fleet/prs.acme_widget"
+  lmrec w-3 cache-keys
+  node --no-warnings --input-type=module - "$ROOT" "$LM/fleet/w-3.ledger" <<'NODE' 2>/dev/null
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const fs = await import('node:fs')
+fs.writeFileSync(process.argv[3], JSON.stringify(L.addItem(L.emptyLedger(), { text: 'warm the cache keys', at: 1, source: 'fleet', asIs: true })))
+NODE
+  tmux -L cflanded new-session -d -s cache-keys -c "$LM/repo/.worktrees/racing" "trap 'rm -f $LM/fleet/w-3.json; exit 0' HUP TERM; sleep 90 & wait" 2>/dev/null
+  sleep 0.3
+  out="$(lmenv "$ROOT/bin/fleet-stop" -s cflanded cache-keys 2>&1)"
+  is "a worker whose record goes as it is killed: its merged PR still closes its items, and it says so" \
+     "1|done:PR #90 merged:fleet-stop" \
+     "$(grep -c "closed 1 unfinished ledger item of 'cache-keys' as done: its PR #90 merged" <<< "$out" || true)|$(jq -r '.items[0]|"\(.state):\(.proof // ""):\(.closedBy // "")"' "$LM/fleet/w-3.ledger")"
+  printf 'feat/inflight\x1f89\x1fOPEN\nfeat/landed\x1f88\x1fMERGED\n' > "$LM/fleet/prs.acme_widget"
   # fleet-inbox while that PR is still open: nothing closes
   out="$(cd "$LM/repo" && lmenv "$ROOT/bin/fleet-inbox" -s cflanded 2>&1)"
   is "the inbox, while the carried item's PR is open: it stays open, and the inbox says nothing of it" "open|0" \
@@ -17415,6 +17435,36 @@ NODE
      "$out|$(jq -r '[.items[]|select(.carried.from == "scratch")|"\(.state):\(.reason)"]|join(" ")' "$LM/fleet/m-1.ledger")|$(jq -r '.items[0].state' "$LM/fleet/m-1.ledger")"
   is "...and fleet-ledger --help names it" "yes" \
      "$([ "$("$ROOT/bin/fleet-ledger" --help 2>/dev/null | grep -c 'drop-carried <worker> <reason>' || true)" -ge 1 ] && echo yes || echo no)"
+  # THE LEAD'S OWN QUESTION TO THE PERSON, once the PR it names has merged ("Merge PR #N?", merged
+  # by hand): closed by the memory's rule (lib/know.mjs landedBy), so the phone's list and the band,
+  # which read this ledger, drop it when `fleet-know waiting` does. A question naming a PR still
+  # open stays, and the close is the merge's proof, never the person's answer.
+  node --no-warnings --input-type=module - "$ROOT" "$LM/fleet" <<'NODE' 2>/dev/null
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const K = await import(process.argv[2] + '/lib/know.mjs')
+const fs = await import('node:fs')
+const dir = process.argv[3], f = `${dir}/m-1.ledger`, T = 1760000000000, H = 3600000
+let l = L.parseLedger(fs.readFileSync(f, 'utf8'))
+const on = (t, src) => ({ fleetDir: dir, project: 'widget', sock: 'cflanded', t, rec: t, src })
+K.record('session.start', { repo: 'acme/widget', branch: 'main' }, on(T - 5 * H, { via: 'hook', session: 'm-1', slot: 'master' }))
+for (const text of ['Merge PR #91 once review is done?', 'Review PR #92 when you can?']) {
+  l = L.addItem(l, { text, at: T - 3 * H, source: 'question', asIs: true })
+  const id = l.items[l.items.length - 1].id
+  K.record('request.open', { req: `m-1/${id}`, text, source: 'question', state: 'open' }, on(T - 3 * H, { via: 'mod', session: 'm-1', slot: 'master' }))
+}
+for (const n of [91, 92]) K.record('pr.open', { repo: 'acme/widget', number: n, branch: `feat/q${n}` }, on(T - 4 * H, { via: 'fleet-merged' }))
+K.record('pr.merge', { repo: 'acme/widget', number: 91, branch: 'feat/q91' }, on(T - H, { via: 'fleet-merged' }))
+fs.writeFileSync(f, JSON.stringify(l))
+NODE
+  qid="$(jq -r '.items[]|select(.text|startswith("Merge PR #91"))|.id' "$LM/fleet/m-1.ledger")"
+  out="$(cd "$LM/repo" && lmenv "$ROOT/bin/fleet-inbox" -s cflanded 2>&1)"
+  is "a lead's question naming a PR that has merged: the inbox closes it with the merge as proof, and says so" \
+     "done:PR #91 merged:fleet:|1" \
+     "$(jq -r '.items[]|select(.text|startswith("Merge PR #91"))|"\(.state):\(.proof):\(.closedBy):\(.answer // "")"' "$LM/fleet/m-1.ledger")|$(grep -c "ledger: closed 1 question of 'master' to the person whose PR merged: $qid (PR #91 merged)" <<< "$out" || true)"
+  is "...one naming a PR still open stays, and the lead's own ask with it" "open open" \
+     "$(jq -r '[(.items[]|select(.text|startswith("Review PR #92"))|.state), .items[0].state]|join(" ")' "$LM/fleet/m-1.ledger")"
+  is "...and the memory hears a close, not the person's answer" "1 0" \
+     "$(jq -c "select(.kind == \"request.state\" and .f.req == \"m-1/$qid\" and .f.state == \"done\")" "$LM/fleet/know.jsonl" 2>/dev/null | wc -l | tr -d ' ') $(jq -c "select(.kind == \"decision\" and .f.req == \"m-1/$qid\")" "$LM/fleet/know.jsonl" 2>/dev/null | wc -l | tr -d ' ')"
   tmux -L cflanded kill-server 2>/dev/null; rm -rf "${LM:?}"
 else
   skip "fleet-stop closes a merged worker's items; fleet-inbox closes carried ones once their PR merges" "git, tmux, node or jq missing"

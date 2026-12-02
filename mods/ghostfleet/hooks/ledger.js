@@ -386,14 +386,115 @@ const ANSWER_MAX = 500
 // own, and counts only on the stricter reading of shared words (half the question's words, or a
 // number): a new question on another subject shares a word or none, and one about the same thing
 // is asking back, not deciding.
-const ANSWER_OPEN = /^(?:#?\d+\b|yes\b|yeah\b|yep\b|no\b|nope\b|s[ií]\b|dale\b|both\b|all\b|none\b|do it\b|go ahead\b|go for it\b|let'?s do\b|hazlo\b|adelante\b)/i
+const ANSWER_OPEN = /^(?:#?\d+\b|yes\b|yeah\b|yep\b|no\b|nope\b|s[ií]\b|dale\b|both\b|all\b|none\b|todos\b|todas\b|ambos\b|ambas\b|ninguno\b|ninguna\b|do it\b|go ahead\b|go for it\b|let'?s do\b|hazlo\b|adelante\b)/i
 const ANSWER_WEAK = /^(?:ok\b|okay\b|sure\b|fine\b|vale\b|listo\b)/i
 export function answersQuestion(text, asked) {
   const said = requestText(text)
   if (!said || !asked) return false
   if (isBareChoice(text) || ANSWER_OPEN.test(said.trim())) return true
+  if (picksFrom(said, asked)) return true
   if (said.includes('?')) return mentions(asked, said)
   return ANSWER_WEAK.test(said.trim()) || mentions(asked, said, { loose: true })
+}
+
+// A PICK THAT DOES NOT OPEN THE MESSAGE. The rule above missed every real pick in a sample of an
+// owner's answers that were not a bare number: they say "vamos con la 2", "make it responsive and
+// change it to ToolBox" (the option was "Tool Box"), "not to <A>, to <B> and <C>" (the question
+// asked who, and offered <A>), "I think 20 minutes, do a normal half split" (it asked how long, in
+// minutes). Each is read off the question itself, so a message about something else has nothing
+// to match. Three readings, and only what comes before the message's first question mark, since a
+// pick that is followed by a question of its own is still a pick:
+//   - an option NUMBER anywhere in a short message with no question in it, when the question
+//     lists that option or a later one (a question quoted from its tail can lose its first
+//     options, and "3." still says there was a 2);
+//   - an option NAMED by a word only that option's title uses, spelled loosely: a typo
+//     ("rerport"), a Spanish ending ("prendelo" for "Prenderlo"), a dropped space ("ToolBox");
+//   - for a who / which / how-long question, a NAME the question offered, or a QUANTITY in the
+//     unit it asked in.
+// Measured on the owner answers a lead had already sorted by hand: ten of the twelve real
+// picks pass, none of the ninety-two that were questions or new asks.
+const PICK_SHORT = 80
+// What the owner writes when they are asking rather than picking: an opening "q"/"do u"/"cuales",
+// a question word anywhere, or the word "question" itself ("una pregunta: ..."). Every message in
+// the measured sample that echoed an option's words and was no pick ("cuales son los 4 chats de
+// prueba?", "q paso", "do u think <name> will be cheaper?") is one of these.
+const ASKING_OPEN = new Set('q que qué what whats wtf how why do does did is are can could should would will crees puedes podemos hay cual cuales cuál cuáles como cómo porque por donde dónde cuando cuándo quien quién tell any has have'.split(' '))
+const ASKING = new Set('what whats why how which who when where qué cómo cuál cuáles cuánto cuánta cuántos cuántas dónde cuándo quién quiénes pregunta preguntas question questions'.split(' '))
+const OPTION_AT = /(?:^|\s)\(?(\d{1,2})[.)]\s+(?=\S)/g
+const PICK_STOP = new Set(('about after again also because before being could every first from have here just keep like make more most much need only other over same should since some still than that their them then there these they this those through until very want what when where which while will with would your yours ' +
+  'ahora antes aquí aqui como cómo cuando desde donde dónde este esta está esto estos estas hacer hago para pero porque puede quiero sobre solo sólo también tambien tiene todo todos toda todas tus una unos unas mismo otra otro otros cada entre hasta menos mucho nada nunca poco sigue siempre sería seria cuál cual cuáles cuales quién quien eso esa ese algo algún alguna nuevo nueva recomiendo recomendado recomendada recommend recommended').split(' '))
+const pickWords = t => String(t || '').toLowerCase().normalize('NFC').split(/[^a-z0-9áéíóúüñ]+/).filter(Boolean)
+const prefixLen = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i }
+const oneEdit = (a, b) => {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0, j = 0, d = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue }
+    if (++d > 1) return false
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++ }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1
+}
+// One word for another, loosely: the same word, the same first five letters, or one letter off.
+const sameWord = (w, d) => w === d || (w.length >= 5 && d.length >= 5 && prefixLen(w, d) >= 5) || (w.length >= 6 && d.length >= 6 && oneEdit(w, d))
+// The options, as a run that counts up: "arregla los 7. Apenas lo prenda" inside option 1 is not
+// an option 7.
+function optionsIn(asked) {
+  const s = oneLine(asked)
+  const at = []
+  for (const m of s.matchAll(OPTION_AT)) { const n = Number(m[1]); if (!at.length || n === at[at.length - 1].n + 1) at.push({ n, from: m.index + m[0].length }) }
+  return at.map((o, k) => ({ n: o.n, text: s.slice(o.from, k + 1 < at.length ? at[k + 1].from : s.length).replace(/\s*\(?\d{1,2}[.)]\s*$/, '') }))
+}
+// An option's title: its bold lead when it has one, else its words up to the first stop.
+const optionTitle = t => { const b = /^\*\*([^*]+)\*\*/.exec(t); return (b ? b[1] : t.split(/[:.,;(?—]|\s-\s/)[0]).trim() }
+const UNIT = [/^(?:min|mins|minute|minutes|minuto|minutos)$/, /^(?:h|hr|hrs|hour|hours|hora|horas)$/, /^(?:day|days|d[ií]a|d[ií]as)$/, /^(?:week|weeks|semana|semanas)$/, /^(?:slide|slides|diapositivas?)$/]
+const unitOf = w => UNIT.findIndex(re => re.test(w))
+const quantities = t => { const w = pickWords(t), out = new Set(); w.forEach((x, k) => { if (/^\d+$/.test(x) && k + 1 < w.length && unitOf(w[k + 1]) >= 0) out.add(unitOf(w[k + 1])) }); return out }
+export function picksFrom(said, asked) {
+  const own = oneLine(String(said || '').replace(/^\[pasted\][\s\S]*$/, '').replace(/\s*\[\+ pasted text\]$/, ''))
+  if (!own) return ''
+  const head = own.split('?')[0].trim()
+  if (!head) return ''
+  const words = pickWords(head)
+  if (ASKING_OPEN.has(words[0]) || words.some(w => ASKING.has(w))) return ''
+  const opts = optionsIn(asked)
+  // the number: short, asking nothing back, within the options the question listed
+  if (opts.length && own.length <= PICK_SHORT && !own.includes('?')) {
+    const last = Math.max(...opts.map(o => o.n))
+    const nums = [...own.matchAll(/(?<![\w.,:/+#$-])(\d{1,2})(?![\w,:/%$]|\.\d)/g)].map(m => Number(m[1]))
+    if (nums.some(n => n >= 1 && n <= last)) return 'number'
+  }
+  // the option's own word
+  if (opts.length >= 2) {
+    const titles = opts.map(o => optionTitle(o.text))
+    const tw = titles.map(t => pickWords(t).filter(w => w.length >= 4 && !/^\d+$/.test(w) && !PICK_STOP.has(w)))
+    const joined = new Set(words.map(w => w.replace(/[^a-z0-9]/g, '')))
+    for (let k = 0; k < tw.length; k++) {
+      const own = tw[k].filter(d => !tw.some((other, j) => j !== k && other.some(o => sameWord(o, d))))
+      const hit = own.find(d => words.some(w => sameWord(w, d)))
+      if (hit) return `option ${opts[k].n}: ${hit}`
+      const whole = pickWords(titles[k]).join('')
+      if (pickWords(titles[k]).length >= 2 && whole.length >= 6 && joined.has(whole)) return `option ${opts[k].n}: ${whole}`
+    }
+  }
+  // who / which: a name it offered; how long / how much: a quantity in its unit
+  const q = oneLine(asked)
+  if (/\b(?:who|whom|which)\b|(?:^|[\s¿])(?:a\s+)?(?:qui[eé]n(?:es)?|cu[aá]l(?:es)?)\b/i.test(q)) {
+    const names = new Set()
+    for (const m of q.matchAll(/(?<=(^|[^\s])?(\s*))\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,})\b/g)) {
+      const before = q.slice(0, m.index).trimEnd()
+      if (!before || /[.?!¿¡*]$/.test(before) || /(?:^|\s)\(?\d{1,2}[.)]$/.test(before)) continue
+      const n = m[3].toLowerCase()
+      if (!PICK_STOP.has(n)) names.add(n)
+    }
+    const name = [...names].find(n => words.some(w => sameWord(w, n)))
+    if (name) return `name: ${name}`
+  }
+  if (/\bhow (?:long|much|many)\b|(?:^|[\s¿])cu[aá]nt[oa]s?\b/i.test(q)) {
+    const asks = quantities(q)
+    if ([...quantities(head)].some(u => asks.has(u))) return 'quantity'
+  }
+  return ''
 }
 // The question a numbered choice put, as a reply will need it quoted: the options and the line that
 // leads into them, because "2" says nothing without them. From the window endsOnChoice read.
@@ -1908,8 +2009,14 @@ function closeAs(ledger, id, state, field, why, { nowMs, turnId }) {
   const it = ledger.items.find(i => i.id === String(id ?? '').trim())
   if (!it) return { ledger: null, said: `ledger: no item ${id}` }
   if (!CLOSABLE.has(it.state)) return { ledger: null, said: `ledger: item ${it.id} is already ${it.state}` }
-  const closed = { ...it, state, closedAt: nowMs, closedBy: 'agent', [field]: excerpt(why, PROOF), ...(turnId ? { closedTurn: turnId } : {}),
-    ...(it.source === QUESTION && state === 'done' ? { answer: { text: excerpt(why, 200), at: nowMs } } : {}) }
+  // A question the agent closes is closed with its proof and nothing else. It used to take the
+  // proof as the question's `answer` too, and ownerAnswers then read that as the owner's words:
+  // a lead's "closed: PR #N merged" became "the owner already answered", which never decays and
+  // rides every briefing. Measured on one machine's log: 15 owner decisions written that way, every
+  // one by `fleet-ledger close`, of the 34 that fleet-ledger recorded.
+  // The owner's own words reach a question by their message (settleQuestions), the phone's
+  // option button or `fleet-ledger answer` (answerItem), never by an agent's close.
+  const closed = { ...it, state, closedAt: nowMs, closedBy: 'agent', [field]: excerpt(why, PROOF), ...(turnId ? { closedTurn: turnId } : {}) }
   return { ledger: { ...ledger, items: ledger.items.map(i => (i === it ? closed : i)) }, said: `ledger: ${it.id} ${state === 'done' ? 'closed' : 'dropped'}` }
 }
 export function closeByAgent(ledger, id, proof, ctx) {
@@ -2245,6 +2352,23 @@ export function closeLanded(lead, prs, { nowMs }) {
   }
 }
 
+// A QUESTION TO THE PERSON WHOSE PR HAS MERGED. "Merge PR #N?" is spent once #N merged, and
+// nothing closed it: the person merged it themselves, or told someone else to, and the lead's
+// ledger went on listing it on the phone and the band. Which ones have landed is the memory's
+// call (lib/know.mjs landedBy, the same rule its briefing and `fleet-know waiting` apply), made
+// by lib/ledger-landed.mjs; this is the ledger's half. `shut` maps an item id to its PR number.
+// Closed `done` by `fleet` with the merge as proof and no `answer`: the merge is not the person's
+// word (ownerAnswers), and a question they never answered is not recorded as answered.
+export function closeQuestionsMerged(lead, shut, { nowMs }) {
+  const hit = lead.items.filter(i => i.source === QUESTION && i.state === 'open' && shut.has(i.id) && Number(shut.get(i.id)) > 0)
+  if (!hit.length) return null
+  return {
+    ...lead,
+    items: lead.items.map(i => (hit.includes(i)
+      ? { ...i, state: 'done', closedAt: nowMs, closedBy: 'fleet', proof: `PR #${Number(shut.get(i.id))} merged` } : i)),
+  }
+}
+
 // `fleet-ledger drop-carried <worker> "<reason>"`: every item still owed that was carried from
 // that worker, dropped with one reason. The person's or the lead's call, never automatic: what
 // a stopped worker left can be work nobody else holds, and only someone who read it knows.
@@ -2380,8 +2504,10 @@ export function ledgerRuns(s, nowMs, columns) {
 //     briefing and meant nothing. They are counted (unaskedReplies), not guessed at
 //   a whole message, the next thing the person said after a numbered question (addPrompt)
 //   a lead's QUESTION that waited on the person, woken by a message of theirs
-//   a question the agent asked them (QUESTION), answered by its number, by the phone's option
-//     button, or closed by the agent with their words (settleQuestions, answerItem, closeAs)
+//   a question the agent asked them (QUESTION), answered by its number, by their message, by the
+//     phone's option button or by `fleet-ledger answer` (settleQuestions, answerItem). NOT one the
+//     agent closed: a ledger written before closeAs stopped setting `answer` still holds the
+//     agent's proof there, and it is skipped by who closed it (closedBy 'agent')
 // NOT ANY OTHER WAKE. A wake is two shared words (mentions, loose), which is right for "the person
 // may have moved" and wrong for "the person decided". Measured on one log: 34 wakes by the person,
 // none of them passing the strict reading, one with a question in it, and most of them a follow-up
@@ -2404,7 +2530,7 @@ export function ownerAnswers(ledger) {
       if (r.source === 'user' && r.asked) out.push({ id: String(i.id), t: Number(r.at) || 0, answer: r.text, question: r.asked, how: 'reply' })
     }
     if (i.asked && i.source === 'user') out.push({ id: String(i.id), t: Number(i.at) || 0, answer: i.text, question: i.asked, how: 'reply' })
-    if (i.source === QUESTION && i.answer && i.answer.text) out.push({ id: String(i.id), t: Number(i.answer.at) || Number(i.closedAt) || 0, answer: i.answer.text, question: i.text, how: 'question' })
+    if (i.source === QUESTION && i.answer && i.answer.text && i.closedBy !== 'agent') out.push({ id: String(i.id), t: Number(i.answer.at) || Number(i.closedAt) || 0, answer: i.answer.text, question: i.text, how: 'question' })
     if (i.woke && i.source === 'fleet' && String(i.text || '').includes('?')) {
       const by = items.find(x => x !== i && x.source === 'user' && Number(x.at) === Number(i.woke))
       if (by) out.push({ id: String(i.id), t: Number(i.woke) || 0, answer: by.text, question: i.text, how: 'woke' })

@@ -239,6 +239,14 @@ if [ -f "$sched" ] && command -v jq >/dev/null 2>&1; then
   [ -n "$pid" ] && { kill -- "-$pid" 2>/dev/null; kill "$pid" 2>/dev/null; }
 fi
 
+# The worker's session ids, read while its records are still there: the kill below ends the
+# session, and Claude's SessionEnd hook removes its <sid>.json as it goes, before 2b can read it.
+# Without them 2b finds no ledger: it carried nothing and closed nothing on a merged PR, silently.
+_lids=""
+if [ "$SESSION" != master ] && command -v node >/dev/null 2>&1 && [ -f "$LIB/ledger-carry.mjs" ]; then
+  _lids="$(node --no-warnings "$LIB/ledger-carry.mjs" --ids "$FLEET_DIR" "$SOCK" "$SESSION" 2>/dev/null </dev/null)"
+fi
+
 # 2) kill the tmux session (this is what removes it from fleet-list / the grid)
 if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   tmux -L "$SOCK" kill-session -t "$SESSION" 2>/dev/null \
@@ -258,15 +266,16 @@ fi
   </dev/null >/dev/null 2>&1
 
 # 2b) what it still owed goes to its lead's ledger. After the kill, so its mod cannot add or
-#     close anything behind the carry; before step 3, which deletes the records that name
-#     the session ids its ledgers are filed under, and the parent tag that names its lead. A
+#     close anything behind the carry; with the session ids read before it ($_lids), since the
+#     records that name them may already be gone; and before step 3, which deletes the parent
+#     tag that names its lead. A
 #     sub-lead's worker reports to the sub-lead, everyone else to `master`; a stopped master
 #     (Jarvis) has nobody above it. lib/ledger-carry.mjs never fails the stop: what it could
 #     not hand over stays in the worker's own ledger, and it says so with the command to read it.
 if [ "$SESSION" != master ] && command -v node >/dev/null 2>&1 && [ -f "$LIB/ledger-carry.mjs" ]; then
   _lead="$(head -1 "$FLEET_DIR/$SOCK.$SESSION.parent" 2>/dev/null)"
   case "$_lead" in ''|*[!A-Za-z0-9._~-]*) _lead=master ;; esac
-  node --no-warnings "$LIB/ledger-carry.mjs" "$FLEET_DIR" "$SOCK" "$SESSION" "$_lead" "$_lbr" "$_lpr" 2>/dev/null </dev/null \
+  node --no-warnings "$LIB/ledger-carry.mjs" "$FLEET_DIR" "$SOCK" "$SESSION" "$_lead" "$_lbr" "$_lpr" "$_lids" 2>/dev/null </dev/null \
     | sed 's/^/fleet-stop: /'
 fi
 

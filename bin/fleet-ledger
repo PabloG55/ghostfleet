@@ -27,7 +27,10 @@
 #   answer <id> [--option <k>] [<answer>]
 #                      the ledger's half of answering an item for the person: a question is
 #                      answered, a request held for them is the session's move again. It does
-#                      NOT tell the session; send it the answer as a message (the phone does both)
+#                      NOT tell the session; send it the answer as a message (the phone does both).
+#                      The answer is the person's OWN words: it is recorded as the owner's
+#                      decision, which never decays. Work done because of it is proof, for
+#                      `close`, which records no decision of theirs
 #
 # The last three are the mod's tools from Bash, for a session older than the tools: the mod
 # registers them once, at session start, and /reload-plugins does not register them again.
