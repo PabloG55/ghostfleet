@@ -507,6 +507,20 @@ ensure_governor() {
   printf '%s\n' "$ver" > "$verf"
 }
 
+# The profile's shared MCP server (bin/fleet-mcp). Where launchd or systemd --user runs it,
+# they keep it up and this returns at the pidfile; where neither exists it runs from a
+# pidfile alone, and entering a project is what brings a dead one back. Shell first, so the
+# common case costs a kill -0 and no node; a profile that was never wired is left alone.
+ensure_mcp() {
+  local prof; prof="$(basename "$CFG_DIR")"
+  case "$prof" in .claude) prof=work ;; .claude-*) prof="${prof#.claude-}" ;; *) return 0 ;; esac
+  local d="${CLAUDE_FLEET_MCP_DIR:-$HOME/.config/ghostfleet/mcp}/$prof"
+  [ -f "$d/state.json" ] && [ -f "$d/key" ] || return 0
+  [ -f "$d/pid" ] && kill -0 "$(cat "$d/pid" 2>/dev/null)" 2>/dev/null && return 0
+  [ -x "$BIN_DIR/fleet-mcp" ] || return 0
+  ( "$BIN_DIR/fleet-mcp" ensure --profile "$prof" >/dev/null 2>&1 & )
+}
+
 # Split the grid's "<cwd><US><name><US><agent>" choice. Every field after the cwd is
 # OPTIONAL, because a grid that predates it sends fewer — grid_loop re-runs node each
 # pass, but the screen you are LOOKING at keeps its old code until you leave and
@@ -601,6 +615,7 @@ enter_master() {
   fi
   tm_wire                                               # refresh bindings/status on the live server
   ensure_governor                                       # budget backpressure for this fleet (non-Claude, singleton)
+  ensure_mcp                                            # the profile's shared MCP server, where nothing else supervises it
   # master's status-left names the project it leads + its live worker count
   # (project/socket baked in as literals; #() runs the helper on the status interval)
   TM set-option -t master status-left \

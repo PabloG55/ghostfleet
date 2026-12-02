@@ -6,6 +6,33 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**One fleet MCP server per profile, and the browser tool only for a session that uses it.**
+Every Claude session used to start its own copy of the fleet's MCP server and of the browser
+tool (three processes each, with a telemetry watchdog), and keep them for its whole life — and
+a session's copy kept the code it started with after a `cf-sync`. Now `install.sh` points each
+profile at one shared server on `127.0.0.1` (`fleet-mcp`), which:
+
+- **acts as the calling session on every call**: the session's own fleet, slot, profile and
+  checkout ride on each request, and the call runs with exactly those, so two sessions of two
+  fleets get their own fleet's answer, and a session of another profile is refused by name.
+- **needs a per-profile key** that the profile's config carries, and refuses a web page, any
+  other host name, and another profile's sessions. It is not a sandbox against programs running
+  as you; docs/OPERATIONS.md says what it does and does not keep out.
+- **starts the browser tool on first call, one per session**, lists its tools from a cache so a
+  session that never calls it starts nothing, stops it after 10 minutes without a call, and
+  switches its telemetry watchdog off. `fleet-mcp lazy add <name>` does the same for any other
+  heavy server you configured.
+- **is kept up by launchd or `systemd --user`** (or a pidfile), and restarts on its own new
+  code after a `cf-sync`. When it is down anyway, a fleet tool call starts it again and tells
+  the session to repeat the call, instead of only `ECONNREFUSED`. A session that starts at
+  that moment waits for it, rather than going without its fleet tools until it is reopened.
+- **leaves a profile alone** once you run `fleet-mcp shared off --profile <p>`, a setting kept on
+  the machine: install then does not open that profile's `.claude.json`. Nothing is off by
+  default, so a machine whose only profile is `~/.claude` gets the shared server.
+
+codex, opencode, agy and cursor stay on the stdio server, since each keeps one config for every
+profile. A session open before the install keeps its stdio servers until it is reopened.
+
 **A message to a working session reaches the turn that is running, at its next step.** Since
 #15 every send to a busy session waited for its turn to end, so a correction ("stop using that
 file") arrived after the work it was meant to change. Now a send from the phone, the web

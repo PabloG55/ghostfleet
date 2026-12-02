@@ -4,6 +4,13 @@
     "PostToolUse": [{
       "matcher": "mcp__.*__authenticate",
       "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/login-capture.mjs\"", "timeout": 5 }]
+    }],
+    "SessionStart": [{
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/../../mcp/fleet-mcp-shared.mjs\" down-hook", "timeout": 15 }]
+    }],
+    "PostToolUseFailure": [{
+      "matcher": "mcp__.*",
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/../../mcp/fleet-mcp-shared.mjs\" down-hook", "timeout": 15 }]
     }]
   }
 }

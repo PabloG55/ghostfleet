@@ -394,7 +394,7 @@ calling a signal reliable. The event bridge, the piece that was missing, landed 
 
 | agent | where | how |
 |---|---|---|
-| claude | `<config dir>/.claude.json`, **once per profile** | `claude mcp add -s user` (or jq, if the CLI is absent) |
+| claude | `<config dir>/.claude.json`, **once per profile** | `fleet-mcp wire`: one shared HTTP server per profile (docs/OPERATIONS.md), stdio as the fallback |
 | codex | `~/.codex/config.toml`, **once, globally** | `codex mcp add ghostfleet -- node <server>`, then an `env_vars` line by hand (since 2026-11-10) |
 | opencode | `~/.config/opencode/opencode.jsonc`, **once, globally** | jq — not `opencode mcp add`, see below |
 
@@ -470,8 +470,8 @@ codex since 2026-11-10 (codex-cli 0.166.0: its `$` picker lists it, and
 `$ghostfleet-orchestrate` puts it into the turn), so opencode is the one left with the tools
 and without the instructions for using them.
 
-**Already-running sessions do not gain the tools.** An MCP server is spawned once per
-session and lives as long as it, so a session open when the installer ran keeps the server
+**Already-running sessions do not gain the tools.** A stdio MCP server is spawned once per
+session and lives as long as it, and Claude reads its MCP config only at start, so a session open when the installer ran keeps the server
 it started with. `install.sh` says this in its own output, because the person who needs it
 has usually just re-run the installer to fix exactly this.
 

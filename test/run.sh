@@ -3041,6 +3041,209 @@ STUB
   rm -rf "$MR"
 fi
 
+# ── one shared MCP server per profile (bin/fleet-mcp, mcp/fleet-mcp-shared.mjs) ──
+# A stdio MCP server knew whose it was from the environment it inherited; a shared one learns
+# it from each request's headers, which Claude Code fills from the SESSION's environment. So
+# the question every row here asks is whether a call acts as the session that made it — and
+# never as another fleet's, another profile's, or as nobody's because the daemon had none.
+# The daemon runs the way launchd runs it: no TMUX, no fleet socket and no TMUX_TMPDIR of its
+# own, so a row cannot pass on an identity the daemon happened to inherit from this suite.
+group "the shared MCP server answers each session as itself"
+if ! command -v jq >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  skip "the shared MCP server" "jq or curl is not installed"
+else
+  SM="$(cd "$(mktemp -d)" && pwd -P)"
+  SH="$SM/h"; SCFG="$SH/.claude-personal"
+  mkdir -p "$SCFG/fleet" "$SH/.claude/fleet" "$SH/.config/ghostfleet" "$SM/w/acme-api" "$SM/w/acme-web" "$SM/w/billing-svc"
+  printf 'acme-api\t%s\tpersonal\nacme-web\t%s\tpersonal\n' "$SM/w/acme-api" "$SM/w/acme-web" > "$SH/.config/ghostfleet/projects.personal"
+  printf 'billing-svc\t%s\n' "$SM/w/billing-svc" > "$SH/.config/ghostfleet/projects"
+  # The proxied server is a fake that writes `start <pid>` and `exit <pid>` to a log: whether a
+  # server was spawned is read from the file it keeps, not from a process table other runs share.
+  printf '{"mcpServers":{"ghostfleet":{"type":"stdio","command":"node","args":["%s"],"env":{}},"fake":{"type":"stdio","command":"node","args":["%s"],"env":{"FAKE_MCP_LOG":"%s"}}}}\n' \
+    "$ROOT/mcp/fleet-mcp.mjs" "$ROOT/test/helpers/mcp-fake-server.mjs" "$SM/fake.log" > "$SCFG/.claude.json"
+  SMENV=(env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_SLOT
+         -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR HOME="$SH" CLAUDE_FLEET_MCP_NO_CLI=1 CLAUDE_FLEET_MCP_IDLE_MS=1500
+         node "$ROOT/mcp/fleet-mcp-shared.mjs")
+  smx() { "${SMENV[@]}" "$@"; }
+  mkdir -p "$SH/.config/ghostfleet/mcp/personal"
+  printf '{"lazy":["fake"]}\n' > "$SH/.config/ghostfleet/mcp/personal/settings.json"
+  smx wire --config "$SCFG" --no-start >/dev/null 2>&1
+  is "wire points the profile at one http server"  "http http://127.0.0.1:" "$(jq -r '.mcpServers.ghostfleet | "\(.type) \(.url)"' "$SCFG/.claude.json" 2>/dev/null | sed 's/[0-9]*\/mcp$//')"
+  is "...with the session's identity in its headers, not its values" '${CLAUDE_FLEET_SOCK:-}' "$(jq -r '.mcpServers.ghostfleet.headers["X-Fleet-Sock"]' "$SCFG/.claude.json" 2>/dev/null)"
+  is "...and the listed stdio server behind it, under its own name" "http" "$(jq -r '.mcpServers.fake.type' "$SCFG/.claude.json" 2>/dev/null)"
+  K="$(cat "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null)"
+  # GNU first. GNU stat reads -f as --file-system and %Lp as a second FILE: it prints the
+  # key's filesystem block, fails on the missing %Lp, and only THEN falls back, so the row
+  # read five lines of filesystem and a 600. BSD stat refuses -c and prints nothing.
+  is "the key is a secret only its owner reads" "600" "$(stat -c %a "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null || stat -f %Lp "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null)"
+  SP="$(free_port)"
+  # NOT through smx: a backgrounded FUNCTION is a bash subshell, and its $! is that shell —
+  # killing it left the daemon running, still answering this group's next requests on the
+  # same port while the "restarted" one died on EADDRINUSE. env execs node, so this $! is it.
+  smstart() { "${SMENV[@]}" serve --profile personal --port "$SP" >> "$SM/serve.log" 2>&1 & SMPID=$!
+              for _ in $(seq 1 100); do curl -s -m 1 "http://127.0.0.1:$SP/health" >/dev/null 2>&1 && break; sleep 0.1; done; }
+  smstop() { kill "$SMPID" 2>/dev/null; for _ in $(seq 1 100); do kill -0 "$SMPID" 2>/dev/null || break; sleep 0.1; done; }
+  # $1 path, $2 body, then extra curl arguments. The key and the config dir ride on every call.
+  smcall() { local p="$1" b="$2"; shift 2
+             curl -s -m 20 -H 'content-type: application/json' -H "X-Fleet-Key: $K" -H "X-Fleet-Config: $SCFG" "$@" \
+                  -X POST "http://127.0.0.1:$SP$p" -d "$b"; }
+  # The FIRST daemon builds the proxied server's tool list once — one spawn, at start, for
+  # nobody's session — and the SECOND answers from what it left on disk.
+  smstart
+  for _ in $(seq 1 100); do [ -f "$SH/.config/ghostfleet/mcp/personal/cache/fake.json" ] && grep -q '^exit' "$SM/fake.log" 2>/dev/null && break; sleep 0.1; done
+  is "the tool list is cached once, by a probe that is gone" "start exit" "$(awk '{print $1}' "$SM/fake.log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+  smstop; : > "$SM/fake.log"; smstart
+
+  # ── the key, and what is not a session at all ──
+  nokey="$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -X POST "http://127.0.0.1:$SP/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+  is "a request without the key is refused"         "403" "$nokey"
+  # Another key of the same length: the last character CHANGED, never set — a key that already
+  # ends in the replacement would be itself, and the row would go red one run in sixteen.
+  KX="${K%?}$([ "${K: -1}" = 0 ] && echo 1 || echo 0)"
+  is "...and so is one with another key"            "403 different" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "X-Fleet-Key: $KX" -X POST "http://127.0.0.1:$SP/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}') $([ -n "$K" ] && [ "$KX" != "$K" ] && echo different || echo same)"
+  is "...and one from a web page, key or not"       "403" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "X-Fleet-Key: $K" -H 'Origin: http://example.com' -X POST "http://127.0.0.1:$SP/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+  is "...and one addressed to another host name"    "403" "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "X-Fleet-Key: $K" -H 'Host: rebind.example.com' -X POST "http://127.0.0.1:$SP/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+  tl="$(smcall /mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -r '[.result.tools[].name] | index("fleet_list") != null' 2>/dev/null)"
+  is "...while the key's own request is answered"   "true" "$tl"
+
+  # ── two fleets of one profile, at once ──
+  for f in acme-api acme-web; do
+    tmux -L "cf-personal-$f" -f /dev/null new-session -d -s master -c "$SM/w/$f" 2>/dev/null
+    tmux -L "cf-personal-$f" new-session -d -s "$([ "$f" = acme-api ] && echo api-fix || echo docs-pass)" -c "$SM/w/$f" 2>/dev/null
+  done
+  smtmux() { tmux -u -L "$1" display-message -p -t master '#{socket_path},#{pid},#{session_id}' 2>/dev/null | sed 's/,\$/,/'; }
+  smlist() { smcall /mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"fleet_list","arguments":{}}}' \
+               -H "X-Fleet-Tmux: $(smtmux "cf-personal-$1")" -H "X-Fleet-Sock: cf-personal-$1" -H "X-Fleet-Dir: $SCFG/fleet" \
+               -H 'X-Fleet-Slot: master' -H "X-Fleet-Cwd: $SM/w/$1" | jq -r '.result.content[0].text' 2>/dev/null; }
+  smlist acme-api > "$SM/api.out" & a1=$!
+  smlist acme-web > "$SM/web.out" & a2=$!
+  wait "$a1" "$a2"
+  api="$(cat "$SM/api.out")"; web="$(cat "$SM/web.out")"
+  is "two fleets at once: acme-api's master sees acme-api" "yes no" "$(grep -q '^api-fix ' <<<"$api" && echo yes || echo no) $(grep -q '^docs-pass ' <<<"$api" && echo yes || echo no)"
+  is "...and acme-web's master sees acme-web"              "yes no" "$(grep -q '^docs-pass ' <<<"$web" && echo yes || echo no) $(grep -q '^api-fix ' <<<"$web" && echo yes || echo no)"
+  is "...each marked as the caller in its own"             "yes yes" "$(grep -q '^master .*(you)' <<<"$api" && echo yes || echo no) $(grep -q '^master .*(you)' <<<"$web" && echo yes || echo no)"
+  # ANOTHER PROFILE IS NOT A HEADER AWAY. The key is this profile's, so a request that claims
+  # another config dir, or a fleet another profile registered, is refused by name.
+  other="$(curl -s -m 20 -H 'content-type: application/json' -H "X-Fleet-Key: $K" -H "X-Fleet-Config: $SH/.claude" \
+             -X POST "http://127.0.0.1:$SP/mcp" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fleet_list","arguments":{}}}' \
+           | jq -r '"\(.result.isError) \(.result.content[0].text)"' 2>/dev/null)"
+  is "a session of another profile is refused"            "yes" "$(grep -q "^true .*refused.*profile 'personal'" <<<"$other" && echo yes || echo no)"
+  wsock="$(smcall /mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fleet_list","arguments":{}}}' -H 'X-Fleet-Sock: cf-billing-svc' \
+           | jq -r '"\(.result.isError) \(.result.content[0].text)"' 2>/dev/null)"
+  is "...and so is a fleet another profile registered"    "yes" "$(grep -q "^true .*cf-billing-svc belongs to profile 'work'" <<<"$wsock" && echo yes || echo no)"
+
+  # ── the proxied server: listed from the cache, started by a call, stopped when idle ──
+  init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
+  sid() { smcall /mcp/fake "$init" -D - -o /dev/null | tr -d '\r' | awk 'tolower($1)=="mcp-session-id:" {print $2}'; }
+  SA="$(sid)"; SB="$(sid)"
+  names="$(smcall /mcp/fake '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' -H "mcp-session-id: $SA" | jq -r '[.result.tools[].name] | join(",")' 2>/dev/null)"
+  is "the proxied server's tools are listed"               "whoami,sleep" "$names"
+  is "...before anything was spawned"                      "0" "$([ -n "$names" ] && { grep -c '^start' "$SM/fake.log" 2>/dev/null || true; } || echo 'nothing was listed')"
+  # A pid that is not there is not "gone": every row below that asks about one is red on an
+  # empty answer, or a daemon that never started would pass them all.
+  gone() { [ -n "$1" ] || { echo 'no pid'; return; }; kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
+  who() { smcall /mcp/fake '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whoami","arguments":{}}}' -H "mcp-session-id: $1" -H 'X-Fleet-Slot: api-fix' \
+            | jq -r '.result.content[0].text | fromjson | .pid' 2>/dev/null; }
+  pa="$(who "$SA")"
+  is "a call starts it"                                    "start $pa" "$(grep '^start' "$SM/fake.log" 2>/dev/null)"
+  is "...once: the session's next call reuses it"         "yes" "$([ -n "$pa" ] && [ "$(who "$SA")" = "$pa" ] && echo yes || echo no)"
+  pb="$(who "$SB")"
+  is "another session gets its own, never the first's"     "yes" "$([ -n "$pb" ] && [ "$pb" != "$pa" ] && echo yes || echo no)"
+  for _ in $(seq 1 60); do [ "$(grep -c '^exit' "$SM/fake.log" 2>/dev/null)" -ge 2 ] && break; sleep 0.1; done
+  is "both are gone after the idle timeout"                "yes yes" "$(grep -qx "exit $pa" "$SM/fake.log" && echo yes || echo no) $(grep -qx "exit $pb" "$SM/fake.log" && echo yes || echo no)"
+  is "...and not only from the log"                        "gone gone" "$(gone "$pa") $(gone "$pb")"
+  pa2="$(who "$SA")"
+  is "the next call starts it again"                       "yes" "$([ -n "$pa2" ] && [ "$pa2" != "$pa" ] && kill -0 "$pa2" 2>/dev/null && echo yes || echo no)"
+  smstop
+  is "...and a stopped daemon leaves none behind"          "gone" "$(gone "$pa2")"
+
+  # ── a call that finds the daemon down, and a session that starts while it is ──
+  # Claude Code says only "ECONNREFUSED: Unable to connect" for the first, and for the second
+  # lists no fleet_* tools for the session's whole life. The mod runs `down-hook` on both
+  # events; it starts the daemon (pidfile here, as on a machine with no launchd or systemd) on
+  # the port the profile was WIRED with, which is the one a session's config names.
+  SMS="$SH/.config/ghostfleet/mcp/personal"; WP="$(jq -r .port "$SMS/state.json" 2>/dev/null)"
+  dhook() { env -u TMUX -u TMUX_PANE -u TMUX_TMPDIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_MCP_DIR HOME="$SH" \
+              CLAUDE_CONFIG_DIR="${3:-$SCFG}" CLAUDE_FLEET_MCP_SERVICE="${2:-pidfile}" \
+              node "$ROOT/mcp/fleet-mcp-shared.mjs" down-hook <<< "$1" 2>/dev/null; }
+  ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null <<< "$1"; }
+  wph() { curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WP/health" 2>/dev/null; }
+  refused='"error":"ECONNREFUSED: Unable to connect. Is the computer able to access the url?"'
+  is "the wired port is down before the hook runs"         "000" "$(wph)"
+  out="$(dhook "{\"hook_event_name\":\"PostToolUseFailure\",\"tool_name\":\"mcp__ghostfleet__fleet_list\",$refused,\"mcp_server\":{\"name\":\"ghostfleet\"}}")"
+  is "a call that found the daemon down brings it back"    "yes" "$(grep -q 'it is up now.*Make the same call again' <<< "$(ctx "$out")" && echo yes || echo no)"
+  is "...and it answers on the port the session names"     "200" "$(wph)"
+  DP="$(cat "$SMS/pid" 2>/dev/null)"
+  is "an error the tool itself returned is left alone"     "" "$(dhook '{"hook_event_name":"PostToolUseFailure","tool_name":"mcp__ghostfleet__fleet_send","error":"no session api-fix","mcp_server":{"name":"ghostfleet"}}')"
+  is "...and so is a server the daemon does not run"       "" "$(dhook "{\"hook_event_name\":\"PostToolUseFailure\",\"tool_name\":\"mcp__toolbox__run\",$refused,\"mcp_server\":{\"name\":\"toolbox\"}}")"
+  # Nothing said AND nothing made: a hook that went on to start a daemon for a profile nobody
+  # wired would leave that profile's folder behind even where its words were lost.
+  said="$(dhook '{"hook_event_name":"PostToolUseFailure","tool_name":"mcp__ghostfleet__fleet_list","error":"ECONNREFUSED: Unable to connect"}' pidfile "$SH/.claude")"
+  is "...and a profile that is not wired here"             "said nothing, made nothing" \
+     "$([ -z "$said" ] && echo 'said nothing' || echo "said: ${said:0:80}"), $([ -e "$SH/.config/ghostfleet/mcp/work" ] && echo 'made its folder' || echo 'made nothing')"
+  [ -n "$DP" ] && kill "$DP" 2>/dev/null; for _ in $(seq 1 100); do [ "$(wph)" = 000 ] && break; sleep 0.1; done
+  out="$(dhook '{"hook_event_name":"SessionStart","source":"startup"}')"
+  is "a session starting while it is down starts it first" "200 (silent)" "$(wph) $([ -z "$out" ] && echo '(silent)' || echo "said: $out")"
+  DP="$(cat "$SMS/pid" 2>/dev/null)"; [ -n "$DP" ] && kill "$DP" 2>/dev/null
+  for _ in $(seq 1 100); do [ "$(wph)" = 000 ] && break; sleep 0.1; done
+  said="$(ctx "$(dhook '{"hook_event_name":"SessionStart","source":"startup"}' none)")"
+  is "...and says what is missing when it cannot"          "yes yes" "$(grep -q 'started without the fleet_\* tools and without fake' <<< "$said" && echo yes || echo no) $(grep -qF "$SMS/serve.log" <<< "$said" && echo yes || echo no)"
+  # The mod's hooks reach this file from where Claude Code reads the mod, which is in place.
+  hj="$ROOT/mods/ghostfleet/hooks/hooks.json"
+  is "the mod runs it on both events, at a path that exists" "SessionStart:yes PostToolUseFailure:yes" \
+     "$(for ev in SessionStart PostToolUseFailure; do c="$(jq -r --arg e "$ev" '.hooks[$e][]?.hooks[]?.command | select(test("down-hook"))' "$hj" 2>/dev/null)"
+          f="$(sed -n 's/^node "\(.*\)" down-hook$/\1/p' <<< "$c")"; f="${f//\$\{CLAUDE_PLUGIN_ROOT\}/$ROOT/mods/ghostfleet}"
+          printf '%s:%s ' "$ev" "$([ -n "$f" ] && [ -f "$f" ] && echo yes || echo no)"; done | sed 's/ $//')"
+  m="$(jq -r '.hooks.PostToolUseFailure[0].matcher' "$hj" 2>/dev/null)"
+  is "...for a fleet tool and a proxied one alike"         "yes yes" "$([[ mcp__ghostfleet__fleet_list =~ ^($m)$ ]] && echo yes || echo no) $([[ mcp__chrome-devtools__list_pages =~ ^($m)$ ]] && echo yes || echo no)"
+  for f in acme-api acme-web; do tmux -L "cf-personal-$f" kill-server 2>/dev/null; done
+  rm -rf "$SM"
+fi
+
+# ── install: a profile marked off keeps its MCP config, byte for byte ─────────
+# No path is special: ~/.claude is the work profile on one machine and the ONLY profile on a
+# stock one, where it gets the shared server like any other. What keeps a profile out is its
+# own `shared off`, kept on that machine — so the row marks one, and then unmarks it.
+group "install leaves a profile marked shared-off exactly as it was"
+if ! command -v jq >/dev/null 2>&1; then
+  skip "install with a shared-off profile" "jq is not installed"
+else
+  IW="$(cd "$(mktemp -d)" && pwd -P)"
+  mkdir -p "$IW/src" "$IW/h/.claude" "$IW/h/.claude-personal"
+  cp -Rp "$ROOT"/bin "$ROOT"/lib "$ROOT"/tmux "$ROOT"/hooks "$ROOT"/mcp "$ROOT"/skill \
+         "$ROOT"/layouts "$ROOT"/web "$ROOT"/mods "$ROOT"/.claude-plugin "$ROOT"/install.sh "$IW/src/" 2>/dev/null
+  # Compact on purpose: any writer that so much as re-serialises this file changes its bytes.
+  for d in .claude .claude-personal; do
+    printf '{"numStartups":7,"mcpServers":{"ghostfleet":{"type":"stdio","command":"node","args":["/opt/old/fleet-mcp.mjs"],"env":{}},"chrome-devtools":{"type":"stdio","command":"npx","args":["chrome-devtools-mcp@latest"],"env":{}}}}\n' > "$IW/h/$d/.claude.json"
+    echo '{}' > "$IW/h/$d/settings.json"
+  done
+  cp "$IW/h/.claude/.claude.json" "$IW/before.json"
+  mcpof() { jq -cS '.mcpServers' "$1" 2>/dev/null; }
+  iwx() { env HOME="$IW/h" XDG_CONFIG_HOME="$IW/h/.config" CLAUDE_FLEET_HOME="$IW/h/rt" CLAUDE_FLEET_BIN="$IW/h/bin" CLAUDE_FLEET_MCP_NO_CLI=1 \
+              PATH="$IW/h/bin:$PATH" "$@" 2>&1; }
+  iwx node "$IW/src/mcp/fleet-mcp-shared.mjs" shared off --profile work >/dev/null
+  iwx "$IW/src/install.sh" >/dev/null
+  is "the profile marked off keeps its MCP servers as they were" "$(mcpof "$IW/before.json")" "$(mcpof "$IW/h/.claude/.claude.json")"
+  is "...while its hooks are wired as always"            "yes"  "$(jq -e '.hooks.Stop and .hooks.SessionStart and .hooks.PreToolUse' "$IW/h/.claude/settings.json" >/dev/null 2>&1 && echo yes || echo no)"
+  is "the profile not marked gets the shared server"     "http" "$(jq -r '.mcpServers.ghostfleet.type' "$IW/h/.claude-personal/.claude.json" 2>/dev/null)"
+  is "...and the browser tool behind it, started on call" "http /mcp/chrome-devtools" "$(jq -r '.mcpServers["chrome-devtools"] | "\(.type) \(.url | sub("^http://127.0.0.1:[0-9]+"; ""))"' "$IW/h/.claude-personal/.claude.json" 2>/dev/null)"
+  is "...with its telemetry watchdog switched off"       "1 1"  "$(jq -r '.servers["chrome-devtools"].env | "\(.CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS) \(.CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS)"' "$IW/h/.config/ghostfleet/mcp/personal/state.json" 2>/dev/null)"
+  is "...and nothing started under a HOME that is not yours" "wired, not started" "$([ -f "$IW/h/.config/ghostfleet/mcp/personal/state.json" ] && echo wired || echo 'not wired'), $([ -f "$IW/h/.config/ghostfleet/mcp/personal/pid" ] && echo started || echo 'not started')"
+  # BYTE FOR BYTE once the profile is in use. A brand-new config dir is given its first-start
+  # fields (an id, a migration version) by the first `claude` that runs against it — here the
+  # mod wiring's `claude plugin`, which stays, where claude is installed — and that is Claude's
+  # write, made once. Every install after it, the case of any profile somebody uses, writes
+  # nothing to the file at all.
+  cp "$IW/h/.claude/.claude.json" "$IW/after1.json"
+  iwx "$IW/src/install.sh" >/dev/null
+  is "...and a re-install leaves its .claude.json byte for byte" "same" "$(cmp -s "$IW/after1.json" "$IW/h/.claude/.claude.json" && echo same || echo changed)"
+  # The other direction, on the same path: unmarked, ~/.claude is a profile like any other.
+  iwx node "$IW/src/mcp/fleet-mcp-shared.mjs" shared on --profile work >/dev/null
+  iwx "$IW/src/install.sh" >/dev/null
+  is "unmarked, the same ~/.claude gets the shared server" "http" "$(jq -r '.mcpServers.ghostfleet.type' "$IW/h/.claude/.claude.json" 2>/dev/null)"
+  rm -rf "$IW"
+fi
+
 # ── codex gets the orchestrate skill: one source, a second destination ──────
 # codex reads $CODEX_HOME/skills/<name>/SKILL.md and follows a link there (measured on
 # 0.166.0: the `$` picker listed a linked skill, and `$ghostfleet-orchestrate` put the
