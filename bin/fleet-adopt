@@ -63,8 +63,19 @@ LIVE_MAP="$(ps -eo pid=,args= 2>/dev/null | awk '
         print $(i+1) "\t" $1 }' | sort -u)"
 live_pid() { printf '%s' "$LIVE_MAP" | awk -F'\t' -v i="$1" '$1==i{print $2; exit}'; }
 
-# portable file mtime: BSD/macOS `stat -f`, GNU/Linux `stat -c`
-_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+# portable file mtime, GNU first, digits only. `A || B` is NOT a fallback here: on GNU/Linux
+# `stat -f %m FILE` is --file-system, reads %m as a second FILE, succeeds on the real one
+# (printing filesystem status to stdout) and fails on %m, so the `||` appends the right epoch
+# to several lines of garbage. Each form is tried alone and believed only if it is an epoch;
+# bin/fleet-hibernate's mtime() has the full account. Still prints 0 when neither answers.
+_mtime() {
+  local m
+  m="$(stat -c %Y "$1" 2>/dev/null)"
+  case "$m" in ''|*[!0-9]*) ;; *) printf '%s\n' "$m"; return 0 ;; esac
+  m="$(stat -f %m "$1" 2>/dev/null)"
+  case "$m" in ''|*[!0-9]*) ;; *) printf '%s\n' "$m"; return 0 ;; esac
+  echo 0
+}
 enc() { printf '%s' "$1" | sed 's#[/.]#-#g'; }
 ENC_ROOT="$(enc "$ROOT")"
 has_turns() { grep -qE '"type":[[:space:]]*"(user|assistant)"' "$1" 2>/dev/null; }

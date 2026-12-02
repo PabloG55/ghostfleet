@@ -33741,6 +33741,69 @@ else
 fi
 
 
+group "a file's mtime is one epoch, under a GNU-shaped stat too"
+# bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right
+# on macOS and wrong on GNU/Linux: there `-f` is --file-system, %m is read as a second file,
+# the real one SUCCEEDS and prints filesystem status, and the `||` appends the epoch to it.
+# See the comment above mtime() in bin/fleet-hibernate. Every row runs the real code twice,
+# on the host's own stat and under test/helpers/shims/stat (GNU's argument shape), because
+# only the second can fail on a Mac.
+GM="$(mktemp -d "$TEST_RUNS.$$.gm.XXXXXX")"
+# The shim's filesystem line is constant, which would let an unchanged file compare equal to
+# itself even through the bug. On a real Linux box that line carries block counts that move
+# on every call, so this one counts up: a second stat of the same file is a different string.
+SHIMS="$GM/shims"; mkdir -p "$SHIMS"
+cat > "$SHIMS/stat" <<STAT
+#!/bin/sh
+case "\$1" in
+  -f) n=\$(cat "$GM/free" 2>/dev/null || echo 0); echo \$((n+1)) > "$GM/free"
+      echo "  File: \"\$3\"  Free: \$n"; echo "stat: cannot read file system information for '%m'" >&2; exit 1 ;;
+  *) exec "$ROOT/test/helpers/shims/stat" "\$@" ;;
+esac
+STAT
+chmod +x "$SHIMS/stat"
+# the callers, lifted from the files that ship so a rename cannot leave the row green
+{ echo 'set -u'; sed -n -e '/^_mtime() {.*}$/p' -e '/^_mtime() {$/,/^}$/p' "$ROOT/bin/ghostfleet"
+  sed -n '/^maybe_reexec() {/,/^}/p' "$ROOT/bin/ghostfleet"
+  sed -n '/^ensure_governor() {/,/^}/p' "$ROOT/bin/ghostfleet"; } > "$GM/lib.sh"
+printf '#!/bin/sh\necho REEXECED\n' > "$GM/self"; chmod +x "$GM/self"
+printf '#!/bin/sh\necho started >> "%s/starts"\nexec sleep 30\n' "$GM" > "$GM/fleet-governor"; chmod +x "$GM/fleet-governor"
+for gm_mode in host gnu; do
+  gm_path="$PATH"; [ "$gm_mode" = gnu ] && gm_path="$SHIMS:$PATH"
+  # the control plane: unchanged -> stays, changed -> re-execs
+  touch -t 202001010000 "$GM/self"
+  gm_run() { PATH="$gm_path" bash -c '_clear() { :; }; . "$1/lib.sh"; src="$1/self"; SELF_MTIME="$(_mtime "$src")"
+      [ "${2:-}" = touch ] && touch -t 202101010000 "$src"; maybe_reexec; echo STAYED' _ "$GM" "${1:-}" 2>/dev/null; }
+  is "mtime($gm_mode): the control plane does not re-exec an unchanged file" "STAYED" "$(gm_run)"
+  is "mtime($gm_mode): ...and does re-exec one that changed" "REEXECED" "$(gm_run touch)"
+  is "mtime($gm_mode): _mtime is one line holding one epoch" "1" \
+     "$(PATH="$gm_path" bash -c '. "$1/lib.sh"; _mtime "$1/self"' _ "$GM" | grep -cE '^[0-9]+$')"
+  is "mtime($gm_mode): ...and 0 for a file that is not there" "0" \
+     "$(PATH="$gm_path" bash -c '. "$1/lib.sh"; _mtime "$1/nope"' _ "$GM")"
+  # the governor: an unchanged one is kept, a changed one restarted, and the version it
+  # records is a number rather than a paragraph
+  rm -rf "$GM/fleet" "$GM/starts"; mkdir -p "$GM/fleet"; touch -t 202001010000 "$GM/fleet-governor"
+  gm_gov() { PATH="$gm_path" CLAUDE_FLEET_GOVERNOR=on bash -c '. "$1/lib.sh"; CFG_DIR="$1"; PROJECT=p; BIN_DIR="$1"; SOCK=cf-p
+      ensure_governor' _ "$GM" 2>/dev/null; sleep 0.3; }
+  gm_gov; gm_gov
+  is "mtime($gm_mode): an unchanged governor is not restarted" "1" "$(grep -c started "$GM/starts" 2>/dev/null || true)"
+  is "mtime($gm_mode): ...and its recorded version is one epoch" "1" \
+     "$(grep -cE '^[0-9]+$' "$GM/fleet/p.governor.ver" 2>/dev/null || true)"
+  touch -t 202101010000 "$GM/fleet-governor"; gm_gov
+  is "mtime($gm_mode): ...but a changed one is" "2" "$(grep -c started "$GM/starts" 2>/dev/null || true)"
+  gm_pid="$(cat "$GM/fleet/p.governor.pid" 2>/dev/null)"
+  case "$gm_pid" in ''|*[!0-9]*) ;; *) kill "$gm_pid" 2>/dev/null ;; esac
+  # fleet-adopt: a recent conversation under the root is found
+  GA="$GM/adopt-$gm_mode"; mkdir -p "$GA/home/.claude/projects" "$GA/root"
+  GR="$(cd "$GA/root" && pwd)"; GENC="$(printf '%s' "$GR" | sed 's#[/.]#-#g')"
+  mkdir -p "$GA/home/.claude/projects/$GENC"
+  printf '{"type":"user","cwd":"%s","message":{"content":"hi"}}\n' "$GR" \
+    > "$GA/home/.claude/projects/$GENC/aaaaaaaa-0000-0000-0000-000000000001.jsonl"
+  is "mtime($gm_mode): fleet-adopt finds a conversation it should" "1" \
+     "$(PATH="$gm_path" HOME="$GA/home" "$ROOT/bin/fleet-adopt" "$GR" 2>&1 | grep -c '1 conversation(s)' || true)"
+done
+rm -rf "$GM"
+
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the
 # last group, which made the n/a list below part of whichever group happened to be last — so
