@@ -247,8 +247,19 @@ PROJECTS_CFG="$HOME/.config/ghostfleet/projects"
 # not take effect until you quit and relaunch — and a NEW screen (node) talking to an
 # OLD loop silently drops any new action it prints. Remember our own mtime and re-exec
 # when it changes, but only at the Projects screen (nothing is attached there).
-# portable file mtime: BSD/macOS `stat -f`, GNU/Linux `stat -c`
-_mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
+# portable file mtime, GNU first, digits only. `A || B` is NOT a fallback here: on GNU/Linux
+# `stat -f %m FILE` is --file-system, reads %m as a second FILE, succeeds on the real one
+# (printing filesystem status to stdout) and fails on %m, so the `||` appends the right epoch
+# to several lines of garbage. Each form is tried alone and believed only if it is an epoch;
+# bin/fleet-hibernate's mtime() has the full account. Still prints 0 when neither answers.
+_mtime() {
+  local m
+  m="$(stat -c %Y "$1" 2>/dev/null)"
+  case "$m" in ''|*[!0-9]*) ;; *) printf '%s\n' "$m"; return 0 ;; esac
+  m="$(stat -f %m "$1" 2>/dev/null)"
+  case "$m" in ''|*[!0-9]*) ;; *) printf '%s\n' "$m"; return 0 ;; esac
+  echo 0
+}
 SELF_MTIME="$(_mtime "$src")"
 shopt -s execfail 2>/dev/null || true      # a failed exec must NOT kill the control plane
 maybe_reexec() {
