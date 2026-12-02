@@ -171,8 +171,8 @@ Its files are in `~/.config/ghostfleet/telegram/`:
 | text | your words, as the owner (a `[telegram] ` prefix marks the turn) |
 | a photo, or an image sent as a file | the caption, plus the path of the picture, stored where the phone client's photos go (`<fleet dir>/attach/<socket>.<session>/`), converted to JPEG or PNG when it is not one already |
 | a document of any type, a video or a GIF | the caption, or `(a file, no caption)`, plus a line with the stored path, the original name, the type and the size: `file: <path> (report.pdf, application/pdf, 412 KB)` |
-| a voice note or audio | **with** `config transcribe-cmd`: the words. **Without** it: the path of the audio file, and a note telling the session it may not be able to listen to it and should ask you to type it |
-| a video note | **with** `config transcribe-cmd`: the words, like a voice note. **Without** it: a file, like a video |
+| a voice note or audio | **with** a transcriber (`config transcribe-cmd`, or whisper.cpp on this machine): the words. **Without** one: the path of the audio file, and a note telling the session it may not be able to listen to it and should ask you to type it |
+| a video note | **with** a transcriber: the words, like a voice note. **Without** one: a file, like a video |
 | a reply to an earlier message | at the top, `(replying to an earlier message: "…")` with up to 400 characters of its text or caption, and what it had attached. A photo or a document it had is fetched and delivered too. This covers replies to the bot's own answers |
 | a sticker, a location, a contact… | nothing; the bot replies that it was not delivered |
 
@@ -224,13 +224,29 @@ fleet-telegram config coalesce-ms ''     # back to the default, 3000
 
 Three settings, each off until you set it. You can use any of them without the others.
 
-**`transcribe-cmd` turns a voice note into words.** It takes an audio file as `$1` and prints
-the words. A video note reaches it as an MP4 and a voice note as an Ogg, so the command must
-read both, which `ffmpeg`-based tools do.
+**Voice notes are heard by whisper.cpp on this machine** when it has one — `fleet-jarvis voice
+--install` sets it up, and `fleet-telegram status` says which transcriber is in use. This is
+`fleet-transcribe`, the same transcriber the phone and the desk use, and nothing leaves the
+machine. A long note is cut at its pauses into pieces whisper can hear whole, its silences are
+skipped (with the Silero VAD model the install fetches, ~1 MB), and each piece finds its own
+language, so English said halfway through a Spanish note stays English.
+
+**`transcribe-cmd` replaces it with a command of your own.** It takes an audio file as `$1` and
+prints the words. A video note reaches it as an MP4 and a voice note as an Ogg, so the command
+must read both, which `ffmpeg`-based tools do. `fleet-transcribe "$1"` is the default spelled
+out; `''` goes back to it.
 
 ```bash
-fleet-telegram config transcribe-cmd 'whisper-cli -m ~/models/ggml-base.bin -nt -f "$1"'
+fleet-telegram config transcribe-cmd 'fleet-transcribe "$1"'
 ```
+
+**Whichever one wrote the words, a phrase repeated far past anything said on purpose is cut
+back to one copy and marked** — `[transcripción posiblemente cortada desde ~2:05: «y eso es» se
+repetía]`, or the English equivalent, in the note's language — and the session is told to ask
+you for what came after. whisper.cpp does this over a long pause: it repeats the last phrase
+until its 30-second window ends, and what you said next is lost. `-nt` (no timestamps) makes it
+much likelier, so leave it out of a command of your own. "No, no, no" is not a loop: one word
+has to come ten times in a row, a short phrase five, a sentence three.
 
 **`speak-cmd` answers a voice note with a voice note.** It reads the answer on stdin and writes
 an OGG/Opus file at `$1`. Telegram only plays OGG/Opus as a voice note.

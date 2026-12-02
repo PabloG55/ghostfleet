@@ -2555,7 +2555,7 @@ async function hear(req, res, body) {
   const t0 = Date.now();
   // One at a time: whisper uses every core it is given, and two at once would each take
   // twice as long while the owner waits on both.
-  const run = () => jarvis.transcribeAsync(body, { prompt: vocabulary() });
+  const run = () => jarvis.transcribeAsync(body, { prompt: vocabulary(), log: (line) => log(`voice: ${line}`) });
   const r = await (hearChain = hearChain.then(run, run));
   const ms = Date.now() - t0;
   if (r.error) return send(res, 502, { ok: false, text: r.error });

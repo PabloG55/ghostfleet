@@ -170,8 +170,12 @@ microphone in the background, and the screen says so. Text always works.
 Voice needs whisper.cpp and a model on the Mac — the same transcriber every session's talk
 uses, so it is offered whether or not Jarvis is on. The installer offers them (never by
 `--yes`: it is a ~550 MB download); later, `fleet-jarvis voice --install` does the same —
-Homebrew's `whisper-cpp` and `ggml-large-v3-turbo-q5_0.bin` into `~/.local/share/whisper`.
-Without them the talk button says how to enable voice.
+Homebrew's `whisper-cpp` and `ggml-large-v3-turbo-q5_0.bin` into `~/.local/share/whisper`, and
+the Silero VAD model (~1 MB) beside them, which skips the silences in what you say. Without the
+VAD model voice still works, and a long utterance's silences are not skipped. The phone, the
+desk, Telegram's voice notes and `fleet-transcribe <file>` all hear the same way (see
+"Voice" in [TELEGRAM.md](TELEGRAM.md)). Without whisper.cpp and a model, the talk button says
+how to enable voice.
 
 The same **talk** button is in every session's composer, not only Jarvis's — the same
 loop, aimed at that session instead (see `docs/mobile.md`, *Conversation mode, in every

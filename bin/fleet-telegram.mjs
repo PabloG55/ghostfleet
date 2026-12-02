@@ -60,6 +60,8 @@ import { storePhoto, storeAudio, storeFile, sniffImage, ATTACH_MAX_BYTES, ATTACH
 import { telegramChunks } from '../lib/telegram-format.mjs';
 import { state as codexHookState } from '../lib/codex-hooks.mjs';
 import * as voice from '../lib/voice.mjs';
+import * as J from '../lib/jarvis.mjs';
+import * as T from '../lib/transcribe.mjs';
 
 const SELF = fs.realpathSync(fileURLToPath(import.meta.url));
 const BIN = path.dirname(SELF);
@@ -424,6 +426,9 @@ async function quotedBlock(msg, sec, t) {
 // The message's own part of the prompt: its words, the line of any file it stored, and whether
 // its answer should be spoken back.
 const HEARD = 'your answer will also reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown';
+// What the turn is told when the words carry a cut mark (lib/transcribe.mjs loopGuard): the
+// mark says where; this says what to do about it, so the rest is asked for, not lost.
+const CUT_ASK = 'possibly cut off where the bracketed mark is, so ask the owner what they said from there on';
 const withCaption = (caption, rest) => [caption, rest].filter(Boolean).join('\n\n');
 async function ownContent(msg, text, sec, t) {
   if (text) return { body: redact(text) };
@@ -432,12 +437,13 @@ async function ownContent(msg, text, sec, t) {
     const v = msg.voice || msg.audio || msg.video_note;
     const speaks = Boolean(config().speak_cmd);
     const buf = await fetchLarge(v, sec);
-    const words = redact(await transcribe(buf, msg.video_note ? 'mp4' : 'oga'));
+    const words = redact(await transcribe(buf, msg.video_note ? 'mp4' : 'oga', Number(v.duration) || 0));
     if (words) {
-      log(`voice: ${t.session} <- ${Math.round(buf.length / 1024)} KB, transcribed ${words.length} chars`);
+      const cut = T.CUT_RE.test(words);
+      log(`voice: ${t.session} <- ${Math.round(buf.length / 1024)} KB, transcribed ${words.length} chars${cut ? ', marked as possibly cut off' : ''}`);
       const spoken = speaks && !msg.audio;
       const label = msg.video_note ? 'video note' : 'voice note';
-      return { body: withCaption(caption, `(${label}, transcribed${spoken ? ` — ${HEARD}` : ''}) ${words}`), spoken, note: true };
+      return { body: withCaption(caption, `(${label}, transcribed${cut ? `, ${CUT_ASK}` : ''}${spoken ? ` — ${HEARD}` : ''}) ${words}`), spoken, note: true };
     }
     if (msg.video_note) return { body: caption || '(a video note, no caption)', line: fileLine(buf, { kind: 'video_note', ...v }, t), note: true };
     // Past the voice store's limit or its four containers, it is still a file the owner sent.
@@ -677,21 +683,41 @@ async function deliver(msgs, sec) {
   } else typing(sec);
 }
 
-// A voice note in, its words out, by the owner's own command (`config transcribe-cmd`),
-// run as `/bin/sh -c <cmd> fleet-telegram-transcribe <file>`. The audio sits in a private
-// temp dir for as long as the command runs and no longer. '' when there is no transcriber
-// or it failed — the caller then delivers the file itself.
-async function transcribe(buf, ext = 'oga') {
+// A voice note in, its words out. By the owner's own command when one is set (`config
+// transcribe-cmd`, run as `/bin/sh -c <cmd> fleet-telegram-transcribe <file>`), and otherwise by
+// whisper.cpp on this machine when it has one (`fleet-jarvis voice --install`) — through
+// lib/transcribe.mjs, the same function the phone, the desk and `fleet-transcribe` run, so a long
+// note is heard the same way everywhere. The audio sits in a private temp dir for as long as that
+// runs and no longer. '' when there is no transcriber or it failed — the caller then delivers the
+// file itself.
+//   WHATEVER WROTE THE WORDS, THEY PASS THE LOOP GUARD. A long note came back as one phrase
+// repeated thirteen times and then nothing, and the session it reached had no way to know the
+// rest was missing. A command can be anything, so the guard is applied here, to its output: the
+// run is cut back to one copy and marked with roughly where — `duration` (Telegram's, in
+// seconds) caps that guess, since text alone can only estimate it.
+async function transcribe(buf, ext = 'oga', duration = 0) {
   const cmd = String(config().transcribe_cmd || '');
-  if (!cmd) return '';
+  const here = cmd ? null : J.voiceStatus();
+  if (!cmd && !here.ready) return '';
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-telegram-'));
   const f = path.join(tmp, `voice.${ext}`);
   try {
     fs.writeFileSync(f, buf, { mode: 0o600 });
-    const r = await new Promise((done) => execFile('/bin/sh', ['-c', cmd, 'fleet-telegram-transcribe', f],
-      { encoding: 'utf8', timeout: 180000, maxBuffer: 1 << 20 }, (err, stdout) => done({ err, stdout })));
-    if (r.err) { log(`transcribe-cmd failed: ${r.err.code ?? r.err.message}`); return ''; }
-    return String(r.stdout || '').replace(/\s+/g, ' ').trim();
+    let words = '';
+    if (here) {
+      const r = await T.transcribe({ file: f, bin: here.bin, model: J.whisperModel(), vad: J.vadModel(), vadWhere: J.MODEL_DIR(),
+        lang: 'auto', threads: J.whisperThreads(), log: (line) => log(`transcribe: ${line}`) });
+      if (r.error) { log(`transcribe failed: ${r.error}`); return ''; }
+      words = r.text;
+    } else {
+      const r = await new Promise((done) => execFile('/bin/sh', ['-c', cmd, 'fleet-telegram-transcribe', f],
+        { encoding: 'utf8', timeout: 180000, maxBuffer: 1 << 20 }, (err, stdout) => done({ err, stdout })));
+      if (r.err) { log(`transcribe-cmd failed: ${r.err.code ?? r.err.message}`); return ''; }
+      words = String(r.stdout || '');
+    }
+    const g = T.loopGuard(words.replace(/\s+/g, ' ').trim(), { cap: duration > 0 ? duration : Infinity });
+    for (const c of g.cuts) log(`transcript: a phrase repeated ${c.times} times was cut back to one at ~${T.mmss(c.at)}`);
+    return g.text;
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -1101,7 +1127,8 @@ async function status() {
   say(`outbox:      ${waiting} waiting`);
   const held = Array.isArray(st.pending?.updates) ? st.pending.updates.length : 0;
   if (held) say(`held:        ${held} message${held === 1 ? '' : 's'} waiting to go to the session as one`);
-  say(`transcribe:  ${c.transcribe_cmd ? 'set' : 'not set — voice notes arrive as audio files'}`);
+  const ears = c.transcribe_cmd ? null : J.voiceStatus();
+  say(`transcribe:  ${c.transcribe_cmd ? 'set' : ears.ready ? `whisper.cpp on this machine (${ears.model}${J.vadModel() ? ', with VAD' : ', no VAD model: fleet-jarvis voice --install'})` : 'not set, and no whisper.cpp here (fleet-jarvis voice --install) — voice notes arrive as audio files'}`);
   say(`speak:       ${c.speak_cmd ? 'set' : 'not set — a voice note gets a text answer only'}`);
   say(`voice ack:   ${c.voice_ack ? 'set' : 'not set'}`);
   say(`coalesce:    ${coalesceMs() ? `messages ${coalesceMs()} ms apart or closer go as one turn, none held past ${COALESCE_CAP_MS / 1000}s` : 'off — each message is its own turn'}`);
@@ -1290,6 +1317,7 @@ async function main(argv) {
   fleet-telegram send "<text>" [--file <path>]
   fleet-telegram config secret-cmd '<cmd>'    prints the token ($1=token) or chat id ($1=chat)
   fleet-telegram config transcribe-cmd '<cmd>'  turns $1 (an audio file) into words on stdout
+                                              ('' is whisper.cpp here, through fleet-transcribe)
   fleet-telegram config speak-cmd '<cmd>'     turns stdin into an OGG/Opus voice file at $1
   fleet-telegram config voice-ack '<text>'    sent the moment a voice note arrives ('' turns it off)
   fleet-telegram config voice-tag '<text>'    one-line instruction for Shortcut answers
