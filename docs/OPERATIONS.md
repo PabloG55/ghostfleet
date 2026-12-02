@@ -156,6 +156,81 @@ wins when set, so `CLAUDE_FLEET_AWAKE=off ghostfleet` is a clean one-off. A
 **closed lid still sleeps** either way — the `pmset schedule wake` line above is the only hard
 guarantee across one. `CLAUDE_FLEET_AWAKE=off` inhibits nothing.
 
+## Sessions that sleep (`fleet-hibernate`)
+
+The opposite of the section above: a *session* nobody has typed into for a day is put to sleep
+to give its memory back, and it comes back on the next tap, send or schedule. Its card says
+**Asleep**. Sleeping ends the agent's process and writes `<sock>.<slot>.asleep` in the fleet dir.
+Waking resumes the same conversation in the same folder, under the same name and profile.
+
+**What sleeps.** Only in a profile whose fleet dir holds `hibernate.enabled`:
+
+| | sleeps after | switch |
+|---|---|---|
+| a worker | 24h idle (`--idle-hours N`) | `hibernate.enabled` |
+| a fleet's lead | 24h idle, or the hours written in the file | `hibernate-leads.enabled` too; `<sock>.lead-stays-up` keeps one fleet's lead up |
+| a session never typed into | 24h after it started | as a worker or a lead |
+
+The governor applies the threshold every ten minutes. Under memory pressure its pressure pass
+runs on the tick that sees it and sleeps the oldest first. Nothing that is working, waiting on a
+question, holding queued prompts or running a background task is slept, and Jarvis never is.
+`fleet-hibernate` alone is a dry run that names every session and why. `--json` is the same plan,
+and `--pressure --dry-run` is what the pressure pass would take.
+
+**The work profile never sleeps.** In the default profile's fleet dir (`~/.claude/fleet`) the
+plan is empty and `--apply` and `--pressure` refuse, whatever switch files are there. A wake is
+still allowed there, so a session slept before this rule can come back.
+
+**What is typed comes back.** A draft in the box no longer keeps a session up. Through the
+ghostfleet mod it is read exactly, saved as `<sock>.<slot>.draft` (only its owner can read it),
+and put back in the box on wake, unsent. The session stays up and says why when the draft
+cannot be kept exactly: a paste the box shows only as `[Pasted text #1 …]`, a mod too old to read
+the box, or a codex session. A send that wakes the session does not type into the draft. Through
+the mod the prompt is submitted without touching the box. A paste (`--now`) goes into an empty
+box, and the draft goes back after it.
+
+**A session never typed into** has no conversation to resume, so it is ended. Its wake starts a
+fresh agent in the same folder, with the same name and profile.
+
+**Every delivery wakes first:** `fleet-send`, the MCP `fleet_send`, the phone's send and tap,
+Telegram, a scheduled prompt and a relayed answer. A wake that cannot reach a ready prompt fails
+at once. It ends the pane, keeps the session asleep and gives the sender the reason:
+
+| it met | the reason says |
+|---|---|
+| a logged-out profile (asked before launching, and read off the footer and the login picker) | `the personal profile is logged out: log in with CLAUDE_CONFIG_DIR=~/.claude-personal claude then /login` |
+| the folder-trust dialog | `stalled on the folder-trust dialog for ~/gf-demo/acme-api — trust it once by hand (start claude there under the personal profile and answer it), then wake again` |
+| first-run setup | `the personal profile has not finished first-run setup — run CLAUDE_CONFIG_DIR=~/.claude-personal claude once by hand, then wake again` |
+| the bypass-permissions acceptance | `… has not accepted bypass-permissions mode — run … claude --dangerously-skip-permissions once by hand and accept it, then wake again` |
+
+The trust dialog is never answered for you, so a session whose folder has no trust record stays
+up. A worktree has no record of its own: it counts as trusted when the repository it belongs to
+is, which is how the agent itself decides (`trust_candidates` in `fleet-hibernate`).
+
+A sender that nobody reads (a schedule, a relayed answer) keeps the prompt as a stranded prompt,
+and the reason goes to its lead's inbox.
+
+**How long a wake takes.** A woken claude draws its prompt in about 1.2s. Its mod is up about
+half a second later. A wake is reported only once the session is still there after that, so it
+cannot report success for one that drew a prompt and exited. For claude that point is its mod
+answering from the new pane, at least 1s after the prompt. Codex has no such signal, so it
+waits the whole settle (`--settle`, 5s). The poll looks four times a second. Measured with a
+2,500-record conversation, interleaved with the previous version so load fell on both alike:
+
+| | before p50 / p95 | now p50 / p95 |
+|---|---|---|
+| claude wake, start to reported awake | 6.45s / 6.52s | 3.63s / 3.72s |
+| `fleet-send` to an asleep claude, until delivered | 6.96s / 7.01s | 4.19s / 4.22s |
+| `fleet-send` to an awake claude | 0.54s / 1.18s | 0.60s / 0.86s |
+| codex wake | 7.54s / 7.72s | 7.38s / 7.45s |
+
+The settle still blocks the sender, and stays: the failure it was added for is a resume that
+looks up its conversation and exits, and a prompt typed into that pane is lost. What changed is
+what ends it. The mod answering is the proof the timer stood in for, and it is also the first
+moment a send can go through the mod, so ending sooner would only turn the send into a paste.
+Tapping an asleep card on the phone starts the wake before the session opens, and opens it
+once the wake has worked.
+
 ## The fleet from a phone (`fleet-serve`)
 
 `fleet-serve` puts the fleet on a phone: an HTTP endpoint over **Tailscale**, serving the

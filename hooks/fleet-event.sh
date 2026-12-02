@@ -2074,12 +2074,24 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
         r_stamp="$r_dir/$r_sock.$r_sess.relay.stamp"
         r_last="$(cat "$r_stamp" 2>/dev/null || echo 0)"; case "$r_last" in ''|*[!0-9]*) r_last=0 ;; esac
         r_win="${CLAUDE_FLEET_NOTIFY_DEBOUNCE:-30}"; case "$r_win" in ''|*[!0-9]*) r_win=30 ;; esac
+        r_line="[fleet] ${CLAUDE_FLEET_SOCK#cf-}/$SLOT $r_ev your request: $r_txt
+Full reply: fleet-read -s $CLAUDE_FLEET_SOCK $SLOT 3 — to ask it something else, fleet-send -s $CLAUDE_FLEET_SOCK --reply-to me $SLOT \"…\". Relayed automatically; no need to reply to this line."
         if tmux -L "$r_sock" has-session -t "=$r_sess" 2>/dev/null \
            && [ "$(( now - r_last ))" -ge "$r_win" ] && _input_empty "$r_sock" "$r_sess"; then
           printf '%s\n' "$now" > "$r_stamp" 2>/dev/null
           # No --reply-to on this one: an answer that asked for an answer is a loop.
-          ( fleet-send -s "$r_sock" "$r_sess" "[fleet] ${CLAUDE_FLEET_SOCK#cf-}/$SLOT $r_ev your request: $r_txt
-Full reply: fleet-read -s $CLAUDE_FLEET_SOCK $SLOT 3 — to ask it something else, fleet-send -s $CLAUDE_FLEET_SOCK --reply-to me $SLOT \"…\". Relayed automatically; no need to reply to this line." >/dev/null 2>&1 & )
+          ( fleet-send -s "$r_sock" "$r_sess" "$r_line" >/dev/null 2>&1 & )
+        # AN ASKER THAT FELL ASLEEP WAITING is woken for its answer, as every other delivery
+        # wakes first (bin/fleet-send): it was idle at its prompt for a day, which is exactly
+        # how a lead that sent a question and went quiet looks. Only the inbox row reached it
+        # before, and nothing reads an asleep session's inbox. Its box is not read here — it
+        # has no pane; whatever was typed in it is saved and comes back on the wake. Nobody
+        # reads this hook's output, so the send says it with SEND_REPORT: a wake that fails
+        # keeps the line as a stranded prompt and files the reason with the asker's lead.
+        elif [ -f "$r_dir/$r_sock.$r_sess.asleep" ] && [ "$(( now - r_last ))" -ge "$r_win" ]; then
+          printf '%s\n' "$now" > "$r_stamp" 2>/dev/null
+          ( CLAUDE_FLEET_DIR="$r_dir" CLAUDE_FLEET_SEND_REPORT="an answer relayed from ${CLAUDE_FLEET_SOCK#cf-}/$SLOT" \
+              fleet-send -s "$r_sock" "$r_sess" "$r_line" >/dev/null 2>&1 & )
         fi
       fi
       # One request, one answer: consume the address on Stop so a later, unrelated turn

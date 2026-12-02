@@ -113,6 +113,9 @@ for pt in "$FLEET_DIR/$SOCK".*.parent; do
 done
 mv -f "$FLEET_DIR/$SOCK.$OLD.exited"          "$FLEET_DIR/$SOCK.$NEW.exited"          2>/dev/null || true
 mv -f "$FLEET_DIR/$SOCK.$OLD.asleep"          "$FLEET_DIR/$SOCK.$NEW.asleep"          2>/dev/null || true
+# what was typed and unsent when it went to sleep (bin/fleet-hibernate): its wake looks for it
+# under the name it wakes with
+mv -f "$FLEET_DIR/$SOCK.$OLD.draft"           "$FLEET_DIR/$SOCK.$NEW.draft"           2>/dev/null || true
 mv -f "$FLEET_DIR/$SOCK.$OLD.owner"           "$FLEET_DIR/$SOCK.$NEW.owner"           2>/dev/null || true
 mv -f "$FLEET_DIR/$SOCK.$OLD.relay.stamp"     "$FLEET_DIR/$SOCK.$NEW.relay.stamp"     2>/dev/null || true
 # Prompts queued behind its running turn (fleet-send): work already sent to this session

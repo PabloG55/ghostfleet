@@ -398,24 +398,63 @@ hibernate_pass_due() {
     && [ $(( HIB_NOW - HIB_EMPTY_AT )) -lt "$HIB_RECHECK" ] && return 1
   return 0
 }
+# One run of fleet-hibernate and what it teaches the cache. $1 = its mode flag; $2 = quiet,
+# for the threshold pass, which looks every ten minutes and has nothing worth a log line to
+# say when nothing is past its threshold.
+HIB_RAN=0
+hibernate_run() {
+  local out line
+  out="$("$BIN_DIR/fleet-hibernate" -s "$SOCK" "$1" 2>&1)"
+  HIB_RAN=1
+  if [[ "$out" =~ slept\ [1-9][0-9]*\ session\(s\) ]]; then
+    while IFS= read -r line; do [ -n "$line" ] && log "  $line"; done <<< "$out"
+    HIB_EMPTY_FP=""
+  else
+    HIB_EMPTY_FP="$HIB_FP"; HIB_EMPTY_AT="$HIB_NOW"
+    [ -n "${2:-}" ] && return 0
+    while IFS= read -r line; do [ -n "$line" ] && log "  $line"; done <<< "$out"
+    log "  nothing sleepable — next look when the fleet changes or in $(( HIB_RECHECK / 60 ))m"
+  fi
+  return 0
+}
 # $1 = why; $2 = optional notification. Called only after hibernate_pass_due.
 hibernate_pass() {
-  local why="$1" note="${2:-}" out line
+  local why="$1" note="${2:-}"
   log "resources: ${why} -> hibernating idle worker(s), oldest first"
   [ -n "$note" ] && notify "$note"
   if [ "$DRY" = 1 ]; then
     log "  (dry run) would: fleet-hibernate -s $SOCK --pressure"
     return 0
   fi
-  out="$("$BIN_DIR/fleet-hibernate" -s "$SOCK" --pressure 2>&1)"
-  while IFS= read -r line; do [ -n "$line" ] && log "  $line"; done <<< "$out"
-  if [[ "$out" =~ slept\ [1-9][0-9]*\ session\(s\) ]]; then
-    HIB_EMPTY_FP=""
-  else
-    HIB_EMPTY_FP="$HIB_FP"; HIB_EMPTY_AT="$HIB_NOW"
-    log "  nothing sleepable — next look when the fleet changes or in $(( HIB_RECHECK / 60 ))m"
+  hibernate_run --pressure
+}
+
+# ── THE THRESHOLD, APPLIED ───────────────────────────────────────────────────
+# fleet-hibernate's threshold was only ever a dry run: --apply ran when a person typed it, and
+# the governor ran nothing but the pressure pass. So a machine that stayed under pressure
+# level 2 slept nothing at all — measured, sessions idle 12 to 24 days still up with swap at
+# 88%, two points under the line that would have let the pressure pass start. This pass
+# applies the threshold on its own, at most every ten minutes: a session crosses its threshold
+# on the clock and not on an event, so the empty-plan cache cannot be what wakes it, and ten
+# minutes against a 24-hour threshold is noise.
+#   Skipped where hibernation is off, in the work profile's fleet dir (which fleet-hibernate
+# refuses too — this way the refusal does not run at all), and on a tick the pressure pass ran:
+# that pass judged the same plan a moment ago, oldest first.
+HIB_THRESH_EVERY="${CLAUDE_FLEET_GOV_HIBERNATE_EVERY:-600}"
+HIB_THRESH_AT=""
+threshold_tick() {
+  [ "$HIB_RAN" = 1 ] && return 0
+  [ -f "$FLEET_DIR/hibernate.enabled" ] || [ "${CLAUDE_FLEET_HIBERNATE:-}" = 1 ] || return 0
+  [ "$(cd "$FLEET_DIR" 2>/dev/null && pwd -P)" = "$(cd "$HOME/.claude/fleet" 2>/dev/null && pwd -P)" ] && return 0
+  local now; now="$(gov_now)"
+  [ -n "$HIB_THRESH_AT" ] && [ $(( now - HIB_THRESH_AT )) -lt "$HIB_THRESH_EVERY" ] && return 0
+  HIB_THRESH_AT="$now"
+  hibernate_pass_due || return 0
+  if [ "$DRY" = 1 ]; then
+    log "threshold: (dry run) would: fleet-hibernate -s $SOCK --apply"
+    return 0
   fi
-  return 0
+  hibernate_run --apply quiet
 }
 
 # 0 = the machine ceiling is in force and the budget tick must be SKIPPED this pass.
@@ -698,12 +737,15 @@ if [ "$ONCE" = 1 ]; then
   env_tick
   ports_tick
   resource_tick || accounts_tick || tick
+  threshold_tick
 else
   while true; do
     GOV_SESSIONS="$(tmux -u -L "$SOCK" list-sessions -F '#{session_name}:#{session_created}' 2>/dev/null)" || { log "fleet $SOCK is gone — governor exiting"; exit 0; }
     env_tick
     ports_tick
+    HIB_RAN=0
     resource_tick || accounts_tick || tick
+    threshold_tick
     # JARVIS'S FRESH START rides on ITS OWN fleet's governor — the one long-lived process
     # that is already alive exactly as long as Jarvis is, so the restart needs no daemon, cron
     # entry or launchd job of its own. Every other fleet's governor sees a socket that is not

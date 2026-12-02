@@ -312,8 +312,10 @@ fi
 # THE ASLEEP MARKER IS A CARD. A hibernated session has no tmux session to kill, so the
 # kill above is a no-op for it — and the marker alone is what draws it on the grid and the
 # phone. Seen: a fleet "cleaned" session by session, and three asleep cards stayed behind.
-# .exited goes with it, for the name-reuser reason above.
-rm -f "$FLEET_DIR/$SOCK.$SESSION.asleep" "$FLEET_DIR/$SOCK.$SESSION.exited" 2>/dev/null
+# .exited goes with it, for the name-reuser reason above, and so does a draft saved when it
+# went to sleep: a session that reuses the name would otherwise wake with a stranger's words
+# in its box. Stopping an awake session ends what is typed in its box the same way.
+rm -f "$FLEET_DIR/$SOCK.$SESSION.asleep" "$FLEET_DIR/$SOCK.$SESSION.exited" "$FLEET_DIR/$SOCK.$SESSION.draft" 2>/dev/null
 # its model pin and any switch still waiting (bin/fleet-model): a session that reuses this
 # name starts on what IT is given, not on a stranger's model. Taking the request away is
 # what ends its watcher, which looks for it on every sample.

@@ -414,6 +414,11 @@ for v in $(compgen -e | grep -E '^(CLAUDE_FLEET_|GHOSTFLEET_)'); do
   printf '%s=%s\n' "$v" "${!v}" >> "$TMUX_TMPDIR/caller-fleet.env"; unset "$v"
 done
 HOME="$TMUX_TMPDIR/home"; export HOME; mkdir -p "$HOME"
+# A wake asks nothing of the claude or codex on the machine running the suite: whether that one
+# is logged in is a fact about the machine, and a wake row that read it would pass on one laptop
+# and fail on a runner. The rows about logging in turn it on, with a stub that answers. Set
+# AFTER the sweep above, which takes every CLAUDE_FLEET_ name this file exported before it too.
+CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
 
 # A fixed name is self-limiting: the next run kills the server. A unique one is
 # not, so a run that dies half way leaks its servers for good. Two guards — our
@@ -6410,8 +6415,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 188 ] && ok "mod: ...and all 188 tests ran" \
-      || bad "mod: ...and all 188 tests ran" ">= 188 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 192 ] && ok "mod: ...and all 192 tests ran" \
+      || bad "mod: ...and all 192 tests ran" ">= 192 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -12176,6 +12181,25 @@ if command -v jq >/dev/null 2>&1; then
   is "the answer reaches the asker"     "resp/w1|answered" "$(awk -F'\t' 'NR==1{print $2"|"$3}' "$asked" 2>/dev/null)"
   is "...carrying the answer's text"    "1" "$(matches 'write-back is suppressed' "$asked")"
   is "...and the address is consumed"   "0" "$(ls "$RF" 2>/dev/null | grep -c 'reply-to' || true)"
+  # AN ASKER THAT FELL ASLEEP WAITING is sent its answer, which wakes it (fleet-send wakes
+  # first): only the inbox row reached it before, and nothing reads an asleep session's inbox.
+  # Sent under the ASKER's fleet dir, where its marker is, and as a sender nobody reads, so a
+  # wake that fails is filed rather than lost. The stub writes down what it was handed; an
+  # asker neither up nor asleep is handed nothing.
+  mkdir -p "$T/bin"
+  printf '#!/bin/sh\nprintf "%%s|%%s|%%s\\n" "$CLAUDE_FLEET_DIR" "$CLAUDE_FLEET_SEND_REPORT" "$*" >> "%s/sent"\n' "$T" > "$T/bin/fleet-send"
+  chmod +x "$T/bin/fleet-send"; : > "$T/sent"
+  rsent() { local i=0; while [ "$i" -lt 30 ] && ! grep -q -- '-s cf-ask master' "$T/sent" 2>/dev/null; do i=$((i+1)); sleep 0.1; done; }
+  : > "$asked"; mark "cf-ask${US}master${US}$AF"; arm; PATH="$T/bin:$PATH" fire Stop; sleep 0.5
+  is "an asker neither up nor asleep is sent nothing" "no" "$(grep -q -- '-s cf-ask master' "$T/sent" && echo yes || echo no)"
+  printf '%s\t%s\t%s\t%s\n' 0 11111111-2222-3333-4444-555555555555 "$T" 30 > "$AF/cf-ask.master.asleep"
+  : > "$asked"; mark "cf-ask${US}master${US}$AF"; arm; PATH="$T/bin:$PATH" fire Stop; rsent
+  is "an asker asleep is sent its answer, to wake it" "yes" \
+     "$(grep -q -- '-s cf-ask master \[fleet\] resp/w1 answered your request: the write-back is suppressed' "$T/sent" && echo yes || echo no)"
+  is "...under the asker's fleet dir"   "$AF" "$(grep -- '-s cf-ask master' "$T/sent" | head -1 | cut -d'|' -f1)"
+  is "...as a sender nobody reads"      "an answer relayed from resp/w1" "$(grep -- '-s cf-ask master' "$T/sent" | head -1 | cut -d'|' -f2)"
+  is "...and its inbox row is written as before" "1" "$(matches 'write-back is suppressed' "$asked")"
+  rm -f "${AF:?}/cf-ask.master.asleep" "${AF:?}/cf-ask.master.relay.stamp"
   # Both paths must stay independent: no address means no relay, and the responder's own
   # fleet still logs its 'done' exactly as before.
   # a second task, as a prompt would start it: its DONE is not the first one again
@@ -26290,16 +26314,37 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
 
   # ── the governor points at the verb that can relieve what it measured ──────
   # It already read kern.memorystatus_vm_pressure_level and already acted; the action was
-  # fleet-pause, which interrupts a turn and frees nothing. Asserted through the governor's
-  # own --dry-run rather than by grepping the source, so a rename of the helper cannot keep
-  # this green while the behaviour moves.
+  # fleet-pause, which interrupts a turn and frees nothing.
   # THE INVOCATION, NOT A MENTION. The first version of this row grepped the block for the
   # string and stayed green when the real call was swapped back to fleet-pause — because the
-  # dry-run line beside it still PRINTS the word. Only the line that actually runs something
-  # ($BIN_DIR/...) is evidence of what it runs.
+  # dry-run line beside it still PRINTS the word. The second read the first "$BIN_DIR/…" in
+  # the block, and went red on a refactor that moved the call into a helper defined above it,
+  # the behaviour unchanged: it had swapped one shape of the source for another. So this one
+  # asks the governor. A copy of it runs beside stand-ins for every sibling it can start, each
+  # writing down how it was called, for one real pass (not --dry-run) under a ceiling every
+  # machine is over — 0% of the process table, believed on the first reading. What it ran is
+  # in that record; a line that only prints a name writes nothing there. The workers it has to
+  # act for are this group's own panes, and HOME is a fresh one so no switch of the machine's
+  # (accounts, Jarvis) can add a pass of its own.
+  GB="$HIB/gov"; mkdir -p "$GB/bin" "$GB/home" "$GB/path"
+  cp "$ROOT/bin/fleet-governor" "$GB/bin/fleet-governor"
+  ln -s "$ROOT/lib" "$GB/lib"
+  for gbc in fleet-hibernate fleet-pause fleet-resume fleet-jarvis; do
+    printf '#!/bin/sh\nprintf "%%s %%s\\n" "${0##*/}" "$*" >> "%s/calls"\n' "$GB" > "$GB/bin/$gbc"
+    chmod +x "$GB/bin/$gbc"
+  done
+  printf '#!/bin/sh\nexit 0\n' > "$GB/path/osascript"; printf '#!/bin/sh\nexit 0\n' > "$GB/path/notify-send"
+  chmod +x "$GB/path/osascript" "$GB/path/notify-send"
+  : > "$GB/calls"
+  env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$GB/home" PATH="$GB/path:$PATH" \
+    "$GB/bin/fleet-governor" -s cf-acme-api --once --proc-pct 0 --confirm 0 > "$GB/out" 2>&1
+  is "hib: the governor's memory path hibernates" "fleet-hibernate -s cf-acme-api --pressure" \
+     "$(grep -m1 -E '^fleet-(hibernate|pause|resume) ' "$GB/calls")"
+  is "hib: ...and parks nobody for it"            "no" "$(yn grep -q '^fleet-pause ' "$GB/calls")"
+  # The budget ceiling needs a metered pane to reach, so its row still reads the source, the
+  # same way the memory row once did.
   govcall() { sed -n "$1"',/^      fi$/p' "$ROOT/bin/fleet-governor" \
               | sed -n 's|.*"\$BIN_DIR/\([a-z-]*\)".*|\1|p' | head -1; }
-  is "hib: the governor's memory path hibernates" "fleet-hibernate" "$(govcall '/resources: .* -> hibernating/')"
   is "hib: ...and the BUDGET path still parks"    "fleet-pause"     "$(govcall '/budget .* -> parking ALL/')"
   is "hib: ...and it has a swap trigger"          "yes" \
      "$(yn grep -q 'swap-pct' "$ROOT/bin/fleet-governor")"
@@ -26709,6 +26754,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "wake: a trust dialog fails loudly" "1" "$?"
   is "wake: ...and names the dialog"     "yes" "$(wyn grep -q 'folder-trust dialog' "$HW/stall")"
   is "wake: ...and the marker is KEPT"   "1" "$([ -f "$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.asleep" ] && echo 1 || echo 0)"
+  is "wake: ...and its pane is ended"   "0" "$(tmux -L cf-acme-web has-session -t '=billing-svc' 2>/dev/null && echo 1 || echo 0)"
 
   tmux -L cf-acme-web kill-server 2>/dev/null
   export PATH="$OLDPATH"
@@ -26716,6 +26762,110 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "$HW"
 else
   skip "a session sleeps and comes back" "tmux or jq missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
+# ── 4a10c11b. a wake that cannot reach a prompt fails at once, and says why ───
+# A wake was judged by one question, "did a prompt appear", and three screens answer it wrong.
+# A logged-out claude RESUMES — it draws a ready prompt and says "Not logged in · Run /login"
+# in its footer alone, so the wake reported it awake and the next prompt was answered with a
+# login error. First-run setup and the bypass acceptance draw no prompt at all, so the wake
+# waited out its whole timeout and then cleared the marker of a session that was sitting on a
+# dialog — an awake card over a pane nobody can use. Now the profile is asked whether it is
+# logged in BEFORE anything is launched, each dialog is named the moment it is on screen
+# (while no prompt is drawn), the footer is read once one is, and every one of them ends the
+# pane, keeps the marker, and says what to do.
+#   Both directions: a resumed conversation that MENTIONS a trust dialog and a login footer,
+# above a clean prompt, wakes as it should — the words above the prompt are anybody's.
+group "a wake that cannot reach a prompt fails at once, and says why"
+export CLAUDE_FLEET_WAKE_GRACE=0
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  HF="$(cd "$(mktemp -d "$TEST_RUNS.$$.wfail.XXXXXX")" && pwd -P)"
+  wfyn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+  wfup() { tmux -L cf-acme-web has-session -t '=billing-svc' 2>/dev/null && echo yes || echo no; }
+  wfmk() { [ -f "$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.asleep" ] && echo yes || echo no; }
+  export CLAUDE_FLEET_DIR="$HF/fleet"; mkdir -p "$CLAUDE_FLEET_DIR"
+  export CLAUDE_CONFIG_DIR="$HF/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR" "$HF/bin" "$HF/wt" "$HF/screens"
+  jq -n --arg d "$HF/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  WFID="eeeeeeee-1111-1111-1111-000000000001"
+  WFPD="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$HF/wt" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$WFPD"
+  printf '{"type":"user","message":{"role":"user","content":"x"}}\n' > "$WFPD/$WFID.jsonl"
+  # The profile's own answer to "are you logged in", as `claude auth status` gives it, and the
+  # profile it was asked under.
+  printf '#!/bin/sh\n[ "$1 $2" = "auth status" ] || exit 2\nprintf "%%s\\n" "$CLAUDE_CONFIG_DIR" >> "%s/asked"\nprintf "{\\"loggedIn\\": %%s, \\"authMethod\\": \\"none\\"}\\n" "$(cat "%s/loggedin")"\n' \
+    "$HF" "$HF" > "$HF/bin/claude"
+  # The screens a wake can meet. Each is printed in one write, as a frame is drawn.
+  cp "$ROOT/test/fixtures/claude-logged-out-resume-70col.txt"  "$HF/screens/footer70"
+  cp "$ROOT/test/fixtures/claude-logged-out-resume-120col.txt" "$HF/screens/footer120"
+  printf "  ctx:3%%  auto mode on\n" > "$HF/screens/ok"
+  printf "\n Let's get started.\n\n Choose the text style that looks best with your terminal\n To change this later, run /theme\n\n ❯ 1. Dark mode ✔\n   2. Light mode\n" > "$HF/screens/onboard"
+  printf "\n Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n" > "$HF/screens/trust"
+  printf "\n Claude Code can be used with your Claude subscription or billed based on API usage.\n\n Select login method:\n\n ❯ 1. Claude account with subscription\n   2. Anthropic Console account\n" > "$HF/screens/login"
+  printf "\n WARNING: Claude Code running in Bypass Permissions mode\n\n ❯ 1. No, exit\n   2. Yes, I accept\n" > "$HF/screens/bypass"
+  { printf '● The trust prompt reads "Do you trust the files in this folder?", and a logged-out\n'
+    printf '  footer reads "Not logged in · Run /login" — both are on the acme-api wiki.\n'
+    printf '────────────────────────────────────────────────────────────\n❯ \n'
+    printf '────────────────────────────────────────────────────────────\n'
+    printf '  ⏵⏵ auto mode on (shift+tab to cycle)\n'; } > "$HF/screens/mention"
+  printf '#!/bin/sh\necho started >> "%s/started"\ncat "%s/screens/$(cat "%s/screen")"\nexec sleep 600\n' "$HF" "$HF" "$HF" \
+    > "$HF/bin/agent-here"
+  chmod +x "$HF/bin/claude" "$HF/bin/agent-here"
+  OLDPATH="$PATH"; export PATH="$HF/bin:$PATH"
+  wfwake() {   # screen logged-in -> the wake's status; its words in $HF/out, its seconds in WFS
+    tmux -L cf-acme-web kill-session -t '=billing-svc' 2>/dev/null
+    printf '%s\t%s\t%s\t%s\n' 0 "$WFID" "$HF/wt" 30 > "$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.asleep"
+    printf '%s\n' "$1" > "$HF/screen"; printf '%s\n' "$2" > "$HF/loggedin"; : > "$HF/started"; : > "$HF/asked"
+    local t0=$SECONDS rc
+    env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_WAKE_LOGIN_CHECK=1 \
+      CLAUDE_FLEET_WAKE_SETTLE=1 "$ROOT/bin/fleet-hibernate" -s cf-acme-web --wake billing-svc --timeout 12 > "$HF/out" 2>&1
+    rc=$?; WFS=$(( SECONDS - t0 )); return "$rc"
+  }
+  wfat() { [ "$WFS" -le 6 ] && echo yes || echo "no (${WFS}s)"; }
+
+  # ── the profile says it is logged out: nothing is launched ──
+  wfwake ok false
+  is "wake fail: a logged-out profile fails"          "1"   "$?"
+  is "...before anything was launched"                ""    "$(cat "$HF/started")"
+  is "...asking the profile the session runs under"   "$CLAUDE_CONFIG_DIR" "$(head -1 "$HF/asked")"
+  is "...saying so, and how to log in"                "yes" \
+     "$(wfyn grep -qF "is logged out: log in with \`CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR claude\` then /login. It is still asleep." "$HF/out")"
+  is "...and it is still asleep, to try again"        "no:yes" "$(wfup):$(wfmk)"
+  # The same session, logged in: the check stands aside.
+  wfwake ok true
+  is "wake fail: a logged-in profile wakes as before" "0:yes:no" "$?:$(wfup):$(wfmk)"
+
+  # ── logged out, and the probe did not say: the resumed pane's footer does ──
+  for wfw in 70 120; do
+    wfwake "footer$wfw" true
+    is "wake fail: a ready pane saying 'Not logged in' (${wfw} cols) fails" "1" "$?"
+    is "...at once, not at the timeout"               "yes" "$(wfat)"
+    is "...saying the profile is logged out"          "yes" "$(wfyn grep -q 'is logged out: log in with' "$HF/out")"
+    is "...its pane ended, and still asleep"          "no:yes" "$(wfup):$(wfmk)"
+  done
+
+  # ── a dialog where the prompt should be ──
+  wfdlg() {   # screen label pattern
+    wfwake "$1" true
+    is "wake fail: the $2 fails"                      "1"   "$?"
+    is "...at once, not at the timeout"               "yes" "$(wfat)"
+    is "...saying what it met and what to do"         "yes" "$(wfyn grep -qE "$3" "$HF/out")"
+    is "...its pane ended, and still asleep"          "no:yes" "$(wfup):$(wfmk)"
+  }
+  wfdlg onboard "first-run setup screen" "has not finished first-run setup — run \`CLAUDE_CONFIG_DIR=.* claude\` once by hand"
+  wfdlg trust   "folder-trust dialog"    "stalled on the folder-trust dialog for .*wt — trust it once by hand"
+  wfdlg login   "login method picker"    "is logged out: log in with \`CLAUDE_CONFIG_DIR=.* claude\` then /login"
+  wfdlg bypass  "bypass-permissions acceptance" "has not accepted bypass-permissions mode"
+
+  # ── the other direction: the same words in the conversation, over a clean prompt ──
+  wfwake mention true
+  is "wake fail: a conversation that mentions both, over a clean prompt, wakes" "0:yes:no" "$?:$(wfup):$(wfmk)"
+
+  tmux -L cf-acme-web kill-server 2>/dev/null
+  export PATH="$OLDPATH"
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
+  rm -rf "${HF:?}"
+else
+  skip "a wake that cannot reach a prompt fails at once, and says why" "tmux or jq missing"
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
@@ -27189,16 +27339,18 @@ else
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
-# ── 4a10c12a. a lead sleeps under memory pressure, behind its own switch ─────
-# The owner's call, made for one machine's memory: a lead idle more than a day may be slept,
-# but only by the governor's --pressure pass, only where its profile turned the rule on
-# (<fleet dir>/hibernate-leads.enabled, whose first line is the hours, 24 by default), and
-# never in a fleet that opted out (<fleet dir>/<sock>.lead-stays-up). Three answers, and the
-# row says which one decided it: "never" (the switch is off), "not this fleet" (the opt-out),
-# "not now" (no pressure). The fixture is the "reads the live conversation" lead — proven
-# conversation, trusted, nothing typed — idle 25h, so the only things that differ between the
-# rows are the switch, the opt-out and the mode.
-group "a lead sleeps under memory pressure, behind its own switch"
+# ── 4a10c12a. a session sleeps on its threshold: a worker at 24h, a lead behind its own switch ──
+# The owner's call, made for one machine's memory: a lead idle more than a day is slept, on its
+# own threshold and with or without memory pressure, wherever its profile turned the rule on
+# (<fleet dir>/hibernate-leads.enabled, whose first line is the hours, 24 by default) and never
+# in a fleet that opted out (<fleet dir>/<sock>.lead-stays-up). It used to take a lead only
+# under --pressure, and a dry run on a machine 88% into swap showed what that bought: seven
+# leads idle up to 336 hours, every one held. Two answers besides "sleeps", and the row says
+# which decided it: "never" (the switch is off), "not this fleet" (the opt-out). A worker's
+# threshold is 24h, down from 48. The fixture is the "reads the live conversation" lead —
+# proven conversation, trusted, nothing typed — idle 25h, so the only things that differ
+# between the rows are the switch, the opt-out and the mode.
+group "a session sleeps on its threshold: a worker at 24h, a lead behind its own switch"
 export CLAUDE_FLEET_WAKE_GRACE=0
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   LP="$(cd "$(mktemp -d "$TEST_RUNS.$$.leadp.XXXXXX")" && pwd -P)"
@@ -27241,13 +27393,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   touch "$CLAUDE_FLEET_DIR/hibernate-leads.enabled"
   is "lead: switch on — the same lead is sleepable under --pressure" "true" \
      "$(lpj cf-acme-api would_sleep --pressure --dry-run)"
-  is "...and the row says what let it"         "yes" "$(lpyn lphas 'a lead, under memory pressure' "$(lpj cf-acme-api note --pressure --dry-run)")"
-  lp -s cf-acme-api --pressure --dry-run > "$LP/dry" 2>&1
-  is "...in the text plan too"                 "yes" "$(lpyn grep -q 'master .*WOULD SLEEP — a lead, under memory pressure' "$LP/dry")"
+  # No pressure: the threshold takes it all the same. Red before, when only --pressure could.
+  is "lead: switch on, no pressure — the threshold takes a lead idle 25h" "true" \
+     "$(lpj cf-acme-api would_sleep)"
+  is "...and the row says what let it"         "yes" "$(lpyn lphas 'a lead past its threshold' "$(lpj cf-acme-api note)")"
+  lp -s cf-acme-api > "$LP/dry" 2>&1
+  is "...in the text plan too"                 "yes" "$(lpyn grep -q 'master .*WOULD SLEEP — a lead past its threshold' "$LP/dry")"
   is "...and a dry run slept nothing"          "yes" "$(lpup cf-acme-api master)"
-  # Not pressure: the threshold never takes a lead, whatever its age and whatever the switch.
-  is "lead: switch on, no pressure — the threshold still never takes it" "yes" \
-     "$(lpyn lphas 'only under memory pressure' "$(lpj cf-acme-api why --idle-hours 0)")"
   # The hours are the switch file's: 48 keeps a lead idle 25h up.
   printf '48\n' > "$CLAUDE_FLEET_DIR/hibernate-leads.enabled"
   is "lead: the switch's hours are the lead's threshold" "yes" \
@@ -27274,20 +27426,56 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
      "$(lpyn lphas "exempt and stays up — $CLAUDE_FLEET_DIR/cf-acme-web.lead-stays-up" "$(lpj cf-acme-web why --pressure --dry-run)")"
   is "...while the other fleet's is still sleepable" "true" "$(lpj cf-acme-api would_sleep --pressure --dry-run)"
 
-  # ── for real, last, because it ends the pane ──
-  lp -s cf-acme-api --pressure > "$LP/press" 2>&1
-  is "lead: --pressure sleeps the lead"        "no:yes" \
+  # ── the governor applies the threshold, where hibernation is on and nowhere else ──
+  # It used to run only the pressure pass, so a machine under pressure level 2 slept nothing.
+  lpgov() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT "$ROOT/bin/fleet-governor" -s cf-acme-api --once --no-resource --dry-run 2>&1; }
+  is "lead: the governor's tick applies the threshold" "yes" \
+     "$(lpyn grep -q 'threshold: (dry run) would: fleet-hibernate -s cf-acme-api --apply' <<< "$(lpgov)")"
+  mv "$CLAUDE_FLEET_DIR/hibernate.enabled" "$LP/hib.off"
+  is "...and not where hibernation is off"     "no" \
+     "$(lpyn grep -q 'threshold:' <<< "$(lpgov)")"
+  mv "$LP/hib.off" "$CLAUDE_FLEET_DIR/hibernate.enabled"
+
+  # ── for real, last, because it ends the pane: the threshold, with no pressure ──
+  lp -s cf-acme-api --apply > "$LP/press" 2>&1
+  is "lead: --apply sleeps the lead on its threshold" "no:yes" \
      "$(lpup cf-acme-api master):$([ -f "$CLAUDE_FLEET_DIR/cf-acme-api.master.asleep" ] && echo yes || echo no)"
   is "...on its own conversation"              "$LPA" "$(cut -f2 "$CLAUDE_FLEET_DIR/cf-acme-api.master.asleep" 2>/dev/null)"
-  is "...and logs why"                         "yes" "$(lpyn grep -q 'a lead, under memory pressure' "$LP/press")"
-  lp -s cf-acme-web --pressure > "$LP/press" 2>&1
+  is "...and logs why"                         "yes" "$(lpyn grep -q 'a lead past its threshold' "$LP/press")"
+  lp -s cf-acme-web --apply > "$LP/press" 2>&1
   is "lead: ...and the exempt one is still up" "yes" "$(lpup cf-acme-web master)"
+  lp -s cf-acme-web --pressure > "$LP/press" 2>&1
+  is "lead: ...under --pressure too"           "yes" "$(lpup cf-acme-web master)"
+
+  # ── a worker at 24h, by default ──
+  # Its own fleet, so the lead above is not "a lead with workers still running". 25h and 23h:
+  # one past the new default and one under it, both under the 48h it used to be.
+  lp_worker() {   # sock slot id hours
+    local tr="$LP/tr-$1-$2.jsonl"
+    node -e 'const [f,h]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({type:"user",
+      message:{role:"user",content:"the last thing a person typed"},
+      timestamp:new Date(Date.now()-h*3600000).toISOString()})+"\n")' "$tr" "$4"
+    jq -n --arg id "$3" --arg s "$1" --arg sl "$2" --arg tr "$tr" --arg cwd "$LP/wt" \
+      '{session_id:$id, sock:$s, slot:$sl, cwd:$cwd, folder:"wt", branch:"main",
+        status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$3.json"
+    tmux -L "$1" new-session -d -s "$2" -c "$LP/wt" -x 80 -y 24 "sleep 600" 2>/dev/null
+    sleep 0.4
+    "$ROOT/test/helpers/live-session.sh" "$1" "$2" "$3" "$LP/wt" "$tr" >/dev/null
+  }
+  lpw() { lp -s cf-acme-web --json 2>/dev/null | jq -r --arg s "$1" --arg f "$2" '.[] | select(.slot==$s) | .[$f] | tostring'; }
+  lp_worker cf-acme-web billing-svc bbbbbbbb-3333-3333-3333-000000000003 25
+  lp_worker cf-acme-web scratch     bbbbbbbb-4444-4444-4444-000000000004 23
+  is "worker: idle 25h sleeps on the default threshold" "true" "$(lpw billing-svc would_sleep)"
+  is "worker: idle 23h stays up, under the 24h threshold" "false:yes" \
+     "$(lpw scratch would_sleep):$(lpyn lphas 'under the 24h threshold' "$(lpw scratch why)")"
+  lp -s cf-acme-web > "$LP/dry" 2>&1
+  is "...and the plan says the threshold is 24h" "yes" "$(lpyn grep -q 'threshold 24h idle' "$LP/dry")"
 
   tmux -L cf-acme-api kill-server 2>/dev/null; tmux -L cf-acme-web kill-server 2>/dev/null
   unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
   rm -rf "$LP"
 else
-  skip "a lead sleeps under memory pressure, behind its own switch" "tmux or jq missing"
+  skip "a session sleeps on its threshold: a worker at 24h, a lead behind its own switch" "tmux or jq missing"
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
@@ -27543,6 +27731,20 @@ STUB
   i=0; while [ "$i" -lt 30 ] && ! grep -qF 'check the billing-svc invoices' "$WS/typed" 2>/dev/null; do i=$((i+1)); sleep 0.2; done
   is "...and is delivered"                         "yes" "$(wsyn grep -qF 'check the billing-svc invoices' "$WS/typed")"
 
+  # ── a wake into a logged-out profile: the sender is told which, and how to log in ──
+  # It used to wake, resume to a prompt, and take the send — which the agent then answered with
+  # a login error. The wake asks the profile first (a stub `claude` answers here) and launches
+  # nothing, and the reason is the sender's, word for word.
+  tmux -L cf-acme-web kill-session -t '=billing-svc' 2>/dev/null; wsasleep; wsagent ok; : > "$WS/typed"
+  printf '#!/bin/sh\nprintf "{\\"loggedIn\\": false}\\n"\n' > "$WS/bin/claude"; chmod +x "$WS/bin/claude"
+  ws env CLAUDE_FLEET_WAKE_LOGIN_CHECK=1 "$ROOT/bin/fleet-send" -s cf-acme-web billing-svc "check the acme-web build" > /dev/null 2> "$WS/err"
+  is "send: a wake into a logged-out profile is not delivered" "1" "$?"
+  is "...and the sender is told it is logged out, and how to log in" "yes" \
+     "$(wsyn grep -qF "is asleep and did not wake: the profile at $CLAUDE_CONFIG_DIR is logged out: log in with \`CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR claude\` then /login. Nothing was typed" "$WS/err")"
+  is "...nothing was typed"                        ""    "$(cat "$WS/typed")"
+  is "...and it is still asleep, to try again"     "no:yes" "$(wsup):$([ -f "$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.asleep" ] && echo yes || echo no)"
+  rm -f "${WS:?}/bin/claude"
+
   tmux -L cf-acme-web kill-server 2>/dev/null
   export PATH="$OLDPATH"
   unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
@@ -27550,6 +27752,306 @@ STUB
 else
   skip "a send to a sleeping session wakes it first" "tmux or jq missing"
 fi
+
+# ── 4a10c12a2a. the work profile is never hibernated, and that is in the code ─
+# The owner's rule: no session of the work profile is judged or slept, on any machine. It was a
+# switch left off until it turned out not to be off — that profile's fleet dir already held
+# hibernate.enabled, and its governor already ran the pressure pass. So the refusal is keyed on
+# the fleet dir itself, compared physically: the plan is empty, --apply and --pressure refuse,
+# by name too and through any spelling of the dir, and the governor's threshold pass does not
+# run there. The fixture is a worker idle 25h under a fake HOME's ~/.claude/fleet; the same
+# worker judged from another profile's dir is the other direction, and sleeps.
+group "the work profile is never hibernated"
+export CLAUDE_FLEET_WAKE_GRACE=0
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  WP="$(cd "$(mktemp -d "$TEST_RUNS.$$.work.XXXXXX")" && pwd -P)"
+  wpyn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+  wpup() { tmux -L cf-acme-api has-session -t '=billing-svc' 2>/dev/null && echo yes || echo no; }
+  WH="$WP/home"; WD="$WH/.claude/fleet"; mkdir -p "$WD" "$WP/wt"
+  export CLAUDE_CONFIG_DIR="$WH/.claude"
+  jq -n --arg d "$WP/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  touch "$WD/hibernate.enabled" "$WD/hibernate-leads.enabled"
+  WPID=ffffffff-1111-1111-1111-000000000001
+  node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({type:"user",
+    message:{role:"user",content:"the last thing a person typed"},
+    timestamp:new Date(Date.now()-25*3600000).toISOString()})+"\n")' "$WP/tr.jsonl"
+  jq -n --arg id "$WPID" --arg tr "$WP/tr.jsonl" --arg cwd "$WP/wt" \
+    '{session_id:$id, sock:"cf-acme-api", slot:"billing-svc", cwd:$cwd, folder:"wt", branch:"main",
+      status:"ready", transcript:$tr, ts:0}' > "$WD/$WPID.json"
+  tmux -L cf-acme-api new-session -d -s billing-svc -c "$WP/wt" -x 80 -y 24 "sleep 600" 2>/dev/null
+  sleep 0.4
+  "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-svc "$WPID" "$WP/wt" "$WP/tr.jsonl" >/dev/null
+  wp() {   # fleet-dir args... — as that profile's governor would run it
+    local d="$1"; shift
+    env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$WH" CLAUDE_FLEET_DIR="$d" \
+      "$ROOT/bin/fleet-hibernate" "$@"
+  }
+  wpgov() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT HOME="$WH" CLAUDE_FLEET_DIR="$1" \
+              "$ROOT/bin/fleet-governor" -s cf-acme-api --once --no-resource --dry-run 2>&1; }
+
+  is "work: the plan judges nothing"            "[]"  "$(wp "$WD" -s cf-acme-api --json 2>/dev/null | jq -c .)"
+  wp "$WD" -s cf-acme-api > "$WP/out" 2>&1
+  is "...and says why"                          "yes" "$(wpyn grep -q 'the work profile is never hibernated' "$WP/out")"
+  is "...naming no session it would sleep"      "no"  "$(wpyn grep -q 'WOULD SLEEP' "$WP/out")"
+  wp "$WD" -s cf-acme-api --apply > "$WP/out" 2>&1
+  is "work: --apply refuses"                    "1"   "$?"
+  is "...and sleeps nothing"                    "yes:no" "$(wpup):$([ -f "$WD/cf-acme-api.billing-svc.asleep" ] && echo yes || echo no)"
+  wp "$WD" -s cf-acme-api --apply billing-svc > "$WP/out" 2>&1
+  is "work: --apply by name refuses"            "1:yes" "$?:$(wpup)"
+  wp "$WD" -s cf-acme-api --pressure > "$WP/out" 2>&1
+  is "work: --pressure refuses"                 "1:yes" "$?:$(wpup)"
+  ln -s "$WH/.claude" "$WP/alias"
+  wp "$WP/alias/fleet" -s cf-acme-api --apply > "$WP/out" 2>&1
+  is "work: ...through any spelling of its dir" "1:yes" "$?:$(wpup)"
+  is "work: the governor's threshold pass does not run there" "no" \
+     "$(wpyn grep -q 'threshold:' <<< "$(wpgov "$WD")")"
+
+  # ── the other direction: the same worker, judged from another profile's dir ──
+  PD="$WH/.claude-personal/fleet"; mkdir -p "$PD"; cp "$WD/$WPID.json" "$WD/hibernate.enabled" "$PD/"
+  is "work: the same worker in another profile's dir would sleep" "true" \
+     "$(wp "$PD" -s cf-acme-api --json 2>/dev/null | jq -r '.[] | select(.slot=="billing-svc") | .would_sleep')"
+  is "...and the governor's threshold pass runs there" "yes" \
+     "$(wpyn grep -q 'threshold: (dry run) would: fleet-hibernate -s cf-acme-api --apply' <<< "$(wpgov "$PD")")"
+
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  unset CLAUDE_CONFIG_DIR
+  rm -rf "${WP:?}"
+else
+  skip "the work profile is never hibernated" "tmux, jq or node missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
+# ── 4a10c12a2b. a session never prompted sleeps by ending, and wakes fresh ────
+# A session started and never typed into has no conversation to resume: the agent writes its
+# transcript at the first prompt, so its own note names an id with no file anywhere. The plan
+# read that as "no transcript, no idle clock" and kept it up for as long as it lived — measured,
+# two such sessions up for days. It now sleeps by ending, dated by that note, and its wake
+# starts a fresh agent in the same folder, under the same name and profile. The server is
+# started with a DECOY config dir, so a wake that took its profile from the server rather than
+# from the marker is caught instead of passing by inheritance.
+group "a session never prompted sleeps by ending, and wakes fresh"
+export CLAUDE_FLEET_WAKE_GRACE=0
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  NP="$(cd "$(mktemp -d "$TEST_RUNS.$$.never.XXXXXX")" && pwd -P)"
+  npyn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+  npup() { tmux -L cf-toolbox has-session -t '=scratch' 2>/dev/null && echo yes || echo no; }
+  export CLAUDE_FLEET_DIR="$NP/fleet"; mkdir -p "$CLAUDE_FLEET_DIR"
+  export CLAUDE_CONFIG_DIR="$NP/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR" "$NP/wt" "$NP/bin" "$NP/decoy"
+  jq -n --arg d "$NP/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  touch "$CLAUDE_FLEET_DIR/hibernate.enabled"
+  NPID=cccccccc-1111-1111-1111-000000000001
+  NPPD="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$NP/wt" | sed 's/[^A-Za-z0-9]/-/g')"
+  # The record the hook wrote at SessionStart: a transcript path, and no file behind it.
+  jq -n --arg id "$NPID" --arg tr "$NPPD/$NPID.jsonl" --arg cwd "$NP/wt" \
+    '{session_id:$id, sock:"cf-toolbox", slot:"scratch", cwd:$cwd, folder:"wt", branch:"main",
+      status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$NPID.json"
+  # The agent the wake starts: it writes down what it was asked to be.
+  printf '#!/bin/sh\nprintf "%%s|%%s|%%s|%%s\\n" "$CLAUDE_FLEET_FRESH" "$CLAUDE_FLEET_RESUME" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" >> "%s/launched"\necho "  ctx:3%%%%  auto mode on"\nexec sleep 600\n' \
+    "$NP" > "$NP/bin/agent-here"
+  chmod +x "$NP/bin/agent-here"
+  OLDPATH="$PATH"; export PATH="$NP/bin:$PATH"
+  CLAUDE_CONFIG_DIR="$NP/decoy" tmux -L cf-toolbox new-session -d -s keep -x 80 -y 24 "sleep 600" 2>/dev/null
+  tmux -L cf-toolbox new-session -d -s scratch -c "$NP/wt" -x 80 -y 24 "sleep 600" 2>/dev/null
+  sleep 0.4
+  NPPID="$("$ROOT/test/helpers/live-session.sh" cf-toolbox scratch "$NPID" "$NP/wt")"
+  npago() { touch -t "$(date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "-$1 hours" +%Y%m%d%H%M)" "$CLAUDE_CONFIG_DIR/sessions/$NPPID.json"; }
+  np() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_WAKE_SETTLE=1 "$ROOT/bin/fleet-hibernate" "$@"; }
+  npj() { np -s cf-toolbox --json 2>/dev/null | jq -r --arg f "$1" '.[] | select(.slot=="scratch") | .[$f] | tostring'; }
+
+  # ── under the threshold, and a session that WAS prompted: neither is this ──
+  npago 2
+  is "never prompted: 2h old, it stays up"      "false" "$(npj would_sleep)"
+  npago 25
+  mkdir -p "$NPPD"; printf '{"type":"user","message":{"role":"user","content":"x"}}\n' > "$NPPD/$NPID.jsonl"
+  is "never prompted: a conversation with a transcript is not one" "false" "$(npj never_prompted)"
+  rm -f "${NPPD:?}/${NPID:?}.jsonl"
+
+  # ── 25h since its note, and never prompted ──
+  is "never prompted: 25h old, it would sleep"  "true" "$(npj would_sleep)"
+  is "...marked as never prompted"              "true" "$(npj never_prompted)"
+  is "...dated by its note"                     "25"   "$(npj idle_hours | cut -d. -f1)"
+  is "...and the row says how it wakes"         "yes"  "$(npyn grep -q 'never prompted: it ends, and wakes as a fresh agent in' <<< "$(npj note)")"
+  np -s cf-toolbox --apply > "$NP/apply" 2>&1
+  is "never prompted: --apply ends it"          "0:no" "$?:$(npup)"
+  is "...its marker says fresh, under its profile" "fresh claude $CLAUDE_CONFIG_DIR" \
+     "$(awk -F'\t' '{print $2, $5, $6}' "$CLAUDE_FLEET_DIR/cf-toolbox.scratch.asleep" 2>/dev/null)"
+
+  np -s cf-toolbox --wake scratch --timeout 12 > "$NP/wake" 2>&1
+  is "never prompted: the wake succeeds"        "0"    "$?"
+  is "...under the same name"                   "yes"  "$(npup)"
+  is "...as a fresh agent, with no conversation to resume" "1|" "$(tail -1 "$NP/launched" 2>/dev/null | cut -d'|' -f1,2)"
+  is "...under the profile it slept in, not the server's" "$CLAUDE_CONFIG_DIR" "$(tail -1 "$NP/launched" 2>/dev/null | cut -d'|' -f3)"
+  is "...in the same folder"                    "$NP/wt" "$(tail -1 "$NP/launched" 2>/dev/null | cut -d'|' -f4)"
+  is "...and its marker is consumed"            "no"   "$([ -f "$CLAUDE_FLEET_DIR/cf-toolbox.scratch.asleep" ] && echo yes || echo no)"
+
+  tmux -L cf-toolbox kill-server 2>/dev/null
+  export PATH="$OLDPATH"
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
+  rm -rf "${NP:?}"
+else
+  skip "a session never prompted sleeps by ending, and wakes fresh" "tmux or jq missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
+# ── 4a10c12a2c. a draft sleeps with its session and comes back byte for byte ──
+# Anything typed and unsent kept a session up for as long as it sat there, because the screen
+# is not a copy of the words: a capture trims trailing blanks, wraps a long line in two and
+# draws a paste as a label. The mod reads the box exactly, so the draft is saved beside the
+# marker and put back in the box on wake — compared here as BYTES, with a draft that holds
+# every shape a capture would get wrong: a second and third line, non-ASCII, a tab and a
+# trailing space. The mod is test/helpers/fake-draft-mod.mjs, started by the agent stub as the
+# real one starts with its agent, so a sleep kills it and a wake starts a new one.
+#   And a send that wakes the session must not type into the restored draft: through the mod a
+# prompt is submitted without touching the box; a paste (--now) holds the draft until its own
+# line is in, and puts it back after.
+group "a draft sleeps with its session, and comes back byte for byte"
+export CLAUDE_FLEET_WAKE_GRACE=0
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  DW="$(cd "$(mktemp -d "$TEST_RUNS.$$.draft.XXXXXX")" && pwd -P)"
+  dwyn() { if "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+  dwup() { tmux -L cf-acme-web has-session -t '=billing-svc' 2>/dev/null && echo yes || echo no; }
+  # The fleet dir INSIDE the config dir, as a profile has it: fleet-send finds a woken
+  # session's mod through the CLAUDE_CONFIG_DIR the wake pins, as <that>/fleet.
+  export CLAUDE_CONFIG_DIR="$DW/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR" "$DW/wt" "$DW/bin"
+  export CLAUDE_FLEET_DIR="$CLAUDE_CONFIG_DIR/fleet"; mkdir -p "$CLAUDE_FLEET_DIR"
+  jq -n --arg d "$DW/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  touch "$CLAUDE_FLEET_DIR/hibernate.enabled"
+  DWID=dddddddd-2222-2222-2222-000000000002
+  DRAFT=$'check the acme-api retries —\n  ¿qué pasó con el caché? 日本語 \n\tand end on a space '
+  printf '%s' "$DRAFT" > "$DW/want"
+  node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({type:"user",
+    message:{role:"user",content:"the last thing a person typed"},
+    timestamp:new Date(Date.now()-25*3600000).toISOString()})+"\n")' "$DW/tr.jsonl"
+  jq -n --arg id "$DWID" --arg tr "$DW/tr.jsonl" --arg cwd "$DW/wt" \
+    '{session_id:$id, sock:"cf-acme-web", slot:"billing-svc", cwd:$cwd, folder:"wt", branch:"main",
+      status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$DWID.json"
+  # The agent: its mod beside it, a composer showing the box's first line, and every line
+  # typed into the pane written down — in the same log the mod writes, so order is a question.
+  cat > "$DW/bin/_screen" <<STUB
+#!/bin/sh
+[ -e "$DW/nomod" ] || node "$ROOT/test/helpers/fake-draft-mod.mjs" "$CLAUDE_FLEET_DIR" "$DWID" "$DW/box" "$DW/order" cf-acme-web billing-svc &
+last=""
+draw() { printf '\033[2J\033[H%s\n────────────────────\n❯ %s\0337\n────────────────────\n  ctx:3%%  auto mode on\0338' "\$last" "\$(head -1 "$DW/box" 2>/dev/null)"; }
+draw
+while IFS= read -r line; do printf '%s\n' "\$line" >> "$DW/typed"; printf 'typed %s\n' "\$line" >> "$DW/order"; last="\$line"; draw; done
+STUB
+  # ...and the one a wake starts: a new process, so its box starts empty.
+  printf '#!/bin/sh\n: > "%s/box"\nexec "%s/bin/_screen"\n' "$DW" "$DW" > "$DW/bin/agent-here"
+  chmod +x "$DW/bin/_screen" "$DW/bin/agent-here"
+  OLDPATH="$PATH"; export PATH="$DW/bin:$PATH"
+  dw() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_WAKE_SETTLE=1 "$@"; }
+  dwj() { dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --json 2>/dev/null | jq -r --arg f "$1" '.[] | select(.slot=="billing-svc") | .[$f] | tostring'; }
+  # The mod is up when the record names it and its spool says it answers drafts.
+  dwmod() {
+    local i=0 p=""
+    while [ "$i" -lt 40 ]; do
+      p="$(jq -r '.mod.pid // empty' "$CLAUDE_FLEET_DIR/$DWID.json" 2>/dev/null)"
+      [ -n "$p" ] && kill -0 "$p" 2>/dev/null && [ "$(cat "$CLAUDE_FLEET_DIR/$DWID.handoff/.drafts" 2>/dev/null)" = "$p" ] && return 0
+      i=$((i+1)); sleep 0.1
+    done
+    return 1
+  }
+  # The woken agent's own note about its conversation, as a real one writes at start.
+  dwnote() { "$ROOT/test/helpers/live-session.sh" cf-acme-web billing-svc "$DWID" "$DW/wt" "$DW/tr.jsonl" >/dev/null; }
+  dwsame() { cmp -s "$DW/want" "$1" && echo same || echo "differs: $(od -c "$1" 2>/dev/null | head -3 | tr '\n' ' ')"; }
+  dwsaved() { node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).text)' "$1" > "$DW/saved" 2>/dev/null; dwsame "$DW/saved"; }
+  DWDF="$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.draft"
+
+  printf '%s' "$DRAFT" > "$DW/box"
+  tmux -L cf-acme-web new-session -d -s billing-svc -c "$DW/wt" -x 80 -y 24 "$DW/bin/_screen" 2>/dev/null
+  sleep 0.4; dwnote
+  is "draft: the mod is up beside the agent"    "yes" "$(dwyn dwmod)"
+
+  # ── a mod that cannot read the box keeps the session up, and says why ──
+  mv "$CLAUDE_FLEET_DIR/$DWID.handoff/.drafts" "$DW/drafts.off"
+  is "draft: a mod that predates draft saving keeps it up" "false" "$(dwj would_sleep)"
+  is "...saying the draft cannot be kept, and why" "yes" \
+     "$(dwyn grep -q 'something is typed and unsent, and it cannot be saved exactly — its ghostfleet mod predates draft saving' <<< "$(dwj why)")"
+  mv "$DW/drafts.off" "$CLAUDE_FLEET_DIR/$DWID.handoff/.drafts"
+
+  # ── one that can: the draft no longer keeps it up ──
+  is "draft: a draft the mod can read does not keep it up" "true" "$(dwj would_sleep)"
+  is "...and the row says it is kept"           "yes" "$(dwyn grep -q 'its draft is saved and goes back in the box on wake' <<< "$(dwj note)")"
+  # A paste the box holds only as its label is not the person's words.
+  printf '%s' '[Pasted text #1 +40 lines] and a note' > "$DW/box"
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply > "$DW/out" 2>&1
+  is "draft: a pasted placeholder keeps it up"  "yes" "$(dwup)"
+  is "...saying so"                             "yes" "$(dwyn grep -q 'kept cf-acme-web/billing-svc up — something is typed and unsent, and it could not be saved exactly: the draft holds a paste' "$DW/out")"
+  is "...and saving nothing"                    "no"  "$([ -f "$DWDF" ] && echo yes || echo no)"
+
+  # ── the sleep: the draft saved exactly ──
+  printf '%s' "$DRAFT" > "$DW/box"
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply > "$DW/out" 2>&1
+  is "draft: the session sleeps with its draft" "no:yes" "$(dwup):$([ -f "$CLAUDE_FLEET_DIR/cf-acme-web.billing-svc.asleep" ] && echo yes || echo no)"
+  is "...the draft saved beside its marker, for its owner alone" "-rw-------" "$(ls -l "$DWDF" 2>/dev/null | cut -c1-10)"
+  is "...byte for byte"                         "same" "$(dwsaved "$DWDF")"
+
+  # ── the wake: back in the box ──
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --wake billing-svc --timeout 15 > "$DW/out" 2>&1
+  is "draft: the wake succeeds"                 "0" "$?"
+  is "...saying the draft is back"              "yes" "$(dwyn grep -q 'and its unsent draft is back in the box' "$DW/out")"
+  is "...and the box holds it byte for byte"    "same" "$(dwsame "$DW/box")"
+  is "...and the saved copy is gone"            "no" "$([ -f "$DWDF" ] && echo yes || echo no)"
+
+  # ── a send that wakes it, through the mod: the prompt goes in, the draft stays ──
+  dwnote; dwmod
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply billing-svc > "$DW/out" 2>&1
+  : > "$DW/order"
+  dw "$ROOT/bin/fleet-send" -s cf-acme-web billing-svc "list the acme-api routes" > "$DW/out" 2>&1
+  is "draft: a send to it asleep is delivered"  "0" "$?"
+  is "...submitted by the mod, after the draft went back" "fill submit" \
+     "$(awk '{print $1}' "$DW/order" | tr '\n' ' ' | sed 's/ $//')"
+  is "...and the box still holds the draft"     "same" "$(dwsame "$DW/box")"
+
+  # ── a paste (--now): the draft is held until the line is in, then put back ──
+  dwnote; dwmod
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply billing-svc > "$DW/out" 2>&1
+  : > "$DW/order"; : > "$DW/typed"
+  dw "$ROOT/bin/fleet-send" -s cf-acme-web --now billing-svc "list the acme-web routes" > "$DW/out" 2>&1
+  is "draft: a --now send to it asleep is delivered" "0" "$?"
+  is "...its line typed into an empty box, alone" "list the acme-web routes" "$(tail -1 "$DW/typed" 2>/dev/null)"
+  is "...and only then the draft put back"      "typed fill" \
+     "$(awk '{print $1}' "$DW/order" | tr '\n' ' ' | sed 's/ $//')"
+  is "...byte for byte"                         "same" "$(dwsame "$DW/box")"
+  is "...and the saved copy is gone"            "no" "$([ -f "$DWDF" ] && echo yes || echo no)"
+
+  # ── THE SETTLE ENDS ON THE SESSION'S OWN WORD ──
+  # A wake held every sender for the whole settle after the prompt, whatever the session said.
+  # Its mod answering from the new pane is the proof that window stood in for, so with a settle
+  # long enough to tell the two apart: the mod's word ends it in about a second, and a session
+  # whose mod does not answer waits all of it, as before. The box is emptied first, so no
+  # draft has to go back and the time is the settle's alone.
+  dwnote; dwmod; : > "$DW/box"
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply billing-svc > "$DW/out" 2>&1
+  t0=$SECONDS
+  env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_WAKE_SETTLE=6 \
+    "$ROOT/bin/fleet-hibernate" -s cf-acme-web --wake billing-svc --timeout 15 > "$DW/out" 2>&1
+  dwrc=$?; dwtook=$((SECONDS - t0))
+  is "settle: a wake whose mod answers succeeds" "0" "$dwrc"
+  is "...on the mod's word, not the clock"     "yes" "$(dwyn grep -qE 'is awake \([0-9.]+s, and its mod answering [0-9.]+s later\)' "$DW/out")"
+  is "...well inside a 6s settle"              "yes" "$([ "$dwtook" -lt 5 ] && echo yes || echo "no: ${dwtook}s")"
+  dwnote; dwmod
+  dw "$ROOT/bin/fleet-hibernate" -s cf-acme-web --apply billing-svc > "$DW/out" 2>&1
+  : > "$DW/nomod"
+  t0=$SECONDS
+  env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_WAKE_SETTLE=3 \
+    "$ROOT/bin/fleet-hibernate" -s cf-acme-web --wake billing-svc --timeout 15 > "$DW/out" 2>&1
+  dwrc=$?; dwtook=$((SECONDS - t0))
+  is "settle: a wake whose mod never answers still succeeds" "0" "$dwrc"
+  is "...on the clock, the whole settle"       "yes:yes" \
+     "$(dwyn grep -q 'is awake ([0-9.]*s, and still up 3s later)' "$DW/out"):$([ "$dwtook" -ge 3 ] && echo yes || echo "no: ${dwtook}s")"
+  rm -f "${DW:?}/nomod"
+
+  tmux -L cf-acme-web kill-server 2>/dev/null
+  dwp="$(cat "$CLAUDE_FLEET_DIR/$DWID.handoff/.ready" 2>/dev/null)"
+  case "$dwp" in ''|*[!0-9]*) ;; *) kill "$dwp" 2>/dev/null ;; esac
+  export PATH="$OLDPATH"
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
+  rm -rf "${DW:?}"
+else
+  skip "a draft sleeps with its session, and comes back byte for byte" "tmux, jq or node missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
 
 # ── 4a10c12a3. a codex session sleeps and wakes on its own conversation ─────
 # Hibernation could sleep and wake only Claude: a codex session read as "no recorded
