@@ -3,20 +3,29 @@
 #
 #     fleet-hibernate                 what WOULD sleep. A dry run, and the default on purpose
 #     fleet-hibernate --apply         actually sleep them (refuses unless switched on)
-#     fleet-hibernate --apply NAME    sleep that one session — the only way a lead is slept
+#     fleet-hibernate --apply NAME    sleep that one session, a lead too whatever its switches,
+#                                     once it is past --idle-hours (--idle-hours 0: now)
 #     fleet-hibernate --wake <slot>   wake one back up, by resume-by-id; a success only once
 #                                     it is still up --settle N seconds (default 5) after its
-#                                     first prompt, else FAILED with the pane's last lines
+#                                     first prompt, or its own mod answers (at least 1s after
+#                                     it), else FAILED with the reason — a logged-out
+#                                     profile, a dialog, or the pane's last lines
 #     fleet-hibernate --pressure      governor mode: oldest-idle first until pressure clears
 #     fleet-hibernate --pressure --dry-run
-#                                     what --pressure WOULD sleep, leads included; changes nothing
-#     fleet-hibernate --idle-hours N  the threshold (default 48)
+#                                     what --pressure WOULD sleep; changes nothing
+#     fleet-hibernate --idle-hours N  a worker's threshold (default 24)
 #     fleet-hibernate --json          the same plan, machine-readable
 #     -s SOCK                         one fleet instead of all of this profile's ($CLAUDE_FLEET_DIR's);
 #                                     another profile's fleet is listed, never judged, and refused by -s
-#   A fleet's lead sleeps only under --pressure, and only when <fleet dir>/hibernate-leads.enabled
-#   exists (its content, if any, is the lead's idle threshold in hours; default 24).
+#   THE POLICY. A worker sleeps once nobody has typed into it for 24h. A fleet's lead sleeps on
+#   its own threshold whenever <fleet dir>/hibernate-leads.enabled exists (its content, if any,
+#   is that threshold in hours; default 24), under --pressure or not. The governor applies the
+#   threshold every ten minutes, and the pressure pass on the tick it sees pressure, oldest first.
 #   <fleet dir>/<sock>.lead-stays-up keeps that one fleet's lead up whatever the switch says.
+#   A typed, unsent draft is saved exactly and put back on wake. A session that was never
+#   prompted sleeps by ending, and wakes as a fresh agent in the same folder and profile.
+#   THE WORK PROFILE (~/.claude) IS NEVER HIBERNATED: its fleet dir is refused before anything is
+#   read, and its fleets are listed, never judged, from every other profile.
 #     fleet-hibernate --resolve SOCK SLOT
 #                                     which conversation that session's process is in:
 #                                     prints id<US>transcript<US>how, corrects the record,
@@ -25,6 +34,9 @@
 #                                     what that session's input box holds: prints draft,
 #                                     empty, or none (no box drawn); changes nothing
 #                                     (fleet-mod reload)
+#     fleet-hibernate --restore-draft SOCK SLOT
+#                                     put back the draft a wake held for a send (fleet-send);
+#                                     exits 1, the draft kept on disk, when it cannot
 #
 # WHY THIS EXISTS, in numbers measured on the machine that asked for it: 64 claude sessions
 # holding 21.75 GB of physical footprint, on a 64 GB laptop that was 39.6/40.0 GB into swap
@@ -72,14 +84,27 @@ case "${FLEET_DIR:-}" in
     echo "fleet-hibernate: refusing to run with FLEET_DIR='${FLEET_DIR:-}' — every marker this writes and removes lives under it" >&2
     exit 2 ;;
 esac
-IDLE_HOURS="${CLAUDE_FLEET_HIBERNATE_HOURS:-48}"
+# 24, not the 48 it started at. Measured on the machine this is for: 64 GB, 10.6 of 12 GB of
+# swap in use, and sessions untouched for 12 to 24 days still holding a process each, because
+# the only thing that ever applied a threshold was a person typing this command. A day is
+# what a lead's threshold already was, and a worker nobody typed into for a day is no more
+# wanted than a lead nobody typed into for one.
+IDLE_HOURS="${CLAUDE_FLEET_HIBERNATE_HOURS:-24}"
 MODE=plan; ONLY_SOCK=""; WAKE_SLOT=""; NAMED=""; JSON=no; WAKE_TIMEOUT="${CLAUDE_FLEET_WAKE_TIMEOUT:-300}"
 PRESSURE=no; DRY=no
 # How long a woken session must stay up after its first prompt before the wake is called a
 # success, and how long a session that has just started is left alone by the rules. Both are
 # explained where they are used (wake_one, veto_for).
 WAKE_SETTLE="${CLAUDE_FLEET_WAKE_SETTLE:-5}"
+# The least a claude session is watched after its prompt when its own mod answers sooner than
+# WAKE_SETTLE (the wake loop, THE SETTLE ENDS ON THE SESSION'S OWN WORD).
+WAKE_MOD_SETTLE="${CLAUDE_FLEET_WAKE_MOD_SETTLE:-1}"
 WAKE_GRACE="${CLAUDE_FLEET_WAKE_GRACE:-1800}"
+# Whether a wake asks the agent if its profile is logged in (login_failure, below). On, always,
+# except in test/run.sh: its stub agents run under scratch config dirs, and a row whose answer
+# depended on whether the machine running it has a real claude installed would pass or fail by
+# where it ran. The rows about logging in turn it back on with a stub that answers.
+LOGIN_CHECK="${CLAUDE_FLEET_WAKE_LOGIN_CHECK:-1}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -96,9 +121,10 @@ while [ $# -gt 0 ]; do
     --json)       JSON=yes; shift ;;
     --resolve)    MODE=resolve; ONLY_SOCK="${2:?--resolve needs SOCK SLOT}"; NAMED="${3:?--resolve needs SOCK SLOT}"; shift 3 ;;
     --composer)   MODE=composer; ONLY_SOCK="${2:?--composer needs SOCK SLOT}"; NAMED="${3:?--composer needs SOCK SLOT}"; shift 3 ;;
+    --restore-draft) MODE=restore-draft; ONLY_SOCK="${2:?--restore-draft needs SOCK SLOT}"; NAMED="${3:?--restore-draft needs SOCK SLOT}"; shift 3 ;;
     --owner)      MODE=owner; ONLY_SOCK="${2:?--owner needs SOCK}"; shift 2 ;;
     -s)           ONLY_SOCK="${2:?}"; shift 2 ;;
-    -h|--help)    sed -n '2,28p' "$0" | sed 's|^# \{0,1\}||'; exit 0 ;;
+    -h|--help)    awk '/^# WHY THIS EXISTS/ { exit } NR > 1' "$0" | sed 's|^# \{0,1\}||'; exit 0 ;;
     *)            echo "fleet-hibernate: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
@@ -110,21 +136,51 @@ done
 # plan whatever comes after it, and --pressure still decides which rules that plan applies.
 [ "$DRY" = yes ] && case "$MODE" in apply|pressure) MODE=plan ;; esac
 
+# ── THE WORK PROFILE IS NEVER HIBERNATED, AND THAT IS A RULE IN THE CODE ─────
+# The owner's decision, and the reason it is a refusal here rather than a switch left off:
+# the work profile's fleet dir already HAD hibernate.enabled in it, and its governor already
+# ran --pressure, so "nobody turned it on" was not true and would not stay true. The default
+# profile is the work profile — lib/projects.mjs maps both names to ~/.claude — so its fleet
+# dir is ~/.claude/fleet, compared physically (a symlinked or typed spelling is the same dir).
+#   Nothing that judges or sleeps runs against it: the plan, --apply (by name too), --pressure.
+# From any other profile its fleets are already listed and never judged (sock_owner), and a
+# -s naming one is refused. A WAKE IS NOT REFUSED: it is somebody opening a card, and a work
+# session slept before this rule existed must still come back.
+WORK_FLEET_DIR="$HOME/.claude/fleet"
+is_work_fleet_dir() {   # dir
+  local a b
+  a="$(cd "$1" 2>/dev/null && pwd -P)" || a="${1%/}"
+  b="$(cd "$WORK_FLEET_DIR" 2>/dev/null && pwd -P)" || b="${WORK_FLEET_DIR%/}"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+if is_work_fleet_dir "$FLEET_DIR"; then
+  case "$MODE" in
+    plan|apply|pressure)
+      _never="fleet-hibernate: the work profile is never hibernated — $FLEET_DIR is its fleet dir, so no session in it is judged or slept"
+      # A --json reader gets a plan with nothing in it, which is the truth, and the words on
+      # stderr; anything else gets the words where it reads.
+      if [ "$MODE" = plan ] && [ "$JSON" = yes ]; then echo '[]'; echo "$_never" >&2; exit 0; fi
+      echo "$_never"
+      [ "$MODE" = plan ] && exit 0
+      exit 1 ;;
+  esac
+fi
+
 # ── the switch ────────────────────────────────────────────────────────────────
 # A file rather than only an environment variable: the governor runs as a daemon and does
 # not inherit the shell that would export one, so an env-only switch would be on for a human
 # and off for the thing that actually needs it — the worst possible split.
 enabled() { [ -f "${FLEET_DIR:?}/hibernate.enabled" ] || [ "${CLAUDE_FLEET_HIBERNATE:-}" = 1 ]; }
 
-# ── A FLEET'S LEAD, UNDER MEMORY PRESSURE ONLY, AND ONLY WHEN SWITCHED ON ────
+# ── A FLEET'S LEAD, ON ITS OWN THRESHOLD, WHEN SWITCHED ON ───────────────────
 # A lead used to be slept by name and nothing else, which on a machine deep in swap meant the
 # sessions holding the most memory for the longest were exactly the ones the governor could
-# not touch: leads idle for days, every one of them a full agent process. So a lead may now be
-# slept like a worker — oldest idle first — but only by --pressure, the governor's path, and
-# only past its own threshold, which is shorter than a worker's because a lead idle a day is
-# a lead nobody is using. The threshold alone never takes one: a dry run or a plain --apply
-# still leaves every lead up, so the only thing that changed for a fleet that is not under
-# pressure is nothing.
+# not touch: leads idle for days, every one of them a full agent process. The first answer let
+# --pressure take one, and only --pressure — and a dry run on a machine 10.6 of 12 GB into swap
+# showed what that bought: seven leads idle up to 336 hours, every one "sleeps only under
+# memory pressure", while swap sat at 88%, just under the governor's 90% line. So a lead now
+# sleeps like a worker, on its own threshold, whether or not the kernel is complaining; the
+# pressure pass still takes it sooner, the way it takes everything sooner.
 #   PER PROFILE, AND OFF UNTIL SOMEBODY TURNS IT ON, in the fleet dir beside hibernate.enabled
 # and for the same reason that one is a file: the governor is a daemon and inherits no shell.
 # Its content, when there is any, is the lead's threshold in hours.
@@ -318,15 +374,36 @@ load_trusted() {
   # shellcheck disable=SC2086
   TRUSTED="$(jq -r '(.projects // {}) | to_entries[] | select(.value.hasTrustDialogAccepted == true) | .key' $files 2>/dev/null | sort -u)"
 }
-is_trusted() {
-  local p="$1"
-  [ -n "$p" ] || return 1
-  while [ -n "$p" ] && [ "$p" != / ]; do
-    printf '%s\n' "$TRUSTED" | grep -qxF -- "$p" && return 0
-    p="$(dirname "$p")"
-  done
+#   AND OF THE MAIN CHECKOUT, for a linked worktree. Measured on 2.1.321: a worktree in a
+# sibling folder of a trusted repository starts with no dialog and no record of its own — the
+# agent asks of the main checkout, exactly as codex does (codex_trusted). Walking only the
+# worktree's own ancestors missed that rule, and on the machine this was measured on it held
+# up five sessions idle 8 to 396 hours as "no trust record", every one a worktree of a
+# repository trusted months before. The candidates are shared with codex's check so the two
+# cannot drift apart again.
+trust_candidates() {   # cwd -> the folders whose trust answers for it, one per line
+  local cwd="$1" root=""
+  [ -n "$cwd" ] || return 0
+  if command -v git >/dev/null 2>&1; then
+    root="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    case "$root" in */.git) root="${root%/.git}" ;; *) root="" ;; esac
+  fi
+  printf '%s\n' "$cwd" "$(cd "$cwd" 2>/dev/null && pwd -P)" "$root" \
+    "$( [ -n "$root" ] && cd "$root" 2>/dev/null && pwd -P)" | awk 'NF && !seen[$0]++'
+}
+trusted_in() {   # cwd list -> is cwd, or the main checkout it belongs to, under a listed folder?
+  local list="$2" c p
+  [ -n "$1" ] && [ -n "$list" ] || return 1
+  while IFS= read -r c; do
+    p="$c"
+    while [ -n "$p" ] && [ "$p" != / ]; do
+      grep -qxF -- "$p" <<< "$list" && return 0
+      p="$(dirname "$p")"
+    done
+  done < <(trust_candidates "$1")
   return 1
 }
+is_trusted() { trusted_in "$1" "$TRUSTED"; }
 
 # ── has this session got something typed but not sent? ────────────────────────
 # Sleeping would throw it away with no trace, so this veto has to be right in both
@@ -378,6 +455,7 @@ done
 UNDIM="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/undim.awk"
 FLEET_ENV="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)/fleet-env.mjs"
 ROLLOUT="${FLEET_ENV%/*}/codex-rollout.mjs"
+DRAFT_RELAY="${FLEET_ENV%/*}/draft-relay.mjs"
 BIN_DIR="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)"
 undim() { LC_ALL=C awk -f "$UNDIM"; }
 
@@ -487,22 +565,8 @@ codex_trusted_dirs() {   # codex home -> one trusted folder per line
     }' "$1/config.toml" 2>/dev/null
 }
 codex_trusted() {   # cwd codex-home
-  local cwd="$1" list p c root=""
-  [ -n "$cwd" ] && [ -n "$2" ] || return 1
-  list="$(codex_trusted_dirs "$2")"
-  [ -n "$list" ] || return 1
-  if command -v git >/dev/null 2>&1; then
-    root="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-    case "$root" in */.git) root="${root%/.git}" ;; *) root="" ;; esac
-  fi
-  for c in "$cwd" "$(cd "$cwd" 2>/dev/null && pwd -P)" "$root" "$( [ -n "$root" ] && cd "$root" 2>/dev/null && pwd -P)"; do
-    p="$c"
-    while [ -n "$p" ] && [ "$p" != / ]; do
-      printf '%s\n' "$list" | grep -qxF -- "$p" && return 0
-      p="$(dirname "$p")"
-    done
-  done
-  return 1
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  trusted_in "$1" "$(codex_trusted_dirs "$2")"
 }
 
 # ── A CODEX DRAFT ────────────────────────────────────────────────────────────
@@ -566,7 +630,9 @@ is_ready() {   # pane [the agent's own ready pattern]
   [ -n "$pane" ] || return 1
   [ -n "${2:-}" ] && grep -qE -- "$2" <<< "$pane" && return 0
   composer_lines "$pane" >/dev/null 2>&1 && return 0
-  printf '%s\n' "$pane" | grep -qE 'mode on|permissions on|ctx:[0-9]|esc to interrupt|for shortcuts'
+  # A here-string: under this file's pipefail a `grep -q` that matches early can SIGPIPE the
+  # printf, and a ready pane would read as not ready (CLAUDE.md).
+  grep -qE 'mode on|permissions on|ctx:[0-9]|esc to interrupt|for shortcuts' <<< "$pane"
 }
 
 # a lead whose fleet still has somebody working is the one card that must stay up
@@ -581,16 +647,6 @@ master_with_live_workers() {
     case "$st" in working|need-you) return 0 ;; esac
   done < <(tmux -u -L "$sock" list-sessions -F '#{session_name}' 2>/dev/null)
   return 1
-}
-
-# Does this session's agent run with permissions bypassed? If so no trust dialog is drawn on
-# a resume, because the flag is passed again by the same launcher.
-skips_trust_dialog() {
-  local pid args
-  pid="$(pane_pid_of "$1" "$2")"
-  [ -n "$pid" ] || return 1
-  args="$(ps -o command= -p "$pid" 2>/dev/null)"
-  case "$args" in *--dangerously-skip-permissions*) return 0 ;; *) return 1 ;; esac
 }
 
 pane_pid_of() {
@@ -639,7 +695,7 @@ is_uuid() {
 # third source — "the project directory for that cwd, when it holds exactly one transcript"
 # — and the suite caught it handing a fixture pane the id of the LIVE session running the
 # tests: a card called scratch that would have woken somebody else's conversation.
-LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""
+LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""; LIVE_PID=""; LIVE_CFG=""; LIVE_NOTE=""
 PSTAB=""
 load_ps() { PSTAB="$(ps -axo pid=,ppid= 2>/dev/null)"; }
 descendants() {   # pid -> itself and its descendants, nearest first, four levels deep
@@ -745,7 +801,7 @@ live_sid() {
 }
 _live_sid() {
   local sock="$1" slot="$2" top p cfg f row fpid fid fcwd fstart pstart id cwd age since m d pids chain
-  LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""; FOLLOW_PREV=""
+  LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""; LIVE_PID=""; LIVE_CFG=""; LIVE_NOTE=""; FOLLOW_PREV=""
   command -v jq >/dev/null 2>&1 || return 1
   top="$(pane_pid_of "$sock" "$slot")"
   [ -n "$top" ] || return 1
@@ -762,7 +818,7 @@ _live_sid() {
       [ "$fpid" = "$p" ] && is_uuid "$fid" && [ -n "$fstart" ] || continue
       pstart="$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
       [ "$(printf '%s' "$fstart" | tr -s ' ')" = "$pstart" ] || continue
-      LIVE_ID="$fid"; LIVE_HOW=self
+      LIVE_ID="$fid"; LIVE_HOW=self; LIVE_PID="$p"; LIVE_CFG="$cfg"; LIVE_NOTE="$f"
       d="$(proj_dir "$cfg" "$fcwd")"
       [ -f "$d/$fid.jsonl" ] && LIVE_TR="$d/$fid.jsonl"
       return 0
@@ -795,7 +851,7 @@ _live_sid() {
         [ "$m" -ge "$since" ] && { LIVE_TR=""; return 1; }
       done
     done < <(cfg_dirs)
-    LIVE_ID="$id"; LIVE_HOW=argv
+    LIVE_ID="$id"; LIVE_HOW=argv; LIVE_PID="$p"
     return 0
   done
   return 1
@@ -842,6 +898,78 @@ correct_record() {
   return 0
 }
 
+# ── A CONVERSATION NOBODY EVER TYPED INTO ────────────────────────────────────
+# A session opened and never prompted has nothing to resume: the agent writes a conversation's
+# transcript with its first prompt, so its id names no file anywhere, and the idle clock —
+# the last prompt in that file — has nothing to read. Every one was held up as "no transcript
+# to date it by", for as long as it lived: measured, two leads opened and left for 2 and 13
+# days. Such a session sleeps by ENDING and wakes as a fresh agent in the same folder, under the
+# same name and profile (the marker's id is `fresh`), which is exactly the session it was.
+#   Never prompted means no transcript file under ANY profile's projects — the shape both
+# measured leads had. A transcript that exists is resumed, whatever it holds: the resume is
+# the path that keeps a conversation, and guessing "empty" from a file's content is a guess
+# a wrong answer to costs the conversation.
+never_prompted() {   # id transcript
+  local id="$1" tr="$2" c f
+  is_uuid "$id" || return 1
+  [ -n "$tr" ] && [ -f "$tr" ] && return 1
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    for f in "$c"/projects/*/"$id.jsonl"; do [ -f "$f" ] && return 1; done
+  done < <(cfg_dirs | sort -u)
+  return 0
+}
+# Dated by the agent's own note about the conversation, which it rewrites when the
+# conversation changes (a /clear starts a new one and rewrites it); by the process's age when
+# the id came off its command line instead. The process alone would read a session /clear'd
+# an hour ago as idle since launch.
+never_prompted_idle() {
+  local m="" a
+  [ -n "$LIVE_NOTE" ] && m="$(mtime "$LIVE_NOTE")"
+  if [ -z "$m" ] && [ -n "$LIVE_PID" ]; then
+    a="$(proc_age "$LIVE_PID")"
+    case "$a" in ''|*[!0-9]*) ;; *) m=$(( $(now) - a )) ;; esac
+  fi
+  case "$m" in ''|*[!0-9]*) return 0 ;; esac
+  awk -v n="$(now)" -v m="$m" 'BEGIN{printf "%.2f", (n-m)/3600}'
+}
+
+# ── WHAT IS TYPED IS KEPT, OR THE SESSION STAYS UP ───────────────────────────
+# A draft used to keep a session up outright, because the screen is not a copy of it. The
+# mod reads the box exactly (lib/draft-relay.mjs), so a session whose mod can is slept with its
+# draft saved beside its marker and gets it back on wake; one whose mod cannot, or whose draft
+# holds a paste the box shows only as a placeholder, stays up and says which.
+draft_file() { printf '%s/%s.%s.draft' "${FLEET_DIR:?}" "$1" "$2"; }
+server_pid() { tmux -u -L "$1" display-message -p '#{pid}' 2>/dev/null; }
+draft_can() {   # sock slot -> 0, or the reason on stdout
+  command -v node >/dev/null 2>&1 || { printf 'node is not installed'; return 1; }
+  [ -f "$DRAFT_RELAY" ] || { printf 'this install has no draft relay'; return 1; }
+  local out
+  # shellcheck disable=SC2046
+  out="$(node "$DRAFT_RELAY" can "${FLEET_DIR:?}" "$1" "$2" $(server_pid "$1") 2>&1 >/dev/null)" && return 0
+  printf '%s' "${out:-its mod did not answer}"; return 1
+}
+DRAFT_WHY=""
+# ONE SAVED DRAFT AT A TIME. A draft that did not go back on the last wake is still on disk,
+# and saving the box over it would lose those words to whatever is typed now.
+draft_waiting() {   # sock slot -> the reason, when an earlier draft is still waiting
+  local df; df="$(draft_file "$1" "$2")"
+  [ -f "$df" ] || return 1
+  printf 'an earlier unsent draft did not go back in its box and is still waiting in %s' "$(tilde "$df")"
+}
+keep_draft() {   # sock slot -> 0 when nothing is typed or it is saved; else DRAFT_WHY
+  local out why
+  DRAFT_WHY=""
+  DRAFT_WHY="$(draft_waiting "$1" "$2")" && return 1
+  if why="$(draft_can "$1" "$2")"; then
+    # shellcheck disable=SC2046
+    out="$(node "$DRAFT_RELAY" save "${FLEET_DIR:?}" "$1" "$2" "$(draft_file "$1" "$2")" $(server_pid "$1") 2>&1)" && return 0
+    DRAFT_WHY="something is typed and unsent, and it could not be saved exactly: $out"; return 1
+  fi
+  has_draft "$1" "$2" || return 0
+  DRAFT_WHY="something is typed and unsent, and it cannot be saved exactly — $why"; return 1
+}
+
 # THE MARKER bin/fleet-jarvis writes: key=value lines, read with grep+cut the way the
 # governor and the event hook read it. Only the master on that sock is Jarvis — a worker
 # Jarvis spawned is a worker (isJarvisSelf in lib/jarvis.mjs).
@@ -873,23 +1001,20 @@ veto_for() {
   # nothing else is up. Which fleet is Jarvis is the marker's sock (lib/jarvis.mjs), never a
   # name spelled here. Ahead of the lead rule so the reason printed is the one that holds.
   if is_jarvis "$sock" "$slot"; then jarvis_always_on "$sock"; return; fi
-  # ── A FLEET'S LEAD IS SLEPT BY A RULE ONLY UNDER PRESSURE, AND ONLY IF SWITCHED ON ──
-  # The threshold never takes it; `--apply master` naming it always could. The lead is the
-  # session a person comes back to, and the one measured case of hibernation getting it wrong
-  # was a lead in active use — so the rule that may now take one (LEADS_SWITCH, above) is
-  # narrower than a worker's, not the same rule with a different number: --pressure only, a
-  # fleet can opt out, and the checks below that keep it up are the stricter ones. Each row
-  # says which of those decided it, because "never" and "not this fleet" and "not now" are
-  # three different answers to the person reading the plan.
+  # ── A FLEET'S LEAD IS SLEPT BY A RULE ONLY IF SWITCHED ON, AND NEVER IF EXEMPT ──
+  # `--apply master` naming it always could. The lead is the session a person comes back to,
+  # and the one measured case of hibernation getting it wrong was a lead in active use — so the
+  # rule that takes one (LEADS_SWITCH, above) is narrower than a worker's, not the same rule
+  # with a different number: a profile turns it on, a fleet can opt out, and the checks below
+  # that keep it up are the stricter ones. Each row says which of those decided it, because
+  # "never" and "not this fleet" and "not yet" are three different answers to the person
+  # reading the plan.
   if [ "$slot" = master ] && [ "$NAMED" != master ]; then
     if ! leads_on; then
       printf "a fleet's lead is never slept automatically — fleet-hibernate --apply master -s %s (the leads switch is off: %s)" "$sock" "$LEADS_SWITCH"; return
     fi
     if [ -f "$(lead_exempt_file "$sock")" ]; then
       printf "this fleet's lead is exempt and stays up — %s" "$(lead_exempt_file "$sock")"; return
-    fi
-    if [ "$PRESSURE" != yes ]; then
-      printf "a fleet's lead sleeps only under memory pressure (--pressure), never on the threshold — %s" "$LEADS_SWITCH"; return
     fi
     lead=yes
   fi
@@ -898,7 +1023,7 @@ veto_for() {
   # slept is a card that cannot come back as it was.
   case "$agent" in
     claude|codex) ;;
-    *) printf 'a %s session — hibernation can wake only claude and codex' "$agent"; return ;;
+    *) printf 'a session running %s — hibernation can wake only claude and codex' "$agent"; return ;;
   esac
   if [ -z "$id" ]; then
     if [ "$agent" = codex ]; then
@@ -945,32 +1070,31 @@ veto_for() {
   # has none: the prompt would sit there until somebody woke it and it then finished a turn.
   # Any session, not only a lead — the file is the evidence, and it is one test.
   [ -s "${FLEET_DIR:?}/$sock.$slot.queue" ] && { printf 'a prompt is queued for it — %s' "${FLEET_DIR:?}/$sock.$slot.queue"; return; }
+  local dwait
+  dwait="$(draft_waiting "$sock" "$slot")" && { printf '%s' "$dwait"; return; }
   if [ "$agent" = codex ]; then
-    codex_has_draft "$sock" "$slot" && { printf 'something is typed and unsent'; return; }
-  else
-    has_draft "$sock" "$slot" && { printf 'something is typed and unsent'; return; }
+    # codex has no mod to read its box exactly, and a screen read is not a copy (keep_draft).
+    codex_has_draft "$sock" "$slot" && { printf 'something is typed and unsent, and a codex box cannot be read exactly to keep it'; return; }
+  elif has_draft "$sock" "$slot"; then
+    local dw
+    dw="$(draft_can "$sock" "$slot")" || { printf 'something is typed and unsent, and it cannot be saved exactly — %s' "$dw"; return; }
   fi
   master_with_live_workers "$sock" "$slot" && { printf 'a lead with workers still running'; return; }
-  # ── TRUST ONLY MATTERS IF A DIALOG CAN ACTUALLY APPEAR ──────────────────────
-  # The veto exists because a resumed session in an untrusted folder stops on "Is this a
-  # project you created or one you trust?" and never reaches a prompt — observed, on a
-  # throwaway. But that throwaway was a BARE `claude --resume`, and the fleet does not wake
-  # anything that way: claude-here's resume path passes --dangerously-skip-permissions, which
-  # is what 63 of the 70 live sessions on this machine are running with right now. With that
-  # flag there is no dialog to stall on, and the veto is refusing to sleep a session to
-  # protect it from something that cannot happen.
-  #   Read off the LIVE PROCESS rather than assumed: a session running with the flag will be
-  # relaunched by the same launcher with the same flag. A session running without it gets the
-  # veto, because for that one the dialog is real.
-  #   Belt and braces either way — the wake polls for the dialog and fails loudly with the
-  # marker kept, so a folder that does turn out to be untrusted costs one manual step and
-  # never the conversation.
+  # ── A FOLDER THE AGENT WOULD ASK ABOUT IS NOT SLEPT ─────────────────────────
+  # A resumed session in an untrusted folder stops on "Is this a project you created or one
+  # you trust?" and never reaches a prompt. NO FLAG SKIPS THAT. This check used to be waived for
+  # a session running --dangerously-skip-permissions, on the belief that the flag suppresses
+  # the dialog; measured on 2.1.321, a fresh start and a --resume both draw it with the flag
+  # and without. It also read the flag off the pane's own process, which for a session
+  # agent-here launched is a shell that never carries it, so it went ungranted exactly where
+  # it was trusted to answer; the rows it was blamed for were missing the worktree rule
+  # (trust_candidates). The wake still fails loudly on the dialog, with the marker kept, for
+  # the folder this cannot see; it never answers the dialog.
   if [ "$agent" = codex ]; then
-    # codex has no flag that skips its dialog (codex_trusted says what was measured).
     codex_trusted "$cwd" "$home" \
       || { printf 'a codex session — it cannot be woken yet: its folder has no trust record in %s/config.toml, and codex would ask' "$(tilde "$home")"; return; }
-  elif ! skips_trust_dialog "$sock" "$slot"; then
-    is_trusted "$cwd" || { printf 'its folder has no trust record and its agent would be asked'; return; }
+  else
+    is_trusted "$cwd" || { printf 'its folder has no trust record (%s, nor the repository it belongs to) and its agent would ask' "$(tilde "$cwd")"; return; }
   fi
   # Late in the list on purpose: the vetoes above are about the pane and the folder and
   # answer the same whichever conversation is live, so they report the more useful reason.
@@ -1008,7 +1132,7 @@ veto_for() {
 # ── the plan ──────────────────────────────────────────────────────────────────
 PLAN=""
 build_plan() {
-  local sock slot created st ts id cwd tr idle why live _rs agent home note owner rec u=$'\x1f'
+  local sock slot created st ts id cwd tr idle why live _rs _pc agent home note owner rec fresh u=$'\x1f'
   while IFS= read -r sock; do
     [ -n "$sock" ] || continue
     owner="$(sock_owner "$sock")"
@@ -1020,7 +1144,7 @@ build_plan() {
       # The same ten columns as the row below, by name: sock slot status idle id cwd why note
       # agent home.
       case "$owner" in own|none) ;; *)
-        PLAN="$PLAN${sock}${u}${slot}${u}unknown${u}${u}${u}${u}$(foreign_why "$owner")${u}${u}${u}"$'\n'
+        PLAN="$PLAN${sock}${u}${slot}${u}unknown${u}${u}${u}${u}$(foreign_why "$owner")${u}${u}${u}${u}"$'\n'
         continue ;;
       esac
       # The newest record's own sock column: non-empty exactly when this dir holds one.
@@ -1033,7 +1157,7 @@ build_plan() {
       # When the process answers, its conversation replaces the recorded one for the id AND
       # the idle clock, and the record is corrected so the grid and the next plan agree.
       # When it cannot, the recorded values stay for display and the veto list refuses.
-      live=no; _rs=""; home=""; note=""
+      live=no; _rs=""; home=""; note=""; fresh=""
       agent=claude; case "$slot" in _*) ;; *) agent="$(agent_of_slot "$sock" "$slot")" ;; esac
       case "$slot" in _*) ;; *)
         if [ "$agent" = codex ]; then
@@ -1064,7 +1188,16 @@ build_plan() {
         fi
         [ -n "$_rs" ] && rec="$_rs"
         if [ "$live" = yes ]; then
-          [ -n "$cwd" ] || cwd="$(tmux -u -L "$sock" display-message -p -t "$slot" '#{pane_current_path}' 2>/dev/null)"
+          # A RECORDED FOLDER THAT IS GONE IS NOT WHERE THE AGENT IS. The record carries the cwd
+          # of the hook's last event, and a worktree renamed under a running agent leaves it
+          # naming a folder that no longer exists — measured, two sessions whose records named a
+          # deleted folder and a cleaned-up scratch dir, while each agent's process sat in the
+          # renamed worktree. The pane's path follows the process, so it is where a wake must
+          # launch and what trust is asked of; a recorded folder that exists is kept as it was.
+          if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
+            _pc="$(tmux -u -L "$sock" display-message -p -t "$slot" '#{pane_current_path}' 2>/dev/null)"
+            [ -n "$_pc" ] && [ -d "$_pc" ] && cwd="$_pc"
+          fi
           # Corrected only where this dir already holds a record of it: written from nothing,
           # it is a claim on a session whose hooks write somewhere else (sock_owner).
           [ "$LIVE_ID" = "$id" ] || [ -z "$rec" ] \
@@ -1078,6 +1211,13 @@ build_plan() {
       # and dated — is the newest conversation, never a dead predecessor.
       if [ "$agent" != codex ]; then follow_continued "$id" "$tr"; id="$FOLLOW_ID"; tr="$FOLLOW_TR"; fi
       idle="$(idle_hours "$tr" "$agent")"
+      # A conversation never prompted is dated by its note, and sleeps by ending (never_prompted).
+      # The profile it was in rides in the home column, which a claude row does not otherwise
+      # use, so the fresh agent starts under the same one.
+      if [ "$agent" = claude ] && [ "$live" = yes ] && never_prompted "$id" "$tr"; then
+        fresh=yes; home="$LIVE_CFG"
+        [ -n "$idle" ] || idle="$(never_prompted_idle)"
+      fi
       # ── NO RECORD HERE, NOT OURS ──────────────────────────────────────────────
       # Belt and braces under sock_owner, and the whole of the rule for a socket no project
       # owns: every agent session in a fleet has a record in its fleet's dir (the hook writes
@@ -1095,7 +1235,13 @@ build_plan() {
       # will ask about afterwards is the lead's, and the answer is a file they can remove.
       # Here and not in veto_for, which runs in a subshell and can hand back only its reason.
       [ -z "$why" ] && [ "$slot" = master ] && [ "$NAMED" != master ] \
-        && note="a lead, under memory pressure: $LEADS_SWITCH is on (threshold ${LEAD_HOURS}h)"
+        && note="a lead past its threshold: $LEADS_SWITCH is on (threshold ${LEAD_HOURS}h)"
+      if [ -z "$why" ] && [ "$fresh" = yes ]; then
+        note="${note:+$note; }never prompted: it ends, and wakes as a fresh agent in $(tilde "$cwd")"
+      fi
+      if [ -z "$why" ] && [ "$agent" = claude ] && has_draft "$sock" "$slot"; then
+        note="${note:+$note; }its draft is saved and goes back in the box on wake"
+      fi
       # ── \x1f, NOT A TAB, and this row is exactly why CLAUDE.md says so ──────
       # Three of these seven columns are optional: a session with no transcript has no idle,
       # one that never registered has no id and no cwd. Tab is IFS-whitespace, so three
@@ -1103,10 +1249,10 @@ build_plan() {
       # shifts left. Observed here before the fix: the JSON came out with the VETO REASON
       # in idle_hours and an empty why — a record that parsed as a number until jq refused
       # it, and would have read as "this session may sleep".
-      #   note, agent and home go AFTER why, and every reader names all ten: the leftover
-      # lands on the last variable (CLAUDE.md), and a reader that stopped at why would have
-      # read the note as part of the reason a session stays up.
-      PLAN="$PLAN$sock$slot${st:-unknown}${idle:-}${id}${cwd}${why}${note}${agent}${home}
+      #   note, agent, home and fresh go AFTER why, and every reader names all eleven: the
+      # leftover lands on the last variable (CLAUDE.md), and a reader that stopped at why would
+      # have read the note as part of the reason a session stays up.
+      PLAN="$PLAN$sock$slot${st:-unknown}${idle:-}${id}${cwd}${why}${note}${agent}${home}${fresh}
 "
     # A TAB between the two, and nothing else will do: tmux <= 3.5 escapes \x1f in -F output
     # (CLAUDE.md), and a session name cannot hold a tab.
@@ -1123,10 +1269,18 @@ build_plan() {
 # four it always was, so nothing that reads one (the grid, the phone, fleet-restart) moves;
 # the wake reads the fifth to know it must run `codex resume` under that home, which the
 # agent marker alone could not promise — it is a different file, with a different life.
+#   A NEVER-PROMPTED SESSION'S MARKER says `fresh` where the id goes, and carries the profile
+# it ran under where a codex marker carries its home: there is no conversation to resume, and
+# the wake starts a new one under the same config dir.
 sleep_one() {
-  local sock="$1" slot="$2" id="$3" cwd="$4" idle="$5" agent="${6:-claude}" home="${7:-}"
+  local sock="$1" slot="$2" id="$3" cwd="$4" idle="$5" agent="${6:-claude}" home="${7:-}" fresh="${8:-}"
+  # The rule at the top refused this dir before anything was read; this is the same rule where
+  # a kill happens, so no path that reaches here by another way can take a work session down.
+  is_work_fleet_dir "${FLEET_DIR:?}" && { echo "fleet-hibernate: refused to sleep $sock/$slot — the work profile is never hibernated" >&2; return 1; }
   mkdir -p "${FLEET_DIR:?}" 2>/dev/null
-  if [ "$agent" = codex ]; then
+  if [ "$fresh" = yes ] && [ "$agent" = claude ]; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(now)" fresh "$cwd" "$idle" claude "$home" > "${FLEET_DIR:?}/$sock.$slot.asleep"
+  elif [ "$agent" = codex ]; then
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(now)" "$id" "$cwd" "$idle" codex "$home" > "${FLEET_DIR:?}/$sock.$slot.asleep"
   else
     printf '%s\t%s\t%s\t%s\n' "$(now)" "$id" "$cwd" "$idle" > "${FLEET_DIR:?}/$sock.$slot.asleep"
@@ -1172,6 +1326,7 @@ pane_tail() {   # pane text -> "line | line | line"
           out = out (out == "" ? "" : " | ") $0 }
         END { print (out == "" ? "(the pane printed nothing)" : out) }'
 }
+# shellcheck disable=SC2088   # a ~ for a person to read, never to expand
 tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 
 # up | dead:<exit status> | gone. A woken pane is held on exit (remain-on-exit, below) so that
@@ -1183,6 +1338,76 @@ pane_state() {   # sock slot
   tmux -L "$1" has-session -t "=$2" 2>/dev/null || { echo gone; return; }
   d="$(tmux -u -L "$1" display-message -p -t "$2" '#{pane_dead}:#{pane_dead_status}' 2>/dev/null)"
   case "$d" in 1:*) echo "dead:${d#1:}" ;; *) echo up ;; esac
+}
+
+# ── A WAKE INTO A PROFILE THAT CANNOT WORK FAILS AT ONCE, AND SAYS WHY ──────
+# A logged-out claude still resumes its conversation and draws a ready prompt — measured on
+# 2.1.321, the only sign is "Not logged in · Run /login" in the footer — so a wake into one
+# reported success, and the prompt it was woken for then went into a session that could not
+# answer it. A profile that never finished first-run setup, or never accepted the bypass
+# acceptance, sits on a dialog instead, and the wake waited out its whole timeout on it. Each
+# is now a failure the moment it is known, with what to do about it, and the session stays
+# asleep so the next wake starts clean. Nothing here answers a dialog.
+profile_name() {   # config dir -> how a person names that profile
+  case "${1%/}" in
+    "$HOME/.claude") printf 'the default profile' ;;
+    "$HOME"/.claude-*) printf 'the %s profile' "${1##*/.claude-}" ;;
+    *) printf 'the profile at %s' "$(tilde "$1")" ;;
+  esac
+}
+bounded_run() {   # seconds command... — killed past the bound where perl can set an alarm
+  local s="$1"; shift
+  if command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; else "$@"; fi
+}
+# Asked before the launch, of the agent itself, and believed only when it says, plainly, logged
+# out: an agent too old to have the command, or missing, answers nothing here and the pane
+# check below still stands.
+login_failure() {   # agent config-dir|codex-home -> the reason, when it is logged out
+  [ "$LOGIN_CHECK" = 1 ] || return 1
+  local agent="$1" dir="$2" out
+  if [ "$agent" = codex ]; then
+    command -v codex >/dev/null 2>&1 || return 1
+    dir="${dir:-$HOME/.codex}"
+    out="$(CODEX_HOME="$dir" bounded_run 10 codex login status 2>&1)" && return 1
+    grep -qi 'not logged in' <<< "$out" || return 1
+    printf 'codex under %s is logged out: log in with `CODEX_HOME=%s codex login`' "$(tilde "$dir")" "$(tilde "$dir")"
+    return 0
+  fi
+  command -v claude >/dev/null 2>&1 || return 1
+  out="$(CLAUDE_CONFIG_DIR="$dir" bounded_run 10 claude auth status 2>/dev/null)"
+  grep -qE '"loggedIn"[[:space:]]*:[[:space:]]*false' <<< "$out" || return 1
+  printf '%s is logged out: log in with `CLAUDE_CONFIG_DIR=%s claude` then /login' "$(profile_name "$dir")" "$(tilde "$dir")"
+}
+# What stands between a claude and its prompt, read off the pane WHILE NO PROMPT IS DRAWN. A
+# dialog draws none; and once one is drawn, the screen above it is the resumed conversation,
+# whose words are anybody's — a session that had been talking about trust dialogs would read
+# as stuck on one, and be ended on a wake that worked. The trust wording is the one the poll
+# always matched; the others were captured on 2.1.321 under scratch config dirs, and the login
+# shapes are lib/account-login-shape.mjs's, anchored the same way.
+dialog_on_screen() {   # pane config-dir cwd -> the reason, or nothing
+  local pane="$1" cfg="$2" cwd="$3" p
+  p="$(profile_name "$cfg")"
+  if grep -qiE 'do you trust|is this a project you' <<< "$pane"; then
+    printf 'stalled on the folder-trust dialog for %s — trust it once by hand (start claude there under %s and answer it), then wake again' "$(tilde "$cwd")" "$p"
+  # Let.{1,3}s: the apostrophe may be a curly one, three bytes to a C-locale regex (CLAUDE.md).
+  elif grep -qE 'Choose the text style|Let.{1,3}s get started' <<< "$pane"; then
+    printf '%s has not finished first-run setup — run `CLAUDE_CONFIG_DIR=%s claude` once by hand, then wake again' "$p" "$(tilde "$cfg")"
+  elif grep -qE '^[[:space:]]*(Select login method:|Paste code here( if prompted)? >)[[:space:]]*$' <<< "$pane"; then
+    printf '%s is logged out: log in with `CLAUDE_CONFIG_DIR=%s claude` then /login' "$p" "$(tilde "$cfg")"
+  elif grep -q 'Bypass Permissions mode' <<< "$pane" && grep -q 'Yes, I accept' <<< "$pane"; then
+    printf '%s has not accepted bypass-permissions mode — run `CLAUDE_CONFIG_DIR=%s claude --dangerously-skip-permissions` once by hand and accept it, then wake again' "$p" "$(tilde "$cfg")"
+  fi
+}
+# ...and once the prompt IS drawn, only what is under it. A logged-out claude resumes, draws a
+# ready prompt and says so in the footer alone (test/fixtures/claude-logged-out-resume-*), which
+# wraps onto a line of its own when the pane is narrow — so the footer is every line after the
+# composer's last rule, not a fixed count of lines.
+logged_out_footer() {   # pane config-dir -> the reason, or nothing
+  [ "$LOGIN_CHECK" = 1 ] || return 0
+  local foot
+  foot="$(awk '/^─/ { f = ""; next } { f = f $0 "\n" } END { printf "%s", f }' <<< "$1")"
+  grep -qE 'Not logged in · (Please run|Run) /login' <<< "$foot" || return 0
+  printf '%s is logged out: log in with `CLAUDE_CONFIG_DIR=%s claude` then /login' "$(profile_name "$2")" "$(tilde "$2")"
 }
 
 wake_failed() {   # sock slot state pane waited ready_at
@@ -1207,6 +1432,37 @@ wake_failed() {   # sock slot state pane waited ready_at
   tmux -L "$sock" kill-session -t "=$slot" 2>/dev/null
   rm -f "${FLEET_DIR:?}/$sock.$slot.exited" 2>/dev/null
   echo "fleet-hibernate: FAILED — '$slot' $how. It is still asleep, so it can be woken again. Its last lines: $(pane_tail "$pane")" >&2
+}
+
+# ── THE DRAFT GOES BACK ──────────────────────────────────────────────────────
+# Once the session is up, through its mod (lib/draft-relay.mjs), into an empty box only, and
+# judged by the box read back. Kept on disk and said when it does not go back: the session is
+# awake either way, and the words are not lost either way.
+#   HELD, WHEN THE WAKE IS FOR A SEND THAT WILL PASTE (CLAUDE_FLEET_WAKE_DRAFT=hold). A paste
+# lands in the box, and one typed over the draft just put back would be submitted with the
+# person's half-written words in it — a scheduled prompt fired into a woken session did exactly
+# that. fleet-send then puts it back itself, once its own paste is in (--restore-draft). A send
+# through the mod needs no hold: the mod submits a turn and never touches the box.
+# Is this session's ghostfleet mod heartbeating from the pane just started? Its own pid, alive,
+# and on this tmux server — so a record left by the process that slept cannot answer for it.
+mod_answers() {   # sock slot [fleet dir]
+  command -v node >/dev/null 2>&1 || return 1
+  node "${FLEET_ENV%/*}/mod-target.mjs" "${3:-${FLEET_DIR:?}}" "$1" "$2" "$(server_pid "$1")" >/dev/null 2>&1
+}
+per_tick() { awk -v t="$1" 'BEGIN { printf "%.1f", t / 4 }'; }   # ticks of the wake loop -> seconds
+
+restore_draft() {   # sock slot agent fleet-dir -> ", and …" for the success line; a failure on stderr
+  local sock="$1" slot="$2" df out
+  df="$(draft_file "$sock" "$slot")"
+  [ -f "$df" ] || return 0
+  if [ "${CLAUDE_FLEET_WAKE_DRAFT:-}" = hold ]; then printf ', its unsent draft held until the send is in'; return 0; fi
+  if [ "$3" = claude ] && command -v node >/dev/null 2>&1 \
+     && out="$(node "$DRAFT_RELAY" fill "${4:-${FLEET_DIR:?}}" "$sock" "$slot" "$df" "$(server_pid "$sock")" 2>&1)"; then
+    rm -f "$df" 2>/dev/null
+    printf ', and its unsent draft is back in the box'
+  else
+    echo "fleet-hibernate: '$slot' is awake, but its unsent draft could not be put back (${out:-no mod to put it}) — it is kept in $(tilde "$df")" >&2
+  fi
 }
 
 # ── ONE WAKE PER SESSION AT A TIME ───────────────────────────────────────────
@@ -1261,7 +1517,12 @@ _wake_one() {
   fi
   IFS=$'\t' read -r _ id cwd _ agent home _ < "$marker"
   [ -n "$cwd" ] || cwd="$HOME"
-  [ "$agent" = codex ] || { agent=claude; home=""; }
+  # A `fresh` marker's sixth column is the config dir the never-prompted session ran under.
+  local fresh_launch=no
+  if [ "$agent" != codex ]; then
+    agent=claude
+    if [ "$id" = fresh ]; then fresh_launch=yes; id=""; else home=""; fi
+  fi
   # ── A SESSION OF THAT NAME IS ALREADY THERE ─────────────────────────────────
   # "could not start a pane" was this: new-session refuses a name that exists. A marker
   # outlives the sleep whenever the session comes back some other way — reopened by hand
@@ -1309,7 +1570,7 @@ _wake_one() {
   # dir this launch would use first, then every profile, and the session is started under the
   # one it is found in. That is fleet-open's rule as well: a transcript only resumes under its
   # own config dir, whichever fleet runs it.
-  local launch_cfg="${fe_cfg:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}" mtr="" c tr_cfg
+  local launch_cfg="${fe_cfg:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}" mtr="" c tr_cfg why
   local -a cx_e=()
   local ready_re="" blocked_re=""
   if [ "$agent" = codex ]; then
@@ -1366,6 +1627,20 @@ _wake_one() {
       id=""
     fi
   fi
+  # ── NEVER PROMPTED: A FRESH AGENT, UNDER THE PROFILE IT RAN UNDER ───────────
+  # Set on the command line and not with -e: a session-level variable would outlive this
+  # launch, and a later respawn of the same pane would start fresh again instead of resuming
+  # the conversation the person has by then begun.
+  local fresh_env=""
+  if [ "$fresh_launch" = yes ]; then
+    [ -n "$home" ] && launch_cfg="$home"
+    cfg_e=(-e "CLAUDE_CONFIG_DIR=$launch_cfg")
+    fresh_env="CLAUDE_FLEET_FRESH=1 "
+  fi
+  if why="$(login_failure "$agent" "$( [ "$agent" = codex ] && printf '%s' "$home" || printf '%s' "$launch_cfg")")"; then
+    echo "fleet-hibernate: FAILED — '$slot' was not woken: $why. It is still asleep." >&2
+    return 1
+  fi
   # CLAUDE_FLEET_WAKING tells agent-here that THIS start is the wake, so it leaves the marker
   # to the poll below — which keeps it when the wake does not come back.
   #   HELD ON EXIT FOR THE LENGTH OF THE WAKE. agent-here lets a pane whose agent dies inside
@@ -1376,9 +1651,22 @@ _wake_one() {
   err="$(env ${fe_env[@]+"${fe_env[@]}"} tmux -L "$sock" new-session -d -s "$slot" -c "$cwd" \
     ${fe_e[@]+"${fe_e[@]}"} ${cfg_e[@]+"${cfg_e[@]}"} ${cx_e[@]+"${cx_e[@]}"} \
     -e "CLAUDE_FLEET_SOCK=$sock" -e "CLAUDE_FLEET_RESUME=$id" -e "CLAUDE_FLEET_WAKING=1" \
-    "exec agent-here \"$slot\"" \; set-option -w -t "$slot" remain-on-exit on 2>&1)" \
+    "${fresh_env}exec agent-here \"$slot\"" \; set-option -w -t "$slot" remain-on-exit on 2>&1)" \
     || { echo "fleet-hibernate: could not start a pane for '$slot': $err" >&2; return 1; }
   [ -n "$fe_dir" ] && node "$FLEET_ENV" heal "$sock" 2>/dev/null | sed 's/^/fleet-hibernate: /' >&2
+  # ── FOUR LOOKS A SECOND ──────────────────────────────────────────────────────
+  # One look a second put up to a second of nothing between the prompt being drawn and the
+  # poll seeing it, on every wake and in front of every send that waits on one. `waited` and
+  # `ready_at` stay whole seconds for the timeout and the reasons; `tick` is the clock.
+  #   THE SETTLE ENDS ON THE SESSION'S OWN WORD. A sender used to wait the full WAKE_SETTLE
+  # after the prompt, measured as most of the time it waited for a wake at all. What that
+  # window waits for is an agent that drew a prompt and fell over — and a claude session whose
+  # ghostfleet mod is heartbeating from this pane (lib/mod-target.mjs: its own pid, alive, on
+  # this server) has loaded, run its start hooks and is answering, which is the proof the
+  # timer stood in for. It is also what a send through the mod and a draft put back both
+  # need, so returning before it would only turn the send into a paste. So: at least
+  # WAKE_MOD_SETTLE after the prompt and the mod answering, or WAKE_SETTLE without one.
+  local WAKE_TPS=4 tick=0 ready_tick="" since how
   local waited=0 pane="" state ready_at=""
   while :; do
     state="$(pane_state "$sock" "$slot")"
@@ -1410,22 +1698,41 @@ _wake_one() {
       fi
       return 1
     fi
-    [ -z "$ready_at" ] && is_ready "$pane" "$ready_re" && ready_at="$waited"
-    if [ -n "$ready_at" ] && [ $((waited - ready_at)) -ge "$WAKE_SETTLE" ]; then
-      rm -f "$marker" 2>/dev/null
-      tmux -L "$sock" set-option -w -u -t "$slot" remain-on-exit 2>/dev/null
-      echo "fleet-hibernate: '$slot' is awake (${ready_at}s, and still up ${WAKE_SETTLE}s later)"
-      return 0
-    fi
-    if [ -z "$ready_at" ]; then
-      if grep -qiE 'do you trust|is this a project you' <<< "$pane"; then
-        tmux -L "$sock" set-option -w -u -t "$slot" remain-on-exit 2>/dev/null
-        echo "fleet-hibernate: '$slot' stalled on the folder-trust dialog — trust it once by hand, then wake again" >&2
+    # Asked on every pass, before readiness and through the settle: a dialog draws no prompt,
+    # and a logged-out agent draws one and says so in its footer a moment later. The pane is
+    # ended and the marker kept — a session left on a dialog under an asleep card is a session
+    # the next send would be delivered into.
+    if [ "$agent" = claude ]; then
+      if [ -z "$ready_at" ] && ! is_ready "$pane" "$ready_re"; then
+        why="$(dialog_on_screen "$pane" "$launch_cfg" "$cwd")"
+      else
+        why="$(logged_out_footer "$pane" "$launch_cfg")"
+      fi
+      if [ -n "$why" ]; then
+        tmux -L "$sock" kill-session -t "=$slot" 2>/dev/null
+        rm -f "${FLEET_DIR:?}/$sock.$slot.exited" 2>/dev/null
+        echo "fleet-hibernate: FAILED — '$slot' $why. It is still asleep." >&2
         return 1
       fi
-      [ "$waited" -lt "$WAKE_TIMEOUT" ] || break
     fi
-    sleep 1; waited=$((waited+1))
+    if [ -z "$ready_at" ] && is_ready "$pane" "$ready_re"; then ready_tick="$tick"; ready_at="$waited"; fi
+    if [ -n "$ready_tick" ]; then
+      since=$((tick - ready_tick)); how=""
+      if [ "$since" -ge $((WAKE_SETTLE * WAKE_TPS)) ]; then
+        how="still up ${WAKE_SETTLE}s later"
+      elif [ "$agent" = claude ] && [ "$since" -ge $((WAKE_MOD_SETTLE * WAKE_TPS)) ] \
+           && mod_answers "$sock" "$slot" "$fe_dir"; then
+        how="its mod answering $(per_tick "$since")s later"
+      fi
+      if [ -n "$how" ]; then
+        rm -f "$marker" 2>/dev/null
+        tmux -L "$sock" set-option -w -u -t "$slot" remain-on-exit 2>/dev/null
+        echo "fleet-hibernate: '$slot' is awake ($(per_tick "$ready_tick")s, and $how)$(restore_draft "$sock" "$slot" "$agent" "$fe_dir")"
+        return 0
+      fi
+    fi
+    [ -n "$ready_at" ] || [ "$waited" -lt "$WAKE_TIMEOUT" ] || break
+    sleep 0.25; tick=$((tick + 1)); waited=$((tick / WAKE_TPS))
   done
   # ── A LIVE SESSION UNDER AN "ASLEEP" CARD IS THE WORSE ERROR ────────────────
   # The marker used to be kept on every timeout, on the reasoning that a failed wake must not
@@ -1443,22 +1750,23 @@ _wake_one() {
 
 # ── output ────────────────────────────────────────────────────────────────────
 print_plan() {
-  local sock slot st idle id cwd why note agent home n_sleep=0 n_keep=0 n_theirs=0
+  local sock slot st idle id cwd why note agent home fresh n_sleep=0 n_keep=0 n_theirs=0
   if [ "$JSON" = yes ]; then
     printf '['
     local first=1
-    while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home; do
+    while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home fresh; do
       [ -n "$sock" ] || continue
       [ "$first" = 1 ] || printf ','
       first=0
-      printf '{"sock":"%s","slot":"%s","agent":"%s","status":"%s","session_id":"%s","idle_hours":%s,"would_sleep":%s,"why":"%s","note":"%s"}' \
-        "$sock" "$slot" "${agent:-claude}" "$st" "$id" "${idle:-null}" "$([ -z "$why" ] && echo true || echo false)" "$why" "$note"
+      printf '{"sock":"%s","slot":"%s","agent":"%s","status":"%s","session_id":"%s","idle_hours":%s,"would_sleep":%s,"never_prompted":%s,"why":"%s","note":"%s"}' \
+        "$sock" "$slot" "${agent:-claude}" "$st" "$id" "${idle:-null}" "$([ -z "$why" ] && echo true || echo false)" \
+        "$([ "$fresh" = yes ] && echo true || echo false)" "$why" "$note"
     done <<< "$PLAN"
     printf ']\n'
     return
   fi
   printf '%-18s %-22s %-11s %8s  %s\n' FLEET SESSION STATUS IDLE_H ''
-  while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home; do
+  while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home fresh; do
     [ -n "$sock" ] || continue
     if [ -z "$why" ]; then n_sleep=$((n_sleep+1))
       printf '%-18s %-22s %-11s %8s  WOULD SLEEP%s\n' "$sock" "$slot" "$st" "${idle:-?}" "${note:+ — $note}"
@@ -1468,7 +1776,7 @@ print_plan() {
     fi
   done <<< "$PLAN"
   printf '\n%s would sleep, %s stay up (threshold %sh idle' "$n_sleep" "$n_keep" "$IDLE_HOURS"
-  if leads_on && [ "$PRESSURE" = yes ]; then printf "; a lead's %sh, under --pressure" "$LEAD_HOURS"; fi
+  if leads_on; then printf "; a lead's %sh" "$LEAD_HOURS"; fi
   printf ')\n'
   [ "$n_theirs" -eq 0 ] || printf "%s of those are %s — this run reads %s and judges only its own\n" "$n_theirs" "$NOT_OURS" "${FLEET_DIR:?}"
   enabled || printf 'hibernation is OFF — --apply will refuse. Turn it on: touch %s/hibernate.enabled\n' "${FLEET_DIR:?}"
@@ -1528,6 +1836,13 @@ case "$MODE" in
   # draft rule above (dim suggestions are not drafts, the glyph's no-break space) took live
   # panes to get right, so it is asked here rather than copied. Three answers, because "no
   # box drawn" (a dialog, a menu, a pane still starting) is a third thing, not an empty box.
+  restore-draft)
+    _df="$(draft_file "$ONLY_SOCK" "$NAMED")"
+    [ -f "$_df" ] || { echo "fleet-hibernate: no draft is waiting to go back into '$NAMED'"; exit 0; }
+    CLAUDE_FLEET_WAKE_DRAFT="" restore_draft "$ONLY_SOCK" "$NAMED" claude "$FLEET_DIR" >/dev/null
+    [ -f "$_df" ] && exit 1
+    echo "fleet-hibernate: '$NAMED''s unsent draft is back in the box"
+    exit 0 ;;
   composer)
     if has_draft "$ONLY_SOCK" "$NAMED"; then echo draft
     elif composer_lines "$(tmux -L "$ONLY_SOCK" capture-pane -p -t "$NAMED" 2>/dev/null)" >/dev/null 2>&1; then echo empty
@@ -1596,11 +1911,16 @@ case "$MODE" in
     # OLDEST IDLE FIRST. Under pressure the useful order is the one least likely to be
     # wanted next, and that is the session nobody has touched for longest.
     slept=0
-    while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home; do
+    while IFS=$'\x1f' read -r sock slot st idle id cwd why note agent home fresh; do
       [ -n "$sock" ] || continue
       case "$why" in "$BG_VETO"*) echo "fleet-hibernate: kept $sock/$slot up — $why" ;; esac
       [ -z "$why" ] || continue
-      sleep_one "$sock" "$slot" "$id" "$cwd" "$idle" "$agent" "$home"
+      # Asked again at the moment of the sleep, of the box itself: the plan was a moment ago,
+      # and a person can have typed since.
+      if [ "$agent" = claude ] && ! keep_draft "$sock" "$slot"; then
+        echo "fleet-hibernate: kept $sock/$slot up — $DRAFT_WHY"; continue
+      fi
+      sleep_one "$sock" "$slot" "$id" "$cwd" "$idle" "$agent" "$home" "$fresh" || continue
       echo "fleet-hibernate: slept $sock/$slot (idle ${idle}h)${note:+ — $note}"
       slept=$((slept+1))
       # In pressure mode, stop as soon as the machine says it is no longer under pressure.

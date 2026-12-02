@@ -252,6 +252,14 @@ SENT_AT=""; SENT_OUT=""; SENT_LEN=""; SENT_DIG=""; SENT_BY=""
 _sent_log="$FLEET_DIR/$SOCK.sent"
 _sent_flush() {                    # $1 = the exit status, taken before anything resets it
   local rc="${1:-0}" out
+  # The draft a wake held for this send's paste (the asleep block, below): back in the box now
+  # that the paste is in, or was never typed. Said on stderr either way; never changes the
+  # status, which is the send's.
+  if [ "${DRAFT_HELD:-}" = 1 ]; then
+    DRAFT_HELD=""
+    env -u TMUX CLAUDE_FLEET_DIR="$FLEET_DIR" "$(dirname "$0")/fleet-hibernate" --restore-draft "$SOCK" "$SESSION" 2>&1 \
+      | sed 's/^fleet-hibernate: /fleet-send: note — /' >&2
+  fi
   [ -n "$SENT_AT" ] || return 0
   out="$SENT_OUT"; [ -n "$out" ] || { [ "$rc" = 0 ] && out=attempted || out=failed; }
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$SENT_AT" "$SESSION" "$SENT_LEN" "$SENT_DIG" "$SENT_BY" "$out" \
@@ -474,12 +482,22 @@ fi
 # output IS read still has them, and a second copy would come back as a duplicate.
 #   The wake's own environment is the TARGET fleet's dir and no $TMUX, so it cannot pick the
 # caller's fleet for a name that is asleep in more than one.
+#   WHAT WAS TYPED BEFORE IT SLEPT goes back in its box on the wake (bin/fleet-hibernate,
+# restore_draft). A send that is going to PASTE — --now, or the mod switched off for this call
+# — would type its prompt on top of those words and submit both, so it wakes with the draft
+# held and puts it back once its own paste is in, at exit, whatever the outcome (_sent_flush).
+# Through the mod nothing is held: the mod submits a turn and never touches the box.
+DRAFT_HELD=""
 if [ "$ASLEEP" = 1 ]; then
   echo "fleet-send: '$SESSION' is asleep — waking it first" >&2
-  if _wout="$(env -u TMUX CLAUDE_FLEET_DIR="$FLEET_DIR" "$(dirname "$0")/fleet-hibernate" -s "$SOCK" --wake "$SESSION" 2>&1)"; then
+  _hold=""; { [ "$MODE" = now ] || [ "${CLAUDE_FLEET_MOD_DELIVER:-on}" = off ]; } && _hold=hold
+  if _wout="$(env -u TMUX CLAUDE_FLEET_DIR="$FLEET_DIR" CLAUDE_FLEET_WAKE_DRAFT="$_hold" "$(dirname "$0")/fleet-hibernate" -s "$SOCK" --wake "$SESSION" 2>&1)"; then
     printf '%s\n' "$_wout" | sed 's/^fleet-hibernate: /fleet-send: note — /' >&2
+    [ -n "$_hold" ] && [ -f "$FLEET_DIR/$SOCK.$SESSION.draft" ] && DRAFT_HELD=1
   else
-    _why="$(printf '%s' "$_wout" | tr '\n' ' ' | sed 's/fleet-hibernate: //g; s/  */ /g; s/ $//')"
+    # The wake's own sentence, without its framing: "FAILED — 'x' was not woken: … It is still
+    # asleep." read inside this line as "did not wake: FAILED — … still asleep.. Nothing was typed".
+    _why="$(printf '%s' "$_wout" | tr '\n' ' ' | sed -E "s/fleet-hibernate: //g; s/FAILED — '[^']*' (was not woken: )?//; s/  */ /g; s/ \$//; s/\.? It is still asleep\.?\$//; s/\.\$//")"
     _kept=""
     if [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && [ -n "$MSG" ]; then
       _kept="$(date +%s)-$$-$RANDOM.unwoken"
@@ -491,7 +509,7 @@ if [ "$ASLEEP" = 1 ]; then
       case "$_p" in ''|master|*[!A-Za-z0-9._~-]*) _p="" ;; esac
       [ -n "$_p" ] && tmux -L "$SOCK" has-session -t "=$_p" 2>/dev/null && _ib="$FLEET_DIR/$SOCK.$_p.inbox"
       printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" \
-        "$(printf '%s' "$CLAUDE_FLEET_SEND_REPORT not delivered — asleep and did not wake; kept as $_kept" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$_ib" 2>/dev/null || true
+        "$(printf '%s' "$CLAUDE_FLEET_SEND_REPORT not delivered — asleep and did not wake; kept as $_kept — ${_why:-no reason given}" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$_ib" 2>/dev/null || true
     else
       echo "fleet-send: not delivered — '$SESSION' is asleep and did not wake: ${_why:-no reason given}. Nothing was typed; send it again once it is awake (fleet-hibernate -s $SOCK --wake $SESSION)" >&2
     fi

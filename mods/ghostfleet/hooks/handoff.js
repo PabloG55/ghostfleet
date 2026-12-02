@@ -13,6 +13,16 @@
 //                 fleet-inbox to report (lib/handoff-sweep.mjs) rather than cleared
 //   <id>.revoked  fleet-send took it back unclaimed and pasted it instead
 //   .ready        the pid of the mod process that delivers from here
+//
+// THE DRAFT, beside the prompts and never mistaken for one (`waiting` takes only .json), for
+// bin/fleet-hibernate through lib/draft-relay.mjs: a session put to sleep with something typed
+// keeps it exactly, and gets it back in the box on wake.
+//   <id>.draftq   a request to read the prompt box (empty)
+//   <id>.draft    the answer: { text, cursor } exactly as `$.prompt.read` gave them, or { error }
+//   <id>.fillq    a request to put a draft back: { text, cursor }
+//   <id>.filled   the answer: { isFilled, text, cursor, refusal?, why? }, the box read back after
+//   .drafts       the pid of a mod process that answers those, as .ready is for prompts: an
+//                 older mod delivers and never answers, and a request to it would only time out
 // <id> starts with the epoch milliseconds it was written at, so names sort in send order.
 
 export const spoolOf = (dir, sessionId) => `${dir}/${sessionId}.handoff`

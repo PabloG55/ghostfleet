@@ -2,7 +2,7 @@
 
 A tap on an asleep session wakes it before it opens: a card on a project's page, a row of its tree, or a boat on the board. While the wake is out the card reads **Starting**. The session's page opens only once `fleet-hibernate --wake` has answered yes, and the card it leaves behind is no longer **Asleep**. This is what the pill's hint ("one click wakes it") and the desk's ⏎ already did. The phone's shared screens had lost it: a tap opened the asleep session's page and stopped there.
 
-A wake that fails says why. On a phone that is a bottom sheet; at a desk it is a centred dialog. It is never a toast and never a card in the page. The sheet carries what the wake printed: how the agent died, its last lines, and that it is still asleep, so trying again is safe. **Try again** wakes it again and opens the session if it comes up. The session header's **Wake**, and a send that could not wake its session, open the same sheet.
+A wake that fails says why. On a phone that is a bottom sheet; at a desk it is a centred dialog. It is never a toast and never a card in the page. The sheet carries what the wake printed: how the agent died, its last lines, and that it is still asleep, so trying again is safe. A wake that reaches a profile that is logged out, or meets the folder-trust, first-run or bypass-permissions dialog, fails at once and says which and what to run by hand. It does not wait out its timeout (docs/OPERATIONS.md, *Sessions that sleep*). **Try again** wakes it again and opens the session if it comes up. The session header's **Wake**, and a send that could not wake its session, open the same sheet.
 
 ## Screenshots read
 

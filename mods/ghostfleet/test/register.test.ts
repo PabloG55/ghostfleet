@@ -557,6 +557,80 @@ test('SessionEnd withdraws .ready, and the spool keeps what is waiting', async (
   expect(w.submitted).toEqual([])
 })
 
+// ── THE DRAFT ───────────────────────────────────────────────────────────────
+// bin/fleet-hibernate saves what is typed before a sleep and puts it back on wake, through
+// lib/draft-relay.mjs and this spool. The bytes are the point: several lines, a character
+// outside ASCII, a tab, and a trailing space, which are exactly what a screen capture loses.
+const DRAFT = 'first line  \nsegunda línea — ñandú 🚀\n\tindented, then a trailing space '
+function box(on: any, text = '') {
+  const b = { text, cursor: text.length, fills: [] as any[] }
+  on('prompt.read', () => ({ value: { text: b.text, cursor: b.cursor } }))
+  on('prompt.fill', (_$: any, e: any) => {
+    b.fills.push(e); b.text = e.text; b.cursor = e.cursor ?? e.text.length
+    return { isFilled: true, text: b.text, cursor: b.cursor }
+  })
+  return b
+}
+
+test('a draft read is answered exactly as the box holds it', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  const b = box(on, DRAFT)
+  b.cursor = 5
+  await start($)
+  expect(w.files.get(`${SPOOL}/.drafts`)).toBe('4242\n')
+  w.files.set(`${SPOOL}/1000-1.draftq`, '')
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/1000-1.draft`)).toEqual({ text: DRAFT, cursor: 5 })
+  expect(w.files.has(`${SPOOL}/1000-1.draftq`)).toBe(false)
+  // never a prompt: nothing was submitted, and the box is as it was
+  expect(w.submitted).toEqual([])
+  expect(b.text).toBe(DRAFT)
+})
+
+test('a saved draft goes back into an empty box byte for byte, and the answer is the box read back', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  const b = box(on)
+  await start($)
+  w.files.set(`${SPOOL}/2000-1.fillq`, JSON.stringify({ text: DRAFT, cursor: 7 }))
+  await clock.advance(500)
+  expect(b.fills.map(e => [e.text, e.mode, e.cursor])).toEqual([[DRAFT, 'replace', 7]])
+  expect(b.text).toBe(DRAFT)
+  expect(json(w, `${SPOOL}/2000-1.filled`)).toEqual({ isFilled: true, text: DRAFT, cursor: 7 })
+  expect(w.files.has(`${SPOOL}/2000-1.fillq`)).toBe(false)
+  expect(w.submitted).toEqual([])
+})
+
+test('a fill never writes over what somebody has started typing, and a repeat finds its own words', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  const b = box(on, 'typed first')
+  await start($)
+  w.files.set(`${SPOOL}/3000-1.fillq`, JSON.stringify({ text: DRAFT, cursor: 0 }))
+  await clock.advance(500)
+  expect(b.fills).toEqual([])
+  expect(b.text).toBe('typed first')
+  expect(json(w, `${SPOOL}/3000-1.filled`)).toEqual(expect.objectContaining({ isFilled: false, text: 'typed first', why: 'the prompt box already holds something else' }))
+  b.text = DRAFT
+  w.files.set(`${SPOOL}/3000-2.fillq`, JSON.stringify({ text: DRAFT, cursor: 0 }))
+  await clock.advance(500)
+  expect(b.fills).toEqual([])
+  expect(json(w, `${SPOOL}/3000-2.filled`)).toEqual(expect.objectContaining({ isFilled: true, text: DRAFT }))
+})
+
+test('SessionEnd withdraws .drafts with .ready', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  box(on)
+  await start($)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(true)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: ID, resume: { id: ID } } as any)
+  await clock.advance(2000)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
+})
+
 // A PROMPT HANDED INTO JARVIS'S MASTER IS THE FLEET TALKING, and it is marked as such HERE, in
 // the session that receives it, under the HOME its own event hook reads. fleet-send marked it
 // in the SENDER's home, and a sender whose HOME was not Jarvis's (a test run that redirected

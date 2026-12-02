@@ -516,6 +516,7 @@ async function deliverTick($) {
   try {
     const entries = await bounded($, $.fs.list(spool), IO_MS, null)
     if (!entries) return
+    await answerDrafts($, entries)
     const nowMs = await $.clock.now()
     const old = staleReceipts(entries, nowMs)
     if (old.length) await bounded($, clearReceipts($, spool, old), IO_MS * 2, null)
@@ -707,9 +708,74 @@ async function deliveryStart($) {
     turnRunning = false
     if (sent.length) await resumeSent($, dir, sent)
     await writeSpool($, dir, '.ready', `${pid}\n`)
+    await writeSpool($, dir, '.drafts', `${pid}\n`)
     if (poll) poll.cancel()
     poll = $.clock.every(POLL_MS, () => { void deliverTick($) })
   })(), IO_MS * 6, null)
+}
+
+// ── THE DRAFT, KEPT ACROSS A SLEEP ───────────────────────────────────────────
+// bin/fleet-hibernate used to keep a session up for as long as anything sat in its box,
+// because a sleep would have thrown the words away and the screen is not a copy of them: the
+// pane trims trailing spaces, wraps long lines and draws pastes as placeholders. Measured on
+// the machine this was built for, sessions idle for days held a process each over a few
+// typed words. So the box is read from in here, where `$.prompt.read` hands back the draft
+// as typed, and put back from in here on wake.
+//   READ, ANSWERED AS IT STANDS. Nothing is decided here: lib/draft-relay.mjs refuses a draft
+// that holds a placeholder, whose text is not the paste it stands for.
+//   FILLED ONLY OVER AN EMPTY BOX. A person who opens the woken session and starts typing
+// before the fill lands is not overwritten: the answer says the box held something else, and
+// the saved draft stays on disk for them. And the answer is the box READ BACK, so the caller
+// compares what it asked for with what is there rather than trusting `isFilled`.
+//   ANSWERED FROM DELIVERY'S OWN LISTING, so a spool with nothing asked costs nothing more than
+// it did: a second listing every half second doubled the engine calls of every idle session.
+// It inherits delivery's rule too — nothing is answered while a turn runs — which costs
+// nothing here: a session in a turn is never slept, and a wake fills the box before
+// fleet-send hands the woken session anything.
+
+const clampCursor = (c, text) => {
+  const n = Number(c)
+  return Number.isInteger(n) && n >= 0 && n <= text.length ? n : text.length
+}
+
+async function answerDraftRead($, id) {
+  const box = await bounded($, $.prompt.read(), IO_MS, null)
+  await runBounded($, ['rm', '-f', `${spool}/${id}.draftq`])
+  const out = box && typeof box.text === 'string'
+    ? { text: box.text, cursor: clampCursor(box.cursor, box.text) }
+    : { error: 'the prompt box could not be read' }
+  await writeSpool($, spool, `${id}.draft`, JSON.stringify(out))
+}
+
+async function answerDraftFill($, id) {
+  const req = await readRecord($, `${spool}/${id}.fillq`)
+  await runBounded($, ['rm', '-f', `${spool}/${id}.fillq`])
+  const answer = out => writeSpool($, spool, `${id}.filled`, JSON.stringify(out))
+  if (!req || typeof req.text !== 'string' || !req.text) return answer({ isFilled: false, why: 'unreadable request' })
+  const before = await bounded($, $.prompt.read(), IO_MS, null)
+  if (!before || typeof before.text !== 'string') return answer({ isFilled: false, why: 'the prompt box could not be read' })
+  // Asked twice (a retried wake), the second finds its own words there: that is a success.
+  if (before.text === req.text) return answer({ isFilled: true, text: before.text, cursor: before.cursor })
+  if (before.text !== '') return answer({ isFilled: false, text: before.text, cursor: before.cursor, why: 'the prompt box already holds something else' })
+  const r = await bounded($, $.prompt.fill({ text: req.text, mode: 'replace', cursor: clampCursor(req.cursor, req.text) }), IO_MS, null)
+  const back = await bounded($, $.prompt.read(), IO_MS, null)
+  return answer({
+    isFilled: Boolean(r && r.isFilled),
+    ...(r && r.refusal ? { refusal: r.refusal } : {}),
+    text: back && typeof back.text === 'string' ? back.text : '',
+    cursor: back ? back.cursor : 0,
+    ...(r ? {} : { why: 'the fill did not answer' }),
+  })
+}
+
+async function answerDrafts($, entries) {
+  for (const t of entries) {
+    if (!t || t.kind !== 'file') continue
+    const r = entryId(t.name, '.draftq')
+    if (r) { await answerDraftRead($, r); continue }
+    const f = entryId(t.name, '.fillq')
+    if (f) await answerDraftFill($, f)
+  }
 }
 
 // The spool stays (a prompt in it is somebody's); only this process's claim on it ends.
@@ -718,7 +784,7 @@ async function deliveryEnd($) {
   const dir = spool
   spool = ''
   deliverSid = ''
-  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`], { timeoutMs: 400 }), 450, null)
+  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`], { timeoutMs: 400 }), 450, null)
 }
 
 // ── wiring ──────────────────────────────────────────────────────────────────

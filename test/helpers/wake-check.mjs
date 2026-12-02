@@ -90,8 +90,11 @@ async function host(id, projects) {
   const h = { id, dir, home, port, base: `http://localhost:${port}`, log: path.join(dir, 'log'), cfg: path.join(dir, 'serve.json'),
               audit: path.join(dir, 'audit.jsonl'), trust: path.join(home, '.config/ghostfleet/local-trust'), fleet: path.join(home, '.claude', 'fleet') };
   h.env = { ...process.env, HOME: home, TMUX: '', PATH: `${STUB}:${path.join(RT, 'bin')}:${process.env.PATH}`, CLAUDE_FLEET_AWAKE: 'off',
-            CLAUDE_FLEET_WAKE_SETTLE: '1', GHOSTFLEET_SERVE_CONFIG: h.cfg, GHOSTFLEET_SERVE_AUDIT: h.audit };
-  for (const k of Object.keys(h.env)) if (k.startsWith('CLAUDE_FLEET_') && !['CLAUDE_FLEET_AWAKE', 'CLAUDE_FLEET_WAKE_SETTLE'].includes(k)) delete h.env[k];
+            CLAUDE_FLEET_WAKE_SETTLE: '1', GHOSTFLEET_SERVE_CONFIG: h.cfg, GHOSTFLEET_SERVE_AUDIT: h.audit,
+            // The agent is the stub above, and nothing under this HOME is logged in: a wake
+            // that asked the real claude would be refused as a logged-out profile.
+            CLAUDE_FLEET_WAKE_LOGIN_CHECK: '0' };
+  for (const k of Object.keys(h.env)) if (k.startsWith('CLAUDE_FLEET_') && !['CLAUDE_FLEET_AWAKE', 'CLAUDE_FLEET_WAKE_SETTLE', 'CLAUDE_FLEET_WAKE_LOGIN_CHECK'].includes(k)) delete h.env[k];
   delete h.env.CLAUDE_CONFIG_DIR; delete h.env.TMUX_PANE;
   h.cli = (...args) => { try { return { code: 0, out: execFileSync('node', [path.join(RT, 'bin', 'fleet-serve.mjs'), ...args], { env: h.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }) }; }
                           catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } };
