@@ -3072,7 +3072,10 @@ else
   is "...with the session's identity in its headers, not its values" '${CLAUDE_FLEET_SOCK:-}' "$(jq -r '.mcpServers.ghostfleet.headers["X-Fleet-Sock"]' "$SCFG/.claude.json" 2>/dev/null)"
   is "...and the listed stdio server behind it, under its own name" "http" "$(jq -r '.mcpServers.fake.type' "$SCFG/.claude.json" 2>/dev/null)"
   K="$(cat "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null)"
-  is "the key is a secret only its owner reads" "600" "$(stat -f %Lp "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null || stat -c %a "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null)"
+  # GNU first. GNU stat reads -f as --file-system and %Lp as a second FILE: it prints the
+  # key's filesystem block, fails on the missing %Lp, and only THEN falls back, so the row
+  # read five lines of filesystem and a 600. BSD stat refuses -c and prints nothing.
+  is "the key is a secret only its owner reads" "600" "$(stat -c %a "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null || stat -f %Lp "$SH/.config/ghostfleet/mcp/personal/key" 2>/dev/null)"
   SP="$(free_port)"
   # NOT through smx: a backgrounded FUNCTION is a bash subshell, and its $! is that shell —
   # killing it left the daemon running, still answering this group's next requests on the
