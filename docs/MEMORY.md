@@ -358,6 +358,14 @@ WAITING ON THE OWNER
   the owner included, stays an open request of that session. Events carry the same answer as
   `for`, but older ones called a held request `for: you`, which filled the owner's list with the
   session's own work, so the source decides; a request with no source falls back to `for`.
+- **What has landed leaves.** A question to the owner is spent once its work has merged, so it
+  leaves the list when a PR merges after it was asked and either the PR came from the worker that
+  asked (a branch a spawn made) or the question names it (`#N`, `PR #N`, `owner/repo#N`, a pull
+  URL) in one of the project's repos. It stays when it names another repo's `#N`, a PR still
+  open, or a number no PR has, and when the asking session has no PR. `fleet-know waiting`, the
+  MCP tool and the briefing read the same rule; the inbox closes the lead's own ledger item by it,
+  so the phone's list and the band agree. A close is filed on the project the request was opened
+  in, whatever project its writer reported.
 - **At most 2,000 characters**, whatever the log holds. Claude Code turns hook output over 10,000 into
   a file the model is not asked to read, so a log that grew past that would quietly brief nobody.
 - **A rule is the last thing cut.** A rule the lead was not told about is one it breaks, and a waiting

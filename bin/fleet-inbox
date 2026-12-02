@@ -308,6 +308,9 @@ stranded() {
 # here because this is where the lead already reads merges, from fleet-merged's shared cache:
 # no model call, and lib/ledger-landed.mjs asks nothing at all unless the lead holds such an
 # item. Measured before it: 23 carried items open in one lead's ledger, many for work merged.
+# The lead's own questions to the person close here too once the PR they name merged ("Merge
+# PR #N?"), by the memory's rule, so the phone's list and the band drop them when its briefing
+# and `fleet-know waiting` do.
 # ...AND WHAT A WORKER THAT DIED WITHOUT A STOP LEFT IT. A pane killed by hand, a crash or a
 # reboot runs no fleet-stop, so nothing carried its owed items anywhere. lib/ledger-orphans.mjs
 # finds a worker with no session on this socket, no asleep/exited/parked marker and no record
