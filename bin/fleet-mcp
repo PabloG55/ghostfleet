@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# fleet-mcp — the shared ghostfleet MCP server: one per machine and profile, over HTTP, which
+# also starts heavy stdio MCP servers (the browser tool) on first call and stops them when idle.
+# A launcher, as bin/fleet-serve is: the program is mcp/fleet-mcp-shared.mjs, whose header says
+# what it does and why. `fleet-mcp status` is the place to start.
+set -uo pipefail
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
+
+command -v node >/dev/null 2>&1 || { echo "fleet-mcp: node is required (>=18)" >&2; exit 1; }
+exec node "$BIN_DIR/../mcp/fleet-mcp-shared.mjs" "$@"

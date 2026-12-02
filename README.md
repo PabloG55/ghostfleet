@@ -320,9 +320,11 @@ The installer **stages the runtime** — it copies `bin/`, `hooks/`, `mcp/`, `sk
 into `~/.local/bin` **pointing at the staged copy**; wires the status + notification hooks into
 every Claude config dir it finds (`~/.claude`, `~/.claude-*`, backing each up), plus a `PreToolUse`
 guard that stops Claude Code's built-in `EnterWorktree` from walking a fleet session off its own
-checkout (it is *appended* to `PreToolUse`, so hooks you already have there survive); **registers the
-fleet MCP server** into each config dir's `.claude.json` via `claude mcp add -s user` (Claude Code
-reads MCP from `.claude.json`/`.mcp.json`, *not* `settings.json`) **and once, globally, for
+checkout (it is *appended* to `PreToolUse`, so hooks you already have there survive); **points
+each config dir's `.claude.json` at one shared fleet MCP server per profile** (`fleet-mcp`, over
+HTTP on `127.0.0.1`, which also starts the browser tool only for a session that calls it — see
+docs/OPERATIONS.md; a profile set `fleet-mcp shared off` is left exactly as it is) (Claude Code
+reads MCP from `.claude.json`/`.mcp.json`, *not* `settings.json`) **and registers the stdio server once, globally, for
 `codex`, `opencode`, `agy` and `cursor-agent`**, which keep one config each and have no per-profile
 equivalent (agy and cursor also get the event bridge and the skill, under `~/.gemini/config/` and
 `~/.cursor/`; an edited `~/.cursor` file keeps its original beside it as `<file>.pre-ghostfleet`);

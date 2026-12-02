@@ -707,7 +707,7 @@ CF_BINS=(ghostfleet claude-here cf-sync fleet-schedule fleet-send fleet-list fle
          fleet-clean fleet-open fleet-restart fleet-project fleet-demo fleet-phone fleet-adopt fleet-awake fleet-cycle
          fleet-rename fleet-agent fleet-stack fleet-slot fleet-serve fleet-hibernate fleet-meter.mjs fleet-review
          fleet-digest fleet-jarvis fleet-experimental fleet-accounts fleet-update fleet-mod fleet-ledger fleet-web fleet-know fleet-know-event
-         fleet-telegram fleet-voice fleet-model fleet-ports fleet-handoff
+         fleet-telegram fleet-voice fleet-model fleet-ports fleet-handoff fleet-mcp
          agent-here opencode-here codex-here agy-here cursor-here)
 linked=()
 for b in "${CF_BINS[@]}"; do
@@ -760,11 +760,30 @@ fi
 # is $CLAUDE_CONFIG_DIR/.claude.json. `claude mcp add` (run with the same
 # CLAUDE_CONFIG_DIR) writes to the exact file the fleet's sessions read, so the
 # fleet_* tools surface in every session (incl. --resume + --dangerously-skip).
+# ONE SHARED SERVER PER PROFILE, not a stdio copy per session: bin/fleet-mcp wires the
+# profile's .claude.json to a daemon on 127.0.0.1 (mcp/fleet-mcp-shared.mjs says why and
+# how), and moves the heavy stdio servers it is told about — the browser tool by default —
+# behind it, started on first call. A profile whose `shared` setting is off on this machine
+# (`fleet-mcp shared off --profile <p>`) is left EXACTLY as it is: this function does not
+# so much as open its .claude.json. The setting lives in ~/.config/ghostfleet/mcp/<p>/, on
+# the machine and never in a repo, and no profile is off unless somebody turned it off.
+# Should the shared wiring fail, the profile gets the per-session stdio server as before.
 register_mcp() {
-  local dir="$1" mcp="$FLEET_HOME/mcp/fleet-mcp.mjs"
+  local dir="$1" mcp="$FLEET_HOME/mcp/fleet-mcp.mjs" out
+  if [ -x "$FLEET_HOME/bin/fleet-mcp" ] && [ "$(CLAUDE_FLEET_HOME="$FLEET_HOME" "$FLEET_HOME/bin/fleet-mcp" shared --config "$dir" 2>/dev/null)" = off ]; then
+    vsay "· $dir: shared MCP is off on this machine — its .claude.json is left as it is"
+    return 0
+  fi
+  if command -v claude >/dev/null 2>&1; then
+    CLAUDE_CONFIG_DIR="$dir" claude mcp remove -s user claude-fleet >/dev/null 2>&1 || true   # pre-rename name
+  fi
+  if [ -x "$FLEET_HOME/bin/fleet-mcp" ] && out="$("$FLEET_HOME/bin/fleet-mcp" wire --config "$dir" 2>&1)"; then
+    vsay "$out"
+    return 0
+  fi
+  [ -n "${out:-}" ] && echo "! the shared MCP server could not be wired for $dir — each session gets its own: ${out##*$'\n'}"
   if command -v claude >/dev/null 2>&1; then
     CLAUDE_CONFIG_DIR="$dir" claude mcp remove -s user ghostfleet   >/dev/null 2>&1 || true
-    CLAUDE_CONFIG_DIR="$dir" claude mcp remove -s user claude-fleet >/dev/null 2>&1 || true   # pre-rename name
     if CLAUDE_CONFIG_DIR="$dir" claude mcp add -s user --transport stdio ghostfleet -- node "$mcp" >/dev/null 2>&1; then
       vsay "✓ registered ghostfleet MCP (user scope) -> $dir/.claude.json"
     else
@@ -1257,9 +1276,10 @@ fi
 # runtime and makes the question unanswerable.
 if [ "$REINSTALL" = 1 ] || [ "$VERBOSE" = 1 ]; then
   echo
-  echo "The fleet_* tools reach NEW sessions only. An MCP server is spawned once per session and"
-  echo "lives as long as it, so anything open right now — claude, codex or opencode — keeps the"
-  echo "server it started with. Quit and reopen a session to pick these up."
+  echo "The fleet_* tools reach NEW sessions only. Claude's config is read when a session starts,"
+  echo "and a stdio MCP server is spawned once per session and lives as long as it, so anything"
+  echo "open right now — claude, codex or opencode — keeps what it started with. Quit and reopen a"
+  echo "session to pick these up. (The shared server itself restarts on new code by itself.)"
 fi
 
 # ── arm the pre-push guard, because a clone that forgets has no guard ────────

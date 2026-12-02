@@ -440,7 +440,8 @@ you never read the same answer twice.
 
 These are also exposed as **MCP tools** (`fleet_list` / `_send` / `_read` / `_spawn` /
 `_worktrees` / `_inbox` / `_answer` / `_pause` / `_resume` / `_rename` / `_stop`) via a
-dependency-free stdio server (`mcp/fleet-mcp.mjs`) that `install.sh` registers in each config dir.
+dependency-free server (`mcp/fleet-mcp.mjs`), which `install.sh` serves to each profile's sessions
+from one shared daemon (`fleet-mcp`, docs/OPERATIONS.md) and registers as stdio for the other CLIs.
 The installed **`ghostfleet-orchestrate` skill** teaches a lead the loop above — a new task is a new
 session, reuse a folder before spawning, pull the inbox instead of polling every sibling, unblock with `fleet-answer`, mind the
 shared budget — so you can just say *"work on a worktree to fix X"* and it reuses a free one. Each

@@ -1798,6 +1798,89 @@ Each is read from the session's environment, so a settings file's `env` block se
 profile and an exported variable for one session. Codex, opencode, agy, cursor, an older
 Claude, and an organization that blocks mods have no ledger and behave exactly as before.
 
+## One MCP server per profile, and the browser tool only when it is used
+
+Claude Code starts its own copy of every MCP server for every session and keeps it for the
+session's whole life. With two dozen sessions open that is two dozen copies of the fleet's
+server, and two dozen copies of a browser tool that runs three processes each (an `npm exec`
+wrapper, the server, a telemetry watchdog), almost all for sessions that never open a page.
+A per-session server also goes stale: a session started before a `cf-sync` keeps the code it
+started with.
+
+So `install.sh` points each profile at **one shared server** (`bin/fleet-mcp`, the program is
+`mcp/fleet-mcp-shared.mjs`), on `127.0.0.1`, reached over HTTP:
+
+- **Every call acts as the session that made it.** The profile's `.claude.json` names each
+  variable that says who a session is (`TMUX`, `TMUX_PANE`, `CLAUDE_FLEET_SOCK`,
+  `CLAUDE_FLEET_DIR`, `CLAUDE_CONFIG_DIR`, the slot, the checkout…) as a `${VAR:-}` header, and
+  Claude Code fills those in from the session's own environment on every request. The server
+  runs each call in a short-lived child with exactly that environment — the same
+  `mcp/fleet-mcp.mjs` a stdio session ran — so two sessions of two fleets calling at once each
+  get their own fleet's answer, and the code that runs is what is on disk now.
+- **A key per profile**, in `~/.config/ghostfleet/mcp/<profile>/key` (mode 600) and in that
+  profile's config. It keeps out a web page (a browser can POST to `127.0.0.1`; requests with
+  an `Origin` header, or addressed to any host but `127.0.0.1`/`localhost`, are refused too),
+  another user on the machine, and one profile's sessions acting in another (the key is the
+  profile's own, and a request whose `CLAUDE_CONFIG_DIR`, fleet socket or fleet dir belongs to
+  another profile is refused by name). It does **not** keep out a program running as you: that
+  can read the key exactly as it can read your config, and could already run `fleet-send` from
+  a shell.
+- **Heavy stdio servers start on first call.** The browser tool (`chrome-devtools`), and any
+  server you add with `fleet-mcp lazy add <name>`, moves behind the same daemon under its own
+  name, so its tools keep their `mcp__chrome-devtools__…` names. The tool list is answered from
+  a cache, so a session that never calls one starts nothing. The first call starts a copy for
+  **that session only** — pages, cookies and console never cross sessions — and it is stopped
+  after `idle_minutes` (10) without a call, and started again by the next one. The browser
+  tool's telemetry is switched off with its own documented variables
+  (`CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS`, `CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS`), so its
+  watchdog process is never started.
+- **It is kept up the way `fleet-telegram` is**: a launchd agent on macOS
+  (`com.<user>.ghostfleet.mcp.<profile>`), a `systemd --user` unit on Linux, a pidfile where
+  there is neither (entering a project brings a dead one back). It exits by itself when its own
+  code changes on disk, so after a `cf-sync` the supervisor starts the new code; a browser it
+  had started is stopped with it and comes back on the next call.
+- **When it is down, a session says so, and it comes back.** Claude Code opens a new connection
+  per call, so a session that was connected gets the very next call answered once the daemon
+  is up again. While it is down, Claude Code alone says only `ECONNREFUSED: Unable to
+  connect`. The mod's `PostToolUseFailure` hook adds the explanation: when a call could not
+  reach this profile's daemon, it starts the daemon and tells the session to make the same
+  call again. If the daemon will not start, it says what is down, where its log is, and that
+  the same fleet commands work from Bash. A session that *starts* while the daemon is down
+  would list no fleet tools for its whole life, even after the daemon returns. So the mod's
+  `SessionStart` hook starts the daemon and waits for it first, since Claude Code connects
+  its servers only after `SessionStart` hooks finish. That covers the few hundred ms a
+  `cf-sync` restart takes. Neither hook does anything in a profile that is not wired, or for
+  a server the daemon does not run.
+
+```bash
+fleet-mcp status --profile personal     # port, daemon, what is lazy, what is cached
+fleet-mcp lazy add some-server          # start this one on first call too (re-wires the profile)
+fleet-mcp shared off --profile work     # install leaves this profile's .claude.json as it is
+fleet-mcp unwire --profile personal     # put the per-session stdio servers back
+```
+
+The command a lazy server is started with is kept in `~/.config/ghostfleet/mcp/<p>/state.json`,
+since the profile's `.claude.json` now names the daemon instead. To change it, `fleet-mcp lazy
+remove <name>` puts the stdio entry back in `.claude.json`, where you edit it, and `fleet-mcp
+lazy add <name>` moves it behind the daemon again.
+
+**A profile you want left alone.** No path is special: on a machine whose only profile is
+`~/.claude`, that profile is yours and gets the shared server like any other. To keep one out —
+a profile run by somebody else's rules, say — run `fleet-mcp shared off --profile <p>` once,
+before `./install.sh`. The setting lives in `~/.config/ghostfleet/mcp/<p>/settings.json`, on
+the machine and never in a repo, and from then on install does not open that profile's
+`.claude.json` at all; its hooks, skill and mod are wired exactly as before.
+
+**What stays per session.** codex, opencode, agy and cursor keep the stdio server: each keeps
+one global config for every profile, and a single URL cannot name a per-profile daemon (codex
+can send env-derived headers, but its one `config.toml` would also serve a profile you turned
+off). A server that a Claude Code **plugin** brings is started by the plugin, not from
+`.claude.json`, so it stays per session too. A small server can simply stay as it is: the list
+of lazy servers is yours.
+
+**A session open before the install keeps what it started with** — Claude reads its MCP
+config once, at start. Quit and reopen it to move it onto the shared server.
+
 ## Updating Claude Code under a fleet
 
 Fleet sessions run with `DISABLE_AUTOUPDATER=1`. Claude Code's background-service
