@@ -3536,14 +3536,14 @@ EOF
 chmod +x "$WS/argv-whisper"
 wj() {   # <js using J> [VAR=val…] — lib/jarvis.mjs under a fake HOME, with no whisper on PATH
   local code="$1"; shift
-  env -u CLAUDE_FLEET_WHISPER_THREADS -u CLAUDE_FLEET_WHISPER_BIN -u CLAUDE_FLEET_WHISPER_MODEL \
+  env -u CLAUDE_FLEET_WHISPER_THREADS -u CLAUDE_FLEET_WHISPER_BIN -u CLAUDE_FLEET_WHISPER_MODEL -u CLAUDE_FLEET_WHISPER_VAD \
       HOME="$WS/h" PATH="$WS/nodebin:/usr/bin:/bin" TMPDIR="$WS/tmp" "$@" \
       node --input-type=module -e "import fs from 'node:fs'; import * as J from '$ROOT/lib/jarvis.mjs'; $code" 2>&1; }
 HALF="$(node -e 'const os = require("os"); const c = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length; console.log(Math.max(4, Math.min(16, Math.floor(c / 2))))')"
 tflag() { grep -A1 -x -- '-t' "$WS/argv" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 
 : > "$WS/argv"
-out="$(wj "const r = J.transcribe(fs.readFileSync('$WS/one.wav')); console.log(r.text || r.error)" CLAUDE_FLEET_WHISPER_BIN="$WS/argv-whisper" CLAUDE_FLEET_WHISPER_MODEL="$WS/model.bin")"
+out="$(wj "const r = J.transcribe(fs.readFileSync('$WS/one.wav')); console.log(r.text || r.error)" CLAUDE_FLEET_WHISPER_BIN="$WS/argv-whisper" CLAUDE_FLEET_WHISPER_MODEL="$WS/model.bin" CLAUDE_FLEET_WHISPER_VAD="$WS/model.bin")"
 is "an utterance is transcribed (the stand-in answers)"              "hello fleet" "$out"
 is "...given half this machine's cores, not whisper's own 4"          "-t $HALF"    "$(tflag)"
 : > "$WS/argv"
@@ -3623,6 +3623,171 @@ is "a built whisper-cli that cannot start here is not installed" "1|no" "$rc|$(i
 is "...and says so"                                         "yes" "$(grep -q 'does not run on this machine' <<<"$out" && echo yes || echo no)"
 is "...leaving no source tree and no .part behind"          ""    "$(leftovers)"
 rm -rf "$WS"
+
+group "a long voice note: heard to its end, a looping phrase cut and marked, one transcriber for every path"
+# A LONG NOTE CAME BACK AS ITS FIRST HALF AND ONE PHRASE REPEATED THIRTEEN TIMES, and nothing said
+# the rest was gone. Measured on synthetic notes, the cause was whisper.cpp's own decoder:
+# `-nt` decodes without timestamps and moves a whole 30 s window per decode, and over a pause it
+# repeats the last phrase until the window ends. lib/transcribe.mjs is the one fix both paths take:
+# the audio cut at its pauses into chunks of at most 28 s, silence left out, --vad when the Silero
+# model is here, no -nt, and a guard that cuts a repeated run back to one copy and marks where.
+#   The rows use a whisper-cli that writes down how it was called: what is pinned is what every
+# path ASKS whisper for, which is where the loop came from, not what a real model happens to say.
+LV="$(mktemp -d)"
+mkdir -p "$LV/h/.local/share/whisper" "$LV/nodebin" "$LV/tmp"
+ln -s "$(command -v node)" "$LV/nodebin/node"
+: > "$LV/model.bin"; : > "$LV/vad.bin"
+# 6 s phrases a second apart, a 40 s silence, one more: 78 s, two chunks.
+node "$ROOT/test/helpers/bursts-wav.mjs" "$LV/long.wav" 6 -1 6 -1 6 -1 6 -1 6 -40 4
+node "$ROOT/test/helpers/bursts-wav.mjs" "$LV/flat.wav" 70
+node "$ROOT/test/helpers/bursts-wav.mjs" "$LV/short.wav" 6 -1 6
+cat > "$LV/rec-whisper" <<'EOF'
+#!/bin/sh
+# Every run's argv, then a --- line. FAKE_NOVAD: refuse --vad, as a whisper.cpp older than it
+# does. FAKE_LOOP=<chunk>: that chunk "hears" one phrase thirteen times over. FAKE_STRADDLE: six
+# copies of one word close the first chunk and six open the second.
+printf '%s\n' "$@" >> "$(dirname "$0")/argv"; echo --- >> "$(dirname "$0")/argv"
+if [ -n "${FAKE_NOVAD:-}" ]; then
+  for a in "$@"; do [ "$a" = "--vad" ] && { echo "error: unknown argument: --vad" >&2; exit 1; }; done
+fi
+p=''
+for a in "$@"; do
+  if [ "$p" = "-of" ]; then
+    b="$(basename "$a")"
+    if [ "$b" = "${FAKE_LOOP:-}" ]; then
+      : > "$a.txt"; i=0; while [ "$i" -lt 13 ]; do printf 'y eso es ' >> "$a.txt"; i=$((i + 1)); done
+    elif [ -n "${FAKE_STRADDLE:-}" ]; then
+      [ "$b" = c000 ] && printf 'words from c000 gracias gracias gracias gracias gracias gracias\n' > "$a.txt"
+      [ "$b" = c001 ] && printf 'gracias gracias gracias gracias gracias gracias words from c001\n' > "$a.txt"
+    else printf 'words from %s\n' "$b" > "$a.txt"; fi
+  fi
+  p="$a"
+done
+exit 0
+EOF
+chmod +x "$LV/rec-whisper"
+# What run N asked for, as one line.
+av() { awk -v want="${1:-1}" 'BEGIN { n = 1; f = 0; o = 0; nt = "no"; ot = "no"; vm = "none"; l = ""; t = "no" }
+  $0 == "---" { if (n == want) exit; n++; next }
+  n != want { next }
+  p == "-f" { f++ } p == "-of" { o++ } p == "-vm" { vm = $0 } p == "-l" { l = $0 }
+  $0 == "-nt" { nt = "yes" } $0 == "-otxt" { ot = "yes" } $0 == "-t" { t = "yes" }
+  { p = $0 }
+  END { printf "files=%d outs=%d -nt=%s -otxt=%s vad=%s lang=%s threads=%s\n", f, o, nt, ot, vm, l, t }' "$LV/argv" 2>/dev/null; }
+runs() { grep -c '^---$' "$LV/argv" 2>/dev/null || true; }
+LVENV=(env -u CLAUDE_FLEET_WHISPER_THREADS -u CLAUDE_FLEET_WHISPER_BIN -u CLAUDE_FLEET_WHISPER_MODEL -u CLAUDE_FLEET_WHISPER_VAD
+       -u CLAUDE_FLEET_WHISPER_LANG HOME="$LV/h" PATH="$LV/nodebin:/usr/bin:/bin" TMPDIR="$LV/tmp"
+       CLAUDE_FLEET_WHISPER_BIN="$LV/rec-whisper" CLAUDE_FLEET_WHISPER_MODEL="$LV/model.bin")
+lt() {   # <js using T> — lib/transcribe.mjs alone
+  node --input-type=module -e "import fs from 'node:fs'; import * as T from '$ROOT/lib/transcribe.mjs'; $1" 2>&1; }
+lj() {   # <js using J> [VAR=val…] — lib/jarvis.mjs, the phone's and the desk's way in
+  local code="$1"; shift
+  "${LVENV[@]}" "$@" node --input-type=module -e "import fs from 'node:fs'; import * as J from '$ROOT/lib/jarvis.mjs'; $code" 2>&1; }
+lf() {   # <file> [VAR=val…] — fleet-transcribe, the command line's (and a transcribe-cmd's)
+  local f="$1"; shift
+  "${LVENV[@]}" "$@" node "$ROOT/bin/fleet-transcribe.mjs" "$f" 2>&1; }
+
+# ── the guard ──
+# The thresholds are measured: the loops seen ran 13 and 34 times as one word, 5 at four words,
+# 41 at seven, and "y eso es" 13 — while "no, no, no", and eight "no"s, were said on purpose.
+is "a repeated tail is cut back to one copy and marked with where, in the note's language" \
+   'Primero lo del teléfono, la lista tarda diez segundos en aparecer. Y eso es... [transcripción posiblemente cortada desde ~2:05: «Y eso es» se repetía]|13' \
+   "$(lt "const g = T.loopGuard('Primero lo del teléfono, la lista tarda diez segundos en aparecer. ' + 'Y eso es... '.repeat(13), { at: 120, cap: 300 }); console.log(g.text + '|' + g.cuts.map(c => c.times))")"
+is "...in English for an English note, a last copy cut short included" \
+   'Please check the acme-web build first and then tell me. And that is [transcript possibly cut off from ~0:04: "And that is" kept repeating]' \
+   "$(lt "console.log(T.loopGuard('Please check the acme-web build first and then tell me. And that is ' + 'and that is '.repeat(9) + 'and that').text)")"
+is "...and a run in the middle leaves what was said after it" \
+   'Revisa el servidor de billing-svc. Gracias. [transcripción posiblemente cortada desde ~0:03: «Gracias» se repetía] Y después apaga lo que sobra.' \
+   "$(lt "console.log(T.loopGuard('Revisa el servidor de billing-svc. ' + 'Gracias. '.repeat(34) + 'Y después apaga lo que sobra.', { cap: 200 }).text)")"
+is "...never later than the audio it came from"  "~0:52" \
+   "$(lt "console.log(/~\\d+:\\d\\d/.exec(T.loopGuard('Te cuento todo esto con calma desde el principio. '.repeat(40), { at: 50, cap: 52 }).text)[0])")"
+is "an intentional short repetition is kept, word for word" "0|0|0" \
+   "$(lt "const k = (s) => { const g = T.loopGuard(s); return g.text === s ? g.cuts.length : 'changed: ' + g.text; };
+          console.log([k('Te dije que no. No, no, no. Eso no se toca.'), k('No, no, no, no, no, no, no, no. Que no.'), k('Muy, muy, muy bien hecho, gracias, gracias.')].join('|'))")"
+# Both sides of each threshold, so moving one is a red row and not a quiet change.
+is "...the threshold, both sides: one word x9|x10, four words x4|x5, seven words x2|x3" "0 1|0 1|0 1" \
+   "$(lt "const n = (s, k) => T.loopGuard(('Ojo. ' + (s + ' ').repeat(k)).trim()).cuts.length;
+          console.log([[n('no', 9), n('no', 10)], [n('vamos a ver esto', 4), n('vamos a ver esto', 5)], [n('y por favor no cambies los colores', 2), n('y por favor no cambies los colores', 3)]].map(p => p.join(' ')).join('|'))")"
+
+# ── where the audio is cut ──
+is "a long note is cut at its pauses: two chunks, none over 28 s, no phrase split, the 40 s silence left out" "2|yes|yes|yes" \
+   "$(lt "const c = T.planChunks(T.readPcm(fs.readFileSync('$LV/long.wav')));
+          const len = (ch) => ch.spans.reduce((n, [a, b]) => n + b - a, 0) + 0.5 * (ch.spans.length - 1);
+          const spans = c.flatMap(ch => ch.spans), tones = [[0, 6], [7, 13], [14, 20], [21, 27], [28, 34], [74, 78]];
+          console.log([c.length, c.every(ch => len(ch) <= 28) ? 'yes' : 'no',
+            tones.every(([a, b]) => spans.some(([s, e]) => s <= a && e >= b)) ? 'yes' : 'no',
+            spans.reduce((n, [a, b]) => n + b - a, 0) < 40 ? 'yes' : 'no'].join('|'))")"
+is "...a stretch with no pause is cut into pieces that still cover all of it" "3|yes|yes" \
+   "$(lt "const c = T.planChunks(T.readPcm(fs.readFileSync('$LV/flat.wav'))), s = c.flatMap(ch => ch.spans);
+          console.log([c.length, s.every(([a, b], i) => b - a <= 28 && (i === 0 ? a === 0 : a === s[i - 1][1])) ? 'yes' : 'no', s.at(-1)[1] === 70 ? 'yes' : 'no'].join('|'))")"
+is "...and an utterance that fits one window is sent whole" '[[[0,13]]]' \
+   "$(lt "console.log(JSON.stringify(T.planChunks(T.readPcm(fs.readFileSync('$LV/short.wav'))).map(c => c.spans)))")"
+
+# ── one entry point, and what it asks whisper for ──
+: > "$LV/argv"
+out="$(lj "console.log(J.transcribe(fs.readFileSync('$LV/long.wav')).text)" CLAUDE_FLEET_WHISPER_VAD="$LV/vad.bin")"
+is "the phone and the desk: chunked, VAD on, no -nt, their own language and threads" \
+   "files=2 outs=2 -nt=no -otxt=yes vad=$LV/vad.bin lang=en threads=yes" "$(av 1)"
+is "...one whisper run for the whole note, its words in order" "1|words from c000 words from c001" "$(runs)|$out"
+: > "$LV/argv"
+out="$(lf "$LV/long.wav" CLAUDE_FLEET_WHISPER_VAD="$LV/vad.bin")"
+is "fleet-transcribe (Telegram's default, and a transcribe-cmd): the same options, the language found per chunk" \
+   "files=2 outs=2 -nt=no -otxt=yes vad=$LV/vad.bin lang=auto threads=yes" "$(av 1)"
+is "...and the words on stdout"                         "words from c000 words from c001" "$out"
+: > "$LV/argv"
+out="$(lf "$LV/long.wav" CLAUDE_FLEET_WHISPER_VAD="$LV/vad.bin" FAKE_LOOP=c001)"
+is "a chunk that loops is marked from where THAT chunk starts in the note" \
+   'words from c000 y eso es [transcripción posiblemente cortada desde ~0:28: «y eso es» se repetía]' "$(grep -v '^fleet-transcribe:' <<< "$out")"
+is "...and the log says when and how often, never the words" "yes|0" \
+   "$(grep -q 'a phrase repeated 13 times was cut back to one at ~0:28' <<< "$out" && echo yes || echo no)|$(grep '^fleet-transcribe:' <<< "$out" | grep -c 'eso es' || true)"
+: > "$LV/argv"
+out="$(lf "$LV/long.wav" CLAUDE_FLEET_WHISPER_VAD="$LV/vad.bin" FAKE_STRADDLE=1)"
+is "...and a run that straddles two chunks, neither's alone, is cut and marked too" \
+   'words from c000 gracias [transcript possibly cut off from ~0:02: "gracias" kept repeating] words from c001' "$(grep -v '^fleet-transcribe:' <<< "$out")"
+cp "$LV/vad.bin" "$LV/h/.local/share/whisper/ggml-silero-v6.2.0.bin"
+is "the VAD model is found beside the whisper model, with nothing set" \
+   "$LV/h/.local/share/whisper/ggml-silero-v6.2.0.bin" "$(lj 'console.log(J.vadModel())')"
+rm -f "$LV/h/.local/share/whisper/ggml-silero-v6.2.0.bin"
+MD="$LV/h/.local/share/whisper"
+cp "$LV/vad.bin" "$MD/ggml-silero-v6.2.0.bin"
+alone="$(lj 'console.log(J.whisperModel().split("/").pop())' CLAUDE_FLEET_WHISPER_MODEL=)"
+: > "$MD/ggml-tiny.bin"
+beside="$(lj 'console.log(J.whisperModel().split("/").pop())' CLAUDE_FLEET_WHISPER_MODEL=)"
+rm -f "$MD/ggml-silero-v6.2.0.bin" "$MD/ggml-tiny.bin"
+is "...and is never taken for the whisper model: alone it is no model, beside one it is not chosen" "|ggml-tiny.bin" "$alone|$beside"
+
+# ── without a VAD model, and with a whisper.cpp that has no --vad ──
+: > "$LV/argv"
+out="$(lj "console.log(J.transcribe(fs.readFileSync('$LV/long.wav')).text)")"
+is "a missing VAD model degrades: the same chunks, no --vad, still no -nt" \
+   "files=2 outs=2 -nt=no -otxt=yes vad=none lang=en threads=yes" "$(av 1)"
+is "...the note still heard, with a line that says what is missing and how to get it" "yes|yes" \
+   "$(grep -q '^words from c000 words from c001$' <<< "$out" && echo yes || echo no)|$(grep -q 'no VAD model in .*fleet-jarvis voice --install fetches it' <<< "$out" && echo yes || echo no)"
+: > "$LV/argv"
+out="$(lf "$LV/long.wav" CLAUDE_FLEET_WHISPER_VAD="$LV/nope.bin" FAKE_LOOP=c000)"
+is "...and its loop is still cut and marked" \
+   'y eso es [transcripción posiblemente cortada desde ~0:01: «y eso es» se repetía] words from c001' "$(grep -v '^fleet-transcribe:' <<< "$out")"
+: > "$LV/argv"
+out="$(lf "$LV/long.wav" CLAUDE_FLEET_WHISPER_VAD="$LV/vad.bin" FAKE_NOVAD=1)"
+is "a whisper-cli that refuses --vad is run once more without it, and the note is heard" \
+   "2|vad=none|words from c000 words from c001" "$(runs)|$(av 2 | grep -o 'vad=[^ ]*')|$(grep -v '^fleet-transcribe:' <<< "$out")"
+is "...saying so"                                       "yes" "$(grep -q 'refused --vad' <<< "$out" && echo yes || echo no)"
+
+# ── the VAD model download, pinned ──
+if command -v curl >/dev/null 2>&1; then
+  head -c 4096 /dev/zero > "$LV/fake-vad.bin"
+  fv() { "${LVENV[@]}" node --input-type=module -e "import * as W from '$ROOT/lib/whisper-setup.mjs'; $1" 2>&1; }
+  out="$(fv "console.log(JSON.stringify(W.fetchVad({ dir: '$LV/dl', url: 'file://$LV/fake-vad.bin', log: () => {} })))")"
+  is "a VAD model that is not the pinned one is not kept" "yes|" \
+     "$(grep -q 'not the pinned one' <<< "$out" && echo yes || echo no)|$(ls -A "$LV/dl" 2>/dev/null)"
+  out="$(fv "import crypto from 'node:crypto'; import fs from 'node:fs'; const b = fs.readFileSync('$LV/fake-vad.bin');
+            console.log(JSON.stringify(W.fetchVad({ dir: '$LV/dl', url: 'file://$LV/fake-vad.bin', log: () => {},
+              want: { name: 'ggml-silero-test.bin', bytes: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex') } })))")"
+  is "...and one that matches its pin is, under its own name, with no .part" "ggml-silero-test.bin" "$(ls -A "$LV/dl" 2>/dev/null)"
+else
+  skip "the VAD model download" "curl is not installed"
+fi
+rm -rf "$LV"
 
 # ── agy: one root holds the bridge, the tools and the skill ──────────────────
 # register_agy writes into the user's own ~/.gemini/config, so it is run against a temp
@@ -29116,7 +29281,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs"
+NOT_LINKED="fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -33155,7 +33320,10 @@ AGENT
   TGC() { env -u TMUX -u TMUX_PANE -u XDG_CONFIG_HOME -u GHOSTFLEET_LAUNCH_AGENTS -u GHOSTFLEET_TELEGRAM_DIR \
               -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT \
               HOME="$FH" GHOSTFLEET_TELEGRAM_API="http://127.0.0.1:$TGPORT" GHOSTFLEET_TELEGRAM_POLL=1 \
+              CLAUDE_FLEET_WHISPER_BIN="${TGW_BIN:-}" CLAUDE_FLEET_WHISPER_MODEL="${TGW_MODEL:-}" CLAUDE_FLEET_WHISPER_VAD="${TGW_VAD:-}" \
               GHOSTFLEET_TELEGRAM_SERVICE=pidfile PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-telegram" "$@" 2>&1; }
+  # TGW_*: a whisper.cpp for the daemon's own transcriber, set only where a row wants one. Empty is
+  # none: the fake HOME has no model, so a whisper-cli this machine happens to have is not ready.
   FSD() { env -u TMUX -u TMUX_PANE HOME="$FH" CLAUDE_CONFIG_DIR="$FH/.claude" CLAUDE_FLEET_DIR="$FF" \
               PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-api "$@" 2>&1; }
   tgpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$2" "http://127.0.0.1:$TGPORT/$1" >/dev/null; }
@@ -33669,6 +33837,62 @@ SPEAK
   tgturn
   is "with voice-ack '' the ack is off again"           "sendMessage sendVoice" "$(tgorder 244)"
   is "...the transcriber saw no new one"                "2" "$(cat "$TG/s/ack-seen" 2>/dev/null)"
+
+  # ── A long note that loops arrives marked, whoever transcribed it ──────────
+  # The note that started this came through a transcribe-cmd: its first part, then one phrase
+  # thirteen times, and the session it reached could not know the rest was gone. So the guard is
+  # applied to whatever the command printed, and the turn is told to ask for the rest.
+  LONGV='{"voice":{"file_id":"vc1","file_unique_id":"v1","duration":180,"mime_type":"audio/ogg"}}'
+  printf '%s\n' '#!/bin/sh' "printf '%s' 'Primero lo del teléfono, la lista tarda diez segundos en aparecer. '" \
+    'i=0; while [ "$i" -lt 13 ]; do printf "Y eso es... "; i=$((i + 1)); done' > "$TG/loop-cmd"
+  chmod +x "$TG/loop-cmd"
+  TGC config transcribe-cmd "'$TG/loop-cmd'" >/dev/null
+  tgpush 245 "$LONGV"
+  tgturn
+  is "a transcriber's repeated tail is cut back to one, marked where, and the turn told to ask for the rest" \
+     "[telegram] (voice note, transcribed, possibly cut off where the bracketed mark is, so ask the owner what they said from there on — $HEARD) Primero lo del teléfono, la lista tarda diez segundos en aparecer. Y eso es... [transcripción posiblemente cortada desde ~0:05: «Y eso es» se repetía]" "$P"
+  is "...and the log says so, without the words"        "yes|yes|0" \
+     "$(log_has 'a phrase repeated 13 times was cut back to one at ~0:05' && echo yes || echo no)|$(log_has 'marked as possibly cut off' && echo yes || echo no)|$(grep -c 'eso es' "$TD/log" 2>/dev/null || true)"
+  TGC config transcribe-cmd 'printf "%s" "Te dije que no. No, no, no. Eso no se toca."' >/dev/null
+  tgpush 246 "$LONGV"
+  tgturn
+  is "...while a repetition said on purpose arrives as it was said" \
+     "[telegram] (voice note, transcribed — $HEARD) Te dije que no. No, no, no. Eso no se toca." "$P"
+
+  # With no transcribe-cmd, the daemon hears with whisper.cpp itself, through the one function
+  # the phone, the desk and fleet-transcribe use. A WAV is served as the note so no ffmpeg is
+  # needed, and the whisper-cli writes down what it was asked.
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@" >> "$(dirname "$0")/argv"; echo --- >> "$(dirname "$0")/argv"' \
+    'p=""; for a in "$@"; do [ "$p" = "-of" ] && printf "words from %s\n" "$(basename "$a")" > "$a.txt"; p="$a"; done' > "$TG/rec-whisper"
+  chmod +x "$TG/rec-whisper"; : > "$TG/model.bin"; : > "$TG/vad.bin"
+  node "$ROOT/test/helpers/bursts-wav.mjs" "$TG/long.wav" 6 -1 6 -1 6 -1 6 -1 6 -40 4
+  b64of "$TG/long.wav" > "$TG/long.b64"
+  jq -nc --rawfile b "$TG/long.b64" '{file_id:"lv1",b64:$b}' > "$TG/stub/long.json"
+  curl -s -m 5 -X POST -H 'content-type: application/json' -d @"$TG/stub/long.json" "http://127.0.0.1:$TGPORT/_file" >/dev/null
+  LWAV='{"voice":{"file_id":"lv1","file_unique_id":"lv","duration":78,"mime_type":"audio/ogg"}}'
+  tgav() { awk 'BEGIN { f = 0; o = 0; nt = "no"; vm = "none"; l = "" } $0 == "---" { exit }
+                p == "-f" { f++ } p == "-of" { o++ } p == "-vm" { vm = $0 } p == "-l" { l = $0 } $0 == "-nt" { nt = "yes" } { p = $0 }
+                END { printf "files=%d outs=%d -nt=%s vad=%s lang=%s\n", f, o, nt, vm, l }' "$TG/argv" 2>/dev/null; }
+  TGC config transcribe-cmd '' >/dev/null
+  TGW_BIN="$TG/rec-whisper" TGW_MODEL="$TG/model.bin" TGW_VAD="$TG/vad.bin"; tgrestart
+  : > "$TG/argv"
+  tgpush 247 "$LWAV"
+  tgturn
+  is "with no transcribe-cmd, a long note is heard here: chunked at its pauses, VAD on, no -nt" \
+     "files=2 outs=2 -nt=no vad=$TG/vad.bin lang=auto" "$(tgav)"
+  is "...and every chunk's words reach the turn, in order" \
+     "[telegram] (voice note, transcribed — $HEARD) words from c000 words from c001" "$P"
+  TGW_VAD="$TG/nope.bin"; tgrestart
+  : > "$TG/argv"
+  tgpush 248 "$LWAV"
+  tgturn
+  is "a missing VAD model does not cost the note: the same chunks, without --vad" \
+     "files=2 outs=2 -nt=no vad=none lang=auto|[telegram] (voice note, transcribed — $HEARD) words from c000 words from c001" "$(tgav)|$P"
+  is "...and the log says what is missing and how to get it" "yes" \
+     "$(log_has 'transcribe: no VAD model in' && log_has 'fleet-jarvis voice --install fetches it' && echo yes || echo no)"
+  is "the status says which transcriber hears, and that it has no VAD model" "yes" \
+     "$(grep -q '^transcribe:  whisper.cpp on this machine (model.bin, no VAD model' <<< "$(TGC status)" && echo yes || echo no)"
+  TGW_BIN=''; TGW_MODEL=''; TGW_VAD=''; tgrestart
 
   # ── The token, in everything a sender controls ─────────────────────────────
   # Built from the file and posted from a file: on an argument, the suite's own curl and jq would

@@ -391,11 +391,13 @@ const MODELS = { 'large-v3-turbo-q5_0': 574, 'base.en': 148, 'small.en': 488 };
 export const speakLine = (k) => k.ready ? `Kokoro, installed (${k.dir})`
   : k.state === 'missing' ? `the phone's own voice — Kokoro is not installed (optional, ~350 MB): ${speech.KOKORO_FIX}`
   : k.state === 'off' ? k.why : `BROKEN — ${k.why}`;
+// The VAD model is part of hearing well, not of hearing at all, so it rides on the ready line.
+const vadLine = (v) => v.vad ? `, skipping silence with ${v.vad}` : ' — no VAD model, so a long note is heard without skipping its silences (fleet-jarvis voice --install fetches it)';
 async function voice() {
   if (has('--kokoro')) return kokoro();
   let v = J.voiceStatus();
   if (!has('--install')) {
-    console.log(v.ready ? `voice ready — ${v.bin} with ${v.model}` : `${v.why}\n  ${v.how}`);
+    console.log(v.ready ? `voice ready — ${v.bin} with ${v.model}${vadLine(v)}` : `${v.why}\n  ${v.how}`);
     console.log(`speaks with ${speakLine(speech.status())}`);
     process.exitCode = v.ready ? 0 : 1; return;
   }
@@ -425,10 +427,14 @@ async function voice() {
     if (r.status !== 0) { try { fs.unlinkSync(tmp); } catch {} die('the model download failed'); }
     fs.renameSync(tmp, dst);
   }
+  if (!J.vadModel()) {
+    const r = W.fetchVad();
+    if (!r.ok) console.log(`fleet-jarvis: ${r.why} — voice works without it, but a long note's silences are not skipped`);
+  }
   // FRESH, or it reports the "not ready" it cached at the top of this function, before the
   // install it has just finished.
   v = J.voiceStatus({ fresh: true });
-  console.log(v.ready ? `voice ready — ${v.bin} with ${v.model}` : v.why);
+  console.log(v.ready ? `voice ready — ${v.bin} with ${v.model}${vadLine(v)}` : v.why);
   process.exitCode = v.ready ? 0 : 1;
 }
 
