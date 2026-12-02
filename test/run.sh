@@ -26314,16 +26314,37 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
 
   # ── the governor points at the verb that can relieve what it measured ──────
   # It already read kern.memorystatus_vm_pressure_level and already acted; the action was
-  # fleet-pause, which interrupts a turn and frees nothing. Asserted through the governor's
-  # own --dry-run rather than by grepping the source, so a rename of the helper cannot keep
-  # this green while the behaviour moves.
+  # fleet-pause, which interrupts a turn and frees nothing.
   # THE INVOCATION, NOT A MENTION. The first version of this row grepped the block for the
   # string and stayed green when the real call was swapped back to fleet-pause — because the
-  # dry-run line beside it still PRINTS the word. Only the line that actually runs something
-  # ($BIN_DIR/...) is evidence of what it runs.
+  # dry-run line beside it still PRINTS the word. The second read the first "$BIN_DIR/…" in
+  # the block, and went red on a refactor that moved the call into a helper defined above it,
+  # the behaviour unchanged: it had swapped one shape of the source for another. So this one
+  # asks the governor. A copy of it runs beside stand-ins for every sibling it can start, each
+  # writing down how it was called, for one real pass (not --dry-run) under a ceiling every
+  # machine is over — 0% of the process table, believed on the first reading. What it ran is
+  # in that record; a line that only prints a name writes nothing there. The workers it has to
+  # act for are this group's own panes, and HOME is a fresh one so no switch of the machine's
+  # (accounts, Jarvis) can add a pass of its own.
+  GB="$HIB/gov"; mkdir -p "$GB/bin" "$GB/home" "$GB/path"
+  cp "$ROOT/bin/fleet-governor" "$GB/bin/fleet-governor"
+  ln -s "$ROOT/lib" "$GB/lib"
+  for gbc in fleet-hibernate fleet-pause fleet-resume fleet-jarvis; do
+    printf '#!/bin/sh\nprintf "%%s %%s\\n" "${0##*/}" "$*" >> "%s/calls"\n' "$GB" > "$GB/bin/$gbc"
+    chmod +x "$GB/bin/$gbc"
+  done
+  printf '#!/bin/sh\nexit 0\n' > "$GB/path/osascript"; printf '#!/bin/sh\nexit 0\n' > "$GB/path/notify-send"
+  chmod +x "$GB/path/osascript" "$GB/path/notify-send"
+  : > "$GB/calls"
+  env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$GB/home" PATH="$GB/path:$PATH" \
+    "$GB/bin/fleet-governor" -s cf-acme-api --once --proc-pct 0 --confirm 0 > "$GB/out" 2>&1
+  is "hib: the governor's memory path hibernates" "fleet-hibernate -s cf-acme-api --pressure" \
+     "$(grep -m1 -E '^fleet-(hibernate|pause|resume) ' "$GB/calls")"
+  is "hib: ...and parks nobody for it"            "no" "$(yn grep -q '^fleet-pause ' "$GB/calls")"
+  # The budget ceiling needs a metered pane to reach, so its row still reads the source, the
+  # same way the memory row once did.
   govcall() { sed -n "$1"',/^      fi$/p' "$ROOT/bin/fleet-governor" \
               | sed -n 's|.*"\$BIN_DIR/\([a-z-]*\)".*|\1|p' | head -1; }
-  is "hib: the governor's memory path hibernates" "fleet-hibernate" "$(govcall '/resources: .* -> hibernating/')"
   is "hib: ...and the BUDGET path still parks"    "fleet-pause"     "$(govcall '/budget .* -> parking ALL/')"
   is "hib: ...and it has a swap trigger"          "yes" \
      "$(yn grep -q 'swap-pct' "$ROOT/bin/fleet-governor")"
