@@ -125,7 +125,10 @@ const OLDER_NEAR_PX = 240;
 const SWIPE_NEXT = 60, EDGE = 24;
 
 // `author(message)` is an app's slot: who wrote a prompt. Without it, every prompt is an instruction.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0 }) {
+// `speaker` is who the agent is to the person reading: a ghost (ghosts.jsx) speaks under its own
+// name, and what the person wrote is theirs ("You"), where a fleet session's turns are Claude's and
+// what was sent to it is an instruction.
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -248,8 +251,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           <div key={k} data-k={k} class={`msg ${m.role === 'user' ? 'me' : 'ai'}`}>
             <div class="who">
               {m.role === 'user'
-                ? <>{author(m) || t('sess.instruction')}</>
-                : 'Claude'}
+                ? <>{author(m) || (speaker ? t('sess.you') : t('sess.instruction'))}</>
+                : speaker || 'Claude'}
               <span class="when">{sinceTs(m.ts)}</span>
               <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.text)} />
             </div>
@@ -448,7 +451,9 @@ export const QUIET_PANE_MS = 15000;
 // `waiting` is the parent saying its read of the cards has not answered yet, which is not the
 // same as a session with no card: the first is drawn as the header's shape (below), the second
 // as "No data", which is a finding and was being shown for the length of every load.
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null }) {
+// `keepName`: the session's name belongs to something else (a ghost's folder and metadata,
+// ghosts.jsx), so it is not renamed here, and its folder is not removed with it; Stop stays.
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -746,7 +751,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           <div class="sess-acts">
           {ownerPicker({ project, name, owner, onChanged: () => { onChanged(); tr.reload(); } })}
           {shaped ? <span class="sk" aria-hidden="true"><Act kind="sk-ghost" disabled tabIndex={-1} icon="pause" word={t('sess.pause')} /></span> : null}
-          {st === 'working' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_interrupt')} title={t('sess.interruptHint')} icon="hand" word={t('sess.interrupt')} /> : null}
+          {st === 'working' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_interrupt')} title={t('sess.interruptHint')} icon={simple ? 'stop' : 'hand'} word={t(simple ? 'sess.stopTurn' : 'sess.interrupt')} /> : null}
           {st === 'asleep' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_wake')} icon="sun" word={t('sess.wake')} /> : null}
           {st === 'lost' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_reopen')} icon="refresh" word={t('sess.reopen')} /> : null}
           {card && !card.lead && !['asleep', 'lost'].includes(st)
@@ -787,9 +792,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                 {/* The schedule's × rides in its chip, which a phone does not draw (above), so its
                     cancel is here as well. */}
                 {card?.sched && can('gfw_unschedule') ? <button onClick={() => { setMenu(false); act('gfw_unschedule'); }}><Icon name="close" /> {t('sess.unsched')}</button> : null}
-                {card && !card.lead ? <button onClick={() => { setMenu(false); setRename(name); }}>{t('sess.renameMenu')}</button> : null}
+                {card && !card.lead && !keepName ? <button onClick={() => { setMenu(false); setRename(name); }}>{t('sess.renameMenu')}</button> : null}
                 {card && !card.lead ? <button onClick={() => { setMenu(false); stop(false); }}>{t('sess.stopMenu')}</button> : null}
-                {card && !card.lead ? <button class="danger" onClick={() => { setMenu(false); stop(true); }}>{t('sess.stopRmMenu')}</button> : null}
+                {card && !card.lead && !keepName ? <button class="danger" onClick={() => { setMenu(false); stop(true); }}>{t('sess.stopRmMenu')}</button> : null}
               </div>
             ) : null}
           </div>
@@ -819,12 +824,14 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
 
       <div class="tabs" role="tablist">
         <button role="tab" class={!tool && tab === 'chat' ? 'on' : ''} onClick={() => pick('chat')}>{t('sess.chat')}</button>
-        <button role="tab" class={!tool && tab === 'term' ? 'on' : ''} title={t('sess.screenHint')} onClick={() => pick('term')}>{t('sess.screen')}</button>
-        <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />
+        {/* `simple` (a ghost's chat, ghosts.jsx): the conversation is the whole session, so the pane
+            and the code tools, which are about a repo it does not have, are not offered. */}
+        {simple ? null : <button role="tab" class={!tool && tab === 'term' ? 'on' : ''} title={t('sess.screenHint')} onClick={() => pick('term')}>{t('sess.screen')}</button>}
+        {simple ? null : <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />}
       </div>
       {tool ? <ToolPanel key={tool} project={project} session={name} kind={tool} quiet={quiet} onUnavailable={embedded ? () => setLocalTool(null) : null} /> : tab === 'chat'
         ? (!tr.page ? <ChatLoading load={tr.load} />
-            : <Chat scope={scope} page={tr.page} queued={tr.page.queued || []} older={tr.older} onOlder={tr.loadOlder}
+            : <Chat scope={scope} page={tr.page} queued={tr.page.queued || []} older={tr.older} onOlder={tr.loadOlder} speaker={speaker}
                     onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
@@ -855,7 +862,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
           {/* The hint names dragging a file and ⏎ only where a mouse is, which is where ⏎ sends
               (keys.js): on a phone it wrapped to three lines in the two-line box, the last one cut. */}
-          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : embedded || !finePointer() ? t('sess.writeToShort', { name }) : t('sess.writeTo', { name })}
+          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : embedded || !finePointer() ? t('sess.writeToShort', { name: speaker || name }) : t('sess.writeTo', { name: speaker || name })}
                     onFocus={() => setComposerFocused(true)} onBlur={() => setComposerFocused(false)}
                     onInput={(e) => { setDraft(e.currentTarget.value); typing.current = !!e.currentTarget.value;
                       if (document.activeElement === composer.current) composerKey(); }}

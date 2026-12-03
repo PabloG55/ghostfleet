@@ -125,7 +125,9 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
   );
 }
 
-export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot }) {
+// `lean`: the app chosen at sign-in is Ghosts alone (app.jsx), so the sidebar is its links and
+// nothing of the fleet's: no home, no map, no projects to search.
+export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, lean = false }) {
   const [q, setQ] = useState('');
   const [folds, toggle] = useFolds();
   const list = (projects || [])
@@ -137,9 +139,10 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   return (
     <nav class={`side${open ? ' open' : ''}`} aria-label={t('nav.label')}>
       <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
-      <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>
-      <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>
+      {lean ? null : <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>}
+      {lean ? null : <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>}
       {nav ? nav(onClose) : null}
+      {lean ? <div class="grow" /> : <>
       <div class="side-sec">
         <span>{t('nav.projects')}</span>
         <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
@@ -174,13 +177,14 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
           </Fragment>
         ))}
       </div>
+      </>}
       {below}
       {foot ? foot(onClose) : null}
     </nav>
   );
 }
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, class: extra = '', children }) {
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -193,7 +197,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
       {menu ? <div class="side-scrim" onClick={close} /> : null}
-      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} />
+      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} lean={lean} />
       <main class="main">
         {banner}
         {children}

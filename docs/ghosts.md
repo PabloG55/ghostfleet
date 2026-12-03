@@ -1,0 +1,114 @@
+# Ghosts: named agents that stay
+
+A **ghost** is one agent with a name, a colour and a role: "Steady Heron, runs my day", "Amber
+Otter, writes the weekly summary from my notes". It is for somebody who has never opened a
+terminal. They see a roster of ghosts and a chat with each one. The worktrees, branches and leads
+of the rest of ghostfleet stay out of sight.
+
+It is the same fleet underneath, and that was the point of the design. Each ghost is:
+
+- **a folder**, `~/ghosts/<slug>/`, holding:
+  - `CLAUDE.md`: its name, its role and what it may do;
+  - `HEARTBEAT.md`: what a heartbeat checks;
+  - `.ghost.json`: the name, colour, role, whether it is the principal, and the ids of its
+    automations.
+
+  The folder is not a git repository and has no branch.
+- **a fleet session of the same name**, running the unmodified `claude`. All the sessions are on
+  one fleet, the `ghosts` project, registered like any other project. So each ghost has a status,
+  a card, a need-you and an inbox row, it sleeps when idle, and a message wakes it.
+- **its schedules**: ordinary [automations](automations.md) that send it a prompt.
+
+The session is started by `fleet-companion -s <sock> --as <slug> <folder>`. That is the one
+command that already starts a session in a folder that is not a worktree, under the fleet's own
+profile. `--as` gives the session the name a person chose. It does not number the name past an
+existing session. It refuses a name that is running, asleep, `master`, or tmux target syntax. A
+session that dies on its first line is reported as a failure, not as started.
+`fleet-spawn` was the alternative, and it makes a branch and refuses to run outside a repo.
+
+## Choosing the app at sign-in
+
+The first time someone passes the lock, a card asks which app they want:
+
+- **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar;
+- **Ghosts**, where the app is only Ghosts and Settings, and every other address lands on Ghosts.
+  That includes a fleet link someone sent them and a deep link from a notification.
+
+The choice is kept on the server, not in the browser, so every device and every reload opens the
+same app. On `fleet-serve` it is the owner's, in `~/.config/ghostfleet/ui-mode` (`ghostfleet` or
+`ghosts`). In the team app it is kept per user, on their account. Settings → App changes it.
+
+## The principal
+
+One ghost may be the **principal**. It is the one the owner talks to, and it never sleeps. Its
+`CLAUDE.md` tells it that the owner asks it to create and organise the others, with
+`fleet-ghost`. The marker is `<fleet dir>/<sock>.<slug>.stays-up`, which fleet-hibernate reads.
+Every other ghost sleeps by the fleet's usual thresholds and wakes when a message arrives.
+
+The ghosts project goes on the `personal` profile when that profile exists, otherwise on the
+default one. The default (work) profile is never hibernated, so on a machine with only that
+profile no ghost sleeps.
+
+## Heartbeat and routines
+
+A **heartbeat** is off by default. When it is on, it runs every N minutes, where N is 30 to 1440,
+and sends exactly:
+
+> Read HEARTBEAT.md. If nothing in it needs doing, answer exactly HEARTBEAT_OK and stop.
+
+A turn that answers only `HEARTBEAT_OK` makes no inbox row, no popup and no push to the phone. A
+heartbeat that found something is an ordinary finished turn, and so is anything else the ghost
+does. The hook spells the prompt out, and so does `lib/ghosts-model.mjs`; the suite holds the two
+equal.
+
+A **routine** is a schedule trigger, on chosen days at a time or once on a date, plus a step that
+sends a prompt to the ghost. Both are automations, saved through the same engine and checks as
+the Automations page. So the automations switch has to be on to set either one. With the switch
+off, a schedule is refused with the reason, never dropped.
+
+## fleet-ghost, and the fleet_ghost tool
+
+Everything the screen does, from a shell or from a ghost:
+
+```bash
+fleet-ghost list [--json]
+fleet-ghost new --name "Amber Otter" --role "Writes the weekly summary from my notes." [--color yellow] [--principal] [--heartbeat 60]
+fleet-ghost edit <ghost> [--name NAME] [--color C] [--role TEXT]
+fleet-ghost principal <ghost> | --none
+fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16:00 --prompt "Write this week's summary."
+fleet-ghost routine remove <ghost> <id>
+fleet-ghost heartbeat <ghost> <minutes|off>
+fleet-ghost start <ghost>
+fleet-ghost remove <ghost>
+```
+
+The MCP tool `fleet_ghost` runs `fleet-ghost`. Neither is a second implementation: each verb is
+a POST to `fleet-serve`'s own `/api/ghosts/<verb>` on its localhost listener, the same routes the
+screen calls (`lib/ghosts.mjs`, `route`). It has to work this way, because the daemon holds the
+automations in memory, and a command that wrote their file itself would be overwritten at the
+daemon's next save. So `fleet-serve` must be running, with local trust on.
+
+From inside a fleet session, `fleet-ghost` sends the session's own socket and slot with each
+call. That is how a ghost is kept from removing itself, or the principal. The owner can remove
+any ghost from the screen. A removed ghost's folder is moved to `~/ghosts/.removed/`, not deleted.
+
+## Limits and where things go
+
+| | |
+| --- | --- |
+| `CLAUDE_FLEET_GHOSTS_HOME` | The folder, `~/ghosts` by default. A folder that already holds files Ghosts did not put there is never taken over: the refusal names this variable. |
+| `CLAUDE_FLEET_GHOSTS_MAX` | How many ghosts there may be, 12 by default. The next one is refused with the reason. |
+| `CLAUDE_FLEET_GHOSTS_PROJECT` | The project name, `ghosts` by default. |
+| `CLAUDE_FLEET_GHOSTS_PROFILE` | The profile the project is registered on. |
+
+In the team app, Ghosts belongs to an admin, and is only there on a real fleet. A ghost is a
+session the host starts under its owner's Claude login, and no other role is trusted with that.
+
+## Not here yet
+
+This is the first slice. Still to come:
+
+- a **vault** for the secrets a ghost may use;
+- **connections** to mail, calendar and the like;
+- a **library of guides** a ghost can be handed;
+- **sub-agents** a ghost runs for itself.

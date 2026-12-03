@@ -1,0 +1,145 @@
+/* web/ui/ghosts.css — the Ghosts page (ghosts.jsx). Colours are the brand's tokens only; a ghost's
+ * own colour arrives as --hull (skin.css, .fship.hull), set on its row, its header and its swatch.
+ *
+ * Loaded BEFORE ui.css (the app module is imported ahead of the shared sheets), so every rule here
+ * is more specific than the ui.css rule it changes, never merely later. */
+
+/* ── the page: a window that fills the main area; only the roster and the chat scroll ── */
+.main > .page.ghosts {
+  flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  max-width: none; padding: 22px 28px 22px;
+}
+.page.ghosts .ghosts-split {
+  flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
+  border: 1px solid var(--line); background: var(--bg);
+}
+
+/* ── the roster ── */
+.ghosts .ghost-roster { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.ghosts .ghost-roster-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid var(--hair); }
+.ghosts .ghost-roster-head h1 { margin: 0; font-size: 16px; }
+.ghosts .ghost-roster > .err { margin: 10px 14px 0; }
+.ghosts .ghost-list { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 6px 0; }
+.ghosts .ghost-roster > .sk { padding: 10px 14px; }
+.ghosts .ghost-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center;
+  min-height: 56px; padding: 8px 14px; color: var(--fg); text-decoration: none; cursor: pointer;
+}
+@media (hover: hover) { .ghosts .ghost-row:hover { background: var(--panel2); } }
+.ghosts .ghost-row[aria-current] { background: var(--panel2); box-shadow: inset 2px 0 0 var(--hull); }
+.ghosts .ghost-row .fship { justify-self: center; }
+.ghosts .ghost-row-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ghosts .ghost-row-top, .ghosts .ghost-row-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ghosts .ghost-name { font: 600 14px/1.25 var(--mono); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ghosts .ghost-row-meta { font-size: 12.5px; }
+.ghosts .ghost-st { color: var(--c); }
+.ghosts .ghost-row-role { font-size: 12.5px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ghosts .ghost-tag { flex: none; font-size: 11px; line-height: 1.5; color: var(--hull, var(--cyan)); border: 1px solid color-mix(in srgb, var(--hull, var(--cyan)) 45%, transparent); border-radius: var(--r); padding: 0 .45em; font-weight: 500; }
+.ghosts .ghost-count { flex: none; margin: 0; padding: 10px 14px 12px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+
+/* ── one ghost: who it is, then its conversation ── */
+.ghosts .ghost-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ghosts .ghost-chat { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ghosts .ghost-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--hair); min-width: 0; }
+.ghosts .ghost-head > .back-link { display: none; }
+.ghosts .ghost-head-text { flex: 1 1 auto; min-width: 0; }
+.ghosts .ghost-head h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ghosts .ghost-head h2 .ghost-name { font-size: 16px; }
+.ghosts .ghost-head-line { margin: 2px 0 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.ghosts .ghost-head-line .ghost-st { flex: none; }
+.ghosts .ghost-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghosts .ghost-sched { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* The session (session.jsx, embedded) below it: its header's first row held the state alone, and
+ * the ghost's header says that, so only its controls are drawn, at the end of the tab row. Between
+ * that header and the tabs there are only overlays (the quota and request sheets), so the row it
+ * sits on is always the tabs'. The tabs keep room for the widest set of controls (Interrupt, Pause
+ * and More), so a state change swaps the buttons without moving a tab. A scheduled message, which
+ * the state row also carried, is at the top of More, as on a phone. */
+.ghosts .ghost-chat > .session { flex: 1 1 0; min-height: 0; height: auto; position: relative; }
+.ghosts .ghost-chat > .session > .sess-head { position: absolute; top: 0; right: 0; z-index: 2; height: 51px; padding: 0 18px; border: 0;
+  flex-direction: row; align-items: center; gap: 8px; }
+.ghosts .ghost-chat > .session > .sess-head > .sess-title { display: none; }
+.ghosts .ghost-chat > .session > .sess-head .sess-acts { flex: none; flex-wrap: nowrap; }
+.ghosts .ghost-chat > .session > .tabs { padding: 12px 340px 0 18px; min-height: 51px; }
+.ghosts .ghost-chat .menu-info { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: .55em .75em .7em; border-bottom: 1px solid var(--hair); }
+.ghosts .ghost-stopped { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.ghosts .ghost-stopped p { margin: 0; color: var(--fg); }
+
+/* ── no ghosts yet: one message and one action, nothing else on the page ── */
+.ghosts .ghost-empty { margin: auto; max-width: 46ch; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 24px 0; }
+.ghosts .ghost-empty h1 { margin: 8px 0 0; font-size: 16px; }
+.ghosts .ghost-empty p { margin: 0; line-height: 1.5; }
+
+/* ── a phone: the roster is the page, and a ghost opens on its own ── */
+@media (max-width: 900px) {
+  .main > .page.ghosts { padding: 0; }
+  .page.ghosts .ghosts-split { grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; }
+  .page.ghosts.has-open .ghost-roster { display: none; }
+  .page.ghosts:not(.has-open) .ghost-pane { display: none; }
+  .ghosts .ghost-roster { border-right: 0; background: transparent; }
+  .ghosts .ghost-roster-head { padding: 16px; }
+  .ghosts .ghost-row { padding: 10px 16px; min-height: 60px; }
+  /* One row, as a session's own phone header is (ui.css): back, the ship, the name over its state,
+     and Edit, each control its icon with its word kept as its name. */
+  .ghosts .ghost-head { padding: 0 8px 0 4px; gap: 6px; min-height: 56px; }
+  /* The base session's own phone back link (ui.css), which this header cannot reach: it is not a .sess-head. */
+  .ghosts .ghost-head > .back-link { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px;
+    margin: 0; padding: 0; font-size: 20px; line-height: 1; color: var(--fg); }
+  .ghosts .ghost-head > .back-link > .back-place,
+  .ghosts .ghost-head .ghost-edit-word,
+  .ghosts .ghost-chat .sess-tools .act-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ghosts .ghost-head .ghost-sched, .ghosts .ghost-head .ghost-role { display: none; }
+  .ghosts .ghost-head h2 .ghost-name { font-size: 15px; }
+  .ghosts .ghost-head .btn.ghost-edit { flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-color: transparent; background: none; }
+  .ghosts .ghost-chat > .session > .sess-head { height: 44px; padding: 0 8px; gap: 2px; }
+  .ghosts .ghost-chat .sess-tools { align-items: center; gap: 2px; }
+  .ghosts .ghost-chat .sess-acts { gap: 2px; }
+  .ghosts .ghost-chat .sess-tools .btn { width: 38px; height: 40px; padding: 0; justify-content: center; border-color: transparent; }
+  .ghosts .ghost-chat .sess-tools .more-caret { display: none; }
+  .ghosts .ghost-chat .sess-tools .more-ico { display: inline-block; }
+  .ghosts .ghost-chat > .session > .tabs { padding: 4px 132px 0 12px; min-height: 44px; }
+}
+
+/* ── the form: New and Edit (a modal on a desk, a bottom sheet on a phone); Save stays pinned ── */
+/* ONE HEIGHT, whatever is in it: adding a routine grows the body, which scrolls, and never the box,
+ * so the sheet's top edge and the modal's title stay where they were when the person tapped. */
+.modal:has(> .ghost-form) { display: flex; flex-direction: column; overflow: hidden; height: min(760px, 88vh); max-height: none; }
+@media (max-width: 900px) { .scrim .modal.sheet:has(> .ghost-form) { height: 88vh; height: 88dvh; } }
+.modal > .ghost-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ghost-form > .ghost-form-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+.ghost-form > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--hair); }
+.ghost-form > footer .err, .ghost-form > footer .ghost-why { margin: 0; font-size: 13px; }
+.ghost-form .ghost-name-row { display: flex; gap: 8px; }
+.ghost-form .ghost-name-row input { flex: 1 1 auto; min-width: 0; font-family: var(--mono); }
+.ghost-form fieldset.ghost-colors { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-form .ghost-colors legend { padding: 0; margin-bottom: .3em; font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-form .ghost-swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.ghost-form .ghost-swatch { display: grid; place-items: center; width: 56px; height: 44px; padding: 0; background: transparent; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+.ghost-form .ghost-swatch:hover { border-color: var(--dim); }
+.ghost-form .ghost-swatch.on { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
+.ghost-form .ghost-check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; cursor: pointer; }
+.ghost-form .ghost-check input { width: auto; margin-top: 3px; }
+.ghost-form .ghost-check > span { display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-check b { font-weight: 600; color: var(--white); font-size: 13.5px; }
+.ghost-form h3.ghost-form-sec { margin: 6px 0 -4px; font: 400 12px/1.4 var(--px); color: var(--dim); }
+.ghost-form .ghost-hint { margin: -8px 0 0; }
+.ghost-form .ghost-label { font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-form .ghost-routines { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.ghost-form .ghost-routines > * { align-self: stretch; }
+.ghost-form .ghost-routines > .btn { align-self: flex-start; }
+.ghost-form .ghost-routines .ghost-hint { margin: -6px 0 0; }
+.ghost-form .ghost-routine, .ghost-form .ghost-routine-saved { border: 1px solid var(--line); border-radius: var(--r); padding: 10px; }
+.ghost-form .ghost-routine { display: flex; flex-direction: column; gap: 10px; }
+.ghost-form .ghost-routine-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ghost-form .ghost-routine-top .ghost-label { margin: 0; }
+.ghost-form .ghost-routine-top .link-btn { align-self: center; margin: -6px 0; min-height: 32px; }
+.ghost-form .ghost-routine-when { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.ghost-form .ghost-routine-when .days { flex: 1 1 auto; }
+.ghost-form .ghost-routine-when .days button { width: 40px; }
+.ghost-form .ghost-routine-when > .icon-btn { margin-left: auto; }
+.ghost-form .ghost-routine-saved { display: flex; align-items: center; gap: 10px; }
+.ghost-form .ghost-routine-saved > .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ghost-form .ghost-routine-saved b { font-weight: 500; color: var(--fg); font-size: 13px; }
+.ghost-form .ghost-routine-prompt { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-form .ghost-danger { padding-top: 6px; border-top: 1px solid var(--hair); }
+.ghost-form .ghost-danger p { margin: 0; }

@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// Ghosts end to end, on a scratch daemon: the Ghosts screen's routes, fleet-ghost, the automations
+// a ghost's schedule becomes, the guards, and the app chosen at sign-in, in a headless browser.
+//
+// Everything is real except what would start or read a live session: fleet-companion and
+// fleet-stop are stubs that write their arguments down, and fleet-grid answers from a file, so a
+// ghost's status is whatever this says it is. fleet-project, lib/ghosts.mjs, the automations
+// engine, fleet-ghost and the web client are the runtime's own, copied from this checkout.
+//
+// Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows.
+// GHOSTS_SHOTS=<dir> also keeps screenshots of the chooser and of Ghosts-only at two widths.
+// GHOSTS_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
+// a deliberately broken copy is watched turning these rows red.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { request } from './serve-client.mjs';
+import { launch, sleep } from '../../lib/browser.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-')));
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts');
+const RAN = path.join(tmp, 'ran'), CARDS = path.join(tmp, 'cards.json');
+const CFG = path.join(HOME, '.config/ghostfleet');
+const FLEET = path.join(HOME, '.claude/fleet');
+// Written out here, not imported: a row that took the words from the module it tests would pass
+// on any words at all.
+const HEARTBEAT_PROMPT = 'Read HEARTBEAT.md. If nothing in it needs doing, answer exactly HEARTBEAT_OK and stop.';
+const env = { ...process.env, HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', SHELL: '/bin/sh', ENV: '',
+  GHOSTFLEET_SERVE_CONFIG: path.join(tmp, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(tmp, 'audit.jsonl') };
+for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') && k !== 'CLAUDE_FLEET_AWAKE') delete env[k];
+Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work' });
+let server, browser;
+
+async function until(fn, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    let v; try { v = await fn(); } catch { v = false; }
+    if (v || Date.now() > end) return v;
+    await sleep(100);
+  }
+}
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const meta = (slug) => json(path.join(GH, slug, '.ghost.json'));
+const automation = (id) => (json(path.join(CFG, 'automations/automations.json'))?.automations || []).find(a => a.id === id) || null;
+// What an automation does, without what every save stamps on it (id, times, who saved it). The
+// engine stores every trigger with every field (lib/automations.mjs), so only the ones its mode
+// reads are compared: an `at` beside an every-N-minutes trigger is a default, not a schedule.
+const USED = { every: ['minutes'], days: ['at', 'days'], once: ['date', 'at'] };
+const trig = (t) => (t ? Object.fromEntries(['type', 'mode', ...(USED[t.mode] || Object.keys(t))].map(k => [k, t[k]])) : t);
+const does = (a) => (a ? { enabled: a.enabled !== false, trigger: trig(a.trigger),
+  steps: (a.steps || []).map(s => ({ action: s.action, project: s.project, session: s.session, prompt: s.prompt })) } : null);
+// fleet-ghost, as a shell or a ghost runs it: `as` is the fleet session it runs in, if any.
+function ghostCli(args, as = null) {
+  const e = { ...env, ...(as ? { CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: as } : {}) };
+  const r = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-ghost.mjs'), ...args], { env: e, encoding: 'utf8', timeout: 60000 });
+  return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+}
+// The fleet_ghost MCP tool, as a session's MCP server runs it: the runtime's own
+// mcp/fleet-dispatch.mjs, in this process, with this machine's environment for the call.
+let dispatch = null;
+async function ghostTool(args, as = null) {
+  const keep = { ...process.env };
+  for (const k of Object.keys(process.env)) delete process.env[k];
+  Object.assign(process.env, env, as ? { CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: as } : {});
+  try {
+    dispatch ||= await import(pathToFileURL(path.join(RT, 'mcp/fleet-dispatch.mjs')).href);
+    const r = dispatch.callTool('fleet_ghost', args);
+    return String(r?.text ?? r);
+  } finally {
+    for (const k of Object.keys(process.env)) delete process.env[k];
+    Object.assign(process.env, keep);
+  }
+}
+
+try {
+  // ── the scratch machine ──────────────────────────────────────────────────────────────────
+  fs.mkdirSync(CFG, { recursive: true }); fs.mkdirSync(FLEET, { recursive: true });
+  fs.mkdirSync(path.join(tmp, 'acme-api'));
+  fs.writeFileSync(path.join(CFG, 'projects'), `acme-api\t${tmp}/acme-api\twork\n`);
+  fs.writeFileSync(path.join(CFG, 'local-trust'), 'on\n');
+  fs.writeFileSync(path.join(CFG, 'automations.enabled'), 'on\n');
+  const src = process.env.GHOSTS_CHECK_SOURCE || root;
+  for (const d of ['bin', 'lib', 'mcp', 'mods', 'tmux', 'web']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
+  fs.copyFileSync(path.join(src, 'install.sh'), path.join(RT, 'install.sh'));
+  for (const cmd of ['fleet-companion', 'fleet-stop']) {
+    fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\necho 'ok'\n`, { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `// '--json'
+import fs from 'node:fs';
+let cards = [];
+if (process.argv[2] === 'cf-ghosts') { try { cards = JSON.parse(fs.readFileSync(${JSON.stringify(CARDS)}, 'utf8')); } catch {} }
+console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: [], sessions: [],
+  counts: { need_you: 0, working: 0, ready: 0, parked: 0, lost: 0, total: cards.length } }));
+`);
+  fs.writeFileSync(CARDS, JSON.stringify([
+    { name: 'steady-heron', status: 'working', age: 5, msg: '' },
+    { name: 'amber-otter', status: 'ready', age: 540, msg: '' },
+    { name: 'quiet-tern', status: 'ready', asleep: true, age: 7200, msg: '' },
+  ]));
+
+  const free = net.createServer();
+  await new Promise(r => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port;
+  await new Promise(r => free.close(r));
+  const base = `http://127.0.0.1:${port}`, origin = `http://localhost:${port}`;
+  execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'init', '--bind', '127.0.0.1', '--port', String(port), '--rp-id', 'localhost', '--origin', origin], { env, stdio: 'pipe' });
+  const c = JSON.parse(fs.readFileSync(env.GHOSTFLEET_SERVE_CONFIG));
+  c.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
+  fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c));
+  const log = fs.openSync(path.join(tmp, 'server.log'), 'w');
+  server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log] });
+  fs.closeSync(log);
+  if (!await until(() => request(base, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000)) throw new Error('scratch server never answered');
+  const H = { host: `localhost:${port}`, origin };
+  const api = (method, route, body) => request(base, method, route, { headers: H, body });
+
+  // ── nothing chosen yet ───────────────────────────────────────────────────────────────────
+  const m0 = (await api('GET', '/api/ui-mode')).json || {};
+  is('ui-mode: before any choice the server asks', [null, true], [m0.mode ?? null, m0.ask]);
+
+  // ── made from the screen: the body GhostForm sends (web/ui/ghosts.jsx save) ──────────────
+  const made = await api('POST', '/api/ghosts/new', { ghost: { name: 'Steady Heron', color: 'teal', principal: true, heartbeat: 60,
+    role: 'Runs my day and makes or changes ghosts when I ask.',
+    routines: [{ mode: 'days', days: [1, 2, 3, 4, 5], at: '08:30', prompt: 'Tell me what needs me today.' }] } });
+  is('screen new: answered 200 and started', [200, true], [made.status, made.json?.started]);
+  const sh = path.join(GH, 'steady-heron');
+  const md = read(path.join(sh, 'CLAUDE.md')) || '';
+  is('screen new: the folder holds CLAUDE.md, HEARTBEAT.md and .ghost.json',
+     [true, true, true], [!!md, fs.existsSync(path.join(sh, 'HEARTBEAT.md')), !!meta('steady-heron')]);
+  is('screen new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
+     [true, true, true], [md.includes('Runs my day and makes or changes ghosts when I ask.'), md.includes('`fleet-ghost new --name'),
+                          md.includes('You are the one the owner talks to')]);
+  const m1 = meta('steady-heron') || {};
+  is('screen new: the metadata says who it is', ['Steady Heron', 'teal', true, 60, 1],
+     [m1.name, m1.color, m1.principal, m1.heartbeat, (m1.routines || []).length]);
+  is('screen new: its session is started by fleet-companion --as, in its own folder',
+     true, (read(RAN) || '').split('\n').includes(`fleet-companion -s cf-ghosts --as steady-heron ${sh}`));
+  is('screen new: the ghosts folder is registered as one project',
+     true, (read(path.join(CFG, 'projects')) || '').split('\n').includes(`ghosts\t${GH}\twork`));
+  is('screen new: the principal is marked to stay up', true, fs.existsSync(path.join(FLEET, 'cf-ghosts.steady-heron.stays-up')));
+  is('screen new: a heartbeat of 60 is an every-60-minutes send of the heartbeat words to it',
+     { enabled: true, trigger: { type: 'schedule', mode: 'every', minutes: 60 }, steps: [{ action: 'send', project: 'ghosts', session: 'steady-heron', prompt: HEARTBEAT_PROMPT }] },
+     does(automation(m1.heartbeatId)));
+  is('screen new: a routine is a schedule trigger and a send step',
+     { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '08:30', days: [1, 2, 3, 4, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'steady-heron', prompt: 'Tell me what needs me today.' }] },
+     does(automation((m1.routines || [])[0])));
+  const hb20 = await api('POST', '/api/ghosts/heartbeat', { slug: 'steady-heron', minutes: 20 });
+  const hb30 = await api('POST', '/api/ghosts/heartbeat', { slug: 'steady-heron', minutes: 30 });
+  is('heartbeat: 20 minutes is refused, 30 is the least, and the same automation is changed',
+     [400, 200, 30, m1.heartbeatId], [hb20.status, hb30.status, automation(m1.heartbeatId)?.trigger?.minutes, meta('steady-heron')?.heartbeatId]);
+
+  // ── made by the command, and by the MCP tool ─────────────────────────────────────────────
+  const amber = ghostCli(['new', '--name', 'Amber Otter', '--role', 'Writes the weekly summary from my notes.', '--color', 'yellow']);
+  is('fleet-ghost new: exits 0', 0, amber.code);
+  const tern = await ghostTool({ action: 'new', name: 'Quiet Tern', role: 'Reads the support inbox each morning.', color: 'red' });
+  is('the fleet_ghost tool makes one through the same path', ['Quiet Tern', 'red', true],
+     [meta('quiet-tern')?.name, meta('quiet-tern')?.color, (read(RAN) || '').split('\n').includes(`fleet-companion -s cf-ghosts --as quiet-tern ${path.join(GH, 'quiet-tern')}`)]);
+  if (!meta('quiet-tern')) is('the fleet_ghost tool said', '', tern);
+  is('fleet-ghost new: its session started the same way', true,
+     (read(RAN) || '').split('\n').includes(`fleet-companion -s cf-ghosts --as amber-otter ${path.join(GH, 'amber-otter')}`));
+  is('fleet-ghost new: a heartbeat is off unless asked for', [0, null], [meta('amber-otter')?.heartbeat, meta('amber-otter')?.heartbeatId ?? null]);
+  const v1 = (await api('GET', '/api/ghosts')).json || {};
+  const rowOf = (slug) => (v1.ghosts || []).find(g => g.slug === slug) || {};
+  is('the screen\'s list: a ghost the command made has the same fields as one the form made',
+     Object.keys(rowOf('steady-heron')).sort(), Object.keys(rowOf('amber-otter')).sort());
+  is('the screen\'s list: ...with what the command said', ['Amber Otter', 'yellow', 'Writes the weekly summary from my notes.', false, 'ready'],
+     [rowOf('amber-otter').name, rowOf('amber-otter').color, rowOf('amber-otter').role, rowOf('amber-otter').principal, rowOf('amber-otter').status]);
+  const listed = ghostCli(['list', '--json']);
+  let cliList = null; try { cliList = JSON.parse(listed.out); } catch {}
+  is('fleet-ghost list --json is the screen\'s own list', (v1.ghosts || []).map(g => g.slug), (cliList?.ghosts || cliList || []).map?.(g => g.slug) ?? null);
+
+  // ── a routine: the form's request and the command's are one automation ───────────────────
+  const viaForm = await api('POST', '/api/ghosts/routine-add', { slug: 'amber-otter', routine: { mode: 'days', days: [1, 3, 5], at: '16:00', prompt: 'Write this week\'s summary.' } });
+  const viaCli = ghostCli(['routine', 'add', 'amber-otter', '--days', 'mon,wed,fri', '--at', '16:00', '--prompt', 'Write this week\'s summary.']);
+  await ghostTool({ action: 'routine_add', ghost: 'amber-otter', days: ['mon', 'wed', 'fri'], at: '16:00', prompt: 'Write this week\'s summary.' });
+  const ids = meta('amber-otter')?.routines || [];
+  is('routine: the form, fleet-ghost routine add and the fleet_ghost tool each saved one', [200, 0, 3], [viaForm.status, viaCli.code, ids.length]);
+  is('routine: ...and the command saved the automation the form did', does(automation(ids[0])), does(automation(ids[1])));
+  is('routine: ...and so did the tool', does(automation(ids[0])), does(automation(ids[2])));
+  is('routine: ...which is a days schedule and a send to the ghost',
+     { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '16:00', days: [1, 3, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'amber-otter', prompt: 'Write this week\'s summary.' }] },
+     does(automation(ids[0])));
+
+  // ── what a ghost may not do, and what the owner may ──────────────────────────────────────
+  is('fleet-ghost new: a fourth, to remove', 0, ghostCli(['new', '--name', 'Spare Gull', '--role', 'Nothing yet.']).code);
+  const self = ghostCli(['remove', 'amber-otter'], 'amber-otter');
+  is('a ghost cannot remove itself', [true, true, true], [self.code !== 0, /cannot remove itself/.test(self.err), fs.existsSync(path.join(GH, 'amber-otter'))]);
+  const selfTool = await ghostTool({ action: 'remove', ghost: 'amber-otter' }, 'amber-otter');
+  is('...nor through the fleet_ghost tool', [true, true], [/cannot remove itself/.test(selfTool), fs.existsSync(path.join(GH, 'amber-otter'))]);
+  const boss = ghostCli(['remove', 'steady-heron'], 'amber-otter');
+  is('a ghost cannot remove the principal', [true, true, true], [boss.code !== 0, /is the principal/.test(boss.err), fs.existsSync(sh)]);
+  const other = ghostCli(['remove', 'spare-gull'], 'amber-otter');
+  is('...but it can remove another ghost: the folder is kept aside and the session stopped',
+     [0, false, true, true], [other.code, fs.existsSync(path.join(GH, 'spare-gull')),
+       (fs.readdirSync(path.join(GH, '.removed')) || []).some(n => n.startsWith('spare-gull-')),
+       (read(RAN) || '').split('\n').includes('fleet-stop -s cf-ghosts spare-gull')]);
+
+  // ── the app chosen at sign-in, in a browser ──────────────────────────────────────────────
+  // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
+  try {
+  browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
+  await browser.call('Network.enable');
+  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  const shot = async (name) => {
+    if (!process.env.GHOSTS_SHOTS) return;
+    fs.mkdirSync(process.env.GHOSTS_SHOTS, { recursive: true });
+    await sleep(500);
+    const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(process.env.GHOSTS_SHOTS, name + '.png'), Buffer.from(data, 'base64'));
+  };
+  const page = () => browser.evaluate(() => ({
+    chooser: document.querySelectorAll('.mode-opt').length, app: !!document.querySelector('.app'),
+    only: !!document.querySelector('.app.ghosts-only'), hash: location.hash,
+    nav: [...document.querySelectorAll('.side .nav')].map(n => n.textContent.replace(/\s+/g, ' ').trim()),
+    gear: !!document.querySelector('.side-foot a[href="#/settings"]'),
+    roster: !!document.querySelector('.page.ghosts .ghost-roster'),
+  }));
+  const reload = async () => { await browser.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} location.reload(); }); await sleep(300); };
+  await browser.call('Page.navigate', { url: `${origin}/#/p/acme-api` });
+  await until(() => browser.evaluate(() => document.querySelectorAll('.mode-opt').length === 2 || !!document.querySelector('.app')));
+  const first = await page();
+  is('first sign-in: the chooser, and not the app', [2, false], [first.chooser, first.app]);
+  await shot('chooser-desk');
+  await browser.viewport(393, 852); await shot('chooser-phone'); await browser.viewport(1280, 800);
+  await browser.evaluate(() => document.querySelectorAll('.mode-opt')[1].click());
+  await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
+  const m2 = (await api('GET', '/api/ui-mode')).json || {};
+  is('choosing Ghosts is kept by the server', ['ghosts', 'ghosts', false], [(read(path.join(CFG, 'ui-mode')) || '').trim(), m2.mode, m2.ask]);
+  await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
+  const after = await page();
+  is('Ghosts-only: the sidebar is Ghosts and Settings, nothing else', [['Ghosts'], true], [after.nav, after.gear]);
+  is('Ghosts-only: the fleet link it was opened on lands on Ghosts', ['#/ghosts', true], [after.hash, after.roster]);
+  const roster = await browser.evaluate(() => [...document.querySelectorAll('a.ghost-row')].map(a => [
+    a.querySelector('.ghost-name')?.textContent.trim(), a.style.getPropertyValue('--hull').trim(),
+    a.querySelector('.ghost-st')?.textContent.trim(), (a.querySelector('.fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship']).sort());
+  is('the roster lists each ghost with its colour, its ship and its status', [
+    ['Amber Otter', 'var(--gf-yellow)', 'Ready', 'yellow'],
+    ['Quiet Tern', 'var(--gf-red)', 'Asleep', 'red'],
+    ['Steady Heron', 'var(--gf-teal)', 'Working', 'teal']], roster);
+  await browser.evaluate(() => { const a = [...document.querySelectorAll('a.ghost-row')].find(x => x.textContent.includes('Steady Heron')); a && a.click(); });
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat')));
+  await shot('ghosts-only-desk');
+  await browser.viewport(393, 852); await browser.evaluate(() => { location.hash = '#/ghosts'; }); await shot('ghosts-only-phone'); await browser.viewport(1280, 800);
+  await browser.evaluate(() => { location.hash = '#/map'; });
+  await until(() => browser.evaluate(() => location.hash === '#/ghosts'));
+  is('Ghosts-only: a fleet route typed later lands on Ghosts too', '#/ghosts', await browser.evaluate(() => location.hash));
+  await reload();
+  await until(() => browser.evaluate(() => !!document.querySelector('.app') || document.querySelectorAll('.mode-opt').length > 0));
+  await sleep(300);
+  const again = await page();
+  is('a later sign-in (browser storage cleared): no chooser, still Ghosts-only', [0, true], [again.chooser, again.only]);
+  // The server's file is the whole answer: changed there, the next load follows it.
+  fs.writeFileSync(path.join(CFG, 'ui-mode'), 'ghostfleet\n');
+  await reload();
+  await until(() => browser.evaluate(() => !!document.querySelector('.app') && !document.querySelector('.app.ghosts-only')));
+  await until(() => browser.evaluate(() => [...document.querySelectorAll('.side .nav')].some(n => n.textContent.includes('acme-api'))));
+  const full = await page();
+  is('the choice is read from the server: changed there, the reload follows it', [0, false], [full.chooser, full.only]);
+  await browser.evaluate(() => { location.hash = '#/p/acme-api'; });
+  await sleep(600);
+  const proj = await browser.evaluate(() => location.hash);
+  await browser.evaluate(() => { location.hash = '#/ghosts'; });
+  await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
+  const both = await page();
+  is('Ghostfleet: a project, and Ghosts as one more page in the sidebar',
+     ['#/p/acme-api', true, true, true], [proj, full.nav.some(n => n.includes('acme-api')), both.nav.includes('Ghosts'), both.roster]);
+  await browser.evaluate(() => { location.hash = '#/settings'; });
+  await until(() => browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].some(b => b.textContent.trim() === 'Ghosts')));
+  await browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].find(b => b.textContent.trim() === 'Ghosts').click());
+  await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
+  is('Settings changes it, on the server', ['ghosts', true], [(read(path.join(CFG, 'ui-mode')) || '').trim(), (await page()).only]);
+  } catch (e) {
+    if (!/no chrome:/.test(String(e))) throw e;
+    rows.push('#SKIP\x1fGhosts browser rows\x1fno chrome installed');
+  }
+
+  // ── the cap ──────────────────────────────────────────────────────────────────────────────
+  // Three now; nine more is twelve, the default most.
+  const fill = ['Brisk Finch', 'Calm Plover', 'Dusky Wren', 'Early Lark', 'Fair Robin', 'Gentle Swift', 'Hazy Crane', 'Ivory Stork', 'Jolly Petrel'];
+  const filled = fill.map(n => ghostCli(['new', '--name', n, '--role', 'Fills a seat.']).code);
+  is('cap: twelve are made', [12, true], [(((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length, filled.every(x => x === 0)]);
+  const thirteenth = ghostCli(['new', '--name', 'Last Tern', '--role', 'One too many.']);
+  is('cap: the thirteenth is refused, saying why, and nothing is made',
+     [true, true, false], [thirteenth.code !== 0, /already 12 ghosts/.test(thirteenth.err), fs.existsSync(path.join(GH, 'last-tern'))]);
+} catch (e) {
+  is('ghosts helper ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
+} finally {
+  try { await browser?.close(); } catch {}
+  if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
+}
+
+// ── in-process: a folder Ghosts did not make, and the cap from the environment ───────────────
+// The runtime's own lib/ghosts.mjs, with its HOME and folders set here. Nothing is started.
+try {
+  const home2 = path.join(tmp, 'home2');
+  fs.mkdirSync(path.join(home2, '.config/ghostfleet'), { recursive: true });
+  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work' });
+  for (const k of Object.keys(process.env)) if (/^CLAUDE_FLEET_(SOCK|SLOT|DIR|SCOPE|ROOT|PROFILE)$/.test(k)) delete process.env[k];
+  const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
+  const full = path.join(tmp, 'full');
+  fs.mkdirSync(full); fs.writeFileSync(path.join(full, 'notes.txt'), 'mine\n');
+  process.env.CLAUDE_FLEET_GHOSTS_HOME = full;
+  const refused = await G.create({ name: 'Test Wren', role: 'x' }, { start: null }).then(() => 0, e => e.status);
+  is('a non-empty folder Ghosts did not make is refused, and left as it was',
+     [409, ['notes.txt'], false], [refused, fs.readdirSync(full), fs.existsSync(path.join(home2, '.config/ghostfleet/projects'))]);
+  process.env.CLAUDE_FLEET_GHOSTS_HOME = path.join(tmp, 'fresh');
+  process.env.CLAUDE_FLEET_GHOSTS_MAX = '1';
+  const one = await G.create({ name: 'Test Wren', role: 'x' }, { start: null }).then(r => r.ghost.slug, e => `${e.status} ${e.message}`);
+  const two = await G.create({ name: 'Test Finch', role: 'x' }, { start: null }).then(() => 0, e => e.status);
+  is('an empty folder is taken, and CLAUDE_FLEET_GHOSTS_MAX=1 refuses the second', ['test-wren', 409], [one, two]);
+} catch (e) {
+  is('ghosts in-process rows ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
+}
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(rows.join('\n'));

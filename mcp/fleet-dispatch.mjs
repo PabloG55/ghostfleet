@@ -222,6 +222,20 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
   { name: 'fleet_interrupt', description: "End a session's CURRENT TURN — the Escape the desk presses, retried until the spinner stops (one Escape is often swallowed mid tool-call). Nothing else: the session is not parked, not stopped and keeps taking work, so unlike fleet_pause this works on 'master' too. A prompt queued behind the turn stays queued (an interrupt fires no Stop) and the next send delivers it first.",
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
+  { name: 'fleet_ghost', description: "Make and change GHOSTS — the named, always-there agents of the Ghosts screen, each a fleet session in a folder of its own with a colour, a role, and optionally a heartbeat and routines. Everything the screen does: `list`; `new` (name, role, optional color, principal, heartbeat minutes); `edit` (name, color or role); `principal` (the one that never sleeps and that the owner talks to; omit ghost for none); `heartbeat` (minutes 30-1440, or 0 for off); `routine_add` (days + at, or date + at, and a prompt); `routine_remove` (id from list); `start` (a stopped one); `remove`. Runs bin/fleet-ghost, which goes through the same fleet-serve routes the screen does, so fleet-serve must be running on this machine. A ghost cannot remove itself or the principal, and there are at most 12 ghosts unless the owner raised that.",
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['list', 'new', 'edit', 'principal', 'heartbeat', 'routine_add', 'routine_remove', 'start', 'remove'] },
+      ghost: { type: 'string', description: 'which ghost: its slug or its name (every action but list and new)' },
+      name: { type: 'string' }, role: { type: 'string', description: 'what the ghost does, in a sentence or a paragraph' },
+      color: { type: 'string', enum: ['teal', 'green', 'yellow', 'red', 'white'] },
+      principal: { type: 'boolean', description: 'new: make it the principal' },
+      minutes: { type: 'integer', description: 'heartbeat / new: every how many minutes (30-1440); 0 is off' },
+      days: { type: 'array', items: { type: 'string', enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }, description: 'routine_add: the days it runs' },
+      date: { type: 'string', description: 'routine_add: YYYY-MM-DD for a one-time routine, instead of days' },
+      at: { type: 'string', description: 'routine_add: HH:MM, this machine\'s local time' },
+      prompt: { type: 'string', description: 'routine_add: what the ghost is asked to do each time' },
+      id: { type: 'string', description: 'routine_remove: the routine id from list' },
+    }, required: ['action'], additionalProperties: false } },
   { name: 'fleet_telegram_send', description: "Send the OWNER a message on Telegram, in the chat bin/fleet-telegram connects to this machine's fleet — for something the owner should see on their phone now (a result, a question, a finished PR), not for a reply to a message they sent from there: a Telegram turn's final message already goes back on its own. Markdown is converted to what Telegram shows (bold, italics, code, links) and long text is split. `file` sends a file as well (a JPEG or PNG as a photo, anything else as a document), with `text` as its caption. Fails, saying why, when the channel is not set up (fleet-telegram status).",
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'the message (markdown)' }, file: { type: 'string', description: 'absolute path of a file to send with it' } }, required: ['text'], additionalProperties: false } },
   { name: 'fleet_queue', description: "List the prompts still WAITING in a session's queue — held until its turn ends (fleet_send after_turn:true, or a send the fleet held and said why) and not delivered yet. One line per prompt: queued-at (epoch seconds), the prompt base64-encoded, and kind ('nudge' for the fleet's own wakes, else empty), tab-separated. Empty output is an empty queue.",
@@ -568,6 +582,26 @@ export function plan(name, a = {}) {
     case 'fleet_interrupt':
       return run('fleet-pause', ['--interrupt', String(a.session)], t);
     // The queue's format belongs to fleet-send, so both are fleet-send's own modes.
+    // No project: ghosts are this machine's one fleet of them, found by fleet-serve itself. The
+    // caller's own CLAUDE_FLEET_SOCK/SLOT ride in the env, which is how fleet-ghost says who asks.
+    case 'fleet_ghost': {
+      const g = a.ghost !== undefined ? [String(a.ghost)] : [];
+      const opt = (k, v) => (v !== undefined && v !== null ? [`--${k}`, String(v)] : []);
+      switch (a.action) {
+        case 'list': return run('fleet-ghost', ['list'], null);
+        case 'new': return run('fleet-ghost', ['new', ...opt('name', a.name), ...opt('role', a.role), ...opt('color', a.color),
+                                               ...(a.principal === true ? ['--principal'] : []), ...opt('heartbeat', a.minutes)], null);
+        case 'edit': return run('fleet-ghost', ['edit', ...g, ...opt('name', a.name), ...opt('color', a.color), ...opt('role', a.role)], null);
+        case 'principal': return run('fleet-ghost', g.length ? ['principal', ...g] : ['principal', '--none'], null);
+        case 'heartbeat': return run('fleet-ghost', ['heartbeat', ...g, a.minutes ? String(a.minutes) : 'off'], null);
+        case 'routine_add': return run('fleet-ghost', ['routine', 'add', ...g, ...(a.date ? opt('once', a.date) : opt('days', Array.isArray(a.days) ? a.days.join(',') : undefined)),
+                                                       ...opt('at', a.at), ...opt('prompt', a.prompt)], null);
+        case 'routine_remove': return run('fleet-ghost', ['routine', 'remove', ...g, String(a.id ?? '')], null);
+        case 'start': return run('fleet-ghost', ['start', ...g], null);
+        case 'remove': return run('fleet-ghost', ['remove', ...g], null);
+      }
+      return { kind: 'fail', ...fail(`fleet_ghost: unknown action '${a.action}'`) };
+    }
     case 'fleet_telegram_send': {
       // No project: the channel belongs to the machine, not to a fleet, and its own state
       // (which bot, which chat) is resolved by fleet-telegram itself, never passed in here.

@@ -521,7 +521,12 @@
 // shows the agent it runs and a switch still waiting on its turn. One new fixture (models.json).
 // A phone on an older client has no Switch agent entry until it is relaunched; the switch itself
 // is fleet-model's, so it loses nothing else.
-const VERSION = 'ghostfleet-v130';
+// v131 is Ghosts: a card after the lock asks which app this is, Ghostfleet or Ghosts, and the
+// server keeps the answer; Ghosts-only is a roster, a chat and Settings, and any other address
+// lands on the roster. Three new fixtures (ghosts.json, the principal's conversation, ui-mode.json).
+// A phone on an older client opens Ghostfleet as before, with no chooser and no Ghosts page, until
+// it is relaunched; the server answers both clients the same.
+const VERSION = 'ghostfleet-v131';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
@@ -556,6 +561,7 @@ const SHELL = [
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
   './fixtures/waiting.json',
   './fixtures/usage.json',
+  './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
   './fixtures/shots.json',
   './fixtures/shots-run-2026-03-05_14-02-11.json', './fixtures/shots-run-2026-03-04_10-15-40.json',

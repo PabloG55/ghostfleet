@@ -21,7 +21,8 @@
 #   its own threshold whenever <fleet dir>/hibernate-leads.enabled exists (its content, if any,
 #   is that threshold in hours; default 24), under --pressure or not. The governor applies the
 #   threshold every ten minutes, and the pressure pass on the tick it sees pressure, oldest first.
-#   <fleet dir>/<sock>.lead-stays-up keeps that one fleet's lead up whatever the switch says.
+#   <fleet dir>/<sock>.lead-stays-up keeps that one fleet's lead up whatever the switch says;
+#   <fleet dir>/<sock>.<slot>.stays-up keeps one session up (a ghosts fleet's principal).
 #   A typed, unsent draft is saved exactly and put back on wake. A session that was never
 #   prompted sleeps by ending, and wakes as a fresh agent in the same folder and profile.
 #   THE WORK PROFILE (~/.claude) IS NEVER HIBERNATED: its fleet dir is refused before anything is
@@ -190,6 +191,11 @@ enabled() { [ -f "${FLEET_DIR:?}/hibernate.enabled" ] || [ "${CLAUDE_FLEET_HIBER
 LEADS_SWITCH="${FLEET_DIR:?}/hibernate-leads.enabled"
 leads_on() { [ -f "$LEADS_SWITCH" ]; }
 lead_exempt_file() { printf '%s/%s.lead-stays-up' "${FLEET_DIR:?}" "$1"; }
+#   ONE SESSION CAN STAY UP THE SAME WAY: <sock>.<slot>.stays-up. The lead's exemption is per
+# fleet because a fleet has one lead; a fleet of ghosts (lib/ghosts.mjs) has one PRINCIPAL among
+# several sessions that are all the same kind, so its exemption is per session. A session's own
+# marker, three parts, so a stop or a rename of that session takes it along like any other.
+session_exempt_file() { printf '%s/%s.%s.stays-up' "${FLEET_DIR:?}" "$1" "$2"; }
 # A number or nothing: an empty switch, or one that says something else, is the default.
 LEAD_HOURS="$(head -1 "$LEADS_SWITCH" 2>/dev/null | tr -d '[:space:]')"
 case "$LEAD_HOURS" in ''|*[!0-9.]*|*.*.*|.) LEAD_HOURS=24 ;; esac
@@ -1001,6 +1007,11 @@ veto_for() {
   # nothing else is up. Which fleet is Jarvis is the marker's sock (lib/jarvis.mjs), never a
   # name spelled here. Ahead of the lead rule so the reason printed is the one that holds.
   if is_jarvis "$sock" "$slot"; then jarvis_always_on "$sock"; return; fi
+  # A SESSION MARKED TO STAY UP is never slept by a rule; `--apply <slot>` naming it still can,
+  # as for a lead. Ahead of the lead rule for the same reason as Jarvis: it is the one that holds.
+  if [ -f "$(session_exempt_file "$sock" "$slot")" ] && [ "$NAMED" != "$slot" ]; then
+    printf 'this session is exempt and stays up — %s' "$(session_exempt_file "$sock" "$slot")"; return
+  fi
   # ── A FLEET'S LEAD IS SLEPT BY A RULE ONLY IF SWITCHED ON, AND NEVER IF EXEMPT ──
   # `--apply master` naming it always could. The lead is the session a person comes back to,
   # and the one measured case of hibernation getting it wrong was a lead in active use — so the

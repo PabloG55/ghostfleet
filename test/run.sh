@@ -1054,7 +1054,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   node "$ROOT/test/helpers/governor-idle.mjs" > "$GI/rows" 2> "$GI/err"
   is "idle governor harness ran" "0" "$?"
   is "idle governor harness had no errors" "" "$(cat "$GI/err")"
-  is "idle governor emitted every row" "30" "$(wc -l < "$GI/rows" | tr -d ' ')"
+  is "idle governor emitted every row" "33" "$(wc -l < "$GI/rows" | tr -d ' ')"
   while IFS=$'\t' read -r label want got; do is "$label" "$want" "$got"; done < "$GI/rows"
   if command -v tmux >/dev/null 2>&1; then
     node "$ROOT/test/helpers/governor-idle.mjs" "$ROOT/bin/fleet-governor" --measure > "$GI/measure" 2> "$GI/measure.err"
@@ -18445,6 +18445,74 @@ is "the picker says n resumes"   "1" "$(grep -ac "RESUMES that checkout's conver
 is "...and names N as the other" "1" "$(grep -ac 'instead for a fresh one' "$ROOT/bin/fleet-grid.mjs" || true)"
 is "...and N says it is fresh"   "1" "$(grep -ac 'a FRESH conversation, alongside' "$ROOT/bin/fleet-grid.mjs" || true)"
 
+# ── fleet-companion --as: a named session in a plain folder ──
+# What a ghost is (lib/ghosts.mjs): one session, under a name somebody chose, in a folder of its
+# own that is not a git worktree. fleet-spawn makes a branch and refuses outside a repo, and
+# fleet-companion numbered its sessions `<base>~q2`, so --as is the companion with a name. The
+# rows hold what makes it safe to give a person's choice to tmux: the name is the name (not
+# numbered past, not an expression, not `master`), a session already running or asleep under it
+# is refused rather than doubled, and a session that dies on its first line is said, not
+# reported started. The agent is `sleep`; the folder is a scratch one.
+group "fleet-companion --as: a named session in a plain folder, refused rather than doubled"
+if command -v tmux >/dev/null 2>&1; then
+  FA="$(cd "$(mktemp -d "$TEST_RUNS.$$.fcas.XXXXXX")" && pwd -P)"
+  mkdir -p "$FA/stub" "$FA/home/.claude/fleet" "$FA/steady-heron" "$FA/amber-otter"
+  printf '#!/bin/sh\nexec sleep 120\n' > "$FA/stub/agent-here"; chmod +x "$FA/stub/agent-here"
+  fa() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR \
+           HOME="$FA/home" PATH="$FA/stub:$PATH" "$ROOT/bin/fleet-companion" "$@" 2>&1; }
+  # Outside any $( ): bash 3.2 reads a case pattern's `)` inside one as the substitution's end.
+  fahas() { case "$2" in *"$1"*) echo yes ;; *) echo "no: $2" ;; esac; }
+  fas() { tmux -L cfgas list-sessions -F '#{session_name}' 2>/dev/null | sort | paste -sd' ' -; }
+  tmux -L cfgas kill-server 2>/dev/null
+
+  out="$(fa -s cfgas --as steady-heron "$FA/steady-heron")"; rc=$?
+  is "--as starts a session"                       "0"            "$rc"
+  is "...under exactly the name it was given"      "steady-heron" "$(fas)"
+  is "...in its own folder"                        "$FA/steady-heron" \
+     "$(tmux -u -L cfgas display-message -p -t '=steady-heron:' '#{pane_start_path}' 2>/dev/null)"
+  is "...on a fresh conversation, in the fleet named by -s" "CLAUDE_FLEET_FRESH=1 CLAUDE_FLEET_SOCK=cfgas" \
+     "$(tmux -L cfgas show-environment -t '=steady-heron' 2>/dev/null | grep -E '^CLAUDE_FLEET_(FRESH|SOCK)=' | sort | paste -sd' ' -)"
+  is "...and it says so"                           "yes" "$(fahas "started 'steady-heron'" "$out")"
+
+  out="$(fa -s cfgas --as steady-heron "$FA/steady-heron")"; rc=$?
+  is "the same name again is refused, not numbered" "1:steady-heron" "$rc:$(fas)"
+  is "...saying it is already running"             "yes" "$(fahas "already running" "$out")"
+  # A running `steady-heron-2` must not make `steady-heron` read as taken: a bare tmux target
+  # matches by prefix.
+  fa -s cfgas --as steady-heron-2 "$FA/steady-heron" >/dev/null
+  tmux -L cfgas kill-session -t '=steady-heron' 2>/dev/null
+  fa -s cfgas --as steady-heron "$FA/steady-heron" >/dev/null; rc=$?
+  is "a longer name running beside it does not take the name" "0:steady-heron steady-heron-2" "$rc:$(fas)"
+
+  touch "$FA/home/.claude/fleet/cfgas.amber-otter.asleep"
+  out="$(fa -s cfgas --as amber-otter "$FA/amber-otter")"; rc=$?
+  is "an asleep one is refused, and the wake named" "1:yes" \
+     "$rc:$(fahas "fleet-hibernate -s cfgas --wake amber-otter" "$out")"
+  rm -f "$FA/home/.claude/fleet/cfgas.amber-otter.asleep"
+
+  # `+` is outside the characters a name may have; `.` is inside them, and only the first
+  # character's rule refuses it — tmux reads `.next` as a pane of the current window.
+  is "a name that is a tmux expression is refused" "1 1" \
+     "$(fa -s cfgas --as '+next' "$FA/amber-otter" >/dev/null; echo $?) $(fa -s cfgas --as '.next' "$FA/amber-otter" >/dev/null; echo $?)"
+  is "...and so is master"                          "1" "$(fa -s cfgas --as master "$FA/amber-otter" >/dev/null; echo $?)"
+  is "...and a folder that is not there"            "1" "$(fa -s cfgas --as amber-otter "$FA/nowhere" >/dev/null; echo $?)"
+  is "none of them started anything"                "steady-heron steady-heron-2" "$(fas)"
+
+  fa -s cfgas --as amber-otter --resume "$FA/amber-otter" >/dev/null
+  is "--resume starts on the folder's own conversation" "0" \
+     "$(tmux -L cfgas show-environment -t '=amber-otter' 2>/dev/null | grep -c '^CLAUDE_FLEET_FRESH=1' || true)"
+
+  printf '#!/bin/sh\nexit 1\n' > "$FA/stub/agent-here"
+  out="$(fa -s cfgas --as quiet-tern "$FA/amber-otter")"; rc=$?
+  is "a session that dies on its first line is a failure, said" "1:yes" \
+     "$rc:$(fahas "started and closed at once" "$out")"
+
+  tmux -L cfgas kill-server 2>/dev/null
+  rm -rf "$FA"
+else
+  skip "fleet-companion --as: a named session in a plain folder, refused rather than doubled" "tmux missing"
+fi
+
 # ── a second session in one worktree is reachable from MCP ──────────────────
 # fleet-companion is the answer to "give me another session here" and had a CLI and no
 # tool, so an agent restricted to MCP could not reach it at all. #89 made that worse by
@@ -19450,6 +19518,108 @@ else
   skip "a resume turn that made nothing is RESUMED, not DONE" "tmux, jq or git missing"
 fi
 
+# ── a ghost's heartbeat that found nothing to do is not news ──
+# A ghost (lib/ghosts.mjs) can have a heartbeat: an automation that sends it HEARTBEAT_PROMPT
+# every N minutes, and most of those turns end in HEARTBEAT_OK. Every one of them used to be a
+# DONE row, a popup and a buzz on the phone, for a turn whose whole content was "nothing to do".
+# Both directions on purpose: a heartbeat that said only HEARTBEAT_OK must go quiet, and a
+# heartbeat that found something, or any ordinary turn, must stay a DONE with its popup and its
+# push — a fix that silenced every turn of a ghost with a heartbeat would pass the first half.
+# The prompt exists twice (the hook's shell and lib/ghosts-model.mjs, which the automation
+# sends), so the first row holds the two copies equal.
+group "a ghost's HEARTBEAT_OK turn makes no row, no popup and no push; any other turn does"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  HB="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$HB/bin" "$HB/home" "$HB/fleet" "$HB/cfg" "$HB/steady-heron" "$HB/scan"
+  # The popup, as the hook raises it on a Mac (and first on PATH on Linux too): written down.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/popup.log"\n' "$HB" > "$HB/bin/osascript"
+  chmod +x "$HB/bin/osascript"
+  tmux -L cfhb kill-server 2>/dev/null
+  tmux -L cfhb new-session -d -s steady-heron -x 100 -y 20 'sleep 300' 2>/dev/null
+  T="$HB/t.jsonl"; : > "$T"
+  hbfire() {                                    # $1 = event, $2 = prompt, $3 = last_assistant_message
+    jq -nc --arg e "$1" --arg c "$HB/steady-heron" --arg t "$T" --arg p "${2:-}" --arg m "${3:-}" \
+      '{hook_event_name:$e, session_id:"hb-heron", cwd:$c, transcript_path:$t}
+       + (if $p != "" then {prompt:$p} else {} end) + (if $m != "" then {last_assistant_message:$m} else {} end)' \
+    | env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_NOTIFIER HOME="$HB/home" CLAUDE_CONFIG_DIR="$HB/cfg" CLAUDE_FLEET_SOCK=cfhb \
+        CLAUDE_FLEET_SLOT=steady-heron CLAUDE_FLEET_DIR="$HB/fleet" \
+        CLAUDE_FLEET_NOTIFY_DEBOUNCE=0 CLAUDE_FLEET_NOTIFY_QUIET=0 PATH="$HB/bin:$PATH" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  hb_turn() { jq -r '.turn // ""' "$HB/fleet/hb-heron.json" 2>/dev/null; }
+  hb_rows() { local n; n="$(grep -c . "$HB/fleet/cfhb.inbox" 2>/dev/null)"; echo "${n:-0}"; }
+  hb_last() { tail -1 "$HB/fleet/cfhb.inbox" 2>/dev/null | cut -f3; }
+  hb_pops() { grep -c . "$HB/popup.log" 2>/dev/null || true; }
+  hb_say() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(jq -Rn --arg s "$1" '$s')" >> "$T"; }
+
+  SHELL_HB="$(sed -n "s/^HEARTBEAT_PROMPT='\(.*\)'\$/\1/p" "$ROOT/hooks/fleet-event.sh")"
+  JS_HB="$(node --input-type=module -e "const m = await import('$ROOT/lib/ghosts-model.mjs'); console.log(m.HEARTBEAT_PROMPT)" 2>&1)"
+  is "the hook's heartbeat words are the ones the automation sends" "$JS_HB" "$SHELL_HB"
+  is "...and they are the brief's, word for word" \
+     "Read HEARTBEAT.md. If nothing in it needs doing, answer exactly HEARTBEAT_OK and stop." "$JS_HB"
+
+  # ── 1. a heartbeat that says only HEARTBEAT_OK, in the Stop's own last message ──
+  : > "$HB/popup.log"; R0="$(hb_rows)"
+  hbfire UserPromptSubmit "$SHELL_HB"
+  is "a heartbeat turn is marked while it runs"       "heartbeat"    "$(hb_turn)"
+  hb_say "HEARTBEAT_OK"
+  hbfire Stop "" "HEARTBEAT_OK"
+  is "...its Stop is filed heartbeat-ok"              "heartbeat-ok" "$(hb_turn)"
+  is "...with no inbox row"                           "$R0"          "$(hb_rows)"
+  sleep 1
+  is "...and no popup"                                "0"            "$(hb_pops)"
+
+  # ── 2. the same, read from the transcript when the Stop carries no message ──
+  hbfire UserPromptSubmit "$SHELL_HB"
+  hb_say '`HEARTBEAT_OK`.'
+  hbfire Stop
+  is "a HEARTBEAT_OK read from the transcript is as quiet" "heartbeat-ok:$R0" "$(hb_turn):$(hb_rows)"
+
+  # ── 3. a heartbeat that found something is an answer ──
+  : > "$HB/popup.log"
+  hbfire UserPromptSubmit "$SHELL_HB"
+  hb_say "The supplier invoice is due Friday and nobody has paid it. I added it to HEARTBEAT.md."
+  hbfire Stop "" "The supplier invoice is due Friday and nobody has paid it. I added it to HEARTBEAT.md."
+  is "a heartbeat that found something is a DONE row" "done"         "$(hb_last)"
+  is "...with no heartbeat verdict on the record"     ""             "$(hb_turn)"
+  wait_for 5 "its popup" '[ "$(hb_pops)" -ge 1 ]' || true
+  is "...and its popup"                               "1"            "$(hb_pops)"
+
+  # ── 4. an ordinary turn of the same ghost ──
+  : > "$HB/popup.log"; R1="$(hb_rows)"
+  hbfire UserPromptSubmit "How many people are coming on Saturday?"
+  is "an ordinary turn is not a heartbeat"            ""             "$(hb_turn)"
+  hb_say "40, the venue's head count from Tuesday."
+  hbfire Stop "" "40, the venue's head count from Tuesday."
+  is "...its Stop is a DONE row"                      "$((R1 + 1)):done" "$(hb_rows):$(hb_last)"
+  wait_for 5 "its popup" '[ "$(hb_pops)" -ge 1 ]' || true
+  is "...with its popup"                              "1"            "$(hb_pops)"
+
+  # ── 5. the phone's push: held while the heartbeat runs, none for HEARTBEAT_OK ──
+  # The status files as the hook writes them, read by the scan the daemon runs and judged by
+  # its own pushEvents. Step 3 is the mod's `ready` landing before the hook's verdict.
+  cat > "$HB/push.mjs" <<'JS'
+import fs from 'node:fs';
+const [root, dir] = process.argv.slice(2);
+const { scanStatus } = await import(root + '/lib/fleet-scan.mjs');
+const { pushEvents } = await import(root + '/bin/fleet-serve.mjs');
+const rec = (slot, status, turn, ts) => fs.writeFileSync(`${dir}/id-${slot}.json`,
+  JSON.stringify({ session_id: `id-${slot}`, sock: 'cf-ghosts', slot, status, ts, ...(turn ? { turn } : {}) }));
+const steps = [
+  () => { rec('steady-heron', 'working', 'heartbeat', 1); rec('amber-otter', 'working', 'heartbeat', 1); rec('quiet-tern', 'working', '', 1); },
+  () => { rec('quiet-tern', 'working', '', 2); },
+  () => { rec('steady-heron', 'ready', 'heartbeat', 3); rec('amber-otter', 'ready', 'heartbeat', 3); },
+  () => { rec('steady-heron', 'ready', 'heartbeat-ok', 4); rec('amber-otter', 'ready', '', 4); rec('quiet-tern', 'ready', '', 4); },
+];
+console.log(steps.map(f => { f(); return pushEvents(scanStatus([dir])).map(e => e.session).sort().join(',') || '-'; }).join(' '));
+JS
+  is "the phone is buzzed for a heartbeat that found something and an ordinary turn, never for HEARTBEAT_OK" \
+     "- - - amber-otter,quiet-tern" "$(HOME="$HB/home" node "$HB/push.mjs" "$ROOT" "$HB/scan" 2>&1)"
+
+  tmux -L cfhb kill-server 2>/dev/null
+  rm -rf "$HB"
+else
+  skip "a ghost's HEARTBEAT_OK turn makes no row, no popup and no push; any other turn does" "tmux, jq or node missing"
+fi
+
 # ── a turn that ends with its own background job running is WAITING, not DONE ──
 # A worker is told never to hold a turn open, so it starts the suite in a background shell
 # and ends its turn; it is re-invoked when the shell exits, pushes, and ends a second turn.
@@ -20025,6 +20195,7 @@ else
 SV="$TMUX_TMPDIR/serve"; mkdir -p "$SV"
 mkdir -p "$SV/home/.config/ghostfleet" "$SV/home/.claude/fleet" "$SV/repo" "$SV/other"
 printf 'off\n' > "$SV/home/.config/ghostfleet/local-trust"
+printf 'ghostfleet\n' > "$SV/home/.config/ghostfleet/ui-mode"   # chosen already: no chooser (web/ui/mode.jsx)
 cp -R "$ROOT/bin" "$ROOT/mcp" "$ROOT/lib" "$SV/"
 # ...and the mod's hooks, which fleet-serve reads each master's ledger through (/api/waiting).
 mkdir -p "$SV/mods/ghostfleet" && cp -R "$ROOT/mods/ghostfleet/hooks" "$SV/mods/ghostfleet/"
@@ -21191,6 +21362,8 @@ lh_rt() {
   [ -f "$LH/rt/bin/fleet-serve.mjs" ] && [ -f "$LH/rt/web/phone.js" ] && return 0
   mkdir -p "$LH/rt" "$LH/proj" "$LH/home/.config/ghostfleet" "$LH/home/.claude/fleet"
   printf 'off\n' > "$LH/home/.config/ghostfleet/local-trust"
+  # This owner already chose the whole app, so the first sign-in opens on it and not on the chooser (web/ui/mode.jsx).
+  printf 'ghostfleet\n' > "$LH/home/.config/ghostfleet/ui-mode"
   printf 'lhterm\t%s\twork\n' "$LH/proj" > "$LH/home/.config/ghostfleet/projects"
   cp -R "$SV/bin" "$SV/mcp" "$SV/lib" "$SV/mods" "$LH/rt/" && cp -R "$ROOT/web" "$ROOT/tmux" "$LH/rt/"
 }
@@ -27644,6 +27817,64 @@ else
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
+# ── a ghosts fleet's principal stays up, and the other ghosts sleep ──
+# A fleet of ghosts (lib/ghosts.mjs) is sessions of one kind, none of them `master`, so the
+# lead's per-fleet exemption cannot say which one stays up. The principal is the ghost the
+# owner talks to, and a principal that has to be woken first is a reply that takes a minute.
+# Its marker is per session, <sock>.<slot>.stays-up, which creating the principal writes.
+# Both directions on purpose: the principal must be skipped and say why, and the ghost beside
+# it, idle as long, in the same fleet, must still sleep — a fix that exempted every session of
+# a fleet with a principal would pass the first half and keep every ghost up.
+group "a ghosts fleet's principal stays up, and the other ghosts sleep"
+export CLAUDE_FLEET_WAKE_GRACE=0
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  GP="$(cd "$(mktemp -d "$TEST_RUNS.$$.ghostp.XXXXXX")" && pwd -P)"
+  export CLAUDE_FLEET_DIR="$GP/fleet"; mkdir -p "$CLAUDE_FLEET_DIR"
+  export CLAUDE_CONFIG_DIR="$GP/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR" "$GP/steady-heron" "$GP/amber-otter"
+  jq -n --arg a "$GP/steady-heron" --arg b "$GP/amber-otter" \
+    '{projects:{($a):{hasTrustDialogAccepted:true}, ($b):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  touch "$CLAUDE_FLEET_DIR/hibernate.enabled"
+  gp() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK "$ROOT/bin/fleet-hibernate" "$@"; }
+  gpj() {   # slot field [args...]: one field of that ghost's row in the JSON plan
+    local s="$1" f="$2"; shift 2
+    gp -s cfghosts --json "$@" 2>/dev/null | jq -r --arg s "$s" --arg f "$f" '.[] | select(.slot==$s) | .[$f] | tostring'
+  }
+  gpyn() { case "$2" in *"$1"*) echo yes ;; *) echo no ;; esac; }
+  gp_ghost() {   # slot id — idle 25h, a proven conversation, trusted, nothing typed since
+    local tr="$GP/tr-$1.jsonl"
+    node -e 'const [f,h]=process.argv.slice(1);require("fs").writeFileSync(f,JSON.stringify({type:"user",
+      message:{role:"user",content:"the last thing the owner typed"},
+      timestamp:new Date(Date.now()-h*3600000).toISOString()})+"\n")' "$tr" 25
+    jq -n --arg id "$2" --arg s "$1" --arg tr "$tr" --arg cwd "$GP/$1" \
+      '{session_id:$id, sock:"cfghosts", slot:$s, cwd:$cwd, folder:$s, branch:"",
+        status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$2.json"
+    tmux -L cfghosts new-session -d -s "$1" -c "$GP/$1" -x 80 -y 24 "sleep 600" 2>/dev/null
+    sleep 0.4
+    "$ROOT/test/helpers/live-session.sh" cfghosts "$1" "$2" "$GP/$1" "$tr" >/dev/null
+  }
+  tmux -L cfghosts kill-server 2>/dev/null
+  gp_ghost steady-heron dddddddd-1111-1111-1111-000000000001
+  gp_ghost amber-otter  dddddddd-2222-2222-2222-000000000002
+  touch "$CLAUDE_FLEET_DIR/cfghosts.steady-heron.stays-up"
+
+  is "ghosts: the principal, idle 25h, stays up"   "false" "$(gpj steady-heron would_sleep --dry-run)"
+  is "...saying it is exempt, and by which file"   "yes" \
+     "$(gpyn "exempt and stays up — $CLAUDE_FLEET_DIR/cfghosts.steady-heron.stays-up" "$(gpj steady-heron why --dry-run)")"
+  is "...under --pressure too"                     "false" "$(gpj steady-heron would_sleep --pressure --dry-run)"
+  is "ghosts: the other ghost, idle as long, sleeps" "true" "$(gpj amber-otter would_sleep --dry-run)"
+  is "...and the marker of the principal is not a fleet's" "no" "$(gpyn 'exempt' "$(gpj amber-otter why --dry-run)")"
+  # The control: without its marker the principal is a ghost like the others.
+  rm -f "$CLAUDE_FLEET_DIR/cfghosts.steady-heron.stays-up"
+  is "ghosts: the same principal without its marker sleeps" "true" "$(gpj steady-heron would_sleep --dry-run)"
+
+  tmux -L cfghosts kill-server 2>/dev/null
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
+  rm -rf "$GP"
+else
+  skip "a ghosts fleet's principal stays up, and the other ghosts sleep" "tmux, jq or node missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
 # ── hibernation judges only its own profile's fleets ─────────────────────────
 # fleet-hibernate with no -s walks every fleet socket on the machine and reads its switches
 # and records from ONE fleet dir. Measured read-only on a machine with three profiles and the
@@ -29281,7 +29512,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -34466,6 +34697,35 @@ else
   skip "local trust and chat terminal access" "node or tmux missing"
 fi
 
+
+# ── Ghosts: one path for the screen, fleet-ghost and the fleet_ghost tool ──
+# A scratch fleet-serve with the runtime's own lib/ghosts.mjs, automations engine, fleet-ghost,
+# MCP dispatch and web client; only what would start a real session is a stub that writes its
+# arguments down (test/helpers/ghosts-check.mjs says which). What it holds:
+#   a ghost made from the screen writes its folder (CLAUDE.md with its role, HEARTBEAT.md, its
+#   metadata) and starts its session with fleet-companion --as, and the principal is marked to
+#   stay up; a heartbeat or a routine from the form is the automation its words describe, with
+#   the heartbeat prompt word for word, and a heartbeat under 30 minutes is refused;
+#   a ghost made by fleet-ghost, or by the tool, is in the screen's list with the same fields,
+#   and a routine saved by any of the three is the same automation;
+#   a ghost may not remove itself or the principal, the thirteenth ghost is refused, and a
+#   folder Ghosts did not make is never taken;
+#   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
+#   is Ghosts and Settings with every fleet address landing on Ghosts.
+group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GK="$(mktemp -d)"
+  node "$ROOT/test/helpers/ghosts-check.mjs" > "$GK/rows" 2> "$GK/err"
+  is "ghosts helper exits cleanly" "0" "$?"
+  is "ghosts helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GK/rows")" -ge 31 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GK/rows"
+  rm -rf "$GK"
+else
+  skip "Ghosts end to end" "node or tmux missing"
+fi
 
 group "a file's mtime is one epoch, under a GNU-shaped stat too"
 # bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right

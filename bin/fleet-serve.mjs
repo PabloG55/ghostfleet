@@ -58,6 +58,7 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
+import * as ghosts from '../lib/ghosts.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
@@ -831,6 +832,7 @@ const NOT_YET = {
   fleet_budget: 'the budget-ceiling marker is written by the grid\'s settings screen',
   fleet_order: 'the card order is <sock>.order plus a tmux option, both written by the grid',
   fleet_project_order: 'the projects order is written by the Projects screen',
+  fleet_ghost: 'ghosts have their own routes, /api/ghosts (lib/ghosts.mjs) — the ones this tool\'s command calls',
 };
 
 const BOOLS = new Set(['all', 'no_enter', 'force_new', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn']);
@@ -1821,13 +1823,16 @@ export function pushEvents(rows) {
     // the hook's Stop has judged the turn, so a `ready` still marked `resume` is not decided
     // yet: the old status is kept, and the next scan, which sees the verdict, decides.
     if (known && prev === 'working' && r.status === 'ready' && r.turn === 'resume') continue;
+    // A HEARTBEAT THE SAME WAY (hooks/fleet-event.sh HEARTBEAT_PROMPT): held while undecided, and
+    // a turn that said only HEARTBEAT_OK is not an answer anybody is waiting for.
+    if (known && prev === 'working' && r.status === 'ready' && r.turn === 'heartbeat') continue;
     pushState.set(key, r.status);
     if (!known || prev === r.status) continue;
     const project = names.get(r.sock) || r.sock.replace(/^cf-/, '');
     if (r.status === 'need-you') events.push({ kind: 'needs-you', project, session: r.slot, sock: r.sock });
     // working -> ready is a turn that ENDED. `idle` (SessionStart) is not an answer, and
     // ready -> ready is the same session sitting where it was.
-    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock });
+    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed' && r.turn !== 'heartbeat-ok') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock });
   }
   for (const k of [...pushState.keys()]) if (!seen.has(k)) pushState.delete(k);
   return events;
@@ -4031,6 +4036,9 @@ function agentCatalogue() {
     return send(res, r.status, r.json);
   }
 
+  if (p === '/api/ghosts' || p.startsWith('/api/ghosts/')) return ghostRoutes(p, req, res, body, c, ip);
+  if (p === '/api/ui-mode') return uiModeRoute(req, res, body, ip);
+
   // Automations (lib/automations.mjs) answer their own routes, a 404 when switched off.
   // The assertion is a function because reading it spends its challenge: only a save or a run
   // that needs one asks.
@@ -4038,6 +4046,52 @@ function agentCatalogue() {
   if (ar) return send(res, ar.status, ar.json);
 
   return send(res, 404, { ok: false, text: `no such endpoint: ${p}` });
+}
+
+// ── WHICH APP THE OWNER CHOSE: Ghostfleet (everything) or Ghosts (only the ghosts) ──────────
+// Asked once, right after the lock, and kept HERE rather than in the browser, so the phone and
+// the desktop open on the same one (web/ui/app.jsx ModeChooser). One file, because fleet-serve
+// has one owner; the team app keeps it per user. Absent is "not chosen yet", which is what makes
+// the chooser show. A paired host is another machine with its own owner and its own answer.
+const UI_MODE = path.join(CFG_HOME, 'ui-mode');
+const UI_MODES = new Set(['ghostfleet', 'ghosts']);
+function uiModeNow() { try { const v = fs.readFileSync(UI_MODE, 'utf8').trim(); return UI_MODES.has(v) ? v : null; } catch { return null; } }
+async function uiModeRoute(req, res, body, ip) {
+  if (req.client.pair) return send(res, 403, { ok: false, text: 'which app this owner uses is chosen on their own machine' });
+  // `ask` is what puts the chooser up: this server's owner has not chosen. Said outright rather than
+  // read off a null, so a daemon that predates the choice, or a stub, opens the app as it always did.
+  if (req.method === 'GET') { const mode = uiModeNow(); return send(res, 200, { ok: true, mode, ask: mode === null }); }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+  const mode = body && body.mode;
+  if (!UI_MODES.has(mode)) return send(res, 400, { ok: false, text: "mode is 'ghostfleet' or 'ghosts'" });
+  fs.mkdirSync(CFG_HOME, { recursive: true });
+  const tmp = `${UI_MODE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${mode}\n`, { mode: 0o600 }); fs.renameSync(tmp, UI_MODE);
+  auditAppend({ ts: now(), client: req.client.id, ip, verb: 'ui_mode', subject: mode, ...(req.localTrust ? { confirmed: 'local' } : {}), result: 'ran', output: '' });
+  return send(res, 200, { ok: true, mode });
+}
+
+// ── GHOSTS (lib/ghosts.mjs, web/ui/ghosts.jsx, bin/fleet-ghost) ──────────────────────
+// Every route is lib/ghosts.mjs's own; this only says who is asking. This machine's, never a
+// paired host's: a ghost is a folder this machine runs code in, which is the line PAIR_VERBS
+// draws at fleet_project_add — and no PAIR_READS entry either, so the paired fan-out never asks.
+//   `caller` is the fleet session fleet-ghost ran in (its body's `by`), believed only on a local
+// request, where it can only come from a process of the owner's anyway: it is what keeps a ghost
+// from removing itself or the principal (lib/ghosts.mjs mayRemove), not an authority.
+async function ghostRoutes(p, req, res, body, c, ip) {
+  if (req.client.pair) return send(res, 403, { ok: false, text: 'ghosts are run from their own machine, never from a paired one' });
+  const by = req.localTrust && body && body.by && typeof body.by === 'object' ? body.by : null;
+  const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
+  const r = await ghosts.route({ method: req.method, p, body, deps: {
+    auto: automations, client: req.client, caller, serialize,
+    grid: (t) => gridJson(t),
+    assertion: () => headerAssertion(req, c),
+    audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      ...(caller ? { by: `${caller.sock}/${caller.slot}` } : {}), ...(req.localTrust ? { confirmed: 'local' } : {}),
+      result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+  } });
+  if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
+  return send(res, r.status, r.json);
 }
 
 // The X-Fleet-Assertion header, verified. Shared by /api/verb and Jarvis's yes: one

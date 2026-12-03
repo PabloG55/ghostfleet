@@ -93,6 +93,8 @@ export function phoneAdapter({ lock, go, place }) {
   const keepOff = () => { try { localStorage.setItem(OFF_KEY, JSON.stringify([...off])); } catch {} };
   const noted = (view) => (e) => { if (e?.status === 404) { off.add(view); keepOff(); } throw e; };
   api.getAutomations().then(() => { if (off.delete('automations')) keepOff(); }).catch(noted('automations')).catch(() => {});
+  // Ghosts the same way: a daemon (or fixture mode) without /api/ghosts takes the link away.
+  api.getGhosts().then(() => { if (off.delete('ghosts')) keepOff(); }).catch(noted('ghosts')).catch(() => {});
 
   // A paired host's grid is read only for its boats, and it is the most expensive read there is
   // (one fleet-grid run on the other machine, through this one): kept for 15 s.
@@ -202,7 +204,7 @@ export function phoneAdapter({ lock, go, place }) {
     // server let lapse locks the app from these pages too.
     ...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) =>
       [k, typeof v === 'function' ? (...a) => guard(Promise.resolve().then(() => v(...a))
-        .catch(k === 'automations' ? noted('automations') : (e) => { throw e; })) : v])),
+        .catch(k === 'automations' || k === 'ghosts' ? noted(k) : (e) => { throw e; })) : v])),
     projects,
     grid: (project) => guard(api.getGrid(project)),
     // Conditional when web/ui's transcript poll asks (`etag`), and abortable (`signal`): a 304 comes
@@ -252,7 +254,8 @@ export function phoneAdapter({ lock, go, place }) {
     go,
     // web/ui's names for its pages first (phone-places.js), then the phone's own, as the team's adapter.
     place: (to) => screenPlace(to) || place?.(to) || null,
-    // Every shared page: fleet-serve has them all, but automations only while its switch is on.
+    // Every shared page: fleet-serve has them all, but automations only while its switch is on,
+    // and ghosts only from a daemon that has the route.
     offers: (view) => !off.has(view),
     can: (verb) => !NOT_SERVED.has(verb),
     activity: async () => {

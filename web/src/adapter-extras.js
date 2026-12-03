@@ -51,4 +51,12 @@ export const adapterExtras = {
     return { ...r, automation:r.automation ? toShared(r.automation) : null };
   },
   automationsSeen: api.automationsSeen,
+  // Ghosts (web/ui/ghosts.jsx). Making or removing one starts or stops a session on this machine,
+  // so those ask for the passkey first, inside the tap, before anything is awaited.
+  uiMode: api.getUiMode,
+  setUiMode: api.setUiMode,
+  ghosts: api.getGhosts,
+  async ghostVerb(verb, body) {
+    return api.ghostVerb(verb, body, verb === 'new' || verb === 'remove' ? await assertion(`${verb} ghost`) : null);
+  },
 };

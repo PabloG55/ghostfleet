@@ -1,0 +1,39 @@
+{
+ "project": "ghosts",
+ "session": "steady-heron",
+ "agent": "claude",
+ "status": "working",
+ "total": 6,
+ "messages": [
+  {
+   "ts": 1787354400,
+   "role": "user",
+   "text": "Good morning. What needs me today?"
+  },
+  {
+   "ts": 1787354430,
+   "role": "assistant",
+   "text": "Two things, both small.\n\n1. **The venue** wants the final head count for Saturday by noon. Last week you said 40, so I drafted a reply with that number for you to send.\n2. **The supplier invoice** is due Friday. It matches the quote, so it only needs your yes.\n\nQuiet Tern went through the support inbox overnight: two messages need an answer from you, and the rest were thank-yous."
+  },
+  {
+   "ts": 1787354700,
+   "role": "user",
+   "text": "Thanks. Can you make a ghost that writes the weekly summary for the team every Friday?"
+  },
+  {
+   "ts": 1787354760,
+   "role": "assistant",
+   "text": "Done. **Amber Otter** (yellow) writes it every Friday at 16:00 from the notes you leave in its folder, and puts it in SUMMARY.md. I ran it once now so you can see the format."
+  },
+  {
+   "ts": 1787355300,
+   "role": "user",
+   "text": "Perfect. Remind me about the invoice after lunch if I have not answered it."
+  },
+  {
+   "ts": 1787355320,
+   "role": "assistant",
+   "text": "I will check at 14:00 and only write to you if the invoice is still waiting on you."
+  }
+ ]
+}

@@ -1,0 +1,145 @@
+{
+  "ok": true,
+  "project": "ghosts",
+  "home": "~/ghosts",
+  "max": 12,
+  "automations": true,
+  "conflict": null,
+  "grid_error": null,
+  "ghosts": [
+    {
+      "name": "Steady Heron",
+      "slug": "steady-heron",
+      "color": "teal",
+      "principal": true,
+      "created": 1787300000,
+      "role": "Runs my day: reads what the other ghosts did, tells me what needs me, and makes or changes ghosts when I ask.",
+      "heartbeat": 60,
+      "routines": [
+        {
+          "id": "ghost-a1f3",
+          "name": "Steady Heron · weekdays 08:30",
+          "trigger": {
+            "type": "schedule",
+            "mode": "days",
+            "days": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "at": "08:30"
+          },
+          "prompt": "Tell me what needs me today, shortest first.",
+          "enabled": true
+        }
+      ],
+      "status": "working",
+      "age": 12,
+      "msg": "Two things need you today: the venue's head count for Saturday, and the supplier invoice due Friday. Amber Otter has the weekly summary drafted.",
+      "card": {
+        "name": "steady-heron",
+        "label": null,
+        "status": "working",
+        "team_status": null,
+        "folder": "steady-heron",
+        "branch": null,
+        "agent": "claude",
+        "pr": null,
+        "msg": "Two things need you today: the venue's head count for Saturday, and the supplier invoice due Friday. Amber Otter has the weekly summary drafted.",
+        "age": 12,
+        "attached": false,
+        "sched": null,
+        "limit_at": null,
+        "lead": false,
+        "exited": false,
+        "parent": null,
+        "workers": null,
+        "sub_head": false
+      }
+    },
+    {
+      "name": "Amber Otter",
+      "slug": "amber-otter",
+      "color": "yellow",
+      "principal": false,
+      "created": 1787300400,
+      "role": "Writes the weekly summary for the team every Friday from the notes I leave in its folder.",
+      "heartbeat": 0,
+      "routines": [
+        {
+          "id": "ghost-b7c2",
+          "name": "Amber Otter · Fri 16:00",
+          "trigger": {
+            "type": "schedule",
+            "mode": "days",
+            "days": [
+              5
+            ],
+            "at": "16:00"
+          },
+          "prompt": "Write this week's summary in SUMMARY.md from the notes in this folder.",
+          "enabled": true
+        }
+      ],
+      "status": "ready",
+      "age": 540,
+      "msg": "The summary is in SUMMARY.md: three things done and one waiting on you.",
+      "card": {
+        "name": "amber-otter",
+        "label": null,
+        "status": "ready",
+        "team_status": null,
+        "folder": "amber-otter",
+        "branch": null,
+        "agent": "claude",
+        "pr": null,
+        "msg": "The summary is in SUMMARY.md: three things done and one waiting on you.",
+        "age": 540,
+        "attached": false,
+        "sched": null,
+        "limit_at": null,
+        "lead": false,
+        "exited": false,
+        "parent": null,
+        "workers": null,
+        "sub_head": false
+      }
+    },
+    {
+      "name": "Quiet Tern",
+      "slug": "quiet-tern",
+      "color": "red",
+      "principal": false,
+      "created": 1787301000,
+      "role": "Reads the support inbox each morning and lists the messages that need an answer from me.",
+      "heartbeat": 240,
+      "routines": [],
+      "status": "asleep",
+      "age": 7200,
+      "msg": "Two messages need an answer from you; the rest were thank-yous.",
+      "card": {
+        "name": "quiet-tern",
+        "label": null,
+        "status": "idle",
+        "team_status": null,
+        "folder": "quiet-tern",
+        "branch": null,
+        "agent": "claude",
+        "pr": null,
+        "msg": "Two messages need an answer from you; the rest were thank-yous.",
+        "age": 7200,
+        "attached": false,
+        "sched": null,
+        "limit_at": null,
+        "lead": false,
+        "exited": false,
+        "parent": null,
+        "workers": null,
+        "sub_head": false,
+        "asleep": true
+      }
+    }
+  ]
+}

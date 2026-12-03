@@ -16,6 +16,7 @@ import { setLang } from './lang.js';
 import { Icon } from './icon.jsx';
 import { Led } from './fleet.jsx';
 import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
+import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
@@ -181,10 +182,43 @@ function Device({ part }) {
   );
 }
 
+// Which app this is, Ghostfleet or Ghosts (mode.jsx): the choice made at the first sign-in, kept
+// by the server, changed here. The frame follows at once.
+function AppMode({ fleet }) {
+  const ui = useUiMode(fleet);
+  const [busy, setBusy] = useState(false);
+  const pick = async (m) => {
+    if (m === ui.mode || busy) return;
+    setBusy(true);
+    try { await chooseMode(fleet, m); } catch (e) { toast(e.message || String(e), 'bad'); } finally { setBusy(false); }
+  };
+  return (
+    <section class="panel">
+      <h2>{t('settings.appMode')}</h2>
+      <p class="muted small">{t('settings.appModeHint')}</p>
+      <div class="seg" role="radiogroup" aria-label={t('settings.appMode')}>
+        {MODES.map(m => (
+          <button key={m} type="button" role="radio" aria-checked={ui.mode === m} class={ui.mode === m ? 'on' : ''} disabled={busy}
+                  onClick={() => pick(m)}>{t(`mode.${m}`)}</button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Settings() {
   const fleet = useFleet();
   const s = fleet.settings || {};
   const people = useSlot('settingsPeople');
+  // Ghosts-only (app.jsx) keeps the machine's own settings, folded: pairing, this device and the
+  // connection are how the Mac is reached, not what someone who chose "only my ghosts" came for.
+  const only = useUiMode(fleet).mode === 'ghosts';
+  const machine = <>
+    {s.hosts ? <Hosts part={s.hosts} /> : null}
+    {s.device ? <Device part={s.device} /> : null}
+    {s.connection ? <Connection part={s.connection} /> : null}
+  </>;
+  const folded = only && (s.hosts || s.device || s.connection);
   return (
     <div class="page narrow">
       <header class="page-head"><div><h1>{t('settings.title')}</h1></div></header>
@@ -194,12 +228,11 @@ export function Settings() {
                 options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
                 onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
       </section>
+      {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
       {people()}
       {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
       {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
-      {s.hosts ? <Hosts part={s.hosts} /> : null}
-      {s.device ? <Device part={s.device} /> : null}
-      {s.connection ? <Connection part={s.connection} /> : null}
+      {folded ? <details class="more-settings"><summary>{t('settings.more')}</summary>{machine}</details> : machine}
       {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
     </div>
   );
