@@ -1,0 +1,71 @@
+// Values live only in this input and the answer call. Never send through act(), which audits
+// arguments, or keep them in usePoll/useKeptReads, storage, a toast or a chat draft.
+import { useState, useRef, useEffect } from 'preact/hooks';
+import { useFleet } from './adapter.jsx';
+import { Modal, Btn, usePoll, Confirm } from './ui.jsx';
+import { t, locale } from './i18n.js';
+
+function SecretAnswer({ row, part, onDone }) {
+  const input = useRef(null);
+  const working = useRef(false);
+  const [show, setShow] = useState(false), [busy, setBusy] = useState(''), [error, setError] = useState('');
+  useEffect(() => { const field = input.current; return () => { if (field) field.value = ''; }; }, []);
+  const finish = async (decline) => {
+    if (working.current) return;
+    const value = decline ? undefined : input.current?.value;
+    if (!decline && !value) { setError('required'); input.current?.focus(); return; }
+    working.current = true;
+    setBusy(decline ? 'decline' : 'save'); setError('');
+    setShow(false);
+    try { await part.answer({ id: row.id, ...(decline ? { decline: true } : { value }) }); if (input.current) input.current.value = ''; onDone(row.id); }
+    catch { setError('failed'); }
+    finally { working.current = false; setBusy(''); }
+  };
+  return <div class="secret-request"><Modal sheet title={t('secrets.request')} onClose={() => finish(true)}>
+    <form class="secret-form" onSubmit={e => { e.preventDefault(); finish(false); }} autoComplete="off" aria-busy={!!busy}>
+      <div class="secret-body">
+        <div><code class="secret-name">{row.name}</code><p class="secret-meta">{t('secrets.asker', { session: row.sock ? `${row.sock}/${row.session}` : row.session })}</p></div>
+        <p class="secret-why">{row.why}</p>
+        <div class="secret-field">
+          <label class="secret-label" for="fleet-secret-value">{t('secrets.value')}</label>
+          <div class="row secret-input">
+            <input ref={input} id="fleet-secret-value" type={show ? 'text' : 'password'} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={16384} disabled={!!busy} aria-invalid={!!error} aria-describedby="secret-scope secret-feedback" />
+            <Btn type="button" kind="ghost" onClick={() => setShow(!show)} disabled={!!busy} aria-pressed={show}>{t(show ? 'secrets.hide' : 'secrets.show')}</Btn>
+          </div>
+        </div>
+        <p id="secret-scope" class="muted small">{t('secrets.scope')}</p>
+        <p id="secret-feedback" class={`secret-feedback${error ? ' err' : ''}`} role="status">{error ? t(`secrets.${error}`) : ''}</p>
+      </div>
+      <footer class="row">
+        <Btn type="button" kind="ghost secret-decline" onClick={() => finish(true)} disabled={!!busy}>{t(busy === 'decline' ? 'secrets.declining' : 'secrets.decline')}</Btn>
+        <Btn type="submit" kind="primary" disabled={!!busy}>{t(busy === 'save' ? 'secrets.saving' : 'common.save')}</Btn>
+      </footer>
+    </form>
+  </Modal></div>;
+}
+function Requests({ part }) {
+  const { data, reload } = usePoll(() => part.list(), 5000, [part]);
+  const [done, setDone] = useState([]);
+  const row = data?.pending?.find(r => !done.includes(r.id) && r.expires > Date.now());
+  return row ? <SecretAnswer key={row.id} row={row} part={part} onDone={id => { setDone(a => [...a, id]); reload(); }} /> : null;
+}
+export function SecretRequests() {
+  const part = useFleet().secrets;
+  return part ? <Requests part={part} /> : null;
+}
+export function SecretSettings({ part }) {
+  const { data, error, reload } = usePoll(() => part.list(), 5000, [part]);
+  const [forget, setForget] = useState(null), [failed, setFailed] = useState(false);
+  return <section class="panel">
+    <h2>{t('secrets.title')}</h2><p class="muted small">{t('secrets.scope')}</p>
+    {error || failed ? <p class="err">{t('secrets.failed')}</p> : null}
+    {data && !data.secrets?.length ? <p class="muted">{t('secrets.empty')}</p> : null}
+    {(data?.secrets || []).map(r => <div class="row secret-row" key={r.name}>
+      <div class="grow"><b class="secret-name">{r.name}</b><p class="muted small secret-why">{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })} · {new Date(r.at).toLocaleString(locale())}</p></div>
+      <Btn kind="danger" onClick={() => setForget(r.name)}>{t('secrets.forget')}</Btn>
+    </div>)}
+    {forget ? <Confirm title={t('secrets.forgetTitle', { name: forget })} body={t('secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
+      try { await part.forget(forget); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
+    }} /> : null}
+  </section>;
+}

@@ -63,6 +63,7 @@ import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNe
 import * as voice from '../lib/voice.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
+import * as secrets from '../lib/secrets.mjs';
 
 const HOME = os.homedir();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -2202,6 +2203,9 @@ export function keyboardStep(readings, limit) {
 //   An UNDELIVERED wake is about a lead that is idle, and idle is the state it was stuck in,
 // so it is resolved only by the lead taking a turn — "not need-you" would drop it at once.
 export function pushResolved(ev, status) {
+  if (ev.secret) {
+    try { return !secrets.pendingRequests(secrets.secretDir()).some(r => r.id === ev.id); } catch { return true; }
+  }
   if (ev.login) return false;
   // An account notice belongs to no session, so no status can answer it: only the phone
   // polling (readAt) or the hold expiring does.
@@ -2243,6 +2247,18 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
   return { held: [], send: [...keep.map(h => h.ev), ...events], released: keep.length, kept: keep, log };
 }
 let pushHeld = [];
+const secretSeen = new Set();
+export function secretPushEvents() {
+  let rows = []; try { rows = secrets.pendingRequests(secrets.secretDir()); } catch {}
+  const live = new Set(rows.map(r => r.id));
+  for (const id of secretSeen) if (!live.has(id)) secretSeen.delete(id);
+  return rows.flatMap(r => {
+    if (secretSeen.has(r.id)) return [];
+    secretSeen.add(r.id);
+    // Only an enum and an opaque id reach the push machinery; no reason or value.
+    return [{ kind: 'needs-you', secret: true, sock: '', session: '', id: r.id }];
+  });
+}
 const loginSeen = new Set();
 async function loginPushEvents() {
   const items = loginListKept(shownToPhone(), { fresh: true });
@@ -2277,7 +2293,7 @@ async function pushTick() {
   // reappearing file quiet. One rule is one thing to get right.
   const rows = scanFleet(), names = sockProjects();
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
-  const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
+  const fresh = [...secretPushEvents(), ...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents()];
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -2303,7 +2319,11 @@ async function pushTick() {
   // stamp is NOT moved when nothing was sent, so the next event is not also swallowed.
   // A RELEASE inside the window waits it out rather than being swallowed: it was held for
   // him, not merely late, and the next tick sends it.
-  if (now() - pushLastSent < (c.push.debounce ?? 30)) { if (step.released) pushHeld = step.kept; return; }
+  if (now() - pushLastSent < (c.push.debounce ?? 30)) {
+    if (step.released) pushHeld = step.kept;
+    else pushHeld = events.filter(e => e.secret).map(ev => ({ ev, at: now() }));
+    return;
+  }
   const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
   const payload = pushPayload(events, detail);
   const body = Buffer.from(JSON.stringify(payload));
@@ -3163,6 +3183,20 @@ async function api(req, res, url, ip) {
   }
 
   // ── auth: the passkey's three requests ────────────────────────────────────
+  if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
+    // These requests never fan out to paired hosts and never pass through verb auditing,
+    // whose arguments/output also become inbox rows. Every response is metadata only.
+    if (req.client?.pair) return send(res, 403, { ok: false, text: 'secrets are local to this profile' });
+    try {
+      const dir = secrets.secretDir();
+      if (p === '/api/secrets' && req.method === 'GET') return send(res, 200, { ok: true, pending: secrets.pendingRequests(dir), secrets: secrets.listSecrets(dir) });
+      if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(dir, body) });
+      if (p === '/api/secrets/forget' && req.method === 'POST') { secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true }); }
+      return send(res, 404, { ok: false, text: 'no such secret operation' });
+    } catch { return send(res, 400, { ok: false, text: 'secret operation refused; check the request, profile, or store' }); }
+    finally { if (body && typeof body === 'object') delete body.value; }
+  }
+
   if (p === '/api/auth/challenge') {
     // GET, and unauthenticated: it is what a cold open asks for before it has anything.
     // Single-use and short-lived, so handing them out freely costs nothing.

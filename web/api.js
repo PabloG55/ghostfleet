@@ -329,6 +329,19 @@ function record(tool, args, result) {
 // ── plumbing ──────────────────────────────────────────────────────────────
 export class AuthError extends Error {}
 export class OfflineError extends Error {}
+
+// Secret values bypass the action/audit machinery entirely. Fixtures offer metadata only.
+export async function getSecrets() {
+  return (await ready()).mode === 'server' ? get('/api/secrets') : { pending: [], secrets: [] };
+}
+export async function answerSecret(body) {
+  if ((await ready()).mode !== 'server') throw new Error('secret answers require the local server');
+  return postPairs('/api/secrets/answer', body);
+}
+export async function forgetSecret(name) {
+  if ((await ready()).mode !== 'server') throw new Error('secret deletion requires the local server');
+  return postPairs('/api/secrets/forget', { name });
+}
 // THE DAEMON SAID WAIT, and every read from here waits with it. Its read bucket counts per
 // client and per address, not per path, so a 429 on the grid is a 429 on the transcript too —
 // and a client that went on asking spent a bucket it had just been told was empty. Measured

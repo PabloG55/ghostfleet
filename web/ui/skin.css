@@ -15,6 +15,12 @@
   --grid: rgba(95,215,215,.035);
   --bar: var(--gf-panel-2);
   --focus: 0 0 0 1px var(--gf-bg), 0 0 0 2px var(--gf-teal);
+  /* Short forms share the locked skin's spacing grid and colour roles. */
+  --form-gap: 12px;
+  --form-pad: 16px;
+  --form-target: 44px;
+  --form-edge: #687586;
+  --form-safe-b: max(var(--safe-b), 36px);
 }
 
 /* ── ground ─────────────────────────────────────────── */
@@ -99,6 +105,35 @@ h1, .page-head h1 { font: 400 24px/1.2 var(--px); letter-spacing: 0; color: var(
   background: var(--line); box-shadow: 10px 0 0 var(--line), 20px 0 0 var(--line); }
 .modal header h2 { font: 400 13px/1.3 var(--px); letter-spacing: .02em; color: var(--white); }
 .modal-body { padding-top: 16px; }
+/* Only a short task's body scrolls; its exit and Save stay reachable. */
+.secret-request .modal { display: flex; flex-direction: column; overflow: hidden; }
+.secret-request .modal > header { flex: none; min-height: 48px; padding: 0 12px 0 56px; }
+.secret-request .modal .x { width: var(--form-target); height: var(--form-target); margin: 0; }
+.secret-form { display: flex; flex-direction: column; min-height: 0; }
+.secret-body { display: grid; gap: var(--form-gap); padding: var(--form-pad); min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.secret-form p { margin: 0; }
+.secret-name, .secret-meta, .secret-why { overflow-wrap: anywhere; }
+.secret-why { white-space: pre-wrap; }
+.secret-form .secret-name { display: block; font: 600 17px/1.5 var(--mono); color: var(--white); background: none; padding: 0; border: 0; }
+.secret-meta { color: var(--dim); font-size: 13px; }
+.secret-field { display: grid; gap: 8px; margin-top: var(--form-gap); }
+.secret-label { font-weight: 600; }
+.secret-input { align-items: stretch; gap: 8px; }
+.secret-input input { min-width: 0; flex: 1; width: 100%; border-color: var(--form-edge); padding: 8px 12px; }
+.secret-input .btn { flex: none; }
+.secret-form :is(input, .btn) { min-height: var(--form-target); }
+.secret-form .btn { padding: 8px 12px; gap: 8px; justify-content: center; }
+.secret-form :is(.btn.primary, .secret-decline) { min-width: 96px; }
+.secret-feedback { min-height: 3em; font-size: 13px; line-height: 1.5; }
+.secret-form footer { flex: none; padding: var(--form-pad); gap: var(--form-gap); border-top: 1px solid var(--line); background: var(--bar); }
+.secret-row { padding: var(--form-gap) 0; gap: var(--form-gap); border-bottom: 1px solid var(--line); }
+.secret-row .grow { min-width: 0; }
+.secret-row > .btn { flex: none; }
+@media (max-width: 900px) {
+  .secret-request .modal.sheet { padding-bottom: var(--form-safe-b); }
+  .secret-form footer .primary { flex: 1; }
+  .secret-request .modal .x { min-width: var(--form-target); min-height: var(--form-target); }
+}
 .modal > .field:first-of-type { padding-top: 14px; }
 .harbor { margin: 0 -28px 4px; border-bottom: 1px dashed var(--line); border-radius: 0; }
 @media (max-width: 480px) {

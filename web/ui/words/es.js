@@ -1,6 +1,22 @@
 // Español, para las pantallas compartidas (web/ui). Cada clave de aquí está también en en.js, y al
 // revés; las palabras propias de una app están en su propio catálogo (ee/team/test/i18n.test.mjs).
 export default {
+  'secrets.title': 'Secretos',
+  'secrets.request': 'Una sesión necesita un secreto',
+  'secrets.asker': 'Solicitado por {session}',
+  'secrets.value': 'Valor secreto',
+  'secrets.show': 'Mostrar',
+  'secrets.hide': 'Ocultar',
+  'secrets.decline': 'Rechazar',
+  'secrets.declining': 'Rechazando…',
+  'secrets.saving': 'Guardando…',
+  'secrets.required': 'Introduce el valor secreto para guardarlo.',
+  'secrets.scope': 'Compartido con todas las sesiones de este perfil. Guardado cifrado en esta máquina; fuera del chat.',
+  'secrets.failed': 'No se pudo completar la solicitud. Comprueba que siga pendiente e inténtalo de nuevo.',
+  'secrets.empty': 'No hay secretos guardados.',
+  'secrets.forget': 'Eliminar',
+  'secrets.forgetTitle': '¿Eliminar {name}?',
+  'secrets.forgetHint': 'Las sesiones tendrán que volver a solicitar este secreto.',
   // ── server ──
   'sched.default': 'continúa',
   // ── ui ──
