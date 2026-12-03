@@ -450,7 +450,8 @@ var en_default = {
 	"secrets.declining": "Declining…",
 	"secrets.saving": "Saving…",
 	"secrets.required": "Enter the secret value to save it.",
-	"secrets.scope": "Shared with every session in this fleet profile. Saved encrypted on this machine; kept out of chat.",
+	"secrets.scope": "Shared with every session in its fleet profile. Saved encrypted on the requesting machine; kept out of chat.",
+	"secrets.scopeHost": "Shared with every session in its fleet profile. Saved encrypted on {host}; kept out of chat.",
 	"secrets.failed": "Could not complete the secret request. Check that it is still pending and try again.",
 	"secrets.empty": "No saved secrets.",
 	"secrets.forget": "Delete",
@@ -1436,7 +1437,8 @@ var es_default = {
 	"secrets.declining": "Rechazando…",
 	"secrets.saving": "Guardando…",
 	"secrets.required": "Introduce el valor secreto para guardarlo.",
-	"secrets.scope": "Compartido con todas las sesiones de este perfil. Guardado cifrado en esta máquina; fuera del chat.",
+	"secrets.scope": "Compartido con todas las sesiones de su perfil. Guardado cifrado en la máquina solicitante; fuera del chat.",
+	"secrets.scopeHost": "Compartido con todas las sesiones de su perfil. Guardado cifrado en {host}; fuera del chat.",
 	"secrets.failed": "No se pudo completar la solicitud. Comprueba que siga pendiente e inténtalo de nuevo.",
 	"secrets.empty": "No hay secretos guardados.",
 	"secrets.forget": "Eliminar",
@@ -4469,10 +4471,11 @@ function SecretAnswer({ row, part, onDone }) {
 		try {
 			await part.answer({
 				id: row.id,
+				...row.host_key ? { host: row.host_key } : {},
 				...decline ? { decline: true } : { value }
 			});
 			if (input.current) input.current.value = "";
-			onDone(row.id);
+			onDone();
 		} catch {
 			setError("failed");
 		} finally {
@@ -4502,7 +4505,7 @@ function SecretAnswer({ row, part, onDone }) {
 							children: row.name
 						}), /* @__PURE__ */ u("p", {
 							class: "secret-meta",
-							children: t("secrets.asker", { session: row.sock ? `${row.sock}/${row.session}` : row.session })
+							children: [t("secrets.asker", { session: row.sock ? `${row.sock}/${row.session}` : row.session }), row.host_key ? ` · ${row.host}` : ""]
 						})] }),
 						/* @__PURE__ */ u("p", {
 							class: "secret-why",
@@ -4540,7 +4543,7 @@ function SecretAnswer({ row, part, onDone }) {
 						/* @__PURE__ */ u("p", {
 							id: "secret-scope",
 							class: "muted small",
-							children: t("secrets.scope")
+							children: t(row.host_key ? "secrets.scopeHost" : "secrets.scope", { host: row.host })
 						}),
 						/* @__PURE__ */ u("p", {
 							id: "secret-feedback",
@@ -4571,15 +4574,16 @@ function SecretAnswer({ row, part, onDone }) {
 function Requests({ part }) {
 	const { data, reload } = usePoll(() => part.list(), 5e3, [part]);
 	const [done, setDone] = d([]);
-	const row = data?.pending?.find((r) => !done.includes(r.id) && r.expires > Date.now());
+	const key = (r) => `${r.host_key || ""}/${r.id}`;
+	const row = data?.pending?.find((r) => !done.includes(key(r)) && r.expires > Date.now());
 	return row ? /* @__PURE__ */ u(SecretAnswer, {
 		row,
 		part,
-		onDone: (id) => {
-			setDone((a) => [...a, id]);
+		onDone: () => {
+			setDone((a) => [...a, key(row)]);
 			reload();
 		}
-	}, row.id) : null;
+	}, key(row)) : null;
 }
 function SecretRequests() {
 	const part = useFleet().secrets;
@@ -4615,25 +4619,26 @@ function SecretSettings({ part }) {
 						class: "muted small secret-why",
 						children: [
 							t("secrets.asker", { session: r.sock ? `${r.sock}/${r.session}` : r.session }),
+							r.host_key ? ` · ${r.host}` : "",
 							" · ",
 							new Date(r.at).toLocaleString(locale())
 						]
 					})]
 				}), /* @__PURE__ */ u(Btn, {
 					kind: "danger",
-					onClick: () => setForget(r.name),
+					onClick: () => setForget(r),
 					children: t("secrets.forget")
 				})]
-			}, r.name)),
+			}, `${r.host_key || ""}/${r.name}`)),
 			forget ? /* @__PURE__ */ u(Confirm, {
-				title: t("secrets.forgetTitle", { name: forget }),
+				title: t("secrets.forgetTitle", { name: forget.name }),
 				body: t("secrets.forgetHint"),
 				action: t("secrets.forget"),
 				danger: true,
 				onClose: () => setForget(null),
 				onYes: async () => {
 					try {
-						await part.forget(forget);
+						await part.forget(forget.name, forget.host_key);
 						setForget(null);
 						setFailed(false);
 						reload();
@@ -16026,7 +16031,7 @@ function phoneAdapter({ lock, go, place }) {
 		secrets: {
 			list: () => guard(api$1.getSecrets()),
 			answer: (body) => guard(api$1.answerSecret(body)),
-			forget: (name) => guard(api$1.forgetSecret(name))
+			forget: (name, host) => guard(api$1.forgetSecret(name, host))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" ? noted("automations") : (e) => {
 			throw e;

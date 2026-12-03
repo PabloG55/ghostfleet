@@ -5,9 +5,36 @@
 // There is no get verb. Works identically for Claude, Codex and other fleet agents.
 import { spawn, execFileSync } from 'node:child_process';
 import { Transform } from 'node:stream';
-import { secretDir, validName, createRequest, requestStatus, removeRequest, listSecrets, forgetSecret, commandSecrets } from '../lib/secrets.mjs';
+import { secretDir, validName, createRequest, requestStatus, namedRequest, cancelRequest, listSecrets, forgetSecret, commandSecrets } from '../lib/secrets.mjs';
 
-const usage = 'fleet-secret request NAME "why" [--timeout seconds]\nfleet-secret run NAME[,NAME2] -- command...\nfleet-secret list\nfleet-secret forget NAME\n\nExit: saved 0, declined 3, timeout/cancelled 4, error 2. run preserves command exit status.\nNo get operation. Exact output is masked; deliberately transformed values can still leak.';
+const usage = 'fleet-secret request NAME "why" [--timeout seconds] [--ttl seconds]\nfleet-secret wait NAME [--timeout seconds]\nfleet-secret cancel NAME\nfleet-secret run NAME[,NAME2] -- command...\nfleet-secret list\nfleet-secret forget NAME\n\nRequests live 1 hour; each waiter waits 90 seconds by default. Killing a waiter leaves the ask pending.\nExit: saved 0, declined 3, request expired 4, still pending 5, cancelled 6, error 2. run preserves command exit status.\nNo get operation. Exact output is masked; deliberately transformed values can still leak.';
+
+function waitOptions(args, ttlAllowed) {
+  const options = { timeout: 90, ttl: 3600 };
+  for (let i = 0; i < args.length; i += 2) {
+    const key = args[i] === '--timeout' ? 'timeout' : ttlAllowed && args[i] === '--ttl' ? 'ttl' : '';
+    const n = Number(args[i + 1]);
+    if (!key || !Number.isFinite(n) || n <= 0 || n > 3600) throw new Error('invalid wait or lifetime option');
+    options[key] = n;
+  }
+  return options;
+}
+async function waitFor(dir, row, seconds) {
+  const until = performance.now() + seconds * 1000;
+  for (;;) {
+    const r = requestStatus(dir, row.id);
+    if (r.status !== 'pending') {
+      console.log(r.status === 'saved' ? `saved ${r.name}` : r.status);
+      process.exitCode = { saved: 0, declined: 3, timeout: 4, cancelled: 6 }[r.status] ?? 2;
+      return;
+    }
+    if (performance.now() >= until) {
+      console.log(`pending ${r.name}: the owner has not answered yet; run fleet-secret wait ${r.name} to keep waiting`);
+      process.exitCode = 5; return;
+    }
+    await new Promise(resolve => setTimeout(resolve, Math.min(100, Math.max(1, until - performance.now()))));
+  }
+}
 
 // Hold enough bytes to recognize a value split over any number of stdout/stderr chunks.
 // Match original bytes once: a replacement label must never be scanned as another value.
@@ -38,22 +65,22 @@ function sessionName() {
 async function main() {
   const [verb, ...args] = process.argv.slice(2);
   if (verb === '--help' || verb === '-h') { console.log(usage); return; }
-  if (!['request', 'run', 'list', 'forget'].includes(verb)) throw new Error('usage: fleet-secret request NAME "why" [--timeout seconds] | run NAME[,NAME2] -- command... | list | forget NAME');
+  if (!['request', 'wait', 'cancel', 'run', 'list', 'forget'].includes(verb)) throw new Error('unknown secret operation');
   const dir = secretDir();
   if (verb === 'list') { if (args.length) throw new Error('list takes no arguments'); for (const r of listSecrets(dir)) console.log(`${r.name}\t${r.sock ? r.sock + '/' : ''}${r.session}\t${new Date(r.at).toISOString()}`); return; }
   if (verb === 'forget') { if (args.length !== 1) throw new Error('forget takes one name'); forgetSecret(dir, args[0]); return; }
-  if (verb === 'request') {
-    if (args.length !== 2 && !(args.length === 4 && args[2] === '--timeout')) throw new Error('usage: fleet-secret request NAME "why" [--timeout seconds]');
-    const row = createRequest(dir, { name: args[0], why: args[1], session: sessionName(), sock: process.env.CLAUDE_FLEET_SOCK || '', timeout: args.length === 4 ? Number(args[3]) : 300 });
-    const stop = () => { removeRequest(dir, row.id); process.exit(4); };
-    process.once('SIGINT', stop); process.once('SIGTERM', stop);
-    try {
-      for (;;) {
-        const r = requestStatus(dir, row.id);
-        if (r.status !== 'pending') { console.log(r.status === 'saved' ? `saved ${r.name}` : r.status); process.exitCode = { saved: 0, declined: 3, timeout: 4 }[r.status] ?? 2; return; }
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-    } finally { removeRequest(dir, row.id); process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+  if (verb === 'cancel') {
+    if (args.length !== 1) throw new Error('cancel takes one name');
+    cancelRequest(dir, args[0]); console.log(`cancelled ${args[0]}`); return;
+  }
+  if (verb === 'request' || verb === 'wait') {
+    const count = verb === 'request' ? 2 : 1;
+    if (args.length < count) throw new Error('missing request arguments');
+    const opts = waitOptions(args.slice(count), verb === 'request');
+    const row = verb === 'request'
+      ? createRequest(dir, { name: args[0], why: args[1], session: sessionName(), sock: process.env.CLAUDE_FLEET_SOCK || '', timeout: opts.ttl })
+      : namedRequest(dir, args[0]);
+    await waitFor(dir, row, opts.timeout); return;
   }
   if (!args[0] || args[1] !== '--' || args.length < 3) throw new Error('usage: fleet-secret run NAME[,NAME2] -- command...');
   const names = [...new Set(args[0].split(','))]; names.forEach(validName);

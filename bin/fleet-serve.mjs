@@ -2204,7 +2204,8 @@ export function keyboardStep(readings, limit) {
 // so it is resolved only by the lead taking a turn — "not need-you" would drop it at once.
 export function pushResolved(ev, status) {
   if (ev.secret) {
-    try { return !secrets.pendingRequests(secrets.secretDir()).some(r => r.id === ev.id); } catch { return true; }
+    const expires = secretLive.get(ev.id);
+    return !expires || expires <= Date.now();
   }
   if (ev.login) return false;
   // An account notice belongs to no session, so no status can answer it: only the phone
@@ -2253,15 +2254,20 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
 }
 let pushHeld = [];
 const secretSeen = new Set();
-export function secretPushEvents() {
-  let rows = []; try { rows = secrets.pendingRequests(secrets.secretDir()); } catch {}
-  const live = new Set(rows.map(r => r.id));
+const secretLive = new Map();
+export function secretPushEvents(rows) {
+  if (!rows) { try { rows = secrets.pendingRequests(secrets.secretDir()); } catch { rows = []; } }
+  const key = r => `${r.host_key || ''}/${r.id}`;
+  secretLive.clear();
+  for (const r of rows) secretLive.set(key(r), r.expires);
+  const live = new Set(rows.map(key));
   for (const id of secretSeen) if (!live.has(id)) secretSeen.delete(id);
   return rows.flatMap(r => {
-    if (secretSeen.has(r.id)) return [];
-    secretSeen.add(r.id);
+    const id = key(r);
+    if (secretSeen.has(id)) return [];
+    secretSeen.add(id);
     // Only an enum and an opaque id reach the push machinery; no reason or value.
-    return [{ kind: 'needs-you', secret: true, sock: '', session: '', id: r.id }];
+    return [{ kind: 'needs-you', secret: true, sock: '', session: '', id }];
   });
 }
 const loginSeen = new Set();
@@ -2298,8 +2304,10 @@ async function pushTick() {
   // reappearing file quiet. One rule is one thing to get right.
   const rows = scanFleet(), names = sockProjects();
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
-  const fresh = [...secretPushEvents(), ...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
+  const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
+  const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents()];
+  fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
@@ -2667,7 +2675,7 @@ const speakLog = (job, m) => log(`speak: ${job.it.id.slice(0, 8)} ${job.it.lang}
 // work, as it could already send to every other session it reaches. It stays bounded by what
 // the owner registered and shares: a project whose pair setting is `hide` is out of reach.
 const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/usage', '/api/presence',
-                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events']);
+                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets']);
 const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_pause', 'fleet_resume', 'fleet_reopen', 'fleet_lead_start',
                             'fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']);
 // THE ONE WRITE OUTSIDE /api/verb. A verdict is what `fleet-shots --check` reads, so this
@@ -2678,8 +2686,9 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // inside a run dir this host's own runDir() resolves, with a body cleanVerdict() checks
 // against this host's own manifest — and it is serialized and audited here with the paired
 // host's label and the client it acted for, exactly as a paired send is.
-const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask']);
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login and a review verdict to act';
+// Secret answers and deletion use their own memory-only route, never the verb audit path.
+const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget']);
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -2793,6 +2802,31 @@ async function fanOut(pathq, req, timeout = 8000) {
   const v = peers();
   if (!v.peers.length || req.client.pair) return null;     // a paired request never fans out again
   return Promise.all(v.peers.map(async (peer) => ({ peer, r: await callPeer(peer, { pathq, onBehalf: req.client.local ? 'localhost' : req.client.id, timeout }, { fan: true }) })));
+}
+
+function secretRows(data, host, host_key) {
+  // Project only metadata: an arbitrary peer response must never enter a screen cache.
+  const pending = (Array.isArray(data.pending) ? data.pending : []).map(({ id, name, why, session, sock, at, expires, status }) =>
+    ({ id, name, why, session, sock, at, expires, status, host, host_key }));
+  const saved = (Array.isArray(data.secrets) ? data.secrets : []).map(({ name, session, sock, at }) => ({ name, session, sock, at, host, host_key }));
+  return { pending, secrets: saved };
+}
+async function secretMetadata(req) {
+  const fan = req.client.pair ? null : fanOut('/api/secrets', req, 5000);
+  let local, failure;
+  try { const dir = secrets.secretDir(); local = { pending: secrets.pendingRequests(dir), secrets: secrets.listSecrets(dir) }; }
+  catch (e) { failure = e; local = { pending: [], secrets: [] }; }
+  const rows = secretRows(local, P.selfLabel(peers()), '');
+  let reached = false;
+  for (const { peer, r } of await fan || []) {
+    if (r.status !== 200 || !r.json?.ok) continue;
+    reached = true;
+    const remote = secretRows(r.json, peer.label, peer.key);
+    rows.pending.push(...remote.pending); rows.secrets.push(...remote.secrets);
+  }
+  // A relay can answer for the Mac when its own local profile is unavailable.
+  if (failure && !reached) throw failure;
+  return { ok: true, ...rows };
 }
 // What lib/shots.mjs may do with this host's peers, on behalf of the phone that asked: its
 // list fans out like /api/waiting's, and a tap is a single signed call. The media is the one
@@ -3190,12 +3224,26 @@ async function api(req, res, url, ip) {
 
   // ── auth: the passkey's three requests ────────────────────────────────────
   if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
-    // These requests never fan out to paired hosts and never pass through verb auditing,
-    // whose arguments/output also become inbox rows. Every response is metadata only.
-    if (req.client?.pair) return send(res, 403, { ok: false, text: 'secrets are local to this profile' });
+    // Exactly metadata, answer and forget cross the signed pair for an authenticated phone.
+    // Writes bypass proxyRemote, whose verb audit persists arguments/output. No second hop.
+    if (req.client?.pair && (!req.client.onBehalf || body?.host || url.searchParams.has('host')))
+      return send(res, 403, { ok: false, text: 'secret pairing requires a phone identity and one hop' });
     try {
+      if (p === '/api/secrets' && req.method === 'GET') return send(res, 200, await secretMetadata(req));
+      if (body.host && req.method === 'POST' && (p === '/api/secrets/answer' || p === '/api/secrets/forget')) {
+        const peer = peers().peers.find(x => x.key === body.host);
+        if (!peer) return send(res, 404, { ok: false, text: 'secret source host is not paired' });
+        const payload = p.endsWith('/answer') ? { id: body.id, decline: body.decline, value: body.value } : { name: body.name };
+        let r;
+        try {
+          r = await P.peerRequest(peer, { method: 'POST', pathq: p, body: payload,
+            onBehalf: req.client.local ? 'localhost' : req.client.id, timeout: 15000 });
+        } finally { delete payload.value; }
+        // An arbitrary error/output field might echo the input value; never forward it.
+        if (r.status === 200 && r.json?.ok) return send(res, 200, { ok: true, status: r.json.status, name: r.json.name });
+        return send(res, 502, { ok: false, text: 'the secret source host refused or could not complete the request' });
+      }
       const dir = secrets.secretDir();
-      if (p === '/api/secrets' && req.method === 'GET') return send(res, 200, { ok: true, pending: secrets.pendingRequests(dir), secrets: secrets.listSecrets(dir) });
       if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(dir, body) });
       if (p === '/api/secrets/forget' && req.method === 'POST') { secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true }); }
       return send(res, 404, { ok: false, text: 'no such secret operation' });

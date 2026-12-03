@@ -125,6 +125,7 @@ h1, .page-head h1 { font: 400 24px/1.2 var(--px); letter-spacing: 0; color: var(
 .secret-form .btn { padding: 8px 12px; gap: 8px; justify-content: center; }
 .secret-form :is(.btn.primary, .secret-decline) { min-width: 96px; }
 .secret-feedback { min-height: 3em; font-size: 13px; line-height: 1.5; }
+.secret-feedback:empty { display: none; }
 .secret-form footer { flex: none; padding: var(--form-pad); gap: var(--form-gap); border-top: 1px solid var(--line); background: var(--bar); }
 .secret-row { padding: var(--form-gap) 0; gap: var(--form-gap); border-bottom: 1px solid var(--line); }
 .secret-row .grow { min-width: 0; }

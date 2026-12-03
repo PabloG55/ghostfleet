@@ -34542,11 +34542,22 @@ rm -rf "$SC"
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
 node "$ROOT/test/helpers/secret-screen.mjs" > "$SS/rows" 2> "$SS/err"
-is "secret screen helper emits every row" "4" "$(wc -l < "$SS/rows" | tr -d ' ')"
+is "secret screen helper emits every row" "5" "$(wc -l < "$SS/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SS/rows"
 rm -rf "$SS"
+
+group "fleet-secret review: waiter lifetime, signed relay and isolated Keychain"
+SR="$(mktemp -d "$TEST_RUNS.$$.secret-review.XXXXXX")"
+for sr_mode in lifetime pair keychain; do
+  node "$ROOT/test/helpers/secret-review.mjs" "$sr_mode" >> "$SR/rows" 2>> "$SR/err"
+done
+is "secret review helper emits every row" "13" "$(wc -l < "$SR/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$SR/rows"
+rm -rf "$SR"
 
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the

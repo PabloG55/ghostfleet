@@ -24,18 +24,36 @@ The work profile at `~/.claude` is refused. `CLAUDE_FLEET_DIR` (or
 then restart fleet-serve so it loads the new API.
 
 ```bash
-fleet-secret request ACME_API_KEY "Access acme-api" --timeout 300
+fleet-secret request ACME_API_KEY "Access acme-api"
+fleet-secret wait ACME_API_KEY --timeout 90
+fleet-secret cancel ACME_API_KEY
 fleet-secret run ACME_API_KEY -- billing-svc
 fleet-secret run ACME_API_KEY,BILLING_PASSWORD -- billing-svc
 fleet-secret list
 fleet-secret forget ACME_API_KEY
 ```
 
-Names must match `[A-Z][A-Z0-9_]{1,63}`. The request blocks for 300 seconds by
-default; `--timeout` accepts a positive number of seconds up to 3600. Its only
-normal answers are `saved NAME` (exit 0), `declined` (exit 3), and `timeout`
-(exit 4). Invalid input, missing names, or storage errors exit 2. An interrupted
-request is cancelled and exits 4. `run` preserves the command's exit code.
+Names must match `[A-Z][A-Z0-9_]{1,63}`. A request lives independently for one hour;
+`request --ttl seconds` can shorten that lifetime, with a maximum of 3600 seconds.
+Both `request` and `wait` wait at most 90 seconds by default; `--timeout seconds`
+changes only that invocation's wait budget (positive, up to 3600 seconds). When it
+is still pending, the command prints `pending NAME: the owner has not answered yet;
+run fleet-secret wait NAME to keep waiting` and exits 5. A second request for a pending
+name joins the original ask, with its original requester and expiration.
+
+Killing a waiter, including an agent tool's SIGTERM or SIGKILL, leaves the ask and
+the owner's modal intact. `wait NAME` returns its later outcome. Only `cancel NAME`
+withdraws a pending ask on the session's behalf; the owner can also Decline. Outcomes
+are `saved NAME` (exit 0), `declined` (3), request `timeout` (4), still pending (5), and
+`cancelled` (6). `cancel` itself exits 0 after withdrawing the ask. Invalid input,
+missing requests/names or storage errors exit 2. `run` preserves the command's exit code.
+
+Tool limits apply to each waiter, not the request. Claude Code's default Bash timeout
+is two minutes. Codex's one-shot shell defaults to a 10-second execution timeout;
+the resumable `exec_command` interface instead defaults to a 10-second **yield** and
+can return a live session id. For a short one-shot tool, use `--timeout 5` and repeat
+`wait NAME --timeout 5`, or give the tool enough runtime for a longer wait. Neither a
+short tool deadline nor a closed agent turn withdraws the owner's request.
 
 On any open shared screen, the request opens as a desktop modal or phone bottom
 sheet. It names the asking session, the secret, and the reason, with a masked
@@ -47,6 +65,20 @@ needs-you notification when subscribed devices are away, subject to its existing
 screen-read quiet window and debounce settings. Secret requests bypass keyboard-presence
 holds so the notification can arrive before the waiting command times out. Push contains neither the value
 nor the reason. Requests time out even if fleet-serve is unavailable.
+
+The owner's phone can connect to a relay host, such as a paired VM, and answer a
+request originating on the Mac. Its shared sheet labels the source host. Exactly
+`GET /api/secrets`, `POST /api/secrets/answer`, and `POST /api/secrets/forget` cross the
+signed pair link, on behalf of the phone's authenticated session. The source host
+returns metadata only and stores the answer in its own profile. The relay forwards
+the value in memory; it never stores it, writes an audit/inbox row for it, or includes
+it in push. Replies are restricted to outcome/name metadata. A paired request cannot
+forward again, select a profile, request a value, create/cancel an ask or run a command.
+The relay's push watcher also reads source-host metadata on behalf of a subscribed
+client so a pending Mac request can notify a phone subscribed on the VM.
+
+Examples of the shared [desktop modal](secrets/1280-secret-request.png) and
+[phone sheet](secrets/390-secret-request.png), captured through an isolated paired relay.
 
 All sessions in the same fleet profile can use a saved name. The socket and session
 identify the requester even when two fleets have sessions with the same name. `run` injects its
@@ -66,7 +98,7 @@ SHA-256 as account). Only that item is queried; it is created on first save and
 never printed. Linux uses a mode 0600 `secrets.key` file in the same directory,
 behind the platform guard. Pending metadata is mode 0600 under `secret-requests/`;
 it contains names, reasons, sessions, deadlines and outcomes, never values. Finished
-requests are removed by the waiter; metadata older than a day is pruned on a new
+outcomes remain available to a later waiter; metadata older than a day is pruned on a new
 request. Store mutations use `secrets.lock` and fail closed if another writer
 holds it. After an interrupted writer, remove that directory only after confirming
 the writer stopped. Back up both store and key; neither alone recovers the values.
@@ -81,14 +113,18 @@ credentials. The Keychain protects the key at rest; the Linux file fallback
 does not protect against somebody who can read both files. Values exist in
 browser/server/child process memory during use, and the existing authenticated
 transport must stay protected. There is no API or CLI route that returns a value,
-and secret routes do not proxy to paired hosts or use the argument-recording verb
-audit path. Secret material never belongs in a URL, request reason or command
+and the signed relay never uses the argument-recording verb audit path. The relay is
+a trusted process: values pass through its memory and authenticated transport during
+Save, though they are never persisted there. Secret material never belongs in a URL, request reason or command
 argument. Deleting a name does not erase old backups or revoke the credential at
 its provider.
 
 For isolated tests, `GHOSTFLEET_SECRET_FILE_KEY=1` forces the file-key fallback on
-macOS too. Use it only with a throwaway HOME and fleet directory; the secret tests
-do so and never access login credentials or the login Keychain.
+macOS too. `GHOSTFLEET_SECRET_KEYCHAIN=/absolute/path/to/test.keychain-db` directs
+every Keychain read/create operation to that explicit keychain, including the stdin
+`add-generic-password` command. The macOS regression creates, unlocks, uses and deletes
+its own throwaway keychain; Linux skips that row. Tests use throwaway homes and fleet
+directories and never access login credentials or login Keychain items.
 
 ## Already running Claude by hand? Adopt it
 

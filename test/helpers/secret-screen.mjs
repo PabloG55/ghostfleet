@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { launch, sleep, findChrome } from '../../lib/browser.mjs';
 
-const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name'];
+const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer'];
 const results = new Map(labels.map(l => [l, false]));
 if (!findChrome()) { for (const l of labels) console.log(`#SKIP\x1f${l}\x1fno chrome on this machine`); process.exit(0); }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,7 +45,7 @@ try {
   }
   let last;
   async function capture(name) {
-    if (shots) {
+    if (shots && /^(1280|390)-secret-request$/.test(name)) {
       const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
     }
@@ -87,9 +87,11 @@ try {
       const dialog = document.querySelector('[role=dialog]'), box = dialog.getBoundingClientRect();
       const input = document.querySelector('#fleet-secret-value');
       return { text: dialog.innerText, type: input.type, bottom: box.bottom, width: box.width, left: box.left,
+        gap: document.querySelector('.secret-form footer').getBoundingClientRect().top - document.querySelector('#secret-scope').getBoundingClientRect().bottom,
         top: document.querySelector('.page-head').getBoundingClientRect().top, hidden: document.documentElement.scrollWidth <= innerWidth };
     });
     if (width === 1280) results.set(labels[0], shape.type === 'password' && ['billing-svc', 'ACME_API_KEY', 'Access acme-api', 'Save', 'Decline'].every(s => shape.text.includes(s)) && shape.width < 800 && shape.left > 0);
+    if (width === 1280) results.set(labels[4], shape.gap <= 32);
     else {
       results.set(labels[1], Math.abs(shape.bottom - 900) < 1 && Math.abs(shape.width - 390) < 1 && Math.abs(shape.top - before) < 1 && shape.hidden);
       if (!results.get(labels[1])) console.error('phone geometry', JSON.stringify({ ...shape, text: undefined, before }));

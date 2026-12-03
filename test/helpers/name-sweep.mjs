@@ -624,20 +624,8 @@ is('...and the sweep read them', true, scanned > 50);
 // tell whether it is the same bytes as the one somebody vouched for. That is the whole of
 // what is being claimed, and it is worth exactly as much as the look that preceded it.
 const BINARY_REVIEWED = new Set([
-  '21bbdc86a8b577bb',   // docs/secrets/1280-error.png
-  'a2b4b67c82a0b0dd',   // docs/secrets/1280-pending.png
-  '63e2c547fab4c69a',   // docs/secrets/1280-secret-request.png
-  'a6ac883716569c77',   // docs/secrets/375-long-request.png
-  '20be05114f9793f4',   // docs/secrets/390-error.png
-  'd410e3c8c85bbc87',   // docs/secrets/390-pending.png
-  '8865398cefc2ca99',   // docs/secrets/390-secret-request.png
-  '6edb75f9c4f7bce3',   // docs/secrets/audit/1280-modal.compare.png
-  'c15b2bbf9520c0f7',   // docs/secrets/audit/1280-modal.png
-  'e94a6fedf574aef9',   // docs/secrets/audit/1920-modal.compare.png
-  'fe9011a54ce9ff04',   // docs/secrets/audit/1920-modal.png
-  '8611413ef25ca1e6',   // docs/secrets/audit/390-sheet.compare.png
-  '4b68dc7e6e085580',   // docs/secrets/audit/390-sheet.fit-390x900.png
-  'f9da0c905b1c66e2',   // docs/secrets/audit/390-sheet.png
+  '31ffd076499df9be',   // docs/secrets/1280-secret-request.png
+  '865681055f01705a',   // docs/secrets/390-secret-request.png
   '35fb44308a4afcbd',   // docs/mobile/local-terminal.png
   '73f8749932f6fc9e',   // docs/mobile/local-app.png
   '2c785a8e51bcab64',   // docs/img/pane-fit.png
@@ -726,20 +714,8 @@ const BINARY_REVIEWED = new Set([
 }
 
 const BINARY_EXPECTED = [
-  'docs/secrets/1280-error.png',
-  'docs/secrets/1280-pending.png',
   'docs/secrets/1280-secret-request.png',
-  'docs/secrets/375-long-request.png',
-  'docs/secrets/390-error.png',
-  'docs/secrets/390-pending.png',
   'docs/secrets/390-secret-request.png',
-  'docs/secrets/audit/1280-modal.compare.png',
-  'docs/secrets/audit/1280-modal.png',
-  'docs/secrets/audit/1920-modal.compare.png',
-  'docs/secrets/audit/1920-modal.png',
-  'docs/secrets/audit/390-sheet.compare.png',
-  'docs/secrets/audit/390-sheet.fit-390x900.png',
-  'docs/secrets/audit/390-sheet.png',
   'docs/mobile/local-terminal.png',
   'docs/mobile/local-app.png',
   'docs/img/pane-fit.png', 'docs/img/pane-permission-dialog.png',

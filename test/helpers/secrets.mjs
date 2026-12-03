@@ -24,8 +24,8 @@ const env = { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: path.dirname(fleet),
 const cli = (...args) => spawnSync(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), ...args], { env, encoding: 'utf8', timeout: 10000 });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pending = new Set();
-function ask(name, timeout = '10') {
-  const p = spawn(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), 'request', name, 'Access acme-api', '--timeout', timeout], { env });
+function ask(name, timeout = '10', ttl = '3600') {
+  const p = spawn(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), 'request', name, 'Access acme-api', '--timeout', timeout, '--ttl', ttl], { env });
   pending.add(p); let out = '', err = '';
   p.stdout.on('data', b => { out += b; }); p.stderr.on('data', b => { err += b; });
   const done = new Promise(r => p.on('close', code => { pending.delete(p); r({ code, out, err }); }));
@@ -78,7 +78,7 @@ try {
     results.set(labels[8], attempt(other).status === 2 && attempt(work).status === 2 && workRequest.status === 2 && !fs.existsSync(work));
     const d = ask('DECLINE_KEY'); const dr = await waitAsk('DECLINE_KEY');
     await api('POST', '/api/secrets/answer', { id: dr.id, decline: true });
-    const declined = await d.done; const t = await ask('TIMEOUT_KEY', '0.2').done;
+    const declined = await d.done; const t = await ask('TIMEOUT_KEY', '2', '0.2').done;
     results.set(labels[1], declined.code === 3 && declined.out.trim() === 'declined' && t.code === 4 && t.out.trim() === 'timeout');
     results.set(labels[6], cli('forget', 'ACME_API_KEY').status === 0 && !cli('list').stdout.includes('ACME_API_KEY') && cli('run', 'ACME_API_KEY', '--', 'true').status !== 0);
   }

@@ -17,14 +17,14 @@ function SecretAnswer({ row, part, onDone }) {
     working.current = true;
     setBusy(decline ? 'decline' : 'save'); setError('');
     setShow(false);
-    try { await part.answer({ id: row.id, ...(decline ? { decline: true } : { value }) }); if (input.current) input.current.value = ''; onDone(row.id); }
+    try { await part.answer({ id: row.id, ...(row.host_key ? { host: row.host_key } : {}), ...(decline ? { decline: true } : { value }) }); if (input.current) input.current.value = ''; onDone(); }
     catch { setError('failed'); }
     finally { working.current = false; setBusy(''); }
   };
   return <div class="secret-request"><Modal sheet title={t('secrets.request')} onClose={() => finish(true)}>
     <form class="secret-form" onSubmit={e => { e.preventDefault(); finish(false); }} autoComplete="off" aria-busy={!!busy}>
       <div class="secret-body">
-        <div><code class="secret-name">{row.name}</code><p class="secret-meta">{t('secrets.asker', { session: row.sock ? `${row.sock}/${row.session}` : row.session })}</p></div>
+        <div><code class="secret-name">{row.name}</code><p class="secret-meta">{t('secrets.asker', { session: row.sock ? `${row.sock}/${row.session}` : row.session })}{row.host_key ? ` · ${row.host}` : ''}</p></div>
         <p class="secret-why">{row.why}</p>
         <div class="secret-field">
           <label class="secret-label" for="fleet-secret-value">{t('secrets.value')}</label>
@@ -33,7 +33,7 @@ function SecretAnswer({ row, part, onDone }) {
             <Btn type="button" kind="ghost" onClick={() => setShow(!show)} disabled={!!busy} aria-pressed={show}>{t(show ? 'secrets.hide' : 'secrets.show')}</Btn>
           </div>
         </div>
-        <p id="secret-scope" class="muted small">{t('secrets.scope')}</p>
+        <p id="secret-scope" class="muted small">{t(row.host_key ? 'secrets.scopeHost' : 'secrets.scope', { host: row.host })}</p>
         <p id="secret-feedback" class={`secret-feedback${error ? ' err' : ''}`} role="status">{error ? t(`secrets.${error}`) : ''}</p>
       </div>
       <footer class="row">
@@ -46,8 +46,9 @@ function SecretAnswer({ row, part, onDone }) {
 function Requests({ part }) {
   const { data, reload } = usePoll(() => part.list(), 5000, [part]);
   const [done, setDone] = useState([]);
-  const row = data?.pending?.find(r => !done.includes(r.id) && r.expires > Date.now());
-  return row ? <SecretAnswer key={row.id} row={row} part={part} onDone={id => { setDone(a => [...a, id]); reload(); }} /> : null;
+  const key = r => `${r.host_key || ''}/${r.id}`;
+  const row = data?.pending?.find(r => !done.includes(key(r)) && r.expires > Date.now());
+  return row ? <SecretAnswer key={key(row)} row={row} part={part} onDone={() => { setDone(a => [...a, key(row)]); reload(); }} /> : null;
 }
 export function SecretRequests() {
   const part = useFleet().secrets;
@@ -60,12 +61,12 @@ export function SecretSettings({ part }) {
     <h2>{t('secrets.title')}</h2><p class="muted small">{t('secrets.scope')}</p>
     {error || failed ? <p class="err">{t('secrets.failed')}</p> : null}
     {data && !data.secrets?.length ? <p class="muted">{t('secrets.empty')}</p> : null}
-    {(data?.secrets || []).map(r => <div class="row secret-row" key={r.name}>
-      <div class="grow"><b class="secret-name">{r.name}</b><p class="muted small secret-why">{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })} · {new Date(r.at).toLocaleString(locale())}</p></div>
-      <Btn kind="danger" onClick={() => setForget(r.name)}>{t('secrets.forget')}</Btn>
+    {(data?.secrets || []).map(r => <div class="row secret-row" key={`${r.host_key || ''}/${r.name}`}>
+      <div class="grow"><b class="secret-name">{r.name}</b><p class="muted small secret-why">{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })}{r.host_key ? ` · ${r.host}` : ''} · {new Date(r.at).toLocaleString(locale())}</p></div>
+      <Btn kind="danger" onClick={() => setForget(r)}>{t('secrets.forget')}</Btn>
     </div>)}
-    {forget ? <Confirm title={t('secrets.forgetTitle', { name: forget })} body={t('secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
-      try { await part.forget(forget); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
+    {forget ? <Confirm title={t('secrets.forgetTitle', { name: forget.name })} body={t('secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
+      try { await part.forget(forget.name, forget.host_key); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
     }} /> : null}
   </section>;
 }
