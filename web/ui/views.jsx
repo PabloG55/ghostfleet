@@ -6,6 +6,7 @@
 // a disabled one. The people in either page (who did it, the team, a password) are the app's
 // slots: the phone has no people, so its slots draw nothing.
 import { useState, useEffect } from 'preact/hooks';
+import { SecretSettings } from './secrets.jsx';
 import { useKept } from './back.jsx';
 import { Btn, usePoll, clock, toast, ProjectName } from './ui.jsx';
 import { Select } from './select.jsx';
@@ -194,6 +195,7 @@ export function Settings() {
                 onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
       </section>
       {people()}
+      {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
       {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
       {s.hosts ? <Hosts part={s.hosts} /> : null}
       {s.device ? <Device part={s.device} /> : null}

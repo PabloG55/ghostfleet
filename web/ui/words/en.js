@@ -1,6 +1,23 @@
 // English, for the shared screens (web/ui). Every key here is also in es.js, and the other way
 // round; an app's own words are in its own catalog (ee/team/test/i18n.test.mjs checks both).
 export default {
+  'secrets.title': 'Secrets',
+  'secrets.request': 'A session needs a secret',
+  'secrets.asker': 'Requested by {session}',
+  'secrets.value': 'Secret value',
+  'secrets.show': 'Show',
+  'secrets.hide': 'Hide',
+  'secrets.decline': 'Decline',
+  'secrets.declining': 'Declining…',
+  'secrets.saving': 'Saving…',
+  'secrets.required': 'Enter the secret value to save it.',
+  'secrets.scope': 'Shared with every session in its fleet profile. Saved encrypted on the requesting machine; kept out of chat.',
+  'secrets.scopeHost': 'Shared with every session in its fleet profile. Saved encrypted on {host}; kept out of chat.',
+  'secrets.failed': 'Could not complete the secret request. Check that it is still pending and try again.',
+  'secrets.empty': 'No saved secrets.',
+  'secrets.forget': 'Delete',
+  'secrets.forgetTitle': 'Delete {name}?',
+  'secrets.forgetHint': 'Sessions will need to request this secret again.',
   // ── server ──
   'sched.default': 'continue',
   // ── ui ──

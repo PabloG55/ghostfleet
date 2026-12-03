@@ -440,6 +440,23 @@ if (typeof document !== "undefined") {
 //#endregion
 //#region web/ui/words/en.js
 var en_default = {
+	"secrets.title": "Secrets",
+	"secrets.request": "A session needs a secret",
+	"secrets.asker": "Requested by {session}",
+	"secrets.value": "Secret value",
+	"secrets.show": "Show",
+	"secrets.hide": "Hide",
+	"secrets.decline": "Decline",
+	"secrets.declining": "Declining…",
+	"secrets.saving": "Saving…",
+	"secrets.required": "Enter the secret value to save it.",
+	"secrets.scope": "Shared with every session in its fleet profile. Saved encrypted on the requesting machine; kept out of chat.",
+	"secrets.scopeHost": "Shared with every session in its fleet profile. Saved encrypted on {host}; kept out of chat.",
+	"secrets.failed": "Could not complete the secret request. Check that it is still pending and try again.",
+	"secrets.empty": "No saved secrets.",
+	"secrets.forget": "Delete",
+	"secrets.forgetTitle": "Delete {name}?",
+	"secrets.forgetHint": "Sessions will need to request this secret again.",
 	"sched.default": "continue",
 	"status.need-you": "Needs you",
 	"status.need-you.hint": "Waiting for an answer or a permission",
@@ -1410,6 +1427,23 @@ var en_default = {
 //#endregion
 //#region web/ui/words/es.js
 var es_default = {
+	"secrets.title": "Secretos",
+	"secrets.request": "Una sesión necesita un secreto",
+	"secrets.asker": "Solicitado por {session}",
+	"secrets.value": "Valor secreto",
+	"secrets.show": "Mostrar",
+	"secrets.hide": "Ocultar",
+	"secrets.decline": "Rechazar",
+	"secrets.declining": "Rechazando…",
+	"secrets.saving": "Guardando…",
+	"secrets.required": "Introduce el valor secreto para guardarlo.",
+	"secrets.scope": "Compartido con todas las sesiones de su perfil. Guardado cifrado en la máquina solicitante; fuera del chat.",
+	"secrets.scopeHost": "Compartido con todas las sesiones de su perfil. Guardado cifrado en {host}; fuera del chat.",
+	"secrets.failed": "No se pudo completar la solicitud. Comprueba que siga pendiente e inténtalo de nuevo.",
+	"secrets.empty": "No hay secretos guardados.",
+	"secrets.forget": "Eliminar",
+	"secrets.forgetTitle": "¿Eliminar {name}?",
+	"secrets.forgetHint": "Las sesiones tendrán que volver a solicitar este secreto.",
 	"sched.default": "continúa",
 	"status.need-you": "Te necesita",
 	"status.need-you.hint": "Está esperando una respuesta o un permiso",
@@ -4411,6 +4445,212 @@ function VoiceSetup() {
 	});
 }
 //#endregion
+//#region web/ui/secrets.jsx
+function SecretAnswer({ row, part, onDone }) {
+	const input = A(null);
+	const working = A(false);
+	const [show, setShow] = d(false), [busy, setBusy] = d(""), [error, setError] = d("");
+	h(() => {
+		const field = input.current;
+		return () => {
+			if (field) field.value = "";
+		};
+	}, []);
+	const finish = async (decline) => {
+		if (working.current) return;
+		const value = decline ? void 0 : input.current?.value;
+		if (!decline && !value) {
+			setError("required");
+			input.current?.focus();
+			return;
+		}
+		working.current = true;
+		setBusy(decline ? "decline" : "save");
+		setError("");
+		setShow(false);
+		try {
+			await part.answer({
+				id: row.id,
+				...row.host_key ? { host: row.host_key } : {},
+				...decline ? { decline: true } : { value }
+			});
+			if (input.current) input.current.value = "";
+			onDone();
+		} catch {
+			setError("failed");
+		} finally {
+			working.current = false;
+			setBusy("");
+		}
+	};
+	return /* @__PURE__ */ u("div", {
+		class: "secret-request",
+		children: /* @__PURE__ */ u(Modal, {
+			sheet: true,
+			title: t("secrets.request"),
+			onClose: () => finish(true),
+			children: /* @__PURE__ */ u("form", {
+				class: "secret-form",
+				onSubmit: (e) => {
+					e.preventDefault();
+					finish(false);
+				},
+				autoComplete: "off",
+				"aria-busy": !!busy,
+				children: [/* @__PURE__ */ u("div", {
+					class: "secret-body",
+					children: [
+						/* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("code", {
+							class: "secret-name",
+							children: row.name
+						}), /* @__PURE__ */ u("p", {
+							class: "secret-meta",
+							children: [t("secrets.asker", { session: row.sock ? `${row.sock}/${row.session}` : row.session }), row.host_key ? ` · ${row.host}` : ""]
+						})] }),
+						/* @__PURE__ */ u("p", {
+							class: "secret-why",
+							children: row.why
+						}),
+						/* @__PURE__ */ u("div", {
+							class: "secret-field",
+							children: [/* @__PURE__ */ u("label", {
+								class: "secret-label",
+								for: "fleet-secret-value",
+								children: t("secrets.value")
+							}), /* @__PURE__ */ u("div", {
+								class: "row secret-input",
+								children: [/* @__PURE__ */ u("input", {
+									ref: input,
+									id: "fleet-secret-value",
+									type: show ? "text" : "password",
+									autoComplete: "off",
+									autoCapitalize: "none",
+									spellCheck: false,
+									maxLength: 16384,
+									disabled: !!busy,
+									"aria-invalid": !!error,
+									"aria-describedby": "secret-scope secret-feedback"
+								}), /* @__PURE__ */ u(Btn, {
+									type: "button",
+									kind: "ghost",
+									onClick: () => setShow(!show),
+									disabled: !!busy,
+									"aria-pressed": show,
+									children: t(show ? "secrets.hide" : "secrets.show")
+								})]
+							})]
+						}),
+						/* @__PURE__ */ u("p", {
+							id: "secret-scope",
+							class: "muted small",
+							children: t(row.host_key ? "secrets.scopeHost" : "secrets.scope", { host: row.host })
+						}),
+						/* @__PURE__ */ u("p", {
+							id: "secret-feedback",
+							class: `secret-feedback${error ? " err" : ""}`,
+							role: "status",
+							children: error ? t(`secrets.${error}`) : ""
+						})
+					]
+				}), /* @__PURE__ */ u("footer", {
+					class: "row",
+					children: [/* @__PURE__ */ u(Btn, {
+						type: "button",
+						kind: "ghost secret-decline",
+						onClick: () => finish(true),
+						disabled: !!busy,
+						children: t(busy === "decline" ? "secrets.declining" : "secrets.decline")
+					}), /* @__PURE__ */ u(Btn, {
+						type: "submit",
+						kind: "primary",
+						disabled: !!busy,
+						children: t(busy === "save" ? "secrets.saving" : "common.save")
+					})]
+				})]
+			})
+		})
+	});
+}
+function Requests({ part }) {
+	const { data, reload } = usePoll(() => part.list(), 5e3, [part]);
+	const [done, setDone] = d([]);
+	const key = (r) => `${r.host_key || ""}/${r.id}`;
+	const row = data?.pending?.find((r) => !done.includes(key(r)) && r.expires > Date.now());
+	return row ? /* @__PURE__ */ u(SecretAnswer, {
+		row,
+		part,
+		onDone: () => {
+			setDone((a) => [...a, key(row)]);
+			reload();
+		}
+	}, key(row)) : null;
+}
+function SecretRequests() {
+	const part = useFleet().secrets;
+	return part ? /* @__PURE__ */ u(Requests, { part }) : null;
+}
+function SecretSettings({ part }) {
+	const { data, error, reload } = usePoll(() => part.list(), 5e3, [part]);
+	const [forget, setForget] = d(null), [failed, setFailed] = d(false);
+	return /* @__PURE__ */ u("section", {
+		class: "panel",
+		children: [
+			/* @__PURE__ */ u("h2", { children: t("secrets.title") }),
+			/* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: t("secrets.scope")
+			}),
+			error || failed ? /* @__PURE__ */ u("p", {
+				class: "err",
+				children: t("secrets.failed")
+			}) : null,
+			data && !data.secrets?.length ? /* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("secrets.empty")
+			}) : null,
+			(data?.secrets || []).map((r) => /* @__PURE__ */ u("div", {
+				class: "row secret-row",
+				children: [/* @__PURE__ */ u("div", {
+					class: "grow",
+					children: [/* @__PURE__ */ u("b", {
+						class: "secret-name",
+						children: r.name
+					}), /* @__PURE__ */ u("p", {
+						class: "muted small secret-why",
+						children: [
+							t("secrets.asker", { session: r.sock ? `${r.sock}/${r.session}` : r.session }),
+							r.host_key ? ` · ${r.host}` : "",
+							" · ",
+							new Date(r.at).toLocaleString(locale())
+						]
+					})]
+				}), /* @__PURE__ */ u(Btn, {
+					kind: "danger",
+					onClick: () => setForget(r),
+					children: t("secrets.forget")
+				})]
+			}, `${r.host_key || ""}/${r.name}`)),
+			forget ? /* @__PURE__ */ u(Confirm, {
+				title: t("secrets.forgetTitle", { name: forget.name }),
+				body: t("secrets.forgetHint"),
+				action: t("secrets.forget"),
+				danger: true,
+				onClose: () => setForget(null),
+				onYes: async () => {
+					try {
+						await part.forget(forget.name, forget.host_key);
+						setForget(null);
+						setFailed(false);
+						reload();
+					} catch {
+						setFailed(true);
+					}
+				}
+			}) : null
+		]
+	});
+}
+//#endregion
 //#region web/ui/skeleton.jsx
 var PIECES = {
 	cards: () => /* @__PURE__ */ u("div", {
@@ -5181,6 +5421,7 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 				openMenu: open
 			}),
 			/* @__PURE__ */ u(VoiceSetup, {}),
+			/* @__PURE__ */ u(SecretRequests, {}),
 			/* @__PURE__ */ u(Toasts, {})
 		]
 	});
@@ -11124,6 +11365,7 @@ function Settings() {
 				})]
 			}),
 			people(),
+			fleet.secrets ? /* @__PURE__ */ u(SecretSettings, { part: fleet.secrets }) : null,
 			s.push ? /* @__PURE__ */ u(SwitchSection, {
 				title: t("settings.push"),
 				label: t("settings.pushLabel"),
@@ -15786,6 +16028,11 @@ function phoneAdapter({ lock, go, place }) {
 	}
 	const server = () => api$1.mode() === "server";
 	return {
+		secrets: {
+			list: () => guard(api$1.getSecrets()),
+			answer: (body) => guard(api$1.answerSecret(body)),
+			forget: (name, host) => guard(api$1.forgetSecret(name, host))
+		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" ? noted("automations") : (e) => {
 			throw e;
 		})) : v])),

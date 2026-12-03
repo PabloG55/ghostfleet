@@ -17,6 +17,7 @@ import { Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { Logo, Toasts } from './ui.jsx';
 import { VoiceSetup } from './voicesetup.jsx';
+import { SecretRequests } from './secrets.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { Led } from './fleet.jsx';
 import { topLight } from './lights.js';
@@ -200,6 +201,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
       {after}
       <DeskKeys route={route} projects={projects} settings={settings} openMenu={open} />
       <VoiceSetup />
+      <SecretRequests />
       <Toasts />
     </div>
   );
