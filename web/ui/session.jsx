@@ -453,6 +453,43 @@ export const QUIET_PANE_MS = 15000;
 // as "No data", which is a finding and was being shown for the length of every load.
 // `keepName`: the session's name belongs to something else (a ghost's folder and metadata,
 // ghosts.jsx), so it is not renamed here, and its folder is not removed with it; Stop stays.
+// THE PLACEHOLDER FITS ITS BOX. A phone's composer has three buttons beside it, and at 393 wide
+// "Write to Steady Heron…" was cut mid-name; "Escríbele a …" is longer still, and a name can be
+// any length. So no one wording is right: of the ones offered, longest first, the first that fits
+// on one line is shown, and the last ("Message") is short enough for any box. Measured with the
+// box's own font, again when the box changes width and when the web font arrives.
+//   From the longhands, not `font`: the composer sets font-feature-settings (ui.css), which the
+// shorthand cannot say, so getComputedStyle gives it as "" and a canvas handed "" keeps its own
+// 10px sans-serif. The test that measured that way read "Write to Steady Heron…" as 158px in a box
+// of 169 when at the box's real 16px Inter it is 180.
+function useFitted(ref, options) {
+  const [n, setN] = useState(0);
+  const key = options.join('\x1f');
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof getComputedStyle !== 'function') return undefined;
+    const ctx = document.createElement('canvas').getContext?.('2d');
+    if (!ctx) return undefined;
+    let live = true;
+    const fit = () => {
+      if (!live) return;
+      const cs = getComputedStyle(el);
+      const room = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+      if (!(room > 0)) return;
+      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+      const i = options.findIndex(o => ctx.measureText(o).width <= room);
+      setN(i < 0 ? options.length - 1 : i);
+    };
+    fit();
+    document.fonts?.ready?.then(fit);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    return () => { live = false; ro?.disconnect(); };
+  }, [key]);
+  return options[Math.min(n, options.length - 1)];
+}
+
 export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
@@ -504,6 +541,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const picker = useRef(null);
   const typing = useRef(!!draft);
   const composer = useRef(null);
+  // The hint names dragging a file and ⏎ only where a mouse is, which is where ⏎ sends (keys.js):
+  // on a phone it wrapped to three lines in the two-line box, the last one cut. Where a mouse is,
+  // that whole hint stays whatever the width, because it is the one place that says ⏎ sends
+  // (phone-fit holds it); fitted, a narrow window traded it for the short one. The fitting is
+  // for the wordings without it: a touch screen's, and a chat inside another page.
+  const who = { name: speaker || name };
+  const hint = useFitted(composer, embedded || !finePointer() ? [t('sess.writeToShort', who), t('sess.writeMin')] : [t('sess.writeTo', who)]);
   // ON A PHONE THE BOX IS AS TALL AS WHAT IS TYPED IN IT: one line at rest, the buttons' height
   // (ui.css), and a line more for each line typed, up to its cap, after which it scrolls. Sized from
   // the draft and nothing else, so a message that arrives or a card that lands never moves it, and
@@ -860,9 +904,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           <button type="button" class="cbtn attach-btn" onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
-          {/* The hint names dragging a file and ⏎ only where a mouse is, which is where ⏎ sends
-              (keys.js): on a phone it wrapped to three lines in the two-line box, the last one cut. */}
-          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : embedded || !finePointer() ? t('sess.writeToShort', { name: speaker || name }) : t('sess.writeTo', { name: speaker || name })}
+          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : hint}
                     onFocus={() => setComposerFocused(true)} onBlur={() => setComposerFocused(false)}
                     onInput={(e) => { setDraft(e.currentTarget.value); typing.current = !!e.currentTarget.value;
                       if (document.activeElement === composer.current) composerKey(); }}

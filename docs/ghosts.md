@@ -26,13 +26,24 @@ existing session. It refuses a name that is running, asleep, `master`, or tmux t
 session that dies on its first line is reported as a failure, not as started.
 `fleet-spawn` was the alternative, and it makes a branch and refuses to run outside a repo.
 
+**Started means at a prompt.** A folder claude was never asked about opens on "Is this a project
+you created or one you trust?", with "No, exit" selected, so the first message anyone sent would
+end the session. Before a ghost starts, the ghosts home is recorded as trusted in the profile's
+`.claude.json`, under claude's own lock, with the file's mode kept. A folder below a trusted one is
+trusted too, so a new ghost needs no step of its own. `fleet-companion --as` then waits for the
+composer. If the trust dialog shows anyway, the start fails at once: the session is ended, and
+the message says what was seen and how to trust the folder by hand. `fleet-ghost new` then exits 1
+and says the ghost was made but did not start.
+
 ## Choosing the app at sign-in
 
 The first time someone passes the lock, a card asks which app they want:
 
 - **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar;
 - **Ghosts**, where the app is only Ghosts and Settings, and every other address lands on Ghosts.
-  That includes a fleet link someone sent them and a deep link from a notification.
+  That includes a fleet link someone sent them and a deep link from a notification. On a desk
+  there is no sidebar, because it would hold one link to the page already open. Settings is the
+  gear in the Ghosts header, and it leads back with "← Ghosts". A phone keeps its menu.
 
 The choice is kept on the server, not in the browser, so every device and every reload opens the
 same app. On `fleet-serve` it is the owner's, in `~/.config/ghostfleet/ui-mode` (`ghostfleet` or
@@ -56,9 +67,10 @@ and sends exactly:
 
 > Read HEARTBEAT.md. If nothing in it needs doing, answer exactly HEARTBEAT_OK and stop.
 
-A turn that answers only `HEARTBEAT_OK` makes no inbox row, no popup and no push to the phone. A
-heartbeat that found something is an ordinary finished turn, and so is anything else the ghost
-does. The hook spells the prompt out, and so does `lib/ghosts-model.mjs`; the suite holds the two
+A turn that answers only `HEARTBEAT_OK` makes no inbox row, no popup and no push to the phone. The
+send that starts it makes none either: `fleet-serve` files a row for every send it runs, and skips
+a heartbeat that was delivered, which its audit log still records. A heartbeat that found
+something is an ordinary finished turn, and so is anything else the ghost does. The hook spells the prompt out, and so does `lib/ghosts-model.mjs`; the suite holds the two
 equal.
 
 A **routine** is a schedule trigger, on chosen days at a time or once on a date, plus a step that
@@ -100,6 +112,7 @@ any ghost from the screen. A removed ghost's folder is moved to `~/ghosts/.remov
 | `CLAUDE_FLEET_GHOSTS_MAX` | How many ghosts there may be, 12 by default. The next one is refused with the reason. |
 | `CLAUDE_FLEET_GHOSTS_PROJECT` | The project name, `ghosts` by default. |
 | `CLAUDE_FLEET_GHOSTS_PROFILE` | The profile the project is registered on. |
+| `CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN` | For tests only: lowers the heartbeat's 30-minute minimum, so a proof can watch one fire. 15 to 29; anything else is ignored. It never goes below the automations' own minimum of 15. |
 
 In the team app, Ghosts belongs to an admin, and is only there on a real fleet. A ghost is a
 session the host starts under its owner's Claude login, and no other role is trusted with that.

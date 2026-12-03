@@ -148,6 +148,9 @@ async function main() {
       const j = await post('new', { ghost });
       say(j.text); if (j.warning) say(`but: ${j.warning}`);
       say(`slug: ${j.ghost.slug}`);
+      // Made is not started, and a caller has to be able to tell: a ghost that ran this reads
+      // the exit status before it reads the words.
+      if (j.started === false) process.exit(1);
       return;
     }
     case 'edit': {

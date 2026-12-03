@@ -59,6 +59,7 @@ import { ATTACH_PER_MESSAGE, enforceQuota, storePhoto, defaultFleetDir } from '.
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
+import { HEARTBEAT_PROMPT } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
@@ -1047,7 +1048,16 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
                   confirmed: client.local ? 'local' : v.passkey ? `passkey:${assertion?.purpose || 'unnamed'}` : null,
                   result: undelivered ? 'not delivered' : decided?.refusal ? 'refused' : (unwoken || unstarted) ? 'failed' : refused ? 'refused' : 'ran',
                   output: text.slice(0, 500) });
-    inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`);
+    // A GHOST'S HEARTBEAT IS SILENT WHEN NOTHING NEEDS DOING, and this row was the one sound it
+    // still made. Measured in a live run: the turn answered HEARTBEAT_OK and the hook filed it with
+    // no row, as designed, and the send that started it left a `mobile` row here: every half hour,
+    // for every ghost, 48 a day of "send … Read HEARTBEAT.md" in the owner's attention feed. The
+    // audit log above keeps it, so the record is whole. A heartbeat that did not arrive still gets
+    // its row, and a heartbeat that finds work is a turn that ends with something to say, which
+    // the hook files as a turn.
+    const quietBeat = !!client.automation && !refused && tool === 'fleet_send'
+      && String(args.prompt ?? '').trim() === HEARTBEAT_PROMPT;
+    if (!quietBeat) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`);
   }
 
   if (!args.force && (tool === 'fleet_stop' ? args.reclaim : tool === 'fleet_worktree_remove')) {

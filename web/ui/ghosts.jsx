@@ -25,6 +25,7 @@ import { Skeleton } from './skeleton.jsx';
 import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { DAY_NAMES, describeTrigger } from './automations-model.js';
+import { useUiMode } from './mode.jsx';
 import { t } from './i18n.js';
 import { GHOST_COLORS, LIMITS, prettyName, nextColor } from '../../lib/ghosts-model.mjs';
 import './ghosts.css';
@@ -37,6 +38,12 @@ const shipState = (status) => (status === 'stopped' ? 'idle' : status);
 const statusWord = (status) => (status === 'stopped' ? t('ghosts.stopped') : (STATUS[status] || STATUS.unknown).label);
 const statusColor = (status) => (status === 'stopped' ? 'grey' : (STATUS[status] || STATUS.unknown).color);
 const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+
+// Ghosts-only (app.jsx): on a desk there is no sidebar, so Settings is reached from here. Anywhere
+// else the sidebar has it, and a second gear would be a second way to the same place.
+const SettingsGear = () => (
+  <a href="#/settings" class="icon-btn ghosts-gear" title={t('nav.settings')} aria-label={t('nav.settings')}><Icon name="gear" /></a>
+);
 
 // A desk shows the roster and the chat side by side; a phone shows one at a time.
 function useWide() {
@@ -54,6 +61,7 @@ function useWide() {
 export function Ghosts({ id }) {
   const fleet = useFleet();
   const wide = useWide();
+  const only = useUiMode(fleet).mode === 'ghosts';
   const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const [form, setForm] = useState(null);               // null | { ghost: null } (new) | { ghost } (edit)
   const ghosts = data?.ghosts || [];
@@ -72,6 +80,7 @@ export function Ghosts({ id }) {
   if (data && !ghosts.length) {
     return (
       <div class="page ghosts">
+        {only ? <header class="ghost-empty-head"><SettingsGear /></header> : null}
         {problem}
         <div class="ghost-empty">
           <Ship state="done" size={72} hull="teal" />
@@ -90,7 +99,10 @@ export function Ghosts({ id }) {
         <aside class="ghost-roster" aria-label={t('phone.nav.ghosts')}>
           <header class="ghost-roster-head">
             <h1>{t('phone.nav.ghosts')}</h1>
-            <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict}>{t('ghosts.new')}</Btn>
+            <span class="ghost-roster-acts">
+              {only ? <SettingsGear /> : null}
+              <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict}>{t('ghosts.new')}</Btn>
+            </span>
           </header>
           {problem}
           {loading && !data ? <Skeleton shape="rows" n={3} /> : (

@@ -810,6 +810,7 @@ var en_default = {
 	"sess.requestReadonly": "You can view this request. A project member must answer it.",
 	"sess.writeTo": "Write to {name}…  (attach or drag a file · Enter sends)",
 	"sess.writeToShort": "Write to {name}…",
+	"sess.writeMin": "Message",
 	"chat.read": "Read aloud",
 	"chat.stopRead": "Stop reading",
 	"chat.speak": "Speak mode",
@@ -1877,6 +1878,7 @@ var es_default = {
 	"sess.requestReadonly": "Puedes ver este pedido. Debe responderlo un miembro del proyecto.",
 	"sess.writeTo": "Escríbele a {name}…  (adjunta o arrastra un archivo · Enter envía)",
 	"sess.writeToShort": "Escríbele a {name}…",
+	"sess.writeMin": "Mensaje",
 	"chat.read": "Leer en voz alta",
 	"chat.stopRead": "Dejar de leer",
 	"chat.speak": "Modo voz",
@@ -9010,6 +9012,36 @@ function Act({ kind = "", icon, word, title, ...rest }) {
 		})
 	});
 }
+function useFitted(ref, options) {
+	const [n, setN] = d(0);
+	const key = options.join("");
+	_(() => {
+		const el = ref.current;
+		if (!el || typeof getComputedStyle !== "function") return void 0;
+		const ctx = document.createElement("canvas").getContext?.("2d");
+		if (!ctx) return void 0;
+		let live = true;
+		const fit = () => {
+			if (!live) return;
+			const cs = getComputedStyle(el);
+			const room = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+			if (!(room > 0)) return;
+			ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+			if ("letterSpacing" in ctx) ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+			const i = options.findIndex((o) => ctx.measureText(o).width <= room);
+			setN(i < 0 ? options.length - 1 : i);
+		};
+		fit();
+		document.fonts?.ready?.then(fit);
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+		ro?.observe(el);
+		return () => {
+			live = false;
+			ro?.disconnect();
+		};
+	}, [key]);
+	return options[Math.min(n, options.length - 1)];
+}
 function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false }) {
 	const fleet = useFleet();
 	const ownerPicker = useSlot("ownerPicker"), presence = useSlot("presence");
@@ -9056,6 +9088,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	const picker = A(null);
 	const typing = A(!!draft);
 	const composer = A(null);
+	const who = { name: speaker || name };
+	const hint = useFitted(composer, embedded || !finePointer() ? [t("sess.writeToShort", who), t("sess.writeMin")] : [t("sess.writeTo", who)]);
 	_(() => {
 		const n = composer.current;
 		const fit = () => {
@@ -9820,7 +9854,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 									ref: composer,
 									rows: embedded ? 1 : 2,
 									value: draft,
-									placeholder: drag ? t("sess.drop") : embedded || !finePointer() ? t("sess.writeToShort", { name: speaker || name }) : t("sess.writeTo", { name: speaker || name }),
+									placeholder: drag ? t("sess.drop") : hint,
 									onFocus: () => setComposerFocused(true),
 									onBlur: () => setComposerFocused(false),
 									onInput: (e) => {
@@ -11770,6 +11804,7 @@ function Settings() {
 	return /* @__PURE__ */ u("div", {
 		class: "page narrow",
 		children: [
+			only ? /* @__PURE__ */ u(BackLink, { parent: "/ghosts" }) : null,
 			/* @__PURE__ */ u("header", {
 				class: "page-head",
 				children: /* @__PURE__ */ u("div", { children: /* @__PURE__ */ u("h1", { children: t("settings.title") }) })
@@ -13284,6 +13319,7 @@ var GHOST_COLORS = [
 	"red",
 	"white"
 ];
+Number({}.CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN);
 var LIMITS = {
 	name: 40,
 	role: 2e3,
@@ -13386,6 +13422,13 @@ var shipState = (status) => status === "stopped" ? "idle" : status;
 var statusWord = (status) => status === "stopped" ? t("ghosts.stopped") : (STATUS[status] || STATUS.unknown).label;
 var statusColor = (status) => status === "stopped" ? "grey" : (STATUS[status] || STATUS.unknown).color;
 var route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+var SettingsGear = () => /* @__PURE__ */ u("a", {
+	href: "#/settings",
+	class: "icon-btn ghosts-gear",
+	title: t("nav.settings"),
+	"aria-label": t("nav.settings"),
+	children: /* @__PURE__ */ u(Icon, { name: "gear" })
+});
 function useWide() {
 	const q = typeof matchMedia === "function" ? matchMedia("(min-width: 901px)") : null;
 	const [w, setW] = d(() => q ? q.matches : true);
@@ -13400,6 +13443,7 @@ function useWide() {
 function Ghosts({ id }) {
 	const fleet = useFleet();
 	const wide = useWide();
+	const only = useUiMode(fleet).mode === "ghosts";
 	const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
 	const [form, setForm] = d(null);
 	const ghosts = data?.ghosts || [];
@@ -13425,6 +13469,10 @@ function Ghosts({ id }) {
 	if (data && !ghosts.length) return /* @__PURE__ */ u("div", {
 		class: "page ghosts",
 		children: [
+			only ? /* @__PURE__ */ u("header", {
+				class: "ghost-empty-head",
+				children: /* @__PURE__ */ u(SettingsGear, {})
+			}) : null,
 			problem,
 			/* @__PURE__ */ u("div", {
 				class: "ghost-empty",
@@ -13468,12 +13516,15 @@ function Ghosts({ id }) {
 				children: [
 					/* @__PURE__ */ u("header", {
 						class: "ghost-roster-head",
-						children: [/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }), /* @__PURE__ */ u(Btn, {
-							kind: sel ? "" : "primary",
-							icon: "plus",
-							onClick: openNew,
-							disabled: !data || full || !!data.conflict,
-							children: t("ghosts.new")
+						children: [/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }), /* @__PURE__ */ u("span", {
+							class: "ghost-roster-acts",
+							children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
+								kind: sel ? "" : "primary",
+								icon: "plus",
+								onClick: openNew,
+								disabled: !data || full || !!data.conflict,
+								children: t("ghosts.new")
+							})]
 						})]
 					}),
 					problem,

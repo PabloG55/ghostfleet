@@ -18452,16 +18452,23 @@ is "...and N says it is fresh"   "1" "$(grep -ac 'a FRESH conversation, alongsid
 # rows hold what makes it safe to give a person's choice to tmux: the name is the name (not
 # numbered past, not an expression, not `master`), a session already running or asleep under it
 # is refused rather than doubled, and a session that dies on its first line is said, not
-# reported started. The agent is `sleep`; the folder is a scratch one.
+# reported started. And started means AT A PROMPT: a session stopped on claude's folder-trust
+# dialog ("No, exit" selected, so the first message ends it) is a failure said at once, and the
+# session is ended so trying again is not refused. The agent is a stub that draws a composer,
+# or the captured dialog (test/fixtures/claude-trust.txt); the folder is a scratch one.
 group "fleet-companion --as: a named session in a plain folder, refused rather than doubled"
 if command -v tmux >/dev/null 2>&1; then
   FA="$(cd "$(mktemp -d "$TEST_RUNS.$$.fcas.XXXXXX")" && pwd -P)"
   mkdir -p "$FA/stub" "$FA/home/.claude/fleet" "$FA/steady-heron" "$FA/amber-otter"
-  printf '#!/bin/sh\nexec sleep 120\n' > "$FA/stub/agent-here"; chmod +x "$FA/stub/agent-here"
+  # Short rules: a detached pane is 80 columns, and a wider one would wrap into two rules side by
+  # side, which is not a composer. Real claude draws them to the pane's width.
+  printf '#!/bin/sh\nprintf "%%s\\n" " Welcome" "" "────────────────────────────────────────" "❯ " "────────────────────────────────────────"\nexec sleep 120\n' > "$FA/stub/agent-here"
+  chmod +x "$FA/stub/agent-here"
   fa() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR \
            HOME="$FA/home" PATH="$FA/stub:$PATH" "$ROOT/bin/fleet-companion" "$@" 2>&1; }
   # Outside any $( ): bash 3.2 reads a case pattern's `)` inside one as the substitution's end.
   fahas() { case "$2" in *"$1"*) echo yes ;; *) echo "no: $2" ;; esac; }
+  falacks() { case "$2" in *"$1"*) echo "has it: $2" ;; *) echo no ;; esac; }
   fas() { tmux -L cfgas list-sessions -F '#{session_name}' 2>/dev/null | sort | paste -sd' ' -; }
   tmux -L cfgas kill-server 2>/dev/null
 
@@ -18506,6 +18513,19 @@ if command -v tmux >/dev/null 2>&1; then
   out="$(fa -s cfgas --as quiet-tern "$FA/amber-otter")"; rc=$?
   is "a session that dies on its first line is a failure, said" "1:yes" \
      "$rc:$(fahas "started and closed at once" "$out")"
+
+  # The captured dialog, menu and all: its `❯ No, exit` must not read as a prompt.
+  printf '#!/bin/sh\ncat "%s"\nexec sleep 120\n' "$ROOT/test/fixtures/claude-trust.txt" > "$FA/stub/agent-here"
+  out="$(CLAUDE_FLEET_START_TIMEOUT=3 fa -s cfgas --as quiet-tern "$FA/amber-otter")"; rc=$?
+  is "a session stopped on the folder-trust dialog is a failed start, said" "1:yes" \
+     "$rc:$(fahas "stopped on the folder-trust dialog for $FA/amber-otter" "$out")"
+  is "...never reported started"                   "no" "$(falacks "started 'quiet-tern'" "$out")"
+  is "...and the session is ended, so a retry is not refused" "amber-otter steady-heron steady-heron-2" "$(fas)"
+
+  printf '#!/bin/sh\necho "Resuming conversation…"\nexec sleep 120\n' > "$FA/stub/agent-here"
+  out="$(CLAUDE_FLEET_START_TIMEOUT=1 fa -s cfgas --as slow-wren "$FA/amber-otter")"; rc=$?
+  is "a session that never draws a prompt is not called started" "1:yes" \
+     "$rc:$(fahas "showed no prompt in 1s. Its last line: Resuming conversation…" "$out")"
 
   tmux -L cfgas kill-server 2>/dev/null
   rm -rf "$FA"
@@ -23287,6 +23307,10 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   # ── one daemon, the suite's own tmux, two projects so the halves start clean ──
   mkdir -p "$WT/home/.config/ghostfleet" "$WT/probe" "$WT/ui"
   printf 'off\n' > "$WT/home/.config/ghostfleet/local-trust"
+  # This owner already chose the whole app (web/ui/mode.jsx). A home with no choice opens on the
+  # chooser after the unlock, and term-check's every row after "the app unlocked" waits for a
+  # .main that the chooser does not draw: eighteen rows red over one missing file.
+  printf 'ghostfleet\n' > "$WT/home/.config/ghostfleet/ui-mode"
   printf 'wtprobe\t%s\twork\nwtui\t%s\twork\n' "$WT/probe" "$WT/ui" > "$WT/home/.config/ghostfleet/projects"
   WTPORT="$(free_port)"; WTPORT="${WTPORT:-18961}"
   WTBASE="http://localhost:$WTPORT"

@@ -705,9 +705,9 @@ const BINARY_REVIEWED = new Set([
   // web/fixtures/'s, the rest generated name suggestions; shot on fixtures behind the demo banner.
   'cbf342ad99c99f6c',   // docs/ghosts/desk-1440-chooser.png
   'dd07c41c796c0fe1',   // docs/ghosts/desk-1440-ghostfleet-mode.png
-  'f7cbf28c1b53fadd',   // docs/ghosts/desk-1440-ghosts-only.png
+  '81803cfdde4d8089',   // docs/ghosts/desk-1440-ghosts-only.png
   '5bebf72fed0529f9',   // docs/ghosts/desk-1440-new-ghost.png
-  '3a55317b65b0c544',   // docs/ghosts/phone-393-chat.png
+  '107faf9bf9c93566',   // docs/ghosts/phone-393-chat.png
   'ff2ddab8bd2092cf',   // docs/ghosts/phone-393-chooser.png
   '51515e09a77068d9',   // docs/ghosts/phone-393-new-ghost.png
   'f4bf510e3b4f568e',   // docs/ghosts/phone-393-roster.png

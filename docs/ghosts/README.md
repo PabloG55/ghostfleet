@@ -14,13 +14,16 @@ ghosts, the fixture projects, and the names the form suggests. The digests are r
   that asks how the app will be used. It offers Ghostfleet (everything, with Ghosts as one page)
   and Ghosts (only the ghosts), each with its ships, and says it can be changed in Settings. On a
   phone the two choices stack.
-- `desk-1440-ghosts-only.png`: Ghosts-only with three ghosts and Steady Heron's chat open. The
-  sidebar has Ghosts and the Settings gear, nothing else. The roster is on the left, each ghost a
-  ship in its own colour, with its status and its role. The principal is marked. The chat in the
+- `desk-1440-ghosts-only.png`: Ghosts-only with three ghosts and Steady Heron's chat open. There is
+  no sidebar: it would hold one link, to the page already open. Settings is the gear in the roster's
+  header, and Settings leads back with "← Ghosts". The roster is on the left, each ghost a ship in its
+  own colour, with its status and its role. The principal is marked. The chat in the
   middle is the session screen, with its header saying how often it checks in and how many
   routines it has.
 - `phone-393-roster.png`, `phone-393-chat.png`: the same on a phone. The roster is the first page,
-  and a ghost opens on a page of its own with a way back.
+  and a ghost opens on a page of its own with a way back. The composer's hint is the longest
+  wording that fits on one line: "Message" beside a phone's three buttons, the ghost's name where
+  there is room.
 - `desk-1440-new-ghost.png`, `phone-393-new-ghost.png`: New ghost, a dialog on desk and a bottom
   sheet on a phone. It asks for a name (suggested, with Another for a new suggestion), a colour as
   five ships, what it does, the principal (saying who holds it now), the check-in, and routines.

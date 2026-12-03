@@ -238,6 +238,10 @@
 .ghosts .ghost-roster { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
 .ghosts .ghost-roster-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid var(--hair); }
 .ghosts .ghost-roster-head h1 { margin: 0; font-size: 16px; }
+.ghosts .ghost-roster-acts { display: flex; align-items: center; gap: 8px; }
+/* The gear (ghosts.jsx SettingsGear) is a full target, as the button beside it is. */
+.ghosts .ghosts-gear { width: 36px; height: 36px; }
+.ghosts .ghost-empty-head { display: flex; justify-content: flex-end; }
 .ghosts .ghost-roster > .err { margin: 10px 14px 0; }
 .ghosts .ghost-list { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 6px 0; }
 .ghosts .ghost-roster > .sk { padding: 10px 14px; }
@@ -2247,9 +2251,13 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
   font: 12px var(--mono); }
 .demo-bar.off { background: color-mix(in srgb, var(--red) 8%, var(--gf-abyss)); border-bottom-color: color-mix(in srgb, var(--red) 35%, transparent); }
 
-/* Ghosts-only (app.jsx): the sidebar holds one link and the gear, so on a desk it gives its width
-   back to the chat beside the roster instead of standing two-thirds empty. */
-@media (min-width: 901px) { .app.ghosts-only { grid-template-columns: 220px minmax(0, 1fr); } }
+/* Ghosts-only (app.jsx): a sidebar would hold one link, to the page already open, and a gear, so a
+   desk has none and the width goes to the roster and the chat. The gear is in the Ghosts header
+   (ghosts.jsx) and Settings leads back (views.jsx). A phone keeps its menu: a drawer costs no width. */
+@media (min-width: 901px) {
+  .app.ghosts-only { grid-template-columns: minmax(0, 1fr); }
+  .app.ghosts-only > .side { display: none; }
+}
 
 /* Settings in Ghosts-only (views.jsx): the machine's own sections, folded under one line that reads
    like the link it is. Opened, they are the same panels as anywhere else. */

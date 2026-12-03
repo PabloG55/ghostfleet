@@ -379,6 +379,7 @@ export default {
   'sess.requestReadonly': 'Puedes ver este pedido. Debe responderlo un miembro del proyecto.',
   'sess.writeTo': 'Escríbele a {name}…  (adjunta o arrastra un archivo · Enter envía)',
   'sess.writeToShort': 'Escríbele a {name}…',
+  'sess.writeMin': 'Mensaje',
   'chat.read': 'Leer en voz alta',
   'chat.stopRead': 'Dejar de leer',
   'chat.speak': 'Modo voz',

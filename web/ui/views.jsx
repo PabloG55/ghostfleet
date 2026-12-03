@@ -7,7 +7,7 @@
 // slots: the phone has no people, so its slots draw nothing.
 import { useState, useEffect } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
-import { useKept } from './back.jsx';
+import { useKept, BackLink } from './back.jsx';
 import { Btn, usePoll, clock, toast, ProjectName } from './ui.jsx';
 import { Select } from './select.jsx';
 import { useFleet, useSlot } from './adapter.jsx';
@@ -221,6 +221,8 @@ export function Settings() {
   const folded = only && (s.hosts || s.device || s.connection);
   return (
     <div class="page narrow">
+      {/* Ghosts-only has no sidebar on a desk (app.jsx), so the way back is here. */}
+      {only ? <BackLink parent="/ghosts" /> : null}
       <header class="page-head"><div><h1>{t('settings.title')}</h1></div></header>
       <section class="panel">
         <h2>{t('settings.language')}</h2>

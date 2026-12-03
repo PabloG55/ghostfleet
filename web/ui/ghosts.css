@@ -18,6 +18,10 @@
 .ghosts .ghost-roster { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
 .ghosts .ghost-roster-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid var(--hair); }
 .ghosts .ghost-roster-head h1 { margin: 0; font-size: 16px; }
+.ghosts .ghost-roster-acts { display: flex; align-items: center; gap: 8px; }
+/* The gear (ghosts.jsx SettingsGear) is a full target, as the button beside it is. */
+.ghosts .ghosts-gear { width: 36px; height: 36px; }
+.ghosts .ghost-empty-head { display: flex; justify-content: flex-end; }
 .ghosts .ghost-roster > .err { margin: 10px 14px 0; }
 .ghosts .ghost-list { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 6px 0; }
 .ghosts .ghost-roster > .sk { padding: 10px 14px; }

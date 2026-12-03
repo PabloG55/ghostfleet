@@ -116,11 +116,46 @@ sid="$(env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" ${_prof:+CLAUDE
   && node "$FLEET_ENV" heal "$SOCK" 2>/dev/null | sed 's/^/fleet-companion: /' >&2
 
 if [ -n "$AS" ]; then
-  # BY ID, after a breath: a session that dies on its first line takes the session with it, and
-  # "started" printed over a session that is already gone is the silence this fleet fears most.
-  sleep 0.5
-  grep -qxF -- "$sid" <<< "$(tmux -u -L "$SOCK" list-sessions -F '#{session_id}' 2>/dev/null)" \
-    || { echo "fleet-companion: '$name' started and closed at once — its pane said nothing more" >&2; exit 1; }
+  # ── STARTED MEANS AT A PROMPT ──────────────────────────────────────────────────
+  # BY ID: a session that dies on its first line takes the session with it, and "started"
+  # printed over a session that is already gone is the silence this fleet fears most.
+  #   And up is not started. A folder claude was never asked about opens on "Is this a project
+  # you created or one you trust?" with "No, exit" selected: the session is up, its card reads
+  # idle, and the first message anyone sends is the Enter that ends it. lib/ghosts.mjs records
+  # the trust before a ghost starts, and this is the check for a folder it could not cover. So
+  # this waits for the agent's composer, as a wake does (fleet-hibernate), and a trust dialog
+  # is a FAILED start, said at once with the fix: the session is ended by its id, so trying
+  # again is not refused as "already running".
+  #   The dialog is asked about BEFORE readiness, because its menu draws a ❯ of its own. And by
+  # its menu as well as its question: in a short pane the question scrolls off the top first.
+  #   Ready is the composer: a pair of rules with the input between them (fleet-hibernate,
+  # composer_lines, which says why ten literal box characters and not a counted repeat), or
+  # a footer that only a ready agent draws.
+  START_TIMEOUT="${CLAUDE_FLEET_START_TIMEOUT:-30}"
+  case "$START_TIMEOUT" in ''|*[!0-9]*) START_TIMEOUT=30 ;; esac
+  tick=0; pane=""
+  while :; do
+    if ! grep -qxF -- "$sid" <<< "$(tmux -u -L "$SOCK" list-sessions -F '#{session_id}' 2>/dev/null)"; then
+      echo "fleet-companion: '$name' started and closed at once — its pane said nothing more" >&2; exit 1
+    fi
+    pane="$(tmux -L "$SOCK" capture-pane -p -t "$sid" 2>/dev/null)"
+    if grep -qiE 'do you trust|is this a project you|i trust this folder' <<< "$pane"; then
+      tmux -L "$SOCK" kill-session -t "$sid" 2>/dev/null
+      # What was SEEN, not why: the record may well be in $CFG_DIR/.claude.json and the claude
+      # that ran have read another one (a wrapper that re-points CLAUDE_CONFIG_DIR does that).
+      echo "fleet-companion: FAILED — '$name' stopped on the folder-trust dialog for $DIR, and was ended: the claude it ran does not trust that folder. Trust it once by hand (run claude in that folder under the same profile, $CFG_DIR, and answer Yes), then start it again." >&2
+      exit 1
+    fi
+    if printf '%s\n' "$pane" | awk '/^[ \t]*──────────/ { a = b; b = NR } END { exit !(a && b && b > a + 1) }' \
+       || grep -qE 'mode on|permissions on|esc to interrupt|for shortcuts' <<< "$pane"; then
+      break
+    fi
+    if [ "$tick" -ge $((START_TIMEOUT * 4)) ]; then
+      echo "fleet-companion: '$name' is running but showed no prompt in ${START_TIMEOUT}s. Its last line: $(printf '%s\n' "$pane" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-160)" >&2
+      exit 1
+    fi
+    sleep 0.25; tick=$((tick + 1))
+  done
   echo "fleet-companion: started '$name' in $DIR ($([ "$RESUME" = 1 ] && echo "its folder's conversation" || echo 'a fresh conversation'))"
   exit 0
 fi

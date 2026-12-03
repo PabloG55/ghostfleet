@@ -381,6 +381,7 @@ export default {
   'sess.requestReadonly': 'You can view this request. A project member must answer it.',
   'sess.writeTo': 'Write to {name}…  (attach or drag a file · Enter sends)',
   'sess.writeToShort': 'Write to {name}…',
+  'sess.writeMin': 'Message',
   'chat.read': 'Read aloud',
   'chat.stopRead': 'Stop reading',
   'chat.speak': 'Speak mode',

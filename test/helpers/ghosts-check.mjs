@@ -25,7 +25,7 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-'))
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts');
-const RAN = path.join(tmp, 'ran'), CARDS = path.join(tmp, 'cards.json');
+const RAN = path.join(tmp, 'ran'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -90,8 +90,11 @@ try {
   for (const d of ['bin', 'lib', 'mcp', 'mods', 'tmux', 'web']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
   fs.copyFileSync(path.join(src, 'install.sh'), path.join(RT, 'install.sh'));
   for (const cmd of ['fleet-companion', 'fleet-stop']) {
-    fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\necho 'ok'\n`, { mode: 0o755 });
+    // spare-gull's session fails to start, as one stopped on the trust dialog does.
+    fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\ncase "$*" in *'--as spare-gull '*) echo "${cmd}: FAILED — 'spare-gull' stopped on the folder-trust dialog" >&2; exit 1 ;; esac\necho 'ok'\n`, { mode: 0o755 });
   }
+  // A send that arrives: what a heartbeat and a routine do, recorded on a log of its own.
+  fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${SENT}'\necho 'fleet-send: delivered'\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `// '--json'
 import fs from 'node:fs';
 let cards = [];
@@ -137,6 +140,47 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('screen new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
      [true, true, true], [md.includes('Runs my day and makes or changes ghosts when I ask.'), md.includes('`fleet-ghost new --name'),
                           md.includes('You are the one the owner talks to')]);
+  // ── trusted before it starts (lib/ghosts.mjs trustHome) ──────────────────────────────────
+  // A ghost's folder is in no repository, so claude would open it on the trust dialog with
+  // "No, exit" selected. The record goes on the ghosts HOME, which every ghost folder inherits,
+  // in the .claude.json of the profile the sessions run under (here `work`, ~/.claude).
+  const cj = path.join(HOME, '.claude/.claude.json');
+  is('screen new: the ghosts home is recorded as trusted in the profile\'s .claude.json, mode 600',
+     [true, '600'], [json(cj)?.projects?.[GH]?.hasTrustDialogAccepted === true, (() => { try { return (fs.statSync(cj).mode & 0o777).toString(8); } catch { return null; } })()]);
+  {
+    const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
+    const keepHome = process.env.CLAUDE_FLEET_GHOSTS_HOME;
+    process.env.CLAUDE_FLEET_GHOSTS_HOME = GH;
+    try {
+      const pc = path.join(tmp, 'profile-cfg'); fs.mkdirSync(pc);
+      const f = path.join(pc, '.claude.json');
+      fs.writeFileSync(f, JSON.stringify({ numStartups: 7, projects: { [GH]: { allowedTools: ['Bash'] }, '/srv/acme-web': { hasTrustDialogAccepted: false } } }));
+      fs.chmodSync(f, 0o600);
+      const r1 = G.trustHome(pc), j1 = json(f) || {};
+      is('trust: recorded beside everything the file already held, its mode kept',
+         ['recorded', 7, ['Bash'], true, false, '600'],
+         [r1, j1.numStartups, j1.projects?.[GH]?.allowedTools, j1.projects?.[GH]?.hasTrustDialogAccepted,
+          j1.projects?.['/srv/acme-web']?.hasTrustDialogAccepted, (fs.statSync(f).mode & 0o777).toString(8)]);
+      is('trust: a second start writes nothing', 'already', G.trustHome(pc));
+      // claude saves this file under proper-lockfile, whose lock is the directory <file>.lock
+      fs.writeFileSync(f, '{"projects":{}}');
+      fs.mkdirSync(`${f}.lock`);
+      is('trust: claude holding its lock is waited for, never written through', ['locked', '{"projects":{}}'], [G.trustHome(pc), read(f)]);
+      const old = new Date(Date.now() - 60000); fs.utimesSync(`${f}.lock`, old, old);
+      is('trust: a lock its holder left behind is taken over, and released', ['recorded', true, false],
+         [G.trustHome(pc), json(f)?.projects?.[GH]?.hasTrustDialogAccepted === true, fs.existsSync(`${f}.lock`)]);
+      fs.writeFileSync(f, '{ not json');
+      is('trust: a file that is not JSON is left alone', ['unreadable', '{ not json'], [G.trustHome(pc), read(f)]);
+    } finally {
+      if (keepHome === undefined) delete process.env.CLAUDE_FLEET_GHOSTS_HOME; else process.env.CLAUDE_FLEET_GHOSTS_HOME = keepHome;
+    }
+  }
+  // TEST ONLY (lib/ghosts-model.mjs): the knob a proof uses to watch a heartbeat fire.
+  const hbMin = (v) => spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import { HEARTBEAT_MIN } from ${JSON.stringify(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href)}; console.log(HEARTBEAT_MIN)`],
+    { env: { ...env, ...(v == null ? {} : { CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN: v }) }, encoding: 'utf8' }).stdout.trim();
+  is('heartbeat floor: 30, lowered only by the test-only knob, never below the automations\' own 15',
+     ['30', '15', '30', '30'], [hbMin(null), hbMin('15'), hbMin('14'), hbMin('45')]);
   const m1 = meta('steady-heron') || {};
   is('screen new: the metadata says who it is', ['Steady Heron', 'teal', true, 60, 1],
      [m1.name, m1.color, m1.principal, m1.heartbeat, (m1.routines || []).length]);
@@ -188,8 +232,28 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '16:00', days: [1, 3, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'amber-otter', prompt: 'Write this week\'s summary.' }] },
      does(automation(ids[0])));
 
+  // ── a heartbeat that arrives is silent in the inbox; a routine is not ────────────────────
+  // The serve files a `mobile` row for every send it runs (fleet-serve.mjs inboxRow). Measured in
+  // a live run, a ghost's heartbeat left one every half hour although its turn was silent.
+  const INBOX = path.join(FLEET, 'cf-ghosts.inbox');
+  const beat = await api('POST', '/api/automations/run', { id: m1.heartbeatId });
+  const job = await api('POST', '/api/automations/run', { id: ids[0] });
+  await until(() => (read(SENT) || '').split('\n').filter(Boolean).length >= 2);
+  const sent = (read(SENT) || '').split('\n').filter(Boolean);
+  const inboxRows = (read(INBOX) || '').split('\n').filter(Boolean);
+  const audited = (read(path.join(tmp, 'audit.jsonl')) || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+  is('a heartbeat run: delivered, with no row in the inbox, and kept in the audit log', [200, true, false, true],
+     [beat.status, sent.some(l => l.includes('steady-heron') && l.includes('HEARTBEAT_OK')),
+      inboxRows.some(r => r.includes('steady-heron') && r.includes('HEARTBEAT')),
+      audited.some(a => a.verb === 'fleet_send' && a.args?.session === 'steady-heron' && a.args?.prompt === HEARTBEAT_PROMPT)]);
+  is('...while a routine\'s send still files its row', [200, true, true],
+     [job.status, sent.some(l => l.includes('amber-otter')), inboxRows.some(r => r.split('\t')[1] === 'amber-otter' && r.includes('summary'))]);
+
   // ── what a ghost may not do, and what the owner may ──────────────────────────────────────
-  is('fleet-ghost new: a fourth, to remove', 0, ghostCli(['new', '--name', 'Spare Gull', '--role', 'Nothing yet.']).code);
+  // Made is not started: the exit status says which, so a ghost that ran it can tell.
+  const spare = ghostCli(['new', '--name', 'Spare Gull', '--role', 'Nothing yet.']);
+  is('fleet-ghost new: a fourth, made but not started, exits 1 saying so', [1, true, true],
+     [spare.code, /was made, but its session did not start: .*folder-trust dialog/.test(spare.out), !!meta('spare-gull')]);
   const self = ghostCli(['remove', 'amber-otter'], 'amber-otter');
   is('a ghost cannot remove itself', [true, true, true], [self.code !== 0, /cannot remove itself/.test(self.err), fs.existsSync(path.join(GH, 'amber-otter'))]);
   const selfTool = await ghostTool({ action: 'remove', ghost: 'amber-otter' }, 'amber-otter');
@@ -247,6 +311,54 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await browser.evaluate(() => { const a = [...document.querySelectorAll('a.ghost-row')].find(x => x.textContent.includes('Steady Heron')); a && a.click(); });
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat')));
   await shot('ghosts-only-desk');
+  // A desk has no sidebar in Ghosts-only: it would hold one link, to the page already open, and the
+  // gear. The gear is in the Ghosts header, and Settings leads back.
+  const desk = await browser.evaluate(() => {
+    const side = document.querySelector('.app.ghosts-only > .side');
+    return [side ? getComputedStyle(side).display : 'no sidebar', Math.round(document.querySelector('.main').getBoundingClientRect().left),
+            !!document.querySelector('.ghost-roster-head a.ghosts-gear[href="#/settings"]')];
+  });
+  is('Ghosts-only on a desk: no sidebar, the page from the left edge, a gear in the Ghosts header', ['none', 0, true], desk);
+  await browser.evaluate(() => document.querySelector('.ghost-roster-head a.ghosts-gear')?.click());
+  await until(() => browser.evaluate(() => location.hash === '#/settings' && !!document.querySelector('.back-link')));
+  const toSettings = await browser.evaluate(() => [location.hash, (document.querySelector('.back-link')?.textContent || '').replace(/\s+/g, ' ').trim()]);
+  await browser.evaluate(() => document.querySelector('.back-link')?.click());
+  await until(() => browser.evaluate(() => location.hash.startsWith('#/ghosts')));
+  is('...the gear opens Settings, which leads back to Ghosts', ['#/settings', '← Ghosts', true],
+     [...toSettings, await browser.evaluate(() => location.hash.startsWith('#/ghosts'))]);
+  // The composer's placeholder on a phone: "Write to Steady Heron…" was cut at 393, beside three
+  // buttons. A PHONE, not a narrow desk: under a coarse pointer every field is at least 16px (ui.css,
+  // the iOS zoom rule), and at a mouse's 14px the same words fit, so a row run with a mouse passed
+  // over the cut it was written for. Touch is emulated and the row asserts the media query matched.
+  // Measured here by the DOM, not by the canvas the code measures with, so a wrong measurement in
+  // the code cannot pass its own check.
+  const hintFits = () => browser.evaluate(() => {
+    const ta = document.querySelector('.ghost-chat .composer textarea');
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    if (!ta) return { text: '', need: 1, room: 0, coarse };
+    // Each longhand, never `font`: with font-feature-settings set (ui.css) the computed shorthand
+    // is "", and a span given "" measures in the page's font. That is how this row passed over the
+    // cut it exists for: 158px of need, measured in the wrong font, against 169 of room.
+    const cs = getComputedStyle(ta), sp = document.createElement('span');
+    sp.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontFeatureSettings', 'fontVariationSettings', 'letterSpacing', 'wordSpacing']) sp.style[k] = cs[k];
+    sp.textContent = ta.placeholder; document.body.appendChild(sp);
+    const need = sp.getBoundingClientRect().width; sp.remove();
+    return { text: ta.placeholder, need, room: ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), coarse };
+  });
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+  await browser.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .composer textarea')));
+  await sleep(400);
+  const narrow = await hintFits();
+  is("a ghost's composer on a 393 phone: its placeholder fits the box on one line", [true, true, true],
+     [narrow.coarse, narrow.text.length > 0, narrow.need <= narrow.room]);
+  await browser.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await browser.viewport(1280, 800);
+  await sleep(400);
+  const roomy = await hintFits();
+  is('...and on a desk, with room, it still names the ghost', [true, true], [/Steady Heron/.test(roomy.text), roomy.need <= roomy.room]);
   await browser.viewport(393, 852); await browser.evaluate(() => { location.hash = '#/ghosts'; }); await shot('ghosts-only-phone'); await browser.viewport(1280, 800);
   await browser.evaluate(() => { location.hash = '#/map'; });
   await until(() => browser.evaluate(() => location.hash === '#/ghosts'));
