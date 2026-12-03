@@ -11,7 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const labels = ['request is pending then saved without a plaintext trace', 'decline and timeout have distinct exits',
   'store is encrypted and private', 'run injects and masks both streams across chunks',
   'no command or API returns values', 'invalid names are refused', 'forget deletes by name',
-  'an answered request cannot overwrite a saved value', 'work profile and other fleet directories cannot use the secret'];
+  'an answered request cannot overwrite a saved value', 'work profile and other fleet directories cannot use the secret',
+  'a secret ask bypasses the keyboard hold without a value in its push'];
 const results = new Map(labels.map(x => [x, false]));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-secrets-'));
 const fleet = path.join(dir, '.claude-personal/fleet');
@@ -55,6 +56,8 @@ try {
   const a = ask('ACME_API_KEY'); const row = await waitAsk('ACME_API_KEY');
   if (row) {
     const push = spawnSync(process.execPath, ['--input-type=module', '-e', `import {secretPushEvents,pushPayload} from ${JSON.stringify(new URL('../../bin/fleet-serve.mjs', import.meta.url).href)}; console.log(JSON.stringify(pushPayload(secretPushEvents(), 'named')))`], { env, encoding: 'utf8' });
+    const held = spawnSync(process.execPath, ['--input-type=module', '-e', `import {secretPushEvents,holdStep,pushPayload} from ${JSON.stringify(new URL('../../bin/fleet-serve.mjs', import.meta.url).href)}; const events=secretPushEvents(); const step=holdStep([], {events,here:true,now:Math.floor(Date.now()/1000),hold:600,readAt:0,status:()=>undefined}); console.log(JSON.stringify(pushPayload(step.send,'named')))`], { env, encoding: 'utf8' });
+    results.set(labels[9], held.status === 0 && JSON.parse(held.stdout).n === 1 && JSON.parse(held.stdout).kind === 'needs-you' && !held.stdout.includes(value) && !held.stdout.includes(row.why));
     const save = await api('POST', '/api/secrets/answer', { id: row.id, value });
     const replay = await api('POST', '/api/secrets/answer', { id: row.id, value: 'sk-test-acme-replay' });
     const done = await a.done;

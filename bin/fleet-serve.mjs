@@ -2227,7 +2227,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : `${e.sock}/${e.session}`;
   const newer = new Set(events.map(key));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -2239,9 +2239,14 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
   if (expired) log.push(`push: expired ${expired} held after ${hold}s at ${place}`);
   if (seen) log.push(`push: dropped ${seen} held as seen`);
   if (here) {
-    for (const ev of events) keep.push({ ev, at: t });
-    if (events.length) log.push(`push: held ${events.length} — at ${place}`);
-    return { held: keep, send: [], released: 0, log };
+    // A credential request expires while its agent waits. Keyboard activity is not
+    // evidence that its modal was seen; authenticated screen reads still silence it.
+    const urgent = keep.filter(h => h.ev.secret);
+    const ordinary = keep.filter(h => !h.ev.secret);
+    for (const ev of events) (ev.secret ? urgent : ordinary).push({ ev, at: t });
+    const n = events.filter(e => !e.secret).length;
+    if (n) log.push(`push: held ${n} — at ${place}`);
+    return { held: ordinary, send: urgent.map(h => h.ev), released: urgent.length, kept: [...ordinary, ...urgent], log };
   }
   if (keep.length) log.push(`push: released ${keep.length} held — left ${place}`);
   return { held: [], send: [...keep.map(h => h.ev), ...events], released: keep.length, kept: keep, log };
@@ -2287,7 +2292,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); pushHeld = []; return; }
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2352,6 +2357,7 @@ async function pushTick() {
     log(`push: ${s.client} refused with HTTP ${st}`);
   }
   if (sent) pushLastSent = now();
+  else pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
 }
 
 // ── automations (lib/automations.mjs) ──────────────────────────────────────────

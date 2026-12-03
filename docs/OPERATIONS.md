@@ -44,7 +44,8 @@ value into that input, never into chat. Save goes directly to fleet-serve's
 authenticated API; the waiting CLI receives only the outcome. Pending requests
 are polled every five seconds. The existing push channel sends a generic
 needs-you notification when subscribed devices are away, subject to its existing
-quiet, keyboard-presence and debounce settings. Push contains neither the value
+screen-read quiet window and debounce settings. Secret requests bypass keyboard-presence
+holds so the notification can arrive before the waiting command times out. Push contains neither the value
 nor the reason. Requests time out even if fleet-serve is unavailable.
 
 All sessions in the same fleet profile can use a saved name. The socket and session

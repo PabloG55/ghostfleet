@@ -21,6 +21,10 @@ specific to the canonical profile directory; Linux uses a 0600 key file. Work-pr
 paths are refused, including canonicalized paths. Store mutations are locked; answered
 requests cannot be replayed to replace a value.
 
+Secret notifications bypass the keyboard-presence hold: keyboard activity does not
+prove the request modal was seen. Screen reads still suppress notifications. Requests
+held by the debounce or quiet window are retried while pending rather than discarded.
+
 This prevents accidental transcript/context disclosure. It does not prevent an agent
 from deliberately transforming a value to print it, writing a file, sending it over the
 network, or otherwise abusing its same-user authority. See the full operational limits
@@ -104,7 +108,12 @@ full suite was not run. The PR body records the final commands and results.
 
 - Main targeted run: **304 passed, 0 failed, 0 skipped**. The client-version comparison
   was inapplicable before the first feature commit; all functional and build checks ran.
-- Existing push/API regression, with the fixture's opening and closing groups:
-  **62 passed, 0 failed, 0 skipped**.
+- Existing push/API regression, with the fixture's opening and closing groups, rerun
+  together with the secret group after the notification fix:
+  **73 passed, 0 failed, 0 skipped**.
+- The post-commit web/build/version group passed **100 checks**, including the now
+  applicable comparison of client v129 against staging v128.
+- Final pipe/counter/name self-sweeps after adding the notification row:
+  **82 passed, 0 failed, 0 skipped**.
 - `npm run build` succeeded; the committed client and its service-worker hash/version
   were updated together.

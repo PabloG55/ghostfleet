@@ -34533,7 +34533,7 @@ rm -rf "$GM"
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"
 node "$ROOT/test/helpers/secrets.mjs" > "$SC/rows" 2> "$SC/err"
-is "secret helper emits every required row" "9" "$(wc -l < "$SC/rows" | tr -d ' ')"
+is "secret helper emits every required row" "10" "$(wc -l < "$SC/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$SC/rows"
