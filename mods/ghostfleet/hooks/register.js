@@ -498,6 +498,17 @@ const runBounded = ($, argv, ms = IO_MS) =>
 // is refused by exactly the check that refuses `$.prompt.submit`, and takes nothing and changes
 // nothing. Only a HooksError counts; an answer, another error, or no answer within the bound is
 // "a session is bound", which is what this section assumed before it asked.
+//   TWO PROCESSES FAIL IT, AND IT IS THE SAME CHECK IN BOTH. A conversation moved to the
+// background leaves two mods for one slot: the background host's, and the one in the REPL that
+// handed it off, whose pane is now only the screen for that host. That REPL still has a UI, so
+// it could look as if a command list would answer there. It does not. Read in the shipped
+// 2.1.336: both ops go through one gate, which asks the process for its bound session and
+// nothing else. `$.command.list` is that gate followed by the bound session's own commands,
+// never the screen's. The REPL drops its binding when its screen gives the conversation away
+// (seen live: its submit refused in the gate's own words, behind a `.ready` weeks older than
+// the hand-off), and no hook says so (no session.end: its record goes on beating). So a submit
+// refused for want of a session there is confirmed here too. A bound session whose submit
+// failed for another reason passes the gate, and keeps its `.ready`.
 async function sessionUnbound($) {
   const asked = Promise.resolve().then(() => $.command.list()).then(() => false, err => hostRefusal(err))
   return (await bounded($, asked, IO_MS, false)) === true
@@ -782,10 +793,15 @@ async function deliveryStart($) {
     turnRunning = false
     if (sent.length) await resumeSent($, dir, sent)
     // Asked before anything is advertised: a process the host gave no session (a background
-    // host) would otherwise be handed every prompt only to refuse it.
+    // host) would otherwise be handed every prompt only to refuse it. One that has none AND
+    // finds its own pid in `.ready` takes it back: that is a process whose hooks started again
+    // after it handed its conversation off (a reload in the REPL that is now only the screen
+    // for the background host), and the `.ready` its first start wrote would go on drawing
+    // every send into a claim it can only hand back.
     unbound = await sessionUnbound($)
     probedAt = await $.clock.now()
     if (!unbound) await advertise($, dir)
+    else await withdraw($, dir)
     if (poll) poll.cancel()
     poll = $.clock.every(POLL_MS, () => { void deliverTick($) })
   })(), IO_MS * 6, null)

@@ -1362,8 +1362,18 @@ if [ "$USE_MOD" = 1 ]; then
         # a prompt could carry (a quote inside a JSON string is escaped, so the head of the
         # prompt cannot spell this key), and has taken its .ready back, so the next send pastes
         # from the start. This one goes exactly as to a session with no mod.
+        #   AND ITS BUSY IS THE PANE'S. The move leaves two mods on one slot: the background
+        # host's and the REPL's that handed the conversation off, now only that host's screen.
+        # Asked again here, lib/mod-target.mjs names the OTHER record, and `busy` took that
+        # record's word: a state it set before the hand-off, which nothing in a process with no
+        # session ever moves on. A `working` there queued a nudge or a Telegram message behind a
+        # turn that was not running, to wait for a Stop that would not come. The paste goes to
+        # the pane, so the pane says whether a turn is running in it. The prompt is not handed to
+        # that other record either: it would refuse it the same way, and the pane reaches the
+        # conversation whichever process draws it.
         rm -f "$_spool/$_hid.done" 2>/dev/null
         echo "fleet-send: note — the mod in '$SESSION' runs where it cannot submit (Claude Code moved the session to the background); pasting it instead" >&2
+        MOD_SID=""; MOD_STATE=""
         busy && _mod_requeue
         USE_MOD=0
       elif [ -n "$_rcpt" ] && [[ "$_why" == *"a text beginning with / would run a command"* ]]; then

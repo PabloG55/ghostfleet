@@ -6679,8 +6679,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 199 ] && ok "mod: ...and all 199 tests ran" \
-      || bad "mod: ...and all 199 tests ran" ">= 199 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 202 ] && ok "mod: ...and all 202 tests ran" \
+      || bad "mod: ...and all 202 tests ran" ">= 202 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -13315,14 +13315,16 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   cat > "$M/mod" <<'MOD'
 #!/usr/bin/env bash
 # $1 = fleet dir, $2 = turn log, $3 = seconds a turn lasts (a task-slow-* turn, longer)
-dir="$1"; log="$2"; dur="$3"; sid=fm-1; sp="$dir/$sid.handoff"; st=ready; n=0
+# FX_SID: a second copy for the same slot under its own session id, with no pane of its own
+# (a background host's mod beside the one in the pane), which draws nothing.
+dir="$1"; log="$2"; dur="$3"; sid="${FX_SID:-fm-1}"; sp="$dir/$sid.handoff"; st=ready; n=0
 rule='────────────────────────────────────────'
 mkdir -p "$sp"
-rec() { jq -n --arg s "$st" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
-          '{session_id:"fm-1", sock:"cffm", slot:"w1", status:$s, state:$s, source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
-          > "$dir/.fm.tmp" && mv -f "$dir/.fm.tmp" "$dir/$sid.json"; }
+rec() { jq -n --arg s "$st" --arg sid "$sid" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
+          '{session_id:$sid, sock:"cffm", slot:"w1", status:$s, state:$s, source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+          > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
 rec; printf '%s\n' $$ > "$sp/.ready"
-printf '\033[2J\033[H%s\n❯ \n%s\n  status' "$rule" "$rule"; printf '\033[2;3H'
+[ -n "${FX_SID:-}" ] || { printf '\033[2J\033[H%s\n❯ \n%s\n  status' "$rule" "$rule"; printf '\033[2;3H'; }
 while :; do
   rec
   f=""; [ -f "$dir/pause" ] || f="$(ls "$sp" 2>/dev/null | grep -E '^[0-9].*\.json$' | sort | head -1)"
@@ -13484,6 +13486,41 @@ MOD
   mbg "$M/mh2" "bg-mike next" w1 "bg-mike next"
   is "...the next send pastes at once, handing over nothing" "1 0 0" \
      "$(grep -c 'bg-mike next' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mh2" || true) $(grep -rl 'bg-mike' "$MF/fm-1.handoff" 2>/dev/null | grep -c . || true)"
+  # TWO MODS FOR ONE SLOT, BOTH REFUSING. A move to the background leaves two: the host's, and
+  # the one in the REPL that handed the conversation off, whose pane is now only the host's
+  # screen. Each beats and each has its own .ready, and lib/mod-target.mjs hands a send to the
+  # fresher. Seen live: with one .ready taken back by hand, the next send went to the other and
+  # came back "not delivered". The pane here is the screen; the host is a copy with no pane.
+  jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  env FX_SID=fm-2 HOOK=/bin/true bash "$M/mod" "$MF" "$M/turns2" 0.3 >/dev/null 2>&1 & fx2=$!
+  for _ in $(seq 1 30); do [ -s "$MF/fm-2.handoff/.ready" ] && break; sleep 0.1; done
+  mready; : > "$M/turns"; : > "$M/turns2"
+  is "two fresh records for one slot, each with its own .ready" "fm-1 fm-2" \
+     "$(for s in fm-1 fm-2; do [ "$(cat "$MF/$s.handoff/.ready" 2>/dev/null)" = "$(jq -r .mod.pid "$MF/$s.json" 2>/dev/null)" ] && printf '%s ' "$s"; done | sed 's/ $//')"
+  mbg "$M/mt1" "two-november" w1 "two-november"
+  mbg "$M/mt2" "two-oscar" w1 "two-oscar"
+  is "...a send is pasted, and so is the next, handed back by the other record" "1 1 1 1" \
+     "$(grep -c 'two-november' <<< "$(mpane)" || true) $(grep -c 'two-oscar' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mt1" || true) $(grep -c 'cannot submit' "$M/mt2" || true)"
+  is "...neither is reported as a failure" "0" "$(grep -c 'not delivered' <<< "$(cat "$M/mt1" "$M/mt2")" || true)"
+  is "...and neither record keeps its .ready, so the slot has no target" "0 0 1" \
+     "$([ -e "$MF/fm-1.handoff/.ready" ] && echo 1 || echo 0) $([ -e "$MF/fm-2.handoff/.ready" ] && echo 1 || echo 0) $(node "$ROOT/lib/mod-target.mjs" "$MF" cffm w1 >/dev/null 2>&1; echo $?)"
+  is "...and nothing ran through either mod" "|" "$(mturns)|$(tr '\n' '|' < "$M/turns2" 2>/dev/null)"
+  kill "$fx2" 2>/dev/null; wait "$fx2" 2>/dev/null
+  rm -f "${MF:?}/fm-2.json"; rm -rf "${MF:?}/fm-2.handoff"
+  # ...AND THE BUSY OF THAT PASTE IS THE PANE'S. Asked again, mod-target names the other record,
+  # whose state nothing moves on in a process with no session: a `working` from before the
+  # hand-off. Read for busy, it queued a nudge (or a Telegram message) behind a turn that was not
+  # running, to wait for a Stop that would not come. The pane is idle, so it is pasted.
+  jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  mkdir -p "$MF/fm-3.handoff"; printf '%s\n' "$$" > "$MF/fm-3.handoff/.ready"
+  jq -n --argjson pid "$$" --argjson hb "$(( ($(date +%s) - 60) * 1000 ))" \
+     '{session_id:"fm-3", sock:"cffm", slot:"w1", status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+     > "$MF/fm-3.json"
+  mready; : > "$M/turns"
+  mbg "$M/mt3" "two-papa" --nudge w1 "two-papa"
+  is "...a nudge handed back beside a record that says working is pasted, not queued" "1 1 0" \
+     "$(grep -c 'two-papa' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mt3" || true) $(grep -c 'queued' "$M/mt3" || true)"
+  rm -f "${MF:?}/fm-3.json" "${MF:?}/cffm.w1.queue"; rm -rf "${MF:?}/fm-3.handoff"
   rm -f "$MF/bghost"; jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
   # The other direction: the host's very words, and a prompt whose head spells the field, in a
   # receipt without it: a failure, exit 1, nothing pasted.

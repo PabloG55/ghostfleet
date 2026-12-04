@@ -23,11 +23,13 @@ const BASE = { session_id: ID, sock: 'cf-acme-api', slot: 'w1', status: 'idle', 
 // harness skips a mock that throws, so a refusal is modelled by passing the call down, where
 // the engine refuses it with a HooksError of its own ("no implementation for ..."): the name is
 // what the mod reads, and the host's words are never the prompt's. `refuse`: a bound session's
-// submit refused the same way, for the refusals that are not the background host's.
-type World = { files: Map<string, string>; runs: string[][]; stall: boolean; submitted: any[]; commands: any[]; order: string[]; hang: Set<string>; takeBack: string; code: Record<string, string> | null; codeGate: Promise<void> | null; unbound: boolean; refuse: boolean; lists: number }
+// submit refused the same way, for the refusals that are not the background host's. `drop`: a
+// submit a hook dropped (the engine answers `{ drop }`). `listHang`: a command list that never
+// answers, as a host too busy to reply within the mod's bound.
+type World = { files: Map<string, string>; runs: string[][]; stall: boolean; submitted: any[]; commands: any[]; order: string[]; hang: Set<string>; takeBack: string; code: Record<string, string> | null; codeGate: Promise<void> | null; unbound: boolean; refuse: boolean; lists: number; drop: string; listHang: boolean }
 
 function world(on: any, env: Record<string, string> = {}, record: object | null = BASE): World {
-  const w: World = { files: new Map(), runs: [], stall: false, submitted: [], commands: [], order: [], hang: new Set(), takeBack: '', code: null, codeGate: null, unbound: false, refuse: false, lists: 0 }
+  const w: World = { files: new Map(), runs: [], stall: false, submitted: [], commands: [], order: [], hang: new Set(), takeBack: '', code: null, codeGate: null, unbound: false, refuse: false, lists: 0, drop: '', listHang: false }
   const codeAt = (p: string) => (w.code && /\/hooks\/[^/]+$/.test(p) ? w.code[p.slice(p.lastIndexOf('/') + 1)] : undefined)
   if (record) w.files.set(FILE, JSON.stringify(record))
   mock.env(on, { CLAUDE_FLEET_DIR: DIR, HOME: '/home/u', ...env })
@@ -70,10 +72,11 @@ function world(on: any, env: Record<string, string> = {}, record: object | null 
   })
   on('prompt.submit', (_$: any, e: any, next: any) => {
     if (w.unbound || w.refuse) return next(e)
+    if (w.drop) return { drop: w.drop }
     w.submitted.push(e); w.order.push(`submit ${e.text}`); return { text: e.text }
   })
   on('command.register', (_$: any, e: any) => ({ value: { command: e.name } }))
-  on('command.list', (_$: any, e: any, next: any) => { w.lists++; return w.unbound ? next(e) : { value: [] } })
+  on('command.list', (_$: any, e: any, next: any) => { w.lists++; return w.listHang ? new Promise(() => {}) : w.unbound ? next(e) : { value: [] } })
   // A slash command the plugin runs: it runs and answers no text, as a skill does (its turn
   // follows). `no-such` is left unanswered, and the harness rejects that run as the host
   // rejects an unknown name (measured: "$.command.run: no command named /x in this session").
@@ -659,6 +662,96 @@ test('any other refusal of a submit is reported as before, and the mod goes on a
   w.files.set(...entry('2000-1', 'again'))
   await clock.advance(500)
   expect(w.submitted.map(e => e.text)).toEqual(['again'])
+})
+
+// ── THE REPL THAT HANDED ITS CONVERSATION OFF ───────────────────────────────
+// A move to the background leaves a second mod on the slot: the one in the REPL whose pane is now
+// only the background host's screen. It started with a session, advertised, and delivered; then
+// its screen gave the conversation away and the binding went with it, and no hook said so. Seen
+// live: it took the next prompt and bounced it, as the host had. Read in the shipped 2.1.336,
+// `$.command.list` passes the same gate as `$.prompt.submit` (the bound session's commands, never
+// the screen's), so the REPL fails the probe too, at the moment its submit is refused.
+test('the REPL that handed its conversation off withdraws at its first refused submit, asking the gate then', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  w.files.set(...entry('1000-1', 'an ordinary prompt'))
+  await clock.advance(500)
+  await $.turn.start({ text: 'an ordinary prompt', turnId: 't1' })
+  await $.turn.complete(complete('answer') as any)
+  await clock.advance(60_000)
+  const asked = w.lists
+  w.unbound = true                         // the hand-off: nothing tells the mod
+  w.files.set(...entry('2000-1', 'from the phone'))
+  await clock.advance(500)
+  const r = json(w, `${SPOOL}/2000-1.done`)
+  expect(r).toEqual(expect.objectContaining({ id: '2000-1', submitted: false, head: 'from the phone' }))
+  // Asked at the refusal, not remembered from a start that had a session.
+  expect(w.lists).toBeGreaterThan(asked)
+  expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(false)
+  expect(w.submitted.map(e => e.text)).toEqual(['an ordinary prompt'])
+})
+
+// Its hooks can start again after the hand-off (a reload in that REPL). The start finds no session
+// and writes no `.ready`, but the one its first start wrote names the same pid, so a sender takes
+// it for a target: every send would be claimed only to be handed back. It is taken back at start.
+test('a process whose hooks start again after the hand-off takes back the .ready it left, and only its own', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  expect(w.files.get(`${SPOOL}/.drafts`)).toBe('4242\n')
+  w.unbound = true
+  await start($)
+  expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(false)
+  // Another process's advertisement is that process's to withdraw.
+  w.files.set(`${SPOOL}/.ready`, '777\n')
+  await start($)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('777\n')
+  // A sender that read a .ready a moment before still has its prompt handed back at once.
+  w.files.set(...entry('1000-1', 'wake up'))
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/1000-1.done`)).toEqual(expect.objectContaining({ submitted: false, head: 'wake up' }))
+  expect(w.submitted).toEqual([])
+})
+
+// THE OTHER DIRECTION. A bound session whose submit is lost for another reason keeps its `.ready`
+// and reports the failure as before: a hook's drop is no refusal, so the gate is not even asked,
+// and a refusal the gate does not confirm within its bound (a host too busy to answer) is not
+// taken for a hand-off. Withdrawn there, the slot would lose its mod to one slow answer.
+test('a submit lost for another reason keeps .ready: a hook\'s drop, and a refusal the gate does not confirm', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  const asked = w.lists
+  w.drop = 'refused by a hook'
+  w.files.set(...entry('1000-1', 'wake up'))
+  await clock.advance(500)
+  const d = json(w, `${SPOOL}/1000-1.done`)
+  expect(d).toEqual(expect.objectContaining({ id: '1000-1', dropped: 'refused by a hook', head: 'wake up' }))
+  expect('submitted' in d).toBe(false)
+  expect(w.lists).toBe(asked)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  w.drop = ''
+  w.refuse = true
+  w.listHang = true
+  w.files.set(...entry('2000-1', 'again'))
+  await clock.advance(500)
+  await clock.advance(2_000)
+  const r = json(w, `${SPOOL}/2000-1.done`)
+  expect(r.error).toContain('prompt.submit')
+  expect('submitted' in r).toBe(false)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  expect(w.files.get(`${SPOOL}/.drafts`)).toBe('4242\n')
+  // ...and it goes on taking prompts.
+  w.refuse = false
+  w.listHang = false
+  w.files.set(...entry('3000-1', 'third'))
+  await clock.advance(500)
+  expect(w.submitted.map(e => e.text)).toEqual(['third'])
 })
 
 test('the host\'s refusal is read by its shape, never by its words', () => {
