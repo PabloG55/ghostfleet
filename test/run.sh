@@ -29369,7 +29369,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-find.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -32698,6 +32698,124 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command 
   rm -rf "${KCD:?}"
 else
   skip "the fleet's memory" "node, git, tmux or jq missing"
+fi
+
+# ── search by meaning: fleet-find and fleet-know find --semantic ─────────────
+# The plumbing, proved on a STUB embedder (lib/semantic.mjs stubEmbedder): a bag of words with a
+# small word → concept table, so "alquiler" can be made to mean "rent" and a cross-language ranking
+# asserted without the model. The suite never downloads it — CLAUDE_FLEET_SEMANTIC_HOME is an
+# empty folder, so with the stub switched off the runtime is simply not installed, which is
+# itself one of the rows. What the stub cannot prove is relevance on real text: that was measured
+# against the real model, and the numbers are in the PR that added this.
+group "search by meaning: fleet-find and fleet-know --semantic, on a stub embedder"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mktemp -d "$TEST_RUNS.$$.sem.XXXXXX")" && [ -d "$SMD" ]; then
+  mkdir -p "$SMD/notes/home" "$SMD/none" "$SMD/home/.claude-personal/fleet/know-peers" "$SMD/home/.claude/fleet" "$SMD/home/.claude-class/fleet" "$SMD/home/.config/ghostfleet"
+  printf '{"alquiler":"rent","rent":"rent","lease":"rent","casa":"home","flat":"home","gym":"fitness","workout":"fitness","training":"fitness"}' > "$SMD/syn.json"
+  sem() { env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_PROFILE \
+            -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u GHOSTFLEET_SERVE_CONFIG -u CLAUDE_FLEET_SEMANTIC_PROFILES \
+            HOME="$SMD/home" CLAUDE_FLEET_KNOW_MACHINE=laptop CLAUDE_FLEET_SEMANTIC_HOME="$SMD/none" \
+            CLAUDE_FLEET_SEMANTIC_CACHE="$SMD/cache" CLAUDE_FLEET_SEMANTIC_STUB="$SMD/syn.json" "$@"; }
+  ff() { sem "$ROOT/bin/fleet-find" "$@"; }
+  # ── a folder of markdown ──
+  printf '# Housing\n\nThe lease on the flat, and the monthly rent.\n\n## Bills\n\nGroceries and the phone bill.\n' > "$SMD/notes/home/housing.md"
+  FILL="$(printf 'stretch %.0s' $(seq 1 40))"
+  printf '# Training\n\nGym sessions and the workout plan.\n\n## Recovery\n\nSleep and %s [private]\n' "$FILL" > "$SMD/notes/training.md"
+  printf '# toolbox\n\nRelease checklist for the toolbox CLI.\n\n```sh\n# not a heading, a comment in a fence\n```\n' > "$SMD/notes/toolbox.md"
+  # The two digests, reached through links with ordinary names: refused by what they point at.
+  printf '# Inbox\n\ngym rent lease workout alquiler casa\n' > "$SMD/.mail-work-digest.json"
+  printf '# Chat\n\ngym rent lease workout alquiler casa\n' > "$SMD/.chat-work-digest.json"
+  ln -s ../.mail-work-digest.json "$SMD/notes/inbox.md"; ln -s ../.chat-work-digest.json "$SMD/notes/chat.md"
+  F1="$(ff "$SMD/notes" "el alquiler de la casa" --json)"
+  is "fleet-find: the first run indexes every section already there"   "5 5" "$(jq -r '"\(.index.sections) \(.index.embedded)"' <<< "$F1")"
+  is "...a # inside a code fence is not a heading"                     "1" "$(jq -r '[.results[] | select(.path == "toolbox.md")] | length' <<< "$F1")"
+  is "...a Spanish question finds the English note that means it"      "home/housing.md:1" "$(jq -r '.results[0] | "\(.path):\(.line)"' <<< "$F1")"
+  is "...and the two digests are never read, whatever they are linked as" "0" "$(jq -r '[.results[] | select(.path | test("inbox|chat"))] | length' <<< "$F1")"
+  is "...the answer's shape: path, heading, line, snippet, score"      "folder,index,query,results|heading,line,path,score,snippet" \
+     "$(jq -r '"\(keys | join(","))|\(.results[0] | keys | join(","))"' <<< "$F1")"
+  is "...--top cuts the list"                                          "2" "$(ff "$SMD/notes" rent --json --top 2 | jq -r '.results | length')"
+  is "a second run embeds nothing"                                     "0" "$(ff "$SMD/notes" rent --json | jq -r '.index.embedded')"
+  PRV="$(ff "$SMD/notes" sleep stretch --json)"
+  is "a [private] section keeps its mark, past the end of its snippet" "true|no" \
+     "$(jq -r '(.results[] | select(.line == 5 and .path == "training.md") | .private | tostring) + "|" + (if (.results[] | select(.line == 5 and .path == "training.md") | .snippet | test("private")) then "yes" else "no" end)' <<< "$PRV")"
+  is "...and the text answer says [private] on that row"               "1" "$(grep -c 'training.md:5.*\[private\]' <<< "$(ff "$SMD/notes" sleep stretch)" || true)"
+  printf '# Housing\n\nThe lease on the flat, and the monthly rent.\n\n## Bills\n\nGroceries, the phone bill and electricity.\n' > "$SMD/notes/home/housing.md"
+  F2="$(ff "$SMD/notes" electricity --json)"
+  is "a changed section is embedded again, and only that one"          "1 5" "$(jq -r '"\(.index.embedded) \(.index.sections)"' <<< "$F2")"
+  is "...and its new words are what it is found by"                    "home/housing.md:5 yes" "$(jq -r '.results[0] | "\(.path):\(.line) \(if .score > 0 then "yes" else "no" end)"' <<< "$F2")"
+  rm -f "$SMD/notes/toolbox.md"
+  F3="$(ff "$SMD/notes" release checklist --json)"
+  is "a removed file is dropped from the index and from every answer"  "1 4 0" "$(jq -r '"\(.index.dropped) \(.index.sections) \([.results[] | select(.path == "toolbox.md")] | length)"' <<< "$F3")"
+  NI="$(env -u CLAUDE_FLEET_SEMANTIC_STUB CLAUDE_FLEET_SEMANTIC_HOME="$SMD/none" CLAUDE_FLEET_SEMANTIC_CACHE="$SMD/cache" "$ROOT/bin/fleet-find" "$SMD/notes" rent 2>"$SMD/ni.err")"; NIRC=$?
+  is "without the optional runtime: exit 3, nothing on stdout"         "3|" "$NIRC|$NI"
+  is "...and one plain line saying how to enable it"                   "1 1" "$(wc -l < "$SMD/ni.err" | tr -d ' ') $(grep -c 'fleet-find --install' "$SMD/ni.err" || true)"
+  # ── the fleet's memory ──
+  T=1780000000000
+  ev() { printf '{"id":"%s","v":1,"t":%s,"rec":%s,"kind":"prompt","machine":"%s","profile":"%s","project":"%s","src":{"slot":"master"},"f":{"text":"%s"}%s}\n' \
+           "$1" "$((T + $2))" "$((T + $2))" "$3" "$4" "$5" "$6" "${7:-}"; }
+  KP="$SMD/home/.claude-personal/fleet"
+  { ev k1 1000 laptop personal scratch "add a workout timer to the training screen"
+    ev k2 2000 laptop personal scratch "the monthly rent for the flat"
+    ev k3 3000 laptop personal scratch "the deploy runs from the release branch only"
+    ev k4 4000 laptop personal scratch "log every gym session with sets and reps" ',"priv":"private"'
+    ev k5 5000 laptop personal scratch "deploy notes for the release"; } > "$KP/know.jsonl"
+  # The work profile's own log, with a line that CLAIMS to be personal: only the file's profile stops it.
+  ev w1 1000 laptop personal acme-api "workout tracker for the gym floor" > "$SMD/home/.claude/fleet/know.jsonl"
+  # A paired machine's work fleet, cached inside the personal profile's folder: only the event's profile stops it.
+  ev v1 1000 vm work billing-svc "gym membership workout billing" > "$KP/know-peers/vm.jsonl"
+  # A paired machine LABELLED work whose events say personal: only the label stops it.
+  ev s1 1000 studio-work personal toolbox "gym workout planner" > "$KP/know-peers/studio-work.jsonl"
+  ev c1 1000 laptop class acme-web "fitness class workout homework" > "$SMD/home/.claude-class/fleet/know.jsonl"
+  printf '{"self":"laptop","peers":[{"id":"p1","key":"vm","label":"vm","out":"x","in":"x","url":"http://127.0.0.1:9"},{"id":"p2","key":"studio-work","label":"studio · work","out":"x","in":"x","url":"http://127.0.0.1:9"}]}\n' > "$SMD/home/.config/ghostfleet/serve-peers.json"
+  kn() { sem "$ROOT/bin/fleet-know" --no-sync "$@"; }
+  K1="$(kn index --json)"
+  is "fleet-know index: the first run embeds everything already recorded"  "5 5" "$(jq -r '"\(.events) \(.embedded)"' <<< "$K1")"
+  is "...from the personal profile alone, by default"                  "personal" "$(jq -r '.profiles | join(",")' <<< "$K1")"
+  is "...and again, nothing"                                           "0" "$(kn index --json | jq -r '.embedded')"
+  ev k6 6000 laptop personal scratch "stretching routine after the gym" >> "$KP/know.jsonl"
+  KS="$(kn find --semantic gym workout --json)"
+  is "a new event is embedded by the next query"                       "1" "$(jq -r '.semantic.embedded' <<< "$KS")"
+  is "...which finds it"                                               "1" "$(jq -r '[.rows[] | select(.id == "k6")] | length' <<< "$KS")"
+  is "rows are find's own, plus a score"                               "$(kn find deploy --json | jq -r '.rows[0] | keys + ["score"] | sort | join(",")')" \
+     "$(jq -r '.rows[0] | keys | join(",")' <<< "$KS")"
+  is "a [private] event stays private"                                 "private" "$(jq -r '.rows[] | select(.id == "k4") | .mode' <<< "$KS")"
+  is "...and says so in the text"                                      "1" "$(grep -c 'k4$' <<< "$(kn find --semantic gym workout | grep -F '[private]')" || true)"
+  KW="$(sem env CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout --json)"
+  is "work, listed in the switch, is refused and said to be"           "personal,class|work" "$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.refused | join(","))"' <<< "$KW")"
+  is "...the work profile's log is not read, whatever a line claims"   "0" "$(jq -r '[.rows[] | select(.id == "w1")] | length' <<< "$KW")"
+  is "...a paired machine's work fleet is not read"                    "0" "$(jq -r '[.rows[] | select(.id == "v1")] | length' <<< "$KW")"
+  is "...a paired machine labelled work is not read"                   "0" "$(jq -r '[.rows[] | select(.id == "s1")] | length' <<< "$KW")"
+  is "...while a profile the switch names is"                          "1" "$(jq -r '[.rows[] | select(.id == "c1")] | length' <<< "$KW")"
+  printf '{"profiles": ["personal", "class"]}\n' > "$SMD/home/.config/ghostfleet/semantic.json"
+  is "the switch is a config file, not a code change"                  "1" "$(kn find --semantic gym workout --json | jq -r '[.rows[] | select(.id == "c1")] | length')"
+  rm -f "$SMD/home/.config/ghostfleet/semantic.json"
+  is "...and without it, that profile is not searched"                 "0" "$(kn find --semantic gym workout --json | jq -r '[.rows[] | select(.id == "c1")] | length')"
+  KT="$(kn find gym app --json)"
+  is "find: no word match, so the nearest by meaning follow"           "0 yes" "$(jq -r '"\(.meaning.words) \(if ([.rows[] | select(.match == "meaning" and .score != null)] | length) > 0 then "yes" else "no" end)"' <<< "$KT")"
+  is "...and with nothing near enough, the answer is find's own, unchanged" 'not recorded: no event mentions "volcano eruption"' \
+     "$(kn find volcano eruption 2>&1)"
+  is "...two word matches are still thin"                              "2" "$(kn find release --json | jq -r '.meaning.words')"
+  ev k7 7000 laptop personal scratch "release day for the scratch app" >> "$KP/know.jsonl"
+  is "...three are not: the words keep the page"                       "null 3" "$(kn find release --json | jq -r '"\(.meaning) \(.total)"')"
+  NK="$(env -u CLAUDE_FLEET_SEMANTIC_STUB CLAUDE_FLEET_SEMANTIC_HOME="$SMD/none" CLAUDE_FLEET_SEMANTIC_CACHE="$SMD/cache" HOME="$SMD/home" \
+         CLAUDE_FLEET_KNOW_MACHINE=laptop "$ROOT/bin/fleet-know" --no-sync find gym app 2>&1)"; NKRC=$?
+  is "without the runtime, a thin find answers as it always did"       '0|not recorded: no event mentions "gym app"' "$NKRC|$NK"
+  env -u CLAUDE_FLEET_SEMANTIC_STUB CLAUDE_FLEET_SEMANTIC_HOME="$SMD/none" CLAUDE_FLEET_SEMANTIC_CACHE="$SMD/cache" HOME="$SMD/home" \
+    "$ROOT/bin/fleet-know" --no-sync find --semantic gym app >/dev/null 2>"$SMD/nk.err"; NKRC=$?
+  is "...and --semantic says how to enable it, exit 3"                 "3 1" "$NKRC $(grep -c 'fleet-find --install' "$SMD/nk.err" || true)"
+  # An emoji at the snippet's cut: half a surrogate pair is JSON that jq refuses, and one row of it
+  # made a whole answer unreadable. So these two are read by jq, as the MCP tool's caller would.
+  ev k9 9000 laptop personal scratch "$(printf 'a%.0s' $(seq 1 159))😀 gym workout" >> "$KP/know.jsonl"
+  is "an emoji at the cut leaves the JSON answer readable"            "k9" \
+     "$(kn find --semantic gym workout --top 50 --json | jq -r '.rows[] | select(.id == "k9") | .id' 2>&1)"
+  printf '# Long\n\n%s😀 more words\n' "$(printf 'b%.0s' $(seq 1 199))" > "$SMD/notes/long.md"
+  is "...and fleet-find's too"                                        "long.md" \
+     "$(ff "$SMD/notes" more words --top 50 --json | jq -r '.results[] | select(.path == "long.md") | .path' 2>&1)"
+  is "fleet_know's semantic mode reaches the CLI as --semantic"        'find --semantic -- gym app|find -- gym app' \
+     "$(cd "$ROOT" && node --input-type=module -e 'const D = await import("./mcp/fleet-dispatch.mjs"); console.log(process.argv.slice(1).map(x => D.plan("fleet_know", JSON.parse(x)).args.slice(2).join(" ")).join("|"));' \
+        '{"find":"gym app","semantic":true}' '{"find":"gym app"}' 2>&1)"
+  rm -rf "${SMD:?}"
+else
+  skip "search by meaning" "node or jq missing, or mktemp failed"
 fi
 
 # ── Telegram: the tool guard ─────────────────────────────────────────────────

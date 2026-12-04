@@ -9,7 +9,16 @@
 //                                      <project> may be name, name@machine or name/profile
 //   fleet-know waiting                 everything waiting on the owner, every project
 //   fleet-know touched <path>          which sessions touched a file, and the PRs it went into
-//   fleet-know find <text…>            the RAW events, not only the graph (see lib/know.mjs)
+//   fleet-know find <text…>            the RAW events, not only the graph (see lib/know.mjs). When
+//                                      fewer than 3 events hold every word, the events nearest in
+//                                      MEANING follow, each with a score (lib/know-semantic.mjs) —
+//                                      once the optional runtime is installed: fleet-find --install
+//   fleet-know find --semantic <text…> by meaning only, ranked, every row with a score; a question
+//                                      in one language finds events written in another
+//   fleet-know index                   embed every recorded event not embedded yet (the first run:
+//                                      all of them). Which profiles: ~/.config/ghostfleet/semantic.json
+//                                      {"profiles": [...]}, default personal; a work fleet is never
+//                                      indexed, whatever it says
 //   fleet-know rule list [<project>]   the standing rules that apply, most specific first
 //   fleet-know fact <project> <key>    one keyed fact; "not recorded" when nothing holds now
 //   fleet-know reads [--since <time>]  what was asked of the memory, zero-hit questions first
@@ -21,6 +30,7 @@
 //   --at <time>        as it stood then (ISO, epoch, or "3d ago"); default now
 //   --known-at <time>  as it was KNOWN then (what had been recorded by that time)
 //   --json             data, not text (the fleet_know MCP tool reads this)
+//   --top <n>          with find: how many rows (default 20)
 //   --no-sync          do not ask paired machines; read their last fetched state
 //   --trusted          on a project's page: only what the owner or a lead said
 //   --all              on a project's page: decisions from workers too (the page lists the owner's
@@ -72,9 +82,9 @@ const flags = {};
 const pos = [];
 for (let i = 0; i < args.length; i++) {
   const x = args[i];
-  if (x === '--json' || x === '--check' || x === '--off' || x === '--no-sync' || x === '--trusted' || x === '--all' || x === '--purge' || x === '--dry-run') flags[x.slice(2)] = true;
+  if (x === '--json' || x === '--check' || x === '--off' || x === '--no-sync' || x === '--trusted' || x === '--all' || x === '--purge' || x === '--dry-run' || x === '--semantic') flags[x.slice(2)] = true;
   else if (x === '-h' || x === '--help') flags.help = true;
-  else if (['--at', '--known-at', '--why', '--profile', '--scope', '--quote', '--supersedes', '--words', '--reason', '--since', '--until', '--via'].includes(x)) { flags[x.slice(2)] = args[++i]; if (flags[x.slice(2)] === undefined) die(`${x} needs a value`); }
+  else if (['--at', '--known-at', '--why', '--profile', '--scope', '--quote', '--supersedes', '--words', '--reason', '--since', '--until', '--via', '--top'].includes(x)) { flags[x.slice(2)] = args[++i]; if (flags[x.slice(2)] === undefined) die(`${x} needs a value`); }
   else if (x === '--') { pos.push(...args.slice(i + 1)); break; }
   else if (x.startsWith('--')) die(`unknown option ${x} (fleet-know --help)`);
   else pos.push(x);
@@ -182,11 +192,52 @@ switch (verb) {
   case 'find': {
     const q = pos.slice(1).join(' ');
     if (!q.trim()) die('find <text>');
+    const top = flags.top === undefined ? 20 : Number(flags.top);
+    if (!Number.isInteger(top) || top < 1) die('--top takes a whole number, at least 1');
     const v = await getView();
-    const r = K.find(v, q, { at });
+    // Imported here, like backfill's: a word search that is not thin never loads it.
+    const KS = () => import('../lib/know-semantic.mjs');
+    const progress = (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); };
+    const privNote = (rows) => (rows.some(x => x.mode === 'private') ? { note: PRIV_JSON } : {});
+    if (flags.semantic) {
+      const M = await KS();
+      const m = await M.meaning(v, q, { at, top, progress });
+      if (!m) { process.stderr.write((await import('../lib/semantic.mjs')).HOWTO + '\n'); process.exit(3); }
+      noted('find.semantic', q, m.rows.length);
+      out(M.renderMeaning(m, now), { query: q, total: m.rows.length, rows: m.rows, semantic: { profiles: m.profiles, refused: m.refused, events: m.events, embedded: m.embedded, pending: m.pending }, ...privNote(m.rows) });
+      break;
+    }
+    const r = K.find(v, q, { at, limit: top });
     noted('find', q, r.total);
-    out(K.renderFind(r, now), { ...r, ...(r.rows.some(x => x.mode === 'private') ? { note: PRIV_JSON } : {}) });
+    // THIN: the words found fewer than M.THIN events, so the nearest by meaning follow them. Not
+    // installed is silence here — find answers exactly as it did before there was a meaning to ask.
+    const M = await KS();
+    const m = r.total < M.THIN
+      ? await M.meaning(v, q, { at, top: Math.max(1, top - r.rows.length), budget: M.FALLBACK_BUDGET, floor: M.FLOOR, skip: new Set(r.rows.map(x => x.id)), progress })
+      : null;
+    if (!m) { out(K.renderFind(r, now), { ...r, ...privNote(r.rows) }); break; }
+    const rows = r.rows.concat(m.rows.map(x => ({ ...x, match: 'meaning' })));
+    // Nothing near enough, and nothing left to embed: the page is the word search's, unchanged.
+    const said = m.rows.length || m.pending ? `\n${M.renderMeaning(m, now, { header: `by meaning (${r.total ? `only ${r.total} event${r.total === 1 ? '' : 's'} held` : 'no event held'} every word):` })}` : '';
+    out(`${K.renderFind(r, now)}${said}`,
+      { ...r, rows, meaning: { thin: M.THIN, floor: M.FLOOR, words: r.total, added: m.rows.length, embedded: m.embedded, pending: m.pending }, ...privNote(rows) });
     break;
+  }
+  case 'index': {
+    if (pos.length > 1) die('index (takes no arguments; which profiles: ~/.config/ghostfleet/semantic.json)');
+    const M = await import('../lib/know-semantic.mjs');
+    const S = await import('../lib/semantic.mjs');
+    const t0 = Date.now();
+    const emb = await S.loadEmbedder({ progress: (s) => process.stderr.write(`fleet-know: ${s}\n`) });
+    if (!emb) { process.stderr.write(S.HOWTO + '\n'); process.exit(3); }
+    const v = await K.view({ sync: false });
+    const sc = M.scope();
+    const items = M.memoryItems(v, { sc });
+    const r = await M.refresh(items, emb, { compactAt: 1, progress: (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); } });
+    const texts = new Set(items.map(x => x.h)).size, ms = Date.now() - t0;
+    out(`${sc.profiles.join(', ') || '(no profile)'}: ${items.length} events, ${texts} distinct texts; embedded ${r.embedded} now${r.busy ? ' (another search holds the index: try again)' : ''}, in ${(ms / 1000).toFixed(1)}s. Index: ${M.storeDir()}${sc.refused.length ? `\nnot indexed: ${sc.refused.join(', ')} — a work fleet is never indexed` : ''}`,
+      { profiles: sc.profiles, refused: sc.refused, from: sc.from, events: items.length, texts, embedded: r.embedded, pending: r.pending, busy: r.busy, ms, dir: M.storeDir() });
+    process.exit(r.busy ? 1 : 0);
   }
   case 'history': {
     if (!pos[1] || pos.length > 2) die('history <project> [--since <date>] [--until <date>]');

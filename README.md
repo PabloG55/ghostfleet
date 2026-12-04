@@ -404,6 +404,10 @@ window — and if you use zellij, it stays a single pane instead of commandeerin
   from the PRs, ledgers, manifests and commits the machine already has, at the times they happened.
   `fleet-know privacy <project> private|exclude` (also a project setting, `know`) keeps a
   project from a model vendor or out of the record.
+- **`fleet-find`** searches a folder of markdown **by meaning**, and `fleet-know find` falls back
+  to meaning when its words are thin (`--semantic` for meaning alone). It uses a multilingual model
+  that runs on this machine, so nothing you search leaves it. Optional: `fleet-find --install`
+  ([docs/MEMORY.md](docs/MEMORY.md#searching-by-meaning)).
 - **`claude-here`** is what each session runs, so sessions resume by checkout. If a
   conversation was registered as a Claude Code **background agent** (e.g. it was
   backgrounded, or created by a bg workflow), a plain `--resume` is refused with
