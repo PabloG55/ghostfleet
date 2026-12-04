@@ -1139,8 +1139,6 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
       await until(() => browser.evaluate(() => !!document.querySelector('.ghost-pane-guard .btn.ghost-use')), 8000);
       await docShot('desk-1440-ask-first'); await docShot('phone-393-ask-first');
-      await browser.evaluate(() => document.querySelector('.ghost-pane-guard .ghost-allows')?.scrollIntoView({ block: 'end' }));
-      await docShot('phone-393-ask-first-rules');
       await browser.evaluate(() => document.querySelector('#ghost-tab-basics')?.click());
       await docShot('phone-393-edit');
     }

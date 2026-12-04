@@ -134,7 +134,7 @@ helper needs, which the owner never sees. A role the owner typed in the introduc
 their words, so its first sentence becomes the line. A ghost with no line yet is told, in its
 CLAUDE.md, to write its own.
 
-**Edit** has two tabs. **Basics** has the ghost's name, its colour, its model and what it does.
+**Edit** has three tabs. **Basics** has the ghost's name, its colour, its model and what it does.
 The model is three words, **Fast**, **Balanced** and **Smartest**, each over its model's name
 (Haiku, Sonnet, Opus), with the one it runs on now lit. Save moves it through `fleet_model`, only
 when another is picked; a ghost at work moves when it finishes what it is doing, and the sheet says
@@ -147,8 +147,10 @@ were.
 minutes"), and the keys it was given, by their friendly names. The what is the routine's `--about`;
 a routine made without one shows the label its prompt opens with, or its first sentence. A routine
 or the check-in can be removed, behind a confirm; nothing is made here, and with nothing on a
-schedule the tab says to ask the ghost in the chat. The two tabs are one box, so a switch moves
-nothing. **Remove this ghost** is at the foot of Basics, behind a confirm that says what happens:
+schedule the tab says to ask the ghost in the chat. Under them are the **skills** it wrote for
+itself (see [Skills](#skills)), each by name with what it does, and removable. **Ask me first**, the
+tab between them, is what the ghost stops and asks about (see [Ask me first](#ask-me-first)). The
+three tabs are one box, so a switch moves nothing. **Remove this ghost** is at the foot of Basics, behind a confirm that says what happens:
 it stops and leaves the list, and its folder is set aside, not deleted.
 
 In Ghosts-only the app is called **Ghosts**: in the header, the drawer and the tab. On a phone the
@@ -200,6 +202,79 @@ the work profile, which keeps no secrets, a key question is refused when the gho
 after the owner has typed the key: the ghost is told not to ask for it in the chat.
 
 The keys appear in Settings under **Keys**, by their readable names, where each can be deleted.
+
+## Ask me first
+
+A ghost does a great deal on its own: it runs commands, reads and writes files, calls web
+addresses and uses the apps it is connected to. **Ask me first** is what it stops and asks the
+owner about before doing it. The machine decides, not the ghost's instructions: a `PreToolUse`
+hook in the ghost's own `.claude/settings.json` (`hooks/fleet-ghost-guard.mjs`) reads every tool
+call before it runs, and a call that needs the owner is **held**: it does not run, and the ghost is
+told why.
+
+Edit has it as a tab of its own, between Basics and Routines. It is a different task from Basics
+(what the ghost may do, not who it is), and its lists grow with use, so inside Basics it would push
+Remove below a phone's fold. Four switches, in words:
+
+| Switch | What it holds |
+|---|---|
+| Messages to people | a mail or messaging program, an app tool that sends or posts, a request to a messaging service |
+| Changing or deleting data | a `POST`, `PUT`, `PATCH` or `DELETE`; a file written, moved or removed outside the ghost's own folder; a database write; an app tool that creates, updates or deletes |
+| Spending money | a request or an app tool about a payment, an order, a charge or a purchase |
+| A new web address | a request to a host the ghost has not been allowed to reach |
+
+**All four are on** for every ghost, including the ones made before this existed: the first read
+of the list after an update writes the hook into their settings, and a switch that was never set
+reads as on. The classification is deterministic (`lib/ghost-guard.mjs`): it reads a Bash command
+as the shell would (quotes, substitutions, pipes, `sh -c`, `env`, `xargs`, `find -exec`), curl and
+wget with their flags, WebFetch's URL and an app tool's name. **A call it cannot read for certain**
+(an interpreter running a script, a program it does not know) is held whenever any switch or rule
+is on: "it could not check" is never "it may".
+
+**A held call is a box in the ghost's chat**, in the shape of its questions: "Can I do this?", what
+the call would do in words ("Send a POST to 127.0.0.1:8899/orders"), why it asked ("Changes data ·
+Spends money · A new web address"), and three answers of the same size:
+
+- **Allow once**: the ghost is told, and that exact call runs once. A second copy is held again.
+- **Always**: that method on that host and path, that program or that app tool runs from then on
+  without asking. Edit lists it under **Always allowed**, where it can be taken back, and the
+  ghost asks again.
+- **Don't**: the ghost is told the owner said no, and not to try another way.
+
+The answer takes the buttons' place. The hold is kept by the server, so a reload, another device
+or the next day finds it still asking. Meanwhile the ghost reads **Waiting on you** in its header
+and in the list, and a phone with notifications on is told, as for any session that needs its
+owner. Never the command line: the box shows what the call does and where, so a key typed into a
+command by mistake is not shown again.
+
+**The owner's own rules.** The owner types one in their words, for example "ask before deleting
+anything in the Today service". The ghost is asked to turn it into one exact rule, and proposes it
+with `fleet-ghost rule <id> --method DELETE --host 127.0.0.1:8899 --path "/*"` (or `--program`, or
+`--tool`). Edit shows that exact form, "Exact rule: asks before DELETE 127.0.0.1:8899/*", with
+**Use this rule**. Only a confirmed rule is enforced, and only in that form: the words never reach
+the hook.
+
+**What a ghost can never do, asked or not, is loosen its own guard.** Its `.claude` folder (all but
+its skills), any ghost's `.ghost.json`, the Claude profiles, the runtime and a request to
+fleet-serve's own port are refused outright, with every switch off; so is a skill file that would
+run something when it loads. The routes that change a switch, answer a box or confirm a rule refuse
+a request from a ghost. And if the hook fails in any way, or fleet-serve does not answer it, the
+call does not run.
+
+## Skills
+
+A ghost keeps what it learns as **skills**. When it works out a procedure it will repeat, such as
+how to read the Today service with its key, it writes it down as `.claude/skills/<name>/SKILL.md` in
+its own folder, and claude loads it when it applies. Its `CLAUDE.md` says when to make one, and the
+owner can also just say "learn this".
+
+The chat says so in one line, where it happened: "Learned a new skill: Today service", with no path
+and no file name. Edit → Routines lists each skill by the name in its file, in words, with the first
+sentence of what it does. **Remove**, behind a confirm, deletes its folder and tells the ghost not to
+make it again.
+
+A skill is instructions and nothing more. The calls it leads to pass the same hook, so a skill
+cannot widen Ask me first.
 
 ## The principal
 

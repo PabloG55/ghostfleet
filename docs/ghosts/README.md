@@ -30,9 +30,9 @@ digests are recorded in `test/helpers/name-sweep.mjs`.
   ghost's "Got it." inside the question rather than in a message of its own. The address is
   answered and marked. The key's input is masked, with Show, Save, Skip and "Kept on this
   computer, never in the chat". Once saved, the box says "Saved as Weather key" and nothing else.
-- `phone-393-edit.png`: Edit, with the name, the colour and what the ghost does, and Remove this
-  ghost at its foot. There is no principal checkbox, check-in or routine. Behind it, a ghost with
-  nothing said yet shows "Start of conversation".
+- `phone-393-edit.png`: Edit's Basics, under its three tabs (Basics, Ask me first, Routines): the
+  name, the colour, the model and what the ghost does, and Remove this ghost at its foot. There is
+  no principal checkbox, check-in or routine.
 - `desk-1440-remove.png`: Remove's confirm, which replaces the Edit form and says what happens: it
   stops and leaves the list, and what it kept is set aside, not deleted.
 - `phone-393-first-open.png`: Ghosts opened with no ghosts. There is no empty page: the chat with
@@ -47,3 +47,16 @@ digests are recorded in `test/helpers/name-sweep.mjs`.
 - `desk-1440-ghostfleet-mode.png`: Ghostfleet mode, where Ghosts is one more page in the sidebar,
   beside Home, the map and the projects. The Ghosts page is the same simple chat as in
   Ghosts-only.
+- `desk-1440-hold.png`, `phone-393-hold.png`: a call Steady Heron made and Ask me first held. The
+  box in its chat asks "Can I do this?", says what the call would do ("Send a POST to
+  127.0.0.1:8899/orders") and why it asks, and gives Allow once, Always and Don't, of one width. The
+  ghost reads Waiting on you, in its header and in the list.
+- `phone-393-hold-no.png`: the same box after Don't, and after a reload: "You said no" in the
+  buttons' place.
+- `desk-1440-ask-first.png`, `phone-393-ask-first.png`: Edit's Ask me first tab. Four switches in
+  words, all on; a rule in the owner's words with the exact form the ghost proposed and Use this
+  rule under it; and what was allowed with Always, each removable.
+- `phone-393-skills.png`: Edit's Routines with a skill the ghost wrote, by its name and the first
+  sentence of what it does, with Remove.
+- `phone-393-learned.png`: the chat's one line where the ghost learned it, "Learned a new skill:
+  Today service", with no path.

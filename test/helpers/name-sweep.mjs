@@ -704,7 +704,17 @@ const BINARY_REVIEWED = new Set([
   // product gives, with session starts stubbed. The chat, the question boxes (a link from an
   // example.invalid-style acme-api host, a key shown only masked), Edit, Remove's confirm, the
   // drawer, Settings with the one key by its label, and Ghosts inside Ghostfleet with the
-  // scratch machine's two projects, acme-api and ghosts. All fifteen opened.
+  // scratch machine's two projects, acme-api and ghosts. Ask me first: a held call's box before and
+  // after Don't (a POST to a 127.0.0.1 test port), Edit's Ask me first tab with one rule and one
+  // Always on status.example.com, Routines with one skill, and the chat's learned line. All
+  // twenty-two opened.
+  'a624b86400baa65b',   // docs/ghosts/desk-1440-hold.png
+  '89fe844f11f5397f',   // docs/ghosts/desk-1440-ask-first.png
+  '36da07341c923710',   // docs/ghosts/phone-393-hold.png
+  '22bb7fda000597d7',   // docs/ghosts/phone-393-hold-no.png
+  'c3692d7991c83eed',   // docs/ghosts/phone-393-ask-first.png
+  '02c49cc5e30ed348',   // docs/ghosts/phone-393-skills.png
+  'cfff93090323d774',   // docs/ghosts/phone-393-learned.png
   'cbf342ad99c99f6c',   // docs/ghosts/desk-1440-chooser.png
   '2961ec53084e4f9d',   // docs/ghosts/desk-1440-ghostfleet-mode.png
   '4495f2df5c50c011',   // docs/ghosts/desk-1440-ghosts-only.png
@@ -713,7 +723,7 @@ const BINARY_REVIEWED = new Set([
   'a9c368856d8d1cc9',   // docs/ghosts/phone-393-chat.png
   'ff2ddab8bd2092cf',   // docs/ghosts/phone-393-chooser.png
   'ae9e3ca237938034',   // docs/ghosts/phone-393-drawer.png
-  '7e50fc37d5bbccde',   // docs/ghosts/phone-393-edit.png
+  '31f6c329dc57ca1e',   // docs/ghosts/phone-393-edit.png
   '5708a2d96fa15a5a',   // docs/ghosts/phone-393-first-open.png
   'b24b125efc7ebf31',   // docs/ghosts/phone-393-key-saved.png
   'fbec275b2e3d412c',   // docs/ghosts/phone-393-key.png
@@ -778,6 +788,10 @@ const BINARY_EXPECTED = [
   'docs/ghosts/phone-393-key-saved.png', 'docs/ghosts/phone-393-key.png',
   'docs/ghosts/phone-393-new-ghost.png', 'docs/ghosts/phone-393-roster.png',
   'docs/ghosts/phone-393-settings.png',
+  'docs/ghosts/desk-1440-hold.png', 'docs/ghosts/desk-1440-ask-first.png',
+  'docs/ghosts/phone-393-hold.png', 'docs/ghosts/phone-393-hold-no.png',
+  'docs/ghosts/phone-393-ask-first.png', 'docs/ghosts/phone-393-skills.png',
+  'docs/ghosts/phone-393-learned.png',
   'web/fixtures/shots/api-health.png', 'web/fixtures/shots/api-keys.png', 'web/fixtures/shots/api-search.png', 'web/fixtures/shots/docs-config.png', 'web/fixtures/shots/docs-install.png', 'web/fixtures/shots/flow.mp4', 'web/fixtures/shots/web-invoices.png',
 ].sort().join(' ');
 is('...skipping binaries by content, and naming them', BINARY_EXPECTED, skipped.sort().join(' '));
