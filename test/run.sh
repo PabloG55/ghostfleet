@@ -34550,6 +34550,20 @@ AGENT
   is "a session that went away is not worth retrying"    "failed:false:the agent is gone" \
      "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
 
+  # The same, with the record left behind: a session that disappears never rewrites it, so it
+  # goes on saying need-you, and the turn parked on it has to look for the session itself.
+  tmux -L cf-personal-acme-web new-session -d -s lists -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  printf '{"sock":"cf-personal-acme-web","slot":"lists","session_id":"ct-5","status":"need-you"}\n' > "$FF/ct-5.json"
+  CTD mint acme-app cf-personal-acme-web lists personal "$CT/tok.u" > "$CT/id.u"; tokfile u
+  post u "$(msg u-1 'still there')" >/dev/null; U1="$(body .turn.id)"
+  get u "/api/connect/turns/$U1?wait=2" >/dev/null
+  is "a turn waits while its session stands on the dialog"  "queued" "$(body .turn.state)"
+  tmux -L cf-personal-acme-web kill-session -t '=lists' 2>/dev/null
+  settled u "$U1"
+  is "...and fails for good when it goes, record and all"   "failed:false:the agent is gone" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+  rm -f "$FF/ct-5.json"
+
   # ── and one gone between that look and the send: fleet-send's own refusal says so ──
   # The same handlers beside a fleet-send that ends the session just before the real one runs.
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
