@@ -233,7 +233,9 @@ is('...into --safe-b', true, /--safe-b:\s*env\(safe-area-inset-bottom/.test(CSS)
 // is up the inset is dead space stacked on the keyboard — "you are leaving too much space between
 // the text box and the bottom".
 is('...which goes to 0 while the keyboard is up', true, /html\.kb\s*\{[^}]*--safe-b:\s*0px/.test(CSS));
-is('...and the composer takes it from there', true, /\.composer\s*\{[^}]*padding-bottom:\s*calc\([^)]*var\(--safe-b\)/.test(CSS));
+// ...as the room under the bar, not on top of it: `max(12px, inset)` and not `12px + inset`, which
+// put 46 px under the box in an installed iPhone app beside 12 over it (chat-send.mjs measures it).
+is('...and the composer takes it from there', true, /\.composer\s*\{[^}]*padding-bottom:\s*max\([^)]*var\(--safe-b\)/.test(CSS));
 
 // ── the status bar is OPAQUE, because a translucent one costs the bottom of the screen ──
 // Four launches measured it: in iOS 26 standalone with `black-translucent`, WebKit positions the

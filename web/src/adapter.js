@@ -274,7 +274,8 @@ export function phoneAdapter({ lock, go, place }) {
       const j = await api.getVoice();
       // `fix` is the command that sets each half up, and `machine` the computer it is run on —
       // what the "voice is not set up" sheet shows (web/ui/voicesetup.jsx).
-      return { hear: { ready: server() && !!j.voice?.ready, why: j.voice?.why || null, fix: j.voice?.fix || null },
+      // The fixture hears only when the suite says what it hears (api.js `gf.fixture.hear`).
+      return { hear: { ready: (server() || api.fixtureHearing()) && !!j.voice?.ready, why: j.voice?.why || null, fix: j.voice?.fix || null },
                speak: { ready: server() && !!j.speak?.ready, why: j.speak?.why || null, fix: j.speak?.fix || null },
                machine: j.machine || null };
     },

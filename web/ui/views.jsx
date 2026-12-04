@@ -83,10 +83,15 @@ function Toggle({ label, hint, on, busy, onChange }) {
 function SwitchSection({ title, part, label, icon }) {
   const [st, setSt] = useState(null);
   const [busy, setBusy] = useState(false);
-  const load = () => part.state().then(setSt, (e) => setSt({ ready: false, why: e.message }));
+  // THE SWITCH MOVES WHEN IT IS TAPPED. It used to be drawn from the server's answer alone, so a
+  // tap put the knob over, the redraw for `busy` put it back, and the answer put it over again: a
+  // flick and a wait where the person expected one slide. It shows what was asked until the state
+  // is read back, which puts it right if the change did not take.
+  const [want, setWant] = useState(null);
+  const load = () => part.state().then(setSt, (e) => setSt({ ready: false, why: e.message })).finally(() => setWant(null));
   useEffect(() => { load(); }, []);
   const flip = async (on) => {
-    setBusy(true);
+    setBusy(true); setWant(on);
     try { await part.set(on); } catch (e) { toast(e.message, 'bad'); }
     setBusy(false); load();
   };
@@ -99,7 +104,7 @@ function SwitchSection({ title, part, label, icon }) {
       <div ref={room.ref} style={room.style}>
       {st == null ? <Skeleton shape="toggle" n={1} />
         : st.ready === false ? <p class="muted">{st.why}</p>
-        : <Toggle label={label} hint={st.why} on={st.on} busy={busy} onChange={flip} />}
+        : <Toggle label={label} hint={st.why} on={want ?? st.on} busy={busy} onChange={flip} />}
       </div>
     </section>
   );

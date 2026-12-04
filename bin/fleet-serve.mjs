@@ -56,7 +56,7 @@ import * as shots from '../lib/shots.mjs';
 import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
 import * as K from '../lib/know.mjs';
-import { ATTACH_PER_MESSAGE, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
+import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
@@ -2611,9 +2611,11 @@ const ATTACH_BODY_CAP = 9 * 1024 * 1024;   // 6 MB of photo is 8 MB of base64, p
 // lib/attach.mjs now, shared with the Telegram channel: one store behind both doors.
 // Re-exported because the phone's count is held to the server's by name (attach-quota).
 export { ATTACH_PER_MESSAGE, enforceQuota };
-// Two minutes of 16 kHz 16-bit mono is 3.8 MB; the client stops an utterance at 90 s (it
-// waits through pauses now, so a thought spoken slowly runs long), and this is the headroom.
-const HEAR_BODY_CAP = 4 * 1024 * 1024;
+// A voice note is as long as one sent from Telegram may be: the 20 MB that channel downloads,
+// which is ten minutes of 16 kHz 16-bit mono (web/ui/voice.js NOTE_MAX_MS stops there). It was
+// 4 MB, two minutes, sized for speak mode's utterances, which end at a pause and still fit; a
+// note held past two minutes would have been refused whole, after it was spoken.
+const HEAR_BODY_CAP = ATTACH_FILE_MAX_BYTES;
 // Both spellings of hearing: /api/voice/hear is the Mac's ears, answered with Jarvis on or
 // off; /api/jarvis/hear is the same handler under the old name, kept for an installed phone
 // still running a client from before the split, and gone with Jarvis like the rest of it.

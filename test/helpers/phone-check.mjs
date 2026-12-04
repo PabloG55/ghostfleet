@@ -38,6 +38,8 @@ import { requestArrivals } from './request-arrival.mjs';
 import { requestTyping } from './request-typing.mjs';
 import { phoneFit } from './phone-fit.mjs';
 import { sendScroll } from './send-scroll.mjs';
+import { chatSend } from './chat-send.mjs';
+import { voiceNote } from './voice-note.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -48,7 +50,8 @@ const typingOnly = argv[0] === '--typing-only';
 // with a mouse: `(pointer: coarse)` moves more than the fields it is there for.
 const fitOnly = argv[0] === '--fit-only';
 const sendOnly = argv[0] === '--send-only';
-const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
+const chatOnly = argv[0] === '--chat-only';
+const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
 const US = '\x1f';
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
@@ -98,7 +101,10 @@ const STUBS = `(() => {
 const errors = [];
 let b = null, srv = null;
 async function open(w, h) {
-  b = await launch({ width: w, height: h, scale: 2, mobile: true });
+  // A microphone the browser itself has (Chrome's fake device: a beep, granted without a prompt):
+  // voice-note.mjs holds the mic as a page's first touch with it, the one path where getUserMedia
+  // is the browser's and not a stand-in made in the page.
+  b = await launch({ width: w, height: h, scale: 2, mobile: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });
@@ -140,7 +146,7 @@ try {
     await open(390, 844);
     await b.call('Page.navigate', { url: srv.base + '/' });
 
-    if (arrivalOnly || typingOnly || fitOnly || sendOnly) {
+    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly) {
       await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
       await clickText('.auth-card button', 'without a passkey');
       if (fitOnly) {
@@ -150,6 +156,11 @@ try {
       } else if (sendOnly) {
         await until(() => !!document.querySelector('.app'));
         await sendScroll({ b, is, shots: process.env.SEND_SCROLL_SHOTS || '' });
+        is('no page error, anywhere on the way', '', errors.join(' | '));
+      } else if (chatOnly) {
+        await until(() => !!document.querySelector('.app'));
+        await chatSend({ b, is });
+        await voiceNote({ b, is });
         is('no page error, anywhere on the way', '', errors.join(' | '));
       } else if (typingOnly) await requestTyping({ b, is, shots: process.env.REQUEST_TYPING_SHOTS || '' });
       else await requestArrivals({ b, is, shots: process.env.REQUEST_SHOTS || '', go: async () => {
@@ -1145,11 +1156,16 @@ try {
         window.__types = [...window.__types, { ts: n, role: 'assistant', text: tx }];
         await (await import('./api.js')).verb('fleet_resume', { project: 'acme-api', session: 'types' });
       }, text, Math.floor(Date.now() / 1000) + 5);
-      const open = async () => { await b.evaluate(() => { location.hash = '#/p/acme-api/s/types'; }); await until(() => !!document.querySelector('.speak-btn')); };
+      const open = async () => { await b.evaluate(() => { location.hash = '#/p/acme-api/s/types'; }); await until(() => !!document.querySelector('.composer .mic-btn')); };
+      // Speak mode is "Voice mode" in the session's More now (the mic records a voice note,
+      // voice-note.mjs); while it is on, the mic is its off switch and says so.
+      const more = async () => { await b.evaluate(() => document.querySelector('.sess-head .more-btn')?.click()); return until(() => document.querySelector('.menu .voice-mode')?.textContent.trim()); };
+      const voiceMode = async () => { await more(); await b.evaluate(() => document.querySelector('.menu .voice-mode')?.click()); };
+      const micLabel = () => b.evaluate(() => document.querySelector('.composer .mic-btn')?.getAttribute('aria-label'));
       await open();
       is('no page error in the chat so far', '', errors.join(' | '));
-      is('the composer offers speak mode, named', 'Speak mode', await b.evaluate(() => document.querySelector('.speak-btn')?.getAttribute('aria-label')));
-      await b.evaluate(() => { window.__heard = 'run the tests'; window.__said.length = 0; document.querySelector('.speak-btn').click(); });
+      is('the session\'s More offers speak mode, named', 'Voice mode', await more());
+      await b.evaluate(() => { window.__heard = 'run the tests'; window.__said.length = 0; document.querySelector('.menu .voice-mode').click(); });
       // Fixture mode has no machine that hears, which is exactly the case the sheet is for: it says so
       // before anything listens, and the device's dictation is the person's choice from it.
       const vsheet = await until(() => { const m = document.querySelector('.scrim > .modal .voice-setup'); return m ? m.closest('.modal').querySelector('header h2').textContent : null; });
@@ -1162,7 +1178,7 @@ try {
       }));
       is('...turned on, it listens (the ear was opened)', true, !!(await until(() => window.__rec.starts >= 1)));
       is('...and the sheet is gone', false, await b.evaluate(() => !!document.querySelector('.voice-setup')));
-      is('...and says so', 'Turn speak mode off', await b.evaluate(() => document.querySelector('.speak-btn')?.getAttribute('aria-label')));
+      is('...and says so', 'Turn voice mode off', await micLabel());
       is('the transcript is sent to the session', true, !!(await until(async () => (await (await import('./api.js')).getAudit()).rows.some(r => r.verb === 'fleet_send' && r.args.session === 'types'))));
       is('...as it was heard, marked as spoken', '(spoken) run the tests', (await sends())[0]);
       await sleep(1500);
@@ -1175,16 +1191,18 @@ try {
       is('...then it listens again', true, !!(await until(() => window.__rec.starts >= 2)));
       await sleep(900);
       is('a silence is never sent as a message', 1, (await sends()).length);
-      is('...and ends speak mode, rather than listening to nothing for good', 'Speak mode', await b.evaluate(() => document.querySelector('.speak-btn')?.getAttribute('aria-label')));
+      is('...and ends speak mode, rather than listening to nothing for good', 'Voice note: hold to record', await micLabel());
       // The toggle turns it off by hand.
-      await b.evaluate(() => { window.__heard = 'later'; const n = window.__rec.starts; document.querySelector('.speak-btn').click(); window.__n0 = n; });
+      await b.evaluate(() => { window.__heard = 'later'; window.__n0 = window.__rec.starts; });
+      await voiceMode();
       await sleep(100);
-      await b.evaluate(() => document.querySelector('.speak-btn').click());
+      await b.evaluate(() => document.querySelector('.composer .mic-btn').click());
       await sleep(900);
       is('the toggle turns it off, and what was said after is not sent', 1, (await sends()).length);
       is('...the ear is let go', true, (await b.evaluate(() => window.__rec.aborts)) >= 1);
       // Leaving the screen while it speaks stops the voice and the loop.
-      await b.evaluate(() => { window.__heard = 'one more'; window.__said.length = 0; document.querySelector('.speak-btn').click(); });
+      await b.evaluate(() => { window.__heard = 'one more'; window.__said.length = 0; });
+      await voiceMode();
       await until(async () => (await (await import('./api.js')).getAudit()).rows.filter(r => r.verb === 'fleet_send' && r.args.session === 'types').length >= 2);
       await reply('Second answer.');
       await until(() => window.__said.some(x => x.trim()));
@@ -1224,6 +1242,36 @@ try {
     } });
     await requestTyping({ b, is });
     await sendScroll({ b, is });
+    // The chat checks start where --chat-only starts them: on a page whose Assistant moves no one.
+    // requestArrivals leaves it pointed at acme-api, and it follows a session that starts working,
+    // so a row's own send pulled the page back to that session a second after the row had moved
+    // on: the ship's slot read -2 (no idle slot on a page showing the ship), and a held mic found
+    // no strip. Its follow is read once, at load, so it is switched off and the page loaded again.
+    // Signed in again the way voice-note.mjs's fresh load is: the app's shell can draw before its
+    // passkey card does, so a shell is not a page signed in (on macOS CI the chat checks opened
+    // their session behind the card and found no box).
+    // PHONE_CPU_THROTTLE=<rate> runs the chat checks on a slower machine (CDP's CPU throttling),
+    // as a CI runner is: what passed here and failed there did so on time.
+    if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PHONE_CPU_THROTTLE) });
+    // PHONE_NET_LATENCY=<ms> slows the network for the reload: the lock draws its language buttons
+    // at once and its "without a passkey" only after it has probed the server, so a wait that took
+    // any button on the card for a card ready to pass clicked nothing (macOS CI, by a race).
+    const lat = Number(process.env.PHONE_NET_LATENCY) || 0;
+    if (lat) await b.call('Network.enable').then(() => b.call('Network.emulateNetworkConditions', { offline: false, latency: lat, downloadThroughput: -1, uploadThroughput: -1 }));
+    await b.evaluate(() => { localStorage.setItem('gfw.follow', 'false'); window.__before = 1; location.reload(); }).catch(() => {});
+    await until(() => !window.__before && [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    await clickText('.auth-card button', 'without a passkey');
+    await until(() => !!document.querySelector('.app') && !document.querySelector('.auth-card'));
+    if (lat) await b.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    // What the chat checks stand on, said by name: on macOS CI they once found no box, no chat and
+    // no slot on any session, which no late bubble explains, and a run that only says so in a
+    // dozen rows about bubbles does not say where it was.
+    is('the chat checks start on the app, signed in', 'app', await b.evaluate(() => document.querySelector('.auth-card')
+      ? 'lock: ' + [...document.querySelectorAll('.auth-card button')].map(x => x.textContent.trim()).join(' / ')
+      : document.querySelector('.app') ? 'app' : `nothing drawn at ${location.hash}`));
+    await chatSend({ b, is });
+    await voiceNote({ b, is });
+    if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: 1 });
     is('no page error, anywhere on the way', '', errors.join(' | '));
     }
   }
@@ -1234,7 +1282,7 @@ try {
   try { srv?.close(); } catch {}
 }
 // Not in --fit-only: that is its own group, and the stacks are the main run's to report.
-if (!served && !fitOnly && !sendOnly && !rows.some(r => r.includes('no chrome'))) {
+if (!served && !fitOnly && !sendOnly && !chatOnly && !rows.some(r => r.includes('no chrome'))) {
   try { rows.push(...await stackChecks(), ...await realStackChecks()); }
   catch (e) { is('stack checks ran to the end', '', String(e.stack || e).split('\n').slice(0, 2).join(' ')); }
 }

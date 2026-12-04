@@ -72,7 +72,14 @@ const LS = {
   // direct localhost request), so a session's Details offers Refresh and Stop. Absent, it
   // answers as the phone is, with neither: the default, because a demo is mostly a phone.
   local: 'gf.fixture.local',
+  // What the fixture's machine hears in a voice note, when it can hear at all: set, /api/voice
+  // says hearing is ready and every note is heard as these words, after `hearDelay` ms (800 when
+  // unset). Absent, the fixture's machine cannot hear (fixtures/jarvis.json), as before.
+  hear: 'gf.fixture.hear',
+  hearDelay: 'gf.fixture.hearDelay',
 };
+const fixtureHears = () => { try { return localStorage.getItem(LS.hear); } catch { return null; } };
+export const fixtureHearing = () => mode() !== 'server' && fixtureHears() != null;
 
 // Verbs that take a second passkey assertion at the moment of action (§7).
 export const DESTRUCTIVE = new Set(['fleet_spawn', 'fleet_stop', 'fleet_rename']);
@@ -1069,7 +1076,8 @@ export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${ver
 export async function getVoice() {
   if ((await ready()).mode === 'server') return get('/api/voice');
   const j = await fixture('jarvis.json');
-  return { ok: true, voice: j.voice || null, speak: j.speak || null, machine: j.machine || null };
+  const voice = fixtureHears() != null ? { ready: true, why: null, fix: null } : j.voice || null;
+  return { ok: true, voice, speak: j.speak || null, machine: j.machine || null };
 }
 // One utterance, as WAV bytes, to the Mac's own whisper.cpp. Nothing else hears it.
 //   /api/voice/hear first; a 404 there is a daemon from before the split, which only hears
@@ -1082,7 +1090,18 @@ async function postHear(path, wav) {
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
 }
 export async function hear(wav) {
-  if ((await ready()).mode !== 'server') throw new Error('voice needs a real fleet-serve — fixtures have nothing to transcribe with');
+  if ((await ready()).mode !== 'server') {
+    const words = fixtureHears();
+    if (words == null) throw new Error('voice needs a real fleet-serve — fixtures have nothing to transcribe with');
+    // What fleet-serve checks first: the body is a WAV, read from its bytes. What was sent is
+    // recorded for the suite, the size and the header only — the sound itself is not kept.
+    const head = new Uint8Array(await wav.slice(0, 12).arrayBuffer());
+    const riff = String.fromCharCode(...head.slice(0, 4)) + String.fromCharCode(...head.slice(8, 12));
+    (globalThis.__heardNotes ||= []).push({ bytes: wav.size, riff });
+    await new Promise((r) => setTimeout(r, Number(localStorage.getItem(LS.hearDelay)) || 800));
+    if (riff !== 'RIFFWAVE') throw new Error('that is not a WAV file');
+    return { ok: true, text: words, ms: 1 };
+  }
   if (!haveAccess()) throw new AuthError('no live session token');
   let r = await postHear('/api/voice/hear', wav);
   if (r.status === 404) r = await postHear('/api/jarvis/hear', wav);

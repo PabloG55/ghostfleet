@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 26ae0ee1ef55
+// CLIENT-HASH: a6a27143dea7
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -546,7 +546,19 @@
 // the instructions. A phone on v137 still edits the instructions there until it is relaunched.
 // v139 spans Edit's model control across the field, moves its "changes when it finishes" note
 // beside Save, and writes routines in full day names ("Fridays at 17:30", never "On Fri").
-const VERSION = 'ghostfleet-v139';
+// v132, on staging at the same time as the Ghosts v132 above, puts a sent message in the chat at the tap (web/ui/outbox.js): the box clears at once, the
+// server's copy takes the message's place without a redraw, and a refused one stays, said not
+// sent, with Retry. The agent at work is its ship at the foot of the chat; the box sits centred
+// in its bar with the home indicator's inset counted once; a picture in the box is its thumbnail.
+// The mic records a voice note, held like a messenger's: release sends it, up locks it, left
+// throws it away, a tap says how. The machine hears it (/api/voice/hear) and its words go as an
+// ordinary message; speak mode is More's "Voice mode" now.
+// A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
+// as before; it loses nothing else.
+// v140 is the two together: a ghost's chat gets the send at the tap, the thinking ship and the
+// voice note, and keeps its own rows (no tool rows, its question boxes, the one-line turns). A
+// phone on either v139 or staging's v132 runs the half it has until it is relaunched.
+const VERSION = 'ghostfleet-v140';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
