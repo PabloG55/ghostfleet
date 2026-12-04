@@ -50,7 +50,7 @@ import {
   judgeBatches, JUDGE_TOKENS, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
-  deliverySource, ledgerChanges, settleQuestions, QUESTION, explainOf,
+  deliverySource, isAppTurn, ledgerChanges, settleQuestions, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
   turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
 } from './ledger.js'
@@ -1704,6 +1704,12 @@ async function ledgerTurnStart($, e) {
   turnStarts.set(e.turnId, await $.clock.now())
   while (turnStarts.size > 8) turnStarts.delete(turnStarts.keys().next().value)
   if (!e.text) return
+  // A connected app's turn (ledger.js isAppTurn), however it arrived: delivered, the mark is
+  // already the delivery's (deliveryKind); pasted, it is made here, so its end is skipped too.
+  if (isAppTurn(e.text)) {
+    if ((turnKinds.get(e.turnId) || {}).kind !== 'app') noteTurnKind(e.turnId, 'app', false, '')
+    return
+  }
   if (isGateTurn(e.text)) gateTurns = [...gateTurns, e.turnId].slice(-4)
   const said = String(e.text).trim()
   const pasted = pastedTexts.find(x => x.text === said)
@@ -1723,7 +1729,7 @@ async function ledgerTurnStart($, e) {
 // person's, split into asks like a typed message; a nudge is nothing (ledger.js
 // deliverySource). Its turn.start stamps the items with the turn and arms the note
 // (ledgerNoteOnTool).
-const deliveryKind = p => (p.nudge ? 'nudge' : p.owner ? 'owner' : p.explain ? 'explain' : '')
+const deliveryKind = p => (p.nudge ? 'nudge' : isAppTurn(p.text) ? 'app' : p.owner ? 'owner' : p.explain ? 'explain' : '')
 async function ledgerDelivery($, p) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
@@ -1801,6 +1807,12 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   // An explanation the person asked for: kept on its item, and nothing else. Not judged (it
   // did no work, and the gate would re-prompt for the work), and the numbered list in front of
   // the person is still the one the item came from.
+  // A connected app's turn: the app asked, and the app gets the answer. Its questions are not
+  // the person's to answer, and its words close nothing of theirs, so it is settled and no more.
+  if (started && started.kind === 'app') {
+    await settleOf($, e.turnId, generation)
+    return
+  }
   if (started && started.kind === 'explain') {
     if (e.reason === 'answer' && started.explain) await changeLedger($, l => setExplanation(l, started.explain, last, at))
     await settleOf($, e.turnId, generation)
