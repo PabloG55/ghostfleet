@@ -162,7 +162,7 @@ export function requestItem(text) {
 // A slash command is an instruction to the harness, not work for the agent.
 export function sourceOf(e) {
   const text = String(e && e.text || '')
-  if (!requestText(text) || text.trimStart().startsWith('/') || isNudge(text)) return null
+  if (!requestText(text) || text.trimStart().startsWith('/') || isNudge(text) || isAppTurn(text)) return null
   const o = (e && e.origin) || { kind: 'composer' }
   return o.kind === 'composer' || o.kind === 'bridge' || o.kind === 'unclassified' ? 'user' : null
 }
@@ -174,6 +174,16 @@ export function sourceOf(e) {
 // were the same "a worker finished, run fleet-inbox ... no need to reply to it" line, each
 // judged, each listed. A message that says it needs no reply is not a request. Both halves,
 // so a [fleet] message that relays a question still is one.
+// A CONNECTED APP'S TURN IS NOT AN ASK OF THE OWNER'S. The app's server delivers its messages
+// with fleet-send --owner, so they read as the owner's own words, and each one became an item:
+// the owner's list filled with app traffic, and the step that finishes an MCP sign-in stored its
+// callback, one-time code and all, in <session>.ledger (docs/CONNECT.md, "When an MCP server
+// needs a sign-in"). Known by the prefix the prompt hook arms the turn on (hooks/fleet-event.sh,
+// `[app:<client> <turn>] ` or `[app-auth:<client> <turn>] ` on the first line), spelled the same
+// way here, and never by its words: an owner who writes "[app:" in a sentence is still asking.
+const APP_TURN = /^\[(app|app-auth):[a-z0-9][a-z0-9_-]{0,63} t_[0-9a-z]{9}[0-9a-f]{16}\] /
+export const isAppTurn = text => APP_TURN.test(String(text || ''))
+
 export const isNudge = text => /^\s*\[fleet\]/.test(String(text || '')) && /\bno need to reply\b/i.test(String(text || ''))
 
 // WHOSE WORDS A DELIVERY CARRIES. A prompt fleet-send handed over is a lead's brief (`fleet`,
@@ -186,7 +196,7 @@ export const isNudge = text => /^\s*\[fleet\]/.test(String(text || '')) && /\bno
 // The mark is the test, never the wording, and nothing a caller passes can set it: the MCP
 // tool has no field for it, and a worker's own fleet-send has to spell out --owner. A nudge
 // is no item at all (null), and so is a request to explain an item (EXPLÍCAME below).
-export const deliverySource = kind => (kind === 'nudge' || kind === 'explain' ? null : kind === 'owner' ? 'user' : 'fleet')
+export const deliverySource = kind => (kind === 'nudge' || kind === 'explain' || kind === 'app' ? null : kind === 'owner' ? 'user' : 'fleet')
 
 // The asks in one message, each an item of its own, so each can be closed on its own proof.
 // A message of three asks kept as one item could only close when all three were done, and
@@ -243,7 +253,7 @@ export function requestAsks(text) {
 // `made`, when given, is filled with only the items it created (a resend or a reply touches
 // one that was there before, and undoing the prompt must not delete it).
 export function addPrompt(ledger, { text, at, turnId, source, queued, whole = false, choiceTurn = '', asked = '' }, ids = [], made = []) {
-  if (isNudge(text)) return null
+  if (isNudge(text) || isAppTurn(text)) return null
   const folded = !queued && choiceTurn ? foldReply(ledger, text, { at, choiceTurn, source, asked }) : null
   if (folded) { ids.push(folded.id); return folded.ledger }
   // A message that is not bare but still the next thing the person said after a numbered question

@@ -486,6 +486,43 @@ test("the owner's words a sender marked as theirs are the person's: split into a
   expect(book(w).items[4].source).toBe('fleet')
 })
 
+// A connected app's message reaches its session as an --owner delivery (lib/connect-turns.mjs),
+// and so does the step that finishes an MCP sign-in for it, whose last line is the callback with
+// its one-time code. Both carry the prefix the prompt hook arms the turn on, and that prefix,
+// never the words, makes them the app's: no ask, no question the turn ends on, no judge of the
+// owner's items, and no callback in the book. The owner's own words down the same path still are.
+test("a connected app's turn delivered with --owner adds nothing to the owner's ledger; the owner's own words still do", async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  const ASK = '[app:acme-app t_00000000a0123456789abcdef] Which acme-api pages mention the export?'
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: ASK, kind: 'owner' }))
+  await clock.advance(500)
+  await $.turn.start({ text: ASK, turnId: 't1' })
+  await $.turn.complete(done('t1', 'Two calls for you:\n\n1. Should acme-api drop the v1 routes?\n2. Should the migration run at night?'))
+  await settle(clock)
+  expect((book(w) || { items: [] }).items).toEqual([])
+  const STEP = '[app-auth:acme-app t_00000000a0123456789abcdef] Finish the sign-in to acme_docs: call mcp__acme_docs__complete_authentication with the callback URL below, and do nothing else. Do not repeat the URL.\n\nhttp://localhost:47123/callback?code=c_fixture_once&state=st_fixture'
+  w.files.set(`${SPOOL}/1000-2.json`, JSON.stringify({ id: '1000-2', text: STEP, kind: 'owner' }))
+  await clock.advance(COOLDOWN)
+  await $.turn.start({ text: STEP, turnId: 't2' })
+  await $.turn.complete(done('t2', 'Signed in.'))
+  await settle(clock)
+  expect((book(w) || { items: [] }).items).toEqual([])
+  expect(w.files.get(LEDGER) ?? '').not.toContain('c_fixture_once')
+  // ...typed or pasted rather than delivered, the same
+  await type($, ASK)
+  await $.turn.start({ text: ASK, turnId: 't3' })
+  await $.turn.complete(done('t3', 'Two calls for you:\n\n1. Should acme-api drop the v1 routes?\n2. Should the migration run at night?'))
+  await settle(clock)
+  expect((book(w) || { items: [] }).items).toEqual([])
+  // the direction that must still record: the owner's own words, delivered the same way
+  w.files.set(`${SPOOL}/1000-3.json`, JSON.stringify({ id: '1000-3', text: 'fix the login redirect', kind: 'owner' }))
+  await clock.advance(COOLDOWN)
+  await $.turn.start({ text: 'fix the login redirect', turnId: 't4' })
+  expect(book(w).items.map((i: any) => [i.source, i.text])).toEqual([['user', 'fix the login redirect']])
+})
+
 test('/ledger lists, closes by hand, and clears, without a turn', async ($, on) => {
   const clock = mock.clock(on)
   const w = world(on)
