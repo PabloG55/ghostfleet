@@ -304,7 +304,7 @@ textarea { resize: vertical; }
 .split-name { font-family: var(--mono); font-size: 13px; text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* THE TITLE IS TWO LINES THAT DO NOT WRAP (session.jsx): the name, and what the card says about
    the session, its state, branch, PR, label and schedule (.sess-meta). On a desk the second runs
-   on after the first, as it always has; on a phone it is a line of its own under the name. How
+   on after the first, at every width, in the one row of the bar (below). How
    many lines the title wrapped to used to be the card's to decide, and the card lands after the
    header is drawn: a lead on `main` fitted beside its name at 390 and a branch with a PR did
    not, so the header lost or gained 28 px when the card came. Now a long name ends in an
@@ -349,20 +349,15 @@ textarea { resize: vertical; }
 .sess-head:not(.embedded) .sess-tools .menu-wrap .act-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sess-head:not(.embedded) .sess-tools .more-caret { display: none; }
 .sess-head:not(.embedded) > :not(.back-link, .sess-title, .sess-tools) { flex-basis: 100%; }
-/* THE STATE IS NOT THE NAME'S TO MAKE ROOM FOR. Beside the name on a phone, the name had what the
-   state's word left it, and that word comes with the card: "Interrupted" landed wider than its
-   shape and took 2 px off a name that had just been drawn, and holding the widest word's room
-   ("Out of quota", "Interrumpida") instead cut "docs-pass" to "docs-pa…" in every state. So on a
-   phone the state stands UNDER the name, as a messenger's "online" does, in the same 44 px bar:
-   the name has the whole width there is, and no word of the card's moves it. The ship is beside
-   both. The branch that once shared that line, and was cut to "fe…", is in More now. */
-@media (max-width: 900px) {
-  .sess-head:not(.embedded) .sess-title { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 0 8px; }
-  .sess-head:not(.embedded) .sess-name { display: contents; }
-  .sess-head:not(.embedded) .sess-name > .fship { grid-row: 1 / span 2; align-self: center; }
-  .sess-head:not(.embedded) .sess-name > h1 { grid-column: 2; }
-  .sess-head:not(.embedded) .sess-meta { grid-column: 2; min-height: 17px; }
-}
+/* THE STATE IS ON THE NAME'S LINE, AND THE NAME GIVES WAY TO IT. The owner's words for the
+   header: "the back arrow, the boat icon, the name, ready and the … dots should be in one row".
+   For a while the state stood under the name on a phone, so no word of the card's could take room
+   from a name already drawn; that made the bar two lines, which is not what was asked for. So the
+   state follows the name at every width, never wraps and is never cut, and a name too long for
+   what is left ends in an ellipsis. The cost is named here so nobody fixes it back: when the
+   state's word changes width ("Ready" to "Interrupted") a cut name is cut a little more or less,
+   and the state slides along by that much. Nothing else in the bar moves, and its height never
+   changes (phone-check.mjs, "nothing else it had drawn has moved"). */
 /* The controls' room on a desk (session.jsx .acts-room): the widest set, in the controls' own cell
    and drawn as nothing, so the cell is the same width in every state. */
 .sess-head:not(.embedded) .acts-room { display: none; }

@@ -218,49 +218,51 @@ export async function chatAttach({ b, is }) {
   await sleep(300);
 
   // ── 4. the header is one row ──────────────────────────────────────────────────────────────
-  // ONE BAR, NOT ONE LINE, ON A PHONE. Back, ship, name and More share a line at both widths. A
-  // desk's state sits after the name on that line; a phone's stands under the name in the same
-  // bar, as a messenger's "online" does (ui.css), because beside it the state's word took room
-  // from a name already drawn. So the phone's rows ask for the name over the state, both inside
-  // the bar, and the desk's for the state on the line after the name.
-  for (const [w, h] of [[390, 844], [1440, 900]]) {
+  // ONE ROW, AT EVERY WIDTH, in the owner's words: "the back arrow, the boat icon, the name, ready
+  // and the … dots should be in one row". api-fix is working, so Interrupt and Pause are on that
+  // row too, which is the least room the name ever has; 320 is the narrowest phone.
+  const ROW = () => {
+    const head = document.querySelector('.main .sess-head');
+    const acts = [...head.querySelectorAll('.sess-acts .btn')].filter(e => !e.closest('.sk') && e.getClientRects().length);
+    const q = ['back', 'ship', 'name', 'state', ...acts.map(e => e.getAttribute('aria-label') || e.textContent.trim()), 'More'];
+    const parts = [head.querySelector('.back-link'), head.querySelector('.fship'), head.querySelector('h1'), head.querySelector('.sess-meta .pill'), ...acts, head.querySelector('.more-btn')];
+    if (parts.some(p => !p || !p.getClientRects().length)) return 'a part is missing: ' + q.filter((x, i) => !parts[i] || !parts[i].getClientRects().length).join(', ');
+    const R = parts.map(p => p.getBoundingClientRect()), mids = R.map(r => r.top + r.height / 2), H = head.getBoundingClientRect();
+    const pill = head.querySelector('.sess-meta .pill'), h1 = head.querySelector('h1');
+    return { spread: Math.max(...mids) - Math.min(...mids) <= 4 ? 'one row' : q.map((x, i) => `${x} ${Math.round(mids[i])}`).join(', '),
+             order: R.every((r, i) => !i || r.left >= R[i - 1].right - 1), controls: q.length - 5,
+             whole: pill.scrollWidth <= pill.clientWidth + 1, cut: h1.scrollWidth > h1.clientWidth,
+             h: Math.round(H.height), branch: head.querySelectorAll('.branch').length, pr: head.querySelectorAll('.tag.pr').length };
+  };
+  for (const [w, h] of [[320, 700], [390, 844], [1440, 900]]) {
     await b.viewport(w, h);
     await open('api-fix');
-    const row = await b.evaluate(() => {
-      const head = document.querySelector('.main .sess-head');
-      const parts = ['.back-link', '.fship', 'h1', '.more-btn'].map(q => head.querySelector(q));
-      const state = head.querySelector('.sess-meta .pill');
-      if (parts.some(p => !p) || !state) return 'a part is missing';
-      const R = parts.map(p => p.getBoundingClientRect()), S = state.getBoundingClientRect(), H = head.getBoundingClientRect();
-      // On a phone the name is the upper line of a block of two, and it is the block that is centred.
-      const name = R[2], block = innerWidth < 900 ? [name.top, S.bottom] : [name.top, name.bottom];
-      const mids = R.map((r, i) => i === 2 ? (block[0] + block[1]) / 2 : r.top + r.height / 2), lefts = R.map(r => r.left);
-      return { spread: Math.max(...mids) - Math.min(...mids) <= 4 ? 'one row' : mids.map(Math.round).join(' '),
-               order: lefts.every((x, i) => !i || x > lefts[i - 1]),
-               under: S.top >= name.bottom - 1 && Math.abs(S.left - name.left) <= 1 && S.top >= H.top && S.bottom <= H.bottom + 0.5,
-               after: Math.abs((S.top + S.height / 2) - (name.top + name.height / 2)) <= 4 && S.left >= name.right && S.right <= R[3].left,
-               h: H.height <= 60 ? 'short' : H.height,
-               branch: head.querySelectorAll('.branch').length, pr: head.querySelectorAll('.tag.pr').length };
-    });
-    is(`${w}: back, ship, name and More share one row`, 'one row', row.spread ?? row);
-    is(`${w}: ...in that order`, true, row.order);
-    if (w < 900) is(`${w}: ...with the state under the name, inside the same bar`, true, row.under);
-    else is(`${w}: ...with the state after the name, before More`, true, row.after);
-    is(`${w}: ...in a header one row tall`, 'short', row.h);
+    const row = await b.evaluate(ROW);
+    is(`${w}: back, ship, name, state, Interrupt, Pause and More share one row`, 'one row', row.spread ?? row);
+    is(`${w}: ...in that order, none over another`, true, row.order);
+    is(`${w}: ...with both controls shown`, 2, row.controls);
+    is(`${w}: ...the state whole`, true, row.whole);
+    is(`${w}: ...in a header one row tall`, true, row.h <= 60 ? true : row.h);
     is(`${w}: ...with no branch and no PR in it`, '0 0', `${row.branch} ${row.pr}`);
     await tap('.main .sess-head .more-btn');
     const menu = await until(() => { const m = document.querySelector('.main .sess-head .menu-info .branch'); return m && m.getClientRects().length ? m.textContent.trim() : null; }, null, 1500);
     is(`${w}: the branch is at the top of More`, true, !!menu);
     await tap('.main .sess-head .more-btn');
+    // The name's text is lengthened in place: this asks what the bar does with a long name, which
+    // is the CSS's answer whatever the name is. (The stills use a session that really has one.)
     const long = await b.evaluate(() => {
       const h = document.querySelector('.main .sess-head h1'), p = document.querySelector('.main .sess-head .sess-meta .pill'), m = document.querySelector('.main .sess-head .more-btn');
-      const old = h.textContent; h.textContent = 'a-very-long-session-name-'.repeat(8);
+      window.__name = h.textContent; h.textContent = 'a-very-long-session-name-'.repeat(8);
       const r = { cut: h.scrollWidth > h.clientWidth && h.getBoundingClientRect().height <= 24,
                   pill: p.getBoundingClientRect().height <= 28 && p.scrollWidth <= p.clientWidth + 1 && p.getBoundingClientRect().right <= m.getBoundingClientRect().left,
                   more: m.getBoundingClientRect().right <= innerWidth };
-      h.textContent = old; return `${r.cut} ${r.pill} ${r.more}`;
+      return { said: `${r.cut} ${r.pill} ${r.more}` };
     });
-    is(`${w}: a long name ends in an ellipsis, the state whole and More on screen`, 'true true true', long);
+    long.again = await b.evaluate(ROW);
+    await b.evaluate(() => { document.querySelector('.main .sess-head h1').textContent = window.__name; });
+    is(`${w}: a long name ends in an ellipsis, the state whole and More on screen`, 'true true true', long.said);
+    is(`${w}: ...still one row`, 'one row', long.again.spread ?? long.again);
+    is(`${w}: ...the bar the height it was`, row.h, long.again.h);
   }
 
   // ── 7. a tap while something moves acts at once ───────────────────────────────────────────

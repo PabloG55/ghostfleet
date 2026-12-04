@@ -1022,11 +1022,18 @@ try {
         // not the only thing that can stand after a word the card decides: the line of the branch
         // and the PR went 10 to 39 px along on a desk, once More had stopped moving, because the
         // state's word stood before it and "Interrupted" is wider than its shape.
+        // ONE EXCEPTION, AND ONLY ALONG THE LINE: the state follows the name on the one row the
+        // owner asked for, and a name too long for the row gives way to it (ui.css). So when the
+        // card's word is wider or narrower than its shape, a CUT name is cut by that much more or
+        // less and the state slides along by it, never down. A name that is whole holds the state
+        // exactly where it stood, and everything else holds whatever the name does.
         is(`${w} session ${s} (${what}): ...and nothing else it had drawn has moved`, 'none moved', await b.evaluate(() => {
           const out = [];
+          const h1 = document.querySelector('.main .sess-head h1'), cut = !!h1 && h1.scrollWidth > h1.clientWidth;
           for (const [e, x, y, what] of window.__head) {
             if (!e.isConnected || !e.getClientRects().length) continue;
             const r = e.getBoundingClientRect(), dx = Math.round(r.left) - x, dy = Math.round(r.top) - y;
+            if (cut && Math.abs(dy) <= 1 && e.closest('.sess-meta')) continue;
             if (Math.abs(dx) > 1 || Math.abs(dy) > 1) out.push(`${what} ${dx} px across, ${dy} px down`);
           }
           return out.slice(0, 3).join(', ') || 'none moved';
