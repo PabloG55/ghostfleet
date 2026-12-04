@@ -98,11 +98,57 @@ jobs:
       # current. CLAUDE_FLEET_EDITOR above still says vi, so nothing else starts using it.
       #   EVERY SHARD INSTALLS ALL FOUR. Which groups need which tool is, again, the plan's to
       # decide, and a shard that skipped a tool it turned out to need would skip rows, not fail.
+      - name: Prepare Linux package cache
+        if: runner.os == 'Linux'
+        id: apt-cache
+        run: |
+          packages='tmux jq ffmpeg neovim'
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "key=${RUNNER_OS}-${ImageOS}-${ImageVersion}-apt-${packages// /-}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Linux package downloads
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/apt-archives/*.deb
+          key: ${{ steps.apt-cache.outputs.key }}
+
+      # azure.archive.ubuntu.com served 75 MB at 80 kB/s; the 25-minute job clock
+      # cancelled shards in apt before tests ran. Cache debs and bound cold downloads.
       - name: Install tmux, jq, ffmpeg and neovim (Linux)
         if: runner.os == 'Linux'
+        env:
+          APT_PACKAGES: ${{ steps.apt-cache.outputs.packages }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tmux jq ffmpeg neovim
+          archives="$RUNNER_TEMP/apt-archives"
+          mkdir -p "$archives"
+          # apt runs as root; the cache action must be able to read the resulting debs.
+          trap 'sudo chmod -R a+rX "$archives"' EXIT
+          read -r -a packages <<< "$APT_PACKAGES"
+          download() {
+            sudo timeout --kill-after=15s 4m bash -c '
+              apt-get -o Acquire::Retries=1 update &&
+              apt-get -o Acquire::Retries=1 -o Dir::Cache::archives="$1" \
+                --download-only install -y --no-install-recommends "${@:2}"
+            ' _ "$archives" "${packages[@]}"
+          }
+          if ! download; then
+            echo "Retrying package download with the main Ubuntu archive first"
+            # The image's ubuntu.sources uses mirror+file:/etc/apt/apt-mirrors.txt.
+            # apt reads the priority fields, so merely reordering the lines cannot win.
+            printf '%s\n' \
+              $'https://archive.ubuntu.com/ubuntu/\tpriority:1' \
+              $'https://security.ubuntu.com/ubuntu/\tpriority:2' \
+              $'http://azure.archive.ubuntu.com/ubuntu/\tpriority:3' \
+              | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+            if ! download; then
+              echo "::error::Linux package download timed out or failed after two bounded attempts"
+              exit 1
+            fi
+          fi
+          # Install only from disk, so a cold mirror cannot stall the job after download.
+          sudo timeout --kill-after=15s 2m apt-get -o Dir::Cache::archives="$archives" \
+            --no-download install -y --no-install-recommends "${packages[@]}"
 
       - name: Install tmux, jq, ffmpeg and neovim (macOS)
         if: runner.os == 'macOS'
