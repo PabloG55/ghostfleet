@@ -10,8 +10,8 @@ name: suite-shard
 # (staging run 41161159898), and that step was all of the job. Its groups already run apart
 # safely — each run has its own $TMUX_TMPDIR and sweeps what dead runs left — so N runners
 # each take a slice and the wall time is the slowest slice. Which slice is
-# test/helpers/shard-plan.mjs's answer, balanced by test/shard-times.tsv; see run.sh's
-# `--shard` comment for what is kept together and why.
+# test/helpers/shard-plan.mjs's answer, balanced by that platform's test/shard-times*.tsv; see
+# run.sh's `--shard` comment for what is kept together and why.
 on:
   workflow_call:
     inputs:
@@ -46,9 +46,9 @@ jobs:
     # A hung tmux server would otherwise sit on the runner's 6-hour default. The bound used to
     # be 45 for a whole 36-minute suite, with the reasoning that it must sit ~50% above a GREEN
     # run so the clock never cancels a passing one (a cancel reads as red and says nothing about
-    # the code). A shard is planned at ~9 minutes on the slower platform, and its slowest group
-    # is 3.5, so 25 keeps that margin and more while making a hang readable three times sooner.
-    timeout-minutes: 25
+    # the code). A macOS shard, the slower, takes about 19 minutes plus ~80 s of setup. At 25
+    # one was cancelled some 15 s after its suite finished green, so 35 keeps that margin.
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@v4

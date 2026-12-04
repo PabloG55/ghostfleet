@@ -73,15 +73,28 @@ CMD_MAX=32768
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) _s="${_t%%,*}"; SOCK="${_s##*/}" ;; esac
 
+# Status 1 when tmux was asked and did not answer: the name printed is then only the exported
+# one, which a rename leaves pointing at the session's old name.
 slot() {
-  local live=""
+  local live="" rc=0
   if [ -n "${TMUX_PANE:-}" ]; then
     case "${TMUX:-}" in *"/$SOCK,"*)
-      live="$(tmux -u -L "$SOCK" display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" ;;
+      live="$(tmux -u -L "$SOCK" display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || rc=1
+      [ -n "$live" ] || rc=1 ;;
     esac
   fi
   case "$live" in ''|_*|+*) live="${CLAUDE_FLEET_SLOT:-}" ;; esac
   printf '%s' "$live"
+  return "$rc"
+}
+
+# Any connected app's mark on this socket, whichever session's it is.
+app_marked() {
+  local f
+  for f in "$FLEET_DIR/$SOCK".*.app; do
+    { [ -e "$f" ] || [ -L "$f" ]; } && return 0
+  done
+  return 1
 }
 
 # The channel's state dir for this turn: what the mark recorded, else the reply address's
@@ -342,7 +355,14 @@ marked() {
 }
 marked || exit 0
 
-SLOT="$(slot)"
+SLOT="$(slot)"; _srv=$?
+# NOT KNOWING WHICH SESSION THIS IS cannot mean it is not the marked one. After a rename the
+# fallback name finds no mark, and the call of an app's turn would run with every tool. So an
+# unresolved slot is refused while any app turn is running on the socket.
+if { [ "$_srv" != 0 ] || [ -z "$SLOT" ]; } && app_marked; then
+  printf '%s\n' "[fleet] A connected app has a turn running on this fleet, and which session this call comes from could not be read, so it is refused. Answer in words with what you have." >&2
+  exit 2
+fi
 [ -n "$SLOT" ] || exit 0
 
 # ── A TURN A CONNECTED APP STARTED (docs/CONNECT.md) ─────────────────────────

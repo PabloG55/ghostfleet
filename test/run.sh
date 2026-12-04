@@ -33,7 +33,7 @@ FILTER="${1:-}"
 # construction — that is what the filter below already relies on — so N runners can each take
 # a slice, and the slowest slice is the wall time. Which slice is test/helpers/shard-plan.mjs's
 # answer: whole groups, never split; a `# needs:` provider in the same shard as everything that
-# needs it; groups that only parse together kept together; packed by test/shard-times.tsv so
+# needs it; groups that only parse together kept together; packed by the platform's test/shard-times*.tsv so
 # the slices finish together rather than holding the same number of groups.
 #   NOT A FILTER, AND IT DOES NOT TAKE ONE. A shard selects groups by number and goes through
 # the same extract a filter does, so it gets the same refusals: an unmet need, an extract that
@@ -820,6 +820,9 @@ if command -v node >/dev/null 2>&1; then
   is "a shard with no record at all is red"   "1" "$(SHP cover 2 "$SH/r1" >/dev/null 2>&1; echo $?)"
   # The timing table's refresh reads the same records: the gap to the next group is the time.
   is "the records time their groups"          "2	beta, which needs it" "$(SHP times "$SH/r1" "$SH/r2" | grep -m1 beta)"
+  # Three runs of one group at 2, 3 and 40 seconds: its weight is 3, not the one slow runner's.
+  printf '0\tepsilon\n3\t#end\n' > "$SH/m1"; printf '0\tepsilon\n40\t#end\n' > "$SH/m2"; printf '0\tepsilon\n2\t#end\n' > "$SH/m3"
+  is "...by the median of several runs"       "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
 
   # The real file: every group in exactly one of CI's shards, each extract parsing.
   is "this suite's 4-shard plan is a partition that runs" "0" \
@@ -840,14 +843,24 @@ if command -v node >/dev/null 2>&1; then
   # what turns a red shard into a red PR. Fed records built from the real plan — what four
   # shards that ran their slices would have written — and every result GitHub can hand it.
   SHV="$SH/ran"; shnames="$(node "$ROOT/test/helpers/shard-plan.mjs" names)"
-  for i in 1 2 3 4; do
-    mkdir -p "$SHV/groups-run-ubuntu-latest-$i-of-4"
-    { node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
+  for os in ubuntu-latest macos-latest; do for i in 1 2 3 4; do
+    mkdir -p "$SHV/groups-run-$os-$i-of-4"
+    { CF_OS="$os" node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
-      printf '999\t#end\n'; } > "$SHV/groups-run-ubuntu-latest-$i-of-4/groups-run.txt"
-  done
-  shv() { env -u GH_TOKEN -u GITHUB_STEP_SUMMARY "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest "$1" "$SHV" >/dev/null 2>&1; echo $?; }
+      printf '999\t#end\n'; } > "$SHV/groups-run-$os-$i-of-4/groups-run.txt"
+  done; done
+  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
   is "the verdict: four shards that passed and ran their slices" "0" "$(shv success)"
+  # One of these two is not this machine's platform, so it is red unless the verdict plans by
+  # the platform it was asked about.
+  is "...on both platforms, each held to its own plan" "0|0" "$(shv success)|$(shv success macos-latest)"
+  # The job clock, held against the table it has to outlast: half as long again as the
+  # slowest macOS shard's estimate and the ~80 s of setup before it.
+  shest="$(CF_OS=macos-latest node "$ROOT/test/helpers/shard-plan.mjs" check 4 2>/dev/null)"
+  shmax="$(grep -oE '[0-9]+' <<< "${shest##*seconds }" | sort -n | tail -1)"
+  shto="$(sed -n 's/^    timeout-minutes: \([0-9]*\)$/\1/p' <<< "$shwf")"
+  is "the shard job's timeout clears the slowest macOS estimate by half" "yes" \
+     "$([ "${shmax:-0}" -gt 0 ] && [ $(( ${shto:-0} * 60 * 2 )) -ge $(( (shmax + 80) * 3 )) ] && echo yes || echo "no: ${shto:-?} min for ${shmax:-?}s")"
   is "...a failed shard is red"               "1" "$(shv failure)"
   is "...a cancelled one is red"              "1" "$(shv cancelled)"
   is "...and so is a skipped one, which protection would count as passed" "1" "$(shv skipped)"
@@ -19951,6 +19964,43 @@ fi
 # bin/fleet-serve.mjs imports ../mcp/fleet-dispatch.mjs, so the copy's fleet-serve reaches
 # the copy's stubs.
 
+group "fleet-serve: an origin with a trailing slash is the origin without it"
+# A browser sends `https://host`, never `https://host/`, in the Origin header and in what a
+# passkey signs, and both are matched as strings. So the slash an address bar puts on a pasted
+# URL refused every unlock. Stored clean by `init`, and read clean from a file that has one.
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  OS_D="$(cd "$(mktemp -d "$TEST_RUNS.$$.origin.XXXXXX")" && pwd -P)"
+  mkdir -p "$OS_D/home/.config/ghostfleet"
+  printf 'off\n' > "$OS_D/home/.config/ghostfleet/local-trust"
+  OSPORT="$(free_port)"; OSPORT="${OSPORT:-18962}"; OSBASE="http://localhost:$OSPORT"
+  os_env() { env GHOSTFLEET_SERVE_CONFIG="$OS_D/serve.json" GHOSTFLEET_SERVE_AUDIT="$OS_D/audit.jsonl" HOME="$OS_D/home" TMUX= "$@"; }
+  os_origins() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origins.join(" "))' "$OS_D/serve.json"; }
+  os_env node "$ROOT/bin/fleet-serve.mjs" init --bind 127.0.0.1 --port "$OSPORT" --origin "$OSBASE/" >/dev/null 2>&1
+  is "init stores the origin without its slash"        "$OSBASE" "$(os_origins)"
+  # A serve.json written before init did that.
+  node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p,"utf8"));c.origins=[process.argv[2]];fs.writeFileSync(p,JSON.stringify(c))' "$OS_D/serve.json" "$OSBASE/"
+  os_env CLAUDE_FLEET_AWAKE=off node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" > "$OS_D/log" 2>&1 &
+  OS_PID=$!
+  SERVE_PIDS="${SERVE_PIDS:-} $OS_PID"; sv_reg "$OS_PID"
+  for _ in $(seq 1 60); do curl -s -m1 "$OSBASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+  os_code="$(os_env node "$ROOT/bin/fleet-serve.mjs" enroll phone | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')"
+  # A file, not an inline script: bash 3.2 brace-expands an object literal quoted inside "$( )".
+  printf '%s\n' 'const [client, base, code] = process.argv.slice(2);' \
+    'const { Authenticator } = await import(client);' \
+    'const a = new Authenticator({ rpId: "localhost", origin: base });' \
+    'console.log((await a.enroll(base, code)).status);' > "$OS_D/enrol.mjs"
+  is "...a passkey signed for it enrols against a file that has one" "200" \
+     "$(node "$OS_D/enrol.mjs" "$ROOT/test/helpers/serve-client.mjs" "$OSBASE" "$os_code" 2>&1)"
+  os_post() { curl -s -m5 -o "$OS_D/body" -X POST -H "Origin: $1" "$OSBASE/api/auth/verify" -d '{}'
+              grep -c 'is not configured for this listener' "$OS_D/body" || true; }
+  is "...and a POST carrying it as Origin is let past"  "0" "$(os_post "$OSBASE")"
+  is "...while another origin is still refused"         "1" "$(os_post "http://acme.example")"
+  kill "$OS_PID" 2>/dev/null; wait "$OS_PID" 2>/dev/null
+  rm -rf "${OS_D:?}"
+else
+  skip "fleet-serve: an origin with a trailing slash" "node or curl missing"
+fi
+
 group "fleet-serve refuses a bind that is not the tailnet"
 # needs: free_port answers in digits
 # Pure classification, no listener — which is the point: this half has to work on a
@@ -33139,6 +33189,22 @@ else
   cgg "$(cj Bash '{"command":"ls"}')" cf-acme-web master
   is "...nor the same name on another socket"             "0" "$CRC"
 
+  # ── a tmux that does not answer ──
+  # A session renamed since it started exports its OLD name, so when the live read fails the
+  # slot is a guess, and a guess that finds no mark must not allow the call.
+  CTF="$CG/notmux"; mkdir -p "$CTF" "$CG/tmux-ok"
+  printf '#!/bin/sh\nexit 1\n' > "$CTF/tmux"; printf '#!/bin/sh\necho w1\n' > "$CG/tmux-ok/tmux"
+  chmod +x "$CTF/tmux" "$CG/tmux-ok/tmux"
+  cgt() { printf '%s' "$(cj Bash '{"command":"ls"}')" | env HOME="$CG" PATH="$1:$PATH" TMUX="$CG/cf-acme-api,1,0" TMUX_PANE=%1 \
+            CLAUDE_FLEET_DIR="$CF" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT="${2-w1}" \
+            bash "$ROOT/hooks/fleet-telegram-guard.sh" >/dev/null 2>&1; echo $?; }
+  is "a renamed session whose tmux read fails is refused while a mark stands" "2" "$(cgt "$CTF")"
+  is "...as is one with no name to fall back on"          "2" "$(cgt "$CTF" '')"
+  is "...while a tmux that names another session is not held" "0" "$(cgt "$CG/tmux-ok")"
+  rm -f "$CM"
+  is "...and with no mark on the socket a failed read refuses nothing" "0" "$(cgt "$CTF")"
+  cgmark
+
   # ── fail closed ──
   printf 'not json\n' > "$CM"
   c_ok "a mark that does not parse still lets ToolSearch run" ToolSearch '{"query":"x"}'
@@ -34549,6 +34615,20 @@ AGENT
   settled t "$T1"
   is "a session that went away is not worth retrying"    "failed:false:the agent is gone" \
      "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+
+  # The same, with the record left behind: a session that disappears never rewrites it, so it
+  # goes on saying need-you, and the turn parked on it has to look for the session itself.
+  tmux -L cf-personal-acme-web new-session -d -s lists -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  printf '{"sock":"cf-personal-acme-web","slot":"lists","session_id":"ct-5","status":"need-you"}\n' > "$FF/ct-5.json"
+  CTD mint acme-app cf-personal-acme-web lists personal "$CT/tok.u" > "$CT/id.u"; tokfile u
+  post u "$(msg u-1 'still there')" >/dev/null; U1="$(body .turn.id)"
+  get u "/api/connect/turns/$U1?wait=2" >/dev/null
+  is "a turn waits while its session stands on the dialog"  "queued" "$(body .turn.state)"
+  tmux -L cf-personal-acme-web kill-session -t '=lists' 2>/dev/null
+  settled u "$U1"
+  is "...and fails for good when it goes, record and all"   "failed:false:the agent is gone" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+  rm -f "$FF/ct-5.json"
 
   # ── and one gone between that look and the send: fleet-send's own refusal says so ──
   # The same handlers beside a fleet-send that ends the session just before the real one runs.

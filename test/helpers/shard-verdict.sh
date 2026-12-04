@@ -15,6 +15,9 @@
 # the shard to open instead of asking the reader to find it.
 set -uo pipefail
 os="$1"; result="$2"; dir="$3"
+# The plan `cover` recomputes is the one those shards ran, which is their platform's and not
+# this runner's.
+export CF_OS="$os"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 rc=0
 say() { printf '%s\n' "$*"; [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; }
