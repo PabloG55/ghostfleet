@@ -358,3 +358,73 @@ blocks a call when the guard exits 2. Three things differ:
   codex an app turn can use only the scope's MCP tools.
 - **The model calls tools from a script.** Each tool a script calls goes through the guard on
   its own, and a refused one fails the script with the guard's reason.
+
+## When an MCP server needs a sign-in
+
+A turn an app started may find that an MCP server in its scope needs a login. At the desk,
+Claude Code answers that with a tool, `mcp__<server>__authenticate`, whose result is an authorize
+URL for a person to open in a browser. In an app's turn nobody is at the desk, so the URL goes
+to the app, which signs in on the phone with one tap. The turn waits for it and then runs again.
+
+1. **The capture.** The agent calls `mcp__<server>__authenticate`, which the turn's scope must
+   allow (the guard above decides). `<server>` is what sits between `mcp__` and the last `__`,
+   so both spellings work: `mcp__acme_docs__authenticate` for a server set up on this machine,
+   and `mcp__claude_ai_Acme_Docs__authenticate` for a claude.ai connector. The mod's PostToolUse
+   hook (`mods/ghostfleet/hooks/login-capture.mjs`, through `lib/connect-reauth.mjs`) reads the
+   authorize URL from the tool's result and puts the turn in `needs_auth`:
+
+   ```json
+   {"state": "needs_auth",
+    "error": {"code": "mcp_auth_needed", "message": "acme_docs needs a sign-in", "server": "acme_docs", "retryable": true,
+              "auth": {"id": "a_…", "authorize_url": "https://…/authorize?…&redirect_uri=http%3A%2F%2Flocalhost%3A47123%2Fcallback&state=…",
+                       "expires_at": "…"}}}
+   ```
+
+   The sign-in is pending for **10 minutes**. In an app's turn it goes to the app only: the
+   desk's own pending-login record and its Telegram notice are not written, because the code
+   the sign-in ends with works once, and two surfaces offering it would race for it.
+2. **The hold.** The run then ends. Its `Stop` does not answer the turn and does not fail it:
+   the agent's last message ("open this link") is not the reply. The app keeps long-polling the
+   same turn id and sees `needs_auth`. While a turn is held, the agent's line waits behind it,
+   since the next turn would ask the same server to sign in again. If 10 minutes pass with no
+   sign-in, the turn fails with `turn_failed`.
+3. **`POST /api/connect/mcp-auth {"auth_id": "a_…", "redirect": "http://localhost:47123/callback?code=…&state=…"}`.**
+   The app sends the callback its sign-in ended on. It is taken only when all of these hold:
+   - the `auth_id` is pending for this token, which means this token's agent;
+   - it has not expired;
+   - the redirect is `http(s)://localhost` or `http(s)://127.0.0.1`;
+   - its origin and path are the `redirect_uri` in the pending `authorize_url`;
+   - it carries one `state`, equal to that URL's.
+
+   An `auth_id` that belongs to another token is `400 auth_mismatch`, exactly like one that
+   never existed, and so is one already used. Expiry is `409 auth_expired`. Success is
+   `202 {"turn": …}` with the held turn back in `queued`, and the sign-in is used up. The
+   redirect is **never fetched**: nothing listens there.
+4. **The step.** One step is delivered to the agent through the same line and the same wake
+   path as a turn. Its prompt starts `[app-auth:<client> <turn id>] ` instead of
+   `[app:<client> <turn id>] `. Its handoff has `kind: "auth"`, and the prompt hook takes a
+   handoff only for the prefix of its kind. Its mark allows one tool,
+   `mcp__<server>__complete_authentication`, for the same server. The guard always lets
+   `ToolSearch` through, so the tool's schema can load. The prompt says to call that tool with
+   the callback URL and do nothing else. The URL goes last, on a line of its own. The step's
+   `Stop` writes `<turn>.authed`, naming the sign-in it finished. It is never read as the turn's
+   answer.
+5. **The re-run.** After the step, the held turn's own text and context are delivered again as
+   the same turn id: `queued`, then `running`, then `answered`. If the login did not take, the
+   re-run asks for it again, and that is a new `needs_auth` with a new `auth_id`. At most two
+   sign-ins per turn: the third time the turn asks, it fails with `turn_failed` and says the
+   sign-in did not take.
+
+**Claude sessions only.** The capture is a Claude Code tool and a PostToolUse hook in the
+ghostfleet mod. A codex session has no `authenticate` tool, so its app turns never reach this.
+With the mod switched off (`CLAUDE_FLEET_MOD=off`), nothing captures the URL either. The turn
+is then answered in words, the link included.
+
+**A claude.ai connector that has no URL.** A connector's `authenticate` can answer with
+`{"status": "unsupported", "message": "…run /mcp…"}` and no URL at all: that connector signs
+in only at the desk. Nothing is held then. The turn goes on and is answered in words, as for a
+tool its scope does not reach.
+
+`./test/run.sh "connected apps: MCP re-auth"` drives the real hooks, the guard and the handlers
+against a scripted session in a real tmux server. It covers each row above in both directions,
+for both spellings.

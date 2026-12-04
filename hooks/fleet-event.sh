@@ -569,6 +569,12 @@ _bg_running() {
 # message id, because one message's text blocks are separate lines there; and retried,
 # because the final message can land in the same second the Stop hook runs. A turn with no
 # armed record was never this app's to answer (a forged prefix): its mark goes, nothing more.
+#   TWO ENDS ARE NOT ANSWERS (docs/CONNECT.md, MCP sign-in). A run that asked an MCP server to
+# sign in is HELD: the PostToolUse capture left .app.held beside the mark, the app is being
+# asked to sign in, and the words this run ended on ("open this link") are not the reply. And
+# the re-auth step, armed with a fourth field `auth:<id>`, ends by saying which sign-in it
+# finished (<turn>.authed), so the server re-runs the held turn and never takes the step's
+# last message for its answer.
 _app_end() {
   local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n _try _from
   if [ -f "$m.armed" ]; then
@@ -579,7 +585,12 @@ _app_end() {
       case "$a_n" in ''|*[!0-9]*) a_n=0 ;; esac
       [ "$a_start" -gt "$a_n" ] && a_start=""
     fi
-    if [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [ -z "$a_extra" ] \
+    if [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [[ "${a_extra:-}" =~ ^auth:a_[0-9a-f]{32}$ ]] \
+       && case "${a_dir:-}" in /?*) [ -d "$a_dir" ] ;; *) false ;; esac; then
+      jq -nc --arg a "${a_extra#auth:}" --argjson at "$now" '{auth: $a, at: $at}' > "$a_dir/$a_turn.authed.tmp" 2>/dev/null \
+        && mv -f "$a_dir/$a_turn.authed.tmp" "$a_dir/$a_turn.authed" 2>/dev/null
+      rm -f "$a_dir/$a_turn.authed.tmp" 2>/dev/null
+    elif [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [ -z "$a_extra" ] && [ ! -f "$m.held" ] \
        && case "${a_dir:-}" in /?*) [ -d "$a_dir" ] ;; *) false ;; esac; then
       if [ -z "$1" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
         for _try in 1 2 3 4 5; do
@@ -606,7 +617,7 @@ _app_end() {
       rm -f "$a_dir/$a_turn.reply.json.tmp" 2>/dev/null
     fi
   fi
-  rm -f "$m" "$m.armed" 2>/dev/null
+  rm -f "$m" "$m.armed" "$m.held" 2>/dev/null
   return 0
 }
 
@@ -793,27 +804,39 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
   if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
     _apm="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app"
     case "$_prompt" in
-      "[app:"*)
-        _apre='^\[app:([a-z0-9][a-z0-9_-]{0,63}) (t_[0-9a-z]{9}[0-9a-f]{16})\] '
-        _apc=""; _apt=""; _apa=""; _apd=""
-        if [[ "${_prompt%%$'\n'*}" =~ $_apre ]]; then _apc="${BASH_REMATCH[1]}"; _apt="${BASH_REMATCH[2]}"; fi
+      "[app:"*|"[app-auth:"*)
+        # `[app-auth:` is the step that finishes an MCP sign-in for a held turn (see _app_end):
+        # its handoff says kind "auth" and names the sign-in, and a prefix of one kind never
+        # takes the other kind's handoff, so a typed `[app:` cannot pick up the step's scope.
+        _apre='^\[(app|app-auth):([a-z0-9][a-z0-9_-]{0,63}) (t_[0-9a-z]{9}[0-9a-f]{16})\] '
+        _apc=""; _apt=""; _apa=""; _apd=""; _apk=""; _apu=""
+        if [[ "${_prompt%%$'\n'*}" =~ $_apre ]]; then
+          _apk="turn"; [ "${BASH_REMATCH[1]}" = app-auth ] && _apk="auth"
+          _apc="${BASH_REMATCH[2]}"; _apt="${BASH_REMATCH[3]}"
+        fi
         # A turn this one replaces without a Stop between them is over, unanswered.
         [ "${_mid:-0}" = 0 ] && [ -f "$_apm" ] && _app_end "a new turn began before it answered"
         if [ -n "$_apt" ] && [ -f "$_apm-next" ]; then
-          IFS=$'\x1f' read -r _apa _apd < <(jq -r --arg c "$_apc" --arg t "$_apt" '
-            select(.client == $c and .turn == $t and (.dir | type == "string" and startswith("/")))
-            | [(.allow // {} | {tools: (.tools // []), deny: (.deny // []), read: (.read // []), skills: (.skills // [])} | tojson), .dir]
+          IFS=$'\x1f' read -r _apa _apd _apu < <(jq -r --arg c "$_apc" --arg t "$_apt" --arg k "$_apk" '
+            select(.client == $c and .turn == $t and (.kind // "turn") == $k and (.dir | type == "string" and startswith("/"))
+                   and ($k == "turn" or (.auth | type == "string" and test("^a_[0-9a-f]{32}$"))))
+            | [(.allow // {} | {tools: (.tools // []), deny: (.deny // []), read: (.read // []), skills: (.skills // [])} | tojson), .dir, (.auth // "")]
             | join("\u001f")' "$_apm-next" 2>/dev/null)
         fi
         if [ -n "$_apa" ] && [ -d "$_apd" ]; then
           jq -cn --arg c "$_apc" --arg t "$_apt" --argjson a "$_apa" '{client: $c, turn: $t, allow: $a}' \
             > "$_apm.tmp" 2>/dev/null && mv -f "$_apm.tmp" "$_apm" 2>/dev/null
+          rm -f "$_apm.held" 2>/dev/null
           _tl=0
           [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && _tl="$(wc -l < "$TRANSCRIPT" 2>/dev/null | tr -d '[:space:]')"
           case "$_tl" in ''|*[!0-9]*) _tl=0 ;; esac
-          printf '%s\x1f%s\x1f%s\n' "$_tl" "$_apt" "$_apd" > "$_apm.armed" 2>/dev/null
-          printf '{"at":%s}\n' "$now" > "$_apd/$_apt.running.tmp" 2>/dev/null \
-            && mv -f "$_apd/$_apt.running.tmp" "$_apd/$_apt.running" 2>/dev/null
+          if [ "$_apk" = auth ]; then
+            printf '%s\x1f%s\x1f%s\x1fauth:%s\n' "$_tl" "$_apt" "$_apd" "$_apu" > "$_apm.armed" 2>/dev/null
+          else
+            printf '%s\x1f%s\x1f%s\n' "$_tl" "$_apt" "$_apd" > "$_apm.armed" 2>/dev/null
+            printf '{"at":%s}\n' "$now" > "$_apd/$_apt.running.tmp" 2>/dev/null \
+              && mv -f "$_apd/$_apt.running.tmp" "$_apd/$_apt.running" 2>/dev/null
+          fi
           rm -f "$_apm-next" 2>/dev/null
         else
           jq -cn --arg c "$_apc" --arg t "$_apt" '{client: $c, turn: $t, allow: {tools: [], deny: [], read: [], skills: []}}' \

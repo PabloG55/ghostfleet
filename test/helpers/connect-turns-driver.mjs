@@ -29,6 +29,7 @@ const ROUTES = [
   ['POST', /^\/api\/connect\/turns$/, 'POST /api/connect/turns'],
   ['GET', /^\/api\/connect\/turns$/, 'GET /api/connect/turns'],
   ['GET', /^\/api\/connect\/turns\/([A-Za-z0-9_-]{1,64})$/, 'GET /api/connect/turns/:id'],
+  ['POST', /^\/api\/connect\/mcp-auth$/, 'POST /api/connect/mcp-auth'],
 ];
 const fail = (status, code, message) => ({ status, json: { error: { code, message, retryable: false } } });
 

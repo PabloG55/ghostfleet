@@ -34486,6 +34486,210 @@ else
   skip "connected apps: turns queue and reply" "tmux, jq, node or curl missing, or mktemp not available"
 fi
 
+group "connected apps: MCP re-auth"
+# A turn an app started can find that its MCP server needs a login (docs/CONNECT.md, "When an
+# MCP server needs a sign-in"). The authorize URL `authenticate` returns goes to the app, the
+# turn is HELD in needs_auth, the app posts the callback its sign-in ended on, one step with
+# only `complete_authentication` runs, and the held turn runs again as itself. The ways to get
+# it wrong are answering the turn with "open this link", or with the step's last words, so the
+# rows read both answers and both prefixes.
+#   The session is the turns group's scripted one: it takes a pasted prompt and fires the real
+# event hook. A turn whose text says `needs-login:<server>` makes it call that server's
+# authenticate, whose result (in Claude Code's shape: an authorize URL with a loopback
+# redirect_uri and a state, or for a connector that signs in only at the desk, no URL at all)
+# goes through the mod's real PostToolUse capture. In the step it calls `complete_authentication`,
+# Bash and another tool of that server through the real PreToolUse guard and writes down each
+# exit code; the login then takes unless $RA/s/refuse.<server> exists.
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && command -v curl >/dev/null 2>&1 && RA0="$(mktemp -d "$TEST_RUNS.$$.creauth.XXXXXX")" && [ -d "$RA0" ]; then
+  RA="$(cd "$RA0" && pwd -P)"
+  FH="$RA/home"; CC="$FH/.claude-personal"; FF="$CC/fleet"
+  mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$RA/s"
+  printf 'acme-api\t%s\tpersonal\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
+  cat > "$RA/agent" <<'AGENT'
+#!/usr/bin/env bash
+L="$1"; SID="$2"; TR="$L/transcript.jsonl"; : >> "$TR"; rule='────────────────────────────────────────'
+frame() { printf '\033[2J\033[H'
+          if [ "$1" = busy ]; then printf '✻ Working… (3s · esc to interrupt)\n'; else printf '\n'; fi
+          printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
+ev() { jq -nc --arg e "$1" --arg s "$SID" --arg tr "$TR" --arg d "$PWD" --arg x "${2:-}" \
+         '{hook_event_name:$e,session_id:$s,cwd:$d,transcript_path:$tr} + (if $e == "UserPromptSubmit" then {prompt:$x} else {} end)' \
+       | "$HOOK" >/dev/null 2>&1; }
+# A tool call as Claude Code makes one: the PreToolUse guard first, exit 2 to refuse it.
+call() { jq -nc --arg t "$1" --arg s "$SID" --arg d "$PWD" --arg u "${2:-}" \
+           '{hook_event_name:"PreToolUse",session_id:$s,cwd:$d,tool_name:$t,
+             tool_input:(if $t == "Bash" then {command:"ls"} else {callback_url:$u} end)}' \
+         | "$GUARD" >/dev/null 2>&1; }
+# `authenticate`'s result, in the shape Claude Code gives it, handed to the PostToolUse capture.
+login() { local srv="$1" n="$2" url resp
+  if [ -e "$L/nourl.$srv" ]; then
+    resp="$(jq -nc --arg s "$srv" '{status:"unsupported",message:("This is a claude.ai MCP connector. Ask the user to run /mcp and select \"" + $s + "\" to authenticate.")}')"
+  else
+    url="https://auth.acme-api.example/authorize?response_type=code&client_id=cid_fixture&code_challenge=chl_fixture&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A47123%2Fcallback&state=st_${n}_fixture&resource=https%3A%2F%2Fauth.acme-api.example%2F"
+    printf '%s' "$url" > "$L/url.$n"
+    resp="$(jq -nc --arg u "$url" --arg s "$srv" '{status:"auth_url",authUrl:$u,
+      message:("Ask the user to open this URL in their browser to authorize the " + $s + " MCP server:\n\n" + $u
+               + "\n\nOnce they complete the flow, the tools will become available automatically.\n\nIf the browser shows a connection error on the redirect page, ask the user to paste the full URL from the address bar and call `mcp__"
+               + $s + "__complete_authentication` with it.")}')"
+  fi
+  jq -nc --arg s "$SID" --arg d "$PWD" --arg tr "$TR" --arg t "mcp__${srv}__authenticate" --argjson r "$resp" \
+     '{hook_event_name:"PostToolUse",session_id:$s,cwd:$d,transcript_path:$tr,tool_name:$t,tool_input:{},tool_response:$r}' \
+    | env GHOSTFLEET_CONNECT_AUTH_TTL_MS="$(cat "$L/ttl" 2>/dev/null)" node "$CAP" >/dev/null 2>&1; }
+n=0
+while :; do
+  frame idle
+  IFS= read -r line || exit 0
+  p="$line"
+  while IFS= read -r -t 1 more; do p="$p"$'\n'"$more"; done
+  n=$((n + 1)); frame busy
+  printf '%s' "$p" > "$L/prompt.$n"
+  ev UserPromptSubmit "$p"
+  a="answer to: ${p%%$'\n'*}"
+  case "$p" in
+    "[app-auth:"*)
+      tool="$(grep -oE 'mcp__[A-Za-z0-9_-]+__complete_authentication' <<< "${p%%$'\n'*}")"
+      srv="${tool#mcp__}"; srv="${srv%__complete_authentication}"
+      cb="$(grep -E '^https?://' <<< "$p")"
+      for t in "$tool" Bash "mcp__${srv}__list_pages"; do call "$t" "$cb"; printf '%s %s\n' "$t" "$?" >> "$L/guard.$n"; done
+      printf '%s' "$cb" > "$L/callback.$n"
+      [ -e "$L/refuse.$srv" ] || : > "$L/in.$srv"
+      a="signed in to $srv" ;;
+    "[app:"*needs-login:*)
+      srv="$(sed -nE 's/.*needs-login:([A-Za-z0-9_]+).*/\1/p' <<< "${p%%$'\n'*}")"
+      if [ ! -e "$L/in.$srv" ]; then login "$srv" "$n"; a="Open this link to sign in to $srv."; fi ;;
+  esac
+  jq -nc --arg a "$a" --arg id "msg_${SID}_$n" \
+     '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"
+  frame idle
+  ev Stop
+  : > "$L/stop.$n"
+done
+AGENT
+
+  RAD() { env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT \
+              -u XDG_CONFIG_HOME HOME="$FH" GHOSTFLEET_CONNECT_DIR="$RA/connect" \
+              node "$ROOT/test/helpers/connect-turns-driver.mjs" "$@"; }
+  CR="$RA/r"
+  rpost() { curl -s -m 35 -o "$CR" -w '%{http_code}' -X POST -H @"$RA/h.$1" -H 'content-type: application/json' \
+              --data-binary @- "http://127.0.0.1:$RAPORT$2" <<< "$3"; }
+  rget()  { curl -s -m 35 -o "$CR" -w '%{http_code}' -H @"$RA/h.$1" "http://127.0.0.1:$RAPORT$2"; }
+  rbody() { jq -r "$1" "$CR" 2>/dev/null; }
+  rturn() { rpost "$1" /api/connect/turns "$(jq -nc --arg m "$2" --arg t "$3" '{client_msg_id:$m,text:$t}')" >/dev/null; rbody .turn.id; }
+  rauth() { rpost "$1" /api/connect/mcp-auth "$(jq -nc --arg a "$2" --arg r "$3" '{auth_id:$a,redirect:$r}')"; }
+  # Polls until the turn is in that state (or is over), leaving its last read in $CR.
+  rstate() { local i s; for i in $(seq 1 16); do rget "$1" "/api/connect/turns/$2?wait=5" >/dev/null; s="$(rbody .turn.state)"
+               [ "$s" = "$3" ] && return 0; case "$s" in answered|failed) return 1 ;; esac; done; return 1; }
+  # The held turn's sign-in, from the last read: its id, and the callback a sign-in to it ends on.
+  held() { AID="$(rbody .turn.error.auth.id)"; AU="$(rbody .turn.error.auth.authorize_url)"
+           ST="$(sed -nE 's/.*[?&]state=([^&]*).*/\1/p' <<< "$AU")"
+           GOOD="http://localhost:47123/callback?code=c_fixture&state=$ST"; }
+  # The run of the session a prompt starting with $1 went to, newest first.
+  runof() { local f k m=0; for f in $(grep -lF -- "$1" "$RA"/s/prompt.* 2>/dev/null); do k="${f##*.}"; [ "$k" -gt "$m" ] && m="$k"; done; printf '%s' "$m"; }
+  ran() { grep -lF -- "$1" "$RA"/s/prompt.* 2>/dev/null | grep -c . || true; }
+  until_ok() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
+  tokfile() { printf 'authorization: Bearer %s\n' "$(cat "$RA/tok.$1")" > "$RA/h.$1"; }
+
+  RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*'
+  for k in a b; do RAD mint acme-app cf-personal-acme-api master personal "$RA/tok.$k" > "$RA/id.$k"; tokfile "$k"; done
+
+  tmux -L cf-personal-acme-api kill-server 2>/dev/null
+  tmux -L cf-personal-acme-api new-session -d -x 220 -y 40 -s master -c "$FH/acme-api" \
+    "env HOME='$FH' CLAUDE_CONFIG_DIR='$CC' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-personal-acme-api \
+         CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
+         HOOK='$ROOT/hooks/fleet-event.sh' GUARD='$ROOT/hooks/fleet-telegram-guard.sh' \
+         CAP='$ROOT/mods/ghostfleet/hooks/login-capture.mjs' PATH='$ROOT/bin':\"\$PATH\" bash '$RA/agent' '$RA/s' ra-1" 2>/dev/null
+  for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cf-personal-acme-api capture-pane -p -t master 2>/dev/null)" && break; sleep 0.1; done
+
+  env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u XDG_CONFIG_HOME \
+      HOME="$FH" GHOSTFLEET_CONNECT_DIR="$RA/connect" GHOSTFLEET_CONNECT_TICK_MS=300 \
+      PATH="$ROOT/bin:$PATH" node "$ROOT/test/helpers/connect-turns-driver.mjs" serve "$RA/port" > "$RA/serve.log" 2>&1 &
+  RAPID=$!
+  for _ in $(seq 1 50); do [ -s "$RA/port" ] && break; sleep 0.1; done
+  RAPORT="$(cat "$RA/port" 2>/dev/null)"
+
+  # ── the capture: a server on this machine (mcp__<name>__authenticate) ──
+  T1="$(rturn a m-1 'needs-login:acme_docs what is on the acme-web board')"
+  rstate a "$T1" needs_auth; held
+  is "an authenticate result holds the turn: needs_auth, mcp_auth_needed, the server, retryable" \
+     "needs_auth|mcp_auth_needed|acme_docs|true" "$(rbody '[.turn.state, .turn.error.code, .turn.error.server, (.turn.error.retryable|tostring)] | join("|")')"
+  is "...carrying the authorize URL the tool returned"   "$(cat "$RA/s/url.$(runof "[app:acme-app $T1]")" 2>/dev/null)" "$AU"
+  is "...under an auth id"                               "1" "$(grep -cE '^a_[0-9a-f]{32}$' <<< "$AID" || true)"
+  is "...that expires in ten minutes"                    "yes" \
+     "$(node -e 'const s=(Date.parse(process.argv[1])-Date.now())/1000; console.log(s>570&&s<=600?"yes":"no:"+s)' "$(rbody .turn.error.auth.expires_at)")"
+  until_ok 40 test -e "$RA/s/stop.$(runof "[app:acme-app $T1]")"
+  sleep 1; rget a "/api/connect/turns/$T1?wait=1" >/dev/null
+  is "the run's Stop does not answer the held turn, nor fail it" "needs_auth|null" "$(rbody '.turn.state + "|" + (.turn.reply|tostring)')"
+
+  # ── mcp-auth: only this token's sign-in, in time, to the callback it asked for ──
+  st="$(rauth a "$AID" "http://localhost:47123/callback?code=c_fixture&state=st_wrong_fixture")"
+  is "mcp-auth refuses a wrong state: 400 auth_mismatch" "400:auth_mismatch" "$st:$(rbody .error.code)"
+  st="$(rauth a "$AID" "http://auth.acme-api.example:47123/callback?code=c_fixture&state=$ST")"
+  is "...a redirect that is not to localhost"            "400:auth_mismatch" "$st:$(rbody .error.code)"
+  st="$(rauth a "$AID" "http://localhost:47123/elsewhere?code=c_fixture&state=$ST")"
+  is "...a redirect whose path is not the redirect_uri's" "400:auth_mismatch" "$st:$(rbody .error.code)"
+  st="$(rauth b "$AID" "$GOOD")"
+  is "...another token's auth_id, as if it did not exist" "400:auth_mismatch" "$st:$(rbody .error.code)"
+  rget a "/api/connect/turns/$T1?wait=0" >/dev/null
+  is "...and none of them let the turn go"               "needs_auth" "$(rbody .turn.state)"
+  st="$(rauth a "$AID" "$GOOD")"
+  is "the right callback is taken: 202, the same turn, back in queued" "202:$T1:queued" "$st:$(rbody .turn.id):$(rbody .turn.state)"
+  st="$(rauth a "$AID" "$GOOD")"
+  is "...once: the same auth_id again is auth_mismatch"  "400:auth_mismatch" "$st:$(rbody .error.code)"
+
+  # ── the step, then the re-run ──
+  rstate a "$T1" answered
+  SN="$(runof "[app-auth:acme-app $T1]")"
+  is "one step ran, under its own prefix"                "1" "$(ran "[app-auth:acme-app $T1]")"
+  is "...handed the callback the app sent"               "$GOOD" "$(cat "$RA/s/callback.$SN" 2>/dev/null)"
+  is "in the step, complete_authentication passes the guard" "mcp__acme_docs__complete_authentication 0" "$(sed -n 1p "$RA/s/guard.$SN" 2>/dev/null)"
+  is "...Bash is refused"                                "Bash 2" "$(sed -n 2p "$RA/s/guard.$SN" 2>/dev/null)"
+  is "...and so is the same server's other tool"         "mcp__acme_docs__list_pages 2" "$(sed -n 3p "$RA/s/guard.$SN" 2>/dev/null)"
+  is "after the step the held turn runs again, and ITS answer is the reply" \
+     "answered|answer to: [app:acme-app $T1] needs-login:acme_docs what is on the acme-web board" \
+     "$(rbody '.turn.state + "|" + .turn.reply.text')"
+  is "...as the same turn, delivered twice"              "2" "$(ran "[app:acme-app $T1]")"
+
+  # ── a claude.ai connector (mcp__claude_ai_<Name>__authenticate) ──
+  T2="$(rturn a m-2 'needs-login:claude_ai_Acme_Docs how many acme-api docs are stale')"
+  rstate a "$T2" needs_auth; held
+  is "a connector's spelling is held the same way"       "needs_auth|claude_ai_Acme_Docs" "$(rbody '.turn.state + "|" + .turn.error.server')"
+  st="$(rauth a "$AID" "$GOOD")"
+  rstate a "$T2" answered
+  is "...signed in through its own complete_authentication" "202|mcp__claude_ai_Acme_Docs__complete_authentication 0" \
+     "$st|$(sed -n 1p "$RA/s/guard.$(runof "[app-auth:acme-app $T2]")" 2>/dev/null)"
+  is "...and answered by its re-run"                     "answered|answer to: [app:acme-app $T2] needs-login:claude_ai_Acme_Docs how many acme-api docs are stale" \
+     "$(rbody '.turn.state + "|" + .turn.reply.text')"
+  : > "$RA/s/nourl.claude_ai_Acme_Wiki"
+  T5="$(rturn a m-5 'needs-login:claude_ai_Acme_Wiki summarise the acme-web wiki')"
+  rstate a "$T5" answered
+  is "a connector whose authenticate has no URL holds nothing: answered in words" \
+     "answered|Open this link to sign in to claude_ai_Acme_Wiki." "$(rbody '.turn.state + "|" + .turn.reply.text')"
+
+  # ── two sign-ins a turn, and ten minutes each ──
+  : > "$RA/s/refuse.acme_kb"
+  T3="$(rturn a m-3 'needs-login:acme_kb list the toolbox runbooks')"
+  for _ in 1 2; do rstate a "$T3" needs_auth && held && rauth a "$AID" "$GOOD" >/dev/null; done
+  rstate a "$T3" failed
+  is "the third sign-in in one turn fails it: turn_failed, the login did not take" "failed|turn_failed|1" \
+     "$(rbody '.turn.state + "|" + .turn.error.code')|$(grep -c 'did not take' <<< "$(rbody .turn.error.message)" || true)"
+  is "...after exactly two re-auth steps"                "2" "$(ran "[app-auth:acme-app $T3]")"
+  printf 1500 > "$RA/s/ttl"
+  T4="$(rturn a m-4 'needs-login:acme_kb what changed in billing-svc')"
+  rstate a "$T4" needs_auth; held; rm -f "$RA/s/ttl"
+  sleep 2
+  st="$(rauth a "$AID" "$GOOD")"
+  is "an expired sign-in is 409 auth_expired"            "409:auth_expired" "$st:$(rbody .error.code)"
+  rstate a "$T4" failed
+  is "...and the held turn fails, so the line moves on"  "failed|turn_failed" "$(rbody '.turn.state + "|" + .turn.error.code')"
+  is "no callback reached the store's log"               "0" "$(grep -c 'c_fixture\|st_[0-9]*_fixture' "$RA/connect/turns/log" 2>/dev/null || true)"
+
+  kill "$RAPID" 2>/dev/null; wait "$RAPID" 2>/dev/null
+  tmux -L cf-personal-acme-api kill-server 2>/dev/null
+  rm -rf "${RA0:?}"
+else
+  skip "connected apps: MCP re-auth" "tmux, jq, node or curl missing, or mktemp not available"
+fi
+
 group "tracked paths have no case collisions"
 if command -v git >/dev/null 2>&1; then
   tracked_case_collisions() {
