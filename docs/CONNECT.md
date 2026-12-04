@@ -35,7 +35,10 @@ fleet-connect client remove toolbox      # also revokes every token it was issue
 - `--mcp`, `--deny`, `--read` and `--skill` are the scope. They are copied into each token
   when it is issued, and the turn's own guard enforces them (section 9). A `--read` root is stored
   resolved (`realpath`), so a symlink cannot later point it somewhere else. The consent
-  sheet shows the scope in words (server names, folder names, skill names), never a path.
+  sheet shows the scope in words (server names, folder names, skill names), never a whole path.
+  Two roots with the same name are shown with just enough parent folders to tell them apart
+  (`notes/setup.md`, `skills/setup`). The token response's `scope.read` carries the same labels.
+  They are for reading: no route takes them back.
 
 Files live in `~/.config/ghostfleet/connect/` (`GHOSTFLEET_CONNECT_DIR` overrides it):
 `clients.json`, `tokens.json` and `codes.json`, mode `0600` in a `0700` directory. Tokens
@@ -211,6 +214,14 @@ prose:
 | 429    | `rate_limited`    | too many requests or refused exchanges              | wait `retry_after_ms`                |
 | 501    | `not_implemented` | the route's handlers are not installed here         | say so; do not retry                 |
 | 503    | `agent_offline`   | the agent's machine or fleet cannot be reached now  | retry after `retry_after_ms`         |
+
+A turn that was accepted and then failed carries the same `code`, `message` and `retryable` in
+its `error`, with `code` `turn_failed`. `retryable` is `false` when sending the message again
+cannot succeed (the session no longer exists, or the app was disconnected) and `true` otherwise
+(a wake that failed, a busy or locked queue, a turn that ran out of time).
+
+A message from the app is delivered even to a session whose task has shipped: the refusal
+`fleet-send` gives a lead for that does not apply to the owner talking through an app.
 
 ## 8. Threat model
 
