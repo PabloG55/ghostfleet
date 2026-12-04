@@ -49,7 +49,8 @@ digests are recorded in `test/helpers/name-sweep.mjs`.
   Ghosts-only.
 - `desk-1440-hold.png`, `phone-393-hold.png`: a call Steady Heron made and Ask me first held. The
   box in its chat asks "Can I do this?", says what the call would do ("Send a POST to
-  127.0.0.1:8899/orders") and why it asks, and gives Allow once, Always and Don't, of one width. The
+  127.0.0.1:8899/orders") and why it asks, and gives Allow once, Always and Don't, each on one line,
+  of one width (on a phone narrower than this one, Allow once takes the room it needs). The
   ghost reads Waiting on you, in its header and in the list.
 - `phone-393-hold-no.png`: the same box after Don't, and after a reload: "You said no" in the
   buttons' place.

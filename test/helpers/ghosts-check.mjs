@@ -1132,6 +1132,24 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('a held call in the chat: what it would do in words, why it asks, three answers of one size; the ghost is waiting on you, here and in the list',
        ['held', 'Can I do this?', ['Send a POST to 127.0.0.1:8899/orders'], ['Changes data · Spends money · A new web address'], ['Allow once', 'Always', 'Don\'t'], true, 'Waiting on you', 'Waiting on you'],
        [held, ...card]);
+    // Each answer on one line, the three of one height, inside their box, down to a 320 phone. At
+    // 393 "Allow once" broke onto two lines in a third of the row while the other two did not: a
+    // third was 94px and the label with a button's padding 99. Equal thirds cannot hold it at 320.
+    const fits = [];
+    for (const w of [320, 393, 1440]) {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: w < 600 });
+      await sleep(400);
+      fits.push(await browser.evaluate(() => {
+        const row = document.querySelector('.ghost-chat .ghost-hold-answers'), b = [...row.querySelectorAll('button')];
+        const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+        const h = b.map(x => Math.round(x.getBoundingClientRect().height)), box = row.closest('.bubble').getBoundingClientRect();
+        return [b.map(lines), Math.max(...h) - Math.min(...h) <= 1, b.every(x => x.getBoundingClientRect().right <= row.getBoundingClientRect().right + 0.5) && row.getBoundingClientRect().right <= box.right];
+      }));
+    }
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    is('...each answer on one line, the three of one height, inside their box: at 320, 393 and 1440',
+       [[[1, 1, 1], true, true], [[1, 1, 1], true, true], [[1, 1, 1], true, true]], fits);
     const n0 = notesTo(SH).length;
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Don\'t')?.click());
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 8000);
@@ -1175,6 +1193,22 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(250);
     const sws = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switch-row')].map(r => [r.querySelector('.ghost-switch-text > span')?.textContent.trim(), r.querySelector('input[type=checkbox]')?.checked]));
     is('Edit, Ask me first: four switches in words, every one on', [['Messages to people', true], ['Changing or deleting data', true], ['Spending money', true], ['A new web address', true]], sws);
+    // The tabs span what is under them, each name on one line. They hugged their names: 37px short
+    // of the content's edge at 393 and 284 at 1440, and at 320 "Ask me first" broke in two.
+    const span = [];
+    for (const w of [320, 393, 1440]) {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: w < 600 });
+      await sleep(400);
+      span.push(await browser.evaluate(() => {
+        const t = document.querySelector('.ghost-form > .ghost-tabs').getBoundingClientRect(), p = document.querySelector('.ghost-form .ghost-panes').getBoundingClientRect();
+        const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+        return [Math.abs(t.left - p.left) <= 1 && Math.abs(t.right - p.right) <= 1, [...document.querySelectorAll('.ghost-form [role=tab]')].map(lines)];
+      }));
+    }
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    is('...its tabs span the content under them, each name on one line: at 320, 393 and 1440',
+       [[true, [1, 1, 1]], [true, [1, 1, 1]], [true, [1, 1, 1]]], span);
     if (process.env.GHOSTS_SHOTS) {
       // For the pictures: a rule the ghost proposed, waiting for Use this rule, and one Always.
       const ra = await api('POST', '/api/ghosts/rule-add', { slug: SH, words: 'ask before deleting anything in the Today service' });

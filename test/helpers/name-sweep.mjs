@@ -709,11 +709,11 @@ const BINARY_REVIEWED = new Set([
   // Always on status.example.com, Routines with one skill, and the chat's learned line. All
   // twenty-two opened.
   'a624b86400baa65b',   // docs/ghosts/desk-1440-hold.png
-  '89fe844f11f5397f',   // docs/ghosts/desk-1440-ask-first.png
-  '36da07341c923710',   // docs/ghosts/phone-393-hold.png
+  'f14dce197f6972c0',   // docs/ghosts/desk-1440-ask-first.png
+  '68570f6a6eb16279',   // docs/ghosts/phone-393-hold.png
   '22bb7fda000597d7',   // docs/ghosts/phone-393-hold-no.png
-  'c3692d7991c83eed',   // docs/ghosts/phone-393-ask-first.png
-  '02c49cc5e30ed348',   // docs/ghosts/phone-393-skills.png
+  '0a394e4a625d88dc',   // docs/ghosts/phone-393-ask-first.png
+  '08d65f4c81940cb2',   // docs/ghosts/phone-393-skills.png
   'cfff93090323d774',   // docs/ghosts/phone-393-learned.png
   'cbf342ad99c99f6c',   // docs/ghosts/desk-1440-chooser.png
   '2961ec53084e4f9d',   // docs/ghosts/desk-1440-ghostfleet-mode.png
@@ -723,7 +723,7 @@ const BINARY_REVIEWED = new Set([
   'a9c368856d8d1cc9',   // docs/ghosts/phone-393-chat.png
   'ff2ddab8bd2092cf',   // docs/ghosts/phone-393-chooser.png
   'ae9e3ca237938034',   // docs/ghosts/phone-393-drawer.png
-  '31f6c329dc57ca1e',   // docs/ghosts/phone-393-edit.png
+  '5180fa0c81e39e5a',   // docs/ghosts/phone-393-edit.png
   '5708a2d96fa15a5a',   // docs/ghosts/phone-393-first-open.png
   'b24b125efc7ebf31',   // docs/ghosts/phone-393-key-saved.png
   'fbec275b2e3d412c',   // docs/ghosts/phone-393-key.png

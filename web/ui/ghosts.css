@@ -135,11 +135,15 @@
 :is(.ghost-form, .ghost-chat) .ghost-swatch.on { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
 .ghost-form .ghost-danger { padding-top: 6px; border-top: 1px solid var(--hair); }
 .ghost-form .ghost-danger p { margin: 0; }
-/* Edit's two tabs, above the scrolling body so they never scroll away. The panes share one grid
+/* Edit's tabs, above the scrolling body so they never scroll away. The panes share one grid
    cell: the body is as tall as the taller pane whichever is shown, so a switch neither resizes the
-   sheet nor moves its footer. The hidden pane keeps its space and leaves the tab order (inert). */
-.ghost-form > .ghost-tabs { flex: none; margin: 12px 18px 0; }
-.ghost-form > .ghost-tabs button { min-height: 36px; padding: 6px 16px; }
+   sheet nor moves its footer. The hidden pane keeps its space and leaves the tab order (inert).
+   The row spans the content under it: a .seg hugs its names (fit-content), which left it 37px short
+   of the content's edge on a phone and 284px short at 1440. Its thirds are then wide, so the side
+   padding only sets how narrow a third may get before a name breaks: at 8px "Ask me first" stays on
+   one line in a third of a 320 phone, where 16px broke it in two. */
+.ghost-form > .ghost-tabs { flex: none; margin: 12px 18px 0; width: auto; align-self: stretch; }
+.ghost-form > .ghost-tabs button { min-height: 36px; padding: 6px 8px; }
 .ghost-form .ghost-panes { display: grid; }
 .ghost-form .ghost-panes > [role=tabpanel] { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .ghost-form .ghost-panes > [data-off] { visibility: hidden; }
@@ -180,8 +184,12 @@
 .ghost-chat .ghost-hold li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ghost-chat .ghost-hold-what { color: var(--white); overflow-wrap: anywhere; }
 .ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
-.ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; justify-content: center; text-align: center; white-space: normal; }
+/* Equal thirds where each label fits one, and never narrower than its label on one line: a third
+   of a 393 phone was 94px, "Allow once" with a button's padding 99, and it broke in two beside two
+   answers that did not. At 320 no padding lets three equal thirds hold it, so there the longer
+   label takes what it needs and the other two share the rest; the three keep one height. */
+.ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+.ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; padding-inline: 8px; justify-content: center; text-align: center; white-space: nowrap; }
 .ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
 .ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }
 
