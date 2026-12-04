@@ -161,7 +161,12 @@
 .ghost-form .ghost-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ghost-form .ghost-switch-text .small, .ghost-form .ghost-routine-line .small { font-size: 12.5px; line-height: 1.35; }
 .ghost-form :is(.ghost-skill, .ghost-rule-text) { display: flex; flex-direction: column; gap: 2px; }
-.ghost-form .ghost-rule-form code { font: 12.5px/1.35 var(--mono); color: var(--white); overflow-wrap: anywhere; }
+.ghost-form .ghost-rule-form code { display: inline-block; max-width: 100%; font: 12.5px/1.35 var(--mono); color: var(--white); overflow-wrap: anywhere; }
+/* A proposed rule: the words and the exact form take the row, and the answer sits under them, so
+   a phone does not squeeze the form into a column beside two buttons. */
+.ghost-form .ghost-rule.is-proposed { flex-wrap: wrap; row-gap: 6px; }
+.ghost-form .ghost-rule.is-proposed .ghost-rule-text { flex-basis: 100%; }
+.ghost-form .ghost-rule.is-proposed .btn.ghost-drop { margin-left: auto; }
 .ghost-form .btn.ghost-use { flex: none; min-height: 36px; }
 .ghost-form .ghost-rule-add { display: flex; gap: 8px; margin-top: 10px; }
 .ghost-form .ghost-rule-add input { flex: 1 1 auto; min-width: 0; min-height: 40px; }

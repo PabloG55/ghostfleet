@@ -1144,7 +1144,7 @@ export default {
   "ghosts.rule.use": "Use this rule",
   "ghosts.rule.onDone": "Rule on",
   "ghosts.rule.add": "Add",
-  "ghosts.rule.ph": "Ask before… for example, deleting anything in the Today service",
+  "ghosts.rule.ph": "Ask before deleting anything",
   "ghosts.rule.dropTitle": "Remove this rule?",
   "ghosts.rule.dropYes": "Remove",
   "ghosts.rule.dropDone": "Rule removed",

@@ -1142,7 +1142,7 @@ export default {
   "ghosts.rule.use": "Usar esta regla",
   "ghosts.rule.onDone": "Regla activada",
   "ghosts.rule.add": "Agregar",
-  "ghosts.rule.ph": "Pregúntame antes de… por ejemplo, borrar algo en el servicio Today",
+  "ghosts.rule.ph": "Pregúntame antes de borrar algo",
   "ghosts.rule.dropTitle": "¿Quitar esta regla?",
   "ghosts.rule.dropYes": "Quitar",
   "ghosts.rule.dropDone": "Regla quitada",
