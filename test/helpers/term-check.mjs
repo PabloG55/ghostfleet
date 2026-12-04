@@ -528,26 +528,29 @@ if (hasNvim) {
   fs.writeFileSync(`${REPO}/${MF}`, 'aaa\nbbb\nccc\n');
   await sleep(300);
   await typeText(`nvim --clean -n ${MF}`); await key('Enter');
-  await until(() => screenText().then(t => t.includes('ccc')), 8000);
-  // NOT ON THE FIRST FRAME WITH THE TEXT: until xterm has seen nvim ask for the mouse, a
-  // click is a selection and nvim never hears it. xterm marks its element once a mode is on.
-  await until(() => evaluate(() => !!document.querySelector('.tool-host .xterm.enable-mouse-events')), 6000);
-  await shot('desk-nvim');
-  const third = await evaluate(() => {
-    const r = [...document.querySelectorAll('.tool-host .xterm-rows > div')].find(d => d.textContent.startsWith('ccc'));
-    if (!r) return null;
-    const b = r.getBoundingClientRect();
-    return { x: b.left + 2, y: b.top + b.height / 2 };
-  });
-  if (third) {
+  // READY IS A CLICK THAT MOVED THE CURSOR, and nothing short of it. The first frame with the
+  // text can be seconds late on a loaded runner, and can arrive before nvim asks for the mouse,
+  // when a click is only a selection; xterm's mouse class has been seen set at that point too.
+  // So click until nvim draws its cursor on the third row, and only then type the `x`. A second
+  // apart, well past nvim's 500 ms mousetime, so no two make a double click.
+  let third = null;
+  const ready = await until(async () => {
+    third = await evaluate(() => {
+      const r = [...document.querySelectorAll('.tool-host .xterm-rows > div')].find(d => d.textContent.startsWith('ccc'));
+      if (!r) return null;
+      const b = r.getBoundingClientRect();
+      return { x: b.left + 2, y: b.top + b.height / 2 };
+    });
+    if (!third) return false;
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: third.x, y: third.y, button: 'left', clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: third.x, y: third.y, button: 'left', clickCount: 1 });
-    // ...and the `x` only once nvim has drawn its cursor on that row, not after a fixed wait.
-    if (!(await until(async () => (await cursorRow()) === 2, 5000))) {
-      const under = await evaluate((x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName.toLowerCase()}.${String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className).replace(/ +/g, '.')}` : 'nothing'; }, third.x, third.y);
-      console.error(`desk click: the cursor is on row ${await cursorRow()}, mouse mode ${await evaluate(() => !!document.querySelector('.tool-host .xterm.enable-mouse-events'))}, under the click ${under}`);
-    }
-  } else console.error('desk click: no row of the screen starts with ccc');
+    return !!(await until(async () => (await cursorRow()) === 2, 1000));
+  }, 45000, 600);
+  await shot('desk-nvim');
+  if (!ready && third) {
+    const under = await evaluate((x, y) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName.toLowerCase()}.${String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className).replace(/ +/g, '.')}` : 'nothing'; }, third.x, third.y);
+    console.error(`desk click: the cursor is on row ${await cursorRow()}, mouse mode ${await evaluate(() => !!document.querySelector('.tool-host .xterm.enable-mouse-events'))}, under the click ${under}`);
+  } else if (!ready) console.error('desk click: no row of the screen starts with ccc');
   await typeText('x:wq'); await key('Enter');
   const after2 = await until(() => { const t = fs.readFileSync(`${REPO}/${MF}`, 'utf8'); return t !== 'aaa\nbbb\nccc\n' && t; }, 6000);
   is('term-ui (desk): a click moves nvim\'s cursor (x deleted the char under it)', 'aaa\nbbb\ncc\n', after2 || 'unchanged');

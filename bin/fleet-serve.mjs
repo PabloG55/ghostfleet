@@ -137,6 +137,15 @@ const DEFAULTS = {
 };
 let cfg = null, cfgStamp = '';
 
+// An origin is compared as a string, with a browser's Origin header and with the one a passkey
+// signed, and a browser writes neither with a trailing slash. So an `https://host/` that was
+// pasted from an address bar refuses every unlock and every POST. Put in the browser's form
+// both where `init` stores it and where it is read, since a serve.json may already hold one.
+function asOrigin(o) {
+  try { const u = new URL(o); if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin; } catch {}
+  return o;
+}
+
 function stampOf(f) { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return ''; } }
 function loadConfig({ force = false } = {}) {
   const stamp = stampOf(CONFIG);
@@ -153,6 +162,7 @@ function loadConfig({ force = false } = {}) {
           rate: { ...DEFAULTS.rate, ...(raw.rate || {}) },
           push: { ...PUSH_DEFAULTS, ...(raw.push || {}) } };
   cfg.clients = Array.isArray(cfg.clients) ? cfg.clients : [];
+  if (Array.isArray(cfg.origins)) cfg.origins = cfg.origins.map(asOrigin);
   cfgStamp = stamp;
   return cfg;
 }
@@ -5304,7 +5314,7 @@ async function main() {
     const rp = flag('--rp-id') || (kind === 'loopback' ? 'localhost' : null);
     if (!rp) { console.error('fleet-serve: --rp-id is required for a non-loopback bind (the MagicDNS name the phone will open)'); process.exitCode = 2; return; }
     const scheme = kind === 'loopback' && !flag('--origin') ? 'http' : 'https';
-    const origin = flag('--origin') || `${scheme}://${rp}${(scheme === 'https' && port === 443) || (scheme === 'http' && port === 80) ? '' : ':' + port}`;
+    const origin = asOrigin(flag('--origin') || `${scheme}://${rp}${(scheme === 'https' && port === 443) || (scheme === 'http' && port === 80) ? '' : ':' + port}`);
     const c = loadConfig();
     saveConfig({ ...c, bind, port, rp_id: rp, origins: [origin] });
     console.log(`fleet-serve: wrote ${CONFIG}`);
