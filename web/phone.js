@@ -457,6 +457,45 @@ var en_default = {
 	"secrets.forget": "Delete",
 	"secrets.forgetTitle": "Delete {name}?",
 	"secrets.forgetHint": "Sessions will need to request this secret again.",
+	"connect.title": "Connected apps",
+	"connect.hint": "Apps you let talk to one of your sessions. Each one holds its own token; revoking it signs that app out on its next request.",
+	"connect.none": "No app is connected.",
+	"connect.noClients": "No app is registered. On the machine its session runs on: fleet-connect client add",
+	"connect.connectApp": "Connect {name}",
+	"connect.lastUsed": "last used {when}",
+	"connect.neverUsed": "not used yet",
+	"connect.expired": "expired: unused for 90 days",
+	"connect.revoke": "Revoke",
+	"connect.revokeTitle": "Revoke {name}?",
+	"connect.revokeHint": "{name} is signed out of {session} on its next request. To use it again, connect it again.",
+	"connect.revoked": "{name} revoked",
+	"connect.failed": "Could not read connected apps.",
+	"connect.revokeFailed": "Could not revoke it. It is still connected.",
+	"connect.offline": "{hosts} did not answer, so its apps are not listed.",
+	"connect.page.title": "Connect {name}",
+	"connect.page.sub": "{name} wants to talk to one of your sessions.",
+	"connect.page.signIn": "Sign in with your passkey to choose which one.",
+	"connect.page.signInBtn": "Sign in with passkey",
+	"connect.page.signingIn": "Waiting for your passkey…",
+	"connect.page.checking": "Checking this request…",
+	"connect.page.pick": "Pick a session",
+	"connect.page.showAll": "Show project leads",
+	"connect.page.none": "No session can be connected right now. Start one, then reload this page.",
+	"connect.page.cancel": "Cancel",
+	"connect.page.consentTitle": "Let {name} talk to {session}?",
+	"connect.page.consentBody": "{name} can send {session} messages and read its answers until you revoke it in Settings.",
+	"connect.page.tools": "Tools",
+	"connect.page.reads": "May read",
+	"connect.page.skills": "Skills",
+	"connect.page.nothing": "none",
+	"connect.page.allow": "Allow",
+	"connect.page.back": "Not this one",
+	"connect.page.returning": "Returning to {name}…",
+	"connect.page.error": "This app cannot connect",
+	"connect.page.lead": "lead",
+	"connect.page.state.asleep": "asleep",
+	"connect.page.state.idle": "idle",
+	"connect.page.state.busy": "working",
 	"sched.default": "continue",
 	"status.need-you": "Needs you",
 	"status.need-you.hint": "Waiting for an answer or a permission",
@@ -859,6 +898,11 @@ var en_default = {
 	"verb.auto_save": "saved the automation",
 	"verb.auto_delete": "deleted the automation",
 	"verb.route": "(assistant) decided about",
+	"verb.connect_authorize": "let an app talk to",
+	"verb.connect_token": "issued an app token for",
+	"verb.connect_revoke": "revoked the app token",
+	"connect.page.nothingSent": "Nothing was sent back to the app.",
+	"connect.page.noServer": "This page answers only from the fleet server that served it.",
 	"verb.voice_install": "downloaded the voice",
 	"verb.voice_delete": "deleted the voice",
 	"result.ran": "done",
@@ -1512,6 +1556,45 @@ var es_default = {
 	"secrets.forget": "Eliminar",
 	"secrets.forgetTitle": "¿Eliminar {name}?",
 	"secrets.forgetHint": "Las sesiones tendrán que volver a solicitar este secreto.",
+	"connect.title": "Apps conectadas",
+	"connect.hint": "Apps a las que dejaste hablar con una de tus sesiones. Cada una tiene su propio token; al revocarlo, esa app pierde el acceso en su próxima solicitud.",
+	"connect.none": "No hay ninguna app conectada.",
+	"connect.noClients": "No hay ninguna app registrada. En la máquina donde corre su sesión: fleet-connect client add",
+	"connect.connectApp": "Conectar {name}",
+	"connect.lastUsed": "último uso {when}",
+	"connect.neverUsed": "sin usar todavía",
+	"connect.expired": "vencido: 90 días sin uso",
+	"connect.revoke": "Revocar",
+	"connect.revokeTitle": "¿Revocar {name}?",
+	"connect.revokeHint": "{name} pierde el acceso a {session} en su próxima solicitud. Para volver a usarla, conéctala otra vez.",
+	"connect.revoked": "{name} revocada",
+	"connect.failed": "No se pudieron leer las apps conectadas.",
+	"connect.revokeFailed": "No se pudo revocar. Sigue conectada.",
+	"connect.offline": "{hosts} no respondió, así que sus apps no aparecen.",
+	"connect.page.title": "Conectar {name}",
+	"connect.page.sub": "{name} quiere hablar con una de tus sesiones.",
+	"connect.page.signIn": "Inicia sesión con tu passkey para elegir cuál.",
+	"connect.page.signInBtn": "Iniciar sesión con passkey",
+	"connect.page.signingIn": "Esperando tu passkey…",
+	"connect.page.checking": "Revisando esta solicitud…",
+	"connect.page.pick": "Elige una sesión",
+	"connect.page.showAll": "Mostrar líderes de proyecto",
+	"connect.page.none": "Ahora no hay ninguna sesión que se pueda conectar. Inicia una y vuelve a cargar esta página.",
+	"connect.page.cancel": "Cancelar",
+	"connect.page.consentTitle": "¿Dejar que {name} hable con {session}?",
+	"connect.page.consentBody": "{name} podrá enviarle mensajes a {session} y leer sus respuestas hasta que la revoques en Ajustes.",
+	"connect.page.tools": "Herramientas",
+	"connect.page.reads": "Puede leer",
+	"connect.page.skills": "Skills",
+	"connect.page.nothing": "ninguna",
+	"connect.page.allow": "Permitir",
+	"connect.page.back": "Esta no",
+	"connect.page.returning": "Volviendo a {name}…",
+	"connect.page.error": "Esta app no se puede conectar",
+	"connect.page.lead": "líder",
+	"connect.page.state.asleep": "dormida",
+	"connect.page.state.idle": "libre",
+	"connect.page.state.busy": "trabajando",
 	"sched.default": "continúa",
 	"status.need-you": "Te necesita",
 	"status.need-you.hint": "Está esperando una respuesta o un permiso",
@@ -1914,6 +1997,11 @@ var es_default = {
 	"verb.auto_save": "guardó la automatización",
 	"verb.auto_delete": "borró la automatización",
 	"verb.route": "el asistente decidió sobre",
+	"verb.connect_authorize": "dejó que una app hable con",
+	"verb.connect_token": "emitió un token de app para",
+	"verb.connect_revoke": "revocó el token de app",
+	"connect.page.nothingSent": "No se le envió nada a la app.",
+	"connect.page.noServer": "Esta página solo responde desde el servidor de la flota que la sirvió.",
 	"verb.voice_install": "descargó la voz",
 	"verb.voice_delete": "borró la voz",
 	"result.ran": "hecho",
@@ -3763,7 +3851,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 		})
 	});
 }
-function Confirm({ title, body, action, danger, typed, onYes, onClose }) {
+function Confirm({ title, body, action, danger, typed, sheet, onYes, onClose }) {
 	const [busy, setBusy] = d(false);
 	const [txt, setTxt] = d("");
 	const ok = !typed || txt.trim() === typed;
@@ -3794,6 +3882,7 @@ function Confirm({ title, body, action, danger, typed, onYes, onClose }) {
 	return /* @__PURE__ */ u(Modal, {
 		title,
 		onClose,
+		sheet,
 		children: [
 			/* @__PURE__ */ u("div", {
 				class: "modal-body",
@@ -11167,6 +11256,105 @@ function FleetMap({ projects }) {
 	});
 }
 //#endregion
+//#region web/ui/connect.jsx
+var since = (iso) => {
+	const at = Date.parse(iso || "");
+	return at ? ago((Date.now() - at) / 1e3) : "";
+};
+var used = (tk) => tk.expired ? t("connect.expired") : tk.last_used ? t("connect.lastUsed", { when: since(tk.last_used) }) : t("connect.neverUsed");
+function ConnectSettings({ part }) {
+	const { data, error, reload } = usePoll(() => part.list(), 15e3, [part]);
+	const [asking, setAsking] = d(null);
+	const clients = data?.clients || [], tokens = data?.tokens || [];
+	const setups = clients.filter((c) => c.setup);
+	return /* @__PURE__ */ u("section", {
+		class: "panel",
+		children: [
+			/* @__PURE__ */ u("h2", { children: [
+				/* @__PURE__ */ u(Icon, { name: "link" }),
+				" ",
+				t("connect.title")
+			] }),
+			/* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: t("connect.hint")
+			}),
+			error ? /* @__PURE__ */ u("p", {
+				class: "err",
+				children: t("connect.failed")
+			}) : null,
+			data?.offline?.length ? /* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: t("connect.offline", { hosts: data.offline.join(", ") })
+			}) : null,
+			data && !clients.length ? /* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("connect.noClients")
+			}) : null,
+			setups.length ? /* @__PURE__ */ u("div", {
+				class: "connect-clients",
+				children: setups.map((c) => /* @__PURE__ */ u("a", {
+					class: "btn",
+					href: c.setup,
+					rel: "noopener noreferrer",
+					.../^https?:/.test(c.setup) ? { target: "_blank" } : {},
+					children: t("connect.connectApp", { name: c.name })
+				}, `${c.host_key}/${c.id}`))
+			}) : null,
+			data && clients.length && !tokens.length ? /* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("connect.none")
+			}) : null,
+			tokens.length ? /* @__PURE__ */ u("div", {
+				class: "rows",
+				children: tokens.map((tk) => /* @__PURE__ */ u("div", {
+					class: "row-item static connect-app-row",
+					children: [/* @__PURE__ */ u("span", {
+						class: "grow",
+						children: [/* @__PURE__ */ u("b", { children: [
+							tk.name,
+							" · ",
+							tk.session
+						] }), /* @__PURE__ */ u("small", {
+							class: "muted",
+							children: [
+								tk.project,
+								tk.host_key ? ` · ${tk.host}` : "",
+								" · ",
+								used(tk)
+							]
+						})]
+					}), /* @__PURE__ */ u(Btn, {
+						kind: "danger sm",
+						onClick: () => setAsking(tk),
+						children: t("connect.revoke")
+					})]
+				}, `${tk.host_key}/${tk.id}`))
+			}) : null,
+			asking ? /* @__PURE__ */ u(Confirm, {
+				sheet: true,
+				danger: true,
+				title: t("connect.revokeTitle", { name: asking.name }),
+				action: t("connect.revoke"),
+				body: t("connect.revokeHint", {
+					name: asking.name,
+					session: asking.session
+				}),
+				onClose: () => setAsking(null),
+				onYes: async () => {
+					try {
+						await part.revoke(asking.id, asking.host_key);
+						toast(t("connect.revoked", { name: asking.name }), "good");
+					} catch {
+						toast(t("connect.revokeFailed"), "bad");
+					}
+					reload();
+				}
+			}) : null
+		]
+	});
+}
+//#endregion
 //#region web/ui/lang.js
 var KEY$1 = "gfw.lang";
 var saved = () => {
@@ -11433,7 +11621,10 @@ var VERBS = words$1([
 	"license_set",
 	"license_remove",
 	"license_renew",
-	"license_auto"
+	"license_auto",
+	"connect_authorize",
+	"connect_token",
+	"connect_revoke"
 ], "verb");
 var RESULT = {
 	ran: "good",
@@ -11864,6 +12055,7 @@ function Settings() {
 				part: fleet.secrets,
 				plain: only
 			}) : null,
+			fleet.connect && !only ? /* @__PURE__ */ u(ConnectSettings, { part: fleet.connect }) : null,
 			s.push ? /* @__PURE__ */ u(SwitchSection, {
 				title: t("settings.push"),
 				label: t(only ? "settings.pushGhosts" : "settings.pushLabel"),
@@ -17616,6 +17808,10 @@ function phoneAdapter({ lock, go, place }) {
 			list: () => guard(api$1.getSecrets()),
 			answer: (body) => guard(api$1.answerSecret(body)),
 			forget: (name, host, store) => guard(api$1.forgetSecret(name, host, store))
+		},
+		connect: {
+			list: () => guard(api$1.connectApps()),
+			revoke: (id, host) => guard(api$1.connectRevoke(id, host))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" || k === "ghosts" ? noted(k) : (e) => {
 			throw e;

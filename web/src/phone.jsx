@@ -26,6 +26,7 @@ import '../ui/modality.js'; // the focus ring follows the keyboard, not a tap
 import '../ui/ui.css';
 import '../ui/skin.css';
 import '../ui/terminal.css';
+import '../ui/connect.css';
 
 // A notification's way in (sw.js opens the app on one of these, or posts it to an open window).
 // The old screens' names, mapped to the pages that have their content now. Read once at boot and

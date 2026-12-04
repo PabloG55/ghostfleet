@@ -414,6 +414,12 @@ The layers answer different questions, which is why all of them are here: Tailne
 *can this device join*; the ACL — *may it reach this port*; the passkey — *is this the
 owner*; the session token — *is that still true right now*.
 
+Another app on the phone can be given ONE session, and nothing else, through this same
+passkey: it signs in at `/connect` with an exact-match redirect and PKCE, and the owner picks
+the session. The bearer it gets is checked on the machine where that session runs, and it can
+be revoked from Settings. The routes, shapes, errors and threat model are in
+[docs/CONNECT.md](CONNECT.md).
+
 ### On this computer (macOS and Linux): `http://localhost:8787`
 
 The same client opens on the Mac without Tailscale: `ghostfleet web` (or `fleet-web`)

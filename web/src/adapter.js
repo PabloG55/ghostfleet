@@ -198,6 +198,11 @@ export function phoneAdapter({ lock, go, place }) {
       answer: body => guard(api.answerSecret(body)),
       forget: (name, host, store) => guard(api.forgetSecret(name, host, store)),
     },
+    // Connected apps (web/ui/connect.jsx): what is registered and who holds a token, and revoke.
+    connect: {
+      list: () => guard(api.connectApps()),
+      revoke: (id, host) => guard(api.connectRevoke(id, host)),
+    },
     // The queue, held items, screen reviews, sign-ins, stacks, search and automations: web/ui's
     // members over the same api.js and passkey.js (adapter-extras.js; hasPeople: false keeps the
     // people tabs away). Each call goes through the guard like every other here, so a token the

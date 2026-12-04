@@ -7,6 +7,7 @@
 // slots: the phone has no people, so its slots draw nothing.
 import { useState, useEffect } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
+import { ConnectSettings } from './connect.jsx';
 import { useKept, BackLink } from './back.jsx';
 import { Btn, usePoll, clock, toast, ProjectName } from './ui.jsx';
 import { Select } from './select.jsx';
@@ -21,7 +22,8 @@ import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
   'fleet_spawn', 'fleet_stop', 'fleet_rename', 'fleet_worktree_remove', 'fleet_unqueue', 'assign', 'login', 'setup', 'add_user', 'password',
-  'auto_save', 'auto_delete', 'route', 'voice_install', 'voice_delete', 'license_set', 'license_remove', 'license_renew', 'license_auto'], 'verb');
+  'auto_save', 'auto_delete', 'route', 'voice_install', 'voice_delete', 'license_set', 'license_remove', 'license_renew', 'license_auto',
+  'connect_authorize', 'connect_token', 'connect_revoke'], 'verb');
 const RESULT = { ran: 'good', refused: 'bad', changed: 'warn' };
 
 export function Activity() {
@@ -235,6 +237,7 @@ export function Settings() {
       {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
       {people()}
       {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+      {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
       {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
       {machine}
       {s.about && !only ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}

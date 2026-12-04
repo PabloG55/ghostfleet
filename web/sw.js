@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 28c08594674f
+// CLIENT-HASH: a7579be7781d
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -521,17 +521,20 @@
 // shows the agent it runs and a switch still waiting on its turn. One new fixture (models.json).
 // A phone on an older client has no Switch agent entry until it is relaunched; the switch itself
 // is fleet-model's, so it loses nothing else.
-// v131 is Ghosts: a card after the lock asks which app this is, Ghostfleet or Ghosts, and the
+// v132 is Ghosts: a card after the lock asks which app this is, Ghostfleet or Ghosts, and the
 // server keeps the answer; Ghosts-only is a roster, a chat and Settings, and any other address
 // lands on the roster. Three new fixtures (ghosts.json, the principal's conversation, ui-mode.json).
 // A phone on an older client opens Ghostfleet as before, with no chooser and no Ghosts page, until
 // it is relaunched; the server answers both clients the same.
-// v132 makes a ghost in its own chat: no form and no empty page. Opening Ghosts with none opens
+// v133 makes a ghost in its own chat: no form and no empty page. Opening Ghosts with none opens
 // "Ghost" with its first question, and its name, colour and role are taps in its messages; the
-// session starts with the last answer. A phone on v131 still has the old form, whose `new` the
+// session starts with the last answer. A phone on v132 still has the old form, whose `new` the
 // server still takes, so it loses nothing until it is relaunched; a ghost it made is not asked
 // the questions, because it already has the answers.
-const VERSION = 'ghostfleet-v133';
+// v134 hides the machinery in a ghost's chat (no tool rows, Pause, More or tab row; Stop beside
+// Working), lists the ghosts in the drawer, and puts every question a ghost asks in one box with
+// Send beside it. A phone on v133 keeps the old chat until it is relaunched; the server answers both.
+const VERSION = 'ghostfleet-v134';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
@@ -569,6 +572,7 @@ const SHELL = [
   './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
   './fixtures/shots.json',
+  './fixtures/connect-apps.json',
   './fixtures/shots-run-2026-03-05_14-02-11.json', './fixtures/shots-run-2026-03-04_10-15-40.json',
   './fixtures/shots-run-sign-in-flow.json', './fixtures/shots-run-2026-03-05_09-30-00.json',
   './fixtures/shots-run-2026-03-03_16-45-12.json',
