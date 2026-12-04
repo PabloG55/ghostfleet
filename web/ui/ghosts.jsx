@@ -731,9 +731,6 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
                 </button>
               ))}
             </div>
-            <p class="muted small ghost-model-later" aria-live="polite">
-              {working && tier && live !== undefined && tier !== live ? t('ghosts.form.modelLater', { name: ghost.name }) : ''}
-            </p>
           </fieldset>
 
           <label class="field">
@@ -779,7 +776,11 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
          </div>
         </div>
         <footer>
-          {err ? <p class="err grow" role="alert">{err}</p> : <span class="grow" />}
+          {err ? <p class="err grow" role="alert">{err}</p> : (
+            <p class="muted grow ghost-model-later" aria-live="polite">
+              {working && tier && live !== undefined && tier !== live ? t('ghosts.form.modelLater', { name: ghost.name }) : ''}
+            </p>
+          )}
           <Btn onClick={onClose}>{t('common.cancel')}</Btn>
           <Btn kind="primary" type="submit" disabled={!ready} aria-busy={busy ? 'true' : undefined}>
             {busy ? t('ghosts.form.saving') : t('ghosts.form.save')}

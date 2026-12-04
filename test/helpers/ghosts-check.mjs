@@ -152,6 +152,15 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   const md = read(path.join(sh, 'CLAUDE.md')) || '';
   is('route new: the folder holds CLAUDE.md, HEARTBEAT.md and .ghost.json',
      [true, true, true], [!!md, fs.existsSync(path.join(sh, 'HEARTBEAT.md')), !!meta('steady-heron')]);
+  // A skill added to a running ghost loads by name only if .claude/skills existed when its session
+  // started, so the folder is made with the ghost, and again at each start for one made before.
+  {
+    const sk = path.join(sh, '.claude', 'skills'), isDir = () => { try { return fs.statSync(sk).isDirectory(); } catch { return false; } };
+    const atMake = isDir();
+    fs.rmSync(path.join(sh, '.claude'), { recursive: true, force: true });
+    const st = await api('POST', '/api/ghosts/start', { slug: 'steady-heron' });
+    is('route new: its .claude/skills is there before the session starts, and a start makes it again', [true, 200, true], [atMake, st.status, isDir()]);
+  }
   is('route new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
      [true, true, true], [md.includes('Runs my day and makes or changes ghosts when I ask.'), md.includes('`fleet-ghost new --name'),
                           md.includes('You are the one the owner talks to')]);
@@ -785,6 +794,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
   }
   fs.rmSync(path.join(FLEET, 'cf-ghosts.steady-heron.model'), { force: true });
+  // When, in full day names as the weekdays line has them: never "On Fri" under "Monday to Friday".
+  // The runtime's own formatter, the one the Routines tab and the Automations screen both draw.
+  {
+    const i18n = await import(path.join(RT, 'web/ui/i18n.js')), { describeTrigger } = await import(path.join(RT, 'web/ui/automations-model.js'));
+    const when = (L) => { i18n.setLangSource(() => L); return [[5], [0], [3, 1], [5, 1, 3], [1, 2, 3, 4, 5, 6], [5, 6, 0], [0, 6], [1, 2, 3, 4, 5]].map(days => describeTrigger({ type: 'schedule', mode: 'days', days, at: '17:30' })); };
+    const en = when('en'), es = when('es'); i18n.setLangSource(() => 'en');
+    is('routines read in full day names: one day, two, a list, a run of days, weekends, weekdays; in Spanish too',
+       [['Fridays at 17:30', 'Sundays at 17:30', 'Mondays and Wednesdays at 17:30', 'Mondays, Wednesdays and Fridays at 17:30', 'Monday to Saturday at 17:30', 'Friday to Sunday at 17:30', 'On weekends at 17:30', 'Monday to Friday at 17:30'],
+        ['Los viernes a las 17:30', 'Los domingos a las 17:30', 'Los lunes y miércoles a las 17:30', 'Los lunes, miércoles y viernes a las 17:30', 'De lunes a sábado a las 17:30', 'De viernes a domingo a las 17:30', 'Los fines de semana a las 17:30', 'De lunes a viernes a las 17:30']],
+       [en, es]);
+  }
   // Edit in two tabs. Basics holds the plain line of what it does, never the instructions; saved,
   // the ghost is told by a note. Routines reads what it does on its own, as sentences, and takes
   // one away behind a confirm. The sheet is the same box on either tab.
@@ -814,6 +834,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       f.querySelector('.ghost-pane-basics .ghost-about')?.value ?? null, f.querySelectorAll('.ghost-pane-basics textarea').length]; });
     is('Edit: two tabs, Basics first; what it does is the plain line, never the instructions', [['Basics:true', 'Routines:false'], m0.about, 0, true], [...basics, m0.role !== m0.about]);
     const b0 = await box();
+    const rhythm = await browser.evaluate(() => {
+      // From what a field draws, not from its box: an empty line kept inside a field is a gap too.
+      const pane = document.querySelector('.ghost-pane-basics'), kids = [...pane.children].filter(x => x.offsetParent);
+      const drawn = (el) => Math.max(...[el, ...el.querySelectorAll('*')].filter(x => x.getBoundingClientRect().height > 0
+        && (x.matches('input, button, textarea, select') || parseFloat(getComputedStyle(x).borderBottomWidth) > 0 || (!x.childElementCount && x.textContent.trim()))).map(x => x.getBoundingClientRect().bottom));
+      const gaps = kids.slice(1).map((x, i) => Math.round(x.getBoundingClientRect().top - drawn(kids[i])));
+      const seg = pane.querySelector('.ghost-tiers').getBoundingClientRect(), field = pane.querySelector('.ghost-about').getBoundingClientRect();
+      const thirds = [...pane.querySelectorAll('.ghost-tiers button')].map(b => Math.round(b.getBoundingClientRect().width));
+      return [new Set(gaps).size, Math.round(seg.width) === Math.round(field.width), Math.max(...thirds) - Math.min(...thirds) <= 1];
+    });
+    is('Basics: the fields are evenly spaced, and the model control spans the field in three equal parts', [1, true, true], rhythm);
     await tabTo('routines');
     await until(async () => (await lines()).length >= 4, 8000);
     const b1 = await box(), l1 = await lines();
@@ -821,7 +852,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const hidden = await browser.evaluate(() => getComputedStyle(document.querySelector('.ghost-pane-basics')).visibility);
     is('Routines: each routine a sentence (its plain line, or its prompt\'s label), the check-in, the keys by name; the sheet does not move',
        [200, true, true, 'Checks in every 45 minutes', ['Today service key'], 'hidden', b0],
-       [ka.status, l1.includes('Monday to Friday at 08:00 · Checks the Today service'), l1.includes('On Fri at 17:30 · Weekly summary'), l1.at(-1), keys, hidden, b1]);
+       [ka.status, l1.includes('Monday to Friday at 08:00 · Checks the Today service'), l1.includes('Fridays at 17:30 · Weekly summary'), l1.at(-1), keys, hidden, b1]);
     // A routine removed: asked first, with its line read back, then gone from the sheet and the ghost.
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Weekly summary/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
     await until(() => browser.evaluate(() => /Remove this routine\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);
@@ -831,7 +862,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(300);
     const l2 = await lines();
     is('...a routine is removed after a confirm that reads its line back, from the sheet and from the ghost',
-       [true, false, false, true], [/On Fri at 17:30 · Weekly summary/.test(asked), l2.some(x => /Weekly summary/.test(x)),
+       [true, false, false, true], [/Fridays at 17:30 · Weekly summary/.test(asked), l2.some(x => /Weekly summary/.test(x)),
         (meta('steady-heron')?.routines || []).includes(old.json?.routine?.id), automation(old.json?.routine?.id) === null]);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Checks in/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
     await until(() => browser.evaluate(() => /Turn off the check-in\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);

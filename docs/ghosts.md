@@ -12,7 +12,11 @@ It is the same fleet underneath, and that was the point of the design. Each ghos
   - `HEARTBEAT.md`: what a heartbeat checks;
   - `.ghost.json`: the name, colour, role, whether it is the principal, the ids of its
     automations, how far its introduction has got, and its last 40 questions to the owner
-    (the question, and for a key only its name).
+    (the question, and for a key only its name);
+  - `.claude/skills/`: its skills, empty at first. It is made with the ghost and again before
+    each start, because Claude Code picks up a skill added during a session only in a skills
+    folder that was there when the session started: one written into a folder made later is an
+    "Unknown skill" until the session restarts.
 
   The folder is not a git repository and has no branch.
 - **a fleet session of the same name**, running the unmodified `claude`. All the sessions are on

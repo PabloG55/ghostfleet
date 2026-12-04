@@ -1213,7 +1213,23 @@ var en_default = {
 	"phone.auto.days.all": "every day",
 	"phone.auto.days.weekdays": "Monday to Friday",
 	"phone.auto.days.weekends": "on weekends",
-	"phone.auto.days.list": "on {days}",
+	"phone.auto.days.list": "{days}",
+	"phone.auto.days.each.0": "Sundays",
+	"phone.auto.days.each.1": "Mondays",
+	"phone.auto.days.each.2": "Tuesdays",
+	"phone.auto.days.each.3": "Wednesdays",
+	"phone.auto.days.each.4": "Thursdays",
+	"phone.auto.days.each.5": "Fridays",
+	"phone.auto.days.each.6": "Saturdays",
+	"phone.auto.and": " and ",
+	"phone.auto.days.one.0": "Sunday",
+	"phone.auto.days.one.1": "Monday",
+	"phone.auto.days.one.2": "Tuesday",
+	"phone.auto.days.one.3": "Wednesday",
+	"phone.auto.days.one.4": "Thursday",
+	"phone.auto.days.one.5": "Friday",
+	"phone.auto.days.one.6": "Saturday",
+	"phone.auto.days.range": "{from} to {to}",
 	"phone.auto.trig.session": "session {session}",
 	"phone.auto.trig.anySession": "any session",
 	"phone.auto.trig.anyProject": "any project",
@@ -2346,6 +2362,22 @@ var es_default = {
 	"phone.auto.days.weekdays": "de lunes a viernes",
 	"phone.auto.days.weekends": "los fines de semana",
 	"phone.auto.days.list": "los {days}",
+	"phone.auto.days.each.0": "domingos",
+	"phone.auto.days.each.1": "lunes",
+	"phone.auto.days.each.2": "martes",
+	"phone.auto.days.each.3": "miércoles",
+	"phone.auto.days.each.4": "jueves",
+	"phone.auto.days.each.5": "viernes",
+	"phone.auto.days.each.6": "sábados",
+	"phone.auto.and": " y ",
+	"phone.auto.days.one.0": "domingo",
+	"phone.auto.days.one.1": "lunes",
+	"phone.auto.days.one.2": "martes",
+	"phone.auto.days.one.3": "miércoles",
+	"phone.auto.days.one.4": "jueves",
+	"phone.auto.days.one.5": "viernes",
+	"phone.auto.days.one.6": "sábado",
+	"phone.auto.days.range": "de {from} a {to}",
 	"phone.auto.trig.session": "la sesión {session}",
 	"phone.auto.trig.anySession": "cualquier sesión",
 	"phone.auto.trig.anyProject": "cualquier proyecto",
@@ -12305,7 +12337,13 @@ function daysWords(days) {
 	if (s === "0,1,2,3,4,5,6") return t("phone.auto.days.all");
 	if (s === "1,2,3,4,5") return t("phone.auto.days.weekdays");
 	if (s === "0,6") return t("phone.auto.days.weekends");
-	return t("phone.auto.days.list", { days: days.map((d) => DAY_NAMES[d]).join(", ") });
+	const mon = [...days].sort((a, b) => (a + 6) % 7 - (b + 6) % 7);
+	if (mon.length >= 3 && mon.every((d, i) => i === 0 || (mon[i - 1] + 1) % 7 === d)) return t("phone.auto.days.range", {
+		from: t(`phone.auto.days.one.${mon[0]}`),
+		to: t(`phone.auto.days.one.${mon.at(-1)}`)
+	});
+	const names = mon.map((d) => t(`phone.auto.days.each.${d}`));
+	return t("phone.auto.days.list", { days: names.length > 1 ? `${names.slice(0, -1).join(", ")}${t("phone.auto.and")}${names.at(-1)}` : names[0] || "" });
 }
 var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function describeTrigger(tr) {
@@ -14806,31 +14844,23 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 								}),
 								/* @__PURE__ */ u("fieldset", {
 									class: "field ghost-model",
-									children: [
-										/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }),
-										/* @__PURE__ */ u("div", {
-											class: "seg ghost-tiers",
-											role: "radiogroup",
-											"aria-label": t("ghosts.form.model"),
-											children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
-												type: "button",
-												role: "radio",
-												"aria-checked": tier === k,
-												class: tier === k ? "on" : "",
-												disabled: live === void 0 || busy,
-												onClick: () => setTier(k),
-												children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
-													class: "muted small",
-													children: hint
-												})]
-											}, k))
-										}),
-										/* @__PURE__ */ u("p", {
-											class: "muted small ghost-model-later",
-											"aria-live": "polite",
-											children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
-										})
-									]
+									children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }), /* @__PURE__ */ u("div", {
+										class: "seg ghost-tiers",
+										role: "radiogroup",
+										"aria-label": t("ghosts.form.model"),
+										children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
+											type: "button",
+											role: "radio",
+											"aria-checked": tier === k,
+											class: tier === k ? "on" : "",
+											disabled: live === void 0 || busy,
+											onClick: () => setTier(k),
+											children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
+												class: "muted small",
+												children: hint
+											})]
+										}, k))
+									})]
 								}),
 								/* @__PURE__ */ u("label", {
 									class: "field",
@@ -14909,7 +14939,11 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 						class: "err grow",
 						role: "alert",
 						children: err
-					}) : /* @__PURE__ */ u("span", { class: "grow" }),
+					}) : /* @__PURE__ */ u("p", {
+						class: "muted grow ghost-model-later",
+						"aria-live": "polite",
+						children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
+					}),
 					/* @__PURE__ */ u(Btn, {
 						onClick: onClose,
 						children: t("common.cancel")

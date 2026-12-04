@@ -292,8 +292,11 @@
 .ghost-chat .ghost-choice { min-height: 40px; }
 /* The model's three words, each over its model's name: two lines, tall enough to tap. The line under
    them keeps its height when empty, so the note that appears while a ghost works moves nothing. */
-.ghost-form .ghost-tiers button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; min-width: 96px; padding: 6px 14px; }
-.ghost-form .ghost-model-later { min-height: 1.4em; margin: 6px 0 0; }
+.ghost-form .ghost-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+.ghost-form .ghost-tiers button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; min-width: 0; padding: 6px 8px; }
+/* Beside Save, not under the model: a line kept free under the control for a note that is rarely
+   there made the gap above What it does half again the others. */
+.ghost-form > footer .ghost-model-later { margin: 0; font-size: 12.5px; line-height: 1.3; }
 /* A ghost's choices are its words, a few each: tall enough to tap, and wrapped rather than cut. */
 .ghost-chat .ghost-picks .ghost-choice { min-height: 44px; white-space: normal; text-align: start; }
 .ghost-chat .ghost-choice.on { border-color: var(--hull); color: var(--white); background: color-mix(in srgb, var(--hull) 14%, transparent); }
