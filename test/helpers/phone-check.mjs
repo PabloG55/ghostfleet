@@ -1247,12 +1247,31 @@ try {
     // so a row's own send pulled the page back to that session a second after the row had moved
     // on: the ship's slot read -2 (no idle slot on a page showing the ship), and a held mic found
     // no strip. Its follow is read once, at load, so it is switched off and the page loaded again.
+    // Signed in again the way voice-note.mjs's fresh load is: the app's shell can draw before its
+    // passkey card does, so a shell is not a page signed in (on macOS CI the chat checks opened
+    // their session behind the card and found no box).
+    // PHONE_CPU_THROTTLE=<rate> runs the chat checks on a slower machine (CDP's CPU throttling),
+    // as a CI runner is: what passed here and failed there did so on time.
+    if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PHONE_CPU_THROTTLE) });
+    // PHONE_NET_LATENCY=<ms> slows the network for the reload: the lock draws its language buttons
+    // at once and its "without a passkey" only after it has probed the server, so a wait that took
+    // any button on the card for a card ready to pass clicked nothing (macOS CI, by a race).
+    const lat = Number(process.env.PHONE_NET_LATENCY) || 0;
+    if (lat) await b.call('Network.enable').then(() => b.call('Network.emulateNetworkConditions', { offline: false, latency: lat, downloadThroughput: -1, uploadThroughput: -1 }));
     await b.evaluate(() => { localStorage.setItem('gfw.follow', 'false'); window.__before = 1; location.reload(); }).catch(() => {});
-    await until(() => !window.__before && (!!document.querySelector('.app') || !!document.querySelector('.auth-card button')));
-    if (!(await b.evaluate(() => !!document.querySelector('.app')))) await clickText('.auth-card button', 'without a passkey');
-    await until(() => !!document.querySelector('.app'));
+    await until(() => !window.__before && [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    await clickText('.auth-card button', 'without a passkey');
+    await until(() => !!document.querySelector('.app') && !document.querySelector('.auth-card'));
+    if (lat) await b.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    // What the chat checks stand on, said by name: on macOS CI they once found no box, no chat and
+    // no slot on any session, which no late bubble explains, and a run that only says so in a
+    // dozen rows about bubbles does not say where it was.
+    is('the chat checks start on the app, signed in', 'app', await b.evaluate(() => document.querySelector('.auth-card')
+      ? 'lock: ' + [...document.querySelectorAll('.auth-card button')].map(x => x.textContent.trim()).join(' / ')
+      : document.querySelector('.app') ? 'app' : `nothing drawn at ${location.hash}`));
     await chatSend({ b, is });
     await voiceNote({ b, is });
+    if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: 1 });
     is('no page error, anywhere on the way', '', errors.join(' | '));
     }
   }

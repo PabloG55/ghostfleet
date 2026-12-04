@@ -41,11 +41,14 @@ export async function chatSend({ b, is }) {
   await type(ONE);
   const t0 = Date.now();
   await send();
-  await sleep(120);
-  is('a sent message is in the chat at once, before a slow server has answered', 1, await mine(ONE));
+  // Waited for, not read once, and only for 800 ms of the server's 2000: a slow machine still
+  // has to draw it well before the answer, and a bubble the answer drew would come too late.
+  const seen = await until((t) => [...document.querySelectorAll('.chat .msg.me')].filter(m => m.querySelector('.bubble')?.textContent.trim() === t).length, ONE, 800);
+  const at = Date.now() - t0;
+  is('a sent message is in the chat at once, before a slow server has answered', 1, seen || 'bubble not found');
   is('...marked as on its way', true, await b.evaluate((t) => [...document.querySelectorAll('.chat .msg.me.sending')].some(m => m.textContent.includes(t)), ONE));
-  is('...and the box is empty already', '', await b.evaluate(() => document.querySelector('.composer textarea')?.value));
-  is('...with that much time left before the answer', true, Date.now() - t0 < 1500 || `${Date.now() - t0} ms`);
+  is('...and the box is empty already', '', await b.evaluate(() => document.querySelector('.composer textarea')?.value ?? 'no box'));
+  is('...with that much time left before the answer', true, at < 1500 || `${at} ms`);
   // The element the server's copy lands in: the same node, marked here, or it was redrawn.
   await b.evaluate((t) => { const m = [...document.querySelectorAll('.chat .msg.me')].find(m => m.textContent.includes(t)); if (m) m.__probe = 1; }, ONE);
   // The agent at work, in a slot that was there before it and keeps its height.
@@ -96,11 +99,11 @@ export async function chatSend({ b, is }) {
   await open('docs-pass');
   await type('sent with motion reduced'); await send(); await sleep(60);
   is('under reduced motion a sent message goes in without moving', 'none',
-     await b.evaluate(() => [...document.querySelectorAll('.chat .msg.me')].pop() && getComputedStyle([...document.querySelectorAll('.chat .msg.me')].pop()).animationName));
+     await b.evaluate(() => { const m = [...document.querySelectorAll('.chat .msg.me')].pop(); return m ? getComputedStyle(m).animationName : 'bubble not found'; }));
   await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await type('sent with motion'); await send(); await sleep(60);
   is('...and rises from the box where motion is welcome', 'msg-in',
-     await b.evaluate(() => getComputedStyle([...document.querySelectorAll('.chat .msg.me')].pop()).animationName));
+     await b.evaluate(() => { const m = [...document.querySelectorAll('.chat .msg.me')].pop(); return m ? getComputedStyle(m).animationName : 'bubble not found'; }));
   await b.call('Emulation.setEmulatedMedia', { features: [] });
 
   // ── the box in its bar: as much room under it as over it, and the inset once ──────────────
