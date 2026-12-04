@@ -19951,6 +19951,43 @@ fi
 # bin/fleet-serve.mjs imports ../mcp/fleet-dispatch.mjs, so the copy's fleet-serve reaches
 # the copy's stubs.
 
+group "fleet-serve: an origin with a trailing slash is the origin without it"
+# A browser sends `https://host`, never `https://host/`, in the Origin header and in what a
+# passkey signs, and both are matched as strings. So the slash an address bar puts on a pasted
+# URL refused every unlock. Stored clean by `init`, and read clean from a file that has one.
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  OS_D="$(cd "$(mktemp -d "$TEST_RUNS.$$.origin.XXXXXX")" && pwd -P)"
+  mkdir -p "$OS_D/home/.config/ghostfleet"
+  printf 'off\n' > "$OS_D/home/.config/ghostfleet/local-trust"
+  OSPORT="$(free_port)"; OSPORT="${OSPORT:-18962}"; OSBASE="http://localhost:$OSPORT"
+  os_env() { env GHOSTFLEET_SERVE_CONFIG="$OS_D/serve.json" GHOSTFLEET_SERVE_AUDIT="$OS_D/audit.jsonl" HOME="$OS_D/home" TMUX= "$@"; }
+  os_origins() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).origins.join(" "))' "$OS_D/serve.json"; }
+  os_env node "$ROOT/bin/fleet-serve.mjs" init --bind 127.0.0.1 --port "$OSPORT" --origin "$OSBASE/" >/dev/null 2>&1
+  is "init stores the origin without its slash"        "$OSBASE" "$(os_origins)"
+  # A serve.json written before init did that.
+  node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p,"utf8"));c.origins=[process.argv[2]];fs.writeFileSync(p,JSON.stringify(c))' "$OS_D/serve.json" "$OSBASE/"
+  os_env CLAUDE_FLEET_AWAKE=off node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" > "$OS_D/log" 2>&1 &
+  OS_PID=$!
+  SERVE_PIDS="${SERVE_PIDS:-} $OS_PID"; sv_reg "$OS_PID"
+  for _ in $(seq 1 60); do curl -s -m1 "$OSBASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+  os_code="$(os_env node "$ROOT/bin/fleet-serve.mjs" enroll phone | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')"
+  # A file, not an inline script: bash 3.2 brace-expands an object literal quoted inside "$( )".
+  printf '%s\n' 'const [client, base, code] = process.argv.slice(2);' \
+    'const { Authenticator } = await import(client);' \
+    'const a = new Authenticator({ rpId: "localhost", origin: base });' \
+    'console.log((await a.enroll(base, code)).status);' > "$OS_D/enrol.mjs"
+  is "...a passkey signed for it enrols against a file that has one" "200" \
+     "$(node "$OS_D/enrol.mjs" "$ROOT/test/helpers/serve-client.mjs" "$OSBASE" "$os_code" 2>&1)"
+  os_post() { curl -s -m5 -o "$OS_D/body" -X POST -H "Origin: $1" "$OSBASE/api/auth/verify" -d '{}'
+              grep -c 'is not configured for this listener' "$OS_D/body" || true; }
+  is "...and a POST carrying it as Origin is let past"  "0" "$(os_post "$OSBASE")"
+  is "...while another origin is still refused"         "1" "$(os_post "http://acme.example")"
+  kill "$OS_PID" 2>/dev/null; wait "$OS_PID" 2>/dev/null
+  rm -rf "${OS_D:?}"
+else
+  skip "fleet-serve: an origin with a trailing slash" "node or curl missing"
+fi
+
 group "fleet-serve refuses a bind that is not the tailnet"
 # needs: free_port answers in digits
 # Pure classification, no listener — which is the point: this half has to work on a
