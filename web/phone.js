@@ -1018,6 +1018,7 @@ var en_default = {
 	"settings.serverUrl": "Server address",
 	"settings.useServer": "Use this server",
 	"lock.tagline": "your fleet, in your pocket",
+	"ghosts.tagline": "your ghosts, in your pocket",
 	"lock.noPasskey": "This needs a passkey: {why}",
 	"lock.enrolHint": "register one on the lock screen first",
 	"lock.unavailable": "No passkey on this device: {why}",
@@ -1427,7 +1428,6 @@ var en_default = {
 	"phone.auto.notice.loop.one": "I switched off “{name}”: it fired {n} time in an hour, which looks like a loop. Check it and switch it back on.",
 	"phone.nav.ghosts": "Ghosts",
 	"ghosts.new": "New ghost",
-	"ghosts.principal": "principal",
 	"ghosts.stopped": "Stopped",
 	"ghosts.count": "{n} ghosts · room for {max}",
 	"ghosts.full": "{max} ghosts, the most this machine runs",
@@ -1447,14 +1447,6 @@ var en_default = {
 	"ghosts.starting": "Starting…",
 	"ghosts.started": "{name} is starting.",
 	"ghosts.edit": "Edit",
-	"ghosts.sched.hb": "checks in every {t}",
-	"ghosts.sched.routineN": "{n} routines",
-	"ghosts.sched.routineN.one": "1 routine",
-	"ghosts.hb.off": "Off",
-	"ghosts.hb.every": "Every {t}",
-	"ghosts.hb.minutes": "{n} min",
-	"ghosts.hb.hours": "{n} h",
-	"ghosts.hb.day": "day",
 	"ghosts.form.editTitle": "Edit {name}",
 	"ghosts.form.name": "Name",
 	"ghosts.form.color": "Color",
@@ -1465,38 +1457,30 @@ var en_default = {
 	"ghosts.color.white": "White",
 	"ghosts.form.role": "What it does",
 	"ghosts.form.rolePh": "A sentence or two. For example: reads the support inbox each morning and tells me which messages need an answer from me.",
-	"ghosts.form.principal": "Principal",
-	"ghosts.form.principalHint": "The one you talk to. It never sleeps, and it can create and organize the other ghosts for you.",
-	"ghosts.form.principalNow": "{name} is the principal now. Tick this to make this ghost the principal instead.",
 	"ghosts.form.needRole": "Say what it does to save it.",
 	"ghosts.count.one": "1 ghost · room for {max}",
-	"ghosts.form.newRoutine": "Routine",
 	"sess.stopTurn": "Stop",
-	"settings.more": "More settings",
-	"ghosts.form.replaces": "Replaces {name} as the principal. There is only one.",
-	"ghosts.form.schedules": "On a schedule",
-	"ghosts.form.schedOff": "Heartbeats and routines are automations, and automations are switched off on this machine.",
-	"ghosts.form.heartbeat": "Check in on its own",
-	"ghosts.form.heartbeatHint": "Every so often it reads its checklist and acts only if something on it needs doing. A check with nothing to do sends you nothing.",
-	"ghosts.form.routines": "Routines",
-	"ghosts.form.routinesHint": "A message it gets on the days and at the time you pick.",
-	"ghosts.form.addRoutine": "Add routine",
-	"ghosts.form.routinesFull": "{n} routines, the most one ghost has.",
-	"ghosts.form.routineGone": "Deleted from automations",
-	"ghosts.form.days": "Days",
-	"ghosts.form.at": "At",
-	"ghosts.form.prompt": "Message",
-	"ghosts.form.promptPh": "What it is asked to do",
-	"ghosts.form.removeRoutine": "Remove",
 	"ghosts.form.save": "Save",
 	"ghosts.form.saving": "Saving…",
 	"ghosts.saved": "Saved.",
-	"ghosts.remove": "Remove this ghost…",
+	"ghosts.remove": "Remove this ghost",
 	"ghosts.removeTitle": "Remove {name}?",
-	"ghosts.removeBody": "Its session stops and its schedules are deleted. Its folder is moved to {home}/.removed, where you can still find it.",
+	"ghosts.removeBody": "It stops and leaves your list. What it kept is set aside, not deleted.",
 	"ghosts.removeYes": "Remove",
 	"ghosts.removed": "{name} removed.",
-	"ghosts.removePrincipal": "The principal cannot be removed. Make another ghost the principal first.",
+	"ghosts.ask.ph": "Type your answer",
+	"ghosts.ask.keyPh": "Paste your {name} here",
+	"ghosts.ask.send": "Send",
+	"ghosts.ask.save": "Save",
+	"ghosts.ask.keyNote": "Kept on this computer, never in the chat",
+	"ghosts.ask.saved": "Saved as {name}",
+	"ghosts.ask.skipped": "Skipped",
+	"settings.pushGhosts": "Tell this device when a ghost needs you",
+	"secrets.keys": "Keys",
+	"secrets.keysScope": "The keys and passwords your ghosts asked for. They stay on this computer and never show in a chat.",
+	"secrets.keysEmpty": "No keys yet.",
+	"secrets.keySaved": "Saved {when}",
+	"secrets.keyForgetHint": "A ghost that uses it will ask you for it again.",
 	"mode.title": "How do you want to use it?",
 	"mode.ghostfleet": "Ghostfleet",
 	"mode.ghostfleetBody": "Everything: your projects and their sessions, the map, automations, and Ghosts.",
@@ -2087,6 +2071,7 @@ var es_default = {
 	"settings.serverUrl": "Dirección del servidor",
 	"settings.useServer": "Usar este servidor",
 	"lock.tagline": "tu flota, en el bolsillo",
+	"ghosts.tagline": "tus ghosts, en el bolsillo",
 	"lock.noPasskey": "Esto necesita una llave de acceso: {why}",
 	"lock.enrolHint": "registra una primero en la pantalla de bloqueo",
 	"lock.unavailable": "Este dispositivo no tiene llave de acceso: {why}",
@@ -2496,7 +2481,6 @@ var es_default = {
 	"phone.auto.notice.loop.one": "Apagué «{name}»: se disparó {n} vez en una hora, parece un bucle. Revísala y vuelve a encenderla.",
 	"phone.nav.ghosts": "Ghosts",
 	"ghosts.new": "Nuevo ghost",
-	"ghosts.principal": "principal",
 	"ghosts.stopped": "Detenido",
 	"ghosts.count": "{n} ghosts · caben {max}",
 	"ghosts.full": "{max} ghosts, lo máximo que corre esta máquina",
@@ -2516,14 +2500,6 @@ var es_default = {
 	"ghosts.starting": "Iniciando…",
 	"ghosts.started": "{name} se está iniciando.",
 	"ghosts.edit": "Editar",
-	"ghosts.sched.hb": "revisa cada {t}",
-	"ghosts.sched.routineN": "{n} rutinas",
-	"ghosts.sched.routineN.one": "1 rutina",
-	"ghosts.hb.off": "Apagado",
-	"ghosts.hb.every": "Cada {t}",
-	"ghosts.hb.minutes": "{n} min",
-	"ghosts.hb.hours": "{n} h",
-	"ghosts.hb.day": "día",
 	"ghosts.form.editTitle": "Editar a {name}",
 	"ghosts.form.name": "Nombre",
 	"ghosts.form.color": "Color",
@@ -2534,38 +2510,30 @@ var es_default = {
 	"ghosts.color.white": "Blanco",
 	"ghosts.form.role": "Qué hace",
 	"ghosts.form.rolePh": "Una o dos oraciones. Por ejemplo: lee la bandeja de soporte cada mañana y me dice qué mensajes necesitan una respuesta mía.",
-	"ghosts.form.principal": "Principal",
-	"ghosts.form.principalHint": "Con el que hablas. Nunca se duerme, y puede crear y organizar a los otros ghosts por ti.",
-	"ghosts.form.principalNow": "{name} es el principal ahora. Márcalo para que este ghost sea el principal.",
 	"ghosts.form.needRole": "Di qué hace para guardarlo.",
 	"ghosts.count.one": "1 ghost · caben {max}",
-	"ghosts.form.newRoutine": "Rutina",
 	"sess.stopTurn": "Detener",
-	"settings.more": "Más ajustes",
-	"ghosts.form.replaces": "Reemplaza a {name} como principal. Solo hay uno.",
-	"ghosts.form.schedules": "Con horario",
-	"ghosts.form.schedOff": "Los latidos y las rutinas son automatizaciones, y las automatizaciones están apagadas en esta máquina.",
-	"ghosts.form.heartbeat": "Revisar por su cuenta",
-	"ghosts.form.heartbeatHint": "Cada cierto tiempo lee su lista de revisión y actúa solo si algo en ella lo necesita. Una revisión sin nada que hacer no te envía nada.",
-	"ghosts.form.routines": "Rutinas",
-	"ghosts.form.routinesHint": "Un mensaje que recibe los días y a la hora que elijas.",
-	"ghosts.form.addRoutine": "Agregar rutina",
-	"ghosts.form.routinesFull": "{n} rutinas, lo máximo que tiene un ghost.",
-	"ghosts.form.routineGone": "Borrada de las automatizaciones",
-	"ghosts.form.days": "Días",
-	"ghosts.form.at": "A las",
-	"ghosts.form.prompt": "Mensaje",
-	"ghosts.form.promptPh": "Lo que se le pide hacer",
-	"ghosts.form.removeRoutine": "Quitar",
 	"ghosts.form.save": "Guardar",
 	"ghosts.form.saving": "Guardando…",
 	"ghosts.saved": "Guardado.",
-	"ghosts.remove": "Quitar este ghost…",
+	"ghosts.remove": "Quitar este ghost",
 	"ghosts.removeTitle": "¿Quitar a {name}?",
-	"ghosts.removeBody": "Su sesión se detiene y sus horarios se borran. Su carpeta se mueve a {home}/.removed, donde todavía la puedes encontrar.",
+	"ghosts.removeBody": "Se detiene y sale de tu lista. Lo que guardó se aparta, no se borra.",
 	"ghosts.removeYes": "Quitar",
 	"ghosts.removed": "{name} quitado.",
-	"ghosts.removePrincipal": "El principal no se puede quitar. Primero haz principal a otro ghost.",
+	"ghosts.ask.ph": "Escribe tu respuesta",
+	"ghosts.ask.keyPh": "Pega aquí tu {name}",
+	"ghosts.ask.send": "Enviar",
+	"ghosts.ask.save": "Guardar",
+	"ghosts.ask.keyNote": "Se guarda en esta computadora, nunca en el chat",
+	"ghosts.ask.saved": "Guardada como {name}",
+	"ghosts.ask.skipped": "Omitida",
+	"settings.pushGhosts": "Avisar a este dispositivo cuando un ghost te necesite",
+	"secrets.keys": "Claves",
+	"secrets.keysScope": "Las claves y contraseñas que tus ghosts pidieron. Se quedan en esta computadora y nunca aparecen en un chat.",
+	"secrets.keysEmpty": "Todavía no hay claves.",
+	"secrets.keySaved": "Guardada el {when}",
+	"secrets.keyForgetHint": "Un ghost que la use te la volverá a pedir.",
 	"mode.title": "¿Cómo quieres usarlo?",
 	"mode.ghostfleet": "Ghostfleet",
 	"mode.ghostfleetBody": "Todo: tus proyectos y sus sesiones, el mapa, las automatizaciones y Ghosts.",
@@ -4767,16 +4735,29 @@ function SecretRequests() {
 	const part = useFleet().secrets;
 	return part ? /* @__PURE__ */ u(Requests, { part }) : null;
 }
-function SecretSettings({ part }) {
+var readable = (name) => {
+	const w = name.replace(/_+/g, " ").toLowerCase();
+	return w.charAt(0).toUpperCase() + w.slice(1);
+};
+var savedOn = (at) => {
+	const d = new Date(at);
+	return d.toLocaleDateString(locale(), {
+		month: "short",
+		day: "numeric",
+		...d.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
+	});
+};
+function SecretSettings({ part, plain = false }) {
 	const { data, error, reload } = usePoll(() => part.list(), 5e3, [part]);
 	const [forget, setForget] = d(null), [failed, setFailed] = d(false);
+	const shown = (r) => plain ? readable(r.name) : r.name;
 	return /* @__PURE__ */ u("section", {
 		class: "panel",
 		children: [
-			/* @__PURE__ */ u("h2", { children: t("secrets.title") }),
+			/* @__PURE__ */ u("h2", { children: t(plain ? "secrets.keys" : "secrets.title") }),
 			/* @__PURE__ */ u("p", {
 				class: "muted small",
-				children: t("secrets.scope")
+				children: t(plain ? "secrets.keysScope" : "secrets.scope")
 			}),
 			error || failed ? /* @__PURE__ */ u("p", {
 				class: "err",
@@ -4784,7 +4765,7 @@ function SecretSettings({ part }) {
 			}) : null,
 			data && !data.secrets?.length ? /* @__PURE__ */ u("p", {
 				class: "muted",
-				children: t("secrets.empty")
+				children: t(plain ? "secrets.keysEmpty" : "secrets.empty")
 			}) : null,
 			(data?.secrets || []).map((r) => /* @__PURE__ */ u("div", {
 				class: "row secret-row",
@@ -4792,31 +4773,31 @@ function SecretSettings({ part }) {
 					class: "grow",
 					children: [/* @__PURE__ */ u("b", {
 						class: "secret-name",
-						children: r.name
+						children: shown(r)
 					}), /* @__PURE__ */ u("p", {
 						class: "muted small secret-why",
-						children: [
+						children: plain ? t("secrets.keySaved", { when: savedOn(r.at) }) : /* @__PURE__ */ u(S$1, { children: [
 							t("secrets.asker", { session: r.sock ? `${r.sock}/${r.session}` : r.session }),
 							r.host_key ? ` · ${r.host}` : "",
 							" · ",
 							new Date(r.at).toLocaleString(locale())
-						]
+						] })
 					})]
 				}), /* @__PURE__ */ u(Btn, {
 					kind: "danger",
 					onClick: () => setForget(r),
 					children: t("secrets.forget")
 				})]
-			}, `${r.host_key || ""}/${r.name}`)),
+			}, `${r.host_key || ""}/${r.store || ""}/${r.name}`)),
 			forget ? /* @__PURE__ */ u(Confirm, {
-				title: t("secrets.forgetTitle", { name: forget.name }),
-				body: t("secrets.forgetHint"),
+				title: t("secrets.forgetTitle", { name: shown(forget) }),
+				body: t(plain ? "secrets.keyForgetHint" : "secrets.forgetHint"),
 				action: t("secrets.forget"),
 				danger: true,
 				onClose: () => setForget(null),
 				onYes: async () => {
 					try {
-						await part.forget(forget.name, forget.host_key);
+						await part.forget(forget.name, forget.host_key, forget.store);
 						setForget(null);
 						setFailed(false);
 						reload();
@@ -5461,7 +5442,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 					t("nav.map")
 				]
 			}),
-			nav ? nav(onClose) : null,
+			nav ? nav(onClose, open) : null,
 			lean ? /* @__PURE__ */ u("div", { class: "grow" }) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
 				class: "side-sec",
 				children: [/* @__PURE__ */ u("span", { children: t("nav.projects") }), /* @__PURE__ */ u("input", {
@@ -5534,6 +5515,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		]
 	});
 }
+var MenuOpen = X(null);
 function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, lean = false, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
@@ -5589,7 +5571,10 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 			}),
 			/* @__PURE__ */ u("main", {
 				class: "main",
-				children: [banner, children]
+				children: [banner, /* @__PURE__ */ u(MenuOpen.Provider, {
+					value: open,
+					children
+				})]
 			}),
 			after,
 			/* @__PURE__ */ u(DeskKeys, {
@@ -8483,7 +8468,7 @@ function ChatLoading({ load }) {
 var OLDER_NEAR_PX = 240;
 var SWIPE_NEXT = 60;
 var EDGE = 24;
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null }) {
 	const author = useSlot("author");
 	const ref = A(null);
 	const stick = A(true);
@@ -8492,8 +8477,25 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	const reader = A(null);
 	const swipe = A(null);
 	const msgs = page.messages || [];
-	const rows = keyed(msgs);
-	const last = rows.length ? rows[rows.length - 1][0] : "";
+	const rows = keyed(msgs).filter(([, m]) => !(simple && m.role === "tools") && !(hideMsg && hideMsg(m)));
+	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+	const items = [];
+	let ci = 0;
+	for (const [k, m] of rows) {
+		while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+		items.push({
+			k,
+			m
+		});
+	}
+	while (ci < extra.length) items.push({ card: extra[ci++] });
+	const lastItem = items[items.length - 1];
+	const last = !lastItem ? "" : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ""}` : lastItem.k;
+	const pend = hideMsg ? queued.filter((q) => !hideMsg({
+		role: "user",
+		text: q.text,
+		ts: Date.now() / 1e3
+	})) : queued;
 	const toEnd = (n) => {
 		n.scrollTop = n.scrollHeight;
 		ours.current = n.scrollTop;
@@ -8511,7 +8513,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	h(() => {
 		const n = ref.current;
 		if (n && stick.current) toEnd(n);
-	}, [last, queued.length]);
+	}, [last, pend.length]);
 	h(() => {
 		const n = ref.current;
 		if (!sent || !n) return;
@@ -8634,16 +8636,17 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					},
 					children: t("sess.older")
 				})]
-			}) : null : msgs.length || prelude ? /* @__PURE__ */ u("p", {
+			}) : null : msgs.length || prelude || simple ? /* @__PURE__ */ u("p", {
 				class: "start muted center",
 				children: t("chat.start")
 			}) : null,
 			page.next_before ? null : prelude,
-			!msgs.length && !prelude ? /* @__PURE__ */ u("p", {
+			!msgs.length && !prelude && !extra.length && !simple ? /* @__PURE__ */ u("p", {
 				class: "muted center",
 				children: t("sess.noMsgs")
 			}) : null,
-			rows.map(([k, m]) => {
+			items.map(({ k, m, card }) => {
+				if (card) return /* @__PURE__ */ u(S$1, { children: card.node }, `card:${card.key}`);
 				if (m.role === "tools") {
 					const tools = m.tools || [];
 					const names = [...new Set(tools.map((x) => x.name))];
@@ -8672,7 +8675,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					k,
 					mine: m.role === "user",
 					ts: m.ts,
-					readKey: `${scope}:${k}`,
+					readKey: simple ? null : `${scope}:${k}`,
 					text: m.text,
 					who: m.role === "user" ? author(m) || (speaker ? t("sess.you") : t("sess.instruction")) : speaker || "Claude",
 					children: m.role === "user" ? /* @__PURE__ */ u("p", {
@@ -8681,7 +8684,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					}) : /* @__PURE__ */ u(Markdown, { text: m.text })
 				}, k);
 			}),
-			queued.map((q, i) => /* @__PURE__ */ u("div", {
+			pend.map((q, i) => /* @__PURE__ */ u("div", {
 				class: "msg me pending",
 				children: [/* @__PURE__ */ u("div", {
 					class: "who",
@@ -9057,7 +9060,7 @@ function useFitted(ref, options) {
 	}, [key]);
 	return options[Math.min(n, options.length - 1)];
 }
-function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null }) {
+function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null }) {
 	const fleet = useFleet();
 	const ownerPicker = useSlot("ownerPicker"), presence = useSlot("presence");
 	const [tab, setTab] = d("chat");
@@ -9352,7 +9355,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	return /* @__PURE__ */ u("section", {
 		class: "session",
 		children: [
-			/* @__PURE__ */ u("header", {
+			simple ? null : /* @__PURE__ */ u("header", {
 				class: `sess-head${embedded ? " embedded" : ""}`,
 				children: [
 					embedded ? null : /* @__PURE__ */ u(BackLink, { parent: `/p/${encodeURIComponent(project)}` }),
@@ -9481,8 +9484,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 									disabled: busy,
 									onClick: () => act("fleet_interrupt"),
 									title: t("sess.interruptHint"),
-									icon: simple ? "stop" : "hand",
-									word: t(simple ? "sess.stopTurn" : "sess.interrupt")
+									icon: "hand",
+									word: t("sess.interrupt")
 								}) : null,
 								st === "asleep" && !shaped ? /* @__PURE__ */ u(Act, {
 									disabled: busy,
@@ -9728,7 +9731,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 					children: t("sess.requestReadonly")
 				}) : null]
 			}) : null,
-			/* @__PURE__ */ u("div", {
+			simple ? null : /* @__PURE__ */ u("div", {
 				class: "tabs",
 				role: "tablist",
 				children: [
@@ -9738,14 +9741,14 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 						onClick: () => pick("chat"),
 						children: t("sess.chat")
 					}),
-					simple ? null : /* @__PURE__ */ u("button", {
+					/* @__PURE__ */ u("button", {
 						role: "tab",
 						class: !tool && tab === "term" ? "on" : "",
 						title: t("sess.screenHint"),
 						onClick: () => pick("term"),
 						children: t("sess.screen")
 					}),
-					simple ? null : /* @__PURE__ */ u(ToolTabs, {
+					/* @__PURE__ */ u(ToolTabs, {
 						project,
 						session: name,
 						tool,
@@ -9769,7 +9772,10 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				onRetryOlder: tr.retryOlder,
 				onStep,
 				sent: sends,
-				prelude
+				prelude,
+				simple,
+				cards,
+				hideMsg
 			}) : /* @__PURE__ */ u(Terminal, { pane: pane.data?.pane ?? null }),
 			!tool && /* @__PURE__ */ u("form", {
 				class: `composer${drag ? " drag" : ""}`,
@@ -11811,12 +11817,11 @@ function Settings() {
 	const s = fleet.settings || {};
 	const people = useSlot("settingsPeople");
 	const only = useUiMode(fleet).mode === "ghosts";
-	const machine = /* @__PURE__ */ u(S$1, { children: [
+	const machine = only ? null : /* @__PURE__ */ u(S$1, { children: [
 		s.hosts ? /* @__PURE__ */ u(Hosts, { part: s.hosts }) : null,
 		s.device ? /* @__PURE__ */ u(Device, { part: s.device }) : null,
 		s.connection ? /* @__PURE__ */ u(Connection, { part: s.connection }) : null
 	] });
-	const folded = only && (s.hosts || s.device || s.connection);
 	return /* @__PURE__ */ u("div", {
 		class: "page narrow",
 		children: [
@@ -11843,18 +11848,18 @@ function Settings() {
 			}),
 			offersMode(fleet) ? /* @__PURE__ */ u(AppMode, { fleet }) : null,
 			people(),
-			fleet.secrets ? /* @__PURE__ */ u(SecretSettings, { part: fleet.secrets }) : null,
+			fleet.secrets ? /* @__PURE__ */ u(SecretSettings, {
+				part: fleet.secrets,
+				plain: only
+			}) : null,
 			s.push ? /* @__PURE__ */ u(SwitchSection, {
 				title: t("settings.push"),
-				label: t("settings.pushLabel"),
+				label: t(only ? "settings.pushGhosts" : "settings.pushLabel"),
 				icon: "bell",
 				part: s.push
 			}) : null,
-			folded ? /* @__PURE__ */ u("details", {
-				class: "more-settings",
-				children: [/* @__PURE__ */ u("summary", { children: t("settings.more") }), machine]
-			}) : machine,
-			s.about ? /* @__PURE__ */ u("section", {
+			machine,
+			s.about && !only ? /* @__PURE__ */ u("section", {
 				class: "panel",
 				children: [/* @__PURE__ */ u("h2", { children: t("settings.about") }), /* @__PURE__ */ u("p", {
 					class: "muted small",
@@ -13341,7 +13346,11 @@ var LIMITS = {
 	role: 2e3,
 	heartbeat: 4e3,
 	routines: 6,
-	prompt: 4e3
+	prompt: 4e3,
+	question: 300,
+	answer: 4e3,
+	keyLabel: 40,
+	asks: 40
 };
 [
 	"# Heartbeat",
@@ -13360,27 +13369,6 @@ var SETUP_STEPS = [
 ];
 //#endregion
 //#region web/ui/ghosts.jsx
-var HEARTBEATS = [
-	0,
-	30,
-	60,
-	120,
-	240,
-	480,
-	720,
-	1440
-];
-var TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
-var WEEK = [
-	1,
-	2,
-	3,
-	4,
-	5,
-	6,
-	0
-];
-var hbWords = (m) => m % 1440 === 0 ? t("ghosts.hb.day") : m % 60 === 0 ? t("ghosts.hb.hours", { n: m / 60 }) : t("ghosts.hb.minutes", { n: m });
 var introducing = (g) => !!g.setup && g.setup.step !== "done";
 var stateOf = (g) => introducing(g) ? "new" : g.status;
 var shipState = (status) => status === "stopped" || status === "new" ? "idle" : status;
@@ -13395,6 +13383,100 @@ var SettingsGear = () => /* @__PURE__ */ u("a", {
 	"aria-label": t("nav.settings"),
 	children: /* @__PURE__ */ u(Icon, { name: "gear" })
 });
+function MenuBtn() {
+	const open = x(MenuOpen);
+	return open ? /* @__PURE__ */ u("button", {
+		type: "button",
+		class: "icon-btn ghost-menu",
+		"aria-label": t("nav.menu"),
+		title: t("nav.menu"),
+		onClick: open,
+		children: /* @__PURE__ */ u(Icon, { name: "menu" })
+	}) : null;
+}
+function GhostsDrawer({ open, close, id }) {
+	const [shown, setShown] = d(open);
+	h(() => {
+		if (open) {
+			setShown(true);
+			return;
+		}
+		const tm = setTimeout(() => setShown(false), 250);
+		return () => clearTimeout(tm);
+	}, [open]);
+	return shown ? /* @__PURE__ */ u(DrawerList, {
+		close,
+		id
+	}) : /* @__PURE__ */ u("div", { class: "side-list" });
+}
+function DrawerList({ close, id }) {
+	const fleet = useFleet();
+	const { data, error } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
+	const ghosts = data?.ghosts || [];
+	const full = ghosts.length >= (data?.max || 12);
+	const [adding, setAdding] = d(false);
+	const openNew = async () => {
+		setAdding(true);
+		try {
+			const r = await fleet.ghostVerb("setup", { new: true });
+			close();
+			fleet.go(route(r.ghost.slug));
+		} catch (e) {
+			toast(e.message || String(e), "bad");
+		} finally {
+			setAdding(false);
+		}
+	};
+	return /* @__PURE__ */ u("div", {
+		class: "side-list ghost-drawer",
+		children: [
+			error && !data ? /* @__PURE__ */ u("p", {
+				class: "err small",
+				children: error.message
+			}) : !data ? /* @__PURE__ */ u(Skeleton, {
+				shape: "lines",
+				n: 3
+			}) : null,
+			ghosts.map((g) => /* @__PURE__ */ u("a", {
+				class: `nav ghost-nav${id === g.slug ? " on" : ""}`,
+				href: `#${route(g.slug)}`,
+				"aria-current": id === g.slug ? "true" : void 0,
+				onClick: (e) => {
+					e.preventDefault();
+					close();
+					fleet.go(route(g.slug));
+				},
+				children: [
+					/* @__PURE__ */ u(Ship, {
+						state: shipState(stateOf(g)),
+						size: 24,
+						hull: g.color
+					}),
+					/* @__PURE__ */ u("span", {
+						class: "grow ellipsis ghost-nav-name",
+						children: g.name
+					}),
+					/* @__PURE__ */ u("span", {
+						class: `ghost-st small c-${statusColor(stateOf(g))}`,
+						children: statusWord(stateOf(g))
+					})
+				]
+			}, g.slug)),
+			data ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "nav ghost-nav-new",
+				onClick: openNew,
+				disabled: full || !!data.conflict || adding,
+				"aria-busy": adding ? "true" : void 0,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "plus" }),
+					" ",
+					t("ghosts.new")
+				]
+			}) : null
+		]
+	});
+}
 function useWide() {
 	const q = typeof matchMedia === "function" ? matchMedia("(min-width: 901px)") : null;
 	const [w, setW] = d(() => q ? q.matches : true);
@@ -13500,17 +13582,21 @@ function Ghosts({ id }) {
 				children: [
 					/* @__PURE__ */ u("header", {
 						class: "ghost-roster-head",
-						children: [/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }), /* @__PURE__ */ u("span", {
-							class: "ghost-roster-acts",
-							children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
-								kind: sel ? "" : "primary",
-								icon: "plus",
-								onClick: openNew,
-								disabled: !data || full || !!data.conflict || adding,
-								"aria-busy": adding ? "true" : void 0,
-								children: t("ghosts.new")
-							})]
-						})]
+						children: [
+							only ? /* @__PURE__ */ u(MenuBtn, {}) : null,
+							/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }),
+							/* @__PURE__ */ u("span", {
+								class: "ghost-roster-acts",
+								children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
+									kind: sel ? "" : "primary",
+									icon: "plus",
+									onClick: openNew,
+									disabled: !data || full || !!data.conflict || adding,
+									"aria-busy": adding ? "true" : void 0,
+									children: t("ghosts.new")
+								})]
+							})
+						]
 					}),
 					problem,
 					loading && !data ? /* @__PURE__ */ u(Skeleton, {
@@ -13536,13 +13622,10 @@ function Ghosts({ id }) {
 								children: [
 									/* @__PURE__ */ u("span", {
 										class: "ghost-row-top",
-										children: [/* @__PURE__ */ u("b", {
+										children: /* @__PURE__ */ u("b", {
 											class: "ghost-name",
 											children: g.name
-										}), g.principal && !introducing(g) ? /* @__PURE__ */ u("span", {
-											class: "ghost-tag",
-											children: t("ghosts.principal")
-										}) : null]
+										})
 									}),
 									/* @__PURE__ */ u("span", {
 										class: "ghost-row-meta",
@@ -13575,21 +13658,19 @@ function Ghosts({ id }) {
 				children: sel ? /* @__PURE__ */ u(GhostChat, {
 					g: sel,
 					project: data.project,
+					only,
 					onEdit: () => setForm({ ghost: sel }),
 					onChanged: reload
 				}, sel.slug) : null
 			})]
 		}), form ? /* @__PURE__ */ u(GhostForm, {
 			ghost: form.ghost,
-			ghosts,
-			automations: data?.automations,
-			home: data?.home,
 			onClose: () => setForm(null),
 			onDone: done
 		}) : null]
 	});
 }
-function GhostChat({ g: polled, project, onEdit, onChanged }) {
+function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 	const fleet = useFleet();
 	const [busy, setBusy] = d(false);
 	const [ahead, setAhead] = d(null);
@@ -13620,6 +13701,22 @@ function GhostChat({ g: polled, project, onEdit, onChanged }) {
 			setBusy(false);
 		}
 	};
+	const turnAct = async (tool) => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await fleet.act(tool, {
+				project,
+				session: g.slug
+			});
+			onChanged();
+		} catch (e) {
+			toast(e.message || String(e), "bad");
+		} finally {
+			setBusy(false);
+		}
+	};
+	const control = !g.card ? null : status === "working" ? ["fleet_interrupt", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
 	const answer = async (ans) => {
 		if (busy) return false;
 		setBusy(true);
@@ -13643,7 +13740,25 @@ function GhostChat({ g: polled, project, onEdit, onChanged }) {
 			setTapped(null);
 		}
 	};
-	const sched = [g.heartbeat ? t("ghosts.sched.hb", { t: hbWords(g.heartbeat) }) : null, g.routines.length ? t("ghosts.sched.routineN", { n: g.routines.length }) : null].filter(Boolean);
+	const [answers, setAnswers] = d({});
+	const asks = (g.asks || []).map((x) => !x.answered && answers[x.id] ? answers[x.id] : x);
+	const cards = asks.map((x) => ({
+		key: x.id,
+		at: x.at,
+		rev: x.answered ? x.answered.kind : "",
+		node: /* @__PURE__ */ u(AskCard, {
+			g,
+			x,
+			onAnswered: (a) => {
+				setAnswers((m) => ({
+					...m,
+					[a.id]: a
+				}));
+				onChanged();
+			}
+		}, x.id)
+	}));
+	const hideMsg = (m) => m.role === "user" && asks.some((x) => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || "").trim() === x.said.trim());
 	const scope = `${project}/${g.slug}`;
 	return /* @__PURE__ */ u("div", {
 		class: "ghost-chat",
@@ -13651,7 +13766,7 @@ function GhostChat({ g: polled, project, onEdit, onChanged }) {
 		children: [/* @__PURE__ */ u("header", {
 			class: "ghost-head",
 			children: [
-				/* @__PURE__ */ u(BackLink, { parent: "/ghosts" }),
+				only ? /* @__PURE__ */ u(MenuBtn, {}) : /* @__PURE__ */ u(BackLink, { parent: "/ghosts" }),
 				/* @__PURE__ */ u(Ship, {
 					state: shipState(status),
 					size: 36,
@@ -13659,31 +13774,31 @@ function GhostChat({ g: polled, project, onEdit, onChanged }) {
 				}),
 				/* @__PURE__ */ u("div", {
 					class: "ghost-head-text",
-					children: [/* @__PURE__ */ u("h2", { children: [/* @__PURE__ */ u("span", {
+					children: [/* @__PURE__ */ u("h2", { children: /* @__PURE__ */ u("span", {
 						class: "ghost-name",
 						children: g.name
-					}), g.principal && !intro ? /* @__PURE__ */ u("span", {
-						class: "ghost-tag",
-						children: t("ghosts.principal")
-					}) : null] }), /* @__PURE__ */ u("p", {
+					}) }), /* @__PURE__ */ u("p", {
 						class: "ghost-head-line",
-						children: [/* @__PURE__ */ u("span", {
-							class: `ghost-st c-${statusColor(status)}`,
-							children: statusWord(status)
-						}), /* @__PURE__ */ u("span", {
-							class: "ghost-role muted",
-							children: g.role
-						})]
+						children: [
+							/* @__PURE__ */ u("span", {
+								class: `ghost-st c-${statusColor(status)}`,
+								children: statusWord(status)
+							}),
+							control ? /* @__PURE__ */ u("button", {
+								type: "button",
+								class: "link-btn ghost-turn",
+								disabled: busy,
+								"aria-busy": busy ? "true" : void 0,
+								onClick: () => turnAct(control[0]),
+								children: control[1]
+							}) : null,
+							/* @__PURE__ */ u("span", {
+								class: "ghost-role muted",
+								children: g.role
+							})
+						]
 					})]
 				}),
-				sched.length ? /* @__PURE__ */ u("span", {
-					class: "ghost-sched muted small",
-					children: [
-						/* @__PURE__ */ u(Icon, { name: "clock" }),
-						" ",
-						sched.join(" · ")
-					]
-				}) : null,
 				intro ? null : /* @__PURE__ */ u(Btn, {
 					kind: "ghost-edit",
 					icon: "gear",
@@ -13707,7 +13822,9 @@ function GhostChat({ g: polled, project, onEdit, onChanged }) {
 			prelude: g.setup ? /* @__PURE__ */ u(IntroLines, {
 				g,
 				scope
-			}) : null
+			}) : null,
+			cards,
+			hideMsg
 		}) : showIntro ? /* @__PURE__ */ u(GhostIntro, {
 			g,
 			scope,
@@ -13744,7 +13861,6 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
 		k: `intro-${i}`,
 		who,
 		ts: at(i),
-		readKey: `${scope}:intro-${i}`,
 		text,
 		children: [/* @__PURE__ */ u(Markdown, { text }), choices]
 	}, `intro-${i}`);
@@ -13849,148 +13965,200 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 	const hint = s.step === "name" ? t("ghosts.intro.namePh") : s.step === "color" ? t("ghosts.intro.colorPh") : s.step === "role" ? t("ghosts.intro.rolePh") : t("ghosts.intro.waking", { name: g.name });
 	return /* @__PURE__ */ u("section", {
 		class: "session ghost-intro",
-		children: [
-			/* @__PURE__ */ u("div", {
-				class: "tabs",
-				role: "tablist",
-				children: /* @__PURE__ */ u("button", {
-					role: "tab",
-					class: "on",
-					"aria-selected": "true",
-					children: t("sess.chat")
-				})
-			}),
-			/* @__PURE__ */ u("div", {
-				class: "chat",
-				ref: box,
-				children: [/* @__PURE__ */ u("p", {
-					class: "start muted center",
-					children: t("chat.start")
-				}), /* @__PURE__ */ u(IntroLines, {
-					g,
-					scope,
-					live: true,
-					busy,
-					tapped,
-					onAnswer
-				})]
-			}),
-			/* @__PURE__ */ u("form", {
-				class: "composer",
-				onSubmit: (e) => {
-					e.preventDefault();
-					send();
-				},
-				children: [/* @__PURE__ */ u("div", {
-					class: "composer-row",
-					children: [
-						/* @__PURE__ */ u("button", {
-							type: "button",
-							class: "cbtn attach-btn",
-							disabled: true,
-							title: t("sess.attach"),
-							"aria-label": t("sess.attach"),
-							children: /* @__PURE__ */ u(Icon, {
-								name: "clip",
-								size: 24
-							})
-						}),
-						/* @__PURE__ */ u("div", {
-							class: "composer-input",
-							children: /* @__PURE__ */ u("textarea", {
-								ref: input,
-								rows: 1,
-								value: draft,
-								placeholder: hint,
-								"aria-label": hint,
-								disabled: !typing,
-								maxLength: s.step === "name" ? LIMITS.name : LIMITS.role,
-								onInput: (e) => setDraft(e.currentTarget.value),
-								onKeyDown: (e) => {
-									if (e.key === "Escape" && !e.isComposing) {
-										e.preventDefault();
-										e.currentTarget.blur();
-									} else if (sendsOnEnter(e)) {
-										e.preventDefault();
-										send();
-									}
+		children: [/* @__PURE__ */ u("div", {
+			class: "chat",
+			ref: box,
+			children: [/* @__PURE__ */ u("p", {
+				class: "start muted center",
+				children: t("chat.start")
+			}), /* @__PURE__ */ u(IntroLines, {
+				g,
+				scope,
+				live: true,
+				busy,
+				tapped,
+				onAnswer
+			})]
+		}), /* @__PURE__ */ u("form", {
+			class: "composer",
+			onSubmit: (e) => {
+				e.preventDefault();
+				send();
+			},
+			children: [/* @__PURE__ */ u("div", {
+				class: "composer-row",
+				children: [
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "cbtn attach-btn",
+						disabled: true,
+						title: t("sess.attach"),
+						"aria-label": t("sess.attach"),
+						children: /* @__PURE__ */ u(Icon, {
+							name: "clip",
+							size: 24
+						})
+					}),
+					/* @__PURE__ */ u("div", {
+						class: "composer-input",
+						children: /* @__PURE__ */ u("textarea", {
+							ref: input,
+							rows: 1,
+							value: draft,
+							placeholder: hint,
+							"aria-label": hint,
+							disabled: !typing,
+							maxLength: s.step === "name" ? LIMITS.name : LIMITS.role,
+							onInput: (e) => setDraft(e.currentTarget.value),
+							onKeyDown: (e) => {
+								if (e.key === "Escape" && !e.isComposing) {
+									e.preventDefault();
+									e.currentTarget.blur();
+								} else if (sendsOnEnter(e)) {
+									e.preventDefault();
+									send();
 								}
-							})
-						}),
-						/* @__PURE__ */ u("button", {
-							type: "button",
-							class: "cbtn speak-btn",
-							disabled: true,
-							"aria-label": t("chat.speak"),
-							title: t("chat.speak"),
-							children: /* @__PURE__ */ u(Icon, {
-								name: "mic",
-								size: 24
-							})
-						}),
-						/* @__PURE__ */ u(SendBtn, { disabled: !typing || busy || !draft.trim() })
-					]
-				}), /* @__PURE__ */ u("p", {
-					class: "speak-state muted small",
-					role: "status",
-					"aria-live": "polite"
-				})]
-			})
-		]
+							}
+						})
+					}),
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "cbtn speak-btn",
+						disabled: true,
+						"aria-label": t("chat.speak"),
+						title: t("chat.speak"),
+						children: /* @__PURE__ */ u(Icon, {
+							name: "mic",
+							size: 24
+						})
+					}),
+					/* @__PURE__ */ u(SendBtn, { disabled: !typing || busy || !draft.trim() })
+				]
+			}), /* @__PURE__ */ u("p", {
+				class: "speak-state muted small",
+				role: "status",
+				"aria-live": "polite"
+			})]
+		})]
 	});
 }
-var blankRoutine = () => ({
-	key: Math.random().toString(36).slice(2),
-	days: [
-		1,
-		2,
-		3,
-		4,
-		5
-	],
-	at: "09:00",
-	prompt: ""
-});
-function GhostForm({ ghost, ghosts, automations, home, onClose, onDone }) {
+function AskCard({ g, x, onAnswered }) {
 	const fleet = useFleet();
-	const principalNow = ghosts.find((g) => g.principal);
+	const input = A(null);
+	const [busy, setBusy] = d("");
+	const [has, setHas] = d(false);
+	const [show, setShow] = d(false);
+	h(() => {
+		const n = input.current;
+		return () => {
+			if (n) n.value = "";
+		};
+	}, []);
+	const a = x.answered;
+	const answer = async (skip) => {
+		if (busy || a) return;
+		const v = skip ? "" : input.current?.value || "";
+		if (!skip && !v.trim()) {
+			input.current?.focus();
+			return;
+		}
+		setBusy(skip ? "skip" : "send");
+		setShow(false);
+		try {
+			const r = await fleet.ghostVerb("ask-answer", {
+				slug: g.slug,
+				id: x.id,
+				...skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }
+			});
+			if (input.current) input.current.value = "";
+			onAnswered(r.ask);
+		} catch (e) {
+			toast(e.message || String(e), "bad");
+		} finally {
+			setBusy("");
+		}
+	};
+	const label = x.key ? x.key.label : "";
+	return /* @__PURE__ */ u(Said, {
+		k: `ask-${x.id}`,
+		who: g.name,
+		ts: x.at,
+		children: [/* @__PURE__ */ u("p", {
+			class: "plain",
+			children: x.q
+		}), a ? /* @__PURE__ */ u("p", {
+			class: `ghost-ask-done${a.kind === "skip" ? " muted" : ""}`,
+			children: [/* @__PURE__ */ u(Icon, { name: a.kind === "saved" ? "lock" : a.kind === "skip" ? "close" : "check" }), /* @__PURE__ */ u("span", { children: a.kind === "saved" ? t("ghosts.ask.saved", { name: label }) : a.kind === "skip" ? t("ghosts.ask.skipped") : a.text })]
+		}) : /* @__PURE__ */ u("form", {
+			class: "ghost-ask",
+			onSubmit: (e) => {
+				e.preventDefault();
+				answer(false);
+			},
+			autoComplete: "off",
+			"aria-busy": busy ? "true" : void 0,
+			children: [/* @__PURE__ */ u("div", {
+				class: "ghost-ask-row",
+				children: [/* @__PURE__ */ u("input", {
+					ref: input,
+					type: x.key && !show ? "password" : "text",
+					autoComplete: x.key ? "new-password" : "off",
+					autoCapitalize: "none",
+					spellCheck: false,
+					maxLength: x.key ? 16384 : LIMITS.answer,
+					disabled: !!busy,
+					"aria-label": x.q,
+					placeholder: x.key ? t("ghosts.ask.keyPh", { name: label }) : t("ghosts.ask.ph"),
+					onInput: (e) => setHas(!!e.currentTarget.value.trim())
+				}), x.key ? /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "link-btn ghost-ask-show",
+					"aria-pressed": show ? "true" : "false",
+					disabled: !!busy,
+					onClick: () => setShow((v) => !v),
+					children: t(show ? "secrets.hide" : "secrets.show")
+				}) : null]
+			}), /* @__PURE__ */ u("div", {
+				class: "ghost-choices ghost-ask-acts",
+				children: [
+					/* @__PURE__ */ u(Btn, {
+						kind: "primary",
+						type: "submit",
+						disabled: !has || !!busy,
+						"aria-busy": busy === "send" ? "true" : void 0,
+						children: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send")
+					}),
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "btn ghost-choice",
+						disabled: !!busy,
+						"aria-busy": busy === "skip" ? "true" : void 0,
+						onClick: () => answer(true),
+						children: t("ghosts.intro.skip")
+					}),
+					x.key ? /* @__PURE__ */ u("span", {
+						class: "muted small ghost-ask-note",
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "lock" }),
+							" ",
+							t("ghosts.ask.keyNote")
+						]
+					}) : null
+				]
+			})]
+		})]
+	});
+}
+function GhostForm({ ghost, onClose, onDone }) {
+	const fleet = useFleet();
 	const [name, setName] = d(ghost.name);
 	const [color, setColor] = d(ghost.color);
 	const [role, setRole] = d(ghost.role);
-	const [principal, setPrincipal] = d(ghost.principal);
-	const [heartbeat, setHeartbeat] = d(ghost.heartbeat || 0);
-	const [kept, setKept] = d(ghost.routines);
-	const [added, setAdded] = d([]);
-	const body = A(null);
-	const opened = A(0);
-	h(() => {
-		if (added.length > opened.current) body.current?.querySelector(".ghost-routine:last-of-type")?.scrollIntoView({
-			block: "nearest",
-			behavior: "smooth"
-		});
-		opened.current = added.length;
-	}, [added.length]);
 	const [busy, setBusy] = d(false);
 	const [err, setErr] = d("");
 	const [removing, setRemoving] = d(false);
-	const schedOn = automations !== false;
-	const routineCount = kept.length + added.length;
 	const roleOk = !!role.trim() || !ghost.role;
-	const ready = name.trim() && roleOk && added.every((r) => r.prompt.trim() && r.days.length) && !busy;
-	const hbOptions = (HEARTBEATS.includes(heartbeat) ? HEARTBEATS : [...HEARTBEATS, heartbeat].sort((a, b) => a - b)).map((m) => ({
-		value: m,
-		label: m ? t("ghosts.hb.every", { t: hbWords(m) }) : t("ghosts.hb.off")
-	}));
-	const routineOut = (r) => ({
-		mode: "days",
-		days: r.days,
-		at: r.at,
-		prompt: r.prompt.trim()
-	});
-	const patchRoutine = (key, p) => setAdded((list) => list.map((r) => r.key === key ? {
-		...r,
-		...p
-	} : r));
+	const ready = name.trim() && roleOk && !busy;
 	const save = async (e) => {
 		e.preventDefault();
 		if (!ready) return;
@@ -14005,19 +14173,6 @@ function GhostForm({ ghost, ghosts, automations, home, onClose, onDone }) {
 				slug,
 				patch
 			});
-			if (principal !== ghost.principal) await fleet.ghostVerb("principal", { slug: principal ? slug : null });
-			if (heartbeat !== (ghost.heartbeat || 0)) await fleet.ghostVerb("heartbeat", {
-				slug,
-				minutes: heartbeat
-			});
-			for (const r of ghost.routines) if (!kept.some((k) => k.id === r.id)) await fleet.ghostVerb("routine-remove", {
-				slug,
-				id: r.id
-			});
-			for (const r of added) await fleet.ghostVerb("routine-add", {
-				slug,
-				routine: routineOut(r)
-			});
 			toast(t("ghosts.saved"), "good");
 			onDone(slug);
 		} catch (x) {
@@ -14029,7 +14184,7 @@ function GhostForm({ ghost, ghosts, automations, home, onClose, onDone }) {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
 		danger: true,
-		body: /* @__PURE__ */ u("p", { children: t("ghosts.removeBody", { home: home || "~/ghosts" }) }),
+		body: /* @__PURE__ */ u("p", { children: t("ghosts.removeBody") }),
 		onYes: async () => {
 			try {
 				await fleet.ghostVerb("remove", { slug: ghost.slug });
@@ -14053,7 +14208,6 @@ function GhostForm({ ghost, ghosts, automations, home, onClose, onDone }) {
 			noValidate: true,
 			children: [/* @__PURE__ */ u("div", {
 				class: "ghost-form-body",
-				ref: body,
 				children: [
 					/* @__PURE__ */ u("div", {
 						class: "field",
@@ -14103,134 +14257,9 @@ function GhostForm({ ghost, ghosts, automations, home, onClose, onDone }) {
 							onInput: (e) => setRole(e.currentTarget.value)
 						})]
 					}),
-					/* @__PURE__ */ u("label", {
-						class: "ghost-check",
-						children: [/* @__PURE__ */ u("input", {
-							type: "checkbox",
-							checked: principal,
-							onChange: (e) => setPrincipal(e.currentTarget.checked)
-						}), /* @__PURE__ */ u("span", { children: [/* @__PURE__ */ u("b", { children: t("ghosts.form.principal") }), /* @__PURE__ */ u("span", {
-							class: "muted small",
-							children: principalNow && principalNow.slug !== ghost.slug ? t(principal ? "ghosts.form.replaces" : "ghosts.form.principalNow", { name: principalNow.name }) : t("ghosts.form.principalHint")
-						})] })]
-					}),
-					/* @__PURE__ */ u("h3", {
-						class: "ghost-form-sec",
-						children: t("ghosts.form.schedules")
-					}),
-					schedOn ? null : /* @__PURE__ */ u("p", {
-						class: "muted small",
-						children: t("ghosts.form.schedOff")
-					}),
-					/* @__PURE__ */ u(Select, {
-						label: t("ghosts.form.heartbeat"),
-						value: heartbeat,
-						disabled: !schedOn,
-						options: hbOptions,
-						onChange: (v) => setHeartbeat(Number(v))
-					}),
-					/* @__PURE__ */ u("p", {
-						class: "muted small ghost-hint",
-						children: t("ghosts.form.heartbeatHint")
-					}),
-					/* @__PURE__ */ u("div", {
-						class: "ghost-routines",
-						children: [
-							/* @__PURE__ */ u("span", {
-								class: "ghost-label",
-								children: t("ghosts.form.routines")
-							}),
-							/* @__PURE__ */ u("p", {
-								class: "muted small ghost-hint",
-								children: t("ghosts.form.routinesHint")
-							}),
-							kept.map((r) => /* @__PURE__ */ u("div", {
-								class: "ghost-routine-saved",
-								children: [
-									/* @__PURE__ */ u(Icon, { name: "clock" }),
-									/* @__PURE__ */ u("span", {
-										class: "grow",
-										children: [/* @__PURE__ */ u("b", { children: r.missing ? t("ghosts.form.routineGone") : describeTrigger(r.trigger) }), r.prompt ? /* @__PURE__ */ u("span", {
-											class: "muted ghost-routine-prompt",
-											children: r.prompt
-										}) : null]
-									}),
-									/* @__PURE__ */ u("button", {
-										type: "button",
-										class: "icon-btn",
-										"aria-label": t("ghosts.form.removeRoutine"),
-										onClick: () => setKept((list) => list.filter((x) => x.id !== r.id)),
-										children: /* @__PURE__ */ u(Icon, { name: "close" })
-									})
-								]
-							}, r.id)),
-							added.map((r) => /* @__PURE__ */ u("div", {
-								class: "ghost-routine",
-								children: [
-									/* @__PURE__ */ u("div", {
-										class: "ghost-routine-top",
-										children: [/* @__PURE__ */ u("span", {
-											class: "ghost-label",
-											children: t("ghosts.form.newRoutine")
-										}), /* @__PURE__ */ u("button", {
-											type: "button",
-											class: "link-btn",
-											onClick: () => setAdded((list) => list.filter((x) => x.key !== r.key)),
-											children: t("ghosts.form.removeRoutine")
-										})]
-									}),
-									/* @__PURE__ */ u("div", {
-										class: "ghost-routine-when",
-										children: [/* @__PURE__ */ u("div", {
-											class: "days",
-											role: "group",
-											"aria-label": t("ghosts.form.days"),
-											children: WEEK.map((d) => /* @__PURE__ */ u("button", {
-												type: "button",
-												class: r.days.includes(d) ? "on" : "",
-												"aria-pressed": r.days.includes(d),
-												onClick: () => patchRoutine(r.key, { days: r.days.includes(d) ? r.days.filter((x) => x !== d) : [...r.days, d] }),
-												children: DAY_NAMES[d]
-											}, d))
-										}), /* @__PURE__ */ u(Select, {
-											label: t("ghosts.form.at"),
-											value: r.at,
-											options: TIMES.map((x) => ({
-												value: x,
-												label: x
-											})),
-											onChange: (v) => patchRoutine(r.key, { at: v })
-										})]
-									}),
-									/* @__PURE__ */ u("label", {
-										class: "field",
-										children: [/* @__PURE__ */ u("span", { children: t("ghosts.form.prompt") }), /* @__PURE__ */ u("textarea", {
-											rows: 2,
-											value: r.prompt,
-											maxLength: LIMITS.prompt,
-											placeholder: t("ghosts.form.promptPh"),
-											onInput: (e) => patchRoutine(r.key, { prompt: e.currentTarget.value })
-										})]
-									})
-								]
-							}, r.key)),
-							routineCount < LIMITS.routines ? /* @__PURE__ */ u(Btn, {
-								icon: "plus",
-								disabled: !schedOn,
-								onClick: () => setAdded((list) => [...list, blankRoutine()]),
-								children: t("ghosts.form.addRoutine")
-							}) : /* @__PURE__ */ u("p", {
-								class: "muted small",
-								children: t("ghosts.form.routinesFull", { n: LIMITS.routines })
-							})
-						]
-					}),
 					/* @__PURE__ */ u("div", {
 						class: "ghost-danger",
-						children: ghost.principal ? /* @__PURE__ */ u("p", {
-							class: "muted small",
-							children: t("ghosts.removePrincipal")
-						}) : /* @__PURE__ */ u(Btn, {
+						children: /* @__PURE__ */ u(Btn, {
 							kind: "danger ghost-rm",
 							onClick: () => setRemoving(true),
 							children: t("ghosts.remove")
@@ -16784,15 +16813,19 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	else if (SHARED.includes(route.view) && !offers(route.view)) main = /* @__PURE__ */ u(NotHere, { view: route.view });
 	else main = SCREENS[route.view](route, { projects });
 	return /* @__PURE__ */ u(Frame, {
-		name,
-		sub,
+		name: only ? "Ghosts" : name,
+		sub: only ? t("ghosts.tagline") : sub,
 		route,
 		projects: only ? [] : projects,
 		hosts,
 		settings: "/settings",
 		lean: only,
 		class: `${frame.class || ""}${panel ? " with-as" : ""}${rail ? " with-rail" : ""}${only ? " ghosts-only" : ""}`,
-		nav: (close) => /* @__PURE__ */ u(S$1, { children: [VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
+		nav: (close, open) => only ? /* @__PURE__ */ u(GhostsDrawer, {
+			open,
+			close,
+			id: route.view === "ghosts" ? route.id : null
+		}) : /* @__PURE__ */ u(S$1, { children: [VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
 			to: `/${v.view}`,
 			active: route.view === v.view || VIEWS.find((x) => x.view === route.view)?.under === v.view,
 			onClick: close,
@@ -16808,7 +16841,19 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 			]
 		}, v.view)), extra?.nav && !only ? extra.nav(route, close) : null] }),
 		below: frame.below,
-		foot: frame.foot || ((close) => /* @__PURE__ */ u("div", {
+		foot: frame.foot || ((close) => only ? /* @__PURE__ */ u("div", {
+			class: "side-foot",
+			children: /* @__PURE__ */ u(NavLink, {
+				to: "/settings",
+				active: route.view === "settings",
+				onClick: close,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "gear" }),
+					" ",
+					t("nav.settings")
+				]
+			})
+		}) : /* @__PURE__ */ u("div", {
 			class: "side-foot",
 			children: [/* @__PURE__ */ u("span", { class: "grow" }), /* @__PURE__ */ u("a", {
 				href: "#/settings",
@@ -17490,7 +17535,7 @@ function phoneAdapter({ lock, go, place }) {
 		secrets: {
 			list: () => guard(api$1.getSecrets()),
 			answer: (body) => guard(api$1.answerSecret(body)),
-			forget: (name, host) => guard(api$1.forgetSecret(name, host))
+			forget: (name, host, store) => guard(api$1.forgetSecret(name, host, store))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" || k === "ghosts" ? noted(k) : (e) => {
 			throw e;

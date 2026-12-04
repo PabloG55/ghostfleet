@@ -210,15 +210,17 @@ export function Settings() {
   const fleet = useFleet();
   const s = fleet.settings || {};
   const people = useSlot('settingsPeople');
-  // Ghosts-only (app.jsx) keeps the machine's own settings, folded: pairing, this device and the
-  // connection are how the Mac is reached, not what someone who chose "only my ghosts" came for.
+  // GHOSTS-ONLY (app.jsx) IS PLAIN: no machine's settings, not even folded (pairing, this device and
+  // the connection are how the computer is reached, not what someone who chose "only my ghosts"
+  // came for, and "More settings" was one more thing to wonder about), no About (a shell version
+  // and a mode), and the secrets are "Keys", said without sessions or profiles. Switching back to
+  // Ghostfleet, above, brings all of it back.
   const only = useUiMode(fleet).mode === 'ghosts';
-  const machine = <>
+  const machine = only ? null : <>
     {s.hosts ? <Hosts part={s.hosts} /> : null}
     {s.device ? <Device part={s.device} /> : null}
     {s.connection ? <Connection part={s.connection} /> : null}
   </>;
-  const folded = only && (s.hosts || s.device || s.connection);
   return (
     <div class="page narrow">
       {/* Ghosts-only has no sidebar on a desk (app.jsx), so the way back is here. */}
@@ -232,10 +234,10 @@ export function Settings() {
       </section>
       {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
       {people()}
-      {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
-      {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
-      {folded ? <details class="more-settings"><summary>{t('settings.more')}</summary>{machine}</details> : machine}
-      {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+      {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+      {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
+      {machine}
+      {s.about && !only ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
     </div>
   );
 }

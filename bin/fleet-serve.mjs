@@ -2823,16 +2823,30 @@ function secretRows(data, host, host_key) {
   // Project only metadata: an arbitrary peer response must never enter a screen cache.
   const pending = (Array.isArray(data.pending) ? data.pending : []).map(({ id, name, why, session, sock, at, expires, status }) =>
     ({ id, name, why, session, sock, at, expires, status, host, host_key }));
-  const saved = (Array.isArray(data.secrets) ? data.secrets : []).map(({ name, session, sock, at }) => ({ name, session, sock, at, host, host_key }));
+  const saved = (Array.isArray(data.secrets) ? data.secrets : []).map(({ name, session, sock, at, store }) =>
+    ({ name, session, sock, at, ...(store === 'ghosts' ? { store } : {}), host, host_key }));
   return { pending, secrets: saved };
+}
+// A ghost's keys live in the ghosts profile's store (lib/ghosts.mjs answerAsk), the one
+// fleet-secret reads inside its session. A server running under another profile has its own
+// store elsewhere, and Keys listed only that one: a key saved a second earlier was not there to
+// see or to forget. So that store is listed and forgotten too, marked as the ghosts'.
+function ghostsSecretDir(own) {
+  try {
+    const t = ghosts.ghostsProject(); if (!t) return null;
+    const dir = secrets.usableDir(t.fleetDir);
+    return dir === own ? null : dir;
+  } catch { return null; }
 }
 async function secretMetadata(req) {
   const fan = req.client.pair ? null : fanOut('/api/secrets', req, 5000);
-  let local, failure;
-  try { const dir = secrets.secretDir(); local = { pending: secrets.pendingRequests(dir), secrets: secrets.listSecrets(dir) }; }
+  let local, failure, own = null;
+  try { own = secrets.secretDir(); local = { pending: secrets.pendingRequests(own), secrets: secrets.listSecrets(own) }; }
   catch (e) { failure = e; local = { pending: [], secrets: [] }; }
-  const rows = secretRows(local, P.selfLabel(peers()), '');
+  const gdir = ghostsSecretDir(own);
   let reached = false;
+  if (gdir) try { local.secrets.push(...secrets.listSecrets(gdir).map(r => ({ ...r, store: 'ghosts' }))); reached = true; } catch {}
+  const rows = secretRows(local, P.selfLabel(peers()), '');
   for (const { peer, r } of await fan || []) {
     if (r.status !== 200 || !r.json?.ok) continue;
     reached = true;
@@ -3248,7 +3262,8 @@ async function api(req, res, url, ip) {
       if (body.host && req.method === 'POST' && (p === '/api/secrets/answer' || p === '/api/secrets/forget')) {
         const peer = peers().peers.find(x => x.key === body.host);
         if (!peer) return send(res, 404, { ok: false, text: 'secret source host is not paired' });
-        const payload = p.endsWith('/answer') ? { id: body.id, decline: body.decline, value: body.value } : { name: body.name };
+        const payload = p.endsWith('/answer') ? { id: body.id, decline: body.decline, value: body.value }
+          : { name: body.name, ...(body.store === 'ghosts' ? { store: 'ghosts' } : {}) };
         let r;
         try {
           r = await P.peerRequest(peer, { method: 'POST', pathq: p, body: payload,
@@ -3258,9 +3273,12 @@ async function api(req, res, url, ip) {
         if (r.status === 200 && r.json?.ok) return send(res, 200, { ok: true, status: r.json.status, name: r.json.name });
         return send(res, 502, { ok: false, text: 'the secret source host refused or could not complete the request' });
       }
-      const dir = secrets.secretDir();
-      if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(dir, body) });
-      if (p === '/api/secrets/forget' && req.method === 'POST') { secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true }); }
+      if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(secrets.secretDir(), body) });
+      if (p === '/api/secrets/forget' && req.method === 'POST') {
+        const dir = body.store === 'ghosts' ? ghostsSecretDir(null) : secrets.secretDir();
+        if (!dir) throw new Error('no ghosts store');
+        secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true });
+      }
       return send(res, 404, { ok: false, text: 'no such secret operation' });
     } catch { return send(res, 400, { ok: false, text: 'secret operation refused; check the request, profile, or store' }); }
     finally { if (body && typeof body === 'object') delete body.value; }
@@ -4094,6 +4112,12 @@ async function ghostRoutes(p, req, res, body, c, ip) {
   const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
   const r = await ghosts.route({ method: req.method, p, body, deps: {
     auto: automations, client: req.client, caller, serialize,
+    // An answer in a ghost's question box goes to the ghost the way the composer's message does:
+    // this request's own fleet_send, audited as one.
+    send: async (t, slug, prompt) => {
+      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt }, client: req.client, ip, session: req.session, assertion: null });
+      return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
+    },
     grid: (t) => gridJson(t),
     assertion: () => headerAssertion(req, c),
     audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,

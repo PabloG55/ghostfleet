@@ -26,6 +26,7 @@ const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts');
 const RAN = path.join(tmp, 'ran'), FOUND = path.join(tmp, 'found'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
+const PAGES = path.join(tmp, 'pages');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -34,7 +35,10 @@ const HEARTBEAT_PROMPT = 'Read HEARTBEAT.md. If nothing in it needs doing, answe
 const env = { ...process.env, HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', SHELL: '/bin/sh', ENV: '',
   GHOSTFLEET_SERVE_CONFIG: path.join(tmp, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(tmp, 'audit.jsonl') };
 for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') && k !== 'CLAUDE_FLEET_AWAKE') delete env[k];
-Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work' });
+// The runner's own profile is not this machine's: a server that inherited it listed the runner's
+// real secret store. A key here is kept with a key file, never in a Keychain.
+delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN;
+Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_SECRET_FILE_KEY: '1' });
 let server, browser;
 
 async function until(fn, ms = 8000) {
@@ -97,10 +101,14 @@ try {
   }
   // A send that arrives: what a heartbeat and a routine do, recorded on a log of its own.
   fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${SENT}'\necho 'fleet-send: delivered'\n`, { mode: 0o755 });
+  // A transcript is a file this writes (PAGES/<session>.json), served as fleet-read --json serves one.
+  fs.mkdirSync(PAGES);
+  fs.writeFileSync(path.join(RT, 'bin', 'fleet-read'), `#!/bin/sh\ns=''\nwhile [ $# -gt 0 ]; do case "$1" in -s|--limit|--before|--unless) shift ;; --json) ;; *) s="$1" ;; esac; shift; done\nf='${PAGES}'/"$s".json\nif [ -f "$f" ]; then cat "$f"; else printf '{"session":"%s","total":0,"stamp":"none","messages":[],"next_before":null}\\n' "$s"; fi\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `// '--json'
 import fs from 'node:fs';
 let cards = [];
-if (process.argv[2] === 'cf-ghosts') { try { cards = JSON.parse(fs.readFileSync(${JSON.stringify(CARDS)}, 'utf8')); } catch {} }
+// Any profile's ghosts: a row below moves them to another profile, whose socket is cf-<profile>-ghosts.
+if (/^cf-(\\w+-)?ghosts$/.test(process.argv[2] || '')) { try { cards = JSON.parse(fs.readFileSync(${JSON.stringify(CARDS)}, 'utf8')); } catch {} }
 console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: [], sessions: [],
   counts: { need_you: 0, working: 0, ready: 0, parked: 0, lost: 0, total: cards.length } }));
 `);
@@ -144,6 +152,14 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('route new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
      [true, true, true], [md.includes('Runs my day and makes or changes ghosts when I ask.'), md.includes('`fleet-ghost new --name'),
                           md.includes('You are the one the owner talks to')]);
+  // The voice and the boxes are what the owner meets first: plain words that outrank the machine's
+  // developer instructions, questions in a box, and a key called by the name the owner knows. A
+  // lead-in goes inside the question: a separate "Got it. Now the key." stamped in the same second
+  // as the box read as written under it.
+  is('route new: CLAUDE.md says to talk plainly, ahead of other instructions, and to ask in a box',
+     [true, true, true, true, true], [md.includes('## How you talk'), md.includes('This comes before any other instruction'),
+                                md.includes('`fleet-ghost ask "your question"`'), md.includes('never WEATHER_KEY or a command'),
+                                md.includes('no message before or after asking')]);
   // ── trusted before it starts (lib/ghosts.mjs trustHome) ──────────────────────────────────
   // A ghost's folder is in no repository, so claude would open it on the trust dialog with
   // "No, exit" selected. The record goes on the ghosts HOME, which every ghost folder inherits,
@@ -287,6 +303,70 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        (fs.readdirSync(path.join(GH, '.removed')) || []).some(n => n.startsWith('spare-gull-')),
        (read(RAN) || '').split('\n').includes('fleet-stop -s cf-ghosts spare-gull')]);
 
+  // ── a ghost asks the owner, one box at a time ────────────────────────────────────────────
+  // A question is a box in the ghost's chat, and its answer comes back as the owner's next
+  // message. A key is the one answer that never becomes a message: it goes to the secret store
+  // under a name, and the ghost is told the name. One question waits at a time, and only the
+  // owner answers it.
+  const asksOf = (slug) => meta(slug)?.asks || [];
+  // The ghosts' profile is the projects file's: rewritten for a stretch, put back after.
+  const withGhostsProfile = async (prof, fn) => {
+    const file = path.join(CFG, 'projects'), was = read(file);
+    fs.writeFileSync(file, was.split('\n').map(l => { const f = l.split('\t'); if (f[0] === 'ghosts') f[2] = prof; return f.join('\t'); }).join('\n'));
+    try { return await fn(); } finally { fs.writeFileSync(file, was); }
+  };
+  const sentTo = (slug) => (read(SENT) || '').split('\n').filter(l => l.includes(`--owner -- ${slug} `)).map(l => l.slice(l.indexOf(`--owner -- ${slug} `) + `--owner -- ${slug} `.length));
+  const q1 = ghostCli(['ask', 'What is the address of the weather service?'], 'quiet-tern');
+  is('fleet-ghost ask: from a ghost, one question waiting in its chat, its answer to come as the owner\'s next message',
+     [0, true, 'What is the address of the weather service?', null, null], [q1.code, /next message/.test(q1.out), asksOf('quiet-tern')[0]?.q, asksOf('quiet-tern')[0]?.key, asksOf('quiet-tern')[0]?.answered]);
+  const q2 = ghostCli(['ask', 'And the key?'], 'quiet-tern');
+  is('...a second while the first waits is refused, and says to wait', [true, true, 1], [q2.code !== 0, /has not answered/.test(q2.err), asksOf('quiet-tern').length]);
+  const viaTool = await ghostTool({ action: 'ask', question: 'Which day is the summary due?' }, 'amber-otter');
+  is('...and the fleet_ghost tool asks the same way', [true, 'Which day is the summary due?'], [/next message/.test(viaTool), asksOf('amber-otter')[0]?.q]);
+  const a1 = asksOf('quiet-tern')[0].id;
+  const byGhost = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: a1, text: 'anything', by: { sock: 'cf-ghosts', slot: 'quiet-tern' } });
+  is('a ghost cannot answer its own question', [403, null, 0], [byGhost.status, asksOf('quiet-tern')[0]?.answered, sentTo('quiet-tern').length]);
+  const plain = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: a1, text: '  https://status.acme-api.example/v1/today ' });
+  is('an answer in the box: sent to the ghost as the owner\'s message, and the box keeps it',
+     [200, ['https://status.acme-api.example/v1/today'], 'text', 'https://status.acme-api.example/v1/today'],
+     [plain.status, sentTo('quiet-tern'), asksOf('quiet-tern')[0]?.answered?.kind, asksOf('quiet-tern')[0]?.answered?.text]);
+  const skip = await api('POST', '/api/ghosts/ask-answer', { slug: 'amber-otter', id: asksOf('amber-otter')[0].id, skip: true });
+  is('Skip: the ghost is told "Skipped."', [200, ['Skipped.'], 'skip'], [skip.status, sentTo('amber-otter'), asksOf('amber-otter')[0]?.answered?.kind]);
+  // A key, under the work profile first: it keeps no secrets, so the question is refused as it is
+  // asked, and the ghost is told not to ask for the key in the chat instead.
+  const VALUE = 'wk_live_0xGHOSTSCHECK_4f1d9b';
+  const KEYQ = { slug: 'quiet-tern', question: 'What is the key for the weather service?', key: 'Weather key' };
+  const kq0 = await api('POST', '/api/ghosts/ask', KEYQ);
+  is('a key question under the work profile: refused when asked, saying not to ask in the chat; no box',
+     [409, true, 1], [kq0.status, /never ask for the key in the chat/.test(kq0.json?.text || ''), asksOf('quiet-tern').length]);
+  // ...and under another profile, which keeps a store.
+  await withGhostsProfile('acme', async () => {
+    const kq = await api('POST', '/api/ghosts/ask', KEYQ);
+    const kid = kq.json?.ask?.id;
+    is('...under a profile with a store: a box for it, named', [200, { label: 'Weather key', name: 'WEATHER_KEY' }], [kq.status, asksOf('quiet-tern')[1]?.key]);
+    const saved = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kid, value: VALUE });
+    is('a key: saved under its name, and the ghost is told only the name',
+       [200, 'saved', 'WEATHER_KEY', ['https://status.acme-api.example/v1/today', 'Saved as WEATHER_KEY.']],
+       [saved.status, asksOf('quiet-tern')[1]?.answered?.kind, asksOf('quiet-tern')[1]?.answered?.name, sentTo('quiet-tern')]);
+    const store = path.join(HOME, '.claude-acme/fleet');
+    const run = spawnSync(path.join(RT, 'bin/fleet-secret'), ['run', 'WEATHER_KEY', '--', 'sh', '-c', 'printf %s "$WEATHER_KEY" | wc -c'],
+      { env: { ...env, CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-acme'), CLAUDE_FLEET_DIR: store }, encoding: 'utf8', timeout: 30000 });
+    is('...which the ghost\'s own fleet-secret runs a command with', [0, String(VALUE.length)], [run.status, (run.stdout || '').trim()]);
+    // Every file this machine wrote, the store's own excepted only by being sealed.
+    const holding = [];
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f); else if (e.isFile() && fs.readFileSync(f).includes(VALUE)) holding.push(path.relative(tmp, f));
+    } };
+    walk(tmp);
+    is('...and the value is in no file: not the ghost\'s, the audit, the sends, the log or the store', [], holding);
+    const listed = (await api('GET', '/api/secrets')).json?.secrets || [];
+    is('Keys lists it, from the ghosts\' store and marked so', [{ name: 'WEATHER_KEY', store: 'ghosts' }],
+       listed.filter(r => r.name === 'WEATHER_KEY').map(r => ({ name: r.name, store: r.store })));
+    const gone = await api('POST', '/api/secrets/forget', { name: 'WEATHER_KEY', store: 'ghosts' });
+    is('...and forgets it there', [200, false], [gone.status, ((await api('GET', '/api/secrets')).json?.secrets || []).some(r => r.name === 'WEATHER_KEY')]);
+  });
+
   // ── the app chosen at sign-in, in a browser ──────────────────────────────────────────────
   // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
   try {
@@ -320,7 +400,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('choosing Ghosts is kept by the server', ['ghosts', 'ghosts', false], [(read(path.join(CFG, 'ui-mode')) || '').trim(), m2.mode, m2.ask]);
   await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
   const after = await page();
-  is('Ghosts-only: the sidebar is Ghosts and Settings, nothing else', [['Ghosts'], true], [after.nav, after.gear]);
+  // Closed, the drawer holds Settings by name and nothing of the fleet; its ghosts are read and
+  // listed when it opens (the phone rows below).
+  is('Ghosts-only: the drawer has no Home, Map, projects or Ghosts row; Settings by name', [['Settings'], true], [after.nav, after.gear]);
   is('Ghosts-only: the fleet link it was opened on lands on Ghosts', ['#/ghosts', true], [after.hash, after.roster]);
   const roster = await browser.evaluate(() => [...document.querySelectorAll('a.ghost-row')].map(a => [
     a.querySelector('.ghost-name')?.textContent.trim(), a.style.getPropertyValue('--hull').trim(),
@@ -410,6 +492,130 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
   is('Settings changes it, on the server', ['ghosts', true], [(read(path.join(CFG, 'ui-mode')) || '').trim(), (await page()).only]);
 
+  // ── a ghost at work, as a person sees it ──────────────────────────────────────────────────
+  // What the ghost says, and nothing of how: no tool calls, no read-aloud beside its name, no
+  // Pause and no More (removing one is in Edit). The transcript is planted with a run of tool
+  // calls, which the full app's screen for the same session shows.
+  const t0 = Math.floor(Date.now() / 1000) - 600;
+  fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ session: 'steady-heron', total: 3, stamp: 'a', next_before: null, messages: [
+    { role: 'user', ts: t0, text: 'What needs me today?' },
+    { role: 'tools', ts: t0 + 5, text: '2 tool calls', tools: [{ name: 'Bash', detail: 'fleet-ghost list', ts: t0 + 5 }, { name: 'Read', detail: 'HEARTBEAT.md', ts: t0 + 6 }] },
+    { role: 'assistant', ts: t0 + 9, text: 'Two messages in the support inbox need an answer.' }] }));
+  const chatIs = () => browser.evaluate(() => {
+    const c = document.querySelector('.ghost-chat');
+    return { said: [...(c?.querySelectorAll('.msg .bubble') || [])].map(b => b.textContent.trim()), tools: c?.querySelectorAll('details.tools').length ?? -1,
+      read: c?.querySelectorAll('.msg .read-btn').length ?? -1, more: c?.querySelectorAll('.more-btn').length ?? -1,
+      // Its one control is a word beside its state; the session's row of controls and its row of
+      // tabs (one tab, "Chat", and a square that stopped it) are not drawn at all.
+      turn: [...(c?.querySelectorAll('.ghost-head-line .ghost-turn') || [])].map(b => b.textContent.trim()),
+      rows: c?.querySelectorAll('.sess-head, .tabs, .sess-acts').length ?? -1,
+      tag: document.querySelectorAll('.ghost-tag').length };
+  });
+  await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+  await until(async () => (await chatIs()).said.some(x => /Two messages/.test(x)));
+  is('a ghost at work: what it said, Stop beside Working, and no tool calls, read-aloud, Pause, More, tab row or principal tag',
+     [['What needs me today?', 'Two messages in the support inbox need an answer.'], 0, 0, 0, ['Stop'], 0, 0], Object.values(await chatIs()));
+  await browser.evaluate(() => { location.hash = '#/ghosts/amber-otter'; });
+  await until(() => browser.evaluate(() => document.querySelector('.ghost-chat .ghost-name')?.textContent.trim() === 'Amber Otter'));
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .chat p.center')));
+  is('...and a ghost that is not at work has no Stop, and no row of controls to hold one; its empty chat is a conversation, not a session',
+     ['Ready', [], 0, 'Start of conversation'],
+     await browser.evaluate(() => { const c = document.querySelector('.ghost-chat'); return [c.querySelector('.ghost-head-line .ghost-st')?.textContent.trim(),
+       [...c.querySelectorAll('.ghost-turn')].map(b => b.textContent.trim()), c.querySelectorAll('.sess-head, .tabs, .sess-acts').length,
+       [...c.querySelectorAll('.chat p.center')].map(p => p.textContent.trim()).join(' / ')]; }));
+  await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+  await until(async () => (await chatIs()).said.some(x => /Two messages/.test(x)));
+  // A question box: one field and Skip, at the bottom of the chat; answered, it says what was given.
+  await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'Which inbox should I read?' });
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-ask input')), 8000);
+  const box = await browser.evaluate(() => {
+    const f = document.querySelector('.ghost-chat .ghost-ask'), last = [...document.querySelectorAll('.ghost-chat .chat > .msg')].pop();
+    return [f.querySelectorAll('input').length, f.querySelector('input').type, [...f.querySelectorAll('button')].map(b => b.textContent.trim()), last?.contains(f), last?.querySelector('.bubble p')?.textContent];
+  });
+  is('a question box: one field, Send and Skip, the last thing in the chat', [1, 'text', ['Send', 'Skip'], true, 'Which inbox should I read?'], box);
+  await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask input').focus());
+  await browser.call('Input.insertText', { text: 'The support one.' });
+  await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask button[type=submit]').click());
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-ask-done')));
+  is('...answered in it: sent as the owner\'s message, and the box shows the answer', [['The support one.'], 'The support one.'],
+     [sentTo('steady-heron'), await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask-done')?.textContent.trim())]);
+  await withGhostsProfile('acme', async () => {
+    const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the inbox password?', key: 'Inbox password' });
+    await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask input').length === 1), 8000);
+    // The ghost's own words stamped in the same second as its box (both clocks are whole seconds):
+    // said before it, so drawn before it. A box above the words that led to it reads backwards.
+    const pg = JSON.parse(read(path.join(PAGES, 'steady-heron.json')));
+    pg.messages.push({ role: 'assistant', ts: kq.json?.ask?.at, text: 'One more thing.' });
+    fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...pg, total: pg.messages.length, stamp: 'b' }));
+    await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .msg .bubble')].some(b => b.textContent.trim() === 'One more thing.')), 8000);
+    is('a message and a box made in the same second: in the order they were made, the message first', [true, true],
+       await browser.evaluate(() => { const m = [...document.querySelectorAll('.ghost-chat .msg .bubble')].find(b => b.textContent.trim() === 'One more thing.');
+         const f = document.querySelector('.ghost-chat .ghost-ask input')?.closest('.msg');
+         return [!!(m && f), !!(m && f && (m.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING))]; }));
+    is('a key box: masked, with Show, and says where it is kept', ['password', true, 'Kept on this computer, never in the chat'],
+       await browser.evaluate(() => { const f = document.querySelector('.ghost-chat .ghost-ask'); return f ? [f.querySelector('input').type, !!f.querySelector('.ghost-ask-show'), f.querySelector('.ghost-ask-note')?.textContent.trim()] : 'no box'; }));
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-ask button')].find(b => b.textContent.trim() === 'Skip')?.click());
+    await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask-done').length === 2));
+  });
+  // Edit: the name, the colour, what it does, and Remove behind a confirm. Nothing about schedules.
+  await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form')));
+  const form = await browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
+    [...f.querySelectorAll('label, .label, legend')].map(x => x.textContent.trim()).filter(Boolean),
+    f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test(f.textContent),
+    [...f.querySelectorAll('.ghost-rm')].map(b => b.textContent.trim())]; });
+  await browser.evaluate(() => document.querySelector('.ghost-form .ghost-rm')?.click());
+  await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test(document.querySelector('.modal')?.textContent || '')));
+  const confirm = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim());
+  is('Edit: name, colour and what it does; no checkbox, no schedule; Remove asks first',
+     [['Name', 'Color', 'What it does'], 0, false, ['Remove this ghost'], true], [...form, /Remove Steady Heron\?/.test(confirm || '')]);
+  for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
+    await browser.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    await sleep(250);
+  }
+  // A phone: no back row; the menu is in the ghost's own header, and the app is called Ghosts.
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+  await sleep(400);
+  is('a phone in Ghosts: no bar above the ghost, its menu in the ghost\'s header, and the app called Ghosts', ['none', true, 'Ghosts'],
+     await browser.evaluate(() => [getComputedStyle(document.querySelector('.topbar')).display,
+       !!document.querySelector('.ghost-head .ghost-menu') && getComputedStyle(document.querySelector('.ghost-head .ghost-menu')).display !== 'none', document.title]));
+  // Its drawer is the ghosts themselves, then New ghost, then Settings by name: one "Ghosts" row
+  // there was a tap that led only to the list. A ghost tapped opens its chat and the drawer closes.
+  await browser.evaluate(() => document.querySelector('.ghost-head .ghost-menu')?.click());
+  await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3));
+  const drawer = await browser.evaluate(() => [
+    [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].map(a => [a.querySelector('.ghost-nav-name')?.textContent.trim(), a.querySelector('.ghost-st')?.textContent.trim(),
+      (a.querySelector('.fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship']).sort(),
+    [...document.querySelectorAll('.side .nav')].slice(-2).map(n => n.textContent.replace(/\s+/g, ' ').trim()),
+    document.querySelector('.side .ghost-drawer .nav.on')?.querySelector('.ghost-nav-name')?.textContent.trim() ?? null]);
+  is('...its drawer: each ghost with its ship and its state, then New ghost and Settings', [
+    [['Amber Otter', 'Ready', 'yellow'], ['Quiet Tern', 'Asleep', 'red'], ['Steady Heron', 'Working', 'teal']], ['New ghost', 'Settings'], 'Steady Heron'], drawer);
+  await browser.evaluate(() => [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].find(a => /Quiet Tern/.test(a.textContent))?.click());
+  await until(() => browser.evaluate(() => location.hash === '#/ghosts/quiet-tern' && !document.querySelector('.side.open')));
+  is('...a ghost tapped there opens its chat and closes the drawer', ['#/ghosts/quiet-tern', false, 'Quiet Tern'],
+     await browser.evaluate(() => [location.hash, !!document.querySelector('.side.open'), document.querySelector('.ghost-chat .ghost-name')?.textContent.trim()]));
+  await browser.viewport(1280, 800);
+  // Settings in Ghosts: no machine, no session, no fold of more; Keys, plainly; notifications for ghosts.
+  await browser.evaluate(() => { location.hash = '#/settings'; });
+  await until(() => browser.evaluate(() => /Keys/.test(document.querySelector('.page')?.textContent || '')));
+  is('Settings in Ghosts: Keys; nothing about machines, sessions or versions',
+     [true, false, false, false],
+     await browser.evaluate(() => { const x = document.querySelector('.page').textContent; return [
+       [...document.querySelectorAll('.page h2')].some(h => h.textContent.trim() === 'Keys'),
+       !!document.querySelector('.more-settings'), /profile|requesting machine|session/i.test(x), /About|shell/i.test(x)]; }));
+  // When a key was saved, as a person says a day: "Saved Dec 4", not a log's second. A key saved
+  // under a profile that keeps them, read where the owner reads it, and forgotten after.
+  await withGhostsProfile('acme', async () => {
+    const kq = await api('POST', '/api/ghosts/ask', KEYQ);
+    await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kq.json?.ask?.id, value: VALUE });
+    await until(() => browser.evaluate(() => document.querySelectorAll('.page .secret-row .secret-why').length > 0), 8000);
+    const savedLine = await browser.evaluate(() => [...document.querySelectorAll('.page .secret-row .secret-why')].map(p => p.textContent.trim()));
+    const today = new Date().toLocaleDateString('en', { month: 'short', day: 'numeric' });
+    is('...each key says the day it was saved, plainly: no time, no seconds',
+       savedLine.length ? savedLine.map(() => `Saved ${today}`) : ['a saved key'], savedLine);
+    await api('POST', '/api/secrets/forget', { name: 'WEATHER_KEY', store: 'ghosts' });
+  });
+
   // ── a new ghost is a chat, not a form ─────────────────────────────────────────────────────
   // New ghost makes "Ghost" at once and opens its chat on the ghost's own first question. Its
   // answers are taps in its messages; the session starts with the last one, and only then.
@@ -438,6 +644,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('New ghost: no form, "Ghost" made and its chat open on its first question, nothing started',
      ['#/ghosts/ghost', ["Hi, I'm Ghost. Want to call me something else?"], false, ['Keep Ghost'], 'Ghost', false, 'name', 0],
      [n0.hash, n0.asks, n0.form, n0.open, meta('ghost')?.name, meta('ghost')?.principal, meta('ghost')?.setup?.step, ranAs('ghost')]);
+  is('...with no read-aloud beside the ghost\'s name, as in the rest of its chat', 0,
+     await browser.evaluate(() => document.querySelectorAll('.ghost-intro .read-btn').length));
   await tapChoice('Keep Ghost');
   await asked(2);
   const n1 = await introAt();

@@ -699,22 +699,27 @@ const BINARY_REVIEWED = new Set([
   '0942207e5082ee7d',   // docs/agent-switch/desk-1280-switch-dialog.png
   '2bd3c61f7d325107',   // docs/agent-switch/desk-1280-after-switch.png
   'd697526a2230c40e',   // docs/agent-switch/desk-1280-waiting.png
-  // Ghosts (docs/ghosts/): the chooser, the Ghosts-only frame with three ghosts and a chat open,
-  // Settings' App switch, and Ghosts inside Ghostfleet, shot on fixtures behind the demo banner;
-  // the first open, New ghost's introduction and a routine on the Edit sheet, shot on a scratch
-  // machine holding web/fixtures/ghosts.json's three ghosts and "Ghost", the name the product
-  // gives. All eleven opened; every ghost one of those, every project one of web/fixtures/'s.
+  // Ghosts (docs/ghosts/): the chooser, shot on fixtures behind the demo banner; the rest on a
+  // scratch machine holding web/fixtures/ghosts.json's three ghosts and "Ghost", the name the
+  // product gives, with session starts stubbed. The chat, the question boxes (a link from an
+  // example.invalid-style acme-api host, a key shown only masked), Edit, Remove's confirm, the
+  // drawer, Settings with the one key by its label, and Ghosts inside Ghostfleet with the
+  // scratch machine's two projects, acme-api and ghosts. All fifteen opened.
   'cbf342ad99c99f6c',   // docs/ghosts/desk-1440-chooser.png
-  'dd07c41c796c0fe1',   // docs/ghosts/desk-1440-ghostfleet-mode.png
-  '81803cfdde4d8089',   // docs/ghosts/desk-1440-ghosts-only.png
-  'd52296399d0219d2',   // docs/ghosts/desk-1440-new-ghost.png
-  '107faf9bf9c93566',   // docs/ghosts/phone-393-chat.png
+  '2961ec53084e4f9d',   // docs/ghosts/desk-1440-ghostfleet-mode.png
+  '4495f2df5c50c011',   // docs/ghosts/desk-1440-ghosts-only.png
+  '33204669267e91a2',   // docs/ghosts/desk-1440-new-ghost.png
+  'a97afb934e7d7b46',   // docs/ghosts/desk-1440-remove.png
+  'a9c368856d8d1cc9',   // docs/ghosts/phone-393-chat.png
   'ff2ddab8bd2092cf',   // docs/ghosts/phone-393-chooser.png
-  '0705413a31c3434f',   // docs/ghosts/phone-393-first-open.png
-  '1e6dc4346ae8817f',   // docs/ghosts/phone-393-new-ghost.png
-  'f4bf510e3b4f568e',   // docs/ghosts/phone-393-roster.png
-  '96b1bf69b40ea5ad',   // docs/ghosts/phone-393-routine.png
-  '32b61dacfb8b33d2',   // docs/ghosts/phone-393-settings.png
+  'ae9e3ca237938034',   // docs/ghosts/phone-393-drawer.png
+  '7e50fc37d5bbccde',   // docs/ghosts/phone-393-edit.png
+  '5708a2d96fa15a5a',   // docs/ghosts/phone-393-first-open.png
+  'b24b125efc7ebf31',   // docs/ghosts/phone-393-key-saved.png
+  'fbec275b2e3d412c',   // docs/ghosts/phone-393-key.png
+  '7f97bd26eb0e6298',   // docs/ghosts/phone-393-new-ghost.png
+  '3affd4bd8e4e3ec2',   // docs/ghosts/phone-393-roster.png
+  '6b9349436b24c3f9',   // docs/ghosts/phone-393-settings.png
   // The phone's fonts: byte-for-byte the published @fontsource 5.3.0 files (cmp against the
   // packages the team app installs), so they carry the foundries' tables and nothing of ours.
   '3100e775e8616cd2',   // web/fonts/inter-latin-wght-normal.woff2
@@ -767,9 +772,12 @@ const BINARY_EXPECTED = [
   'docs/skeletons/1280-settings-loading.png', 'docs/skeletons/1280-settings-loaded.png',
   'docs/ghosts/desk-1440-chooser.png', 'docs/ghosts/desk-1440-ghostfleet-mode.png',
   'docs/ghosts/desk-1440-ghosts-only.png', 'docs/ghosts/desk-1440-new-ghost.png',
-  'docs/ghosts/phone-393-chat.png', 'docs/ghosts/phone-393-chooser.png',
+  'docs/ghosts/desk-1440-remove.png', 'docs/ghosts/phone-393-chat.png',
+  'docs/ghosts/phone-393-chooser.png', 'docs/ghosts/phone-393-drawer.png',
+  'docs/ghosts/phone-393-edit.png', 'docs/ghosts/phone-393-first-open.png',
+  'docs/ghosts/phone-393-key-saved.png', 'docs/ghosts/phone-393-key.png',
   'docs/ghosts/phone-393-new-ghost.png', 'docs/ghosts/phone-393-roster.png',
-  'docs/ghosts/phone-393-routine.png', 'docs/ghosts/phone-393-settings.png',
+  'docs/ghosts/phone-393-settings.png',
   'web/fixtures/shots/api-health.png', 'web/fixtures/shots/api-keys.png', 'web/fixtures/shots/api-search.png', 'web/fixtures/shots/docs-config.png', 'web/fixtures/shots/docs-install.png', 'web/fixtures/shots/flow.mp4', 'web/fixtures/shots/web-invoices.png',
 ].sort().join(' ');
 is('...skipping binaries by content, and naming them', BINARY_EXPECTED, skipped.sort().join(' '));

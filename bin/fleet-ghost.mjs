@@ -10,6 +10,7 @@
 //   fleet-ghost heartbeat <ghost> <minutes|off> [--text TEXT]
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
+//   fleet-ghost ask [--key "friendly name"] "question"     (from a ghost: a box in its chat)
 //
 // <ghost> is its slug (the folder and session name `fleet-ghost list` shows) or its name.
 // Colours: teal green yellow red white. A heartbeat runs every 30 to 1440 minutes.
@@ -23,14 +24,18 @@
 // local trust is on (docs/mobile.md); with it off, or no daemon running, this says so and stops.
 //
 // From inside a fleet session it says which one it is (`by`: CLAUDE_FLEET_SOCK and
-// CLAUDE_FLEET_SLOT), which is how a ghost is kept from removing itself or the principal.
+// CLAUDE_FLEET_SLOT), which is how a ghost is kept from removing itself or the principal, and how
+// `ask` knows whose chat the question goes in. From a terminal of the owner's, `ask --ghost <ghost>`.
+//   `ask` returns as soon as the box is up and waits for nothing: the answer reaches the ghost as
+// the owner's next message, so the ghost asks and ends its turn. With --key the box hides what is
+// typed and saves it under a name (lib/ghosts.mjs answerAsk), which is all the ghost is sent.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 17).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 18).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
@@ -184,6 +189,14 @@ async function main() {
     }
     case 'start': say((await post('start', { slug: await slugOf(a1) })).text); return;
     case 'remove': case 'rm': say((await post('remove', { slug: await slugOf(a1) })).text); return;
+    case 'ask': {
+      const question = pos.slice(1).join(' ').trim();
+      if (!question) die('fleet-ghost ask [--key "friendly name"] "the question"', 2);
+      if (!by() && !opt.ghost) die('which ghost asks? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
+      const j = await post('ask', { question, ...(opt.key !== undefined ? { key: opt.key } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
+      say(j.text);
+      return;
+    }
     default: die(`unknown command '${cmd}'\n${USAGE}`, 2);
   }
 }

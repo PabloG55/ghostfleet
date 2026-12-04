@@ -13,7 +13,7 @@
 //   settings      the route `,` opens, the desk's settings key (keyboard.jsx); none, no key
 // `close` shuts the phone's drawer (a link inside it has been followed); `open` opens it.
 // The frame also mounts the keyboard (keyboard.jsx), so every page has the desk's keys.
-import { Fragment } from 'preact';
+import { Fragment, createContext } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { Logo, Toasts } from './ui.jsx';
 import { VoiceSetup } from './voicesetup.jsx';
@@ -141,7 +141,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
       <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
       {lean ? null : <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>}
       {lean ? null : <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>}
-      {nav ? nav(onClose) : null}
+      {nav ? nav(onClose, open) : null}
       {lean ? <div class="grow" /> : <>
       <div class="side-sec">
         <span>{t('nav.projects')}</span>
@@ -184,6 +184,10 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   );
 }
 
+// THE DRAWER, OPENED FROM A PAGE'S OWN HEADER. Ghosts-only on a phone has no top bar over a ghost's
+// chat (the ghost's row is the top of the screen, ghosts.jsx), so its menu button opens this.
+export const MenuOpen = createContext(null);
+
 export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
@@ -200,7 +204,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
       <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} lean={lean} />
       <main class="main">
         {banner}
-        {children}
+        <MenuOpen.Provider value={open}>{children}</MenuOpen.Provider>
       </main>
       {after}
       <DeskKeys route={route} projects={projects} settings={settings} openMenu={open} />

@@ -196,7 +196,7 @@ export function phoneAdapter({ lock, go, place }) {
     secrets: {
       list: () => guard(api.getSecrets()),
       answer: body => guard(api.answerSecret(body)),
-      forget: (name, host) => guard(api.forgetSecret(name, host)),
+      forget: (name, host, store) => guard(api.forgetSecret(name, host, store)),
     },
     // The queue, held items, screen reviews, sign-ins, stacks, search and automations: web/ui's
     // members over the same api.js and passkey.js (adapter-extras.js; hasPeople: false keeps the

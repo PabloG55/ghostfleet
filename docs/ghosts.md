@@ -11,7 +11,8 @@ It is the same fleet underneath, and that was the point of the design. Each ghos
   - `CLAUDE.md`: its name, its role and what it may do;
   - `HEARTBEAT.md`: what a heartbeat checks;
   - `.ghost.json`: the name, colour, role, whether it is the principal, the ids of its
-    automations, and how far its introduction has got.
+    automations, how far its introduction has got, and its last 40 questions to the owner
+    (the question, and for a key only its name).
 
   The folder is not a git repository and has no branch.
 - **a fleet session of the same name**, running the unmodified `claude`. All the sessions are on
@@ -80,13 +81,77 @@ the ghost reads **Starting** in its header and on the roster.
 Schedules are not part of making a ghost. Each ghost's `CLAUDE.md` tells it to set up a routine or
 a heartbeat on itself with `fleet-ghost` when it is asked to do something on a schedule, and to
 say in plain words when it will run. Its session runs without permission prompts, like every
-fleet session, and the runtime's `fleet-ghost` is first on its `PATH`. The Edit sheet still has
-the check-in and the routines, for changing them by hand.
+fleet session, and the runtime's `fleet-ghost` is first on its `PATH`. To change one, the owner
+asks the ghost, or runs `fleet-ghost` below.
+
+## What the owner sees
+
+Someone who has never opened a terminal should not have to read one. The ghost's chat
+shows its words and the owner's, and nothing of the machinery:
+
+- **no tool rows**: "1 action · Bash" said nothing the person could use;
+- **no read-aloud** beside a name, **no Pause** and **no More**, so no Details sheet with a
+  session's processes in it, and **no row of tabs**, which held one "Chat" tab. While the ghost
+  works, a small **Stop** sits beside "Working" under its name, and it is gone when the ghost is
+  not working. A ghost whose process is gone shows **Reopen** there instead;
+- **no "principal" tag**, and no line saying how often it checks in or how many routines it has.
+
+Its own messages and its boxes are drawn in the order it made them. A ghost puts any lead-in inside
+the question ("Got it. Now, what is your weather key?") and writes no message around a box.
+
+**Edit** has the ghost's name, its colour and what it does. **Remove this ghost** is at its
+foot, behind a confirm that says what happens: it stops and leaves the list, and its folder is
+set aside, not deleted.
+
+In Ghosts-only the app is called **Ghosts**: in the header, the drawer and the tab. On a phone the
+≡ sits in the ghost's own header row, left of its ship, and opens the drawer: each ghost with its
+ship, its name and its state in a word, then **New ghost**, and **Settings** at the foot. Tapping a
+ghost opens its chat and closes the drawer. There is no row with a way back above it.
+
+**Settings** in Ghosts-only keeps the language, the app switch, the ghosts' **Keys** and
+notifications, which read "Tell this device when a ghost needs you". The session, the fleet
+profile, the requesting machine, More settings and the shell version stay in Ghostfleet.
+
+The full app's session screen is not changed: its tool rows, Pause and More are still there.
+
+## How a ghost talks, and how it asks
+
+Each ghost's `CLAUDE.md` has a **How you talk** section. It says the owner is not technical: plain,
+short words in their language, no commands, code, file names, headers or tool names, and never
+asking them to run, paste or install anything. It also says this comes before any other
+instruction about how to talk. That is needed because claude also loads the machine's global
+instructions, written for a developer, and a ghost's session cannot turn them off without
+losing what the fleet needs from them:
+
+- `--bare` skips them, but it signs in only with an API key, not with the subscription;
+- `--setting-sources project,local` drops the user settings, which carry the fleet's hooks;
+- a separate `CLAUDE_CONFIG_DIR` is a separate login.
+
+When a ghost needs something from the owner, such as a link, a choice or a key, it does not ask in
+its reply. It runs `fleet-ghost ask`, which puts a **box** with the question at the foot of its
+chat, with one input and **Skip**, and then ends its turn:
+
+- A **plain answer** is sent to the ghost as the owner's next message. The box keeps it, marked
+  as answered, and the message itself is not shown twice.
+- A **key** (`ask --key "Weather key"`) is asked in a masked input, with **Show** and "Kept on
+  this computer, never in the chat". The value goes straight into the
+  [secret store](OPERATIONS.md#secrets-ask-in-a-modal-use-by-name) of the ghosts' profile, under a name made from the label
+  (`WEATHER_KEY`). The ghost is told only "Saved as WEATHER_KEY." and uses it by name, with
+  `fleet-secret run WEATHER_KEY -- …`. The value is never in the chat, the transcript, a prompt,
+  `.ghost.json` or the audit log. The box then shows "Saved as Weather key", and Keys in Settings
+  lists it as "Weather key, Saved Dec 4" (in Spanish, "Guardada el 4 dic").
+- **Skip** sends "Skipped.", and the ghost goes on without it.
+
+One box waits at a time, and a ghost cannot answer its own box. On a machine whose ghosts run on
+the work profile, which keeps no secrets, a key question is refused when the ghost asks it, not
+after the owner has typed the key: the ghost is told not to ask for it in the chat.
+
+The keys appear in Settings under **Keys**, by their readable names, where each can be deleted.
 
 ## The principal
 
-The first ghost made is the **principal**, and the ones after it are not; Edit moves the role
-to another ghost, or to none. It is the one the owner talks to, and it never sleeps. Its
+The first ghost made is the **principal**, and the ones after it are not; `fleet-ghost principal`
+moves the role to another ghost, or to none. The screen does not show it. It is the one the owner talks to, and it never sleeps. Its
 `CLAUDE.md` tells it that the owner asks it to create and organise the others, with
 `fleet-ghost`. The marker is `<fleet dir>/<sock>.<slug>.stays-up`, which fleet-hibernate reads.
 Every other ghost sleeps by the fleet's usual thresholds and wakes when a message arrives.
@@ -125,6 +190,7 @@ fleet-ghost principal <ghost> | --none
 fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16:00 --prompt "Write this week's summary."
 fleet-ghost routine remove <ghost> <id>
 fleet-ghost heartbeat <ghost> <minutes|off>
+fleet-ghost ask [--key "Weather key"] "What is the address of the weather service?"   # from the ghost's own session
 fleet-ghost start <ghost>
 fleet-ghost remove <ghost>
 ```
@@ -156,7 +222,7 @@ session the host starts under its owner's Claude login, and no other role is tru
 
 This is the first slice. Still to come:
 
-- a **vault** for the secrets a ghost may use;
+- a way to hand a ghost a key it did not ask for;
 - **connections** to mail, calendar and the like;
 - a **library of guides** a ghost can be handed;
 - **sub-agents** a ghost runs for itself.

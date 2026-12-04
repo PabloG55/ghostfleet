@@ -25,7 +25,7 @@ import { ProjectView } from './project.jsx';
 import { FleetMap } from './map.jsx';
 import { Activity, Settings } from './views.jsx';
 import { Automations } from './automations.jsx';
-import { Ghosts } from './ghosts.jsx';
+import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ModeChooser, useUiMode, resetUiMode } from './mode.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
@@ -176,9 +176,11 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   else main = SCREENS[route.view](route, { projects });
 
   return (
-    <Frame name={name} sub={sub} route={route} projects={only ? [] : projects} hosts={hosts} settings="/settings" lean={only}
+    // Ghosts-only is called Ghosts wherever the app says its name: the bar, the drawer, the tab.
+    <Frame name={only ? 'Ghosts' : name} sub={only ? t('ghosts.tagline') : sub} route={route} projects={only ? [] : projects} hosts={hosts} settings="/settings" lean={only}
            class={`${frame.class || ''}${panel ? ' with-as' : ''}${rail ? ' with-rail' : ''}${only ? ' ghosts-only' : ''}`}
-           nav={(close) => <>
+           // Ghosts-only's drawer is its ghosts, New ghost and Settings (ghosts.jsx GhostsDrawer).
+           nav={(close, open) => only ? <GhostsDrawer open={open} close={close} id={route.view === 'ghosts' ? route.id : null} /> : <>
              {VIEWS.filter(v => v.nav && offers(v.view)).map(v => (
                <NavLink key={v.view} to={`/${v.view}`} active={route.view === v.view || VIEWS.find(x => x.view === route.view)?.under === v.view} onClick={close}>
                  <Icon name={v.nav[0]} /> {t(v.nav[1])} {badges[v.view] ? <span class="badge warn">{badges[v.view]}</span> : null}
@@ -187,7 +189,12 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
              {extra?.nav && !only ? extra.nav(route, close) : null}
            </>}
            below={frame.below}
-           foot={frame.foot || ((close) => (
+           foot={frame.foot || ((close) => only ? (
+             // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
+             <div class="side-foot">
+               <NavLink to="/settings" active={route.view === 'settings'} onClick={close}><Icon name="gear" /> {t('nav.settings')}</NavLink>
+             </div>
+           ) : (
              <div class="side-foot">
                <span class="grow" />
                <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>

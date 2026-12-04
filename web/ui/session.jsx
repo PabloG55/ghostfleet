@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { Fragment } from 'preact';
 import { Ship } from './fleet.jsx';
 import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
@@ -146,7 +147,11 @@ const SWIPE_NEXT = 60, EDGE = 24;
 // `speaker` is who the agent is to the person reading: a ghost (ghosts.jsx) speaks under its own
 // name, and what the person wrote is theirs ("You"), where a fleet session's turns are Claude's and
 // what was sent to it is an instruction.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null }) {
+// `simple` (a ghost's chat): the conversation and nothing about how it was done, so no rows of
+// tool actions and no read-aloud button on a message. `cards` are drawn among the messages by
+// their time (`at`, seconds), each a whole row of its own (a ghost's question box, ghosts.jsx), and
+// `hideMsg` leaves out a message one of them already shows.
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null }) {
   const author = useSlot('author');
   const ref = useRef(null);
   const stick = useRef(true);
@@ -155,15 +160,29 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const reader = useRef(null);
   const swipe = useRef(null);
   const msgs = page.messages || [];
-  const rows = keyed(msgs);
-  const last = rows.length ? rows[rows.length - 1][0] : '';
+  const rows = keyed(msgs).filter(([, m]) => !(simple && m.role === 'tools') && !(hideMsg && hideMsg(m)));
+  // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
+  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+  const items = [];
+  let ci = 0;
+  for (const [k, m] of rows) {
+    // Both clocks are whole seconds, so a card and the message the ghost wrote just before asking
+    // can share one. The message goes first on a tie: an ask ends the ghost's turn, so what shares
+    // its second was said before it, and a card drawn above the words that led to it reads backwards.
+    while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+    items.push({ k, m });
+  }
+  while (ci < extra.length) items.push({ card: extra[ci++] });
+  const lastItem = items[items.length - 1];
+  const last = !lastItem ? '' : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ''}` : lastItem.k;
+  const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
   const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; };
   const rememberReader = (box) => {
     const top = box.getBoundingClientRect().top;
     const n = !stick.current && [...box.children].find(c => c.dataset.k && c.getBoundingClientRect().bottom > top);
     reader.current = n ? { node: n, top: n.getBoundingClientRect().top, scroll: box.scrollTop } : null;
   };
-  useEffect(() => { const n = ref.current; if (n && stick.current) toEnd(n); }, [last, queued.length]);
+  useEffect(() => { const n = ref.current; if (n && stick.current) toEnd(n); }, [last, pend.length]);
   // A SEND TAKES THE CHAT TO ITS END, wherever the reader had scrolled to. The end used to follow
   // only a reader already at it (`stick`), so a message sent while reading older turns went in
   // below the fold and the chat stayed where it was, with nothing on screen to say it had gone.
@@ -251,12 +270,14 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           : older.err ? <div class="older center"><span class="muted">{t('chat.olderFailed', { why: older.err })}</span>
                           <button class="link" onClick={() => { measure(); onRetryOlder(); }}>{t('sess.older')}</button></div>
           : null)
-        : msgs.length || prelude ? <p class="start muted center">{t('chat.start')}</p> : null}
+        : msgs.length || prelude || simple ? <p class="start muted center">{t('chat.start')}</p> : null}
       {/* What was said before this conversation began (a ghost's introduction), at its very top:
           drawn only once every older page is in, so it is never above a page still to load. */}
       {page.next_before ? null : prelude}
-      {!msgs.length && !prelude ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
-      {rows.map(([k, m]) => {
+      {/* A ghost's chat with nothing in it yet is a conversation not started, not a "session". */}
+      {!msgs.length && !prelude && !extra.length && !simple ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
+      {items.map(({ k, m, card }) => {
+        if (card) return <Fragment key={`card:${card.key}`}>{card.node}</Fragment>;
         if (m.role === 'tools') {
           const tools = m.tools || [];
           const names = [...new Set(tools.map(x => x.name))];
@@ -268,13 +289,13 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           );
         }
         return (
-          <Said key={k} k={k} mine={m.role === 'user'} ts={m.ts} readKey={`${scope}:${k}`} text={m.text}
+          <Said key={k} k={k} mine={m.role === 'user'} ts={m.ts} readKey={simple ? null : `${scope}:${k}`} text={m.text}
                 who={m.role === 'user' ? author(m) || (speaker ? t('sess.you') : t('sess.instruction')) : speaker || 'Claude'}>
             {m.role === 'user' ? <p class="plain">{m.text}</p> : <Markdown text={m.text} />}
           </Said>
         );
       })}
-      {queued.map((q, i) => (
+      {pend.map((q, i) => (
         <div key={`q${i}`} class="msg me pending">
           <div class="who">{t('sess.queuedMsg')}</div>
           <div class="bubble"><p class="plain">{q.text}</p></div>
@@ -505,7 +526,7 @@ function useFitted(ref, options) {
   return options[Math.min(n, options.length - 1)];
 }
 
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null }) {
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -751,7 +772,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const parked = st === 'parked';
   return (
     <section class="session">
-      <header class={`sess-head${embedded ? ' embedded' : ''}`}>
+      {/* `simple` (a ghost's chat): no header row at all. A ghost is not paused, has no More (its
+          details are ports and processes, and removing one is in its Edit), and its state and its
+          one control, Stop while it works, are in its own header (ghosts.jsx GhostChat), beside its
+          name. The full app's screen for the same session keeps all of it. */}
+      {simple ? null : <header class={`sess-head${embedded ? ' embedded' : ''}`}>
         {/* where the person came from, by name; opened by a link, the session's project */}
         {embedded ? null : <BackLink parent={`/p/${encodeURIComponent(project)}`} />}
         <div class="sess-title">
@@ -810,7 +835,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           <div class="sess-acts">
           {ownerPicker({ project, name, owner, onChanged: () => { onChanged(); tr.reload(); } })}
           {shaped ? <span class="sk" aria-hidden="true"><Act kind="sk-ghost" disabled tabIndex={-1} icon="pause" word={t('sess.pause')} /></span> : null}
-          {st === 'working' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_interrupt')} title={t('sess.interruptHint')} icon={simple ? 'stop' : 'hand'} word={t(simple ? 'sess.stopTurn' : 'sess.interrupt')} /> : null}
+          {st === 'working' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_interrupt')} title={t('sess.interruptHint')} icon="hand" word={t('sess.interrupt')} /> : null}
           {st === 'asleep' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_wake')} icon="sun" word={t('sess.wake')} /> : null}
           {st === 'lost' && !shaped ? <Act disabled={busy} onClick={() => act('fleet_reopen')} icon="refresh" word={t('sess.reopen')} /> : null}
           {card && !card.lead && !['asleep', 'lost'].includes(st)
@@ -859,7 +884,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           </div>
         </div>
         {presence(pane.data?.here || [])}
-      </header>
+      </header>}
 
       {quota.open ? <Modal sheet title={t('status.limit.hint')} onClose={quota.close}>
         <div class="ask limit">
@@ -881,20 +906,21 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 
-      <div class="tabs" role="tablist">
+      {/* `simple` (a ghost's chat, ghosts.jsx): the conversation is the whole session, so the pane
+          and the code tools, which are about a repo it does not have, are not offered, and a row
+          holding one "Chat" tab would be a row for nothing. */}
+      {simple ? null : <div class="tabs" role="tablist">
         <button role="tab" class={!tool && tab === 'chat' ? 'on' : ''} onClick={() => pick('chat')}>{t('sess.chat')}</button>
-        {/* `simple` (a ghost's chat, ghosts.jsx): the conversation is the whole session, so the pane
-            and the code tools, which are about a repo it does not have, are not offered. */}
-        {simple ? null : <button role="tab" class={!tool && tab === 'term' ? 'on' : ''} title={t('sess.screenHint')} onClick={() => pick('term')}>{t('sess.screen')}</button>}
-        {simple ? null : <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />}
-      </div>
+        <button role="tab" class={!tool && tab === 'term' ? 'on' : ''} title={t('sess.screenHint')} onClick={() => pick('term')}>{t('sess.screen')}</button>
+        <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />
+      </div>}
       {tool ? <ToolPanel key={tool} project={project} session={name} kind={tool} quiet={quiet} onUnavailable={embedded ? () => setLocalTool(null) : null} /> : tab === 'chat'
         // A chat with a prelude is drawn with it while its first page loads, rather than as the
         // loading shape: the prelude was on screen a moment ago (ghosts.jsx), and swapping it for
         // a skeleton and back would be the jump a person reading it sees.
         ? (!tr.page && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder} speaker={speaker}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} prelude={prelude} />)
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}

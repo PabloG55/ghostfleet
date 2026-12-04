@@ -389,13 +389,3 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
   .app.ghosts-only { grid-template-columns: minmax(0, 1fr); }
   .app.ghosts-only > .side { display: none; }
 }
-
-/* Settings in Ghosts-only (views.jsx): the machine's own sections, folded under one line that reads
-   like the link it is. Opened, they are the same panels as anywhere else. */
-.more-settings { display: flex; flex-direction: column; gap: inherit; }
-.more-settings > summary { align-self: flex-start; color: var(--dim); font-size: 13.5px; padding: 6px 0; list-style: none; }
-.more-settings > summary::-webkit-details-marker { display: none; }
-.more-settings > summary::before { content: '▸ '; }
-.more-settings[open] > summary::before { content: '▾ '; }
-@media (hover: hover) { .more-settings > summary:hover { color: var(--fg); } }
-.more-settings > summary:focus-visible { color: var(--fg); outline: 1px solid var(--cyan); outline-offset: 2px; }

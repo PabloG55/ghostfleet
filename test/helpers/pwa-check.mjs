@@ -424,6 +424,11 @@ is('a ghost is not offered a rename', true, /\{card && !card\.lead && !keepName 
 is('...nor a stop that removes its folder', true, /\{card && !card\.lead && !keepName \? <button class="danger" onClick=\{\(\) => \{ setMenu\(false\); stop\(true\); \}\}/.test(sess));
 is('...because the Ghosts screen says the name is kept', true, /<SessionView\b[^>]*\bkeepName\b/.test(noComments(SRC.ghosts)));
 is('...nor a pause', true, /\{card && !card\.lead && !\['asleep', 'lost'\]\.includes\(st\)/.test(sess));
+// A ghost's chat is for someone who has never seen a session: Ghosts embeds this view `simple`,
+// which draws no header row at all, so no Pause, no More and no Interrupt, and no row of tabs.
+is('...and a ghost\'s chat has no header row and no tabs to offer one in', true,
+   /\{simple \? null : <header class=\{`sess-head/.test(sess) && /\{simple \? null : <div class="tabs" role="tablist">/.test(sess)
+   && /<SessionView\b[^>]*\bsimple\b/.test(noComments(SRC.ghosts)));
 // A stop that also deletes the worktree asks for the session's name typed back: a reflex can
 // answer "yes", it cannot type `api-fix`.
 is('a stop that removes the checkout asks for the name typed', true, /typed: reclaim \? name : null/.test(sess));
