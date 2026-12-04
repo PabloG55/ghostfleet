@@ -10,8 +10,8 @@ It is the same fleet underneath, and that was the point of the design. Each ghos
 - **a folder**, `~/ghosts/<slug>/`, holding:
   - `CLAUDE.md`: its name, its role and what it may do;
   - `HEARTBEAT.md`: what a heartbeat checks;
-  - `.ghost.json`: the name, colour, role, whether it is the principal, and the ids of its
-    automations.
+  - `.ghost.json`: the name, colour, role, whether it is the principal, the ids of its
+    automations, and how far its introduction has got.
 
   The folder is not a git repository and has no branch.
 - **a fleet session of the same name**, running the unmodified `claude`. All the sessions are on
@@ -49,9 +49,44 @@ The choice is kept on the server, not in the browser, so every device and every 
 same app. On `fleet-serve` it is the owner's, in `~/.config/ghostfleet/ui-mode` (`ghostfleet` or
 `ghosts`). In the team app it is kept per user, on their account. Settings → App changes it.
 
+## Making a ghost: its introduction
+
+There is no form. Opening Ghosts with no ghosts opens the chat with one called **Ghost**, in the
+first colour, and its first message is already there. **New ghost** does the same for the next
+one, "Ghost 2", and so on. The ghost then asks its own questions, as messages in its chat:
+
+1. "Hi, I'm Ghost. Want to call me something else?", with **Keep Ghost** in the message, or a
+   name typed in the composer. A rename is `fleet-ghost edit`'s rename.
+2. "Pick my color.", with the five ships in the message. The ship in the header turns the moment
+   one is tapped.
+3. "What should I help you with? You can skip this.", with **Skip**, or an answer typed in the
+   composer. A skipped role stays empty, and its `CLAUDE.md` tells it to help with whatever it is
+   asked.
+4. "Done. Just talk to me. If you want me to do something on a schedule, like check something
+   every morning, just ask." From there it is the ordinary chat.
+
+Each answer is one tap, except a typed name. Questions arrive at the bottom of the chat, and an
+answered question keeps its place with the answer marked in it, so nothing on the screen moves.
+
+The steps are kept on the server, in `.ghost.json`, so a reload, another tab or the phone picks
+up at the question it was left on. Two tabs opening Ghosts with none find the same "Ghost", not
+two of them.
+
+**The session starts with the last answer, not before.** Opening Ghosts to look, or leaving
+partway, makes the folder and nothing else: no process and no turn. On a phone that last answer
+asks for the passkey, as anything that starts a session on the Mac does. Until the session is in,
+the ghost reads **Starting** in its header and on the roster.
+
+Schedules are not part of making a ghost. Each ghost's `CLAUDE.md` tells it to set up a routine or
+a heartbeat on itself with `fleet-ghost` when it is asked to do something on a schedule, and to
+say in plain words when it will run. Its session runs without permission prompts, like every
+fleet session, and the runtime's `fleet-ghost` is first on its `PATH`. The Edit sheet still has
+the check-in and the routines, for changing them by hand.
+
 ## The principal
 
-One ghost may be the **principal**. It is the one the owner talks to, and it never sleeps. Its
+The first ghost made is the **principal**, and the ones after it are not; Edit moves the role
+to another ghost, or to none. It is the one the owner talks to, and it never sleeps. Its
 `CLAUDE.md` tells it that the owner asks it to create and organise the others, with
 `fleet-ghost`. The marker is `<fleet dir>/<sock>.<slug>.stays-up`, which fleet-hibernate reads.
 Every other ghost sleeps by the fleet's usual thresholds and wakes when a message arrives.

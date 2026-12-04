@@ -1,14 +1,16 @@
 # Ghosts: screenshots
 
-What these show is described in [../ghosts.md](../ghosts.md). They were shot on the demo
+What these show is described in [../ghosts.md](../ghosts.md). Most were shot on the demo
 fixtures (`web/fixtures/ghosts.json`, `web/fixtures/session-ghosts-steady-heron.json`), on desk at
-1440 and on a phone at 393.
+1440 and on a phone at 393. Making a ghost writes to the machine, which the demo never does, so
+the first open, New ghost and the routine were shot on a scratch machine that holds the same
+three fixture ghosts, with session starts stubbed.
 
 ## Screenshots read
 
 Every image was opened and read. Only demo data is shown: the demo banner, the three fixture
-ghosts, the fixture projects, and the names the form suggests. The digests are recorded in
-`test/helpers/name-sweep.mjs`.
+ghosts, the fixture projects, and "Ghost", the name a new ghost is given. The digests are
+recorded in `test/helpers/name-sweep.mjs`.
 
 - `desk-1440-chooser.png`, `phone-393-chooser.png`: the first sign-in, a card in the lock's style
   that asks how the app will be used. It offers Ghostfleet (everything, with Ghosts as one page)
@@ -24,12 +26,15 @@ ghosts, the fixture projects, and the names the form suggests. The digests are r
   and a ghost opens on a page of its own with a way back. The composer's hint is the longest
   wording that fits on one line: "Message" beside a phone's three buttons, the ghost's name where
   there is room.
-- `desk-1440-new-ghost.png`, `phone-393-new-ghost.png`: New ghost, a dialog on desk and a bottom
-  sheet on a phone. It asks for a name (suggested, with Another for a new suggestion), a colour as
-  five ships, what it does, the principal (saying who holds it now), the check-in, and routines.
-  Create stays disabled, and says why, until the role is written.
-- `phone-393-routine.png`: one routine added. It has the weekdays, a time, and the message it is
-  sent.
+- `phone-393-first-open.png`: Ghosts opened with no ghosts. There is no empty page: the chat with
+  "Ghost" is open, and its first message asks whether to keep the name, with Keep Ghost inside the
+  message and the composer for another name. Nothing is running yet.
+- `desk-1440-new-ghost.png`, `phone-393-new-ghost.png`: New ghost, after two answers. Keep Ghost is
+  marked as the answer where it was, the white ship is chosen and the header ship is white, and
+  the third question waits with Skip. "Ghost" is on the roster as New, below the three others.
+- `phone-393-routine.png`: a routine on the Edit sheet of the principal, which is where the
+  schedule controls stayed. It shows the check-in, the routine it already has, and one being
+  added, with the weekdays, a time, and the message it is sent.
 - `phone-393-settings.png`: Settings in Ghosts-only. App switches between Ghostfleet and Ghosts,
   on the server.
 - `desk-1440-ghostfleet-mode.png`: Ghostfleet mode, where Ghosts is one more page in the

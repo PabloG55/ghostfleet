@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 0e3831aac26c
+// CLIENT-HASH: 4b575252c305
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -526,7 +526,12 @@
 // lands on the roster. Three new fixtures (ghosts.json, the principal's conversation, ui-mode.json).
 // A phone on an older client opens Ghostfleet as before, with no chooser and no Ghosts page, until
 // it is relaunched; the server answers both clients the same.
-const VERSION = 'ghostfleet-v131';
+// v132 makes a ghost in its own chat: no form and no empty page. Opening Ghosts with none opens
+// "Ghost" with its first question, and its name, colour and role are taps in its messages; the
+// session starts with the last answer. A phone on v131 still has the old form, whose `new` the
+// server still takes, so it loses nothing until it is relaunched; a ghost it made is not asked
+// the questions, because it already has the answers.
+const VERSION = 'ghostfleet-v132';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

@@ -700,18 +700,20 @@ const BINARY_REVIEWED = new Set([
   '2bd3c61f7d325107',   // docs/agent-switch/desk-1280-after-switch.png
   'd697526a2230c40e',   // docs/agent-switch/desk-1280-waiting.png
   // Ghosts (docs/ghosts/): the chooser, the Ghosts-only frame with three ghosts and a chat open,
-  // the New ghost form and its routine, Settings' App switch, and Ghosts inside Ghostfleet — all
-  // ten opened, every ghost one of web/fixtures/ghosts.json's, every project one of
-  // web/fixtures/'s, the rest generated name suggestions; shot on fixtures behind the demo banner.
+  // Settings' App switch, and Ghosts inside Ghostfleet, shot on fixtures behind the demo banner;
+  // the first open, New ghost's introduction and a routine on the Edit sheet, shot on a scratch
+  // machine holding web/fixtures/ghosts.json's three ghosts and "Ghost", the name the product
+  // gives. All eleven opened; every ghost one of those, every project one of web/fixtures/'s.
   'cbf342ad99c99f6c',   // docs/ghosts/desk-1440-chooser.png
   'dd07c41c796c0fe1',   // docs/ghosts/desk-1440-ghostfleet-mode.png
   '81803cfdde4d8089',   // docs/ghosts/desk-1440-ghosts-only.png
-  '5bebf72fed0529f9',   // docs/ghosts/desk-1440-new-ghost.png
+  'd52296399d0219d2',   // docs/ghosts/desk-1440-new-ghost.png
   '107faf9bf9c93566',   // docs/ghosts/phone-393-chat.png
   'ff2ddab8bd2092cf',   // docs/ghosts/phone-393-chooser.png
-  '51515e09a77068d9',   // docs/ghosts/phone-393-new-ghost.png
+  '0705413a31c3434f',   // docs/ghosts/phone-393-first-open.png
+  '1e6dc4346ae8817f',   // docs/ghosts/phone-393-new-ghost.png
   'f4bf510e3b4f568e',   // docs/ghosts/phone-393-roster.png
-  '97f5c69de2f8da3e',   // docs/ghosts/phone-393-routine.png
+  '96b1bf69b40ea5ad',   // docs/ghosts/phone-393-routine.png
   '32b61dacfb8b33d2',   // docs/ghosts/phone-393-settings.png
   // The phone's fonts: byte-for-byte the published @fontsource 5.3.0 files (cmp against the
   // packages the team app installs), so they carry the foundries' tables and nothing of ours.

@@ -25,7 +25,7 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-'))
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts');
-const RAN = path.join(tmp, 'ran'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
+const RAN = path.join(tmp, 'ran'), FOUND = path.join(tmp, 'found'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -91,7 +91,9 @@ try {
   fs.copyFileSync(path.join(src, 'install.sh'), path.join(RT, 'install.sh'));
   for (const cmd of ['fleet-companion', 'fleet-stop']) {
     // spare-gull's session fails to start, as one stopped on the trust dialog does.
-    fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\ncase "$*" in *'--as spare-gull '*) echo "${cmd}: FAILED — 'spare-gull' stopped on the folder-trust dialog" >&2; exit 1 ;; esac\necho 'ok'\n`, { mode: 0o755 });
+    // fleet-companion also writes down where `fleet-ghost` resolves on the PATH it was given:
+    // the tmux server it starts hands that PATH to the ghost's session.
+    fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\n${cmd === 'fleet-companion' ? `command -v fleet-ghost >> '${FOUND}'\n` : ''}case "$*" in *'--as spare-gull '*) echo "${cmd}: FAILED — 'spare-gull' stopped on the folder-trust dialog" >&2; exit 1 ;; esac\necho 'ok'\n`, { mode: 0o755 });
   }
   // A send that arrives: what a heartbeat and a routine do, recorded on a log of its own.
   fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${SENT}'\necho 'fleet-send: delivered'\n`, { mode: 0o755 });
@@ -128,16 +130,18 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   const m0 = (await api('GET', '/api/ui-mode')).json || {};
   is('ui-mode: before any choice the server asks', [null, true], [m0.mode ?? null, m0.ask]);
 
-  // ── made from the screen: the body GhostForm sends (web/ui/ghosts.jsx save) ──────────────
+  // ── made through the route, with everything at once ──────────────────────────────────────
+  // The screen makes a ghost through its introduction (setup, below); /api/ghosts/new is what a
+  // client that already knows every answer sends, and is the path fleet-ghost new takes too.
   const made = await api('POST', '/api/ghosts/new', { ghost: { name: 'Steady Heron', color: 'teal', principal: true, heartbeat: 60,
     role: 'Runs my day and makes or changes ghosts when I ask.',
     routines: [{ mode: 'days', days: [1, 2, 3, 4, 5], at: '08:30', prompt: 'Tell me what needs me today.' }] } });
-  is('screen new: answered 200 and started', [200, true], [made.status, made.json?.started]);
+  is('route new: answered 200 and started', [200, true], [made.status, made.json?.started]);
   const sh = path.join(GH, 'steady-heron');
   const md = read(path.join(sh, 'CLAUDE.md')) || '';
-  is('screen new: the folder holds CLAUDE.md, HEARTBEAT.md and .ghost.json',
+  is('route new: the folder holds CLAUDE.md, HEARTBEAT.md and .ghost.json',
      [true, true, true], [!!md, fs.existsSync(path.join(sh, 'HEARTBEAT.md')), !!meta('steady-heron')]);
-  is('screen new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
+  is('route new: CLAUDE.md carries the role, the team paragraph and the principal\'s',
      [true, true, true], [md.includes('Runs my day and makes or changes ghosts when I ask.'), md.includes('`fleet-ghost new --name'),
                           md.includes('You are the one the owner talks to')]);
   // ── trusted before it starts (lib/ghosts.mjs trustHome) ──────────────────────────────────
@@ -145,7 +149,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // "No, exit" selected. The record goes on the ghosts HOME, which every ghost folder inherits,
   // in the .claude.json of the profile the sessions run under (here `work`, ~/.claude).
   const cj = path.join(HOME, '.claude/.claude.json');
-  is('screen new: the ghosts home is recorded as trusted in the profile\'s .claude.json, mode 600',
+  is('route new: the ghosts home is recorded as trusted in the profile\'s .claude.json, mode 600',
      [true, '600'], [json(cj)?.projects?.[GH]?.hasTrustDialogAccepted === true, (() => { try { return (fs.statSync(cj).mode & 0o777).toString(8); } catch { return null; } })()]);
   {
     const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
@@ -182,17 +186,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('heartbeat floor: 30, lowered only by the test-only knob, never below the automations\' own 15',
      ['30', '15', '30', '30'], [hbMin(null), hbMin('15'), hbMin('14'), hbMin('45')]);
   const m1 = meta('steady-heron') || {};
-  is('screen new: the metadata says who it is', ['Steady Heron', 'teal', true, 60, 1],
+  is('route new: the metadata says who it is', ['Steady Heron', 'teal', true, 60, 1],
      [m1.name, m1.color, m1.principal, m1.heartbeat, (m1.routines || []).length]);
-  is('screen new: its session is started by fleet-companion --as, in its own folder',
+  is('route new: its session is started by fleet-companion --as, in its own folder',
      true, (read(RAN) || '').split('\n').includes(`fleet-companion -s cf-ghosts --as steady-heron ${sh}`));
-  is('screen new: the ghosts folder is registered as one project',
+  is('route new: the ghosts folder is registered as one project',
      true, (read(path.join(CFG, 'projects')) || '').split('\n').includes(`ghosts\t${GH}\twork`));
-  is('screen new: the principal is marked to stay up', true, fs.existsSync(path.join(FLEET, 'cf-ghosts.steady-heron.stays-up')));
-  is('screen new: a heartbeat of 60 is an every-60-minutes send of the heartbeat words to it',
+  is('route new: the principal is marked to stay up', true, fs.existsSync(path.join(FLEET, 'cf-ghosts.steady-heron.stays-up')));
+  is('route new: a heartbeat of 60 is an every-60-minutes send of the heartbeat words to it',
      { enabled: true, trigger: { type: 'schedule', mode: 'every', minutes: 60 }, steps: [{ action: 'send', project: 'ghosts', session: 'steady-heron', prompt: HEARTBEAT_PROMPT }] },
      does(automation(m1.heartbeatId)));
-  is('screen new: a routine is a schedule trigger and a send step',
+  is('route new: a routine is a schedule trigger and a send step',
      { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '08:30', days: [1, 2, 3, 4, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'steady-heron', prompt: 'Tell me what needs me today.' }] },
      does(automation((m1.routines || [])[0])));
   const hb20 = await api('POST', '/api/ghosts/heartbeat', { slug: 'steady-heron', minutes: 20 });
@@ -212,7 +216,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('fleet-ghost new: a heartbeat is off unless asked for', [0, null], [meta('amber-otter')?.heartbeat, meta('amber-otter')?.heartbeatId ?? null]);
   const v1 = (await api('GET', '/api/ghosts')).json || {};
   const rowOf = (slug) => (v1.ghosts || []).find(g => g.slug === slug) || {};
-  is('the screen\'s list: a ghost the command made has the same fields as one the form made',
+  is('the screen\'s list: a ghost the command made has the same fields as one the route made',
      Object.keys(rowOf('steady-heron')).sort(), Object.keys(rowOf('amber-otter')).sort());
   is('the screen\'s list: ...with what the command said', ['Amber Otter', 'yellow', 'Writes the weekly summary from my notes.', false, 'ready'],
      [rowOf('amber-otter').name, rowOf('amber-otter').color, rowOf('amber-otter').role, rowOf('amber-otter').principal, rowOf('amber-otter').status]);
@@ -220,13 +224,13 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   let cliList = null; try { cliList = JSON.parse(listed.out); } catch {}
   is('fleet-ghost list --json is the screen\'s own list', (v1.ghosts || []).map(g => g.slug), (cliList?.ghosts || cliList || []).map?.(g => g.slug) ?? null);
 
-  // ── a routine: the form's request and the command's are one automation ───────────────────
+  // ── a routine: the edit screen's request and the command's are one automation ───────────────────
   const viaForm = await api('POST', '/api/ghosts/routine-add', { slug: 'amber-otter', routine: { mode: 'days', days: [1, 3, 5], at: '16:00', prompt: 'Write this week\'s summary.' } });
   const viaCli = ghostCli(['routine', 'add', 'amber-otter', '--days', 'mon,wed,fri', '--at', '16:00', '--prompt', 'Write this week\'s summary.']);
   await ghostTool({ action: 'routine_add', ghost: 'amber-otter', days: ['mon', 'wed', 'fri'], at: '16:00', prompt: 'Write this week\'s summary.' });
   const ids = meta('amber-otter')?.routines || [];
-  is('routine: the form, fleet-ghost routine add and the fleet_ghost tool each saved one', [200, 0, 3], [viaForm.status, viaCli.code, ids.length]);
-  is('routine: ...and the command saved the automation the form did', does(automation(ids[0])), does(automation(ids[1])));
+  is('routine: the edit screen\'s request, fleet-ghost routine add and the fleet_ghost tool each saved one', [200, 0, 3], [viaForm.status, viaCli.code, ids.length]);
+  is('routine: ...and the command saved the automation the screen\'s did', does(automation(ids[0])), does(automation(ids[1])));
   is('routine: ...and so did the tool', does(automation(ids[0])), does(automation(ids[2])));
   is('routine: ...which is a days schedule and a send to the ghost',
      { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '16:00', days: [1, 3, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'amber-otter', prompt: 'Write this week\'s summary.' }] },
@@ -248,6 +252,23 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       audited.some(a => a.verb === 'fleet_send' && a.args?.session === 'steady-heron' && a.args?.prompt === HEARTBEAT_PROMPT)]);
   is('...while a routine\'s send still files its row', [200, true, true],
      [job.status, sent.some(l => l.includes('amber-otter')), inboxRows.some(r => r.split('\t')[1] === 'amber-otter' && r.includes('summary'))]);
+
+  // ── a schedule asked for in chat: the ghost makes it itself ──────────────────────────────
+  // Nothing about schedules is asked when a ghost is made. Its CLAUDE.md tells it to run these
+  // when the owner asks (lib/ghosts-model.mjs ghostBlock), its session runs without permission
+  // prompts (bin/claude-here), and the command is the runtime's own, first on its PATH.
+  is('a ghost\'s session is started with this runtime\'s fleet-ghost first on its PATH', [path.join(RT, 'bin/fleet-ghost')],
+     [...new Set((read(FOUND) || '').split('\n').filter(Boolean))]);
+  is('...and its CLAUDE.md tells it to set up its own routines and heartbeat with it', [true, true],
+     [(read(path.join(GH, 'amber-otter', 'CLAUDE.md')) || '').includes('fleet-ghost routine add amber-otter --days'),
+      (read(path.join(GH, 'amber-otter', 'CLAUDE.md')) || '').includes('fleet-ghost heartbeat amber-otter ')]);
+  const own = ghostCli(['routine', 'add', 'amber-otter', '--days', 'mon,tue,wed,thu,fri', '--at', '08:00', '--prompt', 'Check the support inbox.'], 'amber-otter');
+  const ownBeat = ghostCli(['heartbeat', 'amber-otter', '120'], 'amber-otter');
+  const ownIds = meta('amber-otter')?.routines || [];
+  is('...which it may: a ghost sets a routine and a heartbeat on itself',
+     [0, 0, { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '08:00', days: [1, 2, 3, 4, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'amber-otter', prompt: 'Check the support inbox.' }] }, 120],
+     [own.code, ownBeat.code, does(automation(ownIds[ownIds.length - 1])), meta('amber-otter')?.heartbeat]);
+  ghostCli(['heartbeat', 'amber-otter', 'off']);
 
   // ── what a ghost may not do, and what the owner may ──────────────────────────────────────
   // Made is not started: the exit status says which, so a ghost that ran it can tell.
@@ -388,6 +409,96 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].find(b => b.textContent.trim() === 'Ghosts').click());
   await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
   is('Settings changes it, on the server', ['ghosts', true], [(read(path.join(CFG, 'ui-mode')) || '').trim(), (await page()).only]);
+
+  // ── a new ghost is a chat, not a form ─────────────────────────────────────────────────────
+  // New ghost makes "Ghost" at once and opens its chat on the ghost's own first question. Its
+  // answers are taps in its messages; the session starts with the last one, and only then.
+  const ranAs = (slug) => (read(RAN) || '').split('\n').filter(l => l.startsWith(`fleet-companion -s cf-ghosts --as ${slug} `)).length;
+  const introAt = () => browser.evaluate(() => ({
+    hash: location.hash, asks: [...document.querySelectorAll('.ghost-intro .msg.ai .bubble')].map(b => b.firstChild?.textContent.trim() || ''),
+    form: !!document.querySelector('.ghost-form'), empty: !!document.querySelector('.ghost-empty'),
+    tops: [...document.querySelectorAll('.ghost-intro .chat > .msg')].map(n => Math.round(n.getBoundingClientRect().top)),
+    open: [...document.querySelectorAll('.ghost-intro .ghost-choice')].filter(b => b.getAttribute('aria-disabled') !== 'true').map(b => b.getAttribute('aria-label') || b.textContent.trim()),
+    hull: document.querySelector('.ghost-chat')?.style.getPropertyValue('--hull').trim(),
+    ship: (document.querySelector('.ghost-chat .fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship',
+    tag: !!document.querySelector('.ghost-chat h2 .ghost-tag'),
+    head: document.querySelector('.ghost-chat .ghost-head-line .ghost-st')?.textContent.trim(),
+    row: [...document.querySelectorAll('a.ghost-row')].find(a => a.getAttribute('href')?.endsWith('/ghost'))?.querySelector('.ghost-st')?.textContent.trim() ?? null,
+  }));
+  const tapChoice = (label) => browser.evaluate((l) => {
+    const b = [...document.querySelectorAll('.ghost-intro .ghost-choice')].find(x => x.getAttribute('aria-disabled') !== 'true' && (x.getAttribute('aria-label') || x.textContent.trim()) === l);
+    b?.click(); return !!b;
+  }, label);
+  const asked = (n) => until(() => browser.evaluate((k) => document.querySelectorAll('.ghost-intro .msg.ai').length === k, n));
+  await browser.evaluate(() => { location.hash = '#/ghosts'; });
+  await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
+  await browser.evaluate(() => [...document.querySelectorAll('.ghost-roster-head .btn')].find(b => /New ghost/.test(b.textContent))?.click());
+  await until(() => browser.evaluate(() => location.hash === '#/ghosts/ghost' && !!document.querySelector('.ghost-intro .ghost-choice')));
+  const n0 = await introAt();
+  is('New ghost: no form, "Ghost" made and its chat open on its first question, nothing started',
+     ['#/ghosts/ghost', ["Hi, I'm Ghost. Want to call me something else?"], false, ['Keep Ghost'], 'Ghost', false, 'name', 0],
+     [n0.hash, n0.asks, n0.form, n0.open, meta('ghost')?.name, meta('ghost')?.principal, meta('ghost')?.setup?.step, ranAs('ghost')]);
+  await tapChoice('Keep Ghost');
+  await asked(2);
+  const n1 = await introAt();
+  is('stepper: one tap answers the name; the next question lands below and nothing above it moves',
+     [n0.tops, 'Pick my color.', 'color'], [n1.tops.slice(0, n0.tops.length), n1.asks[1], meta('ghost')?.setup?.step]);
+  // Held at the browser: the ship turns on the tap, not on the server's answer.
+  const was = meta('ghost')?.color, pick = was === 'red' ? 'white' : 'red', Pick = pick[0].toUpperCase() + pick.slice(1);
+  await browser.call('Fetch.enable', { patterns: [{ urlPattern: '*/api/ghosts/setup*', requestStage: 'Request' }] });
+  let held = null;
+  const off = browser.onEvent((m, prm) => { if (m === 'Fetch.requestPaused') held = prm.requestId; });
+  await tapChoice(Pick);
+  await until(() => held, 4000);
+  const n2 = await introAt();
+  if (held) await browser.call('Fetch.continueRequest', { requestId: held });
+  off(); await browser.call('Fetch.disable');
+  is('stepper: a colour tap turns the header ship before the server has answered',
+     [true, `var(--gf-${pick})`, pick, 2], [!!held, n2.hull, n2.ship, n2.asks.length]);
+  await asked(3);
+  is('...and is kept', [pick, 'role'], [meta('ghost')?.color, meta('ghost')?.setup?.step]);
+  // Resumable: the steps are the ghost's, on the server, not this page's.
+  await reload();
+  await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-intro .msg.ai').length === 3));
+  const n3 = await introAt();
+  is('stepper: reopened, it is where it was left: the two answers kept, the third question open',
+     ['#/ghosts/ghost', 3, ['Skip'], `var(--gf-${pick})`, 0], [n3.hash, n3.asks.length, n3.open, n3.hull, ranAs('ghost')]);
+  // Typed, through the composer, as a person answers a chat.
+  await browser.evaluate(() => {
+    const ta = document.querySelector('.ghost-intro textarea');
+    ta.value = 'Reads the support inbox each morning.'; ta.dispatchEvent(new Event('input', { bubbles: true }));
+    setTimeout(() => ta.closest('form').requestSubmit(), 50);
+  });
+  await asked(4);
+  await until(() => ranAs('ghost') > 0);
+  const n4 = await introAt();
+  is('stepper: the last answer ends it with the closing line, and starts its session, once',
+     [true, 'Reads the support inbox each morning.', 'done', 1],
+     [/^Done\. Just talk to me\./.test(n4.asks[3] || ''), meta('ghost')?.role, meta('ghost')?.setup?.step, ranAs('ghost')]);
+  // The header says so from the answer; the list from its next fetch, which the answer asks for.
+  await until(async () => (await introAt()).row === 'Starting', 4000);
+  is('...and until its session is in, the header and the list both say it is starting', ['Starting', 'Starting'], [n4.head, (await introAt()).row]);
+  is('New ghost: the second is not the principal, and the first keeps it', [false, true], [meta('ghost')?.principal, meta('steady-heron')?.principal]);
+  ghostCli(['remove', 'ghost']);
+
+  // ── opened with no ghosts: straight into Ghost's chat ─────────────────────────────────────
+  // The folder is moved aside, so this machine has none, and put back after.
+  fs.renameSync(GH, `${GH}-aside`);
+  try {
+    await browser.evaluate(() => { location.hash = '#/settings'; });
+    await reload();
+    await browser.evaluate(() => { location.hash = '#/ghosts'; });
+    await until(() => browser.evaluate(() => location.hash === '#/ghosts/ghost' && !!document.querySelector('.ghost-intro .ghost-choice')));
+    const z = await introAt();
+    is('opened with no ghosts: no empty page and no button, Ghost\'s chat with its first question',
+       ['#/ghosts/ghost', false, ["Hi, I'm Ghost. Want to call me something else?"]], [z.hash, z.empty, z.asks]);
+    is('...the first is the principal, though its tag waits for the introduction to end', [true, false, 'New'], [meta('ghost')?.principal, z.tag, z.head]);
+    is('...and looking started nothing: no session, no turn', 1, ranAs('ghost'));
+    await shot('stepper-first-open-desk');
+  } finally {
+    fs.rmSync(GH, { recursive: true, force: true });
+    fs.renameSync(`${GH}-aside`, GH);
+  }
   } catch (e) {
     if (!/no chrome:/.test(String(e))) throw e;
     rows.push('#SKIP\x1fGhosts browser rows\x1fno chrome installed');
@@ -427,6 +538,53 @@ try {
   const one = await G.create({ name: 'Test Wren', role: 'x' }, { start: null }).then(r => r.ghost.slug, e => `${e.status} ${e.message}`);
   const two = await G.create({ name: 'Test Finch', role: 'x' }, { start: null }).then(() => 0, e => e.status);
   is('an empty folder is taken, and CLAUDE_FLEET_GHOSTS_MAX=1 refuses the second', ['test-wren', 409], [one, two]);
+
+  // ── the introduction's steps, on the server: lib/ghosts.mjs route(), as fleet-serve calls it ──
+  // A fresh machine (its own HOME, so the ghosts project is registered there and nowhere else),
+  // a start that writes down what it was asked, and a passkey this row hands out or withholds.
+  const home3 = path.join(tmp, 'home3');
+  fs.mkdirSync(path.join(home3, '.config/ghostfleet'), { recursive: true });
+  Object.assign(process.env, { HOME: home3, CLAUDE_FLEET_GHOSTS_HOME: path.join(tmp, 'stepper') });
+  delete process.env.CLAUDE_FLEET_GHOSTS_MAX;
+  const starts = [];
+  let passkey = null;
+  const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey };
+  const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps });
+  const st = (slug) => G.list().find(a => a.slug === slug) || {};
+  const o1 = await say({}), o2 = await say({});
+  is('setup, opened with none: "Ghost", the principal, the first colour, at its name; nothing started',
+     [200, true, 'Ghost', true, 'teal', 'name', []], [o1.status, o1.json.made, o1.json.ghost?.name, st('ghost').principal, st('ghost').color, st('ghost').setup?.step, starts]);
+  is('setup, opened again (a second tab): the same ghost, not a second', [false, 'ghost', 1], [o2.json.made, o2.json.ghost?.slug, G.list().length]);
+  is('setup: an answer to another step than the one it waits for is 409, and changes nothing',
+     [409, 'teal', 'name'], [(await say({ slug: 'ghost', answer: { step: 'color', color: 'red' } })).status, st('ghost').color, st('ghost').setup?.step]);
+  const named = await say({ slug: 'ghost', answer: { step: 'name', name: 'Test Wren' } });
+  is('setup: a typed name renames it through edit, as fleet-ghost does; the folder keeps its slug',
+     [200, 'Test Wren', 'color', true], [named.status, st('ghost').name, st('ghost').setup?.step,
+       (read(path.join(tmp, 'stepper/ghost/CLAUDE.md')) || '').includes('Test Wren')]);
+  await say({ slug: 'ghost', answer: { step: 'color', color: 'red' } });
+  is('setup: the colour', ['red', 'role'], [st('ghost').color, st('ghost').setup?.step]);
+  const bare = await say({ slug: 'ghost', answer: { step: 'role', skip: true } });
+  is('setup: the last answer starts a session, so without a passkey it is 428 and nothing moves',
+     [428, 'passkey', 'role', []], [bare.status, bare.json.needs, st('ghost').setup?.step, starts]);
+  passkey = { ok: true };
+  is('setup: a blank role is neither an answer nor a skip', [400, 'role'],
+     [(await say({ slug: 'ghost', answer: { step: 'role', role: '   ' } })).status, st('ghost').setup?.step]);
+  const last = await say({ slug: 'ghost', answer: { step: 'role', role: 'Reads the support inbox each morning.' } });
+  is('setup: the role ends it, and its session is started, once',
+     [200, true, 'done', 'Reads the support inbox each morning.', ['ghost']], [last.status, last.json.started, st('ghost').setup?.step, st('ghost').role, starts]);
+  is('setup: a repeated last answer (a double tap) is 409, and starts nothing again',
+     [409, ['ghost']], [(await say({ slug: 'ghost', answer: { step: 'role', skip: true } })).status, starts]);
+  const v3 = await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps });
+  is('setup: just ended and no card yet, the list says starting, not stopped', 'starting', (v3.json.ghosts || []).find(g => g.slug === 'ghost')?.status);
+  const n2 = await say({ new: true });
+  await say({ slug: 'ghost-2', answer: { step: 'name', keep: true } });
+  await say({ slug: 'ghost-2', answer: { step: 'color', color: 'green' } });
+  await say({ slug: 'ghost-2', answer: { step: 'role', skip: true } });
+  const md2 = read(path.join(tmp, 'stepper/ghost-2/CLAUDE.md')) || '';
+  is('setup, New ghost: "Ghost 2", not the principal; kept its name, skipped its role',
+     ['Ghost 2', false, 'Ghost 2', '', 'done', ['ghost', 'ghost-2']], [n2.json.ghost?.name, st('ghost-2').principal, st('ghost-2').name, st('ghost-2').role, st('ghost-2').setup?.step, starts]);
+  is('a ghost with no role is told to help with whatever is asked, and how to set up its own schedules',
+     [true, true, true], [md2.includes('Nothing in particular yet'), md2.includes('fleet-ghost routine add ghost-2 --days'), md2.includes('fleet-ghost heartbeat ghost-2 ')]);
 } catch (e) {
   is('ghosts in-process rows ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
 }

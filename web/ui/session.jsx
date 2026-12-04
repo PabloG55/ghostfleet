@@ -80,6 +80,24 @@ function ReadBtn({ on, onClick }) {
   );
 }
 
+// ONE MESSAGE, as the chat draws it: who said it and when, then what was said. Exported because a
+// ghost's introduction (ghosts.jsx GhostIntro) is said in this same chat before its session exists,
+// and its lines must be these rows and not a lookalike, so nothing moves when the session's own
+// chat takes over from it. `readKey` is the read-aloud button's (chatvoice.js), when it has one.
+export function Said({ k, mine = false, who, ts, readKey = null, text = '', children }) {
+  const reading = useReading();
+  return (
+    <div data-k={k} class={`msg ${mine ? 'me' : 'ai'}`}>
+      <div class="who">
+        {who}
+        <span class="when">{sinceTs(ts)}</span>
+        {readKey ? <ReadBtn on={reading === readKey} onClick={() => toggleRead(readKey, text)} /> : null}
+      </div>
+      <div class="bubble">{children}</div>
+    </div>
+  );
+}
+
 function Terminal({ pane }) {
   const ref = useRef(null);
   const stick = useRef(true);
@@ -128,9 +146,8 @@ const SWIPE_NEXT = 60, EDGE = 24;
 // `speaker` is who the agent is to the person reading: a ghost (ghosts.jsx) speaks under its own
 // name, and what the person wrote is theirs ("You"), where a fleet session's turns are Claude's and
 // what was sent to it is an instruction.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null }) {
   const author = useSlot('author');
-  const reading = useReading();
   const ref = useRef(null);
   const stick = useRef(true);
   const ours = useRef(-1);            // the scrollTop this chat last set itself (below)
@@ -234,8 +251,11 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           : older.err ? <div class="older center"><span class="muted">{t('chat.olderFailed', { why: older.err })}</span>
                           <button class="link" onClick={() => { measure(); onRetryOlder(); }}>{t('sess.older')}</button></div>
           : null)
-        : msgs.length ? <p class="start muted center">{t('chat.start')}</p> : null}
-      {!msgs.length ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
+        : msgs.length || prelude ? <p class="start muted center">{t('chat.start')}</p> : null}
+      {/* What was said before this conversation began (a ghost's introduction), at its very top:
+          drawn only once every older page is in, so it is never above a page still to load. */}
+      {page.next_before ? null : prelude}
+      {!msgs.length && !prelude ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
       {rows.map(([k, m]) => {
         if (m.role === 'tools') {
           const tools = m.tools || [];
@@ -248,16 +268,10 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           );
         }
         return (
-          <div key={k} data-k={k} class={`msg ${m.role === 'user' ? 'me' : 'ai'}`}>
-            <div class="who">
-              {m.role === 'user'
-                ? <>{author(m) || (speaker ? t('sess.you') : t('sess.instruction'))}</>
-                : speaker || 'Claude'}
-              <span class="when">{sinceTs(m.ts)}</span>
-              <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.text)} />
-            </div>
-            <div class="bubble">{m.role === 'user' ? <p class="plain">{m.text}</p> : <Markdown text={m.text} />}</div>
-          </div>
+          <Said key={k} k={k} mine={m.role === 'user'} ts={m.ts} readKey={`${scope}:${k}`} text={m.text}
+                who={m.role === 'user' ? author(m) || (speaker ? t('sess.you') : t('sess.instruction')) : speaker || 'Claude'}>
+            {m.role === 'user' ? <p class="plain">{m.text}</p> : <Markdown text={m.text} />}
+          </Said>
         );
       })}
       {queued.map((q, i) => (
@@ -270,6 +284,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   );
 }
 
+const NO_PAGE = { messages: [] };
 const STATE_KEY = { listening: 'chat.speakListening', hearing: 'chat.speakHearing', sending: 'chat.speakSending', waiting: 'chat.speakWaiting', speaking: 'chat.speakReading' };
 const hhmm = (at) => new Date(at * 1000).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -490,7 +505,7 @@ function useFitted(ref, options) {
   return options[Math.min(n, options.length - 1)];
 }
 
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false }) {
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -874,9 +889,12 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         {simple ? null : <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />}
       </div>
       {tool ? <ToolPanel key={tool} project={project} session={name} kind={tool} quiet={quiet} onUnavailable={embedded ? () => setLocalTool(null) : null} /> : tab === 'chat'
-        ? (!tr.page ? <ChatLoading load={tr.load} />
-            : <Chat scope={scope} page={tr.page} queued={tr.page.queued || []} older={tr.older} onOlder={tr.loadOlder} speaker={speaker}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} />)
+        // A chat with a prelude is drawn with it while its first page loads, rather than as the
+        // loading shape: the prelude was on screen a moment ago (ghosts.jsx), and swapping it for
+        // a skeleton and back would be the jump a person reading it sees.
+        ? (!tr.page && !prelude ? <ChatLoading load={tr.load} />
+            : <Chat scope={scope} page={tr.page || NO_PAGE} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder} speaker={speaker}
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} prelude={prelude} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
