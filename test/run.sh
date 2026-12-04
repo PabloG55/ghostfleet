@@ -34681,6 +34681,10 @@ group "connected apps: MCP re-auth"
 # goes through the mod's real PostToolUse capture. In the step it calls `complete_authentication`,
 # Bash and another tool of that server through the real PreToolUse guard and writes down each
 # exit code; the login then takes unless $RA/s/refuse.<server> exists.
+#   `use-stub` is the one server here with a real login: test/helpers/mcp-oauth-stub.mjs, which
+# can be expired on demand, spoken to over HTTP by mcp-oauth-client.mjs. A real session offers
+# `authenticate` for it only when it STARTED without a valid token (test/helpers/
+# mcp-oauth-stub.md); the scripted one has no connection to go stale, so it asks on the 401.
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
    && command -v curl >/dev/null 2>&1 && RA0="$(mktemp -d "$TEST_RUNS.$$.creauth.XXXXXX")" && [ -d "$RA0" ]; then
   RA="$(cd "$RA0" && pwd -P)"
@@ -34713,6 +34717,8 @@ login() { local srv="$1" n="$2" url resp
                + "\n\nOnce they complete the flow, the tools will become available automatically.\n\nIf the browser shows a connection error on the redirect page, ask the user to paste the full URL from the address bar and call `mcp__"
                + $s + "__complete_authentication` with it.")}')"
   fi
+  hook_login "$srv" "$resp"; }
+hook_login() { local srv="$1" resp="$2"
   jq -nc --arg s "$SID" --arg d "$PWD" --arg tr "$TR" --arg t "mcp__${srv}__authenticate" --argjson r "$resp" \
      '{hook_event_name:"PostToolUse",session_id:$s,cwd:$d,transcript_path:$tr,tool_name:$t,tool_input:{},tool_response:$r}' \
     | env GHOSTFLEET_CONNECT_AUTH_TTL_MS="$(cat "$L/ttl" 2>/dev/null)" node "$CAP" >/dev/null 2>&1; }
@@ -34726,6 +34732,8 @@ while :; do
   printf '%s' "$p" > "$L/prompt.$n"
   ev UserPromptSubmit "$p"
   a="answer to: ${p%%$'\n'*}"
+  # The stub's login: `whoami`, and on a 401 the server's `authenticate`, through the capture.
+  stubc() { node "$MCPC" "$L/mcp.json" "$(cat "$L/stub.url")" "$@"; }
   case "$p" in
     "[app-auth:"*)
       tool="$(grep -oE 'mcp__[A-Za-z0-9_-]+__complete_authentication' <<< "${p%%$'\n'*}")"
@@ -34733,11 +34741,17 @@ while :; do
       cb="$(grep -E '^https?://' <<< "$p")"
       for t in "$tool" Bash "mcp__${srv}__list_pages"; do call "$t" "$cb"; printf '%s %s\n' "$t" "$?" >> "$L/guard.$n"; done
       printf '%s' "$cb" > "$L/callback.$n"
+      [ "$srv" != acme_stub ] || stubc complete "$cb" > "$L/exchange.$n"
       [ -e "$L/refuse.$srv" ] || : > "$L/in.$srv"
       a="signed in to $srv" ;;
     "[app:"*needs-login:*)
       srv="$(sed -nE 's/.*needs-login:([A-Za-z0-9_]+).*/\1/p' <<< "${p%%$'\n'*}")"
       if [ ! -e "$L/in.$srv" ]; then login "$srv" "$n"; a="Open this link to sign in to $srv."; fi ;;
+    *use-stub*)
+      a="$(stubc call)"
+      if [ "$a" = needs-auth ]; then
+        hook_login acme_stub "$(stubc authenticate acme_stub)"; a="Open this link to sign in to acme_stub."
+      else a="whoami: $a"; fi ;;
   esac
   jq -nc --arg a "$a" --arg id "msg_${SID}_$n" \
      '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"
@@ -34770,7 +34784,7 @@ AGENT
   until_ok() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
   tokfile() { printf 'authorization: Bearer %s\n' "$(cat "$RA/tok.$1")" > "$RA/h.$1"; }
 
-  RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*'
+  RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*,mcp__acme_stub__*'
   for k in a b; do RAD mint acme-app cf-personal-acme-api master personal "$RA/tok.$k" > "$RA/id.$k"; tokfile "$k"; done
 
   tmux -L cf-personal-acme-api kill-server 2>/dev/null
@@ -34778,7 +34792,7 @@ AGENT
     "env HOME='$FH' CLAUDE_CONFIG_DIR='$CC' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-personal-acme-api \
          CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
          HOOK='$ROOT/hooks/fleet-event.sh' GUARD='$ROOT/hooks/fleet-telegram-guard.sh' \
-         CAP='$ROOT/mods/ghostfleet/hooks/login-capture.mjs' PATH='$ROOT/bin':\"\$PATH\" bash '$RA/agent' '$RA/s' ra-1" 2>/dev/null
+         CAP='$ROOT/mods/ghostfleet/hooks/login-capture.mjs' MCPC='$ROOT/test/helpers/mcp-oauth-client.mjs' PATH='$ROOT/bin':\"\$PATH\" bash '$RA/agent' '$RA/s' ra-1" 2>/dev/null
   for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cf-personal-acme-api capture-pane -p -t master 2>/dev/null)" && break; sleep 0.1; done
 
   env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u XDG_CONFIG_HOME \
@@ -34862,6 +34876,51 @@ AGENT
   is "an expired sign-in is 409 auth_expired"            "409:auth_expired" "$st:$(rbody .error.code)"
   rstate a "$T4" failed
   is "...and the held turn fails, so the line moves on"  "failed|turn_failed" "$(rbody '.turn.state + "|" + .turn.error.code')"
+  # ── a real login, expired on demand ──
+  node "$ROOT/test/helpers/mcp-oauth-stub.mjs" serve --port 0 --state "$RA/stub" \
+       --authorize-url https://auth.acme-api.example/authorize > "$RA/stub.out" 2>&1 &
+  STUBPID=$!
+  for _ in $(seq 1 50); do [ -s "$RA/stub/port" ] && break; sleep 0.1; done
+  SP="$(cat "$RA/stub/port" 2>/dev/null)"; printf 'http://127.0.0.1:%s/mcp' "$SP" > "$RA/s/stub.url"
+  stubx() { node "$ROOT/test/helpers/mcp-oauth-stub.mjs" expire --port "$SP" >/dev/null 2>&1; }
+  # What opening the authorize page ends on: the callback the app posts. The public https name
+  # is only what the stub advertises, so the page is asked for where the stub really listens.
+  approve() { curl -s -m 10 -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:$SP/authorize?${1#*\?}"; }
+  stubc() { node "$ROOT/test/helpers/mcp-oauth-client.mjs" "$RA/s/mcp.json" "http://127.0.0.1:$SP/mcp" "$@"; }
+  desklogins() { grep -l '"server":"acme_stub"' "$FF"/logins/*.json 2>/dev/null | grep -c . || true; }
+  # The session's first login, done at the desk.
+  du="$(stubc authenticate acme_stub | jq -r .authUrl)"
+  is "the stub takes a login: authorize, then the code for a token" "ok" "$(stubc complete "$(approve "$du")")"
+  T6="$(rturn a m-6 'use-stub for the acme-api check')"
+  rstate a "$T6" answered
+  is "while its login holds, an app turn calls the stub and holds nothing" "answered|whoami: ok" "$(rbody '.turn.state + "|" + .turn.reply.text')"
+  stubx
+  T7="$(rturn a m-7 'use-stub for the acme-api check again')"
+  rstate a "$T7" needs_auth; held
+  is "after an expiry the same call raises the app's re-auth" "needs_auth|mcp_auth_needed|acme_stub|true" \
+     "$(rbody '[.turn.state, .turn.error.code, .turn.error.server, (.turn.error.retryable|tostring)] | join("|")')"
+  is "...with the stub's advertised authorize URL"       "1" "$(grep -c '^https://auth.acme-api.example/authorize?' <<< "$AU" || true)"
+  CB="$(approve "$AU")"
+  st="$(rauth a "$AID" "$CB")"
+  rstate a "$T7" answered
+  is "completing the login lets the turn finish"         "202|answered|whoami: ok" "$st|$(rbody '.turn.state + "|" + .turn.reply.text')"
+  is "...through a step that traded the code for a token" "ok" "$(cat "$RA/s/exchange.$(runof "[app-auth:acme-app $T7]")" 2>/dev/null)"
+  is "no app turn left a sign-in for the desk"           "0" "$(desklogins)"
+  stubx
+  asks="$(cat "$RA"/connect/turns/*/*.auth.json 2>/dev/null | grep -c acme_stub || true)"
+  tmux -L cf-personal-acme-api send-keys -t master -l 'use-stub from the desk'
+  tmux -L cf-personal-acme-api send-keys -t master Enter
+  until_ok 40 eval '[ -e "$RA/s/stop.$(runof "use-stub from the desk")" ]'
+  is "an expiry outside an app's turn goes to the desk's own sign-in" "1" "$(desklogins)"
+  is "...and raises no app re-auth: no new sign-in, no hold" "$asks|0" \
+     "$(cat "$RA"/connect/turns/*/*.auth.json 2>/dev/null | grep -c acme_stub || true)|$(ls "$FF"/*.app.held 2>/dev/null | grep -c . || true)"
+  is "a forwarded request cannot expire the stub"        "403" \
+     "$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST -H 'x-forwarded-for: 192.0.2.1' "http://127.0.0.1:$SP/admin/expire")"
+  is "the stub logged the logins, expiries and calls"    "yes" \
+     "$(l="$(cat "$RA/stub/log" 2>/dev/null)"; grep -q 'login: a new token' <<< "$l" && grep -q 'expire: ' <<< "$l" && grep -q 'call whoami: ok' <<< "$l" && grep -q 'call whoami: 401' <<< "$l" && echo yes || echo no)"
+  is "...and no token, code or client id"                "0" "$(grep -cE '(at|rt|code|cid)_[0-9a-f]{16}' "$RA/stub/log" 2>/dev/null || true)"
+  kill "$STUBPID" 2>/dev/null; wait "$STUBPID" 2>/dev/null
+
   is "no callback reached the store's log"               "0" "$(grep -c 'c_fixture\|st_[0-9]*_fixture' "$RA/connect/turns/log" 2>/dev/null || true)"
 
   kill "$RAPID" 2>/dev/null; wait "$RAPID" 2>/dev/null

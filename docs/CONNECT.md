@@ -439,6 +439,12 @@ is then answered in words, the link included.
 in only at the desk. Nothing is held then. The turn goes on and is answered in words, as for a
 tool its scope does not reach.
 
+**Two limits, observed on Claude Code 2.1.336.** A token that expires under a running session
+does not bring `authenticate` back, so that session raises no re-auth until it is restarted. And
+`complete_authentication` shows a permission dialog at the desk that no hook or allow rule
+answers, so the step waits for a person. Details, and how to run this section live against a
+throwaway server: [test/helpers/mcp-oauth-stub.md](../test/helpers/mcp-oauth-stub.md).
+
 `./test/run.sh "connected apps: MCP re-auth"` drives the real hooks, the guard and the handlers
-against a scripted session in a real tmux server. It covers each row above in both directions,
+against a scripted session in a real tmux server, one expirable login of its own included. It covers each row above in both directions,
 for both spellings.
