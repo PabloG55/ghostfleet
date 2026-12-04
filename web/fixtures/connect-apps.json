@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "base_url": "https://fleet.example.ts.net",
+  "clients": [
+    { "id": "toolbox", "name": "Toolbox", "host": "this machine", "host_key": "", "setup": "https://toolbox.example.com/setup?base_url=https%3A%2F%2Ffleet.example.ts.net" }
+  ],
+  "tokens": [
+    { "id": "tk_3f9a1c07b2d4e815", "client": "toolbox", "name": "Toolbox", "session": "api-fix", "project": "acme-api",
+      "created": "2026-11-28T16:02:11.000Z", "last_used": "2026-12-03T09:41:05.000Z", "expired": false, "host": "this machine", "host_key": "" },
+    { "id": "tk_80c2e6d15a7f3b90", "client": "toolbox", "name": "Toolbox", "session": "docs-pass", "project": "acme-api",
+      "created": "2026-08-14T11:20:00.000Z", "last_used": "2026-08-30T18:05:40.000Z", "expired": true, "host": "this machine", "host_key": "" }
+  ],
+  "offline": []
+}

@@ -231,7 +231,8 @@ export function Modal({ title, onClose, children, wide, sheet = false }) {
 //   `y` is yes, as in the desk's question bar, unless the step wants its name typed: there the
 // typing is the deliberate act, as the desk's refused worktree removal takes `f` and never a
 // second `y`. Esc is no (Modal). Every other key stays the dialog's, so Tab still walks it.
-export function Confirm({ title, body, action, danger, typed, onYes, onClose }) {
+//   `sheet`: a bottom sheet at a phone's width, the same dialog at a desk (Modal).
+export function Confirm({ title, body, action, danger, typed, sheet, onYes, onClose }) {
   const [busy, setBusy] = useState(false);
   const [txt, setTxt] = useState('');
   const ok = !typed || txt.trim() === typed;
@@ -248,7 +249,7 @@ export function Confirm({ title, body, action, danger, typed, onYes, onClose }) 
     return () => removeEventListener('keydown', k);
   }, [typed]);
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} sheet={sheet}>
       <div class="modal-body">{body}</div>
       {typed ? (
         <label class="field">

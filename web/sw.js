@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: b6e6a99dc89e
+// CLIENT-HASH: 926cb2e197ca
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -521,7 +521,7 @@
 // shows the agent it runs and a switch still waiting on its turn. One new fixture (models.json).
 // A phone on an older client has no Switch agent entry until it is relaunched; the switch itself
 // is fleet-model's, so it loses nothing else.
-const VERSION = 'ghostfleet-v130';
+const VERSION = 'ghostfleet-v131';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
@@ -558,6 +558,7 @@ const SHELL = [
   './fixtures/usage.json',
   './fixtures/paired.json',
   './fixtures/shots.json',
+  './fixtures/connect-apps.json',
   './fixtures/shots-run-2026-03-05_14-02-11.json', './fixtures/shots-run-2026-03-04_10-15-40.json',
   './fixtures/shots-run-sign-in-flow.json', './fixtures/shots-run-2026-03-05_09-30-00.json',
   './fixtures/shots-run-2026-03-03_16-45-12.json',
