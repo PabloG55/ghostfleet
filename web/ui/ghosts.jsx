@@ -33,7 +33,8 @@ import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { t } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, isHeartbeatOk } from '../../lib/ghosts-model.mjs';
+import { describeTrigger } from './automations-model.js';
 import './ghosts.css';
 
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
@@ -44,6 +45,50 @@ const statusWord = (status) => (status === 'new' ? t('ghosts.intro.status') : st
 const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : (STATUS[status] || STATUS.unknown).color);
 const rank = (g) => (g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length);
 const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+
+// ── what a turn the owner did not type is drawn as (session.jsx Chat eventOf) ───────────────────
+// Each kind is read from how it was delivered, never from what it says:
+//   - fleet-send's preamble for another agent's request, `[fleet] This request comes from another
+//     agent (<socket>/<session>)`, with the sender's --why as its last line;
+//   - the Stop hook's relay of an answer, `[fleet] <socket>/<session> answered your request: …`;
+//   - fleet-serve's mark on an automation's prompt, `[ghostfleet:automation <id>] …`, looked up
+//     among this ghost's routines and its heartbeat.
+// The wrapper, the prompt and the sender's tool are never drawn. A request from the ghost that made
+// this one, in its first half hour, is that ghost setting it up. Any other [fleet] line is the
+// machine talking to itself and is left out, as is a note (NOTE_MARK) and a check-in that found
+// nothing to do, with its HEARTBEAT_OK.
+const RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
+const ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
+const WHY = /\n\nWhy: ([^\n]+)\s*$/;
+const SETUP_WINDOW = 30 * 60;
+export function eventOf(m, next, { g, team }) {
+  const text = String(m.text || '');
+  if (m.role === 'assistant') return isHeartbeatOk(text) ? null : undefined;
+  if (m.role !== 'user') return undefined;
+  if (text.startsWith(NOTE_MARK)) return null;
+  const who = (peer) => {
+    const i = peer.lastIndexOf('/');
+    const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find(a => a.slug === peer.slice(i + 1));
+    return x ? x.name : t('ghosts.event.agent');
+  };
+  if (text.startsWith(AUTOMATION_MARK)) {
+    const id = text.slice(AUTOMATION_MARK.length).split(']')[0];
+    if (id && id === g.heartbeatId) return next && next.role === 'assistant' && isHeartbeatOk(next.text) ? null : t('ghosts.event.checkin');
+    const r = (g.routines || []).find(x => x.id === id && x.trigger);
+    return r ? t('ghosts.event.routine', { when: describeTrigger(r.trigger) }) : t('ghosts.event.routineBare');
+  }
+  let p = RELAY.exec(text);
+  if (p) {
+    const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf('/') + 1);
+    if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) return t('ghosts.event.setUp', { from, to: g.name });
+    const why = (WHY.exec(text)?.[1] || '').trim().replace(/[.!]+$/, '').slice(0, 90);
+    const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
+    return what ? t('ghosts.event.asked', { from, to: g.name, what }) : t('ghosts.event.askedPlain', { from, to: g.name });
+  }
+  p = ANSWERED.exec(text);
+  if (p) return t('ghosts.event.answered', { from: who(p[1]), to: g.name });
+  return text.startsWith('[fleet] ') ? null : undefined;
+}
 
 // Ghosts-only (app.jsx): on a desk there is no sidebar, so Settings is reached from here. Anywhere
 // else the sidebar has it, and a second gear would be a second way to the same place.
@@ -185,7 +230,7 @@ export function Ghosts({ id }) {
                       <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
                       <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
                       {/* What it is for, one line: a name says who, and this says why you would open it. */}
-                      <span class="ghost-row-role muted">{g.role}</span>
+                      <span class="ghost-row-role muted">{g.about}</span>
                     </span>
                   </a>
                 </li>
@@ -195,7 +240,7 @@ export function Ghosts({ id }) {
           {data ? <p class="ghost-count muted small">{full ? t('ghosts.full', { max }) : t('ghosts.count', { n: ghosts.length, max })}</p> : null}
         </aside>
         <section class="ghost-pane">
-          {sel ? <GhostChat key={sel.slug} g={sel} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
+          {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
         </section>
       </div>
       {form ? <GhostForm ghost={form.ghost} onClose={() => setForm(null)} onDone={done} /> : null}
@@ -207,7 +252,7 @@ export function Ghosts({ id }) {
 // so its chat is its introduction (GhostIntro); once that is answered its session starts, and the
 // session's chat opens with the introduction still at its top, as the first thing that was said. A
 // ghost that is not running (stopped, or a start that failed) has the one thing that brings it back.
-function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
+function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   // AN ANSWER IS SHOWN WHEN THE SERVER HAS IT, not a poll later: the ghost the answer returned is
@@ -296,7 +341,7 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
           <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status)}</span>
             {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
-            <span class="ghost-role muted">{g.role}</span></p>
+            <span class="ghost-role muted">{g.about}</span></p>
         </div>
         {/* Nor how often it checks in or how many routines it has: a ghost sets its own, and says so
             in words when it matters. */}
@@ -306,7 +351,8 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
       </header>
       {g.card ? (
         <SessionView project={project} name={g.slug} speaker={g.name} simple card={g.card} embedded keepName onChanged={onChanged} onGone={onChanged}
-                     prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg} />
+                     prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
+                     eventOf={(m, next) => eventOf(m, next, { g, team })} />
       ) : showIntro ? (
         <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
       ) : (

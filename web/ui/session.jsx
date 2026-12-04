@@ -151,7 +151,7 @@ const SWIPE_NEXT = 60, EDGE = 24;
 // tool actions and no read-aloud button on a message. `cards` are drawn among the messages by
 // their time (`at`, seconds), each a whole row of its own (a ghost's question box, ghosts.jsx), and
 // `hideMsg` leaves out a message one of them already shows.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
   const author = useSlot('author');
   const ref = useRef(null);
   const stick = useRef(true);
@@ -174,7 +174,24 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== 'user'; j++) if (all[j][1].role === 'assistant') quiet.add(all[j][0]);
     }
   }
-  const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && !(hideMsg && hideMsg(m)));
+  // A TURN THE OWNER DID NOT TYPE IS NOT DRAWN AS THEIRS. `eventOf(message, next)` says what a
+  // message is in a ghost's chat: a string is one centred line in place of it (a routine that ran,
+  // another ghost's request), null leaves it out (a note to the ghost, a check-in that found
+  // nothing, and the HEARTBEAT_OK under it), and undefined draws it as it is. `next` is the message
+  // after it, tool rows aside, which is how a check-in knows it found nothing.
+  const events = new Map();
+  if (eventOf) {
+    const all = keyed(msgs);
+    let next = null;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const [k, m] = all[i];
+      if (m.role === 'tools') continue;
+      const e = eventOf(m, next);
+      if (e !== undefined) events.set(k, e);
+      next = m;
+    }
+  }
+  const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
   const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
   const items = [];
@@ -292,6 +309,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       {!msgs.length && !prelude && !extra.length && !simple ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
       {items.map(({ k, m, card }) => {
         if (card) return <Fragment key={`card:${card.key}`}>{card.node}</Fragment>;
+        if (events.has(k)) return <p key={k} data-k={k} class="start event muted center">{events.get(k)}</p>;
         if (m.role === 'tools') {
           const tools = m.tools || [];
           const names = [...new Set(tools.map(x => x.name))];
@@ -540,7 +558,7 @@ function useFitted(ref, options) {
   return options[Math.min(n, options.length - 1)];
 }
 
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null }) {
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -934,7 +952,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         // a skeleton and back would be the jump a person reading it sees.
         ? (!tr.page && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder} speaker={speaker}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} />)
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}

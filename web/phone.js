@@ -1493,6 +1493,14 @@ var en_default = {
 	"ghosts.starting": "Starting…",
 	"ghosts.started": "{name} is starting.",
 	"ghosts.edit": "Edit",
+	"ghosts.event.asked": "{from} asked {to} to {what}",
+	"ghosts.event.askedPlain": "{from} sent {to} a request",
+	"ghosts.event.setUp": "{from} set up {to}",
+	"ghosts.event.answered": "{from} answered {to}",
+	"ghosts.event.routine": "Routine activated · {when}",
+	"ghosts.event.routineBare": "Routine activated",
+	"ghosts.event.checkin": "Check-in",
+	"ghosts.event.agent": "Another agent",
 	"ghosts.form.editTitle": "Edit {name}",
 	"ghosts.form.name": "Name",
 	"ghosts.form.color": "Color",
@@ -2592,6 +2600,14 @@ var es_default = {
 	"ghosts.starting": "Iniciando…",
 	"ghosts.started": "{name} se está iniciando.",
 	"ghosts.edit": "Editar",
+	"ghosts.event.asked": "{from} le pidió a {to} {what}",
+	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
+	"ghosts.event.setUp": "{from} configuró a {to}",
+	"ghosts.event.answered": "{from} le respondió a {to}",
+	"ghosts.event.routine": "Rutina activada · {when}",
+	"ghosts.event.routineBare": "Rutina activada",
+	"ghosts.event.checkin": "Chequeo",
+	"ghosts.event.agent": "Otro agente",
 	"ghosts.form.editTitle": "Editar a {name}",
 	"ghosts.form.name": "Nombre",
 	"ghosts.form.color": "Color",
@@ -8561,7 +8577,7 @@ function ChatLoading({ load }) {
 var OLDER_NEAR_PX = 240;
 var SWIPE_NEXT = 60;
 var EDGE = 24;
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
 	const author = useSlot("author");
 	const ref = A(null);
 	const stick = A(true);
@@ -8578,7 +8594,19 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 			for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== "user"; j++) if (all[j][1].role === "assistant") quiet.add(all[j][0]);
 		}
 	}
-	const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === "tools") && !quiet.has(k) && !(hideMsg && hideMsg(m)));
+	const events = /* @__PURE__ */ new Map();
+	if (eventOf) {
+		const all = keyed(msgs);
+		let next = null;
+		for (let i = all.length - 1; i >= 0; i--) {
+			const [k, m] = all[i];
+			if (m.role === "tools") continue;
+			const e = eventOf(m, next);
+			if (e !== void 0) events.set(k, e);
+			next = m;
+		}
+	}
+	const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === "tools") && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
 	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
 	const items = [];
 	let ci = 0;
@@ -8748,6 +8776,11 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 			}) : null,
 			items.map(({ k, m, card }) => {
 				if (card) return /* @__PURE__ */ u(S$1, { children: card.node }, `card:${card.key}`);
+				if (events.has(k)) return /* @__PURE__ */ u("p", {
+					"data-k": k,
+					class: "start event muted center",
+					children: events.get(k)
+				}, k);
 				if (m.role === "tools") {
 					const tools = m.tools || [];
 					const names = [...new Set(tools.map((x) => x.name))];
@@ -9161,7 +9194,7 @@ function useFitted(ref, options) {
 	}, [key]);
 	return options[Math.min(n, options.length - 1)];
 }
-function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null }) {
+function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null }) {
 	const fleet = useFleet();
 	const ownerPicker = useSlot("ownerPicker"), presence = useSlot("presence");
 	const [tab, setTab] = d("chat");
@@ -9876,7 +9909,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				prelude,
 				simple,
 				cards,
-				hideMsg
+				hideMsg,
+				eventOf
 			}) : /* @__PURE__ */ u(Terminal, { pane: pane.data?.pane ?? null }),
 			!tool && /* @__PURE__ */ u("form", {
 				class: `composer${drag ? " drag" : ""}`,
@@ -13544,9 +13578,12 @@ var GHOST_COLORS = [
 	"red",
 	"white"
 ];
+var HEARTBEAT_OK = "HEARTBEAT_OK";
+var AUTOMATION_MARK = "[ghostfleet:automation ";
 Number({}.CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN);
 var LIMITS = {
 	name: 40,
+	about: 120,
 	role: 2e3,
 	heartbeat: 4e3,
 	routines: 6,
@@ -13571,6 +13608,7 @@ var SETUP_STEPS = [
 	"role",
 	"done"
 ];
+var isHeartbeatOk = (text) => String(text ?? "").replace(/[\s`*]/g, "").replace(/\.$/, "") === HEARTBEAT_OK;
 //#endregion
 //#region web/ui/ghosts.jsx
 var introducing = (g) => !!g.setup && g.setup.step !== "done";
@@ -13580,6 +13618,51 @@ var statusWord = (status) => status === "new" ? t("ghosts.intro.status") : statu
 var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : (STATUS[status] || STATUS.unknown).color;
 var rank = (g) => g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length;
 var route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+var RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
+var ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
+var WHY = /\n\nWhy: ([^\n]+)\s*$/;
+var SETUP_WINDOW = 1800;
+function eventOf(m, next, { g, team }) {
+	const text = String(m.text || "");
+	if (m.role === "assistant") return isHeartbeatOk(text) ? null : void 0;
+	if (m.role !== "user") return void 0;
+	if (text.startsWith("[ghostfleet:note] ")) return null;
+	const who = (peer) => {
+		const i = peer.lastIndexOf("/");
+		const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find((a) => a.slug === peer.slice(i + 1));
+		return x ? x.name : t("ghosts.event.agent");
+	};
+	if (text.startsWith("[ghostfleet:automation ")) {
+		const id = text.slice(AUTOMATION_MARK.length).split("]")[0];
+		if (id && id === g.heartbeatId) return next && next.role === "assistant" && isHeartbeatOk(next.text) ? null : t("ghosts.event.checkin");
+		const r = (g.routines || []).find((x) => x.id === id && x.trigger);
+		return r ? t("ghosts.event.routine", { when: describeTrigger(r.trigger) }) : t("ghosts.event.routineBare");
+	}
+	let p = RELAY.exec(text);
+	if (p) {
+		const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf("/") + 1);
+		if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) return t("ghosts.event.setUp", {
+			from,
+			to: g.name
+		});
+		const why = (WHY.exec(text)?.[1] || "").trim().replace(/[.!]+$/, "").slice(0, 90);
+		const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
+		return what ? t("ghosts.event.asked", {
+			from,
+			to: g.name,
+			what
+		}) : t("ghosts.event.askedPlain", {
+			from,
+			to: g.name
+		});
+	}
+	p = ANSWERED.exec(text);
+	if (p) return t("ghosts.event.answered", {
+		from: who(p[1]),
+		to: g.name
+	});
+	return text.startsWith("[fleet] ") ? null : void 0;
+}
 var SettingsGear = () => /* @__PURE__ */ u("a", {
 	href: "#/settings",
 	class: "icon-btn ghosts-gear",
@@ -13843,7 +13926,7 @@ function Ghosts({ id }) {
 									}),
 									/* @__PURE__ */ u("span", {
 										class: "ghost-row-role muted",
-										children: g.role
+										children: g.about
 									})
 								]
 							})]
@@ -13861,6 +13944,7 @@ function Ghosts({ id }) {
 				class: "ghost-pane",
 				children: sel ? /* @__PURE__ */ u(GhostChat, {
 					g: sel,
+					team: ghosts,
 					project: data.project,
 					only,
 					onEdit: () => setForm({ ghost: sel }),
@@ -13874,7 +13958,7 @@ function Ghosts({ id }) {
 		}) : null]
 	});
 }
-function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
+function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
 	const fleet = useFleet();
 	const [busy, setBusy] = d(false);
 	const [ahead, setAhead] = d(null);
@@ -14022,7 +14106,7 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 							}) : null,
 							/* @__PURE__ */ u("span", {
 								class: "ghost-role muted",
-								children: g.role
+								children: g.about
 							})
 						]
 					})]
@@ -14052,7 +14136,11 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 				scope
 			}) : null,
 			cards,
-			hideMsg
+			hideMsg,
+			eventOf: (m, next) => eventOf(m, next, {
+				g,
+				team
+			})
 		}) : showIntro ? /* @__PURE__ */ u(GhostIntro, {
 			g,
 			scope,

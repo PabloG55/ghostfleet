@@ -59,7 +59,7 @@ import { ATTACH_PER_MESSAGE, enforceQuota, storePhoto, defaultFleetDir } from '.
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
-import { HEARTBEAT_PROMPT } from '../lib/ghosts-model.mjs';
+import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
@@ -992,7 +992,12 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // by the draft model, and nobody is holding the phone. Marked, it landed in the receiving
   // session's ledger as the owner's own words, which is owner authority in the memory and in the
   // lead's briefing. Unmarked it arrives as a brief, the way a lead's does.
-  const out = decided || await callToolAsync(tool, args, { timeout: 15 * 60 * 1000, human: !client.automation,
+  // An automation's prompt to a ghost carries the automation's id (lib/ghosts-model.mjs
+  // AUTOMATION_MARK), so its chat can say which routine or check-in it was. Only in what is
+  // delivered: the audit row, the inbox and the quiet-heartbeat test below read the prompt as saved.
+  const sendArgs = tool === 'fleet_send' && client.automation && t && t.name === ghosts.projectName()
+    ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
+  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation,
                                                status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits

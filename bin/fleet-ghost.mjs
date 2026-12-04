@@ -2,8 +2,8 @@
 // fleet-ghost — everything the Ghosts screen does, from a shell or from a ghost itself.
 //
 //   fleet-ghost list [--json]
-//   fleet-ghost new --name NAME --role TEXT [--color C] [--principal] [--heartbeat MIN] [--heartbeat-text TEXT]
-//   fleet-ghost edit <ghost> [--name NAME] [--color C] [--role TEXT]
+//   fleet-ghost new --name NAME --role TEXT [--about LINE] [--color C] [--principal] [--heartbeat MIN] [--heartbeat-text TEXT]
+//   fleet-ghost edit <ghost> [--name NAME] [--color C] [--about LINE] [--role TEXT]
 //   fleet-ghost principal <ghost> | --none
 //   fleet-ghost routine add <ghost> (--days mon,wed,fri | --once YYYY-MM-DD) --at HH:MM --prompt TEXT
 //   fleet-ghost routine remove <ghost> <id>
@@ -148,7 +148,7 @@ async function main() {
       return;
     }
     case 'new': {
-      const ghost = { name: opt.name, role: opt.role, color: opt.color, principal: opt.principal === true,
+      const ghost = { name: opt.name, about: opt.about, role: opt.role, color: opt.color, principal: opt.principal === true,
                       heartbeat: opt.heartbeat ?? 0, heartbeatText: opt['heartbeat-text'] };
       const j = await post('new', { ghost });
       say(j.text); if (j.warning) say(`but: ${j.warning}`);
@@ -160,7 +160,7 @@ async function main() {
     }
     case 'edit': {
       const patch = {};
-      for (const k of ['name', 'color', 'role']) if (opt[k] !== undefined) patch[k] = opt[k];
+      for (const k of ['name', 'color', 'about', 'role']) if (opt[k] !== undefined) patch[k] = opt[k];
       say((await post('edit', { slug: await slugOf(a1), patch })).text);
       return;
     }

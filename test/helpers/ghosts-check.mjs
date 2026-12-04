@@ -223,6 +223,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // ── made by the command, and by the MCP tool ─────────────────────────────────────────────
   const amber = ghostCli(['new', '--name', 'Amber Otter', '--role', 'Writes the weekly summary from my notes.', '--color', 'yellow']);
   is('fleet-ghost new: exits 0', 0, amber.code);
+  // Made from a shell it has no maker, and with no --about no line under its name: its CLAUDE.md
+  // tells it to write its own rather than the screen showing its instructions.
+  is('...from a shell: no maker and no line under its name, and its CLAUDE.md asks it to write one',
+     [null, '', true], [meta('amber-otter')?.madeBy ?? null, meta('amber-otter')?.about ?? '',
+       (read(path.join(GH, 'amber-otter', 'CLAUDE.md')) || '').includes('fleet-ghost edit amber-otter --about')]);
   const tern = await ghostTool({ action: 'new', name: 'Quiet Tern', role: 'Reads the support inbox each morning.', color: 'red' });
   is('the fleet_ghost tool makes one through the same path', ['Quiet Tern', 'red', true],
      [meta('quiet-tern')?.name, meta('quiet-tern')?.color, (read(RAN) || '').split('\n').includes(`fleet-companion -s cf-ghosts --as quiet-tern ${path.join(GH, 'quiet-tern')}`)]);
@@ -266,6 +271,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [beat.status, sent.some(l => l.includes('steady-heron') && l.includes('HEARTBEAT_OK')),
       inboxRows.some(r => r.includes('steady-heron') && r.includes('HEARTBEAT')),
       audited.some(a => a.verb === 'fleet_send' && a.args?.session === 'steady-heron' && a.args?.prompt === HEARTBEAT_PROMPT)]);
+  // What was delivered carries the automation's id; what was saved and audited does not.
+  is('...and each send carries its automation\'s id, in front of the prompt', [true, true],
+     [sent.some(l => l.includes(`[ghostfleet:automation ${m1.heartbeatId}] ${HEARTBEAT_PROMPT}`)),
+      sent.some(l => l.includes(`[ghostfleet:automation ${ids[0]}] Write this week's summary.`))]);
   is('...while a routine\'s send still files its row', [200, true, true],
      [job.status, sent.some(l => l.includes('amber-otter')), inboxRows.some(r => r.split('\t')[1] === 'amber-otter' && r.includes('summary'))]);
 
@@ -288,7 +297,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
 
   // ── what a ghost may not do, and what the owner may ──────────────────────────────────────
   // Made is not started: the exit status says which, so a ghost that ran it can tell.
-  const spare = ghostCli(['new', '--name', 'Spare Gull', '--role', 'Nothing yet.']);
+  const spare = ghostCli(['new', '--name', 'Spare Gull', '--about', '  Keeps a   seat warm ', '--role', 'Run `fleet-ghost list` and keep the seat.'], 'steady-heron');
+  is('a helper made from a ghost\'s session: that ghost is its maker, and the plain line and the instructions are kept apart',
+     ['steady-heron', 'Keeps a seat warm', 'Run `fleet-ghost list` and keep the seat.', true],
+     [meta('spare-gull')?.madeBy, meta('spare-gull')?.about, meta('spare-gull')?.role,
+      (read(path.join(GH, 'spare-gull', 'CLAUDE.md')) || '').includes('The owner reads this under your name: "Keeps a seat warm".')]);
   is('fleet-ghost new: a fourth, made but not started, exits 1 saying so', [1, true, true],
      [spare.code, /was made, but its session did not start: .*folder-trust dialog/.test(spare.out), !!meta('spare-gull')]);
   const self = ghostCli(['remove', 'amber-otter'], 'amber-otter');
@@ -491,6 +504,74 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].find(b => b.textContent.trim() === 'Ghosts').click());
   await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
   is('Settings changes it, on the server', ['ghosts', true], [(read(path.join(CFG, 'ui-mode')) || '').trim(), (await page()).only]);
+
+  // ── a turn the owner did not type is one line, never their message ──────────────────────
+  // Planted as the transcript holds them (a user turn each): a routine's prompt and two check-ins
+  // with fleet-serve's mark, another ghost's request in fleet-send's preamble (from the ghost that
+  // made this one, in its first half hour, and later), another agent's, an answer the Stop hook
+  // relayed back, a note, and the fleet's own nudge. Each is drawn as the line its delivery says,
+  // in place of the message; a check-in that found nothing, its HEARTBEAT_OK, the note and the
+  // nudge are not drawn at all; and no wrapper, prompt or tool name reaches the screen.
+  {
+    const hb = meta('steady-heron')?.heartbeatId, rid = (meta('amber-otter')?.routines || [])[0];
+    const at = automation(rid)?.trigger?.at || '?';
+    const made = meta('amber-otter').created, amberMeta = meta('amber-otter');
+    fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify({ ...amberMeta, madeBy: 'steady-heron' }));
+    const pre = (peer) => `[fleet] This request comes from another agent (${peer}), not a human, and it is\nwaiting on the answer. Answer it BOTH ways, in this order:\n  1. call SendMessage with to: "${peer}" and the full answer as the message\nSelf-contained either way: they don't share your context.\n\n`;
+    const tE = Math.floor(Date.now() / 1000) - 900;
+    fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ session: 'steady-heron', total: 4, stamp: 'ev', next_before: null, messages: [
+      { role: 'user', ts: tE, text: `[ghostfleet:automation ${hb}] ${HEARTBEAT_PROMPT}` },
+      { role: 'assistant', ts: tE + 5, text: 'HEARTBEAT_OK' },
+      { role: 'user', ts: tE + 60, text: `[ghostfleet:automation ${hb}] ${HEARTBEAT_PROMPT}` },
+      { role: 'assistant', ts: tE + 70, text: 'The support inbox has a new message.' }] }));
+    fs.writeFileSync(path.join(PAGES, 'amber-otter.json'), JSON.stringify({ session: 'amber-otter', total: 12, stamp: 'ev', next_before: null, messages: [
+      { role: 'user', ts: made + 10, text: `[ghostfleet:automation ${rid}] Write this week's summary.` },
+      { role: 'assistant', ts: made + 20, text: 'The summary is in your notes.' },
+      { role: 'user', ts: made + 60, text: `${pre('ghosts/steady-heron')}Read the status page once to check the key works.\n\nWhy: check the key works` },
+      { role: 'assistant', ts: made + 70, text: 'All set.' },
+      { role: 'user', ts: made + 2000, text: `${pre('ghosts/steady-heron')}Read the status page with fleet-secret run STATUS_KEY.\n\nWhy: Check the status page.` },
+      { role: 'assistant', ts: made + 2010, text: 'Two incidents today.' },
+      { role: 'user', ts: made + 2100, text: `${pre('acme-api/master')}What is in the notes?` },
+      { role: 'assistant', ts: made + 2110, text: 'A summary.' },
+      { role: 'user', ts: made + 2200, text: '[fleet] ghosts/steady-heron answered your request: Yes, the key works.' },
+      { role: 'assistant', ts: made + 2210, text: 'Thanks.' },
+      { role: 'user', ts: made + 2300, text: '[ghostfleet:note] What you do is now: writes the weekly summary.' },
+      { role: 'user', ts: made + 2400, text: '[fleet] 2 of YOUR workers finished (a, b) — run fleet-inbox to see what changed.' }] }));
+    const evs = () => browser.evaluate(() => {
+      const c = document.querySelector('.ghost-chat');
+      return { lines: [...(c?.querySelectorAll('.chat p.event') || [])].map(p => p.textContent.trim()),
+               // Messages only: a question box the ghost asked earlier is a card (data-k ask-…).
+               said: [...(c?.querySelectorAll('.msg .bubble') || [])].filter(b => !b.closest('[data-k^="ask-"]')).map(b => b.textContent.trim()),
+               leak: /\[fleet\]|ghostfleet:|HEARTBEAT|SendMessage|fleet-secret|Why:/.test(c?.querySelector('.chat')?.textContent || '') };
+    });
+    const open = async (slug, n) => {
+      await browser.evaluate((h) => { location.hash = h; }, `#/ghosts/${slug}`);
+      await until(async () => (await evs()).lines.length === n, 8000);
+      return evs();
+    };
+    const amberEn = await open('amber-otter', 5);
+    is('another ghost\'s request, a routine and a relayed answer are each one line, in place of the message',
+       [`Routine activated · ${at}`, 'Steady Heron set up Amber Otter', 'Steady Heron asked Amber Otter to check the status page',
+        'Another agent sent Amber Otter a request', 'Steady Heron answered Amber Otter'],
+       amberEn.lines.map(l => l.replace(/^Routine activated · .*?(\d\d:\d\d)$/, 'Routine activated · $1')));
+    is('...the ghost\'s replies stay, and no wrapper, prompt, note or nudge is drawn',
+       [['The summary is in your notes.', 'All set.', 'Two incidents today.', 'A summary.', 'Thanks.'], false], [amberEn.said, amberEn.leak]);
+    const beatEn = await open('steady-heron', 1);
+    is('a check-in that found work is one line, and one that found nothing is not drawn, nor its HEARTBEAT_OK',
+       [['Check-in'], ['The support inbox has a new message.'], false], [beatEn.lines, beatEn.said, beatEn.leak]);
+    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
+    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+    const beatEs = await open('steady-heron', 1);
+    const amberEs = await open('amber-otter', 5);
+    is('...and in Spanish', [['Chequeo'], `Rutina activada · ${at}`, 'Steady Heron configuró a Amber Otter', 'Steady Heron le pidió a Amber Otter check the status page',
+                              'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter'],
+       [beatEs.lines, ...amberEs.lines.map(l => l.replace(/^Rutina activada · .*?(\d\d:\d\d)$/, 'Rutina activada · $1'))]);
+    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+    fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify(amberMeta));
+    fs.rmSync(path.join(PAGES, 'amber-otter.json'), { force: true });
+  }
 
   // ── a ghost at work, as a person sees it ──────────────────────────────────────────────────
   // What the ghost says, and nothing of how: no tool calls, no read-aloud beside its name, no
@@ -707,6 +788,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => ranAs('ghost') > 0 && sentTo('ghost').length > 0);
   is('...it is kept as the role, starts the session once, and is sent to it as its first message, once',
      [ROLE, 'done', 1, [ROLE]], [meta('ghost')?.role, meta('ghost')?.setup?.step, ranAs('ghost'), sentTo('ghost')]);
+  is('...and what was asked, in the owner\'s own words, is the line under its name',
+     'Make a helper that reads the acme-api status page every morning', meta('ghost')?.about);
   // The list from its next fetch, which the answer asks for.
   await until(async () => (await introAt()).row === 'Working', 4000);
   is('...and until its session is in, the header and the list both say it is at work', ['Working', 'Working'], [(await introAt()).head, (await introAt()).row]);

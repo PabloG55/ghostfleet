@@ -104,6 +104,32 @@ the question ("Got it. Now, what is your weather key?") and writes no message ar
 is the last word of the turn that posted it: anything the ghost wrote after the tool call that made
 it, until the owner speaks again, is not drawn.
 
+A turn the owner did not type is never drawn as theirs. It becomes one small centred line, in the
+style of "Start of conversation", with the ghost's answer below it as usual:
+
+| What started the turn | The line |
+|---|---|
+| another ghost's request (`fleet-send --why "check the Today service"`) | Ghost asked Today Reader to check the Today service |
+| the same, from the ghost that made this one, in its first half hour | Ghost set up Today Reader |
+| an answer relayed back from a ghost it asked | Today Reader answered Ghost |
+| one of its routines | Routine activated · Every day at 08:00 |
+| its check-in, when it found something | Check-in |
+
+The kind comes from how the prompt was delivered, never from its words: fleet-send's
+`[fleet] This request comes from another agent (<socket>/<session>)` preamble, the Stop hook's
+`[fleet] <socket>/<session> answered your request:`, or the `[ghostfleet:automation <id>]` mark
+fleet-serve puts in front of every prompt an automation sends to the ghosts' fleet, which is looked
+up among the ghost's routines and its heartbeat. The prompt, the preamble and the sender's tools are
+never shown. A check-in that found nothing is not drawn at all, nor its `HEARTBEAT_OK`, and neither
+is a `[ghostfleet:note]` to the ghost or any other `[fleet]` line.
+
+Under a ghost's name, in its header and in the list, is one plain line of what it does (`about`),
+not its instructions (`role`). A ghost that makes a helper writes both: `--about "Checks the Today
+service every morning"` for the owner, and `--role` with every command, key name and address the
+helper needs, which the owner never sees. A role the owner typed in the introduction is already in
+their words, so its first sentence becomes the line. A ghost with no line yet is told, in its
+CLAUDE.md, to write its own.
+
 **Edit** has the ghost's name, its colour and what it does. **Remove this ghost** is at its
 foot, behind a confirm that says what happens: it stops and leaves the list, and its folder is
 set aside, not deleted.
@@ -189,8 +215,8 @@ Everything the screen does, from a shell or from a ghost:
 
 ```bash
 fleet-ghost list [--json]
-fleet-ghost new --name "Amber Otter" --role "Writes the weekly summary from my notes." [--color yellow] [--principal] [--heartbeat 60]
-fleet-ghost edit <ghost> [--name NAME] [--color C] [--role TEXT]
+fleet-ghost new --name "Amber Otter" --role "Writes the weekly summary from my notes." [--about "Writes your weekly summary"] [--color yellow] [--principal] [--heartbeat 60]
+fleet-ghost edit <ghost> [--name NAME] [--color C] [--about LINE] [--role TEXT]
 fleet-ghost principal <ghost> | --none
 fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16:00 --prompt "Write this week's summary."
 fleet-ghost routine remove <ghost> <id>
