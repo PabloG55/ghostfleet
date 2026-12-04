@@ -1492,6 +1492,7 @@ var en_default = {
 	"ghosts.start": "Start",
 	"ghosts.starting": "Starting…",
 	"ghosts.started": "{name} is starting.",
+	"ghosts.ask.other": "Something else",
 	"ghosts.edit": "Edit",
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
@@ -2599,6 +2600,7 @@ var es_default = {
 	"ghosts.start": "Iniciar",
 	"ghosts.starting": "Iniciando…",
 	"ghosts.started": "{name} se está iniciando.",
+	"ghosts.ask.other": "Otra cosa",
 	"ghosts.edit": "Editar",
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
@@ -13589,6 +13591,8 @@ var LIMITS = {
 	routines: 6,
 	prompt: 4e3,
 	question: 300,
+	choice: 40,
+	choices: 5,
 	answer: 4e3,
 	keyLabel: 40,
 	asks: 40
@@ -14367,10 +14371,20 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 function AskCard({ g, x, onAnswered }) {
 	const fleet = useFleet();
 	const [busy, setBusy] = d("");
-	const a = x.answered;
-	const answer = async (skip, v = "") => {
-		if (busy || a) return false;
-		setBusy(skip ? "skip" : "send");
+	const [picked, setPicked] = d(null);
+	const a = x.answered || (picked ? {
+		kind: "text",
+		text: picked
+	} : null);
+	const choices = x.key ? [] : x.choices || [];
+	const pick = async (c) => {
+		if (busy || a) return;
+		setPicked(c);
+		if (!await answer(false, c, "pick")) setPicked(null);
+	};
+	const answer = async (skip, v = "", why = skip ? "skip" : "send") => {
+		if (busy || x.answered) return false;
+		setBusy(why);
 		try {
 			onAnswered((await fleet.ghostVerb("ask-answer", {
 				slug: g.slug,
@@ -14390,24 +14404,39 @@ function AskCard({ g, x, onAnswered }) {
 		k: `ask-${x.id}`,
 		who: g.name,
 		ts: x.at,
-		children: [/* @__PURE__ */ u("p", {
-			class: "plain",
-			children: x.q
-		}), !a ? /* @__PURE__ */ u(AnswerBox, {
-			q: x.q,
-			secret: !!x.key,
-			ph: x.key ? t("ghosts.ask.keyPh", { name: label }) : t("ghosts.ask.ph"),
-			max: x.key ? 16384 : LIMITS.answer,
-			send: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send"),
-			busy,
-			onSend: (v) => answer(false, v),
-			out: t("ghosts.intro.skip"),
-			onOut: () => answer(true),
-			note: x.key ? t("ghosts.ask.keyNote") : null
-		}) : a.kind === "saved" ? /* @__PURE__ */ u("p", {
-			class: "ghost-ask-done",
-			children: [/* @__PURE__ */ u(Icon, { name: "lock" }), /* @__PURE__ */ u("span", { children: t("ghosts.ask.saved", { name: label }) })]
-		}) : a.kind === "skip" ? /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(Answered, { text: a.text })]
+		children: [
+			/* @__PURE__ */ u("p", {
+				class: "plain",
+				children: x.q
+			}),
+			!a && choices.length ? /* @__PURE__ */ u("div", {
+				class: "ghost-choices ghost-picks",
+				role: "group",
+				"aria-label": x.q,
+				children: choices.map((c) => /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "btn ghost-choice",
+					disabled: !!busy,
+					onClick: () => pick(c),
+					children: c
+				}, c))
+			}) : null,
+			!a ? /* @__PURE__ */ u(AnswerBox, {
+				q: x.q,
+				secret: !!x.key,
+				ph: x.key ? t("ghosts.ask.keyPh", { name: label }) : choices.length ? t("ghosts.ask.other") : t("ghosts.ask.ph"),
+				max: x.key ? 16384 : LIMITS.answer,
+				send: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send"),
+				busy,
+				onSend: (v) => answer(false, v),
+				out: choices.length ? null : t("ghosts.intro.skip"),
+				onOut: () => answer(true),
+				note: x.key ? t("ghosts.ask.keyNote") : null
+			}) : a.kind === "saved" ? /* @__PURE__ */ u("p", {
+				class: "ghost-ask-done",
+				children: [/* @__PURE__ */ u(Icon, { name: "lock" }), /* @__PURE__ */ u("span", { children: t("ghosts.ask.saved", { name: label }) })]
+			}) : a.kind === "skip" ? /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(Answered, { text: a.text })
+		]
 	});
 }
 function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), live = true, busy = false, onSend, out, onOut, note = null }) {
@@ -14472,9 +14501,9 @@ function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), li
 					children: send
 				})
 			]
-		}), /* @__PURE__ */ u("div", {
+		}), out || note ? /* @__PURE__ */ u("div", {
 			class: "ghost-choices ghost-ask-acts",
-			children: [/* @__PURE__ */ u("button", {
+			children: [out ? /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "btn ghost-choice",
 				disabled: off,
@@ -14483,7 +14512,7 @@ function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), li
 					if (!off) onOut();
 				},
 				children: out
-			}), note ? /* @__PURE__ */ u("span", {
+			}) : null, note ? /* @__PURE__ */ u("span", {
 				class: "muted small ghost-ask-note",
 				children: [
 					/* @__PURE__ */ u(Icon, { name: "lock" }),
@@ -14491,7 +14520,7 @@ function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), li
 					note
 				]
 			}) : null]
-		})]
+		}) : null]
 	});
 }
 function Answered({ text = "", skipped = false }) {

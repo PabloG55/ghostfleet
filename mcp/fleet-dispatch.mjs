@@ -238,6 +238,7 @@ export const TOOLS = [
       id: { type: 'string', description: 'routine_remove: the routine id from list' },
       question: { type: 'string', description: 'ask: the one question, in plain words' },
       key: { type: 'string', description: 'ask: a friendly name ("Weather key") when the answer is a key, a password or a token' },
+      choices: { type: 'array', items: { type: 'string' }, description: 'ask: 2 to 5 options, each a few plain words, that the owner taps instead of typing. Never number options in the question itself' },
     }, required: ['action'], additionalProperties: false } },
   { name: 'fleet_telegram_send', description: "Send the OWNER a message on Telegram, in the chat bin/fleet-telegram connects to this machine's fleet — for something the owner should see on their phone now (a result, a question, a finished PR), not for a reply to a message they sent from there: a Telegram turn's final message already goes back on its own. Markdown is converted to what Telegram shows (bold, italics, code, links) and long text is split. `file` sends a file as well (a JPEG or PNG as a photo, anything else as a document), with `text` as its caption. Fails, saying why, when the channel is not set up (fleet-telegram status).",
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'the message (markdown)' }, file: { type: 'string', description: 'absolute path of a file to send with it' } }, required: ['text'], additionalProperties: false } },
@@ -602,7 +603,7 @@ export function plan(name, a = {}) {
         case 'routine_remove': return run('fleet-ghost', ['routine', 'remove', ...g, String(a.id ?? '')], null);
         case 'start': return run('fleet-ghost', ['start', ...g], null);
         case 'remove': return run('fleet-ghost', ['remove', ...g], null);
-        case 'ask': return run('fleet-ghost', ['ask', ...opt('key', a.key), ...(g.length ? ['--ghost', ...g] : []), String(a.question ?? '')], null);
+        case 'ask': return run('fleet-ghost', ['ask', ...opt('key', a.key), ...(Array.isArray(a.choices) ? a.choices.flatMap(c => ['--choice', String(c)]) : []), ...(g.length ? ['--ghost', ...g] : []), String(a.question ?? '')], null);
       }
       return { kind: 'fail', ...fail(`fleet_ghost: unknown action '${a.action}'`) };
     }

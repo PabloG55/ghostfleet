@@ -492,11 +492,16 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 // name it was saved under and uses it by that name.
 function AskCard({ g, x, onAnswered }) {
   const fleet = useFleet();
-  const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip'
-  const a = x.answered;
-  const answer = async (skip, v = '') => {
-    if (busy || a) return false;
-    setBusy(skip ? 'skip' : 'send');
+  const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
+  // A TAPPED CHOICE IS THE ANSWER AT ONCE: the card settles on it before the server has it, and goes
+  // back to its buttons with the reason if the server refuses.
+  const [picked, setPicked] = useState(null);
+  const a = x.answered || (picked ? { kind: 'text', text: picked } : null);
+  const choices = x.key ? [] : x.choices || [];
+  const pick = async (c) => { if (busy || a) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
+  const answer = async (skip, v = '', why = skip ? 'skip' : 'send') => {
+    if (busy || x.answered) return false;
+    setBusy(why);
     try {
       const r = await fleet.ghostVerb('ask-answer', { slug: g.slug, id: x.id, ...(skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }) });
       onAnswered(r.ask);
@@ -508,10 +513,15 @@ function AskCard({ g, x, onAnswered }) {
   return (
     <Said k={`ask-${x.id}`} who={g.name} ts={x.at}>
       <p class="plain">{x.q}</p>
+      {!a && choices.length ? (
+        <div class="ghost-choices ghost-picks" role="group" aria-label={x.q}>
+          {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} onClick={() => pick(c)}>{c}</button>)}
+        </div>
+      ) : null}
       {!a ? (
-        <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : t('ghosts.ask.ph')} max={x.key ? 16384 : LIMITS.answer}
-                   send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
-                   out={t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
+        <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
+                   max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
+                   out={choices.length ? null : t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
       ) : a.kind === 'saved' ? (
         <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
       ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
@@ -545,11 +555,13 @@ function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), li
                           onClick={() => setShow(v => !v)}>{t(show ? 'secrets.hide' : 'secrets.show')}</button> : null}
         <Btn kind="primary" type="submit" disabled={!has || off} aria-busy={busy === 'send' ? 'true' : undefined}>{send}</Btn>
       </div>
-      <div class="ghost-choices ghost-ask-acts">
-        <button type="button" class="btn ghost-choice" disabled={off} aria-busy={busy === 'skip' ? 'true' : undefined}
-                onClick={() => { if (!off) onOut(); }}>{out}</button>
-        {note ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {note}</span> : null}
-      </div>
+      {out || note ? (
+        <div class="ghost-choices ghost-ask-acts">
+          {out ? <button type="button" class="btn ghost-choice" disabled={off} aria-busy={busy === 'skip' ? 'true' : undefined}
+                         onClick={() => { if (!off) onOut(); }}>{out}</button> : null}
+          {note ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {note}</span> : null}
+        </div>
+      ) : null}
     </form>
   );
 }

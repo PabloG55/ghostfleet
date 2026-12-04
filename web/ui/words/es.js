@@ -1070,6 +1070,7 @@ export default {
   "ghosts.start": "Iniciar",
   "ghosts.starting": "Iniciando…",
   "ghosts.started": "{name} se está iniciando.",
+  "ghosts.ask.other": "Otra cosa",
   "ghosts.edit": "Editar",
   "ghosts.event.asked": "{from} le pidió a {to} {what}",
   "ghosts.event.askedPlain": "{from} le envió un pedido a {to}",

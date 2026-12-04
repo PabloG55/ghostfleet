@@ -379,6 +379,21 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const gone = await api('POST', '/api/secrets/forget', { name: 'WEATHER_KEY', store: 'ghosts' });
     is('...and forgets it there', [200, false], [gone.status, ((await api('GET', '/api/secrets')).json?.secrets || []).some(r => r.name === 'WEATHER_KEY')]);
   });
+  // Choices: a few short labels the owner taps. A question that numbers its own options is the
+  // shape they replace, so it is refused with the way to say it; so is one choice, and a key.
+  const asked0 = asksOf('quiet-tern').length;
+  const one1 = ghostCli(['ask', '--choice', 'Yes', 'Is the weather key the same as before?'], 'quiet-tern');
+  const numbered = ghostCli(['ask', 'Which did you mean? 1) Save that guide in my notes. 2) Have Today Reader read the orders too.'], 'quiet-tern');
+  const keyed = await api('POST', '/api/ghosts/ask', { slug: 'quiet-tern', question: 'Which key?', key: 'Weather key', choices: ['Old', 'New'] });
+  is('choices: one is refused, a key with choices is refused, and a question that numbers its options is told to use --choice; no box',
+     [true, 400, true, asked0], [one1.code !== 0 && /one choice is not a choice/.test(one1.err), keyed.status, numbered.code !== 0 && /--choice/.test(numbered.err), asksOf('quiet-tern').length]);
+  const picks = ghostCli(['ask', '--choice', 'Support', '--choice', '  Sales  ', '--choice', 'Support', 'Which inbox?'], 'quiet-tern');
+  is('fleet-ghost ask --choice, given more than once: each kept with the question, trimmed and once', [0, ['Support', 'Sales']],
+     [picks.code, asksOf('quiet-tern').at(-1)?.choices]);
+  await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: asksOf('quiet-tern').at(-1).id, text: 'Sales' });
+  const picksTool = await ghostTool({ action: 'ask', question: 'Which day?', choices: ['Monday', 'Friday'] }, 'quiet-tern');
+  is('...and the fleet_ghost tool asks with choices the same way', [true, ['Monday', 'Friday']], [/next message/.test(picksTool), asksOf('quiet-tern').at(-1)?.choices]);
+  await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: asksOf('quiet-tern').at(-1).id, text: 'Friday' });
 
   // ── the app chosen at sign-in, in a browser ──────────────────────────────────────────────
   // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
@@ -650,6 +665,32 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-ask button')].find(b => b.textContent.trim() === 'Skip')?.click());
     await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask-done, .ghost-chat .ghost-answer').length === 2));
   });
+  // A question with choices: a button for each, the box below for something else, and no Skip.
+  // A tap is the answer: the card settles on it at once and the ghost gets it as the owner's words.
+  const pickQ = ghostCli(['ask', '--choice', 'Save it in my notes', '--choice', 'Read the orders too', '--choice', 'Let the app send me tasks', 'Which did you mean?'], 'steady-heron');
+  const pickCard = () => browser.evaluate(() => { const c = [...document.querySelectorAll('.ghost-chat .chat > .msg')].pop(); return c ? [
+    [...c.querySelectorAll('.ghost-picks .ghost-choice')].map(b => b.textContent.trim()),
+    c.querySelector('.ghost-ask input')?.placeholder ?? null, [...c.querySelectorAll('.ghost-ask button')].map(b => b.textContent.trim()),
+    c.querySelector('.bubble p')?.textContent.trim()] : []; });
+  await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
+  is('a question with choices: a button for each, then one box for something else with Send, and no Skip',
+     [0, ['Save it in my notes', 'Read the orders too', 'Let the app send me tasks'], 'Something else', ['Send'], 'Which did you mean?'], [pickQ.code, ...(await pickCard())]);
+  {
+    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
+    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
+    await sleep(300); await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
+    is('...and in Spanish', ['Otra cosa', ['Enviar']], (await pickCard()).slice(1, 3));
+    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
+    await sleep(300); await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
+  }
+  const sent0 = sentTo('steady-heron').length;
+  await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-picks .ghost-choice')].find(b => b.textContent.trim() === 'Read the orders too').click());
+  await until(() => sentTo('steady-heron').length > sent0, 8000);
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .chat > .msg:last-of-type .ghost-answer')), 8000);
+  is('...a tap answers with that choice: sent as the owner\'s words, and the card settles on the pick, its buttons and box gone',
+     [['Read the orders too'], 'Read the orders too', 0, 0], [sentTo('steady-heron').slice(sent0),
+       ...(await browser.evaluate(() => { const c = [...document.querySelectorAll('.ghost-chat .chat > .msg')].pop();
+         return [c.querySelector('.ghost-answer-text')?.textContent.trim(), c.querySelectorAll('.ghost-choice').length, c.querySelectorAll('.ghost-ask').length]; }))]);
   // Edit: the name, the colour, what it does, and Remove behind a confirm. Nothing about schedules.
   await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form')));

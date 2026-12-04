@@ -10,7 +10,7 @@
 //   fleet-ghost heartbeat <ghost> <minutes|off> [--text TEXT]
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
-//   fleet-ghost ask [--key "friendly name"] "question"     (from a ghost: a box in its chat)
+//   fleet-ghost ask [--key "friendly name" | --choice "…" …] "question"   (from a ghost: a box in its chat)
 //
 // <ghost> is its slug (the folder and session name `fleet-ghost list` shows) or its name.
 // Colours: teal green yellow red white. A heartbeat runs every 30 to 1440 minutes.
@@ -50,10 +50,13 @@ function parse(argv) {
     if (!a.startsWith('--')) { pos.push(a); continue; }
     const eq = a.indexOf('=');
     const k = (eq > 0 ? a.slice(2, eq) : a.slice(2));
-    if (eq > 0) opt[k] = a.slice(eq + 1);
-    else if (BARE.has(k)) opt[k] = true;
-    else if (i + 1 < argv.length) opt[k] = argv[++i];
+    let v;
+    if (eq > 0) v = a.slice(eq + 1);
+    else if (BARE.has(k)) v = true;
+    else if (i + 1 < argv.length) v = argv[++i];
     else die(`--${k} needs a value`, 2);
+    // --choice is the one flag given more than once: each is a button in the question's box.
+    if (k === 'choice') (opt.choice ||= []).push(v); else opt[k] = v;
   }
   return { pos, opt };
 }
@@ -191,9 +194,9 @@ async function main() {
     case 'remove': case 'rm': say((await post('remove', { slug: await slugOf(a1) })).text); return;
     case 'ask': {
       const question = pos.slice(1).join(' ').trim();
-      if (!question) die('fleet-ghost ask [--key "friendly name"] "the question"', 2);
+      if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…"] "the question"', 2);
       if (!by() && !opt.ghost) die('which ghost asks? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
-      const j = await post('ask', { question, ...(opt.key !== undefined ? { key: opt.key } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
+      const j = await post('ask', { question, ...(opt.key !== undefined ? { key: opt.key } : {}), ...(opt.choice ? { choices: opt.choice } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
       say(j.text);
       return;
     }

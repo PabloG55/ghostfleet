@@ -164,6 +164,11 @@ chat, with one input, **Send** beside it and **Skip** under it, and then ends it
 
 - A **plain answer** is sent to the ghost as the owner's next message. The box gives way to the
   answer, in the owner's own words, and the message itself is not shown twice.
+- **Choices** (`ask --choice "Save it in my notes" --choice "Read the orders too" "Which did you
+  mean?"`, two to five, a few words each) are buttons above the input, whose placeholder becomes
+  "Something else", and there is no Skip. A tap is the answer: the card settles on the picked one
+  at once and the ghost gets it as the owner's message. A question that numbers its own options
+  ("1) … 2) …") is refused with the way to say it as choices, and a key is never a choice.
 - A **key** (`ask --key "Weather key"`) is asked in a masked input, with **Show** and "Kept on
   this computer, never in the chat". The value goes straight into the
   [secret store](OPERATIONS.md#secrets-ask-in-a-modal-use-by-name) of the ghosts' profile, under a name made from the label
@@ -222,6 +227,7 @@ fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16
 fleet-ghost routine remove <ghost> <id>
 fleet-ghost heartbeat <ghost> <minutes|off>
 fleet-ghost ask [--key "Weather key"] "What is the address of the weather service?"   # from the ghost's own session
+fleet-ghost ask --choice "Every morning" --choice "Every evening" "When should I read it?"
 fleet-ghost start <ghost>
 fleet-ghost remove <ghost>
 ```

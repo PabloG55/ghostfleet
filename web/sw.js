@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 2be971d43051
+// CLIENT-HASH: f4e441d8ddf6
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -538,7 +538,9 @@
 // Every day at 08:00", "Ghost asked Today Reader to check the Today service") instead of their
 // message with fleet-send's preamble in it, and shows a ghost's plain line under its name instead
 // of its instructions. A phone on v134 draws those turns as before until it is relaunched.
-const VERSION = 'ghostfleet-v135';
+// v136 draws a ghost's choices as buttons in its question box, a tap being the answer. A phone on
+// v135 shows such a question with its box only, which still answers it, until it is relaunched.
+const VERSION = 'ghostfleet-v136';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

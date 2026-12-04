@@ -1072,6 +1072,7 @@ export default {
   "ghosts.start": "Start",
   "ghosts.starting": "Starting…",
   "ghosts.started": "{name} is starting.",
+  "ghosts.ask.other": "Something else",
   "ghosts.edit": "Edit",
   "ghosts.event.asked": "{from} asked {to} to {what}",
   "ghosts.event.askedPlain": "{from} sent {to} a request",
