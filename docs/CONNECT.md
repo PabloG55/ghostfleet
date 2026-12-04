@@ -109,6 +109,13 @@ Content-Type: application/json
 - **`base_url` is opaque.** The app sends every later request to `base_url` + the route, and
   never builds the address itself. For a session on this machine it is this server's
   address. For one on a paired machine it is `<this server>/host/<machine>` (section 6).
+- **`base_url` never ends in `/`**, wherever it is handed out: the setup link Settings opens,
+  `/api/connect/apps`, and this response. An origin configured with a trailing slash is
+  trimmed when the base is built. An app that adds a slash of its own anyway is still
+  served: a doubled slash where the base meets the route (`<base_url>//api/connect/agent`,
+  `<this server>/host/billing-svc//api/connect/agent`, `<base>//connect?…`) is folded to one
+  before the request is parsed, so it reaches the same route with the same answer. Only that
+  junction is folded. A doubled slash anywhere else in a path is not.
 
 ## 4. Using it: `GET /api/connect/agent`
 
