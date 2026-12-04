@@ -33176,6 +33176,22 @@ else
   cgg "$(cj Bash '{"command":"ls"}')" cf-acme-web master
   is "...nor the same name on another socket"             "0" "$CRC"
 
+  # ── a tmux that does not answer ──
+  # A session renamed since it started exports its OLD name, so when the live read fails the
+  # slot is a guess, and a guess that finds no mark must not allow the call.
+  CTF="$CG/notmux"; mkdir -p "$CTF" "$CG/tmux-ok"
+  printf '#!/bin/sh\nexit 1\n' > "$CTF/tmux"; printf '#!/bin/sh\necho w1\n' > "$CG/tmux-ok/tmux"
+  chmod +x "$CTF/tmux" "$CG/tmux-ok/tmux"
+  cgt() { printf '%s' "$(cj Bash '{"command":"ls"}')" | env HOME="$CG" PATH="$1:$PATH" TMUX="$CG/cf-acme-api,1,0" TMUX_PANE=%1 \
+            CLAUDE_FLEET_DIR="$CF" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT="${2-w1}" \
+            bash "$ROOT/hooks/fleet-telegram-guard.sh" >/dev/null 2>&1; echo $?; }
+  is "a renamed session whose tmux read fails is refused while a mark stands" "2" "$(cgt "$CTF")"
+  is "...as is one with no name to fall back on"          "2" "$(cgt "$CTF" '')"
+  is "...while a tmux that names another session is not held" "0" "$(cgt "$CG/tmux-ok")"
+  rm -f "$CM"
+  is "...and with no mark on the socket a failed read refuses nothing" "0" "$(cgt "$CTF")"
+  cgmark
+
   # ── fail closed ──
   printf 'not json\n' > "$CM"
   c_ok "a mark that does not parse still lets ToolSearch run" ToolSearch '{"query":"x"}'
