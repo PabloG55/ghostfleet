@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # hooks/fleet-telegram-guard.sh — PreToolUse: a turn the owner started from Telegram runs
-# only the tools the channel allows.
+# only the tools the channel allows, and a turn a connected app started runs only what the
+# app's scope names.
+#
+# TWO KINDS OF MARK, ONE HOOK. The second door is a connected app (docs/CONNECT.md): its turn
+# is marked <fleet dir>/<sock>.<slot>.app, and lib/connect-guard.mjs decides its calls. It
+# lives here rather than in a hook of its own so that the question every tool call in every
+# session pays for is asked once, by one process, and so the wiring install.sh writes for
+# Claude Code and for codex covers both kinds without a change.
 #
 # THE CHANNEL IS A DOOR INTO A SESSION FROM A PHONE, and the owner decided what may come
 # through it: an allowlist, not full power. A Telegram message is words from a device that
@@ -313,14 +320,51 @@ esac
 input="$(cat)"
 [ -n "$SOCK" ] || exit 0
 # The free question first: a mark or an armed address anywhere on this socket.
-_any=0
-for f in "$FLEET_DIR/$SOCK".*.telegram "$FLEET_DIR/$SOCK".*.reply-to.armed; do
-  [ -e "$f" ] && { _any=1; break; }
-done
-[ "$_any" = 1 ] || exit 0
+#
+# ONE PASS OVER THE DIRECTORY, IN THE C LOCALE. Each glob is a read of the whole fleet dir with
+# a match per entry, and under a UTF-8 locale bash 3.2 matches by character: measured on a
+# 2100-entry dir, 1.8 ms a glob, so the two this had were 4 to 5 ms of every tool call in every
+# session, and a third kind of mark would have been another 1.8. One glob for the socket, read
+# bytewise and sorted by `case`, is 0.9 ms for all three. The case patterns are the globs they
+# replace, so the same names pass. (`local LC_ALL` is put back when the function returns.)
+#   An app's mark is the name ending in exactly `.app`: connect-turns keeps `.app.armed` and
+# `.app-next` beside it, and neither is a turn. A mark that is a dangling link still counts, so
+# it reaches the check below and is refused as unreadable rather than skipped.
+marked() {
+  local LC_ALL=C f
+  for f in "$FLEET_DIR/$SOCK".*; do
+    case "$f" in
+      "$FLEET_DIR/$SOCK".*.telegram|"$FLEET_DIR/$SOCK".*.reply-to.armed|"$FLEET_DIR/$SOCK".*.app)
+        { [ -e "$f" ] || [ -L "$f" ]; } && return 0 ;;
+    esac
+  done
+  return 1
+}
+marked || exit 0
 
 SLOT="$(slot)"
 [ -n "$SLOT" ] || exit 0
+
+# ── A TURN A CONNECTED APP STARTED (docs/CONNECT.md) ─────────────────────────
+# The app's scope is decided in lib/connect-guard.mjs: realpath, a walk of a searched folder
+# and a glob that is not bash's are easier to get right there than here, and the node start
+# it costs is paid only by a call in an app turn. Anything but its own allow is a refusal: no
+# node, a missing file, a crash. A call it allows still has to pass the Telegram list below
+# when that turn is marked too, so two marks never add up to more than either allows.
+APPMARK="$FLEET_DIR/$SOCK.$SLOT.app"
+if [ -e "$APPMARK" ] || [ -L "$APPMARK" ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    printf '%s\n' "[fleet] This turn was started by a connected app, and this machine has no node, so the call cannot be checked. Answer in words with what you have." >&2
+    exit 2
+  fi
+  printf '%s' "$input" | node "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/connect-guard.mjs" "$APPMARK"
+  _arc=$?
+  if [ "$_arc" != 0 ]; then
+    [ "$_arc" = 2 ] || printf '%s\n' "[fleet] This turn was started by a connected app, and its check could not run (status $_arc), so the call is refused. Answer in words with what you have." >&2
+    exit 2
+  fi
+fi
+
 ACTIVE=0
 [ -f "$FLEET_DIR/$SOCK.$SLOT.telegram" ] && ACTIVE=1
 if [ "$ACTIVE" = 0 ] && [ -f "$FLEET_DIR/$SOCK.$SLOT.reply-to.armed" ] && [ -f "$FLEET_DIR/$SOCK.$SLOT.reply-to" ]; then

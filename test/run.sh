@@ -32992,6 +32992,212 @@ else
   skip "a Telegram turn is marked at its prompt and unmarked at its end" "jq missing, or mktemp not available"
 fi
 
+# ── connected apps: what a turn an app started may use ───────────────────────
+# A turn a connected app started is marked <fleet dir>/<sock>.<slot>.app, and the PreToolUse
+# guard holds it to the app's scope (lib/connect-guard.mjs, docs/CONNECT.md). The marks are
+# built by hand: what writes them is another group's business. Every refusal sits beside the
+# nearest thing that is allowed, so a guard that refuses everything goes as red as one that
+# refuses nothing.
+group "connected apps: a turn may only use its scope"
+cgclean() { local r="${TMPDIR:-/tmp}"; r="${r%/}"; [ -n "$r" ] || r=/tmp
+            case "$1" in "$r"/?*|/tmp/?*|/private/tmp/?*) rm -rf "${1:?}" ;;
+              *) printf '  not removing %s: it is not under %s\n' "$1" "$r" >&2 ;; esac; }
+if ! command -v jq >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+  skip "connected apps: a turn may only use its scope" "jq or node is not installed"
+elif ! CG0="$(mktemp -d)" || [ ! -d "$CG0" ]; then
+  skip "connected apps: a turn may only use its scope" "mktemp not available"
+else
+  # Physical, so the paths below are the ones the guard resolves to (/tmp is a link on macOS).
+  # The removal at the end takes the path mktemp gave, which is the one under $TMPDIR.
+  CG="$(cd "$CG0" && pwd -P)"
+  CF="$CG/fleet"; CN="$CG/notes"; CK="$CG/skills/acme-docs"; CO="$CG/other"
+  mkdir -p "$CF" "$CN" "$CK/ref" "$CO" "$CK-evil"
+  printf 'notes\n' > "$CN/acme.md"; printf 'private\n' > "$CN/private.md"
+  printf 'guide\n' > "$CK/SKILL.md"; printf 'ref\n' > "$CK/ref/one.md"
+  printf 'secret\n' > "$CO/secret.md"; printf 'x\n' > "$CK-evil/x.md"
+  CM="$CF/cf-acme-api.master.app"
+  # The shape of the real scope: one MCP under two spellings, its sign-in finish denied, a
+  # notes file and a skill's folder to read, and that skill.
+  cgmark() { jq -nc --arg n "$CN/acme.md" --arg k "$CK" '{client:"acme-web",turn:"t_1",
+               allow:{tools:["mcp__acme_docs__*","mcp__claude_ai_Acme_Docs__*"],deny:["*__complete_authentication"],
+                      read:[$n,$k],skills:["acme-docs"]}}' > "$CM"; }
+  # One call through the guard, as Claude Code makes it: CRC is its status, COUT its stderr.
+  cgg() { COUT="$(printf '%s' "$1" | env -u TMUX -u TMUX_PANE HOME="$CG" CLAUDE_FLEET_DIR="$CF" \
+            CLAUDE_FLEET_SOCK="${2:-cf-acme-api}" CLAUDE_FLEET_SLOT="${3:-master}" \
+            bash "$ROOT/hooks/fleet-telegram-guard.sh" 2>&1 >/dev/null)"; CRC=$?; }
+  # A payload: tool, input, and the cwd Claude Code reports (outside every root unless given).
+  cj() { local i="${2:-}"; [ -n "$i" ] || i='{}'
+         jq -nc --arg t "$1" --argjson i "$i" --arg c "${3:-$CO}" \
+           '{hook_event_name:"PreToolUse",session_id:"cg-1",cwd:$c,tool_name:$t,tool_input:$i}'; }
+  c_ok() { cgg "$(cj "$2" "${3:-}" "${4:-}")"; is "$1" "0" "$CRC"; }
+  c_no() { cgg "$(cj "$2" "${3:-}" "${4:-}")"; is "$1" "2" "$CRC"; }
+  cread() { jq -nc --arg p "$1" '{file_path:$p}'; }
+  cpath() { jq -nc --arg p "$1" --arg g "${2:-x}" '{pattern:$g,path:$p}'; }
+  csays() { grep -qF -- "$1" <<< "$COUT" && echo yes || echo no; }
+
+  c_ok "with no mark, the guard does nothing"            Bash '{"command":"ls"}'
+  # connect-turns keeps its own bookkeeping beside the mark; neither file is a turn.
+  printf '{}\n' > "$CM.armed"; : > "$CF/cf-acme-api.master.app-next"
+  c_ok "...and the files connect-turns keeps beside it are not a mark" Bash '{"command":"ls"}'
+
+  # ── the tools ──
+  cgmark
+  c_ok "an app turn runs an MCP tool its scope names"     mcp__acme_docs__search '{"q":"squat"}'
+  c_ok "...under the connector's spelling too"            mcp__claude_ai_Acme_Docs__search '{}'
+  c_ok "...and the MCP's sign-in"                         mcp__acme_docs__authenticate '{}'
+  c_no "...but not its complete_authentication"           mcp__acme_docs__complete_authentication '{"callback_url":"http://localhost:1/cb"}'
+  is   "...saying the scope denies it"                    "yes" "$(csays 'is denied by the app')"
+  c_no "...under either spelling"                         mcp__claude_ai_Acme_Docs__complete_authentication '{}'
+  c_no "another MCP's tool is refused"                    mcp__acme_web__search '{}'
+  c_no "a shell call is refused"                          Bash '{"command":"ls"}'
+  is   "...saying what the turn may use"                  "yes" "$(csays 'This turn may use: ToolSearch; MCP tools matching mcp__acme_docs__*, mcp__claude_ai_Acme_Docs__* (never *__complete_authentication)')"
+  is   "...the folders it may read"                       "yes" "$(csays "Read, Glob, Grep and LS on $CN/acme.md, $CK")"
+  is   "...naming the app and its turn"                   "yes" "$(csays 'the connected app acme-web (turn t_1)')"
+  is   "...and to answer in words"                        "yes" "$(csays 'answer in words')"
+  c_no "a write is refused, even inside a read root"      Write "$(jq -nc --arg p "$CK/new.md" '{file_path:$p,content:"x"}')"
+  rcs=""; for t in Edit MultiEdit NotebookEdit Agent Task WebFetch WebSearch TodoWrite AskUserQuestion; do
+    cgg "$(cj "$t" "$(cread "$CK/SKILL.md")")"; rcs="$rcs$CRC "; done
+  is   "...and so is every other built-in tool"           "2 2 2 2 2 2 2 2 2 " "$rcs"
+  c_ok "ToolSearch runs"                                  ToolSearch '{"query":"select:mcp__acme_docs__search"}'
+
+  # ── Read ──
+  c_ok "Read runs on a file under a read root"            Read "$(cread "$CK/ref/one.md")"
+  c_ok "...and on a root that is a file"                  Read "$(cread "$CN/acme.md")"
+  c_no "...but not on the file beside that one"           Read "$(cread "$CN/private.md")"
+  c_no "a '..' out of a root is refused"                  Read "$(cread "$CK/../../other/secret.md")"
+  is   "...saying to drop it"                             "yes" "$(csays "has a '..' in it")"
+  c_no "...and one that stays inside, which two readers can resolve differently" Read "$(cread "$CK/ref/../SKILL.md")"
+  c_no "an absolute path elsewhere is refused"            Read "$(cread "$CO/secret.md")"
+  is   "...saying it is outside what the turn may read"   "yes" "$(csays 'is outside what this turn may read')"
+  c_no "...and a sibling that only shares the prefix"     Read "$(cread "$CK-evil/x.md")"
+  c_no "...and a relative path"                           Read "$(cread "skills/acme-docs/SKILL.md")"
+  c_no "...and a file that does not exist"                Read "$(cread "$CK/nope.md")"
+  c_no "...and a call with no path"                       Read '{}'
+  ln -s "$CO/secret.md" "$CK/leak.md"; ln -s "$CO" "$CK/out"
+  c_no "a symlink out of a root is refused"               Read "$(cread "$CK/leak.md")"
+  c_no "...and a file under a symlinked folder out of it" Read "$(cread "$CK/out/secret.md")"
+  rm -f "$CK/leak.md" "$CK/out"
+  ln -s "$CK" "$CO/in"
+  c_ok "...while a link from outside INTO a root lands inside, and runs" Read "$(cread "$CO/in/SKILL.md")"
+  rm -f "$CO/in"
+
+  # ── Grep, Glob, LS ──
+  c_ok "Grep with no path runs when the cwd is in a root" Grep '{"pattern":"x"}' "$CK"
+  c_no "...and is refused when the cwd is not"            Grep '{"pattern":"x"}' "$CO"
+  is   "...saying it searches the working directory"      "yes" "$(csays 'searches the working directory')"
+  cgg "$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Grep",tool_input:{pattern:"x"}}')"
+  is   "...and when the call names no cwd at all"         "2" "$CRC"
+  c_no "Glob with no path is held to the cwd too"         Glob '{"pattern":"*.md"}' "$CO"
+  c_ok "Grep in a root runs"                              Grep "$(cpath "$CK")"
+  c_no "...not outside it"                                Grep "$(cpath "$CO")"
+  c_ok "Glob with a relative pattern in a root runs"      Glob "$(cpath "$CK" '**/*.md')"
+  c_no "...an absolute pattern is refused"                Glob "$(cpath "$CK" "$CO/*.md")"
+  c_no "...and one with a '..'"                           Glob "$(cpath "$CK" '../../other/*')"
+  c_no "Grep's glob is held the same way"                 Grep "$(jq -nc --arg p "$CK" '{pattern:"x",path:$p,glob:"../*"}')"
+  c_ok "LS of a root runs"                                LS "$(jq -nc --arg p "$CK" '{path:$p}')"
+  c_no "...not of anywhere else"                          LS "$(jq -nc --arg p "$CO" '{path:$p}')"
+  # A search reads everything under its folder, so a link in there is a path it touches.
+  ln -s "$CO" "$CK/ref/out"
+  c_no "a folder holding a link out of the roots cannot be searched" Grep "$(cpath "$CK" secret)"
+  is   "...naming the link"                               "yes" "$(csays "$CK/ref/out")"
+  c_no "...nor globbed"                                   Glob "$(cpath "$CK" '**/*')"
+  c_no "...nor searched as the cwd"                       Grep '{"pattern":"x"}' "$CK"
+  c_ok "...while a file in it can still be searched"      Grep "$(cpath "$CK/SKILL.md")"
+  rm -f "$CK/ref/out"; ln -s "$CN/acme.md" "$CK/ref/notes.md"
+  c_ok "a link that lands in another root is fine"        Grep "$(cpath "$CK")"
+  rm -f "$CK/ref/notes.md"
+
+  # ── Skill ──
+  c_ok "an allowed skill runs"                            Skill '{"skill":"acme-docs"}'
+  c_no "...another skill is refused"                      Skill '{"skill":"release-notes"}'
+  c_no "...and so is a call whose two names disagree"     Skill '{"skill":"acme-docs","command":"release-notes"}'
+
+  # ── whose turn ──
+  cgg "$(cj Bash '{"command":"ls"}')" cf-acme-api w1
+  is "another session on the socket is not held"          "0" "$CRC"
+  cgg "$(cj Bash '{"command":"ls"}')" cf-acme-web master
+  is "...nor the same name on another socket"             "0" "$CRC"
+
+  # ── fail closed ──
+  printf 'not json\n' > "$CM"
+  c_ok "a mark that does not parse still lets ToolSearch run" ToolSearch '{"query":"x"}'
+  c_no "...and refuses the scope's own MCP tool"          mcp__acme_docs__search '{}'
+  is   "...saying the record could not be read"           "yes" "$(csays 'could not be read, so nothing but ToolSearch')"
+  c_no "...and a read inside a root"                      Read "$(cread "$CK/SKILL.md")"
+  printf '{"client":"acme-web","turn":"t_2"}\n' > "$CM"
+  c_no "a mark with no allow refuses"                     mcp__acme_docs__search '{}'
+  # What connect-turns writes for an [app:…] prompt it did not deliver.
+  printf '{"client":"acme-web","turn":"t_3","allow":{"tools":[],"deny":[],"read":[],"skills":[]}}\n' > "$CM"
+  c_no "an empty scope allows nothing, not everything"    mcp__acme_docs__search '{}'
+  c_no "...no read"                                       Read "$(cread "$CK/SKILL.md")"
+  c_no "...no skill"                                      Skill '{"skill":"acme-docs"}'
+  c_ok "...and ToolSearch"                                ToolSearch '{}'
+  jq -nc --arg k "$CK" '{allow:{tools:["mcp__acme_docs__*"],deny:"*__complete_authentication",read:[$k]}}' > "$CM"
+  c_no "a deny that is not a list does not become 'deny nothing'" mcp__acme_docs__complete_authentication '{}'
+  c_no "...the whole mark is refused instead"             mcp__acme_docs__search '{}'
+  printf '{"allow":{"tools":["mcp__acme_docs__*"]}}\n{"allow":{"tools":["*"]}}\n' > "$CM"
+  c_no "two records in one mark are refused"              mcp__acme_docs__search '{}'
+  : > "$CM"
+  c_no "...and so is an empty mark"                       mcp__acme_docs__search '{}'
+  rm -f "$CM"; ln -s "$CG/nowhere" "$CM"
+  c_no "a mark that is a dangling link still holds the turn" Bash '{"command":"ls"}'
+  rm -f "$CM"
+
+  # ── a scope written too wide ──
+  jq -nc --arg k "$CK/**" --arg h "$CG" '{client:"acme-web",allow:{tools:["*"],deny:[],read:[$k,$h],skills:[]}}' > "$CM"
+  c_ok "a scope of * runs any MCP tool"                   mcp__acme_web__search '{}'
+  c_no "...but never the fleet's own"                     mcp__ghostfleet__fleet_send '{"session":"w1","prompt":"x"}'
+  is   "...saying so"                                     "yes" "$(csays "the fleet's own tools")"
+  c_no "...and it opens no built-in tool"                 Bash '{"command":"ls"}'
+  c_no "a read root at \$HOME covers nothing"             Read "$(cread "$CO/secret.md")"
+  c_ok "...while a root written as <folder>/** is that folder" Read "$(cread "$CK/SKILL.md")"
+
+  # ── a Telegram mark on the same turn: a call must pass both ──
+  cgmark; mkdir -p "$CG/.config/ghostfleet/telegram"
+  printf '%s\n' "$CG/.config/ghostfleet/telegram" > "$CF/cf-acme-api.master.telegram"
+  c_no "with a Telegram mark too, a fleet tool Telegram allows is still refused" mcp__ghostfleet__fleet_spawn '{"name":"w2"}'
+  c_no "...and an MCP tool the app allows and Telegram does not" mcp__acme_docs__search '{}'
+  c_ok "...while a read both allow runs"                  Read "$(cread "$CK/SKILL.md")"
+  rm -f "$CF/cf-acme-api.master.telegram"
+
+  # ── when the check cannot run, the call does not either ──
+  CNN="$CG/nonode"; mkdir -p "$CNN"
+  for t in cat dirname tmux; do p="$(command -v "$t")" && ln -s "$p" "$CNN/$t"; done
+  CBASH="$(command -v bash)"
+  COUT="$(printf '%s' "$(cj mcp__acme_docs__search '{}')" | env -u TMUX -u TMUX_PANE PATH="$CNN" HOME="$CG" \
+            CLAUDE_FLEET_DIR="$CF" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master \
+            "$CBASH" "$ROOT/hooks/fleet-telegram-guard.sh" 2>&1 >/dev/null)"; CRC=$?
+  is "without node, an app turn's call is refused"        "2" "$CRC"
+  is "...and it says why"                                 "yes" "$(csays 'has no node')"
+  # A runtime that has the hook but not the check beside it: node fails to load it.
+  mkdir -p "$CG/rt/hooks"; cp "$ROOT/hooks/fleet-telegram-guard.sh" "$CG/rt/hooks/"
+  COUT="$(printf '%s' "$(cj mcp__acme_docs__search '{}')" | env -u TMUX -u TMUX_PANE HOME="$CG" \
+            CLAUDE_FLEET_DIR="$CF" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master \
+            bash "$CG/rt/hooks/fleet-telegram-guard.sh" 2>&1 >/dev/null)"; CRC=$?
+  is "a hook whose check is missing refuses"              "2" "$CRC"
+  is "...saying the check could not run"                  "yes" "$(csays 'its check could not run')"
+
+  # ── codex: the bridge hands every PreToolUse to the same guard ──
+  cxg() { COUT="$(jq -c --arg n "$1" --argjson i "$2" '.tool_name = $n | .tool_input = $i' "$FIX/codex-hook-pre-tool-use.json" \
+            | env -u TMUX -u TMUX_PANE HOME="$CG" CLAUDE_CONFIG_DIR="$CG/.claude-personal" CLAUDE_FLEET_DIR="$CF" \
+                  CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master \
+                  bash "$ROOT/hooks/codex-fleet-event.sh" PreToolUse 2>&1 >/dev/null)"; CRC=$?; }
+  cxg mcp__acme_docs__search '{}'
+  is "codex: an app turn runs the scope's MCP tool"       "0" "$CRC"
+  cxg Bash '{"command":"ls"}'
+  is "...its shell is refused, by exit 2"                 "2" "$CRC"
+  is "...with the reason on stderr"                       "yes" "$(csays 'This turn was started by the connected app acme-web')"
+  cxg apply_patch '{"command":"*** Begin Patch\n*** Add File: notes.md\n+x\n*** End Patch"}'
+  is "...and so is a patch"                               "2" "$CRC"
+
+  # What the turn may use, for whoever tells the turn before it starts.
+  is "--may says it in one line"                          "yes" \
+     "$(grep -qF 'MCP tools matching mcp__acme_docs__*' <<< "$(HOME="$CG" node "$ROOT/lib/connect-guard.mjs" --may "$CM")" && echo yes || echo no)"
+  rm -f "$CM" "$CM.armed" "$CF/cf-acme-api.master.app-next"
+  c_ok "and once the mark is gone, the session's tools are its own again" Bash '{"command":"ls"}'
+  cgclean "$CG0"
+fi
+
 # ── Telegram: what a reply looks like on the phone ───────────────────────────
 group "a Telegram reply is markdown made readable, split under the limit"
 tgclean() { local r="${TMPDIR:-/tmp}"; r="${r%/}"; [ -n "$r" ] || r=/tmp
