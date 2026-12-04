@@ -10521,6 +10521,11 @@ is "the matrix workflow is not re-run by an edit" "" "${wfm# }"
 is "...and pr-text still is"                      "pr-text.yml" "${wfe# }"
 is "...and the matrix is not skipped by an if on the event" "no" \
    "$(grep -qE "if:.*(action|event).*edited" "$ROOT/.github/workflows/test.yml" && echo yes || echo no)"
+is "a rerun replaces the shard's stale group record" "true" \
+   "$(awk '
+     /^      - name:/ {record = ($0 ~ /Keep the record of the groups this shard ran$/)}
+     record && /^          overwrite:/ {print $2}
+   ' "$ROOT/.github/workflows/suite-shard.yml")"
 
 group "nothing a checkout makes for itself is tracked"
 # A WORKTREE'S node_modules IS A SYMLINK, and `.gitignore` said `node_modules/`. A trailing

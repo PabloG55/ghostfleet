@@ -155,5 +155,7 @@ jobs:
         with:
           name: groups-run-${{ inputs.os }}-${{ matrix.shard }}-of-${{ strategy.job-total }}
           path: ${{ runner.temp }}/groups-run.txt
+          # A timed-out shard leaves a partial record; replace it on rerun so the verdict cannot read stale groups.
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
