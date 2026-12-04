@@ -560,6 +560,56 @@ _bg_running() {
   return 0
 }
 
+# A CONNECTED APP'S TURN IS OVER (see its mark, in the prompt block below): its answer, or
+# why there is none, goes where lib/connect-turns.mjs reads it, and the mark goes with it.
+# $1 is the failure to record, or empty on a Stop, when the turn's FINAL message is the
+# answer: whole, not the 220-character excerpt an inbox row carries. Read the way the
+# Telegram reply is read below, and for the same reasons: scoped to the transcript after
+# this turn's own prompt, so an earlier turn's message cannot be taken for it; grouped by
+# message id, because one message's text blocks are separate lines there; and retried,
+# because the final message can land in the same second the Stop hook runs. A turn with no
+# armed record was never this app's to answer (a forged prefix): its mark goes, nothing more.
+_app_end() {
+  local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n _try _from
+  if [ -f "$m.armed" ]; then
+    IFS=$'\x1f' read -r a_start a_turn a_dir a_extra < "$m.armed" 2>/dev/null
+    case "$a_start" in ''|*[!0-9]*) a_start="" ;; esac
+    if [ -n "$a_start" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
+      a_n="$(wc -l < "$TRANSCRIPT" 2>/dev/null | tr -d '[:space:]')"
+      case "$a_n" in ''|*[!0-9]*) a_n=0 ;; esac
+      [ "$a_start" -gt "$a_n" ] && a_start=""
+    fi
+    if [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [ -z "$a_extra" ] \
+       && case "${a_dir:-}" in /?*) [ -d "$a_dir" ] ;; *) false ;; esac; then
+      if [ -z "$1" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
+        for _try in 1 2 3 4 5; do
+          if [ -n "$a_start" ]; then _from="+$(( a_start + 1 ))"; else _from="-400"; fi
+          a_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
+            | jq -Rc 'fromjson? // empty | select(.type == "assistant")
+                      | { id: (.message.id // ""),
+                          t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
+                      | select(.t | test("\\S"))' 2>/dev/null \
+            | jq -sr 'if length == 0 then empty
+                      else (last.id) as $i
+                        | (if $i == "" then [last] else map(select(.id == $i)) end)
+                        | map(.t) | join("\n\n") end' 2>/dev/null)"
+          [ -n "$a_txt" ] && break
+          sleep 0.2
+        done
+      fi
+      if [ -n "$a_txt" ]; then
+        jq -n --arg t "$a_txt" --argjson at "$now" '{state: "answered", text: $t, at: $at}'
+      else
+        jq -n --arg m "${1:-the turn ended without an answer}" --argjson at "$now" '{state: "failed", message: $m, at: $at}'
+      fi > "$a_dir/$a_turn.reply.json.tmp" 2>/dev/null \
+        && mv -f "$a_dir/$a_turn.reply.json.tmp" "$a_dir/$a_turn.reply.json" 2>/dev/null
+      rm -f "$a_dir/$a_turn.reply.json.tmp" 2>/dev/null
+    fi
+  fi
+  rm -f "$m" "$m.armed" 2>/dev/null
+  return 0
+}
+
 # --- a prompt typed into a RUNNING turn is the next task, not a replacement ----
 # Claude Code folds a message submitted mid-turn into the turn in progress, and the agent
 # reads it as a change of direction: task A is dropped for task B and nothing says so.
@@ -723,6 +773,58 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
       *) [ "${_mid:-0}" = 0 ] && rm -f "$_tgm" 2>/dev/null ;;
     esac
   fi
+  # ── A TURN A CONNECTED APP STARTED (lib/connect-turns.mjs) ────────────────────
+  # ARMED BY ITS OWN PROMPT AND NOTHING ELSE. The dispatcher hands a turn to fleet-send,
+  # which may hold it behind a turn already running, so the next Stop is not necessarily
+  # this turn's (CLAUDE.md, "A prompt sent to a busy session Stops the WRONG turn first").
+  # The prompt it delivers starts `[app:<client> <turn id>] `, and only the UserPromptSubmit
+  # carrying that prefix starts the turn: it takes the handoff the dispatcher left beside the
+  # session (.app-next: the turn, its client, the scope its token was granted, its files),
+  # writes the mark the guard holds the turn to (.app, one JSON line), and notes where in the
+  # transcript the turn begins (.app.armed), so its Stop reads this turn's answer and never an
+  # earlier one.
+  #   A PREFIX WITH NO HANDOFF THAT NAMES IT is still marked, and the mark allows nothing:
+  # typed by hand, delivered after the dispatcher gave the turn up, or forged inside some
+  # other text, it runs with no tools rather than with all of them. Nobody is waiting on its
+  # answer, so nothing is armed.
+  #   Like the Telegram mark: a prompt typed into the running app turn keeps it marked, and
+  # a new turn that is not the app's ends it, which is what an Esc (no Stop) needs; that turn
+  # is answered `failed`, since it will never end on its own.
+  if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
+    _apm="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app"
+    case "$_prompt" in
+      "[app:"*)
+        _apre='^\[app:([a-z0-9][a-z0-9_-]{0,63}) (t_[0-9a-z]{9}[0-9a-f]{16})\] '
+        _apc=""; _apt=""; _apa=""; _apd=""
+        if [[ "${_prompt%%$'\n'*}" =~ $_apre ]]; then _apc="${BASH_REMATCH[1]}"; _apt="${BASH_REMATCH[2]}"; fi
+        # A turn this one replaces without a Stop between them is over, unanswered.
+        [ "${_mid:-0}" = 0 ] && [ -f "$_apm" ] && _app_end "a new turn began before it answered"
+        if [ -n "$_apt" ] && [ -f "$_apm-next" ]; then
+          IFS=$'\x1f' read -r _apa _apd < <(jq -r --arg c "$_apc" --arg t "$_apt" '
+            select(.client == $c and .turn == $t and (.dir | type == "string" and startswith("/")))
+            | [(.allow // {} | {tools: (.tools // []), deny: (.deny // []), read: (.read // []), skills: (.skills // [])} | tojson), .dir]
+            | join("\u001f")' "$_apm-next" 2>/dev/null)
+        fi
+        if [ -n "$_apa" ] && [ -d "$_apd" ]; then
+          jq -cn --arg c "$_apc" --arg t "$_apt" --argjson a "$_apa" '{client: $c, turn: $t, allow: $a}' \
+            > "$_apm.tmp" 2>/dev/null && mv -f "$_apm.tmp" "$_apm" 2>/dev/null
+          _tl=0
+          [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && _tl="$(wc -l < "$TRANSCRIPT" 2>/dev/null | tr -d '[:space:]')"
+          case "$_tl" in ''|*[!0-9]*) _tl=0 ;; esac
+          printf '%s\x1f%s\x1f%s\n' "$_tl" "$_apt" "$_apd" > "$_apm.armed" 2>/dev/null
+          printf '{"at":%s}\n' "$now" > "$_apd/$_apt.running.tmp" 2>/dev/null \
+            && mv -f "$_apd/$_apt.running.tmp" "$_apd/$_apt.running" 2>/dev/null
+          rm -f "$_apm-next" 2>/dev/null
+        else
+          jq -cn --arg c "$_apc" --arg t "$_apt" '{client: $c, turn: $t, allow: {tools: [], deny: [], read: [], skills: []}}' \
+            > "$_apm.tmp" 2>/dev/null && mv -f "$_apm.tmp" "$_apm" 2>/dev/null
+          rm -f "$_apm.armed" 2>/dev/null
+          _dbg "UserPromptSubmit $SESSION: an [app:] prompt for '${_apt:-?}' with no handoff naming it — marked with nothing allowed"
+        fi ;;
+      "<task-notification>"*|"<local-command"*|"") ;;
+      *) [ "${_mid:-0}" = 0 ] && [ -f "$_apm" ] && _app_end "a new turn began before it answered" ;;
+    esac
+  fi
   if [ -n "$_prompt" ] && _recall_lead; then
     _rc="$(_know_recall "$_prompt")"
     [ -n "$_rc" ] && _ctx="${_ctx:+$_ctx
@@ -750,6 +852,13 @@ fi
 case "$EVENT" in Stop|StopFailure)
   [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] \
     && rm -f "$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.telegram" 2>/dev/null ;;
+esac
+# ...and so is a connected app's (see its mark above): its Stop carries the answer back.
+case "$EVENT" in
+  Stop)        [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] && [ -f "$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" ] \
+                 && _app_end "" ;;
+  StopFailure) [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] && [ -f "$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" ] \
+                 && _app_end "the turn failed before it answered" ;;
 esac
 
 # The resume turn's verdict, decided once, before the record is written: `resume` while it
