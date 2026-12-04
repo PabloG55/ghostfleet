@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" style="background:#0b0d10">
+<head>
+<meta charset="utf-8">
+<!-- The page a connected app opens to sign in (docs/CONNECT.md §1). Served by GET /connect only
+     after the server matched the app and its exact redirect to a registration; web/connect.js
+     asks again before it shows anything, because this file can come from a cache. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ghostfleet · connect</title>
+<meta name="theme-color" content="#0b0d10">
+<meta name="color-scheme" content="dark">
+<style>html,body{background:#0b0d10;color-scheme:dark;margin:0}</style>
+<link rel="stylesheet" href="./fonts/fonts.css">
+<link rel="stylesheet" href="./phone.css">
+<script type="module" src="./connect.js"></script>
+</head>
+<body class="connect-page">
+<main id="connect" class="connect auth" aria-live="polite"></main>
+<noscript><p class="err" style="padding:24px">This sign-in page needs JavaScript.</p></noscript>
+</body>
+</html>
