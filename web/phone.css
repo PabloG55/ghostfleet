@@ -290,6 +290,8 @@
 /* A choice answered is never taken away, so the message keeps its height: the one picked is marked
  * in the ghost's colour, and the rest are set back. */
 .ghost-chat .ghost-choice { min-height: 40px; }
+/* A ghost's choices are its words, a few each: tall enough to tap, and wrapped rather than cut. */
+.ghost-chat .ghost-picks .ghost-choice { min-height: 44px; white-space: normal; text-align: start; }
 .ghost-chat .ghost-choice.on { border-color: var(--hull); color: var(--white); background: color-mix(in srgb, var(--hull) 14%, transparent); }
 .ghost-chat .ghost-choice[aria-disabled=true] { cursor: default; }
 .ghost-chat .ghost-choice[aria-disabled=true]:not(.on) { opacity: .4; }
