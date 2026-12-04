@@ -45,7 +45,8 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { callToolAsync, projects, BIN, TOOLS } from '../mcp/fleet-dispatch.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
-import { fleetDirs as scanDirs, scanStatus, masterRecords } from '../lib/fleet-scan.mjs';
+import { current as currentModel } from '../lib/session-model.mjs';
+import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
@@ -1312,11 +1313,33 @@ function sessionModels(t, session) {
   // Bare -t: the name was held to the session charset above and cannot start with `+` or `_`.
   const launched = new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'show-environment', '-t', session, 'CLAUDE_FLEET_MODEL'],
     { encoding: 'utf8', timeout: 3000 }, (e, out) => resolve(e ? '' : String(out).trim().replace(/^CLAUDE_FLEET_MODEL=/, '').replace(/^-CLAUDE_FLEET_MODEL$/, ''))));
-  return Promise.all([models, launched]).then(([m, launchedModel]) => {
+  // WHAT IT RUNS ON NOW, as `fleet-model <session>` says it (lib/session-model.mjs current): the
+  // model its last reply came from, unless it started since, when the launch record says. `model`
+  // is the pin or what it was started with, which a session started on the profile default does
+  // not have, and which a /model typed in its pane has moved away from.
+  const launchRec = new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'show-environment', '-t', session, 'CLAUDE_FLEET_MODEL_LAUNCH'],
+    { encoding: 'utf8', timeout: 3000 }, (e, out) => resolve(e ? '' : String(out).trim().replace(/^CLAUDE_FLEET_MODEL_LAUNCH=/, '').replace(/^-CLAUDE_FLEET_MODEL_LAUNCH$/, ''))));
+  // Its conversation from the newest of its session records, read, never asked of a command:
+  // fleet-hibernate --resolve would say it too, and corrects the record while it does.
+  let tr = '';
+  try {
+    const dir = path.join(t.cfg, 'fleet');
+    let best = null;
+    for (const n of fs.readdirSync(dir)) {
+      if (!n.endsWith('.json') || n.startsWith('.')) continue;
+      let j; try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
+      if (j && j.sock === t.sock && j.slot === session && (!best || (Number(j.ts) || 0) > (Number(best.ts) || 0))) best = j;
+    }
+    if (best) tr = transcriptOf(best, t.cfg);
+  } catch {}
+  return Promise.all([models, launched, launchRec]).then(([m, launchedModel, launch]) => {
     const agent = /^[a-z0-9_-]+$/.test(read('agent')) ? read('agent') : 'claude';
     const pin = read('model');
     const wish = /^([a-z0-9_-]+)(?::([A-Za-z0-9._[\]-]+))?$/.exec(read('switch'));
-    return { models: m, agent, model: (agent === 'claude' && pin) || launchedModel || null,
+    let now = null;
+    try { now = currentModel(tr && fs.existsSync(tr) ? tr : '-', launch).model || null; } catch {}
+    if (!now && agent === 'claude') try { now = JSON.parse(fs.readFileSync(path.join(t.cfg, 'settings.json'), 'utf8')).model || null; } catch {}
+    return { models: m, agent, model: (agent === 'claude' && pin) || launchedModel || null, now,
              switching: wish ? { agent: wish[1], model: wish[2] || null } : null, failed: read('switch-failed') || null };
   });
 }

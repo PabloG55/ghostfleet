@@ -25,6 +25,7 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-'))
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts');
+const MODELED = path.join(tmp, 'modeled');
 const RAN = path.join(tmp, 'ran'), FOUND = path.join(tmp, 'found'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
 const PAGES = path.join(tmp, 'pages');
 const CFG = path.join(HOME, '.config/ghostfleet');
@@ -100,6 +101,8 @@ try {
     fs.writeFileSync(path.join(RT, 'bin', cmd), `#!/bin/sh\nprintf '%s %s\\n' '${cmd}' "$*" >> '${RAN}'\n${cmd === 'fleet-companion' ? `command -v fleet-ghost >> '${FOUND}'\n` : ''}case "$*" in *'--as spare-gull '*) echo "${cmd}: FAILED — 'spare-gull' stopped on the folder-trust dialog" >&2; exit 1 ;; esac\necho 'ok'\n`, { mode: 0o755 });
   }
   // A send that arrives: what a heartbeat and a routine do, recorded on a log of its own.
+  // fleet-model: the models it would take, and every move asked of it, recorded.
+  fs.writeFileSync(path.join(RT, 'bin', 'fleet-model'), `#!/bin/sh\ncase "$*" in *--models*) echo '{"claude":[{"id":"opus","name":"Opus"},{"id":"sonnet","name":"Sonnet"},{"id":"haiku","name":"Haiku"}]}'; exit 0 ;; esac\nprintf '%s\\n' "$*" >> '${MODELED}'\necho 'fleet-model: it moves when its turn ends'\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${SENT}'\necho 'fleet-send: delivered'\n`, { mode: 0o755 });
   // A transcript is a file this writes (PAGES/<session>.json), served as fleet-read --json serves one.
   fs.mkdirSync(PAGES);
@@ -702,11 +705,55 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test(document.querySelector('.modal')?.textContent || '')));
   const confirm = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim());
   is('Edit: name, colour and what it does; no checkbox, no schedule; Remove asks first',
-     [['Name', 'Color', 'What it does'], 0, false, ['Remove this ghost'], true], [...form, /Remove Steady Heron\?/.test(confirm || '')]);
-  for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
+     [['Name', 'Color', 'Model', 'What it does'], 0, false, ['Remove this ghost'], true], [...form, /Remove Steady Heron\?/.test(confirm || '')]);
+  const closeModals = async () => { for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
     await browser.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     await sleep(250);
+  } };
+  await closeModals();
+  // The model: three plain words over their models' names, the one it runs on lit, and a move only
+  // when another is picked. Steady Heron is at work, so the move is said to come when it finishes.
+  fs.writeFileSync(path.join(FLEET, 'cf-ghosts.steady-heron.model'), 'sonnet\n');
+  const openEdit = async () => {
+    await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+    await until(() => browser.evaluate(() => document.querySelector('.ghost-form .ghost-tiers [aria-checked=true]')?.textContent || ''), 10000);
+  };
+  const tiers = () => browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
+    [...f.querySelectorAll('.ghost-tiers button')].map(b => [...b.children].map(x => x.textContent.trim()).join(' ')),
+    f.querySelector('.ghost-tiers [aria-checked=true] span')?.textContent.trim() ?? null,
+    f.querySelector('.ghost-model-later')?.textContent.trim() ?? null,
+    [...f.querySelectorAll('legend, label > span:first-child')].map(x => x.textContent.trim()).filter(Boolean)]; });
+  await openEdit();
+  const m0 = await tiers();
+  is('Edit: the model between the colour and what it does, three words over their models, the one it runs on lit',
+     [['Fast Haiku', 'Balanced Sonnet', 'Smartest Opus'], 'Balanced', '', ['Name', 'Color', 'Model', 'What it does']], m0);
+  await browser.evaluate(() => document.querySelector('.ghost-form button[type=submit]')?.click());
+  await until(() => browser.evaluate(() => !document.querySelector('.ghost-form')), 8000);
+  is('...Save with the same one lit asks no move', null, read(MODELED));
+  await openEdit();
+  await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-tiers button')].find(b => /Fast/.test(b.textContent)).click());
+  await sleep(150);
+  const m1 = await tiers();
+  const saveOk = await browser.evaluate(() => !document.querySelector('.ghost-form button[type=submit]')?.disabled);
+  is('...another picked while it works: says it changes when it finishes, and Save is not held back',
+     ['Fast', "Changes when Steady Heron finishes what it's doing", true], [m1[1], m1[2], saveOk]);
+  await browser.evaluate(() => document.querySelector('.ghost-form button[type=submit]')?.click());
+  await until(() => browser.evaluate(() => !document.querySelector('.ghost-form')), 8000);
+  is('...and Save asks fleet_model to move it, once, on the ghosts fleet', ['-s cf-ghosts -- steady-heron haiku'], (read(MODELED) || '').split('\n').filter(Boolean));
+  {
+    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
+    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+    await openEdit();
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-tiers button')].find(b => /Rápido/.test(b.textContent)).click());
+    await sleep(150);
+    const es = await tiers();
+    is('...and in Spanish', [['Rápido Haiku', 'Equilibrado Sonnet', 'Más listo Opus'], 'Cambia cuando Steady Heron termine lo que está haciendo', 'Modelo'], [es[0], es[2], es[3][2]]);
+    await closeModals();
+    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
   }
+  fs.rmSync(path.join(FLEET, 'cf-ghosts.steady-heron.model'), { force: true });
   // A phone: no back row; the menu is in the ghost's own header, and the app is called Ghosts.
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
   await sleep(400);

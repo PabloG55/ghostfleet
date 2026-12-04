@@ -1493,6 +1493,11 @@ var en_default = {
 	"ghosts.starting": "Starting…",
 	"ghosts.started": "{name} is starting.",
 	"ghosts.ask.other": "Something else",
+	"ghosts.form.model": "Model",
+	"ghosts.form.modelLater": "Changes when {name} finishes what it's doing",
+	"ghosts.tier.haiku": "Fast",
+	"ghosts.tier.sonnet": "Balanced",
+	"ghosts.tier.opus": "Smartest",
 	"ghosts.edit": "Edit",
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
@@ -2601,6 +2606,11 @@ var es_default = {
 	"ghosts.starting": "Iniciando…",
 	"ghosts.started": "{name} se está iniciando.",
 	"ghosts.ask.other": "Otra cosa",
+	"ghosts.form.model": "Modelo",
+	"ghosts.form.modelLater": "Cambia cuando {name} termine lo que está haciendo",
+	"ghosts.tier.haiku": "Rápido",
+	"ghosts.tier.sonnet": "Equilibrado",
+	"ghosts.tier.opus": "Más listo",
 	"ghosts.edit": "Editar",
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
@@ -13957,6 +13967,8 @@ function Ghosts({ id }) {
 			})]
 		}), form ? /* @__PURE__ */ u(GhostForm, {
 			ghost: form.ghost,
+			project: data?.project,
+			working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
 			onClose: () => setForm(null),
 			onDone: done
 		}) : null]
@@ -14538,11 +14550,37 @@ function Answered({ text = "", skipped = false }) {
 		})]
 	});
 }
-function GhostForm({ ghost, onClose, onDone }) {
+var TIERS = [
+	["haiku", "Haiku"],
+	["sonnet", "Sonnet"],
+	["opus", "Opus"]
+];
+var tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || "").toLowerCase()) || [null])[0];
+function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 	const fleet = useFleet();
 	const [name, setName] = d(ghost.name);
 	const [color, setColor] = d(ghost.color);
 	const [role, setRole] = d(ghost.role);
+	const [live, setLive] = d(void 0);
+	const [tier, setTier] = d(null);
+	h(() => {
+		let on = true;
+		if (!project) {
+			setLive(null);
+			return;
+		}
+		fleet.models(project, ghost.slug).then((d) => {
+			if (!on) return;
+			const now = tierOf(d?.switching?.model || d?.now || d?.model);
+			setLive(now);
+			setTier(now);
+		}, () => {
+			if (on) setLive(null);
+		});
+		return () => {
+			on = false;
+		};
+	}, [project, ghost.slug]);
 	const [busy, setBusy] = d(false);
 	const [err, setErr] = d("");
 	const [removing, setRemoving] = d(false);
@@ -14561,6 +14599,11 @@ function GhostForm({ ghost, onClose, onDone }) {
 			if (Object.keys(patch).length) await fleet.ghostVerb("edit", {
 				slug,
 				patch
+			});
+			if (tier && live !== void 0 && tier !== live) await fleet.act("fleet_model", {
+				project,
+				session: slug,
+				model: tier
 			});
 			toast(t("ghosts.saved"), "good");
 			onDone(slug);
@@ -14635,6 +14678,34 @@ function GhostForm({ ghost, onClose, onDone }) {
 								})
 							}, c))
 						})]
+					}),
+					/* @__PURE__ */ u("fieldset", {
+						class: "field ghost-model",
+						children: [
+							/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }),
+							/* @__PURE__ */ u("div", {
+								class: "seg ghost-tiers",
+								role: "radiogroup",
+								"aria-label": t("ghosts.form.model"),
+								children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
+									type: "button",
+									role: "radio",
+									"aria-checked": tier === k,
+									class: tier === k ? "on" : "",
+									disabled: live === void 0 || busy,
+									onClick: () => setTier(k),
+									children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
+										class: "muted small",
+										children: hint
+									})]
+								}, k))
+							}),
+							/* @__PURE__ */ u("p", {
+								class: "muted small ghost-model-later",
+								"aria-live": "polite",
+								children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
+							})
+						]
 					}),
 					/* @__PURE__ */ u("label", {
 						class: "field",

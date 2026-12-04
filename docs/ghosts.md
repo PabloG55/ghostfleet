@@ -130,7 +130,10 @@ helper needs, which the owner never sees. A role the owner typed in the introduc
 their words, so its first sentence becomes the line. A ghost with no line yet is told, in its
 CLAUDE.md, to write its own.
 
-**Edit** has the ghost's name, its colour and what it does. **Remove this ghost** is at its
+**Edit** has the ghost's name, its colour, its model and what it does. The model is three words,
+**Fast**, **Balanced** and **Smartest**, each over its model's name (Haiku, Sonnet, Opus), with
+the one it runs on now lit. Save moves it through `fleet_model`, only when another is picked; a
+ghost at work moves when it finishes what it is doing, and the sheet says so. **Remove this ghost** is at its
 foot, behind a confirm that says what happens: it stops and leaves the list, and its folder is
 set aside, not deleted.
 

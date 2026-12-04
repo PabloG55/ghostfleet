@@ -243,7 +243,8 @@ export function Ghosts({ id }) {
           {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
         </section>
       </div>
-      {form ? <GhostForm ghost={form.ghost} onClose={() => setForm(null)} onDone={done} /> : null}
+      {form ? <GhostForm ghost={form.ghost} project={data?.project} working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
+                         onClose={() => setForm(null)} onDone={done} /> : null}
     </div>
   );
 }
@@ -578,11 +579,31 @@ function Answered({ text = '', skipped = false }) {
 // sets it up itself (its CLAUDE.md says how). Every field is the server's to judge again
 // (lib/ghosts-model.mjs), so this only keeps a person from sending what cannot be right: no name,
 // or a role emptied that was there (one skipped in the introduction may stay empty).
-function GhostForm({ ghost, onClose, onDone }) {
+// THE MODEL, AS THREE PLAIN WORDS: the owner picks how a ghost thinks, not a model id. Each word
+// carries its model's name as a muted hint, so the word never hides what it means. What is lit is
+// what the ghost runs on now (fleet-serve sessionModels `now`), or the move already asked for.
+const TIERS = [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']];
+const tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || '').toLowerCase()) || [null])[0];
+
+function GhostForm({ ghost, project, working = false, onClose, onDone }) {
   const fleet = useFleet();
   const [name, setName] = useState(ghost.name);
   const [color, setColor] = useState(ghost.color);
   const [role, setRole] = useState(ghost.role);
+  // undefined while it is read, null when it cannot be: the control is drawn either way, disabled
+  // until it knows, so the sheet does not grow under the person's eyes.
+  const [live, setLive] = useState(undefined);
+  const [tier, setTier] = useState(null);
+  useEffect(() => {
+    let on = true;
+    if (!project) { setLive(null); return undefined; }
+    fleet.models(project, ghost.slug).then((d) => {
+      if (!on) return;
+      const now = tierOf(d?.switching?.model || d?.now || d?.model);
+      setLive(now); setTier(now);
+    }, () => { if (on) setLive(null); });
+    return () => { on = false; };
+  }, [project, ghost.slug]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [removing, setRemoving] = useState(false);
@@ -599,6 +620,9 @@ function GhostForm({ ghost, onClose, onDone }) {
       if (color !== ghost.color) patch.color = color;
       if (role.trim() !== ghost.role) patch.role = role.trim();
       if (Object.keys(patch).length) await fleet.ghostVerb('edit', { slug, patch });
+      // The same fleet_model the session screen's switch and the CLI use: a ghost at work is moved
+      // when its turn ends, so nothing it is doing is cut off, and Save does not wait for that.
+      if (tier && live !== undefined && tier !== live) await fleet.act('fleet_model', { project, session: slug, model: tier });
       toast(t('ghosts.saved'), 'good');
       onDone(slug);
     } catch (x) {
@@ -641,6 +665,21 @@ function GhostForm({ ghost, onClose, onDone }) {
                 </button>
               ))}
             </div>
+          </fieldset>
+
+          <fieldset class="field ghost-model">
+            <legend><span>{t('ghosts.form.model')}</span></legend>
+            <div class="seg ghost-tiers" role="radiogroup" aria-label={t('ghosts.form.model')}>
+              {TIERS.map(([k, hint]) => (
+                <button key={k} type="button" role="radio" aria-checked={tier === k} class={tier === k ? 'on' : ''}
+                        disabled={live === undefined || busy} onClick={() => setTier(k)}>
+                  <span>{t(`ghosts.tier.${k}`)}</span><span class="muted small">{hint}</span>
+                </button>
+              ))}
+            </div>
+            <p class="muted small ghost-model-later" aria-live="polite">
+              {working && tier && live !== undefined && tier !== live ? t('ghosts.form.modelLater', { name: ghost.name }) : ''}
+            </p>
           </fieldset>
 
           <label class="field">
