@@ -7,6 +7,7 @@
 // record the shell hook would read next.
 import { test, expect, mock } from 'claude-code/testing'
 import { codeId } from '../hooks/shape.js'
+import { hostRefusal } from '../hooks/handoff.js'
 
 const DIR = '/fleet'
 const ID = 'sess-1'
@@ -17,10 +18,16 @@ const BASE = { session_id: ID, sock: 'cf-acme-api', slot: 'w1', status: 'idle', 
 // does. `takeBack`: an entry the sender renames away in the instant the mod marks it submitted.
 // `code`: the files of the plugin's own hooks folder, wherever `$.plugin.root` puts it, each read
 // held until `codeGate` resolves when one is set.
-type World = { files: Map<string, string>; runs: string[][]; stall: boolean; submitted: any[]; commands: any[]; order: string[]; hang: Set<string>; takeBack: string; code: Record<string, string> | null; codeGate: Promise<void> | null }
+// `unbound`: the process has no session bound, as a background host has none, so every op the
+// host gates on a bound session is refused with its HooksError (register.js, DELIVERY). The
+// harness skips a mock that throws, so a refusal is modelled by passing the call down, where
+// the engine refuses it with a HooksError of its own ("no implementation for ..."): the name is
+// what the mod reads, and the host's words are never the prompt's. `refuse`: a bound session's
+// submit refused the same way, for the refusals that are not the background host's.
+type World = { files: Map<string, string>; runs: string[][]; stall: boolean; submitted: any[]; commands: any[]; order: string[]; hang: Set<string>; takeBack: string; code: Record<string, string> | null; codeGate: Promise<void> | null; unbound: boolean; refuse: boolean; lists: number }
 
 function world(on: any, env: Record<string, string> = {}, record: object | null = BASE): World {
-  const w: World = { files: new Map(), runs: [], stall: false, submitted: [], commands: [], order: [], hang: new Set(), takeBack: '', code: null, codeGate: null }
+  const w: World = { files: new Map(), runs: [], stall: false, submitted: [], commands: [], order: [], hang: new Set(), takeBack: '', code: null, codeGate: null, unbound: false, refuse: false, lists: 0 }
   const codeAt = (p: string) => (w.code && /\/hooks\/[^/]+$/.test(p) ? w.code[p.slice(p.lastIndexOf('/') + 1)] : undefined)
   if (record) w.files.set(FILE, JSON.stringify(record))
   mock.env(on, { CLAUDE_FLEET_DIR: DIR, HOME: '/home/u', ...env })
@@ -61,13 +68,17 @@ function world(on: any, env: Record<string, string> = {}, record: object | null 
     const names = [...w.files.keys()].filter(f => f.startsWith(pre) && !f.slice(pre.length).includes('/'))
     return { value: names.map(f => ({ name: f.slice(pre.length), kind: 'file', size: 1 })) }
   })
-  on('prompt.submit', (_$: any, e: any) => { w.submitted.push(e); w.order.push(`submit ${e.text}`); return { text: e.text } })
+  on('prompt.submit', (_$: any, e: any, next: any) => {
+    if (w.unbound || w.refuse) return next(e)
+    w.submitted.push(e); w.order.push(`submit ${e.text}`); return { text: e.text }
+  })
   on('command.register', (_$: any, e: any) => ({ value: { command: e.name } }))
+  on('command.list', (_$: any, e: any, next: any) => { w.lists++; return w.unbound ? next(e) : { value: [] } })
   // A slash command the plugin runs: it runs and answers no text, as a skill does (its turn
   // follows). `no-such` is left unanswered, and the harness rejects that run as the host
   // rejects an unknown name (measured: "$.command.run: no command named /x in this session").
   on('command.run', (_$: any, e: any, next: any) => {
-    if (e.command === 'no-such') return next(e)
+    if (w.unbound || e.command === 'no-such') return next(e)
     w.commands.push(e); w.order.push(`command /${e.command} ${e.args}`.trim())
     return w.hang.has(e.command) ? new Promise(() => {}) : {}
   })
@@ -555,6 +566,122 @@ test('SessionEnd withdraws .ready, and the spool keeps what is waiting', async (
   expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
   expect(w.files.has(`${SPOOL}/1000-1.json`)).toBe(true)
   expect(w.submitted).toEqual([])
+})
+
+// ── A HOST WITH NO SESSION ──────────────────────────────────────────────────
+// Claude Code moves a session that waits out a usage limit into its background daemon, and
+// the mod loads in that host with no session bound: every submit was refused, every refusal
+// went into a receipt, and the fleet's wake, a lead's dispatch and the owner's Telegram
+// message were each reported "not delivered" while the pane would have taken them.
+test('a host with no session bound never advertises delivery, and hands back what reaches it', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  w.unbound = true
+  await start($)
+  expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(false)
+  // A sender that read a .ready from before this process still finds its prompt handed back
+  // at once, whole and marked as never submitted, not left to its claim window.
+  w.files.set(...entry('1000-1', 'the limit has reset, carry on'))
+  await clock.advance(500)
+  expect(w.submitted).toEqual([])
+  const r = json(w, `${SPOOL}/1000-1.done`)
+  expect(r).toEqual(expect.objectContaining({ id: '1000-1', submitted: false, head: 'the limit has reset, carry on' }))
+  expect(r.error).toContain('no session to submit into')
+  expect(w.files.has(`${SPOOL}/1000-1.taken`)).toBe(false)
+  // ...handed back from the claim, never taken as far as a submit.
+  expect(w.runs.some(a => a[0] === 'mv' && String(a[a.length - 1]).endsWith('/1000-1.sent'))).toBe(false)
+})
+
+test('a submit the host refuses for want of a session withdraws .ready and receipts it not submitted', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  w.unbound = true                         // the conversation moved to a background host
+  w.files.set(...entry('1000-1', 'wake up'))
+  w.files.set(...entry('2000-1', '/some-skill next'))
+  await clock.advance(500)
+  const r = json(w, `${SPOOL}/1000-1.done`)
+  expect(r.submitted).toBe(false)
+  expect(r.error).toContain('prompt.submit')
+  expect(r.head).toBe('wake up')
+  expect(w.files.has(`${SPOOL}/.ready`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/.drafts`)).toBe(false)
+  // The advertisement went before the receipt: a sender woken by the receipt finds no .ready.
+  const rmReady = w.runs.findIndex(a => a[0] === 'rm' && a.includes(`${SPOOL}/.ready`))
+  const moveDone = w.runs.findIndex(a => a[0] === 'mv' && String(a[a.length - 1]).endsWith('/1000-1.done'))
+  expect(rmReady).toBeGreaterThan(-1)
+  expect(moveDone).toBeGreaterThan(rmReady)
+  // What was already waiting is handed back the same way, a command included: not run.
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/2000-1.done`)).toEqual(expect.objectContaining({ submitted: false, head: '/some-skill next' }))
+  expect(w.commands).toEqual([])
+  expect(w.submitted).toEqual([])
+  // Bound again (a host that only lacked a session for a while): it advertises and delivers.
+  w.unbound = false
+  await clock.advance(10_500)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  expect(w.files.get(`${SPOOL}/.drafts`)).toBe('4242\n')
+  w.files.set(...entry('3000-1', 'back again'))
+  await clock.advance(500)
+  expect(w.submitted.map(e => e.text)).toEqual(['back again'])
+})
+
+test('a .ready another process wrote is not this one\'s to withdraw', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.unbound = true
+  w.files.set(`${SPOOL}/.ready`, '777\n')
+  w.files.set(...entry('1000-1', 'wake up'))
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/1000-1.done`).submitted).toBe(false)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('777\n')
+})
+
+test('any other refusal of a submit is reported as before, and the mod goes on advertising', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  // Refused with the host's HooksError in a process that HAS a session (a held turn, a bad
+  // argument): command.list answers, so this is no background host and nothing is marked.
+  w.refuse = true
+  w.files.set(...entry('1000-1', 'wake up'))
+  await clock.advance(500)
+  const r = json(w, `${SPOOL}/1000-1.done`)
+  expect(r.error).toContain('prompt.submit')
+  expect('submitted' in r).toBe(false)
+  expect(w.files.get(`${SPOOL}/.ready`)).toBe('4242\n')
+  expect(w.files.get(`${SPOOL}/.drafts`)).toBe('4242\n')
+  // ...and the next prompt is still taken, not handed back.
+  w.refuse = false
+  w.files.set(...entry('2000-1', 'again'))
+  await clock.advance(500)
+  expect(w.submitted.map(e => e.text)).toEqual(['again'])
+})
+
+test('the host\'s refusal is read by its shape, never by its words', () => {
+  const words = 'ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process'
+  expect(hostRefusal(Object.assign(new Error(words), { name: 'HooksError' }))).toBe(true)
+  expect(hostRefusal(new Error(words))).toBe(false)
+  expect(hostRefusal(words)).toBe(false)
+  expect(hostRefusal(null)).toBe(false)
+})
+
+test('a draft asked of a host with no session is answered with why, never an empty box', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  const b = box(on, '')
+  w.unbound = true
+  await start($)
+  w.files.set(`${SPOOL}/1000-1.draftq`, '')
+  w.files.set(`${SPOOL}/2000-1.fillq`, JSON.stringify({ text: 'saved words', cursor: 3 }))
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/1000-1.draft`).error).toContain('no session to submit into')
+  expect(json(w, `${SPOOL}/2000-1.filled`)).toEqual(expect.objectContaining({ isFilled: false }))
+  expect(json(w, `${SPOOL}/2000-1.filled`).why).toContain('no session to submit into')
+  expect(b.fills).toEqual([])
 })
 
 // ── THE DRAFT ───────────────────────────────────────────────────────────────

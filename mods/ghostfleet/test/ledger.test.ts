@@ -77,6 +77,9 @@ function world(on: any, env: Record<string, string> = {}): World {
   on('ui.log', () => ({ value: undefined }))
   on('prompt.submit', (_$: any, e: any) => { if (w.refuse) return { drop: 'refused' }; w.submitted.push(e); return { text: e.text } })
   on('command.register', (_$: any, e: any) => { w.registered.push(e.name); return { value: { command: e.name } } })
+  // A session is bound here: delivery asks the host through command.list before it advertises
+  // (register.js, DELIVERY), and an op with no answer reads as a background host's refusal.
+  on('command.list', () => ({ value: [] }))
   on('tool.register', (_$: any, e: any) => { w.tools.push(e); return { value: { tool: `mcp__ghostfleet__${e.name}` } } })
   on('session.start', (_$: any, e: any) => ({ cwd: e.cwd }))
   // The engine's own AbovePrompt, empty: the band always passes the slot on (band.test.ts).
