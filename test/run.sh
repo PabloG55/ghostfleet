@@ -820,6 +820,18 @@ if command -v node >/dev/null 2>&1; then
   # The real file: every group in exactly one of CI's shards, each extract parsing.
   is "this suite's 4-shard plan is a partition that runs" "0" \
      "$(node "$ROOT/test/helpers/shard-plan.mjs" check 4 >/dev/null 2>&1; echo $?)"
+  # Azure served 75 MB at 80 kB/s until the 25-minute job clock cancelled shards before
+  # any tests ran. Keep the cache tied to the runner image, and cold downloads bounded.
+  shwf="$(cat "$ROOT/.github/workflows/suite-shard.yml")"
+  shcache="$(sed -n '/^      - name: Cache Linux package downloads$/,/^      - name: Install .* (Linux)$/p' <<< "$shwf")"
+  shprep="$(sed -n '/^      - name: Prepare Linux package cache$/,/^      - name: Cache Linux package downloads$/p' <<< "$shwf")"
+  shinstall="$(sed -n '/^      - name: Install .* (Linux)$/,/^      - name: Install .* (macOS)$/p' <<< "$shwf")"
+  is "Linux package downloads have a cache keyed on the runner image version" "yes" \
+     "$(grep -q 'uses: actions/cache@v4' <<< "$shcache" &&
+        grep -qF 'key: ${{ steps.apt-cache.outputs.key }}' <<< "$shcache" &&
+        grep -qF '${RUNNER_OS}-${ImageOS}-${ImageVersion}' <<< "$shprep" && echo yes || echo no)"
+  is "Linux package downloads have a time limit" "yes" \
+     "$(grep -qE 'timeout .* [1-9][0-9]*[ms] ' <<< "$shinstall" && echo yes || echo no)"
   # The required check itself: test.yml's `test (<os>)` jobs run shard-verdict.sh, so it is
   # what turns a red shard into a red PR. Fed records built from the real plan — what four
   # shards that ran their slices would have written — and every result GitHub can hand it.
