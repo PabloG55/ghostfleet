@@ -2349,9 +2349,12 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .connect-scope { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 10px 0 0; }
 .connect-scope dt { color: var(--dim); font-size: 12.5px; }
 .connect-scope dd { margin: 0; overflow-wrap: anywhere; }
-.connect-app-row { display: flex; align-items: center; gap: 12px; }
+.connect-app-row { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.connect-app-head { display: flex; align-items: center; gap: 12px; }
 .connect-app-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .connect-app-row .grow small { overflow-wrap: anywhere; }
+/* The sign-in switch belongs to the app above it: inside its row, under a hairline, not a box. */
+.connect-signin { border-top: 1px solid var(--hair); padding-top: 10px; min-height: var(--tap, 44px); }
 .connect-clients { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A setup link drawn as a button: the skin underlines links, and a button is not a link in prose. */
 .connect-clients a.btn { text-decoration: none; }

@@ -472,6 +472,15 @@ var en_default = {
 	"connect.failed": "Could not read connected apps.",
 	"connect.revokeFailed": "Could not revoke it. It is still connected.",
 	"connect.offline": "{hosts} did not answer, so its apps are not listed.",
+	"connect.signin": "Approve its sign-in prompt",
+	"connect.signinHint": "When a server {name} uses needs a new sign-in, Claude Code asks at your desk before finishing it. On: that one prompt is answered, once per sign-in.",
+	"connect.signinLast": "approved its sign-in prompt at {time} ({server})",
+	"connect.signinOnTitle": "Approve {name}’s sign-in prompt?",
+	"connect.signinOnBody": "Only in {name}’s own re-auth step, only for the server it is signing in to, with the callback it sent, and once each time. Every approval is logged. Your passkey turns it on.",
+	"connect.signinTurnOn": "Turn on",
+	"connect.signinOn": "On for {name}",
+	"connect.signinOff": "Off for {name}",
+	"connect.signinFailed": "Could not change it: {why}",
 	"connect.page.title": "Connect {name}",
 	"connect.page.sub": "{name} wants to talk to one of your sessions.",
 	"connect.page.signIn": "Sign in with your passkey to choose which one.",
@@ -1509,6 +1518,15 @@ var es_default = {
 	"connect.noClients": "No hay ninguna app registrada. En la máquina donde corre su sesión: fleet-connect client add",
 	"connect.connectApp": "Conectar {name}",
 	"connect.lastUsed": "último uso {when}",
+	"connect.signin": "Aprobar su aviso de inicio de sesión",
+	"connect.signinHint": "Cuando un servidor que usa {name} necesita iniciar sesión de nuevo, Claude Code pregunta en tu escritorio antes de terminar. Activado: ese único aviso se responde, una vez por inicio de sesión.",
+	"connect.signinLast": "aprobó su aviso de inicio de sesión a las {time} ({server})",
+	"connect.signinOnTitle": "¿Aprobar el aviso de inicio de sesión de {name}?",
+	"connect.signinOnBody": "Solo en el paso de reautenticación de {name}, solo para el servidor en el que está iniciando sesión, con el callback que envió, y una vez cada vez. Cada aprobación queda registrada. Tu passkey lo activa.",
+	"connect.signinTurnOn": "Activar",
+	"connect.signinOn": "Activado para {name}",
+	"connect.signinOff": "Desactivado para {name}",
+	"connect.signinFailed": "No se pudo cambiar: {why}",
 	"connect.neverUsed": "sin usar todavía",
 	"connect.expired": "vencido: 90 días sin uso",
 	"connect.revoke": "Revocar",
@@ -3527,7 +3545,7 @@ function ago(sec) {
 	return t("ago.d", { n: Math.round(h / 24) });
 }
 var sinceTs = (ts) => ts ? ago(Date.now() / 1e3 - ts) : "";
-var clock = (ts) => (/* @__PURE__ */ new Date(ts * 1e3)).toLocaleString(locale(), {
+var clock$1 = (ts) => (/* @__PURE__ */ new Date(ts * 1e3)).toLocaleString(locale(), {
 	day: "2-digit",
 	month: "short",
 	hour: "2-digit",
@@ -11840,10 +11858,45 @@ var since = (iso) => {
 	const at = Date.parse(iso || "");
 	return at ? ago((Date.now() - at) / 1e3) : "";
 };
+var clock = (iso) => {
+	const d = new Date(Date.parse(iso || ""));
+	if (Number.isNaN(+d)) return "";
+	const hm = d.toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit"
+	});
+	return d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? hm : `${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	})} ${hm}`;
+};
 var used = (tk) => tk.expired ? t("connect.expired") : tk.last_used ? t("connect.lastUsed", { when: since(tk.last_used) }) : t("connect.neverUsed");
 function ConnectSettings({ part }) {
 	const { data, error, reload } = usePoll(() => part.list(), 15e3, [part]);
 	const [asking, setAsking] = d(null);
+	const [turning, setTurning] = d(null);
+	const [want, setWant] = d({});
+	const [busy, setBusy] = d("");
+	const flip = async (tk, on) => {
+		setBusy(tk.id);
+		setWant((w) => ({
+			...w,
+			[tk.id]: on
+		}));
+		try {
+			await part.approveSignin(tk.id, on);
+			toast(t(on ? "connect.signinOn" : "connect.signinOff", { name: tk.name }), "good");
+		} catch (e) {
+			toast(t("connect.signinFailed", { why: e.message }), "bad");
+		}
+		setBusy("");
+		await reload();
+		setWant((w) => {
+			const n = { ...w };
+			delete n[tk.id];
+			return n;
+		});
+	};
 	const clients = data?.clients || [], tokens = data?.tokens || [];
 	const setups = clients.filter((c) => c.setup);
 	return /* @__PURE__ */ u("section", {
@@ -11888,27 +11941,69 @@ function ConnectSettings({ part }) {
 				class: "rows",
 				children: tokens.map((tk) => /* @__PURE__ */ u("div", {
 					class: "row-item static connect-app-row",
-					children: [/* @__PURE__ */ u("span", {
-						class: "grow",
-						children: [/* @__PURE__ */ u("b", { children: [
-							tk.name,
-							" · ",
-							tk.session
-						] }), /* @__PURE__ */ u("small", {
-							class: "muted",
-							children: [
-								tk.project,
-								tk.host_key ? ` · ${tk.host}` : "",
+					children: [/* @__PURE__ */ u("div", {
+						class: "connect-app-head",
+						children: [/* @__PURE__ */ u("span", {
+							class: "grow",
+							children: [/* @__PURE__ */ u("b", { children: [
+								tk.name,
 								" · ",
-								used(tk)
-							]
+								tk.session
+							] }), /* @__PURE__ */ u("small", {
+								class: "muted",
+								children: [
+									tk.project,
+									tk.host_key ? ` · ${tk.host}` : "",
+									" · ",
+									used(tk)
+								]
+							})]
+						}), /* @__PURE__ */ u(Btn, {
+							kind: "danger sm",
+							onClick: () => setAsking(tk),
+							children: t("connect.revoke")
 						})]
-					}), /* @__PURE__ */ u(Btn, {
-						kind: "danger sm",
-						onClick: () => setAsking(tk),
-						children: t("connect.revoke")
-					})]
+					}), !tk.host_key && !tk.expired ? /* @__PURE__ */ u("label", {
+						class: "set-row connect-signin",
+						children: [/* @__PURE__ */ u("span", {
+							class: "grow",
+							children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
+								class: "muted",
+								children: tk.approve_signin?.last ? t("connect.signinLast", {
+									time: clock(tk.approve_signin.last.at),
+									server: tk.approve_signin.last.server
+								}) : t("connect.signinHint", { name: tk.name })
+							})]
+						}), /* @__PURE__ */ u("span", {
+							class: "switch",
+							children: [/* @__PURE__ */ u("input", {
+								type: "checkbox",
+								checked: !!(want[tk.id] ?? tk.approve_signin?.on),
+								disabled: busy === tk.id,
+								onChange: (e) => {
+									if (e.currentTarget.checked) {
+										e.currentTarget.checked = false;
+										setTurning(tk);
+									} else flip(tk, false);
+								}
+							}), /* @__PURE__ */ u("i", {})]
+						})]
+					}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
+						class: "muted",
+						children: t("connect.signinLast", {
+							time: clock(tk.approve_signin.last.at),
+							server: tk.approve_signin.last.server
+						})
+					}) : null]
 				}, `${tk.host_key}/${tk.id}`))
+			}) : null,
+			turning ? /* @__PURE__ */ u(Confirm, {
+				sheet: true,
+				title: t("connect.signinOnTitle", { name: turning.name }),
+				action: t("connect.signinTurnOn"),
+				body: t("connect.signinOnBody", { name: turning.name }),
+				onClose: () => setTurning(null),
+				onYes: () => flip(turning, true)
 			}) : null,
 			asking ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
@@ -12051,7 +12146,7 @@ function Activity() {
 							/* @__PURE__ */ u("summary", { children: [
 								/* @__PURE__ */ u("span", {
 									class: "when",
-									children: clock(r.ts)
+									children: clock$1(r.ts)
 								}),
 								face(r),
 								/* @__PURE__ */ u("span", {
@@ -12827,7 +12922,7 @@ function Automations({ ctx, projects, id }) {
 					children: [
 						/* @__PURE__ */ u("span", {
 							class: "when",
-							children: clock(n.at)
+							children: clock$1(n.at)
 						}),
 						" ",
 						n.text
@@ -12926,7 +13021,7 @@ function Automations({ ctx, projects, id }) {
 						}),
 						/* @__PURE__ */ u("span", {
 							class: "when",
-							children: clock(r.at)
+							children: clock$1(r.at)
 						}),
 						/* @__PURE__ */ u("b", {
 							class: "ellipsis",
@@ -16890,6 +16985,11 @@ function assertFor(purpose) {
 	}
 	return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
 }
+function passkeyFor(purpose) {
+	if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
+	if (api$1.localTrusted() || passkey.bypassAllowed()) return Promise.resolve(null);
+	return Promise.reject(new Error(t("lock.noPasskey", { why: passkey.unavailableReason() || t("lock.enrolHint") })));
+}
 var fromCards = (cards) => {
 	const at = Math.floor(Date.now() / 1e3);
 	return (cards || []).map((c) => ({
@@ -17051,7 +17151,8 @@ function phoneAdapter({ lock, go, place }) {
 		},
 		connect: {
 			list: () => guard(api$1.connectApps()),
-			revoke: (id, host) => guard(api$1.connectRevoke(id, host))
+			revoke: (id, host) => guard(api$1.connectRevoke(id, host)),
+			approveSignin: async (id, on) => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" ? noted("automations") : (e) => {
 			throw e;

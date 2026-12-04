@@ -530,7 +530,7 @@
 // ordinary message; speak mode is More's "Voice mode" now.
 // A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
 // as before; it loses nothing else.
-const VERSION = 'ghostfleet-v132';
+const VERSION = 'ghostfleet-v133';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
