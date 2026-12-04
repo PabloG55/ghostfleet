@@ -9481,7 +9481,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	if (simple && cards && cards.length) {
 		const all = keyed(msgs);
 		for (const c of cards) {
-			if (c.event) continue;
+			if (c.event || c.goesOn) continue;
 			const at = all.findLastIndex(([, m]) => m.role === "tools" && (m.tools || []).some((x) => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
 			for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== "user"; j++) if (all[j][1].role === "assistant") quiet.add(all[j][0]);
 		}
@@ -15163,6 +15163,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 		cards.push({
 			key: `hold-${x.id}`,
 			at: x.at,
+			goesOn: true,
 			rev: x.state ? `${x.state}${x.ran ? "-ran" : ""}` : "",
 			node: /* @__PURE__ */ u(HoldCard, {
 				g,

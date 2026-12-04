@@ -217,8 +217,10 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     const all = keyed(msgs);
     for (const c of cards) {
       // An `event` card is a line about what happened (a ghost learned a skill), not a box that
-      // ended the turn: what was said after it stays.
-      if (c.event) continue;
+      // ended the turn: what was said after it stays. So does what follows a `goesOn` card, a call
+      // the machine held: it stopped that call, not the turn, and the ghost's answer can come after
+      // it (live, all of it did).
+      if (c.event || c.goesOn) continue;
       const at = all.findLastIndex(([, m]) => m.role === 'tools' && (m.tools || []).some(x => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
       for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== 'user'; j++) if (all[j][1].role === 'assistant') quiet.add(all[j][0]);
     }

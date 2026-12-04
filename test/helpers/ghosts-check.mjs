@@ -506,6 +506,31 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sayNo(AM); await switchesTo([]);
     is('a call that cannot be read first is held while a switch is on, and runs with every switch off', ['held', ['unknown'], 'runs'],
        [unk, unkWhy, call(AM, 'Bash', { command: 'python3 -c "print(1)"' })]);
+    // The fleet's own hook tells every session to keep its list of asks and promises, and a ghost
+    // is a session: run live, it closed one with fleet-ledger and the owner got a box for it. Its
+    // own list is bookkeeping, like TodoWrite. Answering for the owner, another session's list,
+    // or a prompt sent through it, is not.
+    await switchesTo(SW4);
+    // One call at a time, each box answered before the next: three open boxes stop the ghost asking.
+    const one = async ([t, i]) => { const r = call(AM, t, i); await sayNo(AM); return r; };
+    const own = [];
+    for (const c of [
+      ['Bash', { command: 'fleet-ledger close 1 "told the owner the three open orders"' }],
+      ['Bash', { command: 'fleet-ledger drop 2 "the owner cancelled it"' }],
+      ['Bash', { command: 'fleet-ledger add "check for newer orders"' }],
+      ['Bash', { command: 'fleet-ledger' }], ['Bash', { command: 'fleet-ledger list' }],
+      ['mcp__ghostfleet__ledger_close', { id: '1', proof: 'told the owner' }],
+      ['mcp__ghostfleet__ledger_drop', { id: '2', reason: 'cancelled' }],
+      ['mcp__ghostfleet__ledger_add', { text: 'check again' }],
+    ]) own.push(await one(c));
+    const notOwn = ['fleet-ledger answer 3 yes', 'fleet-ledger explain 3', 'fleet-ledger clear', 'fleet-ledger drop-carried acme-api x',
+      'fleet-ledger -s cf-work list', 'fleet-ledger --session abc close 1', 'fleet-ledger steady-heron close 1', 'fleet-ledger list -s cf-work',
+      'fleet-ledger close "$ID" done; python3 -c "print(1)"', 'echo list | xargs fleet-ledger'];
+    for (let k = 0; k < notOwn.length; k++) notOwn[k] = await one(['Bash', { command: notOwn[k] }]);
+    const answers = await one(['mcp__ghostfleet__fleet_ledger', { verb: 'answer', id: '3', text: 'yes' }]);
+    await switchesTo([]);
+    is('a ghost keeps its own list of asks and promises without a box, and cannot answer for the owner or reach another session\'s list',
+       [own.map(() => 'runs'), notOwn.map(() => 'held'), 'held'], [own, notOwn, answers]);
   }
   {
     // A rule in the owner's words: the ghost is asked to make it exact, proposes that form, and it
@@ -1119,6 +1144,22 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...Don\'t, tapped: the answer takes the buttons\' place, the ghost is told, and a reload finds it answered and the ghost back at work',
        ['You said no', 0, 'no', true, ['You said no', 'Working']],
        [...said, (meta(SH)?.holds || []).at(-1)?.state ?? null, notesTo(SH).slice(n0).some(l => /said no to/.test(l)), kept]);
+    {
+      // A held call is not the ghost's last word, as a question is: the machine stopped one call
+      // and the turn went on. Run live, the ghost's whole answer came after a held call, and the
+      // chat drew nothing of it. The page is put back after, so the pictures below stay as they are.
+      const hat = (meta(SH)?.holds || []).at(-1)?.at;
+      const was = read(path.join(PAGES, 'steady-heron.json')), pg = JSON.parse(was);
+      pg.messages.push({ role: 'user', ts: hat - 1, text: 'What is due today?' },
+                       { role: 'tools', ts: hat, text: '1 tool call', tools: [{ name: 'Bash', detail: 'Send a POST', ts: hat }] },
+                       { role: 'assistant', ts: hat + 1, text: 'You have 3 open orders.' });
+      fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...pg, total: pg.messages.length, stamp: 'h' }));
+      const drawn = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .msg .bubble')].some(b => b.textContent.trim() === 'You have 3 open orders.'));
+      await until(drawn, 6000);
+      is('what the ghost said after a held call is drawn: the call was stopped, not its turn', true, await drawn());
+      fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...JSON.parse(was), stamp: 'h2' }));
+      await until(async () => !(await drawn()), 6000);
+    }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);

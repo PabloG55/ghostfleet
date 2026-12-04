@@ -330,7 +330,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const [held, setHeld] = useState({});
   for (const h of g.holds || []) {
     const x = !h.state && held[h.id] ? held[h.id] : h;
-    cards.push({ key: `hold-${x.id}`, at: x.at, rev: x.state ? `${x.state}${x.ran ? '-ran' : ''}` : '',
+    cards.push({ key: `hold-${x.id}`, at: x.at, goesOn: true, rev: x.state ? `${x.state}${x.ran ? '-ran' : ''}` : '',
                  node: <HoldCard key={x.id} g={g} h={x} onAnswered={(a) => { setHeld(m => ({ ...m, [a.id]: a })); onChanged(); }} /> });
   }
   // A SKILL IT LEARNED is one line where it learned it, in the place of no message: the folder's
