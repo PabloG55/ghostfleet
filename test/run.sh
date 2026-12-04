@@ -18155,7 +18155,9 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   ds_wt inflight feat/inflight c   # its PR is open: follow-ups belong here
   ds_wt even    feat/even          # clean and even with origin/main after a DONE
   ds_wt fresh   feat/fresh c       # merged branch, but a NEW session that has done nothing
-  printf 'feat/inflight\x1f12\x1fOPEN\nfeat/shipped\x1f11\x1fMERGED\nfeat/fresh\x1f10\x1fMERGED\n' \
+  ds_wt typed   feat/typed c       # its PR merged, and the OWNER types into its chat
+  ds_wt phoned  feat/phoned c      # the same, through the phone's dispatch
+  printf 'feat/inflight\x1f12\x1fOPEN\nfeat/shipped\x1f11\x1fMERGED\nfeat/fresh\x1f10\x1fMERGED\nfeat/typed\x1f9\x1fMERGED\nfeat/phoned\x1f8\x1fMERGED\n' \
     > "$DS/fleet/prs.acme_widget"
   tmux -L cfdisp kill-server 2>/dev/null
   # The busy marker sends fleet-send down its QUEUE, which skips the 8s confirm loop: a send
@@ -18163,14 +18165,14 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   # "dispatched" below means delivered OR queued, and "refused" means neither.
   pane="printf 'esc to interrupt\n'; sleep 60"
   tmux -L cfdisp new-session -d -x 200 -y 40 -s master -c "$DS/repo" "$pane" 2>/dev/null
-  for w in shipped inflight even fresh; do
+  for w in shipped inflight even fresh typed phoned; do
     tmux -L cfdisp new-session -d -x 200 -y 40 -s "$w" -c "$DS/repo/.worktrees/$w" "$pane" 2>/dev/null
   done
   sleep 0.6
   now="$(date +%s)"
   # DONE rows as the Stop hook writes them. fresh's is OLDER than its session: a previous
   # session of that name finished, this one has not — and the name is all a row carries.
-  { for w in shipped inflight even master; do printf '%s\t%s\tdone\t%s\n' "$now" "$w" "$w"; done
+  { for w in shipped inflight even master typed phoned; do printf '%s\t%s\tdone\t%s\n' "$now" "$w" "$w"; done
     printf '%s\t%s\tdone\t%s\n' "$((now - 3600))" fresh fresh; } > "$DS/fleet/cfdisp.inbox"
   dsend() { ( cd "$DS/repo" && env -u TMUX CLAUDE_FLEET_DIR="$DS/fleet" PATH="$DS/stub:$PATH" \
               "$ROOT/bin/fleet-send" -s cfdisp "$@" 2>&1; echo "rc=$?" ); }
@@ -18210,6 +18212,31 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "the master is never refused"                "1" "$(sent_to master)"
   out="$(dsend --reply-to cfdisp/master --reply-dir "$DS/fleet" even "why did you pick that?")"
   is "a --reply-to question is exempt"            "1" "$(sent_to even)"
+
+  # THE OWNER'S OWN WORDS go through: the person at their own chat is not a lead handing a
+  # new brief to a spent context. Same session first without the flag, so the pair differs in
+  # --owner alone.
+  out="$(dsend typed "build the next thing")"
+  is "a shipped worker, no --owner: still refused" "1:0" \
+     "$(grep -c 'already finished a task that shipped' <<< "$out" || true):$(sent_to typed)"
+  out="$(dsend --owner typed "how did that go?")"
+  is "...the owner's own words are delivered"      "1:1" "$(grep -c 'rc=0' <<< "$out" || true):$(sent_to typed)"
+  # ...and through the phone's door, where opts.human is the only thing that adds --owner. The
+  # call without it is the MCP tool's, a lead's, and runs this checkout's bin/fleet-send.
+  if command -v node >/dev/null 2>&1; then
+    dphone() { ( cd "$DS/repo" && env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$DS/fleet" \
+      CLAUDE_FLEET_SOCK=cfdisp PATH="$DS/stub:$PATH" node --input-type=module -e "
+        const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+        const r = await m.callToolAsync('fleet_send', { session: 'phoned', prompt: 'how did that go?' },
+          { human: process.argv[1] === 'phone', status: true });
+        process.stdout.write('code=' + r.code);" "$1" 2>&1 ); }
+    out="$(dphone lead)"
+    is "dispatch without human: refused"           "code=1:0" "$out:$(sent_to phoned)"
+    out="$(dphone phone)"
+    is "...the phone's send reaches it"            "code=0:1" "$out:$(sent_to phoned)"
+  else
+    skip "the phone's send to a finished worker" "node missing"
+  fi
 
   # THE INBOX says what to do with them: a live, finished worker is a --reclaim away
   ib="$( cd "$DS/repo" && env -u TMUX CLAUDE_FLEET_DIR="$DS/fleet" PATH="$DS/stub:$PATH" \

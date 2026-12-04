@@ -19,8 +19,10 @@
 # it) — and bin/fleet-telegram, which delivers a message only from the one chat id the
 # owner's secret command names, and drops every other chat before anything is sent. The
 # mod's ledger then records it as the person's message, judged like one typed at the
-# prompt, instead of as a lead's brief that is done only with proof. A worker or a lead
-# dispatching work never passes it. It rides the handoff and the queue record like --nudge.
+# prompt, instead of as a lead's brief that is done only with proof. It also gets past the
+# refusal of a send to a worker whose task has shipped ("a new task is a new session"
+# below), and past that one check only. A worker or a lead dispatching work never passes
+# it. It rides the handoff and the queue record like --nudge.
 #
 # --why "<one line>" says what the work is FOR. It is appended to the prompt the session
 # receives, and the fleet's memory keeps it beside the worker's task, where the lead's briefing
@@ -462,7 +464,10 @@ fi
 # already ran when the prompt was queued, against a worker that was mid-turn on the task
 # the prompt was sent about. That turn may well ship before it ends — refusing the queued
 # follow-up then would drop it, popped and undelivered, for having waited its turn.
-if [ "$ANYWAY" != 1 ] && [ "$MODE" != dequeue ] && [ "$MODE" != probe ] && [ -z "$REPLY_TO" ] \
+#   So are THE OWNER'S OWN WORDS (--owner): that is the person at their own chat, not a new
+# brief. The same words typed into the terminal reach the session, so refusing them from the
+# phone or the web chat only shut the person out of a worker they could see.
+if [ "$ANYWAY" != 1 ] && [ "$KIND" != owner ] && [ "$MODE" != dequeue ] && [ "$MODE" != probe ] && [ -z "$REPLY_TO" ] \
    && why="$("$(dirname "$0")/fleet-shipped" -s "$SOCK" "$SESSION" 2>/dev/null)"; then
   echo "fleet-send: '$SESSION' already finished a task that shipped ($why) — a new task is a new session: fleet-stop --reclaim $SESSION, then fleet-spawn <name> --prompt … (--reuse <worktree> keeps the folder). A follow-up on that same work: add --anyway" >&2
   exit 1
