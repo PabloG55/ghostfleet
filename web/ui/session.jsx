@@ -104,7 +104,7 @@ function keyed(msgs) {
 }
 
 // One of the owner's messages not yet in the transcript: sending, accepted, or not sent. The same
-// shape as a message that has landed (the ▶'s room is held, unseen), so the server's copy takes
+// shape as a message that has landed (the play button's room is held, unseen), so the server's copy takes
 // its place without a pixel moving.
 // A plain element and not a component, of the same shape as the server's copy: the copy keeps
 // this one's key, so Preact patches the SAME node (an animation under way carries on) instead of
