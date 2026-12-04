@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A hold on a pull request, in the owner's words.** An owner said "local for now, I want to see
+it first"; the record kept the first half, and the feature's PR went on the list to merge on
+green. `fleet-hold add <repo> <PR> "<their words>"` now stops an agent from merging it, pushing
+its branch onto `staging` or `main`, or deploying from it, and the briefing prints it above
+everything else. Only the owner releases one (`! fleet-hold release …`). It is a seatbelt, not a
+sandbox. `fleet-know decide … --words "…"` keeps what was said beside the paraphrase.
+
 **One fleet MCP server per profile, and the browser tool only for a session that uses it.**
 Every Claude session used to start its own copy of the fleet's MCP server and of the browser
 tool (three processes each, with a telemetry watchdog), and keep them for its whole life — and

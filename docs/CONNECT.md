@@ -355,7 +355,14 @@ blocks a call when the guard exits 2. Three things differ:
 - **The model calls tools from a script.** Each tool a script calls goes through the guard on
   its own, and a refused one fails the script with the guard's reason.
 
-## 10. When an MCP server needs a sign-in
+## 10. Tests
+
+`./test/run.sh "connected apps: authorize and token"` runs real servers on their own ports,
+with a fake home each, and checks every row above in both directions:
+`test/helpers/connect-check.mjs authorize` covers one machine, and `pair` covers a box and the
+machine the agent runs on.
+
+## 11. When an MCP server needs a sign-in
 
 A turn an app started may find that an MCP server in its scope needs a login. At the desk,
 Claude Code answers that with a tool, `mcp__<server>__authenticate`, whose result is an authorize
@@ -424,10 +431,3 @@ tool its scope does not reach.
 `./test/run.sh "connected apps: MCP re-auth"` drives the real hooks, the guard and the handlers
 against a scripted session in a real tmux server. It covers each row above in both directions,
 for both spellings.
-
-## 11. Tests
-
-`./test/run.sh "connected apps: authorize and token"` runs real servers on their own ports,
-with a fake home each, and checks every row above in both directions:
-`test/helpers/connect-check.mjs authorize` covers one machine, and `pair` covers a box and the
-machine the agent runs on.
