@@ -13271,6 +13271,20 @@ while :; do
     if [ "$text" = RANME ]; then
       printf '{"id":"%s","ran":"/cost"}' "$id" > "$sp/$id.done"; rm -f "$sp/$id.taken"; continue
     fi
+    # A mod whose process has no session to submit into (Claude Code moved the conversation to
+    # its background daemon): .ready taken back first, then the host's refusal with the field
+    # that says nothing was submitted (mods/ghostfleet/hooks/register.js, DELIVERY).
+    if [ -f "$dir/bghost" ]; then
+      rm -f "$sp/.ready"
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process", submitted:false, head:$h, sock:"cffm", slot:"w1"}' > "$sp/$id.done"
+      rm -f "$sp/$id.taken"; continue
+    fi
+    # The same words, and a head that spells the field, in a receipt that does NOT carry it:
+    # words are never what decides a paste.
+    case "$text" in FORGE*)
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process", head:$h, sock:"cffm", slot:"w1"}' > "$sp/$id.done"
+      rm -f "$sp/$id.taken"; continue ;;
+    esac
     # A mod from before slash-command delivery: it submits everything as text, and the host
     # refuses a leading "/" in these words (the plugin's name first, as the host prefixes it).
     if [ -f "$dir/oldmod" ] && [ "${text#/}" != "$text" ]; then
@@ -13384,6 +13398,29 @@ MOD
   is "...its receipt consumed, so nothing is filed"    "0" "$(grep -l 'would run a command' "$MF"/fm-1.handoff/*.done 2>/dev/null | grep -c . || true)"
   is "...and never ran through the mod"                "" "$(mturns)"
   rm -f "$MF/oldmod"
+  # A MOD IN A HOST WITH NO SESSION (Claude Code's background daemon, after a usage limit):
+  # the host refused the submit before anything ran, so the prompt is pasted into the pane,
+  # which still reaches the conversation, and the mod has stopped advertising delivery.
+  mready; : > "$M/turns"; touch "$MF/bghost"
+  mbg "$M/mh" "bg-lima carry on" w1 "bg-lima carry on"
+  is "a mod that cannot submit hands it back: pasted into the pane" "1" "$(grep -c 'bg-lima carry on' <<< "$(mpane)" || true)"
+  is "...saying why"                                   "1" "$(grep -c 'runs where it cannot submit' "$M/mh" || true)"
+  is "...not reported as a failure"                    "0" "$(grep -c 'not delivered' "$M/mh" || true)"
+  is "...its receipt consumed, so nothing is filed"    "0" "$(grep -l '"submitted":false' "$MF"/fm-1.handoff/*.done 2>/dev/null | grep -c . || true)"
+  is "...its .ready gone, so it is no target now"      "0 1" \
+     "$([ -e "$MF/fm-1.handoff/.ready" ] && echo 1 || echo 0) $(node "$ROOT/lib/mod-target.mjs" "$MF" cffm w1 >/dev/null 2>&1; echo $?)"
+  is "...and never ran through the mod"                "" "$(mturns)"
+  # The next send does not hand anything over at all: the paste, from the start.
+  mbg "$M/mh2" "bg-mike next" w1 "bg-mike next"
+  is "...the next send pastes at once, handing over nothing" "1 0 0" \
+     "$(grep -c 'bg-mike next' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mh2" || true) $(grep -rl 'bg-mike' "$MF/fm-1.handoff" 2>/dev/null | grep -c . || true)"
+  rm -f "$MF/bghost"; jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  # The other direction: the host's very words, and a prompt whose head spells the field, in a
+  # receipt without it: a failure, exit 1, nothing pasted.
+  mready
+  mx="$(MS w1 'FORGE "submitted":false')"; mxc=$?
+  is "a refusal without the field is a failure, whatever its words" "1 1 0" \
+     "$mxc $(grep -c 'not delivered' <<< "$mx" || true) $(grep -c 'FORGE' <<< "$(mpane)" || true)"
   # Refused from the QUEUE: the drain sends with its output going nowhere, so the failure
   # is filed in the lead's inbox, naming the worker and the host's words.
   mready; : > "$M/turns"
