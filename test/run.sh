@@ -29281,7 +29281,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -34726,6 +34726,27 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
   while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$VCOUT"
 else
   skip "voice pair" "node, tmux or jq missing"
+fi
+
+# ── connected apps: an app signs in once and talks to one session ────────────
+# What a third-party app gets is a bearer for ONE agent, so every way to get one it should not
+# have is a row here: a code it did not earn (wrong verifier, used twice, expired, another
+# redirect or client), a redirect nobody registered (never followed, not even to say no), a
+# work-profile or lead session it was never offered, and a token that outlived its revoke or
+# its ninety idle days. The paired half proves the box in the middle decides nothing: the hop
+# is signed, the agent's host checks the bearer, and a forged identity is refused.
+group "connected apps: authorize and token"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  for CCMODE in authorize pair; do
+    CCOUT="$TMUX_TMPDIR/connect-$CCMODE.out"
+    node "$ROOT/test/helpers/connect-check.mjs" "$CCMODE" > "$CCOUT" 2> "$CCOUT.err"
+    is "connect $CCMODE: harness completed" "0" "$?"
+    is "connect $CCMODE: no harness errors" "" "$(cat "$CCOUT.err")"
+    is "connect $CCMODE: assertions ran" "yes" "$([ -s "$CCOUT" ] && echo yes || echo no)"
+    while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CCOUT"
+  done
+else
+  skip "connected apps" "node or tmux missing"
 fi
 
 

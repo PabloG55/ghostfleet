@@ -126,7 +126,9 @@ async function challenge() {
              user: j.user || { id: 'ghostfleet', name: 'ghostfleet' },
              // Whether the terminal has a window open, and for whom. It travels with the
              // challenge because that is the one request a cold client is allowed to make.
-             enrolling: !!j.enrolling, ttl: Number(j.ttl) || 120 };
+             enrolling: !!j.enrolling, ttl: Number(j.ttl) || 120,
+             // The credentials this listener can verify (open({ anyKey }) below).
+             allow: (Array.isArray(j.allow) ? j.allow : []).map(x => x && x.id).filter(id => typeof id === 'string' && id) };
   }
   const c = new Uint8Array(32); crypto.getRandomValues(c);
   return { challenge: c, rpId: location.hostname, enrolling: true, ttl: 120,
@@ -306,7 +308,7 @@ export function prepare() {
   prepping = (async () => {
     try {
       const c = await challenge();
-      prepped = { challenge: c.challenge, rpId: c.rpId, exp: Date.now() + c.ttl * 1000 };
+      prepped = { challenge: c.challenge, rpId: c.rpId, allow: c.allow || [], exp: Date.now() + c.ttl * 1000 };
       clearTimeout(prepTimer);
       // Kept warm for as long as the lock screen is up. A hidden page is skipped: iOS
       // suspends it anyway, and the resume path asks again.
@@ -334,10 +336,17 @@ export function release() {
 //   CALLED FROM THE TAP HANDLER WITHOUT AN AWAIT IN FRONT OF IT, and it makes the get()
 // call before its own first await — that is the whole fix. A second tap while a ceremony
 // is running gets the SAME promise back: it does nothing, and it fetches nothing.
-export function open({ auto = false } = {}) {
+//   `anyKey`: A SIGN-IN FROM A BROWSER THAT IS NOT THE APP'S. A connected app opens the sign-in
+// page (web/connect.js) in the system browser it hands sign-ins to, and on a phone that browser
+// keeps its own storage, not the home-screen app's — so the credential id this file stored at
+// enrolment is usually not there, and registered() says no for a passkey the phone does hold.
+// With anyKey the sensor is offered every credential the server's challenge names instead (the
+// same `allow` list a cold open could ask for). The challenge, the assertion and the session it
+// mints are the gate's own; only the list of keys offered is wider, and the page asks for it.
+export function open({ auto = false, anyKey = false } = {}) {
   if (inflight) return inflight;
   if (!available()) return Promise.reject(new Error(unavailableReason()));
-  if (!registered()) return Promise.reject(new Error('no passkey on this device yet'));
+  if (!registered() && !anyKey) return Promise.reject(new Error('no passkey on this device yet'));
   if (!prepared()) {
     // Not ready yet (or the last fetch failed): fetch, but do NOT go on to the sensor —
     // by the time the challenge lands this tap no longer counts, which is the bug.
@@ -347,13 +356,16 @@ export function open({ auto = false } = {}) {
     return Promise.reject(Object.assign(new Error(why ? describe(why) : 'still getting ready — tap unlock again in a moment'), { name: 'NotReady' }));
   }
   const p = prepped;
+  const mine = registered() ? localStorage.getItem(credKey()) : '';
+  const ids = mine ? [mine] : anyKey ? p.allow || [] : [];
+  if (!ids.length) return Promise.reject(new Error('no passkey is enrolled on this server yet'));
   let got;
   ceremonies++;
   try {
     got = navigator.credentials.get({
       publicKey: {
         challenge: p.challenge, rpId: p.rpId, timeout: 60_000, userVerification: 'required',
-        allowCredentials: [{ type: 'public-key', id: b64u.dec(localStorage.getItem(credKey())) }],
+        allowCredentials: ids.map(id => ({ type: 'public-key', id: b64u.dec(id) })),
       },
     });
   } catch (e) { ceremonies--; return Promise.reject(e); }
@@ -365,7 +377,7 @@ export function open({ auto = false } = {}) {
       if (prepped === p) prepped = null;
       if (api.mode() === 'server') {
         await api.authPost('assert', {
-          id: b64u.enc(cred.rawId), purpose: 'open',
+          id: b64u.enc(cred.rawId), purpose: anyKey ? 'connect' : 'open',
           client_data: b64u.enc(cred.response.clientDataJSON),
           authenticator_data: b64u.enc(cred.response.authenticatorData),
           signature: b64u.enc(cred.response.signature),

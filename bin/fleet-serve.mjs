@@ -61,6 +61,7 @@ import { createAutomations } from '../lib/automations.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
+import * as connect from '../lib/connect-auth.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
@@ -2675,7 +2676,7 @@ const speakLog = (job, m) => log(`speak: ${job.it.id.slice(0, 8)} ${job.it.lang}
 // work, as it could already send to every other session it reaches. It stays bounded by what
 // the owner registered and shares: a project whose pair setting is `hide` is out of reach.
 const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/usage', '/api/presence',
-                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets']);
+                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets', '/api/connect/registry']);
 const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_pause', 'fleet_resume', 'fleet_reopen', 'fleet_lead_start',
                             'fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']);
 // THE ONE WRITE OUTSIDE /api/verb. A verdict is what `fleet-shots --check` reads, so this
@@ -2687,8 +2688,12 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // against this host's own manifest — and it is serialized and audited here with the paired
 // host's label and the client it acted for, exactly as a paired send is.
 // Secret answers and deletion use their own memory-only route, never the verb audit path.
-const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget']);
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act';
+// A connected app's three: a token minted for a session the owner picked on the other machine,
+// a revoke from its Settings, and the app's own request relayed with its bearer inside the
+// signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
+const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
+                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop']);
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; and for a connected app, its registration, a token for a session the owner picked, a revoke, and the app\'s own requests';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -3131,6 +3136,380 @@ async function voiceRequest(req, res, url, ip, bearer) {
   } finally { res.off('close', disconnected); }
 }
 
+// ── CONNECTED APPS (docs/CONNECT.md, lib/connect-auth.mjs) ───────────────────
+// A phone app the owner registered (`fleet-connect client add`) signs in once through
+// GET /connect — this server's passkey, then one of his sessions, then consent — and holds a
+// gfapp_ bearer after that. Each control answers its own question:
+//
+//   THE REGISTRATION   may this app be sent a code at all, and to exactly which URI. Read on
+//                      the agent's host: a client registered only on a paired machine can only
+//                      ever reach that machine's sessions, because its scope (the folders it
+//                      may read, the MCP servers it may call) is that machine's config
+//   THE PASSKEY        is this the owner, before any session is listed. The same gate as the
+//                      app: /api/auth/assert mints the session the picker and the grant need
+//   THE CODE           one redemption, two minutes, bound to the client, the exact redirect,
+//                      the PKCE challenge and the session picked (lib/connect-auth.mjs)
+//   THE BEARER         checked on the machine where the agent runs, on every call, from the
+//                      file — so a revoke on that machine lands on the next request. A host
+//                      that forwards (/host/<key>/api/connect/…) relays it inside a signed
+//                      body and never looks it up, and the hop crosses one pairing only
+//   THE SCOPE          copied into the token at consent; what a turn may use is enforced by
+//                      the turn's own guard (hooks), not here
+//
+// The app treats base_url as opaque (contract §0). This server makes it `<origin>` for a
+// session here and `<origin>/host/<peer key>` for one on a paired machine; the prefix is
+// stripped in requestHandler and the rest forwarded.
+const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth)$/;
+const CONNECT_VIA = /^\/host\/([a-z0-9][a-z0-9-]{0,23})(\/api\/connect\/.*)$/;
+const CONNECT_BODY_CAP = 32 * 1024;            // 4000 chars of text and 8 KB of context, with room
+// The forwarded hop outlasts the longest call the app makes: a 25 s long-poll on a turn, plus
+// the turn host's own work before it starts waiting.
+const CONNECT_HOP_TIMEOUT = 40000;
+const CONNECT_ON_BEHALF = 'connect';
+
+const appSend = (res, r) => {
+  if (r.status === 204) { res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return; }
+  const ra = r.json?.error?.retry_after_ms;
+  send(res, r.status, r.json, ra ? { 'Retry-After': String(Math.ceil(ra / 1000)) } : {});
+};
+const appFail = (status, code, message, opts) => ({ status, json: connect.appError(code, message, opts) });
+
+// The turn handlers are connect-turns' (lib/connect-turns.mjs), keyed by "METHOD /path" with
+// `:id` for a turn id. Until that module exists the turn routes answer 501, after the bearer
+// has been checked like every other app route.
+let turnHandlers;
+async function connectTurnHandlers() {
+  if (turnHandlers !== undefined) return turnHandlers;
+  try { turnHandlers = (await import('../lib/connect-turns.mjs')).handlers || null; }
+  catch (e) { if (e.code !== 'ERR_MODULE_NOT_FOUND') log(`connect: lib/connect-turns.mjs failed to load: ${e.message}`); turnHandlers = null; }
+  return turnHandlers;
+}
+
+// The sessions this host offers an app: the owner's personal profiles only, never the work
+// profile; the projects the phone is shown (Jarvis off hides its own); and, for a paired host
+// asking, only the projects shared with it. As the grid draws them, leads included and marked
+// — the page hides them until "show all" is on.
+async function connectSessions(scope = null) {
+  const list = shownToPhone().filter(t => !connect.isWorkProfile(t.profile) && (!scope || scope.sees(t)));
+  const rows = [];
+  await Promise.all(list.map(async (t) => {
+    let g; try { g = await gridJson(t); } catch { return; }
+    if (!g || g.error || !g.json) return;
+    for (const card of g.json.cards || []) {
+      if (!card.name || card.exited) continue;
+      rows.push({ sock: t.sock, session: card.name, project: t.name, profile: t.profile, lead: !!card.lead,
+                  state: connect.agentState(card), color: connect.shipColor(card) });
+    }
+  }));
+  return rows.sort((a, b) => a.project.localeCompare(b.project) || Number(b.lead) - Number(a.lead) || a.session.localeCompare(b.session));
+}
+const agentOf = (s) => ({ id: `${s.sock}/${s.session}`, name: s.session, project: s.project, color: s.color });
+
+// What this host says about connected apps, to itself or to a paired host: the clients
+// (never their read roots — the consent words only), the tokens (never a hash), and on request
+// the sessions an app could be connected to.
+async function connectRegistry({ sessions = false, scope = null } = {}) {
+  const visible = (sock) => { const t = projects().find(x => x.sock === sock); return !!t && (!scope || scope.sees(t)); };
+  return { ok: true,
+    clients: connect.clients().map(c => ({ id: c.id, name: c.name, redirect: c.redirect, ...(c.setup ? { setup: c.setup } : {}), consent: connect.scopeSummary(c.scope) })),
+    tokens: connect.listTokens().filter(t => visible(t.agent.sock)).map(t => ({ ...t, agent: { ...t.agent, project: projects().find(x => x.sock === t.agent.sock)?.name || t.agent.sock } })),
+    ...(sessions ? { sessions: await connectSessions(scope) } : {}) };
+}
+
+// Every host's registry: this one's, then each paired host's, asked at the same moment. A
+// paired host's own request never fans out again.
+async function connectHosts(req, { sessions = false } = {}) {
+  const v = peers();
+  const out = [{ key: '', label: P.selfLabel(v), reg: await connectRegistry({ sessions }) }];
+  if (!v.peers.length || req.client?.pair) return out;
+  const onBehalf = req.client && !req.client.local && P.CLIENT_OK.test(req.client.id) ? req.client.id : CONNECT_ON_BEHALF;
+  const got = await Promise.all(v.peers.map(async (peer) => ({ peer,
+    r: await callPeer(peer, { pathq: `/api/connect/registry${sessions ? '?sessions=1' : ''}`, onBehalf, timeout: 8000 }, { fan: true }) })));
+  for (const { peer, r } of got)
+    out.push({ key: peer.key, label: peer.label, offline: !r.status, reg: r.status === 200 && r.json?.ok && Array.isArray(r.json.clients) ? r.json : null });
+  return out;
+}
+const regClient = (h, id, redirect) => (h.reg?.clients || []).find(c => c.id === id && c.redirect === redirect) || null;
+
+// THE ANSWER TO "MAY THIS CLIENT BE SENT TO THIS REDIRECT", for the page and for the grant.
+// `{ hosts }` that hold an exact match, or `{ problem }` in words that never repeat the
+// redirect back as a link.
+async function connectMatch(req, q, opts = {}) {
+  const problem = connect.authorizeProblem(q);
+  if (problem) return { problem };
+  const id = q.get('client_id'), redirect = q.get('redirect_uri');
+  const hosts = await connectHosts(req, opts);
+  const hits = hosts.filter(h => regClient(h, id, redirect));
+  if (hits.length) return { hosts: hits, all: hosts, id, redirect, name: regClient(hits[0], id, redirect).name };
+  const known = hosts.some(h => (h.reg?.clients || []).some(c => c.id === id));
+  const down = hosts.filter(h => h.offline).map(h => h.label);
+  return { problem: known ? `that redirect is not the one registered for '${id}'`
+    : `no app '${id}' is registered${down.length ? ` here, and ${down.join(', ')} did not answer` : ''}` };
+}
+
+// GET /connect: the page, or an error page. Never a redirect from here — the page's own script
+// asks /api/connect/check again before it shows anything, because a page served from a cache
+// would otherwise carry an old answer.
+const escHtml = (s) => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+async function connectPage(req, res, url, ip) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { allow: 'GET' }).end(); return; }
+  if (!rateOk('read', ip, res)) { res.writeHead(429, { 'content-type': 'text/plain' }).end('rate limited\n'); return; }
+  const m = await connectMatch({ client: null }, url.searchParams);
+  if (m.problem) {
+    log(`connect: refused a /connect page from ${ip}: ${m.problem}`);
+    const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">` +
+      `<meta name="color-scheme" content="dark"><title>ghostfleet · connect</title><style>html,body{background:#0b0d10;color-scheme:dark;margin:0;height:100%}</style>` +
+      `<link rel="stylesheet" href="./fonts/fonts.css"><link rel="stylesheet" href="./phone.css"></head>` +
+      `<body class="connect-page"><main class="connect auth"><section class="auth-card connect-error" role="alert"><h1>This app cannot connect</h1>` +
+      `<p>${escHtml(m.problem)}.</p><p class="muted small">Nothing was sent back to the app. Register it on the machine its agent runs on: <code>fleet-connect client add</code>.</p></section></main></body></html>`;
+    res.writeHead(400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
+  res.setHeader('cache-control', 'no-store');
+  return serveStatic(req, res, '/connect.html');
+}
+
+// Minting, on the agent's host only: the registration HERE must hold the same exact redirect,
+// and the session must be one this host offers (to this pairing, when a paired host asks).
+async function connectMint({ client, redirect, agent }, { scope = null, who, ip } = {}) {
+  const c = connect.client(client);
+  if (!c || c.redirect !== redirect) return appFail(400, 'invalid_grant', `client '${client}' is not registered on this host with that redirect`);
+  const s = (await connectSessions(scope)).find(x => x.sock === agent?.sock && x.session === agent?.session);
+  if (!s) return appFail(400, 'invalid_grant', 'that session is not one this host offers to a connected app');
+  const m = connect.mintToken({ client: c.id, agent: { sock: s.sock, session: s.session, profile: s.profile } });
+  auditAppend({ ts: now(), client: who, ip, verb: 'connect_token', project: s.project, subject: `${c.id}:${s.session}`, result: 'ran',
+                output: `token ${m.id} for '${c.id}' to ${s.project}/${s.session}` });
+  return { status: 200, json: { ok: true, access_token: m.token, token_id: m.id, agent: agentOf(s), scope: connect.scopeSummary(m.scope) } };
+}
+
+// POST /api/connect/token: the code, redeemed where it was issued; the token, minted where
+// the agent runs. On a paired host that is one signed POST; this host never holds the token.
+async function connectExchange(body, { origin, ip }) {
+  if (body?.grant_type !== 'authorization_code') return appFail(400, 'bad_request', "grant_type must be 'authorization_code'");
+  const r = connect.redeemCode({ code: body.code, client: body.client_id, redirect: body.redirect_uri, verifier: body.code_verifier });
+  if (r.error) { log(`connect: token exchange refused from ${ip}: ${r.why}`); return appFail(400, 'invalid_grant', r.why); }
+  const a = r.agent;
+  let minted, base = origin;
+  if (!a.host) minted = await connectMint({ client: r.client, redirect: r.redirect, agent: a }, { who: `connect/${r.client}`, ip });
+  else {
+    const peer = peers().peers.find(x => x.key === a.host);
+    if (!peer) return appFail(400, 'invalid_grant', 'the host that session lives on is no longer paired with this one');
+    const pr = await callPeer(peer, { method: 'POST', pathq: '/api/connect/mint', onBehalf: CONNECT_ON_BEHALF, timeout: 15000,
+                                      body: { client: r.client, redirect: r.redirect, agent: { sock: a.sock, session: a.session } } });
+    if (!pr.status) return appFail(503, 'agent_offline', `${peer.label} did not answer (${pr.error}); connect again`, { retryable: true, retry_after_ms: 5000 });
+    minted = { status: pr.status, json: pr.json };
+    base = `${origin}/host/${peer.key}`;
+    auditAppend({ ts: now(), client: `connect/${r.client}`, ip, verb: 'connect_token', subject: `${r.client}:${a.session}`, via: 'proxy', host: peer.label,
+                  result: pr.status === 200 ? 'ran' : 'refused', output: pr.status === 200 ? `minted on ${peer.label}` : String(pr.json?.error?.message || pr.status).slice(0, 300) });
+  }
+  if (minted.status !== 200 || !connect.TOKEN_RE.test(String(minted.json?.access_token || '')))
+    return minted.json?.error ? minted : appFail(400, 'invalid_grant', 'the agent\'s host refused to issue a token');
+  const j = minted.json;
+  return { status: 200, json: { access_token: j.access_token, token_type: 'Bearer', base_url: base, agent: j.agent, scope: j.scope, expires_at: null } };
+}
+
+// GET /api/connect/agent, on the agent's host.
+async function connectAgent(token, t) {
+  let g; try { g = await gridJson(t); } catch (e) { g = { error: e.message }; }
+  if (!g || g.error || !g.json) return appFail(503, 'agent_offline', `the fleet for ${t.name} cannot be read right now`, { retryable: true, retry_after_ms: 5000 });
+  const card = (g.json.cards || []).find(x => x.name === token.agent.session && !x.exited);
+  if (!card) return appFail(410, 'agent_gone', `${token.agent.session} is no longer a session in ${t.name}; connect again and pick another`);
+  const s = { sock: t.sock, session: card.name, project: t.name, color: connect.shipColor(card) };
+  return { status: 200, json: { agent: agentOf(s), state: connect.agentState(card), reachable: true } };
+}
+
+// Every app route, on the machine where the agent runs. `scope` is the pairing's when a
+// paired host forwarded it: a project the owner has since hidden from that pairing is gone,
+// through that host, exactly as it is gone from its lists.
+const TURN_ROUTES = [
+  ['POST', /^\/api\/connect\/turns$/, 'POST /api/connect/turns'],
+  ['GET', /^\/api\/connect\/turns$/, 'GET /api/connect/turns'],
+  ['GET', /^\/api\/connect\/turns\/([A-Za-z0-9_-]{1,64})$/, 'GET /api/connect/turns/:id'],
+  ['POST', /^\/api\/connect\/mcp-auth$/, 'POST /api/connect/mcp-auth'],
+];
+async function connectLocal({ method, path: p, query, body, bearer, signal, scope = null, origin = '', ip, who }) {
+  if (p === '/api/connect/token') {
+    if (method === 'POST') return connectExchange(body, { origin, ip });
+    if (method !== 'DELETE') return appFail(405, 'bad_request', 'POST to exchange a code, DELETE to sign out');
+    const t = connect.checkAppToken(bearer);
+    if (!t || !connect.revokeBearer(bearer)) return appFail(401, 'auth_revoked', 'that token is not live here');
+    auditAppend({ ts: now(), client: who || `connect/${t.client}`, ip, verb: 'connect_revoke', subject: t.id, result: 'ran', output: `the app signed out (${t.client})` });
+    return { status: 204, json: null };
+  }
+  // By method AND path: /api/connect/turns is two routes, and a match on the path alone found
+  // the POST and answered every GET of the list with 405.
+  const routes = p === '/api/connect/agent' ? [['GET', /^/, 'agent']] : TURN_ROUTES.filter(([, re]) => re.test(p));
+  if (!routes.length) return appFail(404, 'bad_request', `no route ${p}`);
+  const route = routes.find(([m]) => m === method);
+  if (!route) return appFail(405, 'bad_request', `${p} takes ${routes.map(([m]) => m).join(' or ')}`);
+  const token = connect.checkAppToken(bearer);
+  if (!token) return appFail(401, 'auth_revoked', 'this token was revoked, has gone unused for 90 days, or was never issued here');
+  const t = projects().find(x => x.sock === token.agent.sock);
+  if (!t || connect.isWorkProfile(t.profile) || (scope && !scope.sees(t)))
+    return appFail(410, 'agent_gone', 'the agent this token talks to is not reachable here any more; connect again');
+  if (route[2] === 'agent') return connectAgent(token, t);
+  const fn = (await connectTurnHandlers())?.[route[2]];
+  if (typeof fn !== 'function') return appFail(501, 'not_implemented', `${route[2]} is not available on this host yet`);
+  const id = route[1].exec(p)?.[1];
+  return fn({ method, path: p, params: id ? { id } : {}, query: Object.fromEntries(query), body, token, signal });
+}
+
+// An app's request that reached this host directly: no pairing headers, the bearer its own.
+async function connectDirect(req, res, url, ip, bearer) {
+  if (req.headers['x-fleet-on-behalf'] !== undefined) {
+    log(`connect: refused an unsigned on-behalf header from ${ip}`);
+    return appSend(res, appFail(403, 'bad_request', 'an identity header without a pairing signature is refused'));
+  }
+  const exchange = url.pathname === '/api/connect/token' && req.method === 'POST';
+  // The token exchange is the one app route that takes no bearer, so it is held to the auth
+  // bucket: only refusals count, as for a passkey assertion.
+  if (exchange) {
+    if (!rateRoom('auth', ip, res)) return appSend(res, appFail(429, 'rate_limited', 'too many refused exchanges — wait a minute', { retryable: true, retry_after_ms: 60000 }));
+    res.on('finish', () => { if (res.statusCode >= 400) rateBucket('auth', ip).b.n++; });
+  }
+  let body = {};
+  if (req.method === 'POST') {
+    try { body = await readBody(req, CONNECT_BODY_CAP); }
+    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? appFail(413, 'too_large', `the body is over ${CONNECT_BODY_CAP} bytes`) : appFail(400, 'bad_request', 'the body is not JSON')); }
+  }
+  const ac = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+  const r = await connectLocal({ method: req.method, path: url.pathname, query: url.searchParams, body, bearer, signal: ac.signal,
+                                 origin: (scopeOf(loadConfig(), req.ls).origins || [])[0] || '', ip });
+  if (!res.writableEnded && !res.destroyed) appSend(res, r);
+}
+
+// An app's request under /host/<key>: relayed to that paired host, one signed POST, bearer
+// inside the signed body. This host decides nothing about the bearer beyond its shape, which
+// no string of another shape could ever pass anywhere.
+async function connectVia(req, res, url, ip, key, pathname) {
+  const scope = scopeOf(loadConfig(), req.ls);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== undefined && !scope.origins.includes(req.headers.origin))
+    return appSend(res, appFail(403, 'bad_request', `origin '${req.headers.origin}' is not configured for this listener`));
+  if (!rateOk(req.method === 'GET' ? 'read' : 'write', ip, res))
+    return appSend(res, appFail(429, 'rate_limited', 'too many requests from this address', { retryable: true, retry_after_ms: 60000 }));
+  if (req.headers['x-fleet-pair'] !== undefined || req.headers['x-fleet-on-behalf'] !== undefined)
+    return appSend(res, appFail(403, 'bad_request', 'a forwarded app request carries no identity headers, and is never forwarded twice'));
+  if (!CONNECT_APP.test(pathname)) return appSend(res, appFail(404, 'bad_request', `no route ${pathname}`));
+  // The code is redeemed where it was issued, which is this host's own /api/connect/token.
+  if (pathname === '/api/connect/token' && req.method === 'POST')
+    return appSend(res, appFail(400, 'invalid_grant', 'exchange the code at the address that signed you in, not under /host/'));
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (!connect.TOKEN_RE.test(bearer)) return appSend(res, appFail(401, 'auth_revoked', 'no app token on the request'));
+  const peer = peers().peers.find(x => x.key === key);
+  if (!peer) return appSend(res, appFail(410, 'agent_gone', 'the machine this app was connected to is no longer paired here; connect again'));
+  let body;
+  if (req.method === 'POST') {
+    try { body = await readBody(req, CONNECT_BODY_CAP); }
+    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? appFail(413, 'too_large', `the body is over ${CONNECT_BODY_CAP} bytes`) : appFail(400, 'bad_request', 'the body is not JSON')); }
+  }
+  const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/hop', onBehalf: CONNECT_ON_BEHALF, timeout: CONNECT_HOP_TIMEOUT,
+                                   body: { method: req.method, path: pathname, query: url.search.slice(0, 2048), ...(body !== undefined ? { body } : {}), bearer } });
+  if (res.writableEnded || res.destroyed) return;
+  if (!r.status) return appSend(res, appFail(503, 'agent_offline', `${peer.label} did not answer (${r.error})`, { retryable: true, retry_after_ms: 5000 }));
+  if (r.status === 204) return appSend(res, { status: 204 });
+  // The turn host's own §8 answer goes back as it is. Anything else — its pairing refusal, a
+  // 5xx with no envelope — is about the hop, not about the app's token, and must not arrive as
+  // a status that makes the app throw its token away.
+  if (r.json && (r.json.error?.code || r.status < 300)) return appSend(res, { status: r.status, json: r.json });
+  return appSend(res, appFail(503, 'agent_offline', `${peer.label} answered, but not for this app (HTTP ${r.status})`, { retryable: true, retry_after_ms: 10000 }));
+}
+
+// The owner's and the pairing's routes, behind the gate (a passkey session, or a signature).
+async function connectRoutes(req, res, p, url, body, ip, c) {
+  const pair = !!req.client?.pair;
+  const PEER_ONLY = ['/api/connect/registry', '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop'];
+  if (PEER_ONLY.includes(p) !== pair) return send(res, 403, { ok: false, text: pair ? `a paired host may not ask for ${p}` : `${p} is only for a paired host` });
+  const who = req.client.id;
+  if (p === '/api/connect/registry' && req.method === 'GET')
+    return send(res, 200, await connectRegistry({ sessions: url.searchParams.get('sessions') === '1', scope: peerScope(req) }));
+  if (p === '/api/connect/mint' && req.method === 'POST')
+    return appSend(res, await connectMint(body || {}, { scope: peerScope(req), who, ip }));
+  if (p === '/api/connect/revoke' && req.method === 'POST') {
+    const ok = connect.revokeToken(String(body?.id || ''));
+    auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: String(body?.id || '-').slice(0, 40), result: ok ? 'ran' : 'refused', output: ok ? 'revoked from a paired host' : 'no such token' });
+    return send(res, ok ? 200 : 404, { ok, ...(ok ? {} : { text: 'no such token here' }) });
+  }
+  if (p === '/api/connect/hop' && req.method === 'POST') {
+    const e = body || {};
+    // ONE HOP: the envelope names an app route on THIS host. A /host/ prefix inside it, or any
+    // route that is not an app route, is refused rather than forwarded again.
+    if (!['GET', 'POST', 'DELETE'].includes(e.method) || typeof e.path !== 'string' || !CONNECT_APP.test(e.path))
+      return appSend(res, appFail(403, 'bad_request', 'a forwarded request names one app route on this host, and is never forwarded again'));
+    let q; try { q = new URLSearchParams(typeof e.query === 'string' ? e.query.replace(/^\?/, '') : ''); } catch { q = new URLSearchParams(); }
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+    const r = await connectLocal({ method: e.method, path: e.path, query: q, body: e.body ?? {}, bearer: String(e.bearer || ''), signal: ac.signal,
+                                   scope: peerScope(req), origin: (c.origins || [])[0] || '', ip, who });
+    if (!res.writableEnded && !res.destroyed) appSend(res, r);
+    return;
+  }
+  // THE PICKER. A project's lead runs the whole project, so it is left out unless the page asks
+  // for it (`all=1`, the "show project leads" switch): an app that talks to a lead by default
+  // would be the wrong default, and a tap that lands on one by accident hands an app the fleet.
+  if (p === '/api/connect/authorize' && req.method === 'GET') {
+    const m = await connectMatch(req, url.searchParams, { sessions: true });
+    if (m.problem) return send(res, 400, { ok: false, text: m.problem });
+    const all = m.hosts.flatMap(h => (h.reg.sessions || []).map(s => ({ host: h.key, host_label: h.label, sock: s.sock, session: s.session, project: s.project, lead: s.lead, state: s.state, color: s.color })));
+    const leads = url.searchParams.get('all') === '1';
+    return send(res, 200, { ok: true, client: { id: m.id, name: m.name },
+      hosts: m.hosts.map(h => ({ key: h.key, label: h.label, name: regClient(h, m.id, m.redirect).name, consent: regClient(h, m.id, m.redirect).consent })),
+      sessions: leads ? all : all.filter(s => !s.lead), leads_hidden: leads ? 0 : all.filter(s => s.lead).length,
+      offline: m.all.filter(h => h.offline).map(h => h.label) });
+  }
+  if (p === '/api/connect/authorize' && req.method === 'POST') {
+    const b = body || {};
+    const q = new URLSearchParams(Object.entries(b).filter(([, v]) => typeof v === 'string'));
+    const m = await connectMatch(req, q, { sessions: true });
+    if (m.problem) return send(res, 400, { ok: false, text: m.problem });
+    const h = m.hosts.find(x => x.key === String(b.agent?.host || ''));
+    if (!h) return send(res, 400, { ok: false, text: `'${m.id}' is not registered on that host with this redirect` });
+    const s = (h.reg.sessions || []).find(x => x.sock === b.agent?.sock && x.session === b.agent?.session);
+    if (!s) return send(res, 400, { ok: false, text: 'that session is not one an app can be connected to' });
+    const code = connect.issueCode({ client: m.id, redirect: m.redirect, challenge: q.get('code_challenge'),
+      agent: { host: h.key, sock: s.sock, session: s.session, profile: s.profile || '', project: s.project, color: s.color } });
+    auditAppend({ ts: now(), client: who, ip, verb: 'connect_authorize', project: h.key ? P.joinAddr(s.project, h.key) : s.project, subject: `${m.id}:${s.session}`,
+                  confirmed: req.localTrust ? 'local' : 'passkey', result: 'ran', output: `'${m.id}' may talk to ${s.session}${h.key ? ` on ${h.label}` : ''}` });
+    return send(res, 200, { ok: true, redirect: connect.redirectWith(m.redirect, { code, state: q.get('state') }) });
+  }
+  if (p === '/api/connect/apps' && req.method === 'GET') {
+    const hosts = await connectHosts(req);
+    const base = (c.origins || [])[0] || '';
+    return send(res, 200, { ok: true, base_url: base,
+      clients: hosts.flatMap(h => (h.reg?.clients || []).map(x => ({ id: x.id, name: x.name, host: h.label, host_key: h.key,
+        ...(x.setup && base ? { setup: connect.redirectWith(x.setup, { base_url: base }) } : {}) }))),
+      tokens: hosts.flatMap(h => (h.reg?.tokens || []).map(t => ({ id: t.id, client: t.client, name: t.name, session: t.agent.session, project: t.agent.project,
+        created: t.created, last_used: t.last_used, expired: t.expired, host: h.label, host_key: h.key }))),
+      offline: hosts.filter(h => h.offline).map(h => h.label) });
+  }
+  if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
+    const id = String(body?.id || ''), key = String(body?.host || '');
+    let ok;
+    if (!key) ok = connect.revokeToken(id);
+    else {
+      const peer = peers().peers.find(x => x.key === key);
+      if (!peer) return send(res, 404, { ok: false, text: `no paired host '${key.slice(0, 24)}'` });
+      const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/revoke', body: { id }, onBehalf: P.CLIENT_OK.test(who) ? who : CONNECT_ON_BEHALF, timeout: 15000 });
+      if (!r.status) return send(res, 502, { ok: false, text: `${peer.label} did not answer — the token is still live there` });
+      ok = r.status === 200 && !!r.json?.ok;
+    }
+    auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: id.slice(0, 40), ...(key ? { via: 'proxy', host: key } : {}), result: ok ? 'ran' : 'refused', output: ok ? 'revoked in Settings' : 'no such token' });
+    return send(res, ok ? 200 : 404, ok ? { ok: true } : { ok: false, text: 'no such token' });
+  }
+  return send(res, 404, { ok: false, text: `no such endpoint: ${req.method} ${p}` });
+}
+
+// GET /api/connect/check: what the page asks first, before any sign-in. The same match GET
+// /connect made, so a page that came from a cache still gets today's answer; and the cancel
+// redirect, which is safe to hand out once the client and its exact redirect have matched.
+async function connectCheck(req, res, url, ip) {
+  const m = await connectMatch({ client: null }, url.searchParams);
+  if (m.problem) return send(res, 400, { ok: false, text: m.problem });
+  return send(res, 200, { ok: true, client: { id: m.id, name: m.name },
+    cancel: connect.redirectWith(m.redirect, { error: 'access_denied', state: url.searchParams.get('state') }) });
+}
+
 async function api(req, res, url, ip) {
   let c;
   try { c = loadConfig(); } catch (e) { return send(res, 500, { ok: false, text: `config unreadable: ${e.message}` }); }
@@ -3144,7 +3523,8 @@ async function api(req, res, url, ip) {
   // is not ours, and costs a client of ours nothing. THIS listener's: the tailnet origin is
   // as foreign to the localhost socket as any other site, and the reverse.
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== undefined && !scope.origins.includes(req.headers.origin))
-    return send(res, 403, { ok: false, text: `origin '${req.headers.origin}' is not configured for this listener` });
+    return CONNECT_APP.test(p) ? appSend(res, appFail(403, 'bad_request', `origin '${req.headers.origin}' is not configured for this listener`))
+      : send(res, 403, { ok: false, text: `origin '${req.headers.origin}' is not configured for this listener` });
 
   if (p === '/api/auth/challenge') {
     if (!rateOk('challenge', ip, res)) return send(res, 429, { ok: false, text: 'rate limited' });
@@ -3153,7 +3533,14 @@ async function api(req, res, url, ip) {
       return send(res, 429, { ok: false, text: 'too many refused passkey attempts — wait a minute' });
     res.on('finish', () => { if (res.statusCode >= 400) rateBucket('auth', ip).b.n++; });
   } else if (!rateOk(req.method === 'POST' ? 'write' : 'read', ip, res))
-    return send(res, 429, { ok: false, text: 'rate limited' });
+    return CONNECT_APP.test(p) ? appSend(res, appFail(429, 'rate_limited', 'too many requests from this address', { retryable: true, retry_after_ms: 60000 }))
+      : send(res, 429, { ok: false, text: 'rate limited' });
+
+  // A connected app's bearer belongs only to its own routes, and is checked by them (CONNECTED
+  // APPS above): it never reaches the passkey gate below, which would read it as a session.
+  // A paired host reaches the same handlers through /api/connect/hop, signed, never here.
+  if (CONNECT_APP.test(p) && req.headers['x-fleet-pair'] === undefined) return connectDirect(req, res, url, ip, bearer);
+  if (p === '/api/connect/check' && req.method === 'GET') return connectCheck(req, res, url, ip);
 
   // Siri's device bearer belongs only to this exact route. The phone's existing
   // /api/voice readiness and /api/voice/hear still pass through passkey auth.
@@ -3221,6 +3608,8 @@ async function api(req, res, url, ip) {
     try { req.resume(); } catch {}
     return;
   }
+
+  if (p.startsWith('/api/connect/')) return connectRoutes(req, res, p, url, body, ip, scope);
 
   // ── auth: the passkey's three requests ────────────────────────────────────
   if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
@@ -4392,6 +4781,15 @@ function requestHandler(req, res) {
   if (req.headers.host && hosts.size && !hosts.has(req.headers.host))
     return send(res, 403, { ok: false, error: `unexpected Host '${req.headers.host}' — this server answers to ${[...hosts].join(', ')}` });
 
+  // A connected app's sign-in page, and its requests to a session on a paired machine (the
+  // base_url the token exchange gave it ends in /host/<key>). Both before the static files:
+  // neither is one.
+  const via = CONNECT_VIA.exec(url.pathname);
+  if (url.pathname === '/connect' || via) {
+    const go = url.pathname === '/connect' ? connectPage(req, res, url, ip) : connectVia(req, res, url, ip, via[1], via[2]);
+    go.catch((e) => { log('connect error:', e.stack || e.message); if (!res.headersSent) appSend(res, appFail(500, 'bad_request', 'internal error')); });
+    return;
+  }
   if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url.pathname);
   api(req, res, url, ip).catch((e) => {
     log('error:', e.stack || e.message);
