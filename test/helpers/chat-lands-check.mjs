@@ -85,7 +85,10 @@ async function fakeDaemon() {
     holdPane: false,             // typing starts before the fixture's pending request arrives
     answered: false,
     holdGrid: false,              // history scrolls before the session metadata arrives
+    cardStatus: null,             // what the session's card says, in place of the fixture's
   };
+  // The session's card as the grid and the digest draw it: the fixture's, or `cardStatus`.
+  const carded = (cards) => st.cardStatus ? cards.map(c => (c.name === SESSION ? { ...c, status: st.cardStatus } : c)) : cards;
   const json = (res, code, j, extra = {}) => {
     const body = JSON.stringify(j);
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra }); res.end(body);
@@ -123,7 +126,7 @@ async function fakeDaemon() {
       const deliver = () => {
         if (res.destroyed) { st.busy--; return; }
         if (st.holdGrid) return setTimeout(deliver, 25);
-        st.busy--; reply(200, fx(`grid-${PROJECT}.json`));
+        st.busy--; const g = fx(`grid-${PROJECT}.json`); reply(200, { ...g, cards: carded(g.cards) });
       };
       return setTimeout(deliver, st.slowAll);
     }
@@ -137,7 +140,7 @@ async function fakeDaemon() {
       const body = p === '/api/pane'
         ? fx(`pane-${PROJECT}-${u.searchParams.get('session') === OTHER ? OTHER : SESSION}.json`)
         : { ok: true, projects: fx('projects.json').projects.map(x => ({ name: x.name,
-            sessions: x.name === PROJECT ? fx(`grid-${PROJECT}.json`).cards.map(c => ({ name: c.name, status: c.status, ts: 0, lead: !!c.lead })) : [] })) };
+            sessions: x.name === PROJECT ? carded(fx(`grid-${PROJECT}.json`).cards).map(c => ({ name: c.name, status: c.status, ts: 0, lead: !!c.lead })) : [] })) };
       const deliver = () => {
         if (p === '/api/pane' && st.holdPane) return setTimeout(deliver, 25);
         if (p === '/api/pane' && st.answered) body.prompt = null;
@@ -222,7 +225,7 @@ const INIT = () => `(() => {
 const until = async (fn, ms) => { const t0 = Date.now(); let v; while (Date.now() - t0 < ms) { v = await fn(); if (v) return v; await sleep(100); } return v; };
 
 // One Chrome and one daemon per scenario, so no scenario can see another's state.
-async function scenario(name, run, { desktop = false, wide = false, open = null, history = 0, holdGrid = false } = {}) {
+async function scenario(name, run, { desktop = false, wide = false, open = null, history = 0, holdGrid = false, reduce = false } = {}) {
   const d = await fakeDaemon();
   d.st.holdGrid = holdGrid;
   d.st.holdPane = name === 'typing' || !!open;
@@ -241,6 +244,7 @@ async function scenario(name, run, { desktop = false, wide = false, open = null,
     b = desktop ? await launch({ width: 1280, height: 800, scale: 1 })
                 : await launch({ width: 390, height: 844, scale: 2, mobile: true });
     if (!desktop) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    if (reduce) await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: INIT() });
     await b.call('Page.navigate', { url: `${d.base}/#/p/${PROJECT}/s/${SESSION}` });
     const chat = () => b.evaluate(() => { const c = document.querySelector('.chat'); return c ? c.textContent : ''; });
@@ -535,7 +539,7 @@ const SCENARIOS = [
     // Release only after the reader's position is recorded: no runner speed can
     // make this miss the late header layout that used to move them once.
     st.holdGrid = false;
-    if (!await until(() => b.evaluate(() => !!document.querySelector('.sess-title .branch')), 8000)) throw new Error('history metadata did not arrive');
+    if (!await until(() => b.evaluate(() => !!document.querySelector('.sess-meta .pill') && !document.querySelector('.sess-head .sk-ghost')), 8000)) throw new Error('history metadata did not arrive');
     await sleep(6500);
     const a1 = await at();
     is('history: a poll leaves the reader where they were', true, still(a1) || await diagnostic(a1));
@@ -648,6 +652,88 @@ const SCENARIOS = [
     is('older-fail: ...with the button to ask again', true, pressed);
     is('older-fail: ...which loads it', true, !!(await until(() => has(above), 6000)));
   }, { history: 56 }],
+
+  // ── an answer arrives, and is seen arriving ─────────────────────────────────────────
+  // "still no animations when a message from ghost is sent: I see the loading but then it comes,
+  // it's sloppy." The owner's own message rose in; the agent's answer popped in, and the ship that
+  // stood for the work vanished on whichever read said the turn was over, before or after it.
+  // The turn here ends and its answer lands in the same moment, two messages of it, read by the
+  // client in whatever order its two polls bring them. What was DRAWN is logged by the page as it
+  // happens, so a row that looks late still sees a ship that was up and gone.
+  ['arrives', async ({ b, st, has, say }) => {
+    st.answered = true;                       // no permission card: the agent is working
+    const ship = await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000);
+    is('arrives: the agent at work is its ship at the foot of the chat', true, !!ship);
+    is('arrives: the conversation there when the chat opened stands still', 0,
+       await b.evaluate(() => document.querySelectorAll('.chat > .enter').length));
+    await b.evaluate(() => {
+      const log = window.__arrive = { reply: 0, gone: 0, leaving: 0, rows: [] };
+      const t0 = performance.now();
+      new MutationObserver(() => {
+        const now = performance.now() - t0;
+        const r = [...document.querySelectorAll('.chat > .msg.ai')].find(n => n.textContent.includes('suite is green on both legs'));
+        if (r && !log.reply) {
+          const c = getComputedStyle(r);
+          log.reply = now || 1; log.rows.push({ cls: r.className, anim: c.animationName, delay: c.animationDelay });
+          const next = r.nextElementSibling;
+          if (next?.classList.contains('msg')) { const n = getComputedStyle(next); log.rows.push({ cls: next.className, anim: n.animationName, delay: n.animationDelay }); }
+        }
+        if (document.querySelector('.chat .thinking.leaving') && !log.leaving) log.leaving = now || 1;
+        if (!document.querySelector('.chat .thinking-ship') && !log.gone) log.gone = now || 1;
+      }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      return null;
+    });
+    st.cardStatus = 'ready';
+    say(REPLY); say('Both legs of CI ran the new rows red first, then green.');
+    is('arrives: the answer appears', true, !!(await until(() => has('ran the new rows red first'), 9000)));
+    await sleep(800);
+    const log = await b.evaluate(() => window.__arrive);
+    is('arrives: the answer comes in as an arrival', true, /\benter\b/.test(log.rows[0]?.cls || ''));
+    is('arrives: ...moving', 'ai-in', log.rows[0]?.anim);
+    is('arrives: ...and the message with it a step behind', ['ai-in', '0.04s'], [log.rows[1]?.anim, log.rows[1]?.delay]);
+    is('arrives: the ship is still there when the answer comes', true, !!log.reply && (!log.gone || log.gone >= log.reply));
+    is('arrives: ...and sails off rather than vanishing', true, !!log.leaving);
+    is('arrives: ...and is gone once it has', false, await b.evaluate(() => !!document.querySelector('.chat .thinking-ship')));
+    is('arrives: the chat is still at its end', true, await b.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollHeight - c.scrollTop - c.clientHeight < 2; }));
+  }],
+  // ...and when the turn is read as over BEFORE its answer comes, which is the usual order on a
+  // slow read: the last row is then the agent's own from mid-turn, and taken for the answer it sent
+  // the ship off a second or two before the answer came, which is the jump this is all about.
+  ['arrives-late', async ({ b, st, has, say }) => {
+    st.answered = true;
+    is('arrives-late: the agent at work is its ship', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
+    st.cardStatus = 'ready';
+    const ended = await until(() => b.evaluate(() => !document.querySelector('.chat .thinking .sr')), 8000);
+    await sleep(1000);
+    is('arrives-late: with the turn over and no answer yet, the ship waits for it', 'true true', `${!!ended} ${await b.evaluate(() => !!document.querySelector('.chat .thinking-ship'))}`);
+    await b.evaluate(() => {
+      const log = window.__late = { reply: 0, gone: document.querySelector('.chat .thinking-ship') ? 0 : -1 };   // -1: gone before the answer was even sent
+      new MutationObserver(() => {
+        if (!log.reply && [...document.querySelectorAll('.chat > .msg.ai')].some(n => n.textContent.includes('suite is green on both legs'))) log.reply = performance.now();
+        if (!log.gone && !document.querySelector('.chat .thinking-ship')) log.gone = performance.now();
+      }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    });
+    say(REPLY);
+    is('arrives-late: the answer appears', true, !!(await until(() => has(REPLY), 9000)));
+    await sleep(800);
+    const log = await b.evaluate(() => window.__late);
+    is('arrives-late: ...with the ship still there to hand over to it', true, !!log.reply && log.gone !== -1 && (!log.gone || log.gone >= log.reply));
+    is('arrives-late: ...which then sails', false, await b.evaluate(() => !!document.querySelector('.chat .thinking-ship')));
+  }],
+  // ...and to a person who asked for less motion it is simply there, the ship gone with the turn.
+  ['arrives-reduced', async ({ b, st, has, say }) => {
+    st.answered = true;
+    is('arrives-reduced: the ship is up while the agent works', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
+    st.cardStatus = 'ready';
+    say(REPLY);
+    is('arrives-reduced: the answer appears', true, !!(await until(() => has(REPLY), 9000)));
+    is('arrives-reduced: ...without moving', 'none', await b.evaluate(() => {
+      const r = [...document.querySelectorAll('.chat > .msg.ai')].find(n => n.textContent.includes('suite is green on both legs'));
+      return r ? getComputedStyle(r).animationName : 'no row';
+    }));
+    is('arrives-reduced: ...and the ship is gone with the turn, not held for it', false,
+       !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking.leaving')), 3000)));
+  }, { reduce: true }],
 
   // ── after "load older" ────────────────────────────────────────────────────────────
   // Paging back used to freeze the transcript: "refetching would throw away the older messages

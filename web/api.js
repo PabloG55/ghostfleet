@@ -63,6 +63,7 @@ const LS = {
   // that a draft outlives a send that has not been answered yet is only testable with a
   // send that has not been answered yet.
   delay: 'gf.fixture.delay',
+  attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
   // The only way to see the paired screens without two fleet-serves — and the way the suite
@@ -1119,8 +1120,19 @@ export const ATTACH_MAX_BYTES = 6 * 1024 * 1024;
 // Photos in one message. fleet-serve sizes its per-session quota to hold this many at the
 // limit above, so a message can never push its own first photos off the disk.
 export const ATTACH_PER_MESSAGE = 10;
+let attachN = 0;
 export async function attach(project, session, file) {
   if ((await ready()).mode !== 'server') {
+    // A stand-in upload, switched on by hand (test/helpers/chat-attach.mjs and the screenshots):
+    // a path that names nothing, handed out in order.
+    let stand = '';
+    try { stand = localStorage.getItem(LS.attach) || ''; } catch {}
+    if (stand) {
+      attachN += 1;
+      const path = `${stand}/${attachN}.${/png/.test(file.type) ? 'png' : /^image/.test(file.type) ? 'jpg' : 'txt'}`;
+      record('attach', { project, session, bytes: file.size }, `ok: ${path}`);
+      return { ok: true, path };
+    }
     // In fixture mode there is no disk to write to and no agent to read it. Say so rather
     // than inventing a path that would go into a prompt and name nothing.
     throw new Error('attachments need a real fleet — there is nowhere to put a file in fixture mode');

@@ -39,6 +39,7 @@ import { requestTyping } from './request-typing.mjs';
 import { phoneFit } from './phone-fit.mjs';
 import { sendScroll } from './send-scroll.mjs';
 import { chatSend } from './chat-send.mjs';
+import { chatAttach } from './chat-attach.mjs';
 import { voiceNote } from './voice-note.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -51,7 +52,8 @@ const typingOnly = argv[0] === '--typing-only';
 const fitOnly = argv[0] === '--fit-only';
 const sendOnly = argv[0] === '--send-only';
 const chatOnly = argv[0] === '--chat-only';
-const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
+const attachOnly = argv[0] === '--attach-only';
+const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
 const US = '\x1f';
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
@@ -146,7 +148,7 @@ try {
     await open(390, 844);
     await b.call('Page.navigate', { url: srv.base + '/' });
 
-    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly) {
+    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly) {
       await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
       await clickText('.auth-card button', 'without a passkey');
       if (fitOnly) {
@@ -161,6 +163,10 @@ try {
         await until(() => !!document.querySelector('.app'));
         await chatSend({ b, is });
         await voiceNote({ b, is });
+        is('no page error, anywhere on the way', '', errors.join(' | '));
+      } else if (attachOnly) {
+        await until(() => !!document.querySelector('.app'));
+        await chatAttach({ b, is });
         is('no page error, anywhere on the way', '', errors.join(' | '));
       } else if (typingOnly) await requestTyping({ b, is, shots: process.env.REQUEST_TYPING_SHOTS || '' });
       else await requestArrivals({ b, is, shots: process.env.REQUEST_SHOTS || '', go: async () => {
@@ -508,7 +514,10 @@ try {
     // ── the lead's actions, and the verbs this server refuses ─────────────────
     const menuOf = async (hash) => {
       await b.evaluate((x) => { location.hash = x; }, hash);
-      await until(() => !!document.querySelector('.sess-tools .menu-wrap .btn'));
+      // ITS header, not the last one's: a change of screen is drawn after the old one is
+      // pictured (web/ui/motion.js), a frame on, and More is in the page all the while.
+      const who = decodeURIComponent(hash.split('/').pop());
+      await until((w) => document.querySelector('.main .sess-head h1')?.textContent === w && !!document.querySelector('.sess-tools .menu-wrap .btn'), who);
       await b.evaluate(() => document.querySelector('.sess-tools .menu-wrap .btn').click());
       await until(() => !!document.querySelector('.sess-tools .menu'));
       const r = { menu: await texts('.sess-tools .menu button'), tools: await texts('.sess-acts > .btn') };
@@ -534,7 +543,8 @@ try {
     // The entry needs the card, so the menu is opened once the header has drawn from it (its
     // branch), not as soon as the page is there: menuOf above can read a menu drawn before.
     await b.evaluate(() => { location.hash = '#/p/acme-api/s/master'; });
-    await until(() => !!document.querySelector('.sess-meta .branch') && !!document.querySelector('.sess-tools .menu-wrap .btn'));
+    await until(() => document.querySelector('.main .sess-head h1')?.textContent === 'master'
+      && !!document.querySelector('.sess-meta .pill') && !document.querySelector('.sess-head .sk-ghost') && !!document.querySelector('.sess-tools .menu-wrap .btn'));
     await b.evaluate(() => document.querySelector('.sess-tools .menu-wrap .btn').click());
     const leadSw = !!(await until(() => [...document.querySelectorAll('.sess-tools .menu button')].some(x => /^Switch agent/.test(x.textContent.trim()))));
     is('a running session is offered another agent, the lead and a worker alike', 'true true',
@@ -565,7 +575,9 @@ try {
     is('...pressing it closes the sheet', 'true true', `${!!sw} ${!!(await until(() => !document.querySelector('.agent-switch')))}`);
     is('...and sends fleet_model, with the message exactly as typed', JSON.stringify({ project: 'acme-api', session: 'master', model: 'codex:gpt-6.2-sol', message: SWMSG }),
        await b.evaluate(async () => JSON.stringify((await (await import('./api.js')).getAudit()).rows.filter(r => r.verb === 'fleet_model').map(r => r.args)[0] || null)));
-    is('...and the header says the agent it runs now', 'codex', await until(() => [...document.querySelectorAll('.sess-meta .tag.agent')].map(x => x.textContent.trim()).join(',') || null));
+    await b.evaluate(() => document.querySelector('.sess-tools .more-btn').click());
+    is('...and More says the agent it runs now', 'codex', await until(() => [...document.querySelectorAll('.menu-info .tag.agent:not(.switching)')].map(x => x.textContent.trim()).join(',') || null));
+    await b.evaluate(() => document.querySelector('.sess-tools .more-btn').click());
     // Back to the shipped fixture, so no later row reads a lead the switch moved.
     await b.evaluate(async () => (await import('./api.js')).resetOverlay());
 
@@ -967,7 +979,7 @@ try {
           const top = (q) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect().top) : null; };
           const head = document.querySelector('.main .sess-head');
           const more = head.querySelector('.sess-tools .menu-wrap > .btn')?.getBoundingClientRect();
-          return { shapes: head.querySelectorAll('.sk-ghost').length, words: /No data/.test(head.textContent), branch: !!head.querySelector('.branch:not(.sk-ghost)'),
+          return { shapes: head.querySelectorAll('.sk-ghost').length, words: /No data/.test(head.textContent), read: !head.querySelector('.sk-ghost'),
                    h: Math.round(head.getBoundingClientRect().height), under: `${top('.main .tabs')} ${top('.main .chat')}`,
                    more: more ? [Math.round(more.left), Math.round(more.top)] : null };
         });
@@ -985,19 +997,19 @@ try {
             window.__head.push([e, Math.round(r.left), Math.round(r.top), String(e.className?.baseVal ?? e.className ?? '').split(' ')[0] || e.tagName.toLowerCase()]);
           }
         });
-        is(`${w} session ${s}, its card held 2 s: the header is not read yet`, false, hm.branch);
-        is(`${w} session ${s}: ...its state, branch, PR and controls are drawn as shapes`, true, hm.shapes >= 4 ? true : `${hm.shapes} shapes`);
+        is(`${w} session ${s}, its card held 2 s: the header is not read yet`, false, hm.read);
+        is(`${w} session ${s}: ...its state and controls are drawn as shapes`, true, hm.shapes >= 2 ? true : `${hm.shapes} shapes`);
         is(`${w} session ${s}: ...and it does not say "No data" of a session it has not read`, false, hm.words);
         // the conversation's answer is in, the card's is not
         await sleep(1700);
         is(`${w} session ${s}: ...and with the conversation in and the card not, it is still the shape, with no control beside it`,
           'shape', await b.evaluate(() => {
             const head = document.querySelector('.main .sess-head');
-            if (head.querySelector('.branch:not(.sk-ghost)')) return 'the card came first';
+            if (!head.querySelector('.sk-ghost')) return 'the card came first';
             const real = [...head.querySelectorAll('.sess-tools .btn')].filter(e => !e.closest('.sk') && !e.closest('.menu-wrap')).map(e => e.textContent.trim());
             return real.length ? `drew ${real.join(', ')}` : head.querySelector('.sk-ghost') ? 'shape' : 'no shape';
           }));
-        await until(() => !document.querySelector('.main .sess-head .sk-ghost') && !!document.querySelector('.main .sess-head .branch'));
+        await until(() => !document.querySelector('.main .sess-head .sk-ghost'));
         await sleep(150);
         const he = await headNow();
         is(`${w} session ${s}: when the card lands the shapes are gone`, 0, he.shapes);
@@ -1271,6 +1283,7 @@ try {
       : document.querySelector('.app') ? 'app' : `nothing drawn at ${location.hash}`));
     await chatSend({ b, is });
     await voiceNote({ b, is });
+    await chatAttach({ b, is });
     if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: 1 });
     is('no page error, anywhere on the way', '', errors.join(' | '));
     }
@@ -1282,7 +1295,7 @@ try {
   try { srv?.close(); } catch {}
 }
 // Not in --fit-only: that is its own group, and the stacks are the main run's to report.
-if (!served && !fitOnly && !sendOnly && !chatOnly && !rows.some(r => r.includes('no chrome'))) {
+if (!served && !fitOnly && !sendOnly && !chatOnly && !attachOnly && !rows.some(r => r.includes('no chrome'))) {
   try { rows.push(...await stackChecks(), ...await realStackChecks()); }
   catch (e) { is('stack checks ran to the end', '', String(e.stack || e).split('\n').slice(0, 2).join(' ')); }
 }

@@ -154,10 +154,15 @@ try {
       is(`${at} · ...having sent ONE explain request, for that item of that session`, '[{"project":"acme-web","session":"master","verb":"explain","id":"12"}]',
          JSON.stringify(asked.map(r => r.args)));
       is(`${at} · ...and while the session has not answered, it says it asked`, true, /^Asked master to explain it/.test((s && s.status) || ''));
+      // Where it stands once it has arrived. A phone's sheet rises its own height (ui.css sheet-up,
+      // --t-slide), so read on its first frame it is a sheet's height below the bottom edge.
+      await b.evaluate(() => Promise.all((document.querySelector('.scrim > .modal')?.getAnimations() || [])
+        .map(a => a.finished.catch(() => {}))).then(() => true));
+      const g = await sheet();
       if (at === 'phone') {
-        is('phone · it is a sheet: full width, anchored to the bottom', true, !!s && s.sheet && s.left === 0 && s.right === s.vw && Math.abs(s.bottom - s.vh) <= 1);
+        is('phone · it is a sheet: full width, anchored to the bottom', true, !!g && g.sheet && g.left === 0 && g.right === g.vw && Math.abs(g.bottom - g.vh) <= 1);
       } else {
-        is('desk · it is a dialog: centred, not full width, not on the bottom edge', true, !!s && s.left > 40 && s.vw - s.right > 40 && s.vh - s.bottom > 20);
+        is('desk · it is a dialog: centred, not full width, not on the bottom edge', true, !!g && g.left > 40 && g.vw - g.right > 40 && g.vh - g.bottom > 20);
       }
       const got = await until(async () => { const x = await sheet(); return x && x.text ? x : null; }, 8000);
       is(`${at} · the explanation arrives in it`, true, /My recommendation: a\./.test((got && got.text) || ''));

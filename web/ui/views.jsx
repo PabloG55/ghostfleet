@@ -5,7 +5,7 @@
 // is missing draws nothing, so an app without push notifications has no push section rather than
 // a disabled one. The people in either page (who did it, the team, a password) are the app's
 // slots: the phone has no people, so its slots draw nothing.
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
 import { ConnectSettings } from './connect.jsx';
 import { useKept } from './back.jsx';
@@ -17,6 +17,7 @@ import { setLang } from './lang.js';
 import { Icon } from './icon.jsx';
 import { Led } from './fleet.jsx';
 import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
+import { reduced } from './motion.js';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
@@ -188,27 +189,80 @@ function Device({ part }) {
   );
 }
 
+// SETTINGS IS A PAGE, at a desk as on a phone (ui-design edit-surfaces: many sections, linked by
+// #/settings and the `,` key, a place people come back to; and it opens dialogs of its own — an
+// app to connect, a revoke to confirm — which a Settings dialog would stack on top of itself).
+// At a desk it is a composed page rather than a column against the sidebar: centred in the
+// main area, and wide enough (ui.css .settings-grid) to hold an index of its sections beside them.
+//   The index is read from the panels as drawn, since an app adds sections of its own (the
+// `settingsPeople` slot, and more later) and a section shows only where the backend has it. A
+// tap scrolls the page to that section; the one being read is marked as the page scrolls.
+function SettingsIndex({ body }) {
+  const [secs, setSecs] = useState([]);
+  const [on, setOn] = useState(0);
+  useLayoutEffect(() => {
+    const box = body.current;
+    if (!box) return undefined;
+    const read = () => {
+      const got = [...box.querySelectorAll(':scope > section.panel')].map(p => (p.querySelector(':scope > h2, :scope > .row:first-child h2')?.textContent || '').trim());
+      setSecs(was => (was.length === got.length && was.every((x, i) => x === got[i]) ? was : got));
+    };
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(box, { childList: true, subtree: true, characterData: true });
+    const main = box.closest('.main');
+    const spy = () => {
+      const top = (main?.getBoundingClientRect().top || 0) + 80;
+      const ps = [...box.querySelectorAll(':scope > section.panel')];
+      let i = 0;
+      ps.forEach((p, j) => { if (p.getBoundingClientRect().top <= top) i = j; });
+      if (main && main.scrollTop + main.clientHeight >= main.scrollHeight - 2) i = ps.length - 1;
+      setOn(i);
+    };
+    main?.addEventListener('scroll', spy, { passive: true });
+    return () => { mo.disconnect(); main?.removeEventListener('scroll', spy); };
+  }, []);
+  const go = (i) => {
+    const p = body.current?.querySelectorAll(':scope > section.panel')[i];
+    if (!p) return;
+    setOn(i);
+    p.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+  };
+  if (secs.length < 2) return <nav class="settings-index" aria-label={t('settings.sections')} />;
+  return (
+    <nav class="settings-index" aria-label={t('settings.sections')}>
+      {secs.map((x, i) => <button key={i} type="button" class={i === on ? 'on' : ''} aria-current={i === on ? 'true' : undefined} onClick={() => go(i)}>{x}</button>)}
+    </nav>
+  );
+}
+
 export function Settings() {
   const fleet = useFleet();
   const s = fleet.settings || {};
   const people = useSlot('settingsPeople');
+  const body = useRef(null);
   return (
-    <div class="page narrow">
+    <div class="page settings">
       <header class="page-head"><div><h1>{t('settings.title')}</h1></div></header>
-      <section class="panel">
-        <h2>{t('settings.language')}</h2>
-        <Select label={t('settings.languageHint')} labelClass="muted" value={lang()}
-                options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
-                onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
-      </section>
-      {people()}
-      {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
-      {fleet.connect ? <ConnectSettings part={fleet.connect} /> : null}
-      {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
-      {s.hosts ? <Hosts part={s.hosts} /> : null}
-      {s.device ? <Device part={s.device} /> : null}
-      {s.connection ? <Connection part={s.connection} /> : null}
-      {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+      <div class="settings-grid">
+        <SettingsIndex body={body} />
+        <div class="settings-body" ref={body}>
+          <section class="panel">
+            <h2>{t('settings.language')}</h2>
+            <Select label={t('settings.languageHint')} labelClass="muted" value={lang()}
+                    options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
+                    onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
+          </section>
+          {people()}
+          {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
+          {fleet.connect ? <ConnectSettings part={fleet.connect} /> : null}
+          {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
+          {s.hosts ? <Hosts part={s.hosts} /> : null}
+          {s.device ? <Device part={s.device} /> : null}
+          {s.connection ? <Connection part={s.connection} /> : null}
+          {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+        </div>
+      </div>
     </div>
   );
 }

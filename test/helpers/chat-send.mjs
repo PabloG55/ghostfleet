@@ -151,7 +151,9 @@ export async function chatSend({ b, is }) {
     return { img: !!a.querySelector('img'), seen: seen.join(' '), name: a.querySelector('.att-name')?.textContent.trim() || '' };
   }));
   const pic = chips.find(c => c.img), file = chips.find(c => !c.img);
-  is('a picture in the box is its thumbnail, with no name and no size', '', pic ? pic.seen : 'no picture chip');
+  // ...save its number, which is the [Image N] it stands for in the words (web/ui/marks.js): the
+  // first picture is 1. A name or a size beside it would still be a failure.
+  is('a picture in the box is its thumbnail, with no name and no size, only its number', '1', pic ? pic.seen : 'no picture chip');
   is('...and a file that is not a picture keeps its name', 'report.csv', file ? file.name : 'no file chip');
   await b.evaluate(() => [...document.querySelectorAll('form.composer .att-x')].forEach(x => x.click()));
 }
