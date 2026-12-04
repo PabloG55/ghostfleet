@@ -268,16 +268,23 @@ finish. When a voice note, or a video note that was transcribed, comes in and `s
 
 - the turn is told its answer will be heard, so it writes it conversationally, in the language
   you spoke, with no markdown;
-- the text answer goes first, always, as a reply to your message;
-- then the command runs on that text, and the voice goes as a reply to your message too.
+- the command runs first, and the answer goes as a voice note replying to your message;
+- URLs are left out of the spoken answer and sent afterwards in one text reply, one per line,
+  so you can open them without hearing a URL read aloud. There is no text copy of the answer.
 
-If the command fails, you still have the text. The failure goes to the log and never to the chat.
+Voice in gets voice out; text in gets text out. Three exceptions stay text: the optional arrival
+acknowledgement covers the wait, URLs need something you can open, and a failed voice falls back
+to the full text so the answer is never lost. A failed command (non-zero exit, missing or invalid
+Ogg output, or timeout) or a voice Telegram refuses triggers that fallback. The failure itself
+goes to the log. Without `speak-cmd`, a voice note gets a text answer.
 An audio file you sent as music rather than as a voice note is transcribed but not answered out
 loud. A session waiting on you is never spoken either.
 
 Whether an answer should be spoken is carried in its reply address (`telegram/v<id>`, not
 `telegram/m<id>`), so it survives a busy session's queue and a daemon restart. If the daemon stops
-in the middle of speaking, the next start speaks that answer without sending its text again.
+in the middle of speaking, the next start speaks that answer. Once a voice is sent, its receipt
+is recorded in the outbox before the URLs: a restart sends any remaining links without repeating
+the voice.
 
 **`voice-ack` says the voice note arrived.** Transcribing and answering can take a minute or more,
 and the typing indicator fades after about 5 seconds. Set a short text and the daemon replies
@@ -324,13 +331,13 @@ which messages it took in.
 
 ## What comes back
 
-- **The final message of your turn**, as a reply to your message. Markdown is converted to
+- **The final message of your turn**, as a reply to your message. For text answers, markdown is converted to
   what Telegram renders: bold, italics, inline code, code blocks and links. Headings become
   bold lines, and tables arrive as code blocks. Anything over Telegram's 4,096-character
   limit is split into several messages, on paragraph boundaries where it can be, and a code
   block cut in two is closed and reopened.
-- **A voice note**, after the text, when your message was a voice note and `speak-cmd` is set
-  ([above](#voice)).
+- **A voice note**, when your message was a voice note and `speak-cmd` is set, followed only by
+  its URLs as text. If the voice fails, the full text answer comes instead ([above](#voice)).
 - **A permission prompt** arrives as `<session> is waiting on you: …`. Answer it at the
   desk, or from the phone client.
 - **Anything a session decides to tell you**, through `fleet-telegram send` or the MCP tool:
@@ -549,6 +556,7 @@ an environment variable: `fleet-telegram config coalesce-ms <0-30000>` (3000 by 
   from `~/.local/libexec/ghostfleet`.
 - **The answer came back as plain text.** Telegram rejected the HTML for a chunk, and the
   daemon resent that chunk without formatting rather than lose it.
-- **A voice note gets a text answer but no voice.** Read the `speak-cmd failed` line in the log.
+- **A voice note gets a text answer but no voice.** With `speak-cmd` unset, this is expected.
+  Otherwise read the `speak-cmd failed` or `speak failed` line in the log.
   It gives the exit status, and says when the command wrote no file or wrote something that is
   not an Ogg file. To try the command by hand: `echo hello | sh -c '<your command>' x /tmp/out.ogg`.
