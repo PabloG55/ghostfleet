@@ -222,9 +222,9 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
   { name: 'fleet_interrupt', description: "End a session's CURRENT TURN — the Escape the desk presses, retried until the spinner stops (one Escape is often swallowed mid tool-call). Nothing else: the session is not parked, not stopped and keeps taking work, so unlike fleet_pause this works on 'master' too. A prompt queued behind the turn stays queued (an interrupt fires no Stop) and the next send delivers it first.",
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
-  { name: 'fleet_ghost', description: "Make and change GHOSTS — the named, always-there agents of the Ghosts screen, each a fleet session in a folder of its own with a colour, a role, and optionally a heartbeat and routines. Everything the screen does: `list`; `new` (name, role, optional color, principal, heartbeat minutes); `edit` (name, color, about or role); `principal` (the one that never sleeps and that the owner talks to; omit ghost for none); `heartbeat` (minutes 30-1440, or 0 for off); `routine_add` (days + at, or date + at, and a prompt); `routine_remove` (id from list); `start` (a stopped one); `remove`; `ask` (from a ghost: puts `question` in a box in its own chat for the owner to answer, the answer arriving as their next message; with `key`, a friendly name, the box hides what they type and saves it as a secret, and the ghost is told only the name it is saved under). Runs bin/fleet-ghost, which goes through the same fleet-serve routes the screen does, so fleet-serve must be running on this machine. A ghost cannot remove itself or the principal, and there are at most 12 ghosts unless the owner raised that.",
+  { name: 'fleet_ghost', description: "Make and change GHOSTS — the named, always-there agents of the Ghosts screen, each a fleet session in a folder of its own with a colour, a role, and optionally a heartbeat and routines. Everything the screen does: `list`; `new` (name, role, optional color, principal, heartbeat minutes); `edit` (name, color, about or role); `principal` (the one that never sleeps and that the owner talks to; omit ghost for none); `heartbeat` (minutes 30-1440, or 0 for off); `routine_add` (days + at, or date + at, and a prompt); `routine_remove` (id from list); `start` (a stopped one); `remove`; `ask` (from a ghost: puts `question` in a box in its own chat for the owner to answer, the answer arriving as their next message; with `key`, a friendly name, the box hides what they type and saves it as a secret, and the ghost is told only the name it is saved under); `rule` (from a ghost the owner asked to make a rule of theirs exact: the `id` from that note, and `method` + `host` + `path`, or `program`, or `app_tool`; it holds nothing until the owner confirms it). Runs bin/fleet-ghost, which goes through the same fleet-serve routes the screen does, so fleet-serve must be running on this machine. A ghost cannot remove itself or the principal, and there are at most 12 ghosts unless the owner raised that.",
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'new', 'edit', 'principal', 'heartbeat', 'routine_add', 'routine_remove', 'start', 'remove', 'ask'] },
+      action: { type: 'string', enum: ['list', 'new', 'edit', 'principal', 'heartbeat', 'routine_add', 'routine_remove', 'start', 'remove', 'ask', 'rule'] },
       ghost: { type: 'string', description: 'which ghost: its slug or its name (every action but list and new)' },
       name: { type: 'string' }, role: { type: 'string', description: 'its instructions: what it does and how, with any command or key name it needs. The owner never sees it' },
       about: { type: 'string', description: 'new/edit: one short plain line the owner reads under its name, e.g. "Checks the Today service every morning"; routine_add: what the routine does in a few plain words, e.g. "Morning briefing"' },
@@ -235,7 +235,12 @@ export const TOOLS = [
       date: { type: 'string', description: 'routine_add: YYYY-MM-DD for a one-time routine, instead of days' },
       at: { type: 'string', description: 'routine_add: HH:MM, this machine\'s local time' },
       prompt: { type: 'string', description: 'routine_add: what the ghost is asked to do each time' },
-      id: { type: 'string', description: 'routine_remove: the routine id from list' },
+      id: { type: 'string', description: 'routine_remove: the routine id from list; rule: the id the owner\'s note gave' },
+      method: { type: 'string', description: 'rule: the request method it asks before (GET, POST, PUT, PATCH, DELETE, or * for any)' },
+      host: { type: 'string', description: 'rule: the host with its port, e.g. 127.0.0.1:8899' },
+      path: { type: 'string', description: 'rule: the path, where * stands for anything, e.g. /orders/*' },
+      program: { type: 'string', description: 'rule: a command it asks before running instead, e.g. mail' },
+      app_tool: { type: 'string', description: 'rule: an app\'s tool it asks before using instead, e.g. mcp__app__send_message' },
       question: { type: 'string', description: 'ask: the one question, in plain words' },
       key: { type: 'string', description: 'ask: a friendly name ("Weather key") when the answer is a key, a password or a token' },
       choices: { type: 'array', items: { type: 'string' }, description: 'ask: 2 to 5 options, each a few plain words, that the owner taps instead of typing. Never number options in the question itself' },
@@ -603,6 +608,8 @@ export function plan(name, a = {}) {
         case 'routine_remove': return run('fleet-ghost', ['routine', 'remove', ...g, String(a.id ?? '')], null);
         case 'start': return run('fleet-ghost', ['start', ...g], null);
         case 'remove': return run('fleet-ghost', ['remove', ...g], null);
+        case 'rule': return run('fleet-ghost', ['rule', String(a.id ?? ''), ...opt('method', a.method), ...opt('host', a.host), ...opt('path', a.path),
+                                                ...opt('program', a.program), ...opt('tool', a.app_tool), ...(g.length ? ['--ghost', ...g] : [])], null);
         case 'ask': return run('fleet-ghost', ['ask', ...opt('key', a.key), ...(Array.isArray(a.choices) ? a.choices.flatMap(c => ['--choice', String(c)]) : []), ...(g.length ? ['--ghost', ...g] : []), String(a.question ?? '')], null);
       }
       return { kind: 'fail', ...fail(`fleet_ghost: unknown action '${a.action}'`) };

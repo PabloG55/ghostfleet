@@ -11,6 +11,7 @@
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
 //   fleet-ghost ask [--key "friendly name" | --choice "…" …] "question"   (from a ghost: a box in its chat)
+//   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME)   (a rule's exact form)
 //
 // <ghost> is its slug (the folder and session name `fleet-ghost list` shows) or its name.
 // Colours: teal green yellow red white. A heartbeat runs every 30 to 1440 minutes.
@@ -35,7 +36,7 @@ import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 18).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 19).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
@@ -197,6 +198,16 @@ async function main() {
       if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…"] "the question"', 2);
       if (!by() && !opt.ghost) die('which ghost asks? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
       const j = await post('ask', { question, ...(opt.key !== undefined ? { key: opt.key } : {}), ...(opt.choice ? { choices: opt.choice } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
+      say(j.text);
+      return;
+    }
+    // ASK ME FIRST: the owner wrote a rule in words, and the ghost asked to make it exact answers
+    // with its form. The owner sees that form and confirms it; until then it holds nothing.
+    case 'rule': {
+      if (!a1) die('fleet-ghost rule <id> --method DELETE --host 127.0.0.1:8899 --path "/orders/*"  (or --program NAME, or --tool NAME)', 2);
+      if (!by() && !opt.ghost) die('which ghost\'s rule? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
+      const rule = opt.program ? { program: opt.program } : opt.tool ? { tool: opt.tool } : { method: opt.method || '*', host: opt.host, path: opt.path };
+      const j = await post('rule-propose', { id: a1, rule, ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
       say(j.text);
       return;
     }

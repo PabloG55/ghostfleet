@@ -35689,13 +35689,19 @@ fi
 #   a ghost may not remove itself or the principal, the thirteenth ghost is refused, and a
 #   folder Ghosts did not make is never taken;
 #   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
-#   is Ghosts and Settings with every fleet address landing on Ghosts.
+#   is Ghosts and Settings with every fleet address landing on Ghosts;
+#   Ask me first: the hook a ghost's settings name holds a call for each switch and lets it run
+#   with that switch off, holds what it cannot read, holds a rule of the owner's only once they
+#   confirmed its exact form, and refuses what keeps it safe; Allow once runs one call, Always
+#   lets that exact call through until it is taken back, Don't tells the ghost no; a ghost from
+#   before is guarded, every switch on, at the first read after a restart; a skill it wrote is
+#   listed by name, said in its chat, and removed with its folder.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
   node "$ROOT/test/helpers/ghosts-check.mjs" > "$GK/rows" 2> "$GK/err"
   is "ghosts helper exits cleanly" "0" "$?"
-  is "ghosts helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GK/rows")" -ge 31 ] && echo yes || echo no)"
+  is "ghosts helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GK/rows")" -ge 42 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

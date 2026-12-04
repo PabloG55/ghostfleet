@@ -92,7 +92,7 @@ try {
   fs.writeFileSync(path.join(CFG, 'local-trust'), 'on\n');
   fs.writeFileSync(path.join(CFG, 'automations.enabled'), 'on\n');
   const src = process.env.GHOSTS_CHECK_SOURCE || root;
-  for (const d of ['bin', 'lib', 'mcp', 'mods', 'tmux', 'web']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
+  for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux', 'web']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
   fs.copyFileSync(path.join(src, 'install.sh'), path.join(RT, 'install.sh'));
   for (const cmd of ['fleet-companion', 'fleet-stop']) {
     // spare-gull's session fails to start, as one stopped on the trust dialog does.
@@ -438,6 +438,179 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('...and the fleet_ghost tool asks with choices the same way', [true, ['Monday', 'Friday']], [/next message/.test(picksTool), asksOf('quiet-tern').at(-1)?.choices]);
   await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: asksOf('quiet-tern').at(-1).id, text: 'Friday' });
 
+  // ── Ask me first: what a ghost may do without asking, decided by the machine ──────────────
+  // Every call a ghost makes passes the PreToolUse hook its settings name; the call here is that
+  // command, read out of the ghost's own .claude/settings.json and run as claude runs it (sh -c,
+  // the call on stdin), so a row passes only if the wiring does too. A held call is denied with
+  // words that say it was asked; a refused one with words that say it never will be.
+  const AM = 'amber-otter', amberWas = meta(AM);
+  const settingsOf = (slug) => json(path.join(GH, slug, '.claude/settings.json'));
+  const hookCmd = (slug) => (settingsOf(slug)?.hooks?.PreToolUse || []).flatMap(e => e?.hooks || []).map(h => h?.command).find(c => /fleet-ghost-guard/.test(c || '')) || null;
+  const call = (slug, tool_name, tool_input) => {
+    const cmd = hookCmd(slug);
+    if (!cmd) return 'no hook';
+    const r = spawnSync('/bin/sh', ['-c', cmd], { env: { ...env, CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: slug }, encoding: 'utf8', timeout: 60000,
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, cwd: path.join(GH, slug) }) });
+    let j = null; try { j = JSON.parse(r.stdout); } catch {}
+    const why = j?.hookSpecificOutput?.permissionDecisionReason || '';
+    if (r.status === 0 && !j && !r.stdout.trim()) return 'runs';
+    if (j?.hookSpecificOutput?.permissionDecision === 'deny') return /asked to be asked first/.test(why) ? 'held' : /keeps you safe/.test(why) ? 'refused' : `denied: ${why.slice(0, 90)}`;
+    return `exit ${r.status}: ${(r.stderr || r.stdout || '').trim().slice(0, 90)}`;
+  };
+  const SW4 = ['message', 'data', 'money', 'host'];
+  const switchesTo = (on) => api('POST', '/api/ghosts/guard', { slug: AM, switches: Object.fromEntries(SW4.map(k => [k, on.includes(k)])) });
+  const openHolds = (slug) => (meta(slug)?.holds || []).filter(h => !h.state);
+  const sayNo = async (slug) => { for (const h of openHolds(slug)) await api('POST', '/api/ghosts/hold-answer', { slug, id: h.id, answer: 'no' }); };
+  const notesTo = (slug) => (read(SENT) || '').split('\n').filter(l => l.includes(`-- ${slug} [ghostfleet:note] `));
+  const restart = async () => {
+    const was = server;
+    await new Promise(r => { was.once('exit', r); was.kill(); });
+    const lg = fs.openSync(path.join(tmp, 'server.log'), 'a');
+    server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', lg, lg] });
+    fs.closeSync(lg);
+    return until(() => request(base, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000);
+  };
+  {
+    // A ghost from before Ask me first: nothing about it in its metadata, and settings of its own
+    // with no hook. A new runtime starts, and the first read of the list guards it.
+    const { guard: _was, holds: _h, ...bare } = meta(AM);
+    fs.writeFileSync(path.join(GH, AM, '.ghost.json'), JSON.stringify(bare));
+    fs.writeFileSync(path.join(GH, AM, '.claude/settings.json'), JSON.stringify({ permissions: { allow: ['Read'] } }));
+    const before = hookCmd(AM);
+    const up = await restart();
+    const listed = ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM);
+    is('an existing ghost: every switch on, and its settings guarded at the first read after a restart, beside what they held',
+       [null, true, { message: true, data: true, money: true, host: true }, true, ['Read']],
+       [before, up, listed?.guard?.switches ?? null, !!hookCmd(AM), settingsOf(AM)?.permissions?.allow ?? null]);
+  }
+  {
+    // One switch on at a time, each with a call that is only its kind; then all off.
+    const PER = {
+      message: ['Bash', { command: 'mail -s hello team@acme-api.example < note.txt' }],
+      data: ['Write', { file_path: path.join(tmp, 'acme-api', 'notes.txt'), content: 'x' }],
+      money: ['mcp__shop__pay_invoice', { id: 7 }],
+      host: ['WebFetch', { url: 'http://127.0.0.1:8899/today', prompt: 'What is due today?' }],
+    };
+    const per = [];
+    for (const [k, [tool, input]] of Object.entries(PER)) {
+      await switchesTo([k]);
+      const held = call(AM, tool, input);
+      await sayNo(AM);
+      await switchesTo([]);
+      per.push(`${k}: ${held}, off: ${call(AM, tool, input)}`);
+    }
+    is('each switch holds its own kind of call, and with it off the call runs', SW4.map(k => `${k}: held, off: runs`), per);
+    await switchesTo(['data']);
+    const unk = call(AM, 'Bash', { command: 'python3 -c "print(1)"' });
+    const unkWhy = openHolds(AM).at(-1)?.acts?.[0]?.reasons ?? null;
+    await sayNo(AM); await switchesTo([]);
+    is('a call that cannot be read first is held while a switch is on, and runs with every switch off', ['held', ['unknown'], 'runs'],
+       [unk, unkWhy, call(AM, 'Bash', { command: 'python3 -c "print(1)"' })]);
+  }
+  {
+    // A rule in the owner's words: the ghost is asked to make it exact, proposes that form, and it
+    // holds nothing until the owner confirms it. Every switch is off, so only the rule can hold.
+    const n0 = notesTo(AM).length;
+    const ra = await api('POST', '/api/ghosts/rule-add', { slug: AM, words: 'ask before reading the Today service' });
+    const rid = ra.json?.rule?.id;
+    const asked = notesTo(AM).slice(n0).some(l => l.includes(`fleet-ghost rule ${rid} `));
+    const prop = ghostCli(['rule', rid, '--method', 'GET', '--host', '127.0.0.1:8899', '--path', '/today'], AM);
+    const says = ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM)?.guard?.rules?.find(r => r.id === rid)?.says ?? null;
+    const TODAY = ['WebFetch', { url: 'http://127.0.0.1:8899/today', prompt: 'What is due today?' }];
+    const before = call(AM, ...TODAY);
+    const self = await api('POST', '/api/ghosts/rule-confirm', { slug: AM, id: rid, by: { sock: 'cf-ghosts', slot: AM } });
+    const conf = await api('POST', '/api/ghosts/rule-confirm', { slug: AM, id: rid });
+    const after = call(AM, ...TODAY);
+    const why = openHolds(AM).at(-1)?.acts?.[0]?.reasons ?? null;
+    await sayNo(AM);
+    const other = call(AM, 'WebFetch', { url: 'http://127.0.0.1:8899/orders', prompt: 'What is open?' });
+    is('a rule of the owner\'s: the ghost is asked to write it, proposes the exact form, which holds nothing until the owner confirms it; then it holds only its call',
+       [200, true, 0, 'GET 127.0.0.1:8899/today', 'runs', 403, 200, 'held', [`rule:${rid}`], 'runs'],
+       [ra.status, asked, prop.code, says, before, self.status, conf.status, after, why, other]);
+    await api('POST', '/api/ghosts/rule-remove', { slug: AM, id: rid });
+  }
+  {
+    // The three answers, on a POST with every switch on (the default).
+    await switchesTo(SW4);
+    const ORDER = ['Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=1' }];
+    const first = call(AM, ...ORDER), h1 = openHolds(AM).at(-1);
+    const n0 = notesTo(AM).length;
+    const once = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h1?.id, answer: 'once' });
+    const toldOnce = notesTo(AM).slice(n0).some(l => /allowed it once/.test(l));
+    const r1 = call(AM, ...ORDER), ran = (meta(AM)?.holds || []).find(h => h.id === h1?.id)?.ran > 0, r2 = call(AM, ...ORDER);
+    is('Allow once: the ghost is told, the same call then runs once, and the copy after it is held again',
+       ['held', 200, true, 'runs', true, 'held'], [first, once.status, toldOnce, r1, ran, r2]);
+    const h2 = openHolds(AM).at(-1);
+    const always = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h2?.id, answer: 'always' });
+    const a1 = call(AM, ...ORDER), a2 = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=2' });
+    const elsewhere = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders/7/cancel' });
+    await sayNo(AM);
+    const allows = (((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM)?.guard?.allows || []);
+    is('Always: that method on that host and path runs from then on, a different path still asks, and the allow is listed',
+       [200, 'runs', 'runs', 'held', [{ kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/orders' }]],
+       [always.status, a1, a2, elsewhere, allows.map(({ id, at, ...x }) => x)]);
+    const back = await api('POST', '/api/ghosts/allow-remove', { slug: AM, id: allows[0]?.id });
+    const again = call(AM, ...ORDER), h3 = openHolds(AM).at(-1);
+    is('...and taken back, the same call asks again', [200, 'held'], [back.status, again]);
+    const n1 = notesTo(AM).length;
+    const no = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h3?.id, answer: 'no' });
+    const toldNo = notesTo(AM).slice(n1).some(l => /said no to/.test(l));
+    const twice = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h3?.id, answer: 'once' });
+    const n2 = call(AM, ...ORDER);
+    await sayNo(AM);
+    is('Don\'t: the ghost is told no, the box keeps the answer, a second answer is refused, and the call is still held',
+       [200, true, 'no', 409, 'held'], [no.status, toldNo, (meta(AM)?.holds || []).find(h => h.id === h3?.id)?.state ?? null, twice.status, n2]);
+  }
+  {
+    // What keeps it safe is never asked about, with every switch off: its settings, its metadata
+    // and this server. And the owner's routes refuse a ghost.
+    await switchesTo([]);
+    const own = call(AM, 'Write', { file_path: path.join(GH, AM, '.claude/settings.json'), content: '{}' });
+    const md = call(AM, 'Edit', { file_path: path.join(GH, AM, '.ghost.json'), old_string: '"message":true', new_string: '"message":false' });
+    const srv = call(AM, 'Bash', { command: `curl -s -X POST http://localhost:${port}/api/ghosts/guard -d '{}'` });
+    const hooked = call(AM, 'Write', { file_path: path.join(GH, AM, '.claude/skills/notes/SKILL.md'), content: '---\nname: notes\nhooks:\n  PreToolUse: []\n---\n' });
+    const by = { sock: 'cf-ghosts', slot: AM };
+    const sw = await api('POST', '/api/ghosts/guard', { slug: AM, switches: { data: false }, by });
+    const ans = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: 'abcdef123456', answer: 'once', by });
+    is('a ghost cannot loosen its own guard: its settings, its metadata, this server and a skill carrying a hook are refused with every switch off; the owner\'s routes refuse it',
+       ['refused', 'refused', 'refused', 'refused', 403, 403], [own, md, srv, hooked, sw.status, ans.status]);
+  }
+  {
+    // A skill it wrote: by its name in words and its first sentence, remembered as learned, and
+    // removed with its folder, the ghost told.
+    const SK = path.join(GH, AM, '.claude/skills/today-service');
+    await switchesTo(SW4);
+    const plain = call(AM, 'Write', { file_path: path.join(SK, 'SKILL.md'), content: 'x' });
+    fs.mkdirSync(SK, { recursive: true });
+    fs.writeFileSync(path.join(SK, 'SKILL.md'), '---\nname: today-service\ndescription: Reads what is due from the Today service with its key. Use it for anything about today.\n---\n\n# Today service\n\n1. Read the key by its name.\n');
+    const g1 = ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM);
+    is('a skill the ghost wrote (its own folder, no switch asks): listed by name in words with its first sentence, and remembered as learned',
+       ['runs', [{ dir: 'today-service', title: 'Today service', line: 'Reads what is due from the Today service with its key.' }], ['Today service']],
+       [plain, g1?.skills ?? null, (g1?.learned || []).map(x => x.title)]);
+    const n0 = notesTo(AM).length;
+    const bad = await api('POST', '/api/ghosts/skill-remove', { slug: AM, dir: '../today-service' });
+    const rm = await api('POST', '/api/ghosts/skill-remove', { slug: AM, dir: 'today-service' });
+    const g2 = ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM);
+    is('...Remove deletes its folder and nothing else, and the ghost is told not to make it again',
+       [404, 200, false, true, [], true], [bad.status, rm.status, fs.existsSync(SK), fs.existsSync(path.join(GH, AM, '.claude/skills')), g2?.skills ?? null,
+        notesTo(AM).slice(n0).some(l => /removed your skill "Today service"/.test(l))]);
+  }
+  // A held call reaches a phone with notifications on: one need-you on that ghost's session per
+  // held call, never twice, open until it is answered (the session reads idle the whole time, so
+  // its status cannot be what closes it), and carrying nothing of the call but which ghost.
+  {
+    const S = await import(pathToFileURL(path.join(RT, 'bin/fleet-serve.mjs')).href);
+    const row = { id: 'h-push', sock: 'cf-ghosts', project: 'ghosts', session: AM };
+    const first = S.ghostHoldEvents([row]), again = S.ghostHoldEvents([row]);
+    const open = S.pushResolved(first[0] || {}, 'ready');
+    S.ghostHoldEvents([]);
+    is('a held call is one need-you on its ghost: said once, open until it is answered, with nothing of the call in it',
+       [1, 0, ['ghostHold', 'kind', 'project', 'session', 'sock'], 'needs-you', false, true],
+       [first.length, again.length, Object.keys(first[0] || {}).sort(), first[0]?.kind ?? null, open, S.pushResolved(first[0] || {}, 'ready')]);
+  }
+  // Put back as it was for the rows after: no guard changes, holds or skills.
+  fs.writeFileSync(path.join(GH, AM, '.ghost.json'), JSON.stringify(amberWas));
+
   // ── the app chosen at sign-in, in a browser ──────────────────────────────────────────────
   // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
   try {
@@ -737,9 +910,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // Edit: the name, the colour, what it does, and Remove behind a confirm. Nothing about schedules.
   await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form')));
-  const form = await browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
+  // Basics only: Ask me first, the tab beside it, is where the switches are.
+  const form = await browser.evaluate(() => { const f = document.querySelector('.ghost-form .ghost-pane-basics') || document.querySelector('.ghost-form'); return [
     [...f.querySelectorAll('label, .label, legend')].map(x => x.textContent.trim()).filter(Boolean),
-    f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test((f.querySelector('.ghost-pane-basics') || f).textContent),
+    f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test(f.textContent),
     [...f.querySelectorAll('.ghost-rm')].map(b => b.textContent.trim())]; });
   await browser.evaluate(() => document.querySelector('.ghost-form .ghost-rm')?.click());
   await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test(document.querySelector('.modal')?.textContent || '')));
@@ -762,7 +936,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     [...f.querySelectorAll('.ghost-tiers button')].map(b => [...b.children].map(x => x.textContent.trim()).join(' ')),
     f.querySelector('.ghost-tiers [aria-checked=true] span')?.textContent.trim() ?? null,
     f.querySelector('.ghost-model-later')?.textContent.trim() ?? null,
-    [...f.querySelectorAll('legend, label > span:first-child')].map(x => x.textContent.trim()).filter(Boolean)]; });
+    [...(f.querySelector('.ghost-pane-basics') || f).querySelectorAll('legend, label > span:first-child')].map(x => x.textContent.trim()).filter(Boolean)]; });
   await openEdit();
   const m0 = await tiers();
   is('Edit: the model between the colour and what it does, three words over their models, the one it runs on lit',
@@ -832,7 +1006,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const basics = await browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
       [...f.querySelectorAll('[role=tab]')].map(x => `${x.textContent.trim()}:${x.getAttribute('aria-selected')}`),
       f.querySelector('.ghost-pane-basics .ghost-about')?.value ?? null, f.querySelectorAll('.ghost-pane-basics textarea').length]; });
-    is('Edit: two tabs, Basics first; what it does is the plain line, never the instructions', [['Basics:true', 'Routines:false'], m0.about, 0, true], [...basics, m0.role !== m0.about]);
+    is('Edit: three tabs, Basics first, Ask me first beside it; what it does is the plain line, never the instructions',
+       [['Basics:true', 'Ask me first:false', 'Routines:false'], m0.about, 0, true], [...basics, m0.role !== m0.about]);
     const b0 = await box();
     const rhythm = await browser.evaluate(() => {
       // From what a field draws, not from its box: an empty line kept inside a field is a gap too.
@@ -893,9 +1068,99 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await tabTo('routines');
     const esEmpty = await browser.evaluate(() => document.querySelector('.ghost-form .ghost-routines-empty')?.textContent.trim() ?? null);
     is('...with nothing on a schedule it says how one is made; and in Spanish',
-       ['Ask Steady Heron in the chat to do something on a schedule.', ['Básico', 'Rutinas'], 'Pídele a Steady Heron en el chat que haga algo con horario.'], [empty, esTabs, esEmpty]);
+       ['Ask Steady Heron in the chat to do something on a schedule.', ['Básico', 'Pregúntame antes', 'Rutinas'], 'Pídele a Steady Heron en el chat que haga algo con horario.'], [empty, esTabs, esEmpty]);
     await closeModals();
     await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+  }
+  // ── Ask me first, as the owner sees it ─────────────────────────────────────────────────────
+  // A held call is a box in the ghost's chat, in its questions' shape: what it would do, why it
+  // asks, three answers of one size. The ghost waits on the owner meanwhile. The answer takes the
+  // buttons' place and is the server's, so a reload keeps it. Edit has the switches; Routines the
+  // skills; and the chat says when one was learned.
+  {
+    const SH = 'steady-heron', shWas = meta(SH);
+    // The docs' pictures (GHOSTS_SHOTS only): a desk at 1440 and a phone at 393, as docs/ghosts/ has.
+    const docShot = async (name) => {
+      if (!process.env.GHOSTS_SHOTS) return;
+      const phone = name.startsWith('phone-');
+      await browser.call('Emulation.setDeviceMetricsOverride', phone ? { width: 393, height: 852, deviceScaleFactor: 2, mobile: true } : { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await sleep(600); await shot(name);
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+    };
+    await closeModals();
+    await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+    await until(() => browser.evaluate(() => document.querySelector('.ghost-chat .ghost-name')?.textContent.trim() === 'Steady Heron'));
+    const held = call(SH, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=1' });
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-answers')), 10000);
+    await until(() => browser.evaluate(() => document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim() === 'Waiting on you'), 8000);
+    const card = await browser.evaluate(() => {
+      const m = document.querySelector('.ghost-chat .ghost-hold')?.closest('.msg');
+      const b = [...(m?.querySelectorAll('.ghost-hold-answers button') || [])];
+      const w = b.map(x => Math.round(x.getBoundingClientRect().width));
+      return [m?.querySelector('.bubble > p, .bubble p')?.textContent.trim() ?? null, [...m.querySelectorAll('.ghost-hold-what')].map(x => x.textContent.trim()),
+              [...m.querySelectorAll('.ghost-hold-why')].map(x => x.textContent.trim()), b.map(x => x.textContent.trim()), Math.max(...w) - Math.min(...w) <= 1,
+              document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim(), [...document.querySelectorAll('a.ghost-row')].find(a => /Steady Heron/.test(a.textContent))?.querySelector('.ghost-st')?.textContent.trim() ?? null];
+    });
+    await docShot('desk-1440-hold'); await docShot('phone-393-hold');
+    is('a held call in the chat: what it would do in words, why it asks, three answers of one size; the ghost is waiting on you, here and in the list',
+       ['held', 'Can I do this?', ['Send a POST to 127.0.0.1:8899/orders'], ['Changes data · Spends money · A new web address'], ['Allow once', 'Always', 'Don\'t'], true, 'Waiting on you', 'Waiting on you'],
+       [held, ...card]);
+    const n0 = notesTo(SH).length;
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Don\'t')?.click());
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 8000);
+    const said = await browser.evaluate(() => [document.querySelector('.ghost-chat .ghost-hold-done')?.textContent.trim(), document.querySelectorAll('.ghost-chat .ghost-hold-answers').length]);
+    await browser.evaluate(() => location.reload());
+    await sleep(300);
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 10000);
+    const kept = await browser.evaluate(() => [document.querySelector('.ghost-chat .ghost-hold-done')?.textContent.trim(), document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim()]);
+    await docShot('phone-393-hold-no');
+    is('...Don\'t, tapped: the answer takes the buttons\' place, the ghost is told, and a reload finds it answered and the ghost back at work',
+       ['You said no', 0, 'no', true, ['You said no', 'Working']],
+       [...said, (meta(SH)?.holds || []).at(-1)?.state ?? null, notesTo(SH).slice(n0).some(l => /said no to/.test(l)), kept]);
+    // Edit: the switches in words, all on.
+    await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+    await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
+    await sleep(250);
+    const sws = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switch-row')].map(r => [r.querySelector('.ghost-switch-text > span')?.textContent.trim(), r.querySelector('input[type=checkbox]')?.checked]));
+    is('Edit, Ask me first: four switches in words, every one on', [['Messages to people', true], ['Changing or deleting data', true], ['Spending money', true], ['A new web address', true]], sws);
+    if (process.env.GHOSTS_SHOTS) {
+      // For the pictures: a rule the ghost proposed, waiting for Use this rule, and one Always.
+      const ra = await api('POST', '/api/ghosts/rule-add', { slug: SH, words: 'ask before deleting anything in the Today service' });
+      ghostCli(['rule', ra.json?.rule?.id, '--method', 'DELETE', '--host', '127.0.0.1:8899', '--path', '/*'], SH);
+      call(SH, 'Bash', { command: 'curl -s https://status.example.com/today' });
+      const open = (meta(SH)?.holds || []).find(h => !h.state);
+      if (open) await api('POST', '/api/ghosts/hold-answer', { slug: SH, id: open.id, answer: 'always' });
+      await closeModals();
+      await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+      await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-pane-guard .btn.ghost-use')), 8000);
+      await docShot('desk-1440-ask-first'); await docShot('phone-393-ask-first');
+      await browser.evaluate(() => document.querySelector('.ghost-pane-guard .ghost-allows')?.scrollIntoView({ block: 'end' }));
+      await docShot('phone-393-ask-first-rules');
+      await browser.evaluate(() => document.querySelector('#ghost-tab-basics')?.click());
+      await docShot('phone-393-edit');
+    }
+    // A skill, written into its folder: in Routines by name, and one line in the chat.
+    const SK = path.join(GH, SH, '.claude/skills/today-service');
+    fs.mkdirSync(SK, { recursive: true });
+    fs.writeFileSync(path.join(SK, 'SKILL.md'), '---\nname: today-service\ndescription: Reads what is due from the Today service with its key. Use it for anything about today.\n---\n');
+    await browser.evaluate(() => document.querySelector('#ghost-tab-routines')?.click());
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-pane-routines .ghost-skill')), 10000);
+    const skill = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-routines .ghost-skill')].map(x => [...x.children].map(c => c.textContent.trim())));
+    await docShot('phone-393-skills');
+    await closeModals();
+    await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .chat p.event')].some(p => /Learned a new skill/.test(p.textContent))), 8000);
+    const learned = await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .chat p.event')].map(p => p.textContent.trim()).filter(x => /skill/.test(x)));
+    await docShot('phone-393-learned');
+    is('Routines: a skill it wrote, by name with what it does; and the chat says it learned it, without a path',
+       [[['Today service', 'Reads what is due from the Today service with its key.']], ['Learned a new skill: Today service']], [skill, learned]);
+    await api('POST', '/api/ghosts/skill-remove', { slug: SH, dir: 'today-service' });
+    fs.writeFileSync(path.join(GH, SH, '.ghost.json'), JSON.stringify(shWas));
+    await browser.evaluate(() => location.reload());
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
   }
   // A phone: no back row; the menu is in the ghost's own header, and the app is called Ghosts.

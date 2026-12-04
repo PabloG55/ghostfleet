@@ -2257,6 +2257,9 @@ export function keyboardStep(readings, limit) {
 //   An UNDELIVERED wake is about a lead that is idle, and idle is the state it was stuck in,
 // so it is resolved only by the lead taking a turn — "not need-you" would drop it at once.
 export function pushResolved(ev, status) {
+  // A ghost's held call is answered in its chat, and only that answers it: the turn that made the
+  // call ended on it, so its session reads idle from the moment it was held.
+  if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
   if (ev.secret) {
     const expires = secretLive.get(ev.id);
     return !expires || expires <= Date.now();
@@ -2282,7 +2285,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : `${e.sock}/${e.session}`;
   const newer = new Set(events.map(key));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -2324,6 +2327,28 @@ export function secretPushEvents(rows) {
     return [{ kind: 'needs-you', secret: true, sock: '', session: '', id }];
   });
 }
+// ASK ME FIRST: a call a ghost made and Ghostfleet held for the owner (lib/ghosts.mjs guardCheck)
+// is a need-you on that ghost's session, once per held call. Only its id and the session's name
+// reach the payload; what the call would do stays in the chat.
+const ghostHoldSeen = new Set();
+const ghostHoldLive = new Set();
+export function ghostHoldEvents(rows) {
+  if (!rows) {
+    rows = [];
+    try {
+      const t = ghosts.ghostsProject();
+      if (t) for (const a of ghosts.list()) for (const h of a.holds) if (!h.state) rows.push({ id: h.id, sock: t.sock, project: t.name, session: a.slug });
+    } catch {}
+  }
+  ghostHoldLive.clear();
+  for (const r of rows) ghostHoldLive.add(r.id);
+  for (const id of ghostHoldSeen) if (!ghostHoldLive.has(id)) ghostHoldSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostHoldSeen.has(r.id)) return [];
+    ghostHoldSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostHold: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
 const loginSeen = new Set();
 async function loginPushEvents() {
   const items = loginListKept(shownToPhone(), { fresh: true });
@@ -2352,7 +2377,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); pushHeld = []; return; }
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2360,7 +2385,8 @@ async function pushTick() {
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
-                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents()];
+                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(),
+                 ...ghostHoldEvents()];
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -4550,6 +4576,9 @@ async function ghostRoutes(p, req, res, body, c, ip) {
   const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
   const r = await ghosts.route({ method: req.method, p, body, deps: {
     auto: automations, client: req.client, caller, serialize,
+    // The ports this server answers on: a ghost's request to one of them is the ghost answering
+    // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
+    ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
     send: async (t, slug, prompt, more = {}) => {

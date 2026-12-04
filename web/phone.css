@@ -393,9 +393,37 @@
 .ghost-form .ghost-routine-line { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ghost-form .btn.ghost-drop { flex: none; background: transparent; border-color: transparent; color: var(--dim); min-height: 36px; }
 .ghost-form .btn.ghost-drop:hover { color: var(--red); }
-.ghost-form .ghost-routines-empty { margin: 4px 0 0; }
+.ghost-form :is(.ghost-routines-empty, .ghost-empty) { margin: 4px 0 0; }
 .ghost-form .ghost-sub { margin: 0 0 .3em; font-size: 12.5px; font-weight: 500; color: var(--dim); }
 .ghost-form .ghost-keys ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* Ask me first (the guard tab): four switches, each its words over a line of what it covers, the
+   whole row its target; then the owner's own rules and what they said Always to, as the routines'
+   rows. A rule keeps two lines in every state, so its exact form arriving moves nothing. */
+.ghost-form .ghost-guard-lead { margin: 0; }
+.ghost-form .ghost-switches { list-style: none; margin: 0; padding: 0; }
+.ghost-form .ghost-switch-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
+.ghost-form .ghost-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-switch-text .small, .ghost-form .ghost-routine-line .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-form :is(.ghost-skill, .ghost-rule-text) { display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-rule-form code { font: 12.5px/1.35 var(--mono); color: var(--white); overflow-wrap: anywhere; }
+.ghost-form .btn.ghost-use { flex: none; min-height: 36px; }
+.ghost-form .ghost-rule-add { display: flex; gap: 8px; margin-top: 10px; }
+.ghost-form .ghost-rule-add input { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+.ghost-form .ghost-rule-add .btn { flex: none; min-height: 40px; }
+
+/* ── a call held for the owner (ghosts.jsx HoldCard): the question's look ──
+ * What it would do in the answered box's neutral edge, why it asked under each line, and three
+ * answers of one weight in one row. The answer takes the buttons' place at their height. */
+.ghost-chat .ghost-hold { list-style: none; margin: .75em 0 0; padding: 9px 12px; display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
+.ghost-chat .ghost-hold li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ghost-chat .ghost-hold-what { color: var(--white); overflow-wrap: anywhere; }
+.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+.ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; justify-content: center; text-align: center; white-space: normal; }
+.ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
+.ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }
 
 /* ── a ghost's question (ghosts.jsx AskCard): the introduction's look, with one box in it ── */
 .ghost-chat .ghost-ask { margin-top: .75em; display: flex; flex-direction: column; gap: 8px; }
