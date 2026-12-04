@@ -8,6 +8,11 @@
 //     shard-plan.mjs cover <N> <ran>...     the groups the shards REALLY ran are the plan
 //     shard-plan.mjs times <ran>...         a fresh timing table from the shards' records
 //
+// ONE TABLE PER PLATFORM: test/shard-times.tsv for Linux, test/shard-times.macos.tsv for macOS,
+// whose groups take longer and not by one factor, so a shard balanced on the other's numbers
+// runs far past its estimate. CF_OS (a runner label) picks one; without it, this machine does.
+// The verdict job sets it, because it judges the macOS records from a Linux runner.
+//
 // WHY A SHARD IS A LIST OF GROUP NUMBERS, NOT A FILTER. run.sh already knows how to run a
 // subset — cf_only lifts the named groups out with the preamble and the summary — and a shard
 // is the same extract with a different question asked of it. Matching by substring would let
@@ -23,7 +28,7 @@
 //     group starts; a shard holding a dependent without its provider would be refused.
 //
 // THE PACKING IS BY MEASURED TIME, because by count it is useless: one group was 6.8 minutes
-// of a 36-minute run and the median is under two seconds. test/shard-times.tsv holds seconds
+// of a 36-minute run and the median is under two seconds. The platform's table holds seconds
 // per group; a group it has never seen is charged the table's median, so a new group lands
 // somewhere sensible and the next refresh measures it. Longest unit first onto the lightest
 // shard, ties to the lower number — deterministic, so every shard computes the same plan
@@ -35,7 +40,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SUITE = process.env.CF_SUITE || path.join(ROOT, 'test', 'run.sh');
-const TIMES = process.env.CF_TIMES || path.join(ROOT, 'test', 'shard-times.tsv');
+const OS = process.env.CF_OS || (process.platform === 'darwin' ? 'macos' : 'linux');
+const TIMES = process.env.CF_TIMES || path.join(ROOT, 'test', OS.startsWith('macos') ? 'shard-times.macos.tsv' : 'shard-times.tsv');
 
 const die = (msg, code = 2) => { process.stderr.write(msg.replace(/\n?$/, '\n')); process.exit(code); };
 
@@ -217,9 +223,9 @@ if (cmd === 'pick') {
   if (bad.length) die(`the shards did not run the suite:\n  ${bad.join('\n  ')}`, 1);
   console.log(`${seg.groups.length} groups, each run exactly once across ${N} shards`);
 } else if (cmd === 'times') {
-  // Seconds per group from shard records: the gap to the next record. Where several records
-  // name a group (two platforms), the slower one is kept — a shard is balanced for the runner
-  // that would otherwise finish last.
+  // Seconds per group from shard records of ONE platform: the gap to the next record. Where
+  // several runs name a group the median is kept (the upper one of two), so one slow runner
+  // does not set a group's weight and the estimates add up to what a run takes.
   //   The gap is to the next COLUMN-0 group: an indented group() inside a segment is part of it.
   const top = new Set(segment().groups.map((g) => g.name));
   const t = new Map();
@@ -227,12 +233,15 @@ if (cmd === 'pick') {
     const r = readRan(f).filter((x) => top.has(x.name) || x.name === '#end');
     for (let k = 0; k + 1 < r.length; k++) {
       if (r[k].name === '#end') continue;
-      t.set(r[k].name, Math.max(t.get(r[k].name) || 0, r[k + 1].t - r[k].t));
+      t.set(r[k].name, [...(t.get(r[k].name) || []), r[k + 1].t - r[k].t]);
     }
   }
   const order = [...top].filter((nm) => t.has(nm));
   console.log('# seconds<TAB>group — read by test/helpers/shard-plan.mjs. Regenerate with `shard-plan.mjs times`.');
-  for (const nm of order) console.log(`${t.get(nm)}\t${nm}`);
+  for (const nm of order) {
+    const s = t.get(nm).sort((a, b) => a - b);
+    console.log(`${s[Math.floor(s.length / 2)]}\t${nm}`);
+  }
 } else {
   die('usage: shard-plan.mjs pick <i> <N> | plan <N> | check <N> | names | cover <N> <ran>... | times <ran>...');
 }

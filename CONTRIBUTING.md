@@ -198,10 +198,10 @@ Run the suite first:
 ```
 
 CI runs the suite as four shards per platform. A shard is made of whole groups, balanced by
-`test/shard-times.tsv`, and `test (ubuntu-latest)` / `test (macos-latest)` only go green
+that platform's table (`test/shard-times.tsv` for Linux, `test/shard-times.macos.tsv`), and `test (ubuntu-latest)` / `test (macos-latest)` only go green
 once every shard has passed and their records show each group ran exactly once. A new group
 needs nothing from you: it is charged the table's median until the table is refreshed
-(`node test/helpers/shard-plan.mjs times` over a run's `groups-run-*` artifacts). If a group
+(`node test/helpers/shard-plan.mjs times` over one platform's `groups-run-*` artifacts). If a group
 needs another one's setup, declare it with `# needs:` and the two will share a shard.
 
 Then three things that are unusual enough to state:

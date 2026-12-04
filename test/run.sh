@@ -33,7 +33,7 @@ FILTER="${1:-}"
 # construction — that is what the filter below already relies on — so N runners can each take
 # a slice, and the slowest slice is the wall time. Which slice is test/helpers/shard-plan.mjs's
 # answer: whole groups, never split; a `# needs:` provider in the same shard as everything that
-# needs it; groups that only parse together kept together; packed by test/shard-times.tsv so
+# needs it; groups that only parse together kept together; packed by the platform's test/shard-times*.tsv so
 # the slices finish together rather than holding the same number of groups.
 #   NOT A FILTER, AND IT DOES NOT TAKE ONE. A shard selects groups by number and goes through
 # the same extract a filter does, so it gets the same refusals: an unmet need, an extract that
@@ -820,6 +820,9 @@ if command -v node >/dev/null 2>&1; then
   is "a shard with no record at all is red"   "1" "$(SHP cover 2 "$SH/r1" >/dev/null 2>&1; echo $?)"
   # The timing table's refresh reads the same records: the gap to the next group is the time.
   is "the records time their groups"          "2	beta, which needs it" "$(SHP times "$SH/r1" "$SH/r2" | grep -m1 beta)"
+  # Three runs of one group at 2, 3 and 40 seconds: its weight is 3, not the one slow runner's.
+  printf '0\tepsilon\n3\t#end\n' > "$SH/m1"; printf '0\tepsilon\n40\t#end\n' > "$SH/m2"; printf '0\tepsilon\n2\t#end\n' > "$SH/m3"
+  is "...by the median of several runs"       "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
 
   # The real file: every group in exactly one of CI's shards, each extract parsing.
   is "this suite's 4-shard plan is a partition that runs" "0" \
@@ -840,14 +843,24 @@ if command -v node >/dev/null 2>&1; then
   # what turns a red shard into a red PR. Fed records built from the real plan — what four
   # shards that ran their slices would have written — and every result GitHub can hand it.
   SHV="$SH/ran"; shnames="$(node "$ROOT/test/helpers/shard-plan.mjs" names)"
-  for i in 1 2 3 4; do
-    mkdir -p "$SHV/groups-run-ubuntu-latest-$i-of-4"
-    { node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
+  for os in ubuntu-latest macos-latest; do for i in 1 2 3 4; do
+    mkdir -p "$SHV/groups-run-$os-$i-of-4"
+    { CF_OS="$os" node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
-      printf '999\t#end\n'; } > "$SHV/groups-run-ubuntu-latest-$i-of-4/groups-run.txt"
-  done
-  shv() { env -u GH_TOKEN -u GITHUB_STEP_SUMMARY "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest "$1" "$SHV" >/dev/null 2>&1; echo $?; }
+      printf '999\t#end\n'; } > "$SHV/groups-run-$os-$i-of-4/groups-run.txt"
+  done; done
+  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
   is "the verdict: four shards that passed and ran their slices" "0" "$(shv success)"
+  # One of these two is not this machine's platform, so it is red unless the verdict plans by
+  # the platform it was asked about.
+  is "...on both platforms, each held to its own plan" "0|0" "$(shv success)|$(shv success macos-latest)"
+  # The job clock, held against the table it has to outlast: half as long again as the
+  # slowest macOS shard's estimate and the ~80 s of setup before it.
+  shest="$(CF_OS=macos-latest node "$ROOT/test/helpers/shard-plan.mjs" check 4 2>/dev/null)"
+  shmax="$(grep -oE '[0-9]+' <<< "${shest##*seconds }" | sort -n | tail -1)"
+  shto="$(sed -n 's/^    timeout-minutes: \([0-9]*\)$/\1/p' <<< "$shwf")"
+  is "the shard job's timeout clears the slowest macOS estimate by half" "yes" \
+     "$([ "${shmax:-0}" -gt 0 ] && [ $(( ${shto:-0} * 60 * 2 )) -ge $(( (shmax + 80) * 3 )) ] && echo yes || echo "no: ${shto:-?} min for ${shmax:-?}s")"
   is "...a failed shard is red"               "1" "$(shv failure)"
   is "...a cancelled one is red"              "1" "$(shv cancelled)"
   is "...and so is a skipped one, which protection would count as passed" "1" "$(shv skipped)"
