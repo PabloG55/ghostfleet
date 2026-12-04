@@ -132,6 +132,13 @@
 .ghost-chat .ghost-ask-row { display: flex; align-items: center; gap: 8px; }
 .ghost-chat .ghost-ask-row input { flex: 1 1 auto; min-width: 0; min-height: 44px; }
 .ghost-chat .ghost-ask-row .ghost-ask-show { flex: none; min-height: 44px; padding: 0 4px; }
+.ghost-chat .ghost-ask-row > .btn { flex: none; min-height: 44px; }
+/* An answer: the owner's own words under the question, in the colours of their own messages, so it
+   reads as what they said rather than as a ticked row in a checklist. */
+.ghost-chat .ghost-answer { margin: .75em 0 0; display: flex; flex-direction: column; gap: 2px; width: fit-content; max-width: 100%;
+  padding: 8px 12px; border: 1px solid var(--gf-teal-edge); border-radius: 12px; background: var(--gf-teal-deep); }
+.ghost-chat .ghost-answer-who { font-size: 12px; color: var(--dim); }
+.ghost-chat .ghost-answer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ghost-chat .ghost-ask-acts { margin-top: 0; align-items: center; }
 .ghost-chat .ghost-ask-acts .btn { min-height: 40px; }
 .ghost-chat .ghost-ask-note { display: inline-flex; align-items: center; gap: 6px; }

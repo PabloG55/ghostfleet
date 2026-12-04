@@ -222,8 +222,9 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
   const [waking, setWaking] = useState(0);
   useEffect(() => { if (g.card) setWaking(0); }, [!!g.card]);
   const intro = introducing(g);
-  const showIntro = !g.card && (intro || g.status === 'starting' || (g.setup && waking && Date.now() - waking < 60000));
-  const status = showIntro && !intro ? 'starting' : stateOf(g);
+  const showIntro = !g.card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
+  // Told what to help with, it is at work on it from the answer on (lib/ghosts.mjs setup sends it).
+  const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
   const start = async () => {
     setBusy(true);
     try { const r = await fleet.ghostVerb('start', { slug: g.slug }); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
@@ -247,14 +248,23 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
     if (busy) return false;
     setBusy(true);
     if (ans.step === 'color') setTapped(ans.color);
+    // The last answer starts its session, which takes seconds. The answer, the closing line and
+    // its state are drawn at once, so nothing goes quiet after Send; a refusal puts the question back.
+    const last = ans.step === 'role';
+    if (last) {
+      const role = ans.skip ? '' : String(ans.role || '').trim();
+      setAhead({ ...g, role, setup: { ...g.setup, step: 'done', role, at: [...g.setup.at, Math.floor(Date.now() / 1000)] } });
+      setWaking(Date.now());
+    }
     try {
       const r = await fleet.ghostVerb('setup', { slug: g.slug, answer: ans });
       setAhead(r.ghost);
       if (r.started) setWaking(Date.now());
-      else if (r.started === false) toast(r.text, 'bad');
+      else if (r.started === false) { setWaking(0); toast(r.text, 'bad'); }
       onChanged();
       return true;
     } catch (e) {
+      if (last) { setAhead(null); setWaking(0); }
       // A 409 is another tab (or a double tap) having answered first: read where it really is.
       toast(e.message || String(e), 'bad');
       onChanged();
@@ -267,7 +277,12 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
   const cards = asks.map(x => ({ key: x.id, at: x.at, rev: x.answered ? x.answered.kind : '',
     node: <AskCard key={x.id} g={g} x={x} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
   // The owner's message that carried an answer is the answer the box already shows.
-  const hideMsg = (m) => m.role === 'user' && asks.some(x => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || '').trim() === x.said.trim());
+  // So is what it was asked to help with, which is also its first message (lib/ghosts.mjs setup):
+  // the question shows it as the answer, in the minute after the introduction ended.
+  const sd = g.setup && g.setup.step === 'done' && g.setup.role ? g.setup : null;
+  const sdAt = sd ? sd.at.at(-1) || 0 : 0;
+  const hideMsg = (m) => m.role === 'user' && (asks.some(x => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || '').trim() === x.said.trim())
+    || (sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || '').trim() === sd.role.trim()));
   const scope = `${project}/${g.slug}`;
   return (
     <div class="ghost-chat" style={{ '--hull': `var(--gf-${color})` }}>
@@ -328,9 +343,6 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
       {choices}
     </Said>
   );
-  const mine = (i, text) => (
-    <Said key={`intro-me-${i}`} k={`intro-me-${i}`} mine who={t('sess.you')} ts={at(i)}><p class="plain">{text}</p></Said>
-  );
   // One choice: pressable while its question waits; afterwards marked if it was the answer, and
   // set back if it was not. Never removed, so the message keeps its height.
   const choice = (key, open, on, label, onClick, extra = {}) => (
@@ -340,10 +352,12 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
   );
   const rows = [];
   const keep = t('ghosts.intro.keep', { name: s.from });
-  rows.push(said(0, s.from, t('ghosts.intro.hi', { name: s.from }), (
-    <div class="ghost-choices">{choice('keep', step === 0, step > 0 && s.name == null, <>{step > 0 && s.name == null ? <Icon name="check" /> : null}{keep}</>, () => onAnswer({ step: 'name', keep: true }))}</div>
-  )));
-  if (step > 0 && s.name != null) rows.push(mine(1, s.name));
+  // A question typed into is answered in its own box, as the ghost's own questions are (AskCard):
+  // the box, Send beside it, and the way out under it. Answered, the box gives way to the answer.
+  rows.push(said(0, s.from, t('ghosts.intro.hi', { name: s.from }), step > 0
+    ? <Answered text={s.name ?? keep} />
+    : <AnswerBox q={t('ghosts.intro.hi', { name: s.from })} ph={t('ghosts.intro.nameBox')} max={LIMITS.name} live={live} busy={busy}
+                 onSend={(name) => onAnswer({ step: 'name', name })} out={keep} onOut={() => onAnswer({ step: 'name', keep: true })} />));
   if (step >= 1) {
     const picked = step > 1 ? s.color : tapped;
     rows.push(said(1, named, t('ghosts.intro.color'), (
@@ -354,12 +368,13 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
     )));
   }
   if (step >= 2) {
-    rows.push(said(2, named, t('ghosts.intro.role'), (
-      <div class="ghost-choices">{choice('skip', step === 2, step > 2 && !s.role, <>{step > 2 && !s.role ? <Icon name="check" /> : null}{t('ghosts.intro.skip')}</>, () => onAnswer({ step: 'role', skip: true }))}</div>
-    )));
+    rows.push(said(2, named, t('ghosts.intro.role'), step > 2
+      ? (s.role ? <Answered text={s.role} /> : <Answered skipped />)
+      : <AnswerBox q={t('ghosts.intro.role')} ph={t('ghosts.ask.ph')} max={LIMITS.role} live={live} busy={busy}
+                   onSend={(role) => onAnswer({ step: 'role', role })} out={t('ghosts.intro.skip')} onOut={() => onAnswer({ step: 'role', skip: true })} />));
   }
-  if (step > 2 && s.role) rows.push(mine(3, s.role));
-  if (step > 2) rows.push(said(3, named, t('ghosts.intro.done')));
+  // What it was asked to help with is also its first message, so it is already at work on it.
+  if (step > 2) rows.push(said(3, named, t(s.role ? 'ghosts.intro.doneTask' : 'ghosts.intro.done')));
   return <>{rows}</>;
 }
 
@@ -431,54 +446,73 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 // name it was saved under and uses it by that name.
 function AskCard({ g, x, onAnswered }) {
   const fleet = useFleet();
-  const input = useRef(null);
   const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip'
-  const [has, setHas] = useState(false);                // whether the box holds anything, never what
-  const [show, setShow] = useState(false);
-  useEffect(() => { const n = input.current; return () => { if (n) n.value = ''; }; }, []);
   const a = x.answered;
-  const answer = async (skip) => {
-    if (busy || a) return;
-    const v = skip ? '' : (input.current?.value || '');
-    if (!skip && !v.trim()) { input.current?.focus(); return; }
-    setBusy(skip ? 'skip' : 'send'); setShow(false);
+  const answer = async (skip, v = '') => {
+    if (busy || a) return false;
+    setBusy(skip ? 'skip' : 'send');
     try {
       const r = await fleet.ghostVerb('ask-answer', { slug: g.slug, id: x.id, ...(skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }) });
-      if (input.current) input.current.value = '';
       onAnswered(r.ask);
-    } catch (e) { toast(e.message || String(e), 'bad'); }
+      return true;
+    } catch (e) { toast(e.message || String(e), 'bad'); return false; }
     finally { setBusy(''); }
   };
   const label = x.key ? x.key.label : '';
   return (
     <Said k={`ask-${x.id}`} who={g.name} ts={x.at}>
       <p class="plain">{x.q}</p>
-      {a ? (
-        <p class={`ghost-ask-done${a.kind === 'skip' ? ' muted' : ''}`}>
-          <Icon name={a.kind === 'saved' ? 'lock' : a.kind === 'skip' ? 'close' : 'check'} />
-          <span>{a.kind === 'saved' ? t('ghosts.ask.saved', { name: label }) : a.kind === 'skip' ? t('ghosts.ask.skipped') : a.text}</span>
-        </p>
-      ) : (
-        <form class="ghost-ask" onSubmit={(e) => { e.preventDefault(); answer(false); }} autoComplete="off" aria-busy={busy ? 'true' : undefined}>
-          <div class="ghost-ask-row">
-            <input ref={input} type={x.key && !show ? 'password' : 'text'} autoComplete={x.key ? 'new-password' : 'off'} autoCapitalize="none"
-                   spellCheck={false} maxLength={x.key ? 16384 : LIMITS.answer} disabled={!!busy} aria-label={x.q}
-                   placeholder={x.key ? t('ghosts.ask.keyPh', { name: label }) : t('ghosts.ask.ph')}
-                   onInput={(e) => setHas(!!e.currentTarget.value.trim())} />
-            {x.key ? <button type="button" class="link-btn ghost-ask-show" aria-pressed={show ? 'true' : 'false'} disabled={!!busy}
-                             onClick={() => setShow(v => !v)}>{t(show ? 'secrets.hide' : 'secrets.show')}</button> : null}
-          </div>
-          <div class="ghost-choices ghost-ask-acts">
-            <Btn kind="primary" type="submit" disabled={!has || !!busy} aria-busy={busy === 'send' ? 'true' : undefined}>
-              {t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')}</Btn>
-            <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'skip' ? 'true' : undefined}
-                    onClick={() => answer(true)}>{t('ghosts.intro.skip')}</button>
-            {x.key ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {t('ghosts.ask.keyNote')}</span> : null}
-          </div>
-        </form>
-      )}
+      {!a ? (
+        <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : t('ghosts.ask.ph')} max={x.key ? 16384 : LIMITS.answer}
+                   send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
+                   out={t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
+      ) : a.kind === 'saved' ? (
+        <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
+      ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
     </Said>
   );
+}
+
+// ONE BOX FOR EVERY QUESTION a ghost asks in its chat, its introduction's and its own: the box,
+// Send beside it, and under it the low-weight way out (Keep its name, Skip). Enter sends.
+//   What is typed lives in the input until the one request that sends it: never in state, so a
+// key's box holds the key nowhere else (secrets.jsx). `has` is only whether it holds anything.
+function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), live = true, busy = false, onSend, out, onOut, note = null }) {
+  const input = useRef(null);
+  const [has, setHas] = useState(false);
+  const [show, setShow] = useState(false);
+  useEffect(() => { const n = input.current; return () => { if (n) n.value = ''; }; }, []);
+  const off = !live || !!busy;
+  const go = async () => {
+    const v = input.current?.value || '';
+    if (off || !v.trim()) { input.current?.focus(); return; }
+    setShow(false);
+    if (await onSend(secret ? v : v.trim()) !== false && input.current) { input.current.value = ''; setHas(false); }
+  };
+  return (
+    <form class="ghost-ask" onSubmit={(e) => { e.preventDefault(); go(); }} autoComplete="off" aria-busy={busy ? 'true' : undefined}>
+      <div class="ghost-ask-row">
+        <input ref={input} type={secret && !show ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} autoCapitalize={secret ? 'none' : 'sentences'}
+               spellCheck={!secret} maxLength={max} disabled={off} aria-label={q} placeholder={ph}
+               onInput={(e) => setHas(!!e.currentTarget.value.trim())} />
+        {secret ? <button type="button" class="link-btn ghost-ask-show" aria-pressed={show ? 'true' : 'false'} disabled={off}
+                          onClick={() => setShow(v => !v)}>{t(show ? 'secrets.hide' : 'secrets.show')}</button> : null}
+        <Btn kind="primary" type="submit" disabled={!has || off} aria-busy={busy === 'send' ? 'true' : undefined}>{send}</Btn>
+      </div>
+      <div class="ghost-choices ghost-ask-acts">
+        <button type="button" class="btn ghost-choice" disabled={off} aria-busy={busy === 'skip' ? 'true' : undefined}
+                onClick={() => { if (!off) onOut(); }}>{out}</button>
+        {note ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {note}</span> : null}
+      </div>
+    </form>
+  );
+}
+
+// An answer, under its question, in the owner's own words: what they typed or the choice they
+// picked, plainly, and not a ticked row that reads like a checklist. A skip says so, quietly.
+function Answered({ text = '', skipped = false }) {
+  return skipped ? <p class="ghost-ask-done muted"><span>{t('ghosts.ask.skipped')}</span></p>
+    : <p class="ghost-answer"><span class="ghost-answer-who">{t('sess.you')}</span><span class="ghost-answer-text">{text}</span></p>;
 }
 
 // Edit: a ghost's name, its colour and what it does, and Remove. A ghost is MADE in its own chat

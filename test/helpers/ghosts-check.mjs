@@ -536,9 +536,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask input').focus());
   await browser.call('Input.insertText', { text: 'The support one.' });
   await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask button[type=submit]').click());
-  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-ask-done')));
-  is('...answered in it: sent as the owner\'s message, and the box shows the answer', [['The support one.'], 'The support one.'],
-     [sentTo('steady-heron'), await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-ask-done')?.textContent.trim())]);
+  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-answer')));
+  is('...answered in it: sent as the owner\'s message, and the box gives way to the answer in the owner\'s own words, not a ticked row',
+     [['The support one.'], 'The support one.', 0], [sentTo('steady-heron'), await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-answer-text')?.textContent.trim()),
+       await browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-answer svg, .ghost-chat .ghost-answer + .ghost-ask-done').length)]);
   await withGhostsProfile('acme', async () => {
     const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the inbox password?', key: 'Inbox password' });
     await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask input').length === 1), 8000);
@@ -552,10 +553,21 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        await browser.evaluate(() => { const m = [...document.querySelectorAll('.ghost-chat .msg .bubble')].find(b => b.textContent.trim() === 'One more thing.');
          const f = document.querySelector('.ghost-chat .ghost-ask input')?.closest('.msg');
          return [!!(m && f), !!(m && f && (m.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING))]; }));
+    // The tool call that made the box, and words after it in the same turn and the same second,
+    // which the ghost is told not to write and wrote anyway: the box is the turn's last word.
+    const pg2 = JSON.parse(read(path.join(PAGES, 'steady-heron.json'))), at2 = kq.json?.ask?.at;
+    pg2.messages.push({ role: 'tools', ts: at2, text: '1 tool call', tools: [{ name: 'Bash', detail: 'Ask for the inbox password', ts: at2 }] },
+                      { role: 'assistant', ts: at2, text: 'I sent you a question. I will wait for your answer.' });
+    fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...pg2, total: pg2.messages.length, stamp: 'c' }));
+    await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .msg .bubble').length > 0), 8000);
+    await new Promise(r => setTimeout(r, 4000));
+    is('words the ghost wrote after the call that made its box are not drawn; the words before it are',
+       [false, true], await browser.evaluate(() => { const b = [...document.querySelectorAll('.ghost-chat .msg .bubble')].map(x => x.textContent.trim());
+         return [b.some(x => /I will wait/.test(x)), b.includes('One more thing.')]; }));
     is('a key box: masked, with Show, and says where it is kept', ['password', true, 'Kept on this computer, never in the chat'],
        await browser.evaluate(() => { const f = document.querySelector('.ghost-chat .ghost-ask'); return f ? [f.querySelector('input').type, !!f.querySelector('.ghost-ask-show'), f.querySelector('.ghost-ask-note')?.textContent.trim()] : 'no box'; }));
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-ask button')].find(b => b.textContent.trim() === 'Skip')?.click());
-    await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask-done').length === 2));
+    await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask-done, .ghost-chat .ghost-answer').length === 2));
   });
   // Edit: the name, the colour, what it does, and Remove behind a confirm. Nothing about schedules.
   await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
@@ -636,6 +648,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     b?.click(); return !!b;
   }, label);
   const asked = (n) => until(() => browser.evaluate((k) => document.querySelectorAll('.ghost-intro .msg.ai').length === k, n));
+  // Typed into the box of the question waiting, and sent with Enter, as a person sends it.
+  const typeInBox = async (text) => {
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-intro .ghost-ask input')].pop()?.focus());
+    await browser.call('Input.insertText', { text });
+    for (const type of ['keyDown', 'keyUp']) await browser.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  };
+  const boxOf = (i) => browser.evaluate((n) => {
+    const m = document.querySelectorAll('.ghost-intro .msg.ai')[n], f = m?.querySelector('.ghost-ask');
+    return f ? [f.querySelector('input')?.value, f.querySelector('input')?.placeholder, [...f.querySelectorAll('.ghost-ask-row button')].map(b => b.textContent.trim()),
+      [...f.querySelectorAll('.ghost-ask-acts button')].map(b => b.textContent.trim())] : m ? m.querySelector('.ghost-answer, .ghost-ask-done')?.textContent.trim() ?? 'no box' : 'no message';
+  }, i);
   await browser.evaluate(() => { location.hash = '#/ghosts'; });
   await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
   await browser.evaluate(() => [...document.querySelectorAll('.ghost-roster-head .btn')].find(b => /New ghost/.test(b.textContent))?.click());
@@ -644,6 +667,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('New ghost: no form, "Ghost" made and its chat open on its first question, nothing started',
      ['#/ghosts/ghost', ["Hi, I'm Ghost. Want to call me something else?"], false, ['Keep Ghost'], 'Ghost', false, 'name', 0],
      [n0.hash, n0.asks, n0.form, n0.open, meta('ghost')?.name, meta('ghost')?.principal, meta('ghost')?.setup?.step, ranAs('ghost')]);
+  is('the name question holds its own box: empty, Send beside it, and Keep under it', ['', 'Type a name', ['Send'], ['Keep Ghost']], await boxOf(0));
   is('...with no read-aloud beside the ghost\'s name, as in the rest of its chat', 0,
      await browser.evaluate(() => document.querySelectorAll('.ghost-intro .read-btn').length));
   await tapChoice('Keep Ghost');
@@ -669,23 +693,23 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await reload();
   await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-intro .msg.ai').length === 3));
   const n3 = await introAt();
+  is('...the role question holds the same box: empty, Send beside it, and Skip under it', ['', 'Type your answer', ['Send'], ['Skip']], await boxOf(2));
   is('stepper: reopened, it is where it was left: the two answers kept, the third question open',
      ['#/ghosts/ghost', 3, ['Skip'], `var(--gf-${pick})`, 0], [n3.hash, n3.asks.length, n3.open, n3.hull, ranAs('ghost')]);
-  // Typed, through the composer, as a person answers a chat.
-  await browser.evaluate(() => {
-    const ta = document.querySelector('.ghost-intro textarea');
-    ta.value = 'Reads the support inbox each morning.'; ta.dispatchEvent(new Event('input', { bubbles: true }));
-    setTimeout(() => ta.closest('form').requestSubmit(), 50);
-  });
+  // Typed into the question's own box. A request given here is a task, not only a description:
+  // "make a helper that reads this endpoint" was kept as the role and nothing was done.
+  const ROLE = 'Make a helper that reads the acme-api status page every morning.';
+  await typeInBox(ROLE);
   await asked(4);
-  await until(() => ranAs('ghost') > 0);
   const n4 = await introAt();
-  is('stepper: the last answer ends it with the closing line, and starts its session, once',
-     [true, 'Reads the support inbox each morning.', 'done', 1],
-     [/^Done\. Just talk to me\./.test(n4.asks[3] || ''), meta('ghost')?.role, meta('ghost')?.setup?.step, ranAs('ghost')]);
-  // The header says so from the answer; the list from its next fetch, which the answer asks for.
-  await until(async () => (await introAt()).row === 'Starting', 4000);
-  is('...and until its session is in, the header and the list both say it is starting', ['Starting', 'Starting'], [n4.head, (await introAt()).row]);
+  is('stepper: the last answer shows under its question at once, with the closing line and Working, before its session is in',
+     [`You${ROLE}`, true, 'Working'], [await boxOf(2), /^Got it\./.test(n4.asks[3] || ''), n4.head]);
+  await until(() => ranAs('ghost') > 0 && sentTo('ghost').length > 0);
+  is('...it is kept as the role, starts the session once, and is sent to it as its first message, once',
+     [ROLE, 'done', 1, [ROLE]], [meta('ghost')?.role, meta('ghost')?.setup?.step, ranAs('ghost'), sentTo('ghost')]);
+  // The list from its next fetch, which the answer asks for.
+  await until(async () => (await introAt()).row === 'Working', 4000);
+  is('...and until its session is in, the header and the list both say it is at work', ['Working', 'Working'], [(await introAt()).head, (await introAt()).row]);
   is('New ghost: the second is not the principal, and the first keeps it', [false, true], [meta('ghost')?.principal, meta('steady-heron')?.principal]);
   ghostCli(['remove', 'ghost']);
 
@@ -703,6 +727,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...the first is the principal, though its tag waits for the introduction to end', [true, false, 'New'], [meta('ghost')?.principal, z.tag, z.head]);
     is('...and looking started nothing: no session, no turn', 1, ranAs('ghost'));
     await shot('stepper-first-open-desk');
+    await typeInBox('Ada');
+    await until(() => meta('ghost')?.setup?.step === 'color');
+    await asked(2);
+    is('a name typed in its box and sent with Enter is the name, and shows under the question as the owner\'s words',
+       ['Ada', 'YouAda', 'Pick my color.'], [meta('ghost')?.name, await boxOf(0), (await introAt()).asks[1]]);
   } finally {
     fs.rmSync(GH, { recursive: true, force: true });
     fs.renameSync(`${GH}-aside`, GH);
@@ -783,7 +812,9 @@ try {
   is('setup: a repeated last answer (a double tap) is 409, and starts nothing again',
      [409, ['ghost']], [(await say({ slug: 'ghost', answer: { step: 'role', skip: true } })).status, starts]);
   const v3 = await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps });
-  is('setup: just ended and no card yet, the list says starting, not stopped', 'starting', (v3.json.ghosts || []).find(g => g.slug === 'ghost')?.status);
+  // Told what to help with, it is at work on it from the answer: Working. With the role skipped
+  // there is nothing to work on, and it is starting (the in-browser stepper rows above).
+  is('setup: just ended with a role and no card yet, the list says it is at work, not stopped', 'working', (v3.json.ghosts || []).find(g => g.slug === 'ghost')?.status);
   const n2 = await say({ new: true });
   await say({ slug: 'ghost-2', answer: { step: 'name', keep: true } });
   await say({ slug: 'ghost-2', answer: { step: 'color', color: 'green' } });
@@ -791,6 +822,8 @@ try {
   const md2 = read(path.join(tmp, 'stepper/ghost-2/CLAUDE.md')) || '';
   is('setup, New ghost: "Ghost 2", not the principal; kept its name, skipped its role',
      ['Ghost 2', false, 'Ghost 2', '', 'done', ['ghost', 'ghost-2']], [n2.json.ghost?.name, st('ghost-2').principal, st('ghost-2').name, st('ghost-2').role, st('ghost-2').setup?.step, starts]);
+  const v4 = await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps });
+  is('...and with its role skipped there is nothing to work on yet: it is starting', 'starting', (v4.json.ghosts || []).find(g => g.slug === 'ghost-2')?.status);
   is('a ghost with no role is told to help with whatever is asked, and how to set up its own schedules',
      [true, true, true], [md2.includes('Nothing in particular yet'), md2.includes('fleet-ghost routine add ghost-2 --days'), md2.includes('fleet-ghost heartbeat ghost-2 ')]);
 } catch (e) {

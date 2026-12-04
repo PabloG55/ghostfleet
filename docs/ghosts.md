@@ -56,18 +56,21 @@ There is no form. Opening Ghosts with no ghosts opens the chat with one called *
 first colour, and its first message is already there. **New ghost** does the same for the next
 one, "Ghost 2", and so on. The ghost then asks its own questions, as messages in its chat:
 
-1. "Hi, I'm Ghost. Want to call me something else?", with **Keep Ghost** in the message, or a
-   name typed in the composer. A rename is `fleet-ghost edit`'s rename.
+1. "Hi, I'm Ghost. Want to call me something else?", with a box and **Send** in the message and
+   **Keep Ghost** under them. Enter sends too. A rename is `fleet-ghost edit`'s rename.
 2. "Pick my color.", with the five ships in the message. The ship in the header turns the moment
    one is tapped.
-3. "What should I help you with? You can skip this.", with **Skip**, or an answer typed in the
-   composer. A skipped role stays empty, and its `CLAUDE.md` tells it to help with whatever it is
-   asked.
-4. "Done. Just talk to me. If you want me to do something on a schedule, like check something
-   every morning, just ask." From there it is the ordinary chat.
+3. "What should I help you with? You can skip this.", with the same box, **Send** and **Skip**.
+   The answer is kept as its role and is also sent to it as its first message, once its session is
+   up, so a request typed there ("make a helper that reads this page") is acted on. From the answer
+   on, the ghost shows as **Working**. A skipped role stays empty, and its `CLAUDE.md` tells it to
+   help with whatever it is asked.
+4. "Got it. I'm starting on that now." after an answer, or after a skip "Done. Just talk to me. If
+   you want me to do something on a schedule, like check something every morning, just ask." From
+   there it is the ordinary chat.
 
-Each answer is one tap, except a typed name. Questions arrive at the bottom of the chat, and an
-answered question keeps its place with the answer marked in it, so nothing on the screen moves.
+The composer answers the waiting question too. Questions arrive at the bottom of the chat, and an
+answered question shows the answer under it in the owner's own words, so nothing above it moves.
 
 The steps are kept on the server, in `.ghost.json`, so a reload, another tab or the phone picks
 up at the question it was left on. Two tabs opening Ghosts with none find the same "Ghost", not
@@ -97,7 +100,9 @@ shows its words and the owner's, and nothing of the machinery:
 - **no "principal" tag**, and no line saying how often it checks in or how many routines it has.
 
 Its own messages and its boxes are drawn in the order it made them. A ghost puts any lead-in inside
-the question ("Got it. Now, what is your weather key?") and writes no message around a box.
+the question ("Got it. Now, what is your weather key?") and writes no message around a box. A box
+is the last word of the turn that posted it: anything the ghost wrote after the tool call that made
+it, until the owner speaks again, is not drawn.
 
 **Edit** has the ghost's name, its colour and what it does. **Remove this ghost** is at its
 foot, behind a confirm that says what happens: it stops and leaves the list, and its folder is
@@ -129,10 +134,10 @@ losing what the fleet needs from them:
 
 When a ghost needs something from the owner, such as a link, a choice or a key, it does not ask in
 its reply. It runs `fleet-ghost ask`, which puts a **box** with the question at the foot of its
-chat, with one input and **Skip**, and then ends its turn:
+chat, with one input, **Send** beside it and **Skip** under it, and then ends its turn:
 
-- A **plain answer** is sent to the ghost as the owner's next message. The box keeps it, marked
-  as answered, and the message itself is not shown twice.
+- A **plain answer** is sent to the ghost as the owner's next message. The box gives way to the
+  answer, in the owner's own words, and the message itself is not shown twice.
 - A **key** (`ask --key "Weather key"`) is asked in a masked input, with **Show** and "Kept on
   this computer, never in the chat". The value goes straight into the
   [secret store](OPERATIONS.md#secrets-ask-in-a-modal-use-by-name) of the ghosts' profile, under a name made from the label

@@ -1435,11 +1435,13 @@ var en_default = {
 	"ghosts.intro.keep": "Keep {name}",
 	"ghosts.intro.namePh": "Or type another name",
 	"ghosts.intro.color": "Pick my color.",
+	"ghosts.intro.nameBox": "Type a name",
 	"ghosts.intro.colorPh": "Tap a color above",
 	"ghosts.intro.role": "What should I help you with? You can skip this.",
 	"ghosts.intro.skip": "Skip",
 	"ghosts.intro.rolePh": "Or tell me here",
 	"ghosts.intro.done": "Done. Just talk to me. If you want me to do something on a schedule, like check something every morning, just ask.",
+	"ghosts.intro.doneTask": "Got it. I'm starting on that now.",
 	"ghosts.intro.waking": "Getting {name} ready…",
 	"ghosts.intro.status": "New",
 	"ghosts.notRunning": "{name} is not running.",
@@ -2488,11 +2490,13 @@ var es_default = {
 	"ghosts.intro.keep": "Mantener {name}",
 	"ghosts.intro.namePh": "O escribe otro nombre",
 	"ghosts.intro.color": "Elige mi color.",
+	"ghosts.intro.nameBox": "Escribe un nombre",
 	"ghosts.intro.colorPh": "Toca un color arriba",
 	"ghosts.intro.role": "¿En qué quieres que te ayude? Puedes saltarte esta pregunta.",
 	"ghosts.intro.skip": "Saltar",
 	"ghosts.intro.rolePh": "O cuéntame aquí",
 	"ghosts.intro.done": "Listo. Solo háblame. Si quieres que haga algo con horario, como revisar algo cada mañana, solo pídemelo.",
+	"ghosts.intro.doneTask": "Entendido. Ya empiezo con eso.",
 	"ghosts.intro.waking": "Preparando a {name}…",
 	"ghosts.intro.status": "Nuevo",
 	"ghosts.notRunning": "{name} no está en marcha.",
@@ -8477,7 +8481,15 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	const reader = A(null);
 	const swipe = A(null);
 	const msgs = page.messages || [];
-	const rows = keyed(msgs).filter(([, m]) => !(simple && m.role === "tools") && !(hideMsg && hideMsg(m)));
+	const quiet = /* @__PURE__ */ new Set();
+	if (simple && cards && cards.length) {
+		const all = keyed(msgs);
+		for (const c of cards) {
+			const at = all.findLastIndex(([, m]) => m.role === "tools" && (m.tools || []).some((x) => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
+			for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== "user"; j++) if (all[j][1].role === "assistant") quiet.add(all[j][0]);
+		}
+	}
+	const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === "tools") && !quiet.has(k) && !(hideMsg && hideMsg(m)));
 	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
 	const items = [];
 	let ci = 0;
@@ -13688,8 +13700,8 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 		if (g.card) setWaking(0);
 	}, [!!g.card]);
 	const intro = introducing(g);
-	const showIntro = !g.card && (intro || g.status === "starting" || g.setup && waking && Date.now() - waking < 6e4);
-	const status = showIntro && !intro ? "starting" : stateOf(g);
+	const showIntro = !g.card && (intro || g.status === "starting" || g.status === "working" || g.setup && waking && Date.now() - waking < 6e4);
+	const status = showIntro && !intro ? g.setup?.role ? "working" : "starting" : stateOf(g);
 	const start = async () => {
 		setBusy(true);
 		try {
@@ -13721,6 +13733,21 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 		if (busy) return false;
 		setBusy(true);
 		if (ans.step === "color") setTapped(ans.color);
+		const last = ans.step === "role";
+		if (last) {
+			const role = ans.skip ? "" : String(ans.role || "").trim();
+			setAhead({
+				...g,
+				role,
+				setup: {
+					...g.setup,
+					step: "done",
+					role,
+					at: [...g.setup.at, Math.floor(Date.now() / 1e3)]
+				}
+			});
+			setWaking(Date.now());
+		}
 		try {
 			const r = await fleet.ghostVerb("setup", {
 				slug: g.slug,
@@ -13728,10 +13755,17 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 			});
 			setAhead(r.ghost);
 			if (r.started) setWaking(Date.now());
-			else if (r.started === false) toast(r.text, "bad");
+			else if (r.started === false) {
+				setWaking(0);
+				toast(r.text, "bad");
+			}
 			onChanged();
 			return true;
 		} catch (e) {
+			if (last) {
+				setAhead(null);
+				setWaking(0);
+			}
 			toast(e.message || String(e), "bad");
 			onChanged();
 			return false;
@@ -13758,7 +13792,9 @@ function GhostChat({ g: polled, project, only = false, onEdit, onChanged }) {
 			}
 		}, x.id)
 	}));
-	const hideMsg = (m) => m.role === "user" && asks.some((x) => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || "").trim() === x.said.trim());
+	const sd = g.setup && g.setup.step === "done" && g.setup.role ? g.setup : null;
+	const sdAt = sd ? sd.at.at(-1) || 0 : 0;
+	const hideMsg = (m) => m.role === "user" && (asks.some((x) => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || "").trim() === x.said.trim()) || sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || "").trim() === sd.role.trim());
 	const scope = `${project}/${g.slug}`;
 	return /* @__PURE__ */ u("div", {
 		class: "ghost-chat",
@@ -13864,16 +13900,6 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
 		text,
 		children: [/* @__PURE__ */ u(Markdown, { text }), choices]
 	}, `intro-${i}`);
-	const mine = (i, text) => /* @__PURE__ */ u(Said, {
-		k: `intro-me-${i}`,
-		mine: true,
-		who: t("sess.you"),
-		ts: at(i),
-		children: /* @__PURE__ */ u("p", {
-			class: "plain",
-			children: text
-		})
-	}, `intro-me-${i}`);
 	const choice = (key, open, on, label, onClick, extra = {}) => /* @__PURE__ */ u("button", {
 		type: "button",
 		class: `btn ghost-choice${on ? " on" : ""}${extra.cls ? ` ${extra.cls}` : ""}`,
@@ -13889,14 +13915,22 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
 	}, key);
 	const rows = [];
 	const keep = t("ghosts.intro.keep", { name: s.from });
-	rows.push(said(0, s.from, t("ghosts.intro.hi", { name: s.from }), /* @__PURE__ */ u("div", {
-		class: "ghost-choices",
-		children: choice("keep", step === 0, step > 0 && s.name == null, /* @__PURE__ */ u(S$1, { children: [step > 0 && s.name == null ? /* @__PURE__ */ u(Icon, { name: "check" }) : null, keep] }), () => onAnswer({
+	rows.push(said(0, s.from, t("ghosts.intro.hi", { name: s.from }), step > 0 ? /* @__PURE__ */ u(Answered, { text: s.name ?? keep }) : /* @__PURE__ */ u(AnswerBox, {
+		q: t("ghosts.intro.hi", { name: s.from }),
+		ph: t("ghosts.intro.nameBox"),
+		max: LIMITS.name,
+		live,
+		busy,
+		onSend: (name) => onAnswer({
+			step: "name",
+			name
+		}),
+		out: keep,
+		onOut: () => onAnswer({
 			step: "name",
 			keep: true
-		}))
+		})
 	})));
-	if (step > 0 && s.name != null) rows.push(mine(1, s.name));
 	if (step >= 1) {
 		const picked = step > 1 ? s.color : tapped;
 		rows.push(said(1, named, t("ghosts.intro.color"), /* @__PURE__ */ u("div", {
@@ -13917,15 +13951,23 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
 			}))
 		})));
 	}
-	if (step >= 2) rows.push(said(2, named, t("ghosts.intro.role"), /* @__PURE__ */ u("div", {
-		class: "ghost-choices",
-		children: choice("skip", step === 2, step > 2 && !s.role, /* @__PURE__ */ u(S$1, { children: [step > 2 && !s.role ? /* @__PURE__ */ u(Icon, { name: "check" }) : null, t("ghosts.intro.skip")] }), () => onAnswer({
+	if (step >= 2) rows.push(said(2, named, t("ghosts.intro.role"), step > 2 ? s.role ? /* @__PURE__ */ u(Answered, { text: s.role }) : /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(AnswerBox, {
+		q: t("ghosts.intro.role"),
+		ph: t("ghosts.ask.ph"),
+		max: LIMITS.role,
+		live,
+		busy,
+		onSend: (role) => onAnswer({
+			step: "role",
+			role
+		}),
+		out: t("ghosts.intro.skip"),
+		onOut: () => onAnswer({
 			step: "role",
 			skip: true
-		}))
+		})
 	})));
-	if (step > 2 && s.role) rows.push(mine(3, s.role));
-	if (step > 2) rows.push(said(3, named, t("ghosts.intro.done")));
+	if (step > 2) rows.push(said(3, named, t(s.role ? "ghosts.intro.doneTask" : "ghosts.intro.done")));
 	return /* @__PURE__ */ u(S$1, { children: rows });
 }
 function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
@@ -14044,36 +14086,21 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 }
 function AskCard({ g, x, onAnswered }) {
 	const fleet = useFleet();
-	const input = A(null);
 	const [busy, setBusy] = d("");
-	const [has, setHas] = d(false);
-	const [show, setShow] = d(false);
-	h(() => {
-		const n = input.current;
-		return () => {
-			if (n) n.value = "";
-		};
-	}, []);
 	const a = x.answered;
-	const answer = async (skip) => {
-		if (busy || a) return;
-		const v = skip ? "" : input.current?.value || "";
-		if (!skip && !v.trim()) {
-			input.current?.focus();
-			return;
-		}
+	const answer = async (skip, v = "") => {
+		if (busy || a) return false;
 		setBusy(skip ? "skip" : "send");
-		setShow(false);
 		try {
-			const r = await fleet.ghostVerb("ask-answer", {
+			onAnswered((await fleet.ghostVerb("ask-answer", {
 				slug: g.slug,
 				id: x.id,
 				...skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }
-			});
-			if (input.current) input.current.value = "";
-			onAnswered(r.ask);
+			})).ask);
+			return true;
 		} catch (e) {
 			toast(e.message || String(e), "bad");
+			return false;
 		} finally {
 			setBusy("");
 		}
@@ -14086,66 +14113,119 @@ function AskCard({ g, x, onAnswered }) {
 		children: [/* @__PURE__ */ u("p", {
 			class: "plain",
 			children: x.q
-		}), a ? /* @__PURE__ */ u("p", {
-			class: `ghost-ask-done${a.kind === "skip" ? " muted" : ""}`,
-			children: [/* @__PURE__ */ u(Icon, { name: a.kind === "saved" ? "lock" : a.kind === "skip" ? "close" : "check" }), /* @__PURE__ */ u("span", { children: a.kind === "saved" ? t("ghosts.ask.saved", { name: label }) : a.kind === "skip" ? t("ghosts.ask.skipped") : a.text })]
-		}) : /* @__PURE__ */ u("form", {
-			class: "ghost-ask",
-			onSubmit: (e) => {
-				e.preventDefault();
-				answer(false);
-			},
-			autoComplete: "off",
-			"aria-busy": busy ? "true" : void 0,
-			children: [/* @__PURE__ */ u("div", {
-				class: "ghost-ask-row",
-				children: [/* @__PURE__ */ u("input", {
+		}), !a ? /* @__PURE__ */ u(AnswerBox, {
+			q: x.q,
+			secret: !!x.key,
+			ph: x.key ? t("ghosts.ask.keyPh", { name: label }) : t("ghosts.ask.ph"),
+			max: x.key ? 16384 : LIMITS.answer,
+			send: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send"),
+			busy,
+			onSend: (v) => answer(false, v),
+			out: t("ghosts.intro.skip"),
+			onOut: () => answer(true),
+			note: x.key ? t("ghosts.ask.keyNote") : null
+		}) : a.kind === "saved" ? /* @__PURE__ */ u("p", {
+			class: "ghost-ask-done",
+			children: [/* @__PURE__ */ u(Icon, { name: "lock" }), /* @__PURE__ */ u("span", { children: t("ghosts.ask.saved", { name: label }) })]
+		}) : a.kind === "skip" ? /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(Answered, { text: a.text })]
+	});
+}
+function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), live = true, busy = false, onSend, out, onOut, note = null }) {
+	const input = A(null);
+	const [has, setHas] = d(false);
+	const [show, setShow] = d(false);
+	h(() => {
+		const n = input.current;
+		return () => {
+			if (n) n.value = "";
+		};
+	}, []);
+	const off = !live || !!busy;
+	const go = async () => {
+		const v = input.current?.value || "";
+		if (off || !v.trim()) {
+			input.current?.focus();
+			return;
+		}
+		setShow(false);
+		if (await onSend(secret ? v : v.trim()) !== false && input.current) {
+			input.current.value = "";
+			setHas(false);
+		}
+	};
+	return /* @__PURE__ */ u("form", {
+		class: "ghost-ask",
+		onSubmit: (e) => {
+			e.preventDefault();
+			go();
+		},
+		autoComplete: "off",
+		"aria-busy": busy ? "true" : void 0,
+		children: [/* @__PURE__ */ u("div", {
+			class: "ghost-ask-row",
+			children: [
+				/* @__PURE__ */ u("input", {
 					ref: input,
-					type: x.key && !show ? "password" : "text",
-					autoComplete: x.key ? "new-password" : "off",
-					autoCapitalize: "none",
-					spellCheck: false,
-					maxLength: x.key ? 16384 : LIMITS.answer,
-					disabled: !!busy,
-					"aria-label": x.q,
-					placeholder: x.key ? t("ghosts.ask.keyPh", { name: label }) : t("ghosts.ask.ph"),
+					type: secret && !show ? "password" : "text",
+					autoComplete: secret ? "new-password" : "off",
+					autoCapitalize: secret ? "none" : "sentences",
+					spellCheck: !secret,
+					maxLength: max,
+					disabled: off,
+					"aria-label": q,
+					placeholder: ph,
 					onInput: (e) => setHas(!!e.currentTarget.value.trim())
-				}), x.key ? /* @__PURE__ */ u("button", {
+				}),
+				secret ? /* @__PURE__ */ u("button", {
 					type: "button",
 					class: "link-btn ghost-ask-show",
 					"aria-pressed": show ? "true" : "false",
-					disabled: !!busy,
+					disabled: off,
 					onClick: () => setShow((v) => !v),
 					children: t(show ? "secrets.hide" : "secrets.show")
-				}) : null]
-			}), /* @__PURE__ */ u("div", {
-				class: "ghost-choices ghost-ask-acts",
+				}) : null,
+				/* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !has || off,
+					"aria-busy": busy === "send" ? "true" : void 0,
+					children: send
+				})
+			]
+		}), /* @__PURE__ */ u("div", {
+			class: "ghost-choices ghost-ask-acts",
+			children: [/* @__PURE__ */ u("button", {
+				type: "button",
+				class: "btn ghost-choice",
+				disabled: off,
+				"aria-busy": busy === "skip" ? "true" : void 0,
+				onClick: () => {
+					if (!off) onOut();
+				},
+				children: out
+			}), note ? /* @__PURE__ */ u("span", {
+				class: "muted small ghost-ask-note",
 				children: [
-					/* @__PURE__ */ u(Btn, {
-						kind: "primary",
-						type: "submit",
-						disabled: !has || !!busy,
-						"aria-busy": busy === "send" ? "true" : void 0,
-						children: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send")
-					}),
-					/* @__PURE__ */ u("button", {
-						type: "button",
-						class: "btn ghost-choice",
-						disabled: !!busy,
-						"aria-busy": busy === "skip" ? "true" : void 0,
-						onClick: () => answer(true),
-						children: t("ghosts.intro.skip")
-					}),
-					x.key ? /* @__PURE__ */ u("span", {
-						class: "muted small ghost-ask-note",
-						children: [
-							/* @__PURE__ */ u(Icon, { name: "lock" }),
-							" ",
-							t("ghosts.ask.keyNote")
-						]
-					}) : null
+					/* @__PURE__ */ u(Icon, { name: "lock" }),
+					" ",
+					note
 				]
-			})]
+			}) : null]
+		})]
+	});
+}
+function Answered({ text = "", skipped = false }) {
+	return skipped ? /* @__PURE__ */ u("p", {
+		class: "ghost-ask-done muted",
+		children: /* @__PURE__ */ u("span", { children: t("ghosts.ask.skipped") })
+	}) : /* @__PURE__ */ u("p", {
+		class: "ghost-answer",
+		children: [/* @__PURE__ */ u("span", {
+			class: "ghost-answer-who",
+			children: t("sess.you")
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-answer-text",
+			children: text
 		})]
 	});
 }

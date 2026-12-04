@@ -160,7 +160,21 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const reader = useRef(null);
   const swipe = useRef(null);
   const msgs = page.messages || [];
-  const rows = keyed(msgs).filter(([, m]) => !(simple && m.role === 'tools') && !(hideMsg && hideMsg(m)));
+  // A BOX IS THE LAST WORD OF THE TURN THAT POSTED IT. A ghost is told to write nothing after
+  // asking, and wrote "I've sent you a question, I'll wait" anyway, twice in one chat, so it is not
+  // left to the instructions: what the ghost said after the tool call that made a box, until the
+  // owner speaks again, is not drawn. Found by the transcript's order and the box's own second,
+  // never by what the words say. A tool call made just before the box is the one that posted it
+  // (the box is written by that call, within its run), and words before it are the lead-in, kept.
+  const quiet = new Set();
+  if (simple && cards && cards.length) {
+    const all = keyed(msgs);
+    for (const c of cards) {
+      const at = all.findLastIndex(([, m]) => m.role === 'tools' && (m.tools || []).some(x => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
+      for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== 'user'; j++) if (all[j][1].role === 'assistant') quiet.add(all[j][0]);
+    }
+  }
+  const rows = keyed(msgs).filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && !(hideMsg && hideMsg(m)));
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
   const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
   const items = [];
