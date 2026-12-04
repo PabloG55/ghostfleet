@@ -199,6 +199,10 @@ US=$'\x1f'
 # and this is about what the harness CAPTURES.
 unset FORCE_COLOR CLICOLOR_FORCE
 
+# NOR THE MACHINE'S OWN HOLDS (bin/fleet-hold). Every group that drives the guard or the briefing
+# would otherwise read them, and go red over a PR somebody is really holding.
+export FLEET_HOLDS_FILE=/nonexistent/ghostfleet-test/holds.json
+
 # $CF_RAN: where this run records the groups it reached, `<seconds>\t<name>`, then `#end` from
 # the epilogue. That is what CI's coverage check reads — the groups that RAN, not the plan —
 # and the gaps between the stamps are the timing table's next refresh.
@@ -29298,7 +29302,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -34847,6 +34851,223 @@ while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SR/rows"
 rm -rf "$SR"
+
+# ── a hold: the owner said not yet (bin/fleet-hold, lib/hold-guard.mjs) ──────
+group "a held PR does not go in: fleet-hold, the guard, the briefing, --words"
+if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  HD="$(cd "$(mktemp -d)" && pwd -P)"
+  mkdir -p "$HD/home/.config/ghostfleet" "$HD/bin" "$HD/shim" "$HD/rt"
+  HH="$HD/holds/holds.json"
+  hdgit() { git -C "$1" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "${@:2}"; }
+  for r in acme-api acme-web; do
+    git init -q -b main "$HD/$r"
+    git -C "$HD/$r" remote add origin "https://github.com/acme/$r.git"
+    hdgit "$HD/$r" commit -qm init --allow-empty
+    git -C "$HD/$r" update-ref refs/remotes/origin/staging HEAD
+    git -C "$HD/$r" update-ref refs/remotes/origin/main HEAD
+    git -C "$HD/$r" branch -q staging
+    git -C "$HD/$r" checkout -qb feat/export; hdgit "$HD/$r" commit -qm export --allow-empty
+    git -C "$HD/$r" branch -q feat/other main
+    git -C "$HD/$r" checkout -q main
+    : > "$HD/$r/install.sh"
+  done
+  HA="$HD/acme-api"; HW="$HD/acme-web"
+  # gh is only ever asked which branch or number a PR is.
+  printf '#!/usr/bin/env bash\ncase "$*" in *headRefName*) echo feat/export ;; *number*) echo "${HD_GH_NUM:-}" ;; esac\n' > "$HD/bin/gh"
+  chmod +x "$HD/bin/gh"
+  hdenv() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_DIR -u CLAUDE_PROJECT_DIR -u CLAUDECODE \
+              HOME="$HD/home" FLEET_HOLDS_FILE="$HH" CLAUDE_FLEET_HOME="$HD/rt" PATH="$HD/bin:$PATH" "$@"; }
+  fh() { local dir="$1"; shift; HOUT="$(cd "$dir" && hdenv bash "$ROOT/bin/fleet-hold" "$@" 2>&1)"; HRC=$?; }
+  hg() { local dir="$1" cmd="$2"; shift 2
+    HOUT="$(jq -nc --arg c "$cmd" --arg d "$dir" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
+      | hdenv "$@" bash "$ROOT/hooks/fleet-guard.sh" 2>&1)"; HRC=$?; }
+  hm() { HOUT="$(jq -nc --arg r "$1" --argjson n "$2" --arg d "$HD" '{hook_event_name:"PreToolUse",tool_name:"mcp__github__merge_pull_request",cwd:$d,tool_input:{owner:"acme",repo:$r,pullNumber:$n}}' \
+      | hdenv bash "$ROOT/hooks/fleet-guard.sh" 2>&1)"; HRC=$?; }
+  no()   { is "refused: $1" "2" "$HRC"; }
+  yes_() { is "allowed: $1" "0" "$HRC"; }
+  said() { is "$1" "yes" "$(grep -qF -- "$2" <<< "$HOUT" && echo yes || echo no)"; }
+  words='local for now, I want to see it first'
+
+  fh "$HA" add 7 "$words"
+  is "add takes the repo from the checkout's remote, and the branch from GitHub" "yes" \
+     "$(jq -e '.holds[0] | .repo == "acme/acme-api" and .pr == 7 and .branch == "feat/export"' "$HH" >/dev/null 2>&1 && echo yes || echo no)"
+  is "the words are kept whole" "$words" "$(jq -r '.holds[0].words' "$HH" 2>/dev/null)"
+  is "the holds file is the owner's alone (0600)" "-rw-------" "$(ls -l "$HH" 2>/dev/null | cut -c1-10)"
+  fh "$HD" list
+  said "list prints the repo, PR and branch" "acme/acme-api PR #7 (branch feat/export)"
+  said "...the words" "$words"
+  said "...and who and when" "[added by the terminal, 2"
+  fh "$HA" add acme/acme-api 7 "go ahead" --branch nothing
+  is "a hold is not rewritten by adding it again" "1" "$HRC"
+  is "...and keeps its words" "$words" "$(jq -r '.holds[0].words' "$HH" 2>/dev/null)"
+  fh "$HD" add 8 "x"
+  is "outside a checkout a repo has to be named" "2" "$HRC"
+
+  # every way of aiming a merge, held then not
+  hg "$HA" 'gh pr merge 7 --squash';                       no "gh pr merge by number"
+  said "...quoting the owner's words" "$words"
+  said "...and how the owner releases it" "! fleet-hold release"
+  hg "$HA" 'gh pr merge 8 --squash';                       yes_ "an unheld number"
+  hg "$HD" 'gh pr merge https://github.com/acme/acme-api/pull/7'; no "gh pr merge by URL, outside any checkout"
+  hg "$HD" 'gh pr merge https://github.com/acme/acme-api/pull/8'; yes_ "an unheld URL"
+  hg "$HA" 'gh pr merge feat/export';                      no "gh pr merge by branch name"
+  hg "$HA" 'gh pr merge feat/other';                       yes_ "an unheld branch name"
+  hg "$HD" 'gh pr merge 7 --repo acme/acme-api';           no "--repo from elsewhere"
+  hg "$HD" 'gh -R acme/acme-api pr merge --subject "two words" 7'; no "-R before pr, a quoted flag value before the number"
+  hg "$HA" 'gh pr merge 7 -R acme/acme-web';               yes_ "the same number in another repo"
+  hg "$HW" 'gh pr merge 7';                                yes_ "...and from the other repo's checkout"
+  hg "$HA" 'gh pr merge --auto --squash';                  yes_ "no argument, from a branch that is not held"
+  git -C "$HA" checkout -q feat/export
+  hg "$HA" 'gh pr merge --auto --squash';                  no "no argument, from the held branch"
+  hg "$HD" "cd $HA && gh pr merge";                        no "...reached by a cd"
+  git -C "$HW" checkout -q feat/export
+  hg "$HW" 'gh pr merge';                                  yes_ "a branch of the same name in another repo"
+  git -C "$HA" checkout -q main; git -C "$HW" checkout -q main
+  hg "$HA" 'zsh -ic "gh pr merge 7"';                      no "inside zsh -c"
+  hg "$HA" 'echo "$(gh pr merge 7)"';                      no "inside a command substitution"
+  hg "$HA" 'gh pr merge "$PR"';                            no "a number held in a variable"
+  hg "$HA" 'git commit -m "then gh pr merge 7"';           yes_ "a commit message that only says it"
+  hg "$HA" $'cat > notes <<X\ngh pr merge 7\nX';           yes_ "a heredoc that only says it"
+  hg "$HA" $'bash <<X\ngh pr merge 7\nX';                  no "a heredoc fed to a shell"
+  hg "$HA" 'gh api -X PUT repos/acme/acme-api/pulls/7/merge'; no "the REST merge endpoint"
+  hg "$HA" 'gh api -X PUT "repos/{owner}/{repo}/pulls/7/merge"'; no "...with gh's placeholders"
+  hg "$HA" 'gh api -X PUT repos/acme/acme-api/pulls/8/merge'; yes_ "...for an unheld PR"
+  hg "$HA" "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'"; no "a GraphQL merge, which names no number"
+  hm acme-api 7;                                           no "the MCP merge tool"
+  hm acme-api 8;                                           yes_ "...for an unheld PR"
+
+  # push
+  hg "$HA" 'git push origin feat/export:staging';          no "the held branch pushed onto staging"
+  hg "$HA" 'git push origin +feat/export:refs/heads/main'; no "...forced onto main"
+  hg "$HD" "git -C $HA push origin feat/export:staging";   no "...with git -C"
+  hg "$HA" "git push origin $(git -C "$HA" rev-parse feat/export):staging"; no "...by its commit"
+  git -C "$HA" checkout -q feat/export
+  hg "$HA" 'git push origin HEAD:staging';                 no "...as HEAD"
+  hg "$HA" 'git push -u origin feat/export';               yes_ "the held branch pushed to its own branch"
+  hg "$HA" 'git push';                                     yes_ "...and bare"
+  git -C "$HA" checkout -q main
+  hg "$HA" 'git push origin feat/other:staging';           yes_ "another branch onto staging"
+  hg "$HW" 'git push origin feat/export:staging';          yes_ "the same branch name in another repo"
+  git -C "$HA" branch -qf staging feat/export
+  hg "$HA" 'git push origin staging';                      no "a local staging that took the held commits"
+  git -C "$HA" branch -qf staging main
+  hg "$HA" 'git push origin staging';                      yes_ "a local staging without them"
+
+  # deploys
+  hg "$HA" 'cf-sync';                                      yes_ "cf-sync from a branch that is not held"
+  hg "$HA" './install.sh';                                 yes_ "install.sh from a branch that is not held"
+  git -C "$HA" checkout -q feat/export
+  hg "$HA" 'cf-sync';                                      no "cf-sync from the held branch"
+  hg "$HD" "cf-sync $HA";                                  no "cf-sync naming a held checkout"
+  hg "$HA" './install.sh';                                 no "install.sh from the held branch"
+  hg "$HD" "bash $HA/install.sh --verbose";                no "...by its path"
+  hg "$HA" 'bash -n install.sh';                           yes_ "a syntax check of install.sh"
+  hg "$HA" 'grep -n x install.sh';                         yes_ "reading install.sh"
+  echo "$HA" > "$HD/rt/.source"
+  hg "$HD" 'cf-sync';                                      no "a bare cf-sync whose recorded source is on the held branch"
+  rm "$HD/rt/.source"
+  hg "$HD" 'cf-sync';                                      yes_ "...and with no such source"
+  git -C "$HA" checkout -q main
+
+  # release
+  hg "$HA" 'fleet-hold release acme/acme-api 7';           no "an agent's fleet-hold release"
+  said "...quoting the words" "$words"
+  hg "$HD" 'cd /tmp && ~/.local/bin/fleet-hold release 7'; no "...by its path"
+  hg "$HD" "node $ROOT/bin/fleet-hold.mjs release acme/acme-api 7"; no "...through node"
+  hg "$HD" 'env -u CLAUDECODE bash -c "fleet-hold release acme/acme-api 7"'; no "...wrapped in env and bash -c"
+  hg "$HD" "fleet-send master '! fleet-hold release acme/acme-api 7'"; no "...typed into another session"
+  hg "$HD" 'fleet-hold release acme/other 99' FLEET_HOLDS_FILE="$HD/none.json"; no "...with no holds file at all"
+  hg "$HD" 'fleet-hold list';                              yes_ "fleet-hold list"
+  hg "$HD" 'fleet-hold add acme/acme-api 9 "not yet"';     yes_ "fleet-hold add, which any session may do"
+  hg "$HD" 'fleet-send master "ask the owner to run fleet-hold release"'; yes_ "a message that only names it"
+
+  # what a call costs: nothing is started for a command that names none of the words
+  for t in jq node; do
+    printf '#!/usr/bin/env bash\necho %s >> "%s/spawned"\nexec "%s" "$@"\n' "$t" "$HD" "$(command -v "$t")" > "$HD/shim/$t"
+    chmod +x "$HD/shim/$t"
+  done
+  hdn() { rm -f "$HD/spawned"; local d="$1" c="$2"; shift 2; hg "$d" "$c" PATH="$HD/shim:$HD/bin:$PATH" "$@"; HN="$(sort -u "$HD/spawned" 2>/dev/null | tr '\n' ' ')"; }
+  mkdir -p "$HD/push-fleet-hold"
+  hdn "$HD/push-fleet-hold" 'ls -la';                is "a plain call starts nothing, whatever its directory is called" "" "$HN"
+  hdn "$HA" 'git push origin feat/other';                  is "a push with a hold on file is read" "jq node " "$HN"
+  hdn "$HA" 'git push origin feat/other' FLEET_HOLDS_FILE="$HD/none.json"
+  is "...and with no holds file it starts nothing" "" "$HN"
+
+  # a holds file that cannot be read: refused where a hold would refuse, allowed elsewhere
+  cp "$HH" "$HD/good.json"
+  for bad_ in 'garbage{' '{"holds":[{"repo":1}]}' ''; do
+    printf '%s' "$bad_" > "$HH"
+    hg "$HA" 'gh pr merge 8';                              no "a merge, with a holds file reading '$bad_'"
+  done
+  said "...saying why" "cannot be read as holds"
+  hg "$HA" 'git push origin feat/other:staging';           no "a push onto staging, unreadable holds"
+  hg "$HA" 'cf-sync';                                      no "a deploy, unreadable holds"
+  hg "$HA" 'git push -u origin feat/other';                yes_ "a branch to itself, unreadable holds"
+  hg "$HA" 'git status';                                   yes_ "an unrelated command, unreadable holds"
+  fh "$HD" add acme/acme-api 9 "x" --branch b
+  is "add will not write over an unreadable file" "1" "$HRC"
+  is "...which is left as it was" "" "$(cat "$HH")"
+  rm -f "$HH"; mkdir "$HH"
+  hg "$HA" 'gh pr merge 8';                                no "a holds path that cannot be opened"
+  rmdir "$HH"
+  hg "$HA" 'gh pr merge 7';                                yes_ "no holds file, so nothing is held"
+  cp "$HD/good.json" "$HH"; chmod 600 "$HH"
+
+  # a hold with no branch recorded is settled by asking which PR a branch is
+  fh "$HD" add acme/acme-web 3 "after the demo"
+  is "a second repo is held beside the first, straight after a refused add" "0" "$HRC"
+  jq '(.holds[] | select(.pr == 3)) |= del(.branch)' "$HH" > "$HD/t.json" && cp "$HD/t.json" "$HH"
+  hg "$HW" 'gh pr merge feat/other' HD_GH_NUM=3;           no "no branch on record, and GitHub says it is the held PR"
+  hg "$HW" 'gh pr merge feat/other' HD_GH_NUM=4;           yes_ "...says it is another"
+  hg "$HW" 'gh pr merge feat/other';                       no "...cannot say"
+
+  # release, by the owner
+  fh "$HD" release acme/acme-web 3
+  is "the owner's release, outside the hook, works" "0" "$HRC"
+  said "...and says what it released" "after the demo"
+  fh "$HD" release acme/acme-web 3
+  is "releasing what is not held says so" "1" "$HRC"
+  hg "$HW" 'gh pr merge 3';                                yes_ "a released PR"
+
+  # --words, and the briefing
+  printf 'acme-api\t%s\n' "$HA" > "$HD/home/.config/ghostfleet/projects"
+  fk() { HOUT="$(cd "$HA" && hdenv CLAUDE_CONFIG_DIR="$HD/home/.claude" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master \
+                   node --no-warnings "$ROOT/bin/fleet-know.mjs" "$@" 2>&1)"; HRC=$?; }
+  brief() { HOUT="$(hdenv CLAUDE_CONFIG_DIR="$HD/home/.claude" ROOT="$ROOT" FD="$HD/home/.claude/fleet" node --no-warnings --input-type=module -e '
+      const { compose } = await import(`${process.env.ROOT}/lib/know-brief.mjs`);
+      process.stdout.write(compose({ fleetDir: process.env.FD, sock: "cf-acme-api", env: process.env }).text);' 2>&1)"; }
+  brief
+  said "a hold is briefed before the memory has anything" "$words"
+  fk decide acme-api "Export stays local" --words "$words"
+  is "decide --words is recorded" "0" "$HRC"
+  fk decide acme-api --words "nothing ships on a Friday"
+  is "...with no paraphrase too" "0" "$HRC"
+  fk decide acme-api
+  is "...but not with neither" "2" "$HRC"
+  fk acme-api --no-sync
+  said "the page prints the words beside the paraphrase" "Export stays local — their words: “${words}”"
+  said "...and alone where there is no paraphrase" "“nothing ships on a Friday”"
+  fk acme-api --no-sync --json
+  is "...stored as their own field" "$words" "$(jq -r '.decisions[] | select(.text == "Export stays local") | .words' <<< "$HOUT" 2>/dev/null)"
+  brief
+  said "the briefing quotes a decision's words" "Export stays local — their words: \"$words\""
+  said "...and a words-only one once" "[lead] \"nothing ships on a Friday\""
+  for i in $(seq 1 30); do fk rule add "rule number $i: keep every response from the export endpoint under the documented page size, always"; done
+  brief
+  said "the rules overflow" "RULES DO NOT ALL FIT"
+  said "...and the hold is still there, whole" "- acme/acme-api PR #7 (branch feat/export) — the owner's words: \"$words\""
+  is "...above the rules" "yes" "$(awk '/^HOLDS/{h=NR} /^RULES \(/{r=NR} END{print (h && r && h<r) ? "yes" : "no"}' <<< "$HOUT")"
+  long="$(printf 'wait for the review of the export %.0s' $(seq 1 15))and only then"
+  for n in 11 12 13 14 15; do fh "$HD" add acme/acme-api "$n" "$long" --branch "b$n"; done
+  brief
+  is "holds past the briefing's cap all print" "6" "$(grep -c '^- acme/acme-api PR #' <<< "$HOUT" || true)"
+  is "...whole" "5" "$(grep -c 'and only then' <<< "$HOUT" || true)"
+  printf 'garbage' > "$HH"; brief
+  said "an unreadable holds file is said in the briefing" "cannot be read"
+  rm -rf "$HD"
+else
+  skip "a held PR does not go in" "git, jq or node missing"
+fi
 
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the

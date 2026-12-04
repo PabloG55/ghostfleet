@@ -76,6 +76,11 @@
 # caught here. It is the line that makes "I will just merge it" a refused tool call with
 # the rule in the reason, rather than a habit.
 #
+# A HELD PR (bin/fleet-hold) is the one refusal here that is not about who is asking: the owner
+# said not yet, and no session merges it, pushes its branch onto staging or main, deploys from it
+# or releases the hold. lib/hold-guard.mjs has the rules; the block before the fleet questions
+# runs them. A seatbelt, not a sandbox.
+#
 # THE FOURTH: a merge with no review behind it (the REVIEW GATE, lib/review-gate.sh).
 #
 # Off by default, and with it off nothing below changes — the check costs one glob for a
@@ -102,7 +107,23 @@ input="$(cat)"
 # EVERY Bash call in every session comes through here now, and almost none is a merge:
 # leave before jq when the payload cannot be one. A payload this glob misses (other JSON
 # spacing) just takes the slow path below; it cannot be let through by it.
-case "$input" in *'"tool_name":"Bash"'*) case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*) ;; *) exit 0 ;; esac ;; esac
+#   THE HOLDS (below) add three words a push or a deploy is written with, and only while a holds
+# file exists. They are looked for in the command and what follows it, never in the cwd or
+# transcript path before it, so a checkout whose name has one of them pays nothing.
+HOLDS="${FLEET_HOLDS_FILE:-$HOME/.config/ghostfleet/holds.json}"
+HOLD=0
+case "$input" in
+  *'"tool_name":"Bash"'*)
+    # The cut is only made on a hit: on a long command it costs more than the two looks.
+    case "$input" in *fleet-hold*|*push*|*cf-sync*|*install.sh*|*[Mm]erge*)
+      case "${input#*\"command\":}" in
+        *fleet-hold*) HOLD=1 ;;
+        *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
+      esac ;;
+    esac
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*) ;; *) exit 0 ;; esac ;;
+  *) [ -e "$HOLDS" ] && HOLD=1 ;;
+esac
 MERGE=0
 # \x1f and not tab, because SUBAGENT is OPTIONAL and tab is IFS-whitespace: an absent
 # subagent_type would collapse and shift the field order. Our own wire, so \x1f is the
@@ -117,6 +138,22 @@ IFS=$'\x1f' read -r EVENT TOOL CWD SUBAGENT < <(
 
 [ "$EVENT" = "PreToolUse" ] || exit 0
 case "$TOOL" in EnterWorktree|Agent|Task) ;; Bash|mcp__*__merge_pull_request) MERGE=1 ;; *) exit 0 ;; esac
+
+# ── a held PR does not go in ────────────────────────────────────────────────
+# bin/fleet-hold: the owner's condition on a PR, kept in their words. First of the checks and
+# outside the fleet questions below, because a hold is the machine's: it binds a session in no
+# fleet, in no registered project, and in a directory that is no checkout at all. The reading of
+# the command is lib/hold-guard.mjs. A check that cannot run refuses: a holds file is there.
+if [ "$MERGE" = 1 ] && [ "$HOLD" = 1 ]; then
+  _hlib="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/hold-guard.mjs"
+  printf '%s' "$input" | node --no-warnings "$_hlib"
+  case $? in
+    0) ;;
+    2) exit 2 ;;
+    *) echo "ghostfleet: refused — the hold check could not run (node, $_hlib), so a held PR cannot be ruled out. Tell the owner." >&2
+       exit 2 ;;
+  esac
+fi
 
 CWD="${CWD:-$PWD}"
 GITROOT="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)"
