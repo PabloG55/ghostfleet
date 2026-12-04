@@ -132,6 +132,22 @@
 :is(.ghost-form, .ghost-chat) .ghost-swatch.on { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
 .ghost-form .ghost-danger { padding-top: 6px; border-top: 1px solid var(--hair); }
 .ghost-form .ghost-danger p { margin: 0; }
+/* Edit's two tabs, above the scrolling body so they never scroll away. The panes share one grid
+   cell: the body is as tall as the taller pane whichever is shown, so a switch neither resizes the
+   sheet nor moves its footer. The hidden pane keeps its space and leaves the tab order (inert). */
+.ghost-form > .ghost-tabs { flex: none; margin: 12px 18px 0; }
+.ghost-form > .ghost-tabs button { min-height: 36px; padding: 6px 16px; }
+.ghost-form .ghost-panes { display: grid; }
+.ghost-form .ghost-panes > [role=tabpanel] { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.ghost-form .ghost-panes > [data-off] { visibility: hidden; }
+.ghost-form .ghost-routines { list-style: none; margin: 0; padding: 0; }
+.ghost-form .ghost-routines li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--hair); }
+.ghost-form .ghost-routine-line { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ghost-form .btn.ghost-drop { flex: none; background: transparent; border-color: transparent; color: var(--dim); min-height: 36px; }
+.ghost-form .btn.ghost-drop:hover { color: var(--red); }
+.ghost-form .ghost-routines-empty { margin: 4px 0 0; }
+.ghost-form .ghost-sub { margin: 0 0 .3em; font-size: 12.5px; font-weight: 500; color: var(--dim); }
+.ghost-form .ghost-keys ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
 /* ── a ghost's question (ghosts.jsx AskCard): the introduction's look, with one box in it ── */
 .ghost-chat .ghost-ask { margin-top: .75em; display: flex; flex-direction: column; gap: 8px; }

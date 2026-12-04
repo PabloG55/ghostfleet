@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: de27424e8f46
+// CLIENT-HASH: b5eccb6b0c2b
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -542,7 +542,9 @@
 // v135 shows such a question with its box only, which still answers it, until it is relaunched.
 // v137 puts a ghost's model in Edit, as Fast, Balanced and Smartest. A phone on v136 has no model
 // control in Edit until it is relaunched.
-const VERSION = 'ghostfleet-v137';
+// v138 splits Edit into Basics and Routines, and its "What it does" is the plain line, no longer
+// the instructions. A phone on v137 still edits the instructions there until it is relaunched.
+const VERSION = 'ghostfleet-v138';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

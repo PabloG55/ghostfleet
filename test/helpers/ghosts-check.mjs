@@ -259,6 +259,37 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('routine: ...which is a days schedule and a send to the ghost',
      { enabled: true, trigger: { type: 'schedule', mode: 'days', at: '16:00', days: [1, 3, 5] }, steps: [{ action: 'send', project: 'ghosts', session: 'amber-otter', prompt: 'Write this week\'s summary.' }] },
      does(automation(ids[0])));
+  // A routine says what it does in plain words (--about), the line Edit's Routines tab reads: it
+  // is its automation's name, from the command and the tool alike; one made without keeps its number.
+  {
+    const n0 = (meta('amber-otter')?.routines || []).length, who = meta('amber-otter')?.name;
+    const cliAbout = ghostCli(['routine', 'add', 'amber-otter', '--days', 'fri', '--at', '17:00', '--about', 'Weekly summary', '--prompt', 'Write this week\'s summary.']);
+    await ghostTool({ action: 'routine_add', ghost: 'amber-otter', days: ['fri'], at: '17:00', about: 'Weekly summary', prompt: 'Write this week\'s summary.' });
+    const made = (meta('amber-otter')?.routines || []).slice(n0);
+    is('routine: --about, from the command and the tool, is the plain line in its name; one made without keeps its number',
+       [0, [`${who} · Weekly summary`, `${who} · Weekly summary`], true], [cliAbout.code, made.map(id => automation(id)?.name), /· routine \d+$/.test(automation(ids[0])?.name || '')]);
+    for (const id of made) await api('POST', '/api/ghosts/routine-remove', { slug: 'amber-otter', id });
+  }
+  // What it does, changed: only the owner's change to the plain line is told to the ghost, by one
+  // note after its turn. A role changed, or the line changed by a ghost (which writes the role too),
+  // tells it nothing, and the role is never touched by the line.
+  {
+    const notes = () => (read(SENT) || '').split('\n').filter(l => l.includes(' [ghostfleet:note] '));
+    const n0 = notes().length, m0 = meta('amber-otter');
+    const roleOnly = await api('POST', '/api/ghosts/edit', { slug: 'amber-otter', patch: { role: `${m0.role} Keep it short.` } });
+    const byGhost = await api('POST', '/api/ghosts/edit', { slug: 'amber-otter', patch: { about: 'Writes the weekly summary' }, by: { sock: 'cf-ghosts', slot: 'steady-heron' } });
+    is('what it does: a role changed, or the line changed by a ghost, tells the ghost nothing', [200, 200, 0], [roleOnly.status, byGhost.status, notes().length - n0]);
+    const role1 = meta('amber-otter')?.role;
+    const byOwner = await api('POST', '/api/ghosts/edit', { slug: 'amber-otter', patch: { about: 'Writes the weekly summary on Fridays' } });
+    const told = notes().slice(n0);
+    is('...the owner changing it: the role is kept, and the ghost gets one note, after its turn, with the new line',
+       [200, role1, 'Writes the weekly summary on Fridays', 1, true, true],
+       [byOwner.status, meta('amber-otter')?.role, meta('amber-otter')?.about, told.length, / --after-turn /.test(told[0] || ''),
+        (told[0] || '').includes('-- amber-otter [ghostfleet:note] The owner changed the line that says what you do, in Edit. It now reads: "Writes the weekly summary on Fridays".')]);
+    const same = await api('POST', '/api/ghosts/edit', { slug: 'amber-otter', patch: { about: 'Writes the weekly summary on Fridays' } });
+    is('...and the same line saved again tells it nothing more', [200, 1], [same.status, notes().length - n0]);
+    await api('POST', '/api/ghosts/edit', { slug: 'amber-otter', patch: { role: m0.role, about: m0.about || 'Writes summaries' }, by: { sock: 'cf-ghosts', slot: 'steady-heron' } });
+  }
 
   // ── a heartbeat that arrives is silent in the inbox; a routine is not ────────────────────
   // The serve files a `mobile` row for every send it runs (fleet-serve.mjs inboxRow). Measured in
@@ -699,12 +730,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form')));
   const form = await browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
     [...f.querySelectorAll('label, .label, legend')].map(x => x.textContent.trim()).filter(Boolean),
-    f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test(f.textContent),
+    f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test((f.querySelector('.ghost-pane-basics') || f).textContent),
     [...f.querySelectorAll('.ghost-rm')].map(b => b.textContent.trim())]; });
   await browser.evaluate(() => document.querySelector('.ghost-form .ghost-rm')?.click());
   await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test(document.querySelector('.modal')?.textContent || '')));
   const confirm = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim());
-  is('Edit: name, colour and what it does; no checkbox, no schedule; Remove asks first',
+  is('Edit\'s Basics: name, colour and what it does; no checkbox, no schedule (that is the Routines tab); Remove asks first',
      [['Name', 'Color', 'Model', 'What it does'], 0, false, ['Remove this ghost'], true], [...form, /Remove Steady Heron\?/.test(confirm || '')]);
   const closeModals = async () => { for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
     await browser.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
@@ -754,6 +785,88 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
   }
   fs.rmSync(path.join(FLEET, 'cf-ghosts.steady-heron.model'), { force: true });
+  // Edit in two tabs. Basics holds the plain line of what it does, never the instructions; saved,
+  // the ghost is told by a note. Routines reads what it does on its own, as sentences, and takes
+  // one away behind a confirm. The sheet is the same box on either tab.
+  {
+    await api('POST', '/api/ghosts/heartbeat', { slug: 'steady-heron', minutes: 45 });
+    await api('POST', '/api/ghosts/routine-add', { slug: 'steady-heron', routine: { mode: 'days', days: [1, 2, 3, 4, 5], at: '08:00', about: 'Checks the Today service', prompt: 'Check the Today service and tell me what is due.' } });
+    const old = await api('POST', '/api/ghosts/routine-add', { slug: 'steady-heron', routine: { mode: 'days', days: [5], at: '17:30', prompt: 'Weekly summary: follow the summary skill (if it does not load by name, read .claude/skills/summary/SKILL.md in your folder).' } });
+    // One question at a time: what earlier rows left open on it is skipped first.
+    for (const x of (meta('steady-heron')?.asks || []).filter(x => !x.answered)) await api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: x.id, skip: true });
+    // A key is kept only off a work profile, as the key rows above have it.
+    const ka = await withGhostsProfile('acme', async () => {
+      const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the key for the Today service?', key: 'Today service key' });
+      return api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: kq.json?.ask?.id, value: 'not-a-real-key' });
+    });
+    const m0 = meta('steady-heron');
+    const sheet = async () => {
+      await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+      await sleep(500);
+    };
+    const tabTo = async (k) => { await browser.evaluate((x) => document.querySelector(`#ghost-tab-${x}`)?.click(), k); await sleep(250); };
+    const box = () => browser.evaluate(() => { const r = document.querySelector('.modal')?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.height)] : null; });
+    const lines = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routine-line')].map(x => x.textContent.trim()));
+    await sheet();
+    const basics = await browser.evaluate(() => { const f = document.querySelector('.ghost-form'); return [
+      [...f.querySelectorAll('[role=tab]')].map(x => `${x.textContent.trim()}:${x.getAttribute('aria-selected')}`),
+      f.querySelector('.ghost-pane-basics .ghost-about')?.value ?? null, f.querySelectorAll('.ghost-pane-basics textarea').length]; });
+    is('Edit: two tabs, Basics first; what it does is the plain line, never the instructions', [['Basics:true', 'Routines:false'], m0.about, 0, true], [...basics, m0.role !== m0.about]);
+    const b0 = await box();
+    await tabTo('routines');
+    await until(async () => (await lines()).length >= 4, 8000);
+    const b1 = await box(), l1 = await lines();
+    const keys = await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-keys li')].map(x => x.textContent.trim()));
+    const hidden = await browser.evaluate(() => getComputedStyle(document.querySelector('.ghost-pane-basics')).visibility);
+    is('Routines: each routine a sentence (its plain line, or its prompt\'s label), the check-in, the keys by name; the sheet does not move',
+       [200, true, true, 'Checks in every 45 minutes', ['Today service key'], 'hidden', b0],
+       [ka.status, l1.includes('Monday to Friday at 08:00 · Checks the Today service'), l1.includes('On Fri at 17:30 · Weekly summary'), l1.at(-1), keys, hidden, b1]);
+    // A routine removed: asked first, with its line read back, then gone from the sheet and the ghost.
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Weekly summary/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
+    await until(() => browser.evaluate(() => /Remove this routine\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);
+    const asked = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim() || '');
+    await browser.evaluate(() => [...document.querySelectorAll('.modal button')].find(b => b.textContent.trim() === 'Remove')?.click());
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
+    await sleep(300);
+    const l2 = await lines();
+    is('...a routine is removed after a confirm that reads its line back, from the sheet and from the ghost',
+       [true, false, false, true], [/On Fri at 17:30 · Weekly summary/.test(asked), l2.some(x => /Weekly summary/.test(x)),
+        (meta('steady-heron')?.routines || []).includes(old.json?.routine?.id), automation(old.json?.routine?.id) === null]);
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Checks in/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
+    await until(() => browser.evaluate(() => /Turn off the check-in\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);
+    await browser.evaluate(() => [...document.querySelectorAll('.modal button')].find(b => b.textContent.trim() === 'Turn off')?.click());
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
+    await sleep(300);
+    is('...and the check-in is turned off the same way', [false, 0], [(await lines()).some(x => /Checks in/.test(x)), meta('steady-heron')?.heartbeat]);
+    // The plain line, saved from Basics: the role stays as it was, and the ghost gets its note.
+    await tabTo('basics');
+    const n0 = (read(SENT) || '').split('\n').filter(l => l.includes('-- steady-heron [ghostfleet:note] ')).length;
+    await browser.evaluate(() => { const i = document.querySelector('.ghost-form .ghost-about'); i.value = 'Reads the support inbox every morning'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    await browser.evaluate(() => document.querySelector('.ghost-form button[type=submit]')?.click());
+    await until(() => browser.evaluate(() => !document.querySelector('.ghost-form')), 8000);
+    const told = (read(SENT) || '').split('\n').filter(l => l.includes('-- steady-heron [ghostfleet:note] '));
+    is('...what it does saved from Edit: the line changes, the instructions do not, and the ghost is told once',
+       ['Reads the support inbox every morning', m0.role, 1], [meta('steady-heron')?.about, meta('steady-heron')?.role, told.length - n0]);
+    // Nothing left on a schedule: the tab says how one is made, in the owner's words.
+    for (const id of meta('steady-heron')?.routines || []) await api('POST', '/api/ghosts/routine-remove', { slug: 'steady-heron', id });
+    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
+    await sheet(); await tabTo('routines');
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-routines-empty')), 8000);
+    const empty = await browser.evaluate(() => document.querySelector('.ghost-form .ghost-routines-empty')?.textContent.trim() ?? null);
+    await closeModals();
+    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+    await sheet();
+    const esTabs = await browser.evaluate(() => [...document.querySelectorAll('.ghost-form [role=tab]')].map(x => x.textContent.trim()));
+    await tabTo('routines');
+    const esEmpty = await browser.evaluate(() => document.querySelector('.ghost-form .ghost-routines-empty')?.textContent.trim() ?? null);
+    is('...with nothing on a schedule it says how one is made; and in Spanish',
+       ['Ask Steady Heron in the chat to do something on a schedule.', ['Básico', 'Rutinas'], 'Pídele a Steady Heron en el chat que haga algo con horario.'], [empty, esTabs, esEmpty]);
+    await closeModals();
+    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
+    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+  }
   // A phone: no back row; the menu is in the ghost's own header, and the app is called Ghosts.
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
   await sleep(400);

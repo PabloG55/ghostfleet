@@ -5,7 +5,7 @@
 //   fleet-ghost new --name NAME --role TEXT [--about LINE] [--color C] [--principal] [--heartbeat MIN] [--heartbeat-text TEXT]
 //   fleet-ghost edit <ghost> [--name NAME] [--color C] [--about LINE] [--role TEXT]
 //   fleet-ghost principal <ghost> | --none
-//   fleet-ghost routine add <ghost> (--days mon,wed,fri | --once YYYY-MM-DD) --at HH:MM --prompt TEXT
+//   fleet-ghost routine add <ghost> (--days mon,wed,fri | --once YYYY-MM-DD) --at HH:MM [--about "a few plain words"] --prompt TEXT
 //   fleet-ghost routine remove <ghost> <id>
 //   fleet-ghost heartbeat <ghost> <minutes|off> [--text TEXT]
 //   fleet-ghost start <ghost>
@@ -178,7 +178,7 @@ async function main() {
     case 'routine': {
       if (a1 === 'add') {
         if (!opt.prompt) die('a routine needs --prompt "what the ghost is asked to do"', 2);
-        const j = await post('routine-add', { slug: await slugOf(a2), routine: { ...trigger(opt), prompt: opt.prompt } });
+        const j = await post('routine-add', { slug: await slugOf(a2), routine: { ...trigger(opt), prompt: opt.prompt, about: opt.about } });
         say(`${j.text}: ${when(j.routine.trigger)}`);
         return;
       }

@@ -33,7 +33,7 @@ import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { t } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, isHeartbeatOk } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, isHeartbeatOk, routineWords } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import './ghosts.css';
 
@@ -243,8 +243,9 @@ export function Ghosts({ id }) {
           {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
         </section>
       </div>
-      {form ? <GhostForm ghost={form.ghost} project={data?.project} working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
-                         onClose={() => setForm(null)} onDone={done} /> : null}
+      {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project}
+                         working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
+                         onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
     </div>
   );
 }
@@ -585,11 +586,27 @@ function Answered({ text = '', skipped = false }) {
 const TIERS = [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']];
 const tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || '').toLowerCase()) || [null])[0];
 
-function GhostForm({ ghost, project, working = false, onClose, onDone }) {
+// How often a check-in runs, in words: "30 minutes", "hour", "2 hours", "day".
+const everyText = (m) => (m % 1440 === 0 ? (m === 1440 ? t('ghosts.every.day') : t('ghosts.every.days', { n: m / 1440 }))
+  : m % 60 === 0 ? (m === 60 ? t('ghosts.every.hour') : t('ghosts.every.hours', { n: m / 60 })) : t('ghosts.every.min', { n: m }));
+const TABS = ['basics', 'routines'];
+
+// EDIT, IN TWO TABS. Basics is what the owner sets: name, colour, model, the plain line of what it
+// does. Routines reads what the ghost does on its own — each schedule as a sentence, its check-in,
+// the keys it was given by name — and lets one be removed; nothing is made here, since asking the
+// ghost in the chat is how a schedule is made. The two panes share one grid cell and the sheet is
+// as tall as the taller, so a tab switch moves nothing.
+function GhostForm({ ghost, current, project, working = false, onClose, onDone, onChanged }) {
   const fleet = useFleet();
+  const g = current || ghost;
   const [name, setName] = useState(ghost.name);
   const [color, setColor] = useState(ghost.color);
-  const [role, setRole] = useState(ghost.role);
+  // The plain line, never the role: the role is the ghost's instructions, with its commands and
+  // key names, and a change to the line is told to the ghost by a note (lib/ghosts.mjs edit).
+  const [about, setAbout] = useState(ghost.about || '');
+  const [tab, setTab] = useState('basics');
+  const [drop, setDrop] = useState(null);
+  const [gone, setGone] = useState([]);
   // undefined while it is read, null when it cannot be: the control is drawn either way, disabled
   // until it knows, so the sheet does not grow under the person's eyes.
   const [live, setLive] = useState(undefined);
@@ -607,8 +624,16 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [removing, setRemoving] = useState(false);
-  const roleOk = !!role.trim() || !ghost.role;
-  const ready = name.trim() && roleOk && !busy;
+  const ready = name.trim() && !busy;
+  const routines = (g.routines || []).filter(r => !r.missing && !gone.includes(r.id));
+  const beat = gone.includes('checkin') ? 0 : g.heartbeat;
+  const keys = [...new Set((g.asks || []).filter(x => x.key && x.answered?.kind === 'saved').map(x => x.key.label))];
+  const tabKey = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const k = TABS[(TABS.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    setTab(k); e.currentTarget.parentNode.querySelector(`#ghost-tab-${k}`)?.focus();
+  };
 
   const save = async (e) => {
     e.preventDefault();
@@ -618,7 +643,7 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
       const slug = ghost.slug, patch = {};
       if (name.trim() !== ghost.name) patch.name = name.trim();
       if (color !== ghost.color) patch.color = color;
-      if (role.trim() !== ghost.role) patch.role = role.trim();
+      if (about.trim() !== (ghost.about || '')) patch.about = about.trim();
       if (Object.keys(patch).length) await fleet.ghostVerb('edit', { slug, patch });
       // The same fleet_model the session screen's switch and the CLI use: a ghost at work is moved
       // when its turn ends, so nothing it is doing is cut off, and Save does not wait for that.
@@ -630,6 +655,27 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
       setBusy(false);
     }
   };
+
+  // A routine or the check-in goes the way the chat's own commands take it away (routine-remove,
+  // heartbeat off), behind a confirm that reads the line back. Gone from the list at once; the
+  // screen's next read agrees.
+  if (drop) {
+    const off = drop.kind === 'checkin';
+    return (
+      <Confirm title={t(off ? 'ghosts.routines.offTitle' : 'ghosts.routines.dropTitle')} action={t(off ? 'ghosts.routines.offYes' : 'ghosts.routines.dropYes')} danger
+               body={<p>{drop.line}</p>}
+               onYes={async () => {
+                 try {
+                   if (off) await fleet.ghostVerb('heartbeat', { slug: ghost.slug, minutes: 0 });
+                   else await fleet.ghostVerb('routine-remove', { slug: ghost.slug, id: drop.id });
+                   setGone((x) => [...x, off ? 'checkin' : drop.id]);
+                   toast(t(off ? 'ghosts.routines.offDone' : 'ghosts.routines.dropDone'), 'good');
+                   onChanged?.();
+                 } catch (x) { toast(x.message || String(x), 'bad'); }
+               }}
+               onClose={() => setDrop(null)} />
+    );
+  }
 
   // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
   if (removing) {
@@ -647,7 +693,15 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
   return (
     <Modal sheet wide title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose}>
       <form class="ghost-form" onSubmit={save} noValidate>
+        <div class="seg ghost-tabs" role="tablist" aria-label={t('ghosts.form.editTitle', { name: ghost.name })}>
+          {TABS.map(k => (
+            <button key={k} type="button" role="tab" id={`ghost-tab-${k}`} aria-controls={`ghost-pane-${k}`} aria-selected={tab === k}
+                    tabIndex={tab === k ? 0 : -1} class={tab === k ? 'on' : ''} onClick={() => setTab(k)} onKeyDown={tabKey}>{t(`ghosts.tab.${k}`)}</button>
+          ))}
+        </div>
         <div class="ghost-form-body">
+         <div class="ghost-panes">
+          <div class="ghost-pane-basics" role="tabpanel" id="ghost-pane-basics" aria-labelledby="ghost-tab-basics" data-off={tab !== 'basics' || undefined} inert={tab !== 'basics' || undefined}>
           <div class="field">
             <label for="ghost-name"><span>{t('ghosts.form.name')}</span></label>
             <div class="ghost-name-row">
@@ -684,19 +738,48 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 
           <label class="field">
             <span>{t('ghosts.form.role')}</span>
-            <textarea rows={3} value={role} maxLength={LIMITS.role} placeholder={t('ghosts.form.rolePh')} onInput={(e) => setRole(e.currentTarget.value)} />
+            <input class="ghost-about" value={about} maxLength={LIMITS.about} autoComplete="off" placeholder={t('ghosts.form.aboutPh')} onInput={(e) => setAbout(e.currentTarget.value)} />
           </label>
 
           <div class="ghost-danger">
             <Btn kind="danger ghost-rm" onClick={() => setRemoving(true)}>{t('ghosts.remove')}</Btn>
           </div>
+          </div>
+
+          <div class="ghost-pane-routines" role="tabpanel" id="ghost-pane-routines" aria-labelledby="ghost-tab-routines" data-off={tab !== 'routines' || undefined} inert={tab !== 'routines' || undefined}>
+            {routines.length || beat ? (
+              <ul class="ghost-routines">
+                {routines.map((r) => {
+                  const line = `${describeTrigger(r.trigger)} · ${routineWords(r, g.name)}`;
+                  return (
+                    <li key={r.id}>
+                      <span class="ghost-routine-line">{line}</span>
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line })} onClick={() => setDrop({ kind: 'routine', id: r.id, line })}>{t('ghosts.routines.drop')}</Btn>
+                    </li>
+                  );
+                })}
+                {beat ? (() => {
+                  const line = t('ghosts.routines.checkin', { every: everyText(beat) });
+                  return (
+                    <li key="checkin">
+                      <span class="ghost-routine-line">{line}</span>
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.offOne', { line })} onClick={() => setDrop({ kind: 'checkin', line })}>{t('ghosts.routines.off')}</Btn>
+                    </li>
+                  );
+                })() : null}
+              </ul>
+            ) : <p class="muted ghost-routines-empty">{t('ghosts.routines.empty', { name: g.name })}</p>}
+            {keys.length ? (
+              <div class="ghost-keys">
+                <h3 class="ghost-sub">{t('ghosts.routines.keys')}</h3>
+                <ul>{keys.map(k => <li key={k}>{k}</li>)}</ul>
+              </div>
+            ) : null}
+          </div>
+         </div>
         </div>
         <footer>
-          {/* Save is drawn disabled until it can be right, and says why, beside it, instead of
-              looking broken: a role emptied by accident is the one thing easy to miss. */}
-          {err ? <p class="err grow" role="alert">{err}</p>
-            : !ready && !busy && name.trim() && !roleOk ? <p class="muted small grow ghost-why">{t('ghosts.form.needRole')}</p>
-            : <span class="grow" />}
+          {err ? <p class="err grow" role="alert">{err}</p> : <span class="grow" />}
           <Btn onClick={onClose}>{t('common.cancel')}</Btn>
           <Btn kind="primary" type="submit" disabled={!ready} aria-busy={busy ? 'true' : undefined}>
             {busy ? t('ghosts.form.saving') : t('ghosts.form.save')}

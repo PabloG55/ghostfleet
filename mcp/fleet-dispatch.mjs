@@ -227,7 +227,7 @@ export const TOOLS = [
       action: { type: 'string', enum: ['list', 'new', 'edit', 'principal', 'heartbeat', 'routine_add', 'routine_remove', 'start', 'remove', 'ask'] },
       ghost: { type: 'string', description: 'which ghost: its slug or its name (every action but list and new)' },
       name: { type: 'string' }, role: { type: 'string', description: 'its instructions: what it does and how, with any command or key name it needs. The owner never sees it' },
-      about: { type: 'string', description: 'one short plain line the owner reads under its name, e.g. "Checks the Today service every morning"' },
+      about: { type: 'string', description: 'new/edit: one short plain line the owner reads under its name, e.g. "Checks the Today service every morning"; routine_add: what the routine does in a few plain words, e.g. "Morning briefing"' },
       color: { type: 'string', enum: ['teal', 'green', 'yellow', 'red', 'white'] },
       principal: { type: 'boolean', description: 'new: make it the principal' },
       minutes: { type: 'integer', description: 'heartbeat / new: every how many minutes (30-1440); 0 is off' },
@@ -599,7 +599,7 @@ export function plan(name, a = {}) {
         case 'principal': return run('fleet-ghost', g.length ? ['principal', ...g] : ['principal', '--none'], null);
         case 'heartbeat': return run('fleet-ghost', ['heartbeat', ...g, a.minutes ? String(a.minutes) : 'off'], null);
         case 'routine_add': return run('fleet-ghost', ['routine', 'add', ...g, ...(a.date ? opt('once', a.date) : opt('days', Array.isArray(a.days) ? a.days.join(',') : undefined)),
-                                                       ...opt('at', a.at), ...opt('prompt', a.prompt)], null);
+                                                       ...opt('at', a.at), ...opt('about', a.about), ...opt('prompt', a.prompt)], null);
         case 'routine_remove': return run('fleet-ghost', ['routine', 'remove', ...g, String(a.id ?? '')], null);
         case 'start': return run('fleet-ghost', ['start', ...g], null);
         case 'remove': return run('fleet-ghost', ['remove', ...g], null);

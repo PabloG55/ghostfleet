@@ -4540,8 +4540,8 @@ async function ghostRoutes(p, req, res, body, c, ip) {
     auto: automations, client: req.client, caller, serialize,
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
-    send: async (t, slug, prompt) => {
-      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt }, client: req.client, ip, session: req.session, assertion: null });
+    send: async (t, slug, prompt, more = {}) => {
+      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt, ...(more.after_turn ? { after_turn: true } : {}) }, client: req.client, ip, session: req.session, assertion: null });
       return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
     },
     grid: (t) => gridJson(t),

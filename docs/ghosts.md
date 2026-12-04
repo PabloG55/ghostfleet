@@ -130,12 +130,22 @@ helper needs, which the owner never sees. A role the owner typed in the introduc
 their words, so its first sentence becomes the line. A ghost with no line yet is told, in its
 CLAUDE.md, to write its own.
 
-**Edit** has the ghost's name, its colour, its model and what it does. The model is three words,
-**Fast**, **Balanced** and **Smartest**, each over its model's name (Haiku, Sonnet, Opus), with
-the one it runs on now lit. Save moves it through `fleet_model`, only when another is picked; a
-ghost at work moves when it finishes what it is doing, and the sheet says so. **Remove this ghost** is at its
-foot, behind a confirm that says what happens: it stops and leaves the list, and its folder is
-set aside, not deleted.
+**Edit** has two tabs. **Basics** has the ghost's name, its colour, its model and what it does.
+The model is three words, **Fast**, **Balanced** and **Smartest**, each over its model's name
+(Haiku, Sonnet, Opus), with the one it runs on now lit. Save moves it through `fleet_model`, only
+when another is picked; a ghost at work moves when it finishes what it is doing, and the sheet says
+so. What it does is the plain line under its name, never its instructions: a change to it is told to
+the ghost by a note the chat does not draw, sent after its turn, and its instructions stay as they
+were.
+
+**Routines** reads what the ghost does on its own: each routine as one sentence, when and what
+("Monday to Friday at 08:00 · Checks the Today service"), its check-in ("Checks in every 30
+minutes"), and the keys it was given, by their friendly names. The what is the routine's `--about`;
+a routine made without one shows the label its prompt opens with, or its first sentence. A routine
+or the check-in can be removed, behind a confirm; nothing is made here, and with nothing on a
+schedule the tab says to ask the ghost in the chat. The two tabs are one box, so a switch moves
+nothing. **Remove this ghost** is at the foot of Basics, behind a confirm that says what happens:
+it stops and leaves the list, and its folder is set aside, not deleted.
 
 In Ghosts-only the app is called **Ghosts**: in the header, the drawer and the tab. On a phone the
 ≡ sits in the ghost's own header row, left of its ship, and opens the drawer: each ghost with its
@@ -226,7 +236,7 @@ fleet-ghost list [--json]
 fleet-ghost new --name "Amber Otter" --role "Writes the weekly summary from my notes." [--about "Writes your weekly summary"] [--color yellow] [--principal] [--heartbeat 60]
 fleet-ghost edit <ghost> [--name NAME] [--color C] [--about LINE] [--role TEXT]
 fleet-ghost principal <ghost> | --none
-fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16:00 --prompt "Write this week's summary."
+fleet-ghost routine add <ghost> (--days mon,wed,fri | --once 2026-12-24) --at 16:00 --about "Weekly summary" --prompt "Write this week's summary."
 fleet-ghost routine remove <ghost> <id>
 fleet-ghost heartbeat <ghost> <minutes|off>
 fleet-ghost ask [--key "Weather key"] "What is the address of the weather service?"   # from the ghost's own session

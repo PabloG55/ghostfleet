@@ -1498,6 +1498,27 @@ var en_default = {
 	"ghosts.tier.haiku": "Fast",
 	"ghosts.tier.sonnet": "Balanced",
 	"ghosts.tier.opus": "Smartest",
+	"ghosts.form.aboutPh": "One line. For example: Checks the Today service every morning",
+	"ghosts.tab.basics": "Basics",
+	"ghosts.tab.routines": "Routines",
+	"ghosts.routines.checkin": "Checks in every {every}",
+	"ghosts.routines.empty": "Ask {name} in the chat to do something on a schedule.",
+	"ghosts.routines.keys": "Keys it uses",
+	"ghosts.routines.drop": "Remove",
+	"ghosts.routines.dropOne": "Remove: {line}",
+	"ghosts.routines.dropTitle": "Remove this routine?",
+	"ghosts.routines.dropYes": "Remove",
+	"ghosts.routines.dropDone": "Routine removed",
+	"ghosts.routines.off": "Turn off",
+	"ghosts.routines.offOne": "Turn off: {line}",
+	"ghosts.routines.offTitle": "Turn off the check-in?",
+	"ghosts.routines.offYes": "Turn off",
+	"ghosts.routines.offDone": "Check-in turned off",
+	"ghosts.every.min": "{n} minutes",
+	"ghosts.every.hour": "hour",
+	"ghosts.every.hours": "{n} hours",
+	"ghosts.every.day": "day",
+	"ghosts.every.days": "{n} days",
 	"ghosts.edit": "Edit",
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
@@ -1516,8 +1537,6 @@ var en_default = {
 	"ghosts.color.red": "Red",
 	"ghosts.color.white": "White",
 	"ghosts.form.role": "What it does",
-	"ghosts.form.rolePh": "A sentence or two. For example: reads the support inbox each morning and tells me which messages need an answer from me.",
-	"ghosts.form.needRole": "Say what it does to save it.",
 	"ghosts.count.one": "1 ghost · room for {max}",
 	"sess.stopTurn": "Stop",
 	"ghosts.form.save": "Save",
@@ -2611,6 +2630,27 @@ var es_default = {
 	"ghosts.tier.haiku": "Rápido",
 	"ghosts.tier.sonnet": "Equilibrado",
 	"ghosts.tier.opus": "Más listo",
+	"ghosts.form.aboutPh": "Una línea. Por ejemplo: Revisa el servicio Today cada mañana",
+	"ghosts.tab.basics": "Básico",
+	"ghosts.tab.routines": "Rutinas",
+	"ghosts.routines.checkin": "Se reporta cada {every}",
+	"ghosts.routines.empty": "Pídele a {name} en el chat que haga algo con horario.",
+	"ghosts.routines.keys": "Claves que usa",
+	"ghosts.routines.drop": "Quitar",
+	"ghosts.routines.dropOne": "Quitar: {line}",
+	"ghosts.routines.dropTitle": "¿Quitar esta rutina?",
+	"ghosts.routines.dropYes": "Quitar",
+	"ghosts.routines.dropDone": "Rutina quitada",
+	"ghosts.routines.off": "Apagar",
+	"ghosts.routines.offOne": "Apagar: {line}",
+	"ghosts.routines.offTitle": "¿Apagar el chequeo?",
+	"ghosts.routines.offYes": "Apagar",
+	"ghosts.routines.offDone": "Chequeo apagado",
+	"ghosts.every.min": "{n} minutos",
+	"ghosts.every.hour": "hora",
+	"ghosts.every.hours": "{n} horas",
+	"ghosts.every.day": "día",
+	"ghosts.every.days": "{n} días",
 	"ghosts.edit": "Editar",
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
@@ -2629,8 +2669,6 @@ var es_default = {
 	"ghosts.color.red": "Rojo",
 	"ghosts.color.white": "Blanco",
 	"ghosts.form.role": "Qué hace",
-	"ghosts.form.rolePh": "Una o dos oraciones. Por ejemplo: lee la bandeja de soporte cada mañana y me dice qué mensajes necesitan una respuesta mía.",
-	"ghosts.form.needRole": "Di qué hace para guardarlo.",
 	"ghosts.count.one": "1 ghost · caben {max}",
 	"sess.stopTurn": "Detener",
 	"ghosts.form.save": "Guardar",
@@ -13596,6 +13634,7 @@ Number({}.CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN);
 var LIMITS = {
 	name: 40,
 	about: 120,
+	routineAbout: 36,
 	role: 2e3,
 	heartbeat: 4e3,
 	routines: 6,
@@ -13616,12 +13655,27 @@ var LIMITS = {
 	"- ",
 	""
 ].join("\n");
+function aboutOf(role) {
+	const first = String(role ?? "").trim().split(new RegExp("\\n|(?<=[.!?])\\s", ""))[0].trim().replace(/[.!?]+$/, "");
+	if (first.length <= LIMITS.about - 20) return first ? first.charAt(0).toUpperCase() + first.slice(1) : "";
+	const cut = first.slice(0, LIMITS.about - 21).replace(/\s+\S*$/, "");
+	return `${cut.charAt(0).toUpperCase()}${cut.slice(1)}…`;
+}
 var SETUP_STEPS = [
 	"name",
 	"color",
 	"role",
 	"done"
 ];
+function routineWords(r, ghostName = "") {
+	const name = String(r?.name || ""), pre = `${ghostName} · `;
+	const own = ghostName && name.startsWith(pre) ? name.slice(pre.length).trim() : "";
+	if (own && !/^routine \d+$/.test(own)) return own;
+	const p = String(r?.prompt || "").trim();
+	const label = /^([^:\n]{2,40}):\s/.exec(p);
+	if (label && !/[`$|<>{}\\/=]/.test(label[1])) return label[1].trim();
+	return aboutOf(p);
+}
 var isHeartbeatOk = (text) => String(text ?? "").replace(/[\s`*]/g, "").replace(/\.$/, "") === HEARTBEAT_OK;
 //#endregion
 //#region web/ui/ghosts.jsx
@@ -13967,10 +14021,12 @@ function Ghosts({ id }) {
 			})]
 		}), form ? /* @__PURE__ */ u(GhostForm, {
 			ghost: form.ghost,
+			current: ghosts.find((x) => x.slug === form.ghost.slug),
 			project: data?.project,
 			working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
 			onClose: () => setForm(null),
-			onDone: done
+			onDone: done,
+			onChanged: reload
 		}) : null]
 	});
 }
@@ -14556,11 +14612,17 @@ var TIERS = [
 	["opus", "Opus"]
 ];
 var tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || "").toLowerCase()) || [null])[0];
-function GhostForm({ ghost, project, working = false, onClose, onDone }) {
+var everyText = (m) => m % 1440 === 0 ? m === 1440 ? t("ghosts.every.day") : t("ghosts.every.days", { n: m / 1440 }) : m % 60 === 0 ? m === 60 ? t("ghosts.every.hour") : t("ghosts.every.hours", { n: m / 60 }) : t("ghosts.every.min", { n: m });
+var TABS = ["basics", "routines"];
+function GhostForm({ ghost, current, project, working = false, onClose, onDone, onChanged }) {
 	const fleet = useFleet();
+	const g = current || ghost;
 	const [name, setName] = d(ghost.name);
 	const [color, setColor] = d(ghost.color);
-	const [role, setRole] = d(ghost.role);
+	const [about, setAbout] = d(ghost.about || "");
+	const [tab, setTab] = d("basics");
+	const [drop, setDrop] = d(null);
+	const [gone, setGone] = d([]);
 	const [live, setLive] = d(void 0);
 	const [tier, setTier] = d(null);
 	h(() => {
@@ -14584,8 +14646,17 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 	const [busy, setBusy] = d(false);
 	const [err, setErr] = d("");
 	const [removing, setRemoving] = d(false);
-	const roleOk = !!role.trim() || !ghost.role;
-	const ready = name.trim() && roleOk && !busy;
+	const ready = name.trim() && !busy;
+	const routines = (g.routines || []).filter((r) => !r.missing && !gone.includes(r.id));
+	const beat = gone.includes("checkin") ? 0 : g.heartbeat;
+	const keys = [...new Set((g.asks || []).filter((x) => x.key && x.answered?.kind === "saved").map((x) => x.key.label))];
+	const tabKey = (e) => {
+		if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+		e.preventDefault();
+		const k = TABS[(TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+		setTab(k);
+		e.currentTarget.parentNode.querySelector(`#ghost-tab-${k}`)?.focus();
+	};
 	const save = async (e) => {
 		e.preventDefault();
 		if (!ready) return;
@@ -14595,7 +14666,7 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 			const slug = ghost.slug, patch = {};
 			if (name.trim() !== ghost.name) patch.name = name.trim();
 			if (color !== ghost.color) patch.color = color;
-			if (role.trim() !== ghost.role) patch.role = role.trim();
+			if (about.trim() !== (ghost.about || "")) patch.about = about.trim();
 			if (Object.keys(patch).length) await fleet.ghostVerb("edit", {
 				slug,
 				patch
@@ -14612,6 +14683,33 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 			setBusy(false);
 		}
 	};
+	if (drop) {
+		const off = drop.kind === "checkin";
+		return /* @__PURE__ */ u(Confirm, {
+			title: t(off ? "ghosts.routines.offTitle" : "ghosts.routines.dropTitle"),
+			action: t(off ? "ghosts.routines.offYes" : "ghosts.routines.dropYes"),
+			danger: true,
+			body: /* @__PURE__ */ u("p", { children: drop.line }),
+			onYes: async () => {
+				try {
+					if (off) await fleet.ghostVerb("heartbeat", {
+						slug: ghost.slug,
+						minutes: 0
+					});
+					else await fleet.ghostVerb("routine-remove", {
+						slug: ghost.slug,
+						id: drop.id
+					});
+					setGone((x) => [...x, off ? "checkin" : drop.id]);
+					toast(t(off ? "ghosts.routines.offDone" : "ghosts.routines.dropDone"), "good");
+					onChanged?.();
+				} catch (x) {
+					toast(x.message || String(x), "bad");
+				}
+			},
+			onClose: () => setDrop(null)
+		});
+	}
 	if (removing) return /* @__PURE__ */ u(Confirm, {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
@@ -14638,115 +14736,193 @@ function GhostForm({ ghost, project, working = false, onClose, onDone }) {
 			class: "ghost-form",
 			onSubmit: save,
 			noValidate: true,
-			children: [/* @__PURE__ */ u("div", {
-				class: "ghost-form-body",
-				children: [
-					/* @__PURE__ */ u("div", {
-						class: "field",
-						children: [/* @__PURE__ */ u("label", {
-							for: "ghost-name",
-							children: /* @__PURE__ */ u("span", { children: t("ghosts.form.name") })
-						}), /* @__PURE__ */ u("div", {
-							class: "ghost-name-row",
-							children: /* @__PURE__ */ u("input", {
-								id: "ghost-name",
-								value: name,
-								maxLength: LIMITS.name,
-								autoComplete: "off",
-								onInput: (e) => setName(e.currentTarget.value)
-							})
-						})]
-					}),
-					/* @__PURE__ */ u("fieldset", {
-						class: "field ghost-colors",
-						children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.color") }) }), /* @__PURE__ */ u("div", {
-							class: "ghost-swatches",
-							role: "radiogroup",
-							"aria-label": t("ghosts.form.color"),
-							children: GHOST_COLORS.map((c) => /* @__PURE__ */ u("button", {
-								type: "button",
-								role: "radio",
-								"aria-checked": color === c,
-								"aria-label": t(`ghosts.color.${c}`),
-								class: `ghost-swatch${color === c ? " on" : ""}`,
-								style: { "--hull": `var(--gf-${c})` },
-								onClick: () => setColor(c),
-								children: /* @__PURE__ */ u(Ship, {
-									state: "done",
-									size: 34,
-									hull: c
-								})
-							}, c))
-						})]
-					}),
-					/* @__PURE__ */ u("fieldset", {
-						class: "field ghost-model",
-						children: [
-							/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }),
-							/* @__PURE__ */ u("div", {
-								class: "seg ghost-tiers",
-								role: "radiogroup",
-								"aria-label": t("ghosts.form.model"),
-								children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
-									type: "button",
-									role: "radio",
-									"aria-checked": tier === k,
-									class: tier === k ? "on" : "",
-									disabled: live === void 0 || busy,
-									onClick: () => setTier(k),
-									children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
-										class: "muted small",
-										children: hint
-									})]
-								}, k))
-							}),
-							/* @__PURE__ */ u("p", {
-								class: "muted small ghost-model-later",
-								"aria-live": "polite",
-								children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
-							})
-						]
-					}),
-					/* @__PURE__ */ u("label", {
-						class: "field",
-						children: [/* @__PURE__ */ u("span", { children: t("ghosts.form.role") }), /* @__PURE__ */ u("textarea", {
-							rows: 3,
-							value: role,
-							maxLength: LIMITS.role,
-							placeholder: t("ghosts.form.rolePh"),
-							onInput: (e) => setRole(e.currentTarget.value)
-						})]
-					}),
-					/* @__PURE__ */ u("div", {
-						class: "ghost-danger",
-						children: /* @__PURE__ */ u(Btn, {
-							kind: "danger ghost-rm",
-							onClick: () => setRemoving(true),
-							children: t("ghosts.remove")
-						})
-					})
-				]
-			}), /* @__PURE__ */ u("footer", { children: [
-				err ? /* @__PURE__ */ u("p", {
-					class: "err grow",
-					role: "alert",
-					children: err
-				}) : !ready && !busy && name.trim() && !roleOk ? /* @__PURE__ */ u("p", {
-					class: "muted small grow ghost-why",
-					children: t("ghosts.form.needRole")
-				}) : /* @__PURE__ */ u("span", { class: "grow" }),
-				/* @__PURE__ */ u(Btn, {
-					onClick: onClose,
-					children: t("common.cancel")
+			children: [
+				/* @__PURE__ */ u("div", {
+					class: "seg ghost-tabs",
+					role: "tablist",
+					"aria-label": t("ghosts.form.editTitle", { name: ghost.name }),
+					children: TABS.map((k) => /* @__PURE__ */ u("button", {
+						type: "button",
+						role: "tab",
+						id: `ghost-tab-${k}`,
+						"aria-controls": `ghost-pane-${k}`,
+						"aria-selected": tab === k,
+						tabIndex: tab === k ? 0 : -1,
+						class: tab === k ? "on" : "",
+						onClick: () => setTab(k),
+						onKeyDown: tabKey,
+						children: t(`ghosts.tab.${k}`)
+					}, k))
 				}),
-				/* @__PURE__ */ u(Btn, {
-					kind: "primary",
-					type: "submit",
-					disabled: !ready,
-					"aria-busy": busy ? "true" : void 0,
-					children: busy ? t("ghosts.form.saving") : t("ghosts.form.save")
-				})
-			] })]
+				/* @__PURE__ */ u("div", {
+					class: "ghost-form-body",
+					children: /* @__PURE__ */ u("div", {
+						class: "ghost-panes",
+						children: [/* @__PURE__ */ u("div", {
+							class: "ghost-pane-basics",
+							role: "tabpanel",
+							id: "ghost-pane-basics",
+							"aria-labelledby": "ghost-tab-basics",
+							"data-off": tab !== "basics" || void 0,
+							inert: tab !== "basics" || void 0,
+							children: [
+								/* @__PURE__ */ u("div", {
+									class: "field",
+									children: [/* @__PURE__ */ u("label", {
+										for: "ghost-name",
+										children: /* @__PURE__ */ u("span", { children: t("ghosts.form.name") })
+									}), /* @__PURE__ */ u("div", {
+										class: "ghost-name-row",
+										children: /* @__PURE__ */ u("input", {
+											id: "ghost-name",
+											value: name,
+											maxLength: LIMITS.name,
+											autoComplete: "off",
+											onInput: (e) => setName(e.currentTarget.value)
+										})
+									})]
+								}),
+								/* @__PURE__ */ u("fieldset", {
+									class: "field ghost-colors",
+									children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.color") }) }), /* @__PURE__ */ u("div", {
+										class: "ghost-swatches",
+										role: "radiogroup",
+										"aria-label": t("ghosts.form.color"),
+										children: GHOST_COLORS.map((c) => /* @__PURE__ */ u("button", {
+											type: "button",
+											role: "radio",
+											"aria-checked": color === c,
+											"aria-label": t(`ghosts.color.${c}`),
+											class: `ghost-swatch${color === c ? " on" : ""}`,
+											style: { "--hull": `var(--gf-${c})` },
+											onClick: () => setColor(c),
+											children: /* @__PURE__ */ u(Ship, {
+												state: "done",
+												size: 34,
+												hull: c
+											})
+										}, c))
+									})]
+								}),
+								/* @__PURE__ */ u("fieldset", {
+									class: "field ghost-model",
+									children: [
+										/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }),
+										/* @__PURE__ */ u("div", {
+											class: "seg ghost-tiers",
+											role: "radiogroup",
+											"aria-label": t("ghosts.form.model"),
+											children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
+												type: "button",
+												role: "radio",
+												"aria-checked": tier === k,
+												class: tier === k ? "on" : "",
+												disabled: live === void 0 || busy,
+												onClick: () => setTier(k),
+												children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
+													class: "muted small",
+													children: hint
+												})]
+											}, k))
+										}),
+										/* @__PURE__ */ u("p", {
+											class: "muted small ghost-model-later",
+											"aria-live": "polite",
+											children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
+										})
+									]
+								}),
+								/* @__PURE__ */ u("label", {
+									class: "field",
+									children: [/* @__PURE__ */ u("span", { children: t("ghosts.form.role") }), /* @__PURE__ */ u("input", {
+										class: "ghost-about",
+										value: about,
+										maxLength: LIMITS.about,
+										autoComplete: "off",
+										placeholder: t("ghosts.form.aboutPh"),
+										onInput: (e) => setAbout(e.currentTarget.value)
+									})]
+								}),
+								/* @__PURE__ */ u("div", {
+									class: "ghost-danger",
+									children: /* @__PURE__ */ u(Btn, {
+										kind: "danger ghost-rm",
+										onClick: () => setRemoving(true),
+										children: t("ghosts.remove")
+									})
+								})
+							]
+						}), /* @__PURE__ */ u("div", {
+							class: "ghost-pane-routines",
+							role: "tabpanel",
+							id: "ghost-pane-routines",
+							"aria-labelledby": "ghost-tab-routines",
+							"data-off": tab !== "routines" || void 0,
+							inert: tab !== "routines" || void 0,
+							children: [routines.length || beat ? /* @__PURE__ */ u("ul", {
+								class: "ghost-routines",
+								children: [routines.map((r) => {
+									const line = `${describeTrigger(r.trigger)} · ${routineWords(r, g.name)}`;
+									return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+										class: "ghost-routine-line",
+										children: line
+									}), /* @__PURE__ */ u(Btn, {
+										kind: "ghost-drop",
+										"aria-label": t("ghosts.routines.dropOne", { line }),
+										onClick: () => setDrop({
+											kind: "routine",
+											id: r.id,
+											line
+										}),
+										children: t("ghosts.routines.drop")
+									})] }, r.id);
+								}), beat ? (() => {
+									const line = t("ghosts.routines.checkin", { every: everyText(beat) });
+									return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+										class: "ghost-routine-line",
+										children: line
+									}), /* @__PURE__ */ u(Btn, {
+										kind: "ghost-drop",
+										"aria-label": t("ghosts.routines.offOne", { line }),
+										onClick: () => setDrop({
+											kind: "checkin",
+											line
+										}),
+										children: t("ghosts.routines.off")
+									})] }, "checkin");
+								})() : null]
+							}) : /* @__PURE__ */ u("p", {
+								class: "muted ghost-routines-empty",
+								children: t("ghosts.routines.empty", { name: g.name })
+							}), keys.length ? /* @__PURE__ */ u("div", {
+								class: "ghost-keys",
+								children: [/* @__PURE__ */ u("h3", {
+									class: "ghost-sub",
+									children: t("ghosts.routines.keys")
+								}), /* @__PURE__ */ u("ul", { children: keys.map((k) => /* @__PURE__ */ u("li", { children: k }, k)) })]
+							}) : null]
+						})]
+					})
+				}),
+				/* @__PURE__ */ u("footer", { children: [
+					err ? /* @__PURE__ */ u("p", {
+						class: "err grow",
+						role: "alert",
+						children: err
+					}) : /* @__PURE__ */ u("span", { class: "grow" }),
+					/* @__PURE__ */ u(Btn, {
+						onClick: onClose,
+						children: t("common.cancel")
+					}),
+					/* @__PURE__ */ u(Btn, {
+						kind: "primary",
+						type: "submit",
+						disabled: !ready,
+						"aria-busy": busy ? "true" : void 0,
+						children: busy ? t("ghosts.form.saving") : t("ghosts.form.save")
+					})
+				] })
+			]
 		})
 	});
 }
