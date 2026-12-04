@@ -14703,6 +14703,7 @@ var statusWord = (status) => status === "new" ? t("ghosts.intro.status") : statu
 var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : (STATUS[status] || STATUS.unknown).color;
 var rank = (g) => g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length;
 var route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+var PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 var RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 var ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
 var WHY = /\n\nWhy: ([^\n]+)\s*$/;
@@ -14711,7 +14712,7 @@ function eventOf(m, next, { g, team }) {
 	const text = String(m.text || "");
 	if (m.role === "assistant") return isHeartbeatOk(text) ? null : void 0;
 	if (m.role !== "user") return void 0;
-	if (text.startsWith("[ghostfleet:note] ")) return null;
+	if (text.startsWith("[ghostfleet:note] ") || PLUGIN_PROMPT.test(text)) return null;
 	const who = (peer) => {
 		const i = peer.lastIndexOf("/");
 		const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find((a) => a.slug === peer.slice(i + 1));

@@ -1581,7 +1581,7 @@ async function ledgerPromptSubmit($, e, next) {
   // request are no item, and only the owner's own words stay the person's.
   const via = source === 'user' ? await pastedBy($, e.text, at) : null
   if (via) {
-    source = deliverySource(via.kind)
+    source = deliverySource(via.kind, e.text)
     const t = String(e.text || '').trim()
     if (t) pastedTexts = [...pastedTexts.filter(x => x.text !== t), { text: t, ...via }].slice(-6)
   }
@@ -1736,7 +1736,7 @@ async function ledgerDelivery($, p) {
   const at = await $.clock.now()
   const ids = []
   const made = []
-  const source = deliverySource(deliveryKind(p))
+  const source = deliverySource(deliveryKind(p), p.text)
   if (source) await changeLedger($, l => {
     const answered = source === 'user' ? settleQuestions(l, p.text, { at, choiceTurn: askTurnOf(l) }) : null
     const base = answered ? answered.ledger : l
@@ -1772,7 +1772,7 @@ async function ledgerNoteOnTool($, done) {
 async function ledgerFleetItem($, p, turnId) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
-  const source = deliverySource(deliveryKind(p))
+  const source = deliverySource(deliveryKind(p), p.text)
   if (!source) return
   if (source === 'user') personTurns = [...personTurns, turnId].slice(-4)
   const at = await $.clock.now()

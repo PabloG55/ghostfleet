@@ -59,7 +59,10 @@ const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
 // The wrapper, the prompt and the sender's tool are never drawn. A request from the ghost that made
 // this one, in its first half hour, is that ghost setting it up. Any other [fleet] line is the
 // machine talking to itself and is left out, as is a note (NOTE_MARK) and a check-in that found
-// nothing to do, with its HEARTBEAT_OK.
+// nothing to do, with its HEARTBEAT_OK. So is a prompt a plugin submits between turns, which Claude
+// Code frames as `The <plugin> plugin sent a message: …`: live, the ledger's reminder to close an
+// item was drawn as the owner's own message, with its ids and its fleet-ledger commands.
+const PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 const RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 const ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
 const WHY = /\n\nWhy: ([^\n]+)\s*$/;
@@ -68,7 +71,7 @@ export function eventOf(m, next, { g, team }) {
   const text = String(m.text || '');
   if (m.role === 'assistant') return isHeartbeatOk(text) ? null : undefined;
   if (m.role !== 'user') return undefined;
-  if (text.startsWith(NOTE_MARK)) return null;
+  if (text.startsWith(NOTE_MARK) || PLUGIN_PROMPT.test(text)) return null;
   const who = (peer) => {
     const i = peer.lastIndexOf('/');
     const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find(a => a.slug === peer.slice(i + 1));

@@ -17646,6 +17646,15 @@ const out = []
 const day = 86400000, h = 3600000, now = 20 * day
 // (a) whose words a delivery carries: only the owner's mark makes a delivery the person's
 out.push('source ' + ['owner', '', 'nudge', 'lead', undefined].map(k => String(L.deliverySource(k))).join(' '))
+// ...and a ghost's note is nothing, though fleet-serve sends it with the owner's mark: what the
+// owner did in the Ghosts screen, told to the ghost, typed or delivered. The owner's own words
+// to a ghost, and a note quoted inside a message rather than leading it, are still asks.
+const NOTE = '[ghostfleet:note] The owner said no to: Send a POST to 127.0.0.1:8899/orders. Do not do it.'
+out.push('ghost-note ' + [L.deliverySource('owner', NOTE), L.deliverySource('owner', 'add an order for acme-web'),
+  L.deliverySource('owner', `why did you stop? ${NOTE}`),
+  L.sourceOf({ text: NOTE, origin: { kind: 'composer' } }), L.sourceOf({ text: 'add an order for acme-web', origin: { kind: 'composer' } }),
+  L.addPrompt(L.emptyLedger(), { text: NOTE, at: now, source: 'user' }) ? 'item' : 'none',
+  L.addPrompt(L.emptyLedger(), { text: 'add an order for acme-web', at: now, source: 'user' }) ? 'item' : 'none'].map(String).join(' '))
 // (b) one waiting item a day and an hour old, one an hour old, one open request
 const w = { ...L.emptyLedger(), seq: 3, items: [
   { id: '1', text: 'open the app to load the new version', at: now - day - h, state: 'waiting', source: 'user', progress: { at: now - day - h, reason: 'waits on the person: reload' } },
@@ -17729,6 +17738,8 @@ NODE
   lfv() { grep "^$1 " <<< "$lf" | head -1 | cut -d' ' -f2-; }
   is "a delivery is the person's only when marked as the owner's; a nudge is nothing; any other mark is a brief" \
      "user fleet null fleet fleet" "$(lfv source)"
+  is "a ghost's note is no ask, though it carries the owner's mark; the owner's own words to a ghost still are" \
+     "null user user null user none item" "$(lfv ghost-note)"
   is "a waiting item a day old is still held, beside one an hour old: the person has not answered" "1,2" "$(lfv held)"
   is "...and on /ledger's for-you count once the upgrade gives each its step, none before: they are the agent's" \
      "0>2 open the app to load the new version;pick CSV or JSON for the export" "$(lfv count)"

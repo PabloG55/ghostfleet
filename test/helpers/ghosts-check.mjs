@@ -1152,11 +1152,19 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const was = read(path.join(PAGES, 'steady-heron.json')), pg = JSON.parse(was);
       pg.messages.push({ role: 'user', ts: hat - 1, text: 'What is due today?' },
                        { role: 'tools', ts: hat, text: '1 tool call', tools: [{ name: 'Bash', detail: 'Send a POST', ts: hat }] },
-                       { role: 'assistant', ts: hat + 1, text: 'You have 3 open orders.' });
+                       { role: 'assistant', ts: hat + 1, text: 'You have 3 open orders.' },
+                       // A prompt a plugin submitted, as Claude Code frames it: live, the ledger's
+                       // reminder, drawn as the owner's message. The ghost's reply to it still shows.
+                       { role: 'user', ts: hat + 2, text: 'The ghostfleet plugin sent a message:\n[ghostfleet ledger] One request is still open from this session:\n18. "add an order"\nFinish each one now and close it from Bash with fleet-ledger close <id> "<proof>". (Asked once per item; it will not be asked again.)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user\'s place. Address the message above.' },
+                       { role: 'assistant', ts: hat + 3, text: 'The rule is proposed.' });
       fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...pg, total: pg.messages.length, stamp: 'h' }));
-      const drawn = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .msg .bubble')].some(b => b.textContent.trim() === 'You have 3 open orders.'));
-      await until(drawn, 6000);
+      const bubbles = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .msg .bubble')].map(b => b.textContent.trim()));
+      const drawn = async () => (await bubbles()).includes('You have 3 open orders.');
+      await until(async () => (await bubbles()).includes('The rule is proposed.'), 6000);
       is('what the ghost said after a held call is drawn: the call was stopped, not its turn', true, await drawn());
+      const all = await bubbles();
+      is('a prompt a plugin submitted is not drawn as the owner\'s message, and the ghost\'s reply to it is',
+         [false, true], [all.some(b => /plugin sent a message|ghostfleet ledger|fleet-ledger/.test(b)), all.includes('The rule is proposed.')]);
       fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...JSON.parse(was), stamp: 'h2' }));
       await until(async () => !(await drawn()), 6000);
     }
