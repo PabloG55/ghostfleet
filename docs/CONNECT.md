@@ -6,12 +6,15 @@ picks which session it may talk to. After that the app holds a bearer token that
 one session and nothing else: no other session, no other project, and none of the fleet's
 own routes.
 
-This document covers the sign-in half: registering an app, the sign-in page, the code and its
-PKCE, the token, revoking it, and the one signed hop to a paired machine. What an app does with
-its token, sending a turn and reading the answer, is the turn routes' own (they answer `501`
-until their handlers are installed). The examples use the demo fleet's names: an app called
-`toolbox`, the projects `acme-api` and `acme-web`, the sessions `api-fix` and `docs-pass`,
-and the paired machines `scratch` and `billing-svc`.
+Sections 1 to 8 cover signing in: registering an app, the sign-in page, the code and its
+PKCE, the token, revoking it, and the one signed hop to a paired machine. Section 9 covers what
+a turn the app starts may use: the guard that holds it to the **scope** the owner consented
+to, the MCP tools, files and skills named at sign-in. Sending a turn and reading the answer
+are the turn routes' own (they answer `501` until their handlers are installed).
+
+The examples use the demo fleet's names: an app called `toolbox`, the projects `acme-api` and
+`acme-web`, the sessions `api-fix` and `docs-pass`, and the paired machines `scratch` and
+`billing-svc`.
 
 ## 1. Register the app, on the machine its agent runs on
 
@@ -30,7 +33,7 @@ fleet-connect client remove toolbox      # also revokes every token it was issue
   button that opens `<setup>?base_url=<this server>`, so the app learns where to sign in
   without anyone typing an address.
 - `--mcp`, `--deny`, `--read` and `--skill` are the scope. They are copied into each token
-  when it is issued, and the turn's own guard enforces them. A `--read` root is stored
+  when it is issued, and the turn's own guard enforces them (section 9). A `--read` root is stored
   resolved (`realpath`), so a symlink cannot later point it somewhere else. The consent
   sheet shows the scope in words (server names, folder names, skill names), never a path.
 
@@ -228,14 +231,7 @@ prose:
 What this does not cover: a phone that is unlocked and in someone else's hands is the owner, as
 far as the passkey can tell, the same as for the phone app itself.
 
-## 9. Tests
-
-`./test/run.sh "connected apps: authorize and token"` runs real servers on their own ports,
-with a fake home each, and checks every row above in both directions:
-`test/helpers/connect-check.mjs authorize` covers one machine, and `pair` covers a box and the
-machine the agent runs on.
-
-## What a turn an app started may use
+## 9. What a turn an app started may use
 
 A message from an app runs as a turn in the session you picked, and that session usually has
 a shell and your files. So the turn the app starts is held to the scope you agreed to, and
@@ -359,7 +355,7 @@ blocks a call when the guard exits 2. Three things differ:
 - **The model calls tools from a script.** Each tool a script calls goes through the guard on
   its own, and a refused one fails the script with the guard's reason.
 
-## When an MCP server needs a sign-in
+## 10. When an MCP server needs a sign-in
 
 A turn an app started may find that an MCP server in its scope needs a login. At the desk,
 Claude Code answers that with a tool, `mcp__<server>__authenticate`, whose result is an authorize
@@ -428,3 +424,10 @@ tool its scope does not reach.
 `./test/run.sh "connected apps: MCP re-auth"` drives the real hooks, the guard and the handlers
 against a scripted session in a real tmux server. It covers each row above in both directions,
 for both spellings.
+
+## 11. Tests
+
+`./test/run.sh "connected apps: authorize and token"` runs real servers on their own ports,
+with a fake home each, and checks every row above in both directions:
+`test/helpers/connect-check.mjs authorize` covers one machine, and `pair` covers a box and the
+machine the agent runs on.
