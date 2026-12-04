@@ -21,8 +21,11 @@
 .auto-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
 .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
-.switch i { position: absolute; inset: 0; border-radius: var(--r); background: var(--line); transition: background .15s; }
-.switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: var(--r); background: var(--fg); transition: transform .15s; }
+.switch i { position: absolute; inset: 0; border-radius: var(--r); background: var(--line); transition: background-color .2s ease; }
+/* The knob slides on a strong ease-out: a tap answered at once, settling rather than coasting. */
+.switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: var(--r); background: var(--fg);
+  transition: transform .2s cubic-bezier(.23, 1, .32, 1), background-color .2s ease; }
+@media (prefers-reduced-motion: reduce) { .switch i, .switch i::after { transition: none; } }
 .switch input:checked + i { background: var(--cyan); }
 .switch input:checked + i::after { transform: translateX(14px); background: var(--gf-teal-ink); }
 :where(:root:not(.by-pointer)) .switch input:focus-visible + i { outline: 2px solid var(--cyan); outline-offset: 2px; }
@@ -81,6 +84,28 @@
    project pickers that hug theirs on the same panel. fit-content, not align-self, so a picker in a
    row keeps its vertical alignment, and a narrow screen can still wrap it. */
 .seg { width: fit-content; }
+/* THE SELECTION SLIDES. A control of two to four fixed choices (Settings' app mode, an
+   automation's trigger, the automations' tabs) is drawn as equal columns with ONE fill under
+   them, which moves to the choice instead of one button's fill going out as another's comes in.
+   Pure CSS, from the markup every .seg already has (buttons, the chosen one .on), so a screen gets
+   it by being a .seg and nothing else. A stack's switcher holds the members' names, any number
+   and any length, and keeps the fill on the button. The columns share the width, so the fill is
+   the same size wherever it stops; a narrow screen shrinks them and wraps their words rather
+   than pushing past its edge. */
+.seg:has(> button:nth-child(2):last-child) { --seg-n: 2; }
+.seg:has(> button:nth-child(3):last-child) { --seg-n: 3; }
+.seg:has(> button:nth-child(4):last-child) { --seg-n: 4; }
+.seg:has(> button.on:nth-child(2)) { --seg-i: 1; } .seg:has(> button.on:nth-child(3)) { --seg-i: 2; } .seg:has(> button.on:nth-child(4)) { --seg-i: 3; }
+.seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child) { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 100%; position: relative; isolation: isolate; }
+.seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child)::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; z-index: -1; width: calc(100% / var(--seg-n, 2));
+  background: var(--line); transform: translateX(calc(var(--seg-i, 0) * 100%)); transition: transform .22s cubic-bezier(.23, 1, .32, 1);
+  /* a column is rarely a whole number of pixels: the spread covers the seam a fractional edge
+     leaves beside the border, which is the same colour */
+  box-shadow: 0 0 0 .5px var(--line); }
+.seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child):not(:has(> button.on))::before { opacity: 0; }
+.seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child) > button { text-align: center; transition: color .2s ease; }
+.seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child) > button.on { background: transparent; }
+@media (prefers-reduced-motion: reduce) { .seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child)::before, .seg:not(.stack-switcher):has(> button:nth-child(2):last-child, > button:nth-child(3):last-child, > button:nth-child(4):last-child) > button { transition: none; } }
 .days { display: flex; gap: 4px; flex-wrap: wrap; }
 .days button { width: 44px; padding: 5px 0; border-radius: var(--r); border: 1px solid var(--line); background: transparent; color: var(--dim); cursor: pointer; font: inherit; font-size: 13px; }
 .days button.on { background: color-mix(in srgb, var(--yellow) calc(.15 * 100%), transparent); border-color: var(--yellow); color: var(--yellow); }
@@ -822,6 +847,34 @@ textarea { resize: vertical; }
 .bubble { background: var(--panel); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em 1em; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .msg.me .bubble { background: var(--gf-teal-deep); border-color: var(--gf-teal-edge); color: #e2f6f6; }
 .msg.pending .bubble { opacity: .65; border-style: dashed; }
+/* ONE OF THE OWNER'S MESSAGES ON ITS WAY (session.jsx Mine, outbox.js): in the chat from the tap,
+   a touch quieter until the server has it, and the same box as the copy that replaces it, so the
+   swap moves nothing. Not sent: its own words and a Retry where its time was, the text kept. */
+.msg.me.sending .bubble { opacity: .78; }
+.msg.me .bubble { transition: opacity .2s ease; }
+.msg.me.failed .bubble { border-color: color-mix(in srgb, var(--red) 60%, var(--gf-teal-edge)); }
+.msg.me.failed .who { color: var(--red); }
+.msg .who .unsent { font-weight: 600; }
+.msg .who .retry { padding: 6px 4px; color: var(--cyan); font-size: 12px; }
+.read-btn.hold { visibility: hidden; }
+/* ...and it rises out of the composer as it goes in: transform and opacity only, so the rows above
+   and the box below never move for it. */
+@media (prefers-reduced-motion: no-preference) {
+  .msg.me.enter { animation: msg-in .22s cubic-bezier(.23, 1, .32, 1) both; transform-origin: 100% 100%; }
+  @keyframes msg-in { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+}
+/* THE AGENT AT WORK: its ship under way on the dotted water, at the foot of the chat where its
+   answer will be. The row is always there and always this tall (the ship's own height), drawn or
+   not, so the ship coming and going moves nothing above it, and the answer takes the place the
+   ship stood in. The ship fades in; its sailing is the boat's own (ui.css "lights & boats"), and
+   under reduced motion it stands still on the water. */
+.chat > .thinking { flex: none; height: 28px; margin-top: -4px; display: flex; align-items: flex-end; }
+.chat > .thinking .thinking-ship { display: inline-flex; padding-left: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat > .thinking.on .thinking-ship { animation: think-in .24s cubic-bezier(.23, 1, .32, 1) both; }
+  @keyframes think-in { from { opacity: 0; transform: translateX(-10px); } }
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bubble .plain { margin: 0; white-space: pre-wrap; }
 /* THE CONVERSATION ON ITS WAY: its shape, without words (transcript.js). Three bubbles of a turn's
  * proportions, so the screen does not jump when the real ones land in their place. */
@@ -913,7 +966,7 @@ textarea { resize: vertical; }
 .pane { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.35; color: var(--fg); white-space: pre; }
 .pane .c { display: inline-block; width: 1ch; text-align: center; font-style: normal; }
 .pane .c.w { width: 2ch; }
-.composer { display: flex; flex-direction: column; gap: 8px; padding: 12px 22px 16px; border-top: 1px solid var(--hair); background: var(--bg); }
+.composer { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--hair); background: var(--bg); }
 .composer.drag { background: rgba(95,215,215,.06); box-shadow: inset 0 0 0 2px rgba(95,215,215,.45); }
 /* The composer stays in sight when the session is taller than the screen. A permission prompt at
    phone width is ~375px tall, and with the keyboard up head + prompt + tabs + composer measured 649px
@@ -975,7 +1028,13 @@ textarea { resize: vertical; }
 .cbtn.on { border-color: var(--cyan); color: var(--cyan); background: rgba(95,215,215,.12); }
 .read-btn { flex: none; width: 28px; height: 28px; margin: -6px 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--r); background: none; color: var(--dim); cursor: pointer; }
 .read-btn:hover, .read-btn.on { color: var(--cyan); background: var(--panel2); }
-.speak-state { margin: 0; min-height: 1.3em; }
+/* SPEAK MODE'S LINE TAKES NO ROOM IN THE BAR. It was a row of its own under the box, empty
+   whenever speak mode is off, which is nearly always: 24 px under the input against 13 over it,
+   so the box sat high in its bar on a desk and a phone had a strip of nothing under it. Now it
+   floats just over the bar, left, while there is something to say, and the bar is its row. */
+.speak-state { margin: 0; position: absolute; left: 22px; bottom: calc(100% + 6px); z-index: 1; padding: 2px 8px;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); pointer-events: none; }
+.speak-state:empty { display: none; }
 .att-list { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A draft's files that a reload could not keep (drafts.js): said above the box until it is read. */
 .att-lost { margin: 0 0 8px; font-size: 13px; color: var(--yellow); }
@@ -989,6 +1048,30 @@ textarea { resize: vertical; }
 .att-err { border-color: rgba(255,95,95,.5); } .att-err small { color: var(--red); }
 .att-x { background: none; border: 0; color: var(--dim); cursor: pointer; padding: 2px 4px; }
 .att-x:hover { color: var(--white); }
+/* A PICTURE IS ITS THUMBNAIL AND ITS ×. Its file name and size said nothing the picture does not
+   ("WhatsApp Image 2026-… 212 KB"); a file that is not a picture keeps a short name, the one
+   thing that tells two of them apart. Uploading dims the thumbnail; a failed one is ringed red
+   with its mark on it. The words for both are still there, for a screen reader. */
+.att:has(> img) { position: relative; gap: 2px; padding: 3px; }
+.att-name { max-width: 16ch; }
+.att-up img { opacity: .5; }
+.att-warn { position: absolute; left: 3px; top: 3px; width: 34px; height: 34px; display: grid; place-items: center; font-style: normal;
+  color: var(--red); background: rgba(0,0,0,.45); border-radius: var(--r); pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .att-up img { animation: skel 1.6s ease-in-out infinite; }
+  .att { animation: in .18s cubic-bezier(.23, 1, .32, 1); }
+}
+/* SETTINGS' FOLDS OPEN AND CLOSE (a page's <details>: More settings, a log row): the content's box
+   grows to its height and back, on the person's own tap, near it. Where a browser cannot size to
+   `auto` it opens at once, as before. */
+@media (prefers-reduced-motion: no-preference) {
+  .page { interpolate-size: allow-keywords; }
+  /* flow-root: the last panel's margin stays inside the box. At `auto` it collapsed out through
+     it, so the height the fold grew to was 14 px short and the page jumped the rest at the end. */
+  .page details::details-content { display: flow-root; block-size: 0; overflow: clip;
+    transition: block-size .24s cubic-bezier(.23, 1, .32, 1), content-visibility .24s allow-discrete; }
+  .page details[open]::details-content { block-size: auto; }
+}
 .err.pad { padding: 18px 22px; }
 
 /* ── activity & settings ─────────────────────────────── */
@@ -1691,7 +1774,9 @@ html.kb .as-dock { display: none; }
    a margin adds to all of them without restating any. */
 :root { --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
         --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
-.composer { padding-bottom: calc(16px + var(--safe-b)); }
+/* The home indicator's inset IS the room under the bar, counted once: added to the bar's own 12 px
+   it put 46 px under the box in an installed iPhone app, beside 12 over it. */
+.composer { padding-bottom: max(12px, var(--safe-b)); }
 .as-controls { padding-bottom: calc(14px + var(--safe-b)); }
 .as-dock, .toasts, .tk-chip.floating, .keyprompt { margin-bottom: var(--safe-b); }
 /* ...and while a keyboard is up (viewport.js: the on-screen one, or a connected one's bar after iOS

@@ -650,6 +650,10 @@ var en_default = {
 	"sess.actions": "{n} actions",
 	"sess.instruction": "Instruction",
 	"sess.queuedMsg": "Queued · delivered when the turn ends",
+	"sess.notSent": "Not sent",
+	"sess.retry": "Retry",
+	"sess.sending": "Sending…",
+	"sess.thinking": "Working on it",
 	"sched.in30": "In 30 min",
 	"sched.in1h": "In 1 hour",
 	"sched.in3h": "In 3 hours",
@@ -1681,6 +1685,10 @@ var es_default = {
 	"sess.actions": "{n} acciones",
 	"sess.instruction": "Instrucción",
 	"sess.queuedMsg": "En cola · se entrega cuando termine el turno",
+	"sess.notSent": "No enviado",
+	"sess.retry": "Reintentar",
+	"sess.sending": "Enviando…",
+	"sess.thinking": "Trabajando en ello",
 	"sched.in30": "En 30 min",
 	"sched.in1h": "En 1 hora",
 	"sched.in3h": "En 3 horas",
@@ -3886,7 +3894,7 @@ function voiceBackend(adapter) {
 }
 var status = null;
 var statusAt = 0;
-var NONE = {
+var NONE$1 = {
 	hear: {
 		ready: false,
 		why: null
@@ -3911,7 +3919,7 @@ async function voiceStatus(force = false) {
 		statusAt = Date.now();
 		return got;
 	}
-	return status || NONE;
+	return status || NONE$1;
 }
 function voiceNow() {
 	if (!status) return voiceStatus();
@@ -4425,10 +4433,10 @@ async function speak(md, onEnd, voice = "") {
 //#endregion
 //#region web/ui/voicesetup.jsx
 var cur$3 = null;
-var subs$4 = /* @__PURE__ */ new Set();
+var subs$5 = /* @__PURE__ */ new Set();
 var show = (v) => {
 	cur$3 = v;
-	for (const f of subs$4) f();
+	for (const f of subs$5) f();
 };
 function explainVoice(vs, { onDictate = null, onClose = null } = {}) {
 	show({
@@ -4465,8 +4473,8 @@ function VoiceSetup() {
 	const [, n] = d(0);
 	h(() => {
 		const f = () => n((x) => x + 1);
-		subs$4.add(f);
-		return () => subs$4.delete(f);
+		subs$5.add(f);
+		return () => subs$5.delete(f);
 	}, []);
 	if (!cur$3) return null;
 	const { vs, onDictate, onClose } = cur$3;
@@ -5023,7 +5031,7 @@ var pending = null;
 var store$1 = /* @__PURE__ */ new Map();
 var restoring = null;
 var saveTimer = 0;
-var subs$3 = /* @__PURE__ */ new Set();
+var subs$4 = /* @__PURE__ */ new Set();
 var route = (to) => "/" + String(to ?? "").replace(/^#?\/?/, "");
 var newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 var stampOf = () => {
@@ -5168,7 +5176,7 @@ function arrive() {
 	const fresh = cur$2.id === pending;
 	pending = null;
 	here = location.hash || "#/";
-	for (const f of subs$3) f();
+	for (const f of subs$4) f();
 	restore(fresh ? {} : { ...store$1.get(cur$2.id)?.scroll || {} });
 }
 function go$1(to, { replace = false } = {}) {
@@ -5204,8 +5212,8 @@ function setKept(key, value) {
 	saveSoon();
 }
 function onEntry(f) {
-	subs$3.add(f);
-	return () => subs$3.delete(f);
+	subs$4.add(f);
+	return () => subs$4.delete(f);
 }
 //#endregion
 //#region web/ui/shell.jsx
@@ -7153,8 +7161,8 @@ function useTranscript(fleet, project, name, live) {
 }
 //#endregion
 //#region web/ui/resolve.js
-var norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-var phon = (s) => norm(s).replace(/qu/g, "k").replace(/q/g, "k").replace(/c([aou])/g, "k$1").replace(/c([ei])/g, "s$1").replace(/c\b/g, "k").replace(/ck/g, "k").replace(/z/g, "s").replace(/v/g, "b").replace(/w/g, "u").replace(/ll/g, "y").replace(/ph/g, "f").replace(/x/g, "ks").replace(/h/g, "").replace(/([a-z])\1+/g, "$1").replace(/\s+/g, " ").trim();
+var norm$1 = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+var phon = (s) => norm$1(s).replace(/qu/g, "k").replace(/q/g, "k").replace(/c([aou])/g, "k$1").replace(/c([ei])/g, "s$1").replace(/c\b/g, "k").replace(/ck/g, "k").replace(/z/g, "s").replace(/v/g, "b").replace(/w/g, "u").replace(/ll/g, "y").replace(/ph/g, "f").replace(/x/g, "ks").replace(/h/g, "").replace(/([a-z])\1+/g, "$1").replace(/\s+/g, " ").trim();
 var grams = (s) => {
 	const t = ` ${s} `;
 	const g = /* @__PURE__ */ new Map();
@@ -7176,11 +7184,11 @@ function dice(a, b) {
 }
 var sim = (a, b) => phon(a) === phon(b) ? 1 : dice(phon(a), phon(b));
 function bestName(name, options) {
-	const n = norm(name);
+	const n = norm$1(name);
 	if (!n) return null;
 	let hit = null, score = 0;
 	for (const o of options) {
-		const k = norm(o);
+		const k = norm$1(o);
 		const s = k === n ? 2 : (k.startsWith(n) || n.startsWith(k)) && Math.min(k.length, n.length) >= 3 ? 1.5 : sim(k, n);
 		if (s > score) {
 			hit = o;
@@ -7190,7 +7198,7 @@ function bestName(name, options) {
 	return score >= .6 ? hit : null;
 }
 function command(text, projects, context) {
-	const t$7 = norm(text);
+	const t$7 = norm$1(text);
 	if (!t$7) return null;
 	const short = t$7.split(" ").length <= 9;
 	if (short && (/^(muestrame |abre |ve a |ir a |vamos a |llevame a )?(el )?mapa( en vivo)?$/.test(t$7) || /^(show me |open |go to |take me to )?(the )?(live )?map$/.test(t$7))) return {
@@ -7270,17 +7278,17 @@ var S = {
 	pause: PAUSES[store.get("pause", "normal")] ? store.get("pause", "normal") : "normal",
 	vs: null
 };
-var subs$2 = /* @__PURE__ */ new Set();
+var subs$3 = /* @__PURE__ */ new Set();
 function set(patch) {
 	Object.assign(S, patch);
-	for (const f of subs$2) f();
+	for (const f of subs$3) f();
 }
 function useAgent() {
 	const [, tick] = d(0);
 	h(() => {
 		const f = () => tick((x) => x + 1);
-		subs$2.add(f);
-		return () => subs$2.delete(f);
+		subs$3.add(f);
+		return () => subs$3.delete(f);
 	}, []);
 	return S;
 }
@@ -7466,7 +7474,7 @@ async function place(task, project) {
 	try {
 		const t$4 = await api.taskPlace(task.id, project);
 		setTarget(project);
-		const who = await deliver(t$4);
+		const who = await deliver$1(t$4);
 		say(who ? t("agent.passed", { who }) : t("task.missed", { project }), again);
 	} catch (e) {
 		push({
@@ -7589,7 +7597,7 @@ async function decide(text, voice) {
 	const reached = [], missed = [];
 	for (const t of going) {
 		if (going.length === 1) setTarget(t.project);
-		const who = await deliver(t, going.length > 1);
+		const who = await deliver$1(t, going.length > 1);
 		if (who) reached.push(going.length === 1 ? who : spokenName(t.project));
 		else missed.push(spokenName(t.project));
 	}
@@ -7610,7 +7618,7 @@ async function decide(text, voice) {
 	if (words) say(words, again);
 	else again();
 }
-async function deliver(t$5, quiet = false) {
+async function deliver$1(t$5, quiet = false) {
 	const { project, session, text, voice, context: earlier, why } = t$5;
 	const who = session ? t("agent.toSession", {
 		session,
@@ -7797,17 +7805,17 @@ function unbind() {
 //#endregion
 //#region web/ui/chatvoice.js
 var cur$1 = "";
-var subs$1 = /* @__PURE__ */ new Set();
+var subs$2 = /* @__PURE__ */ new Set();
 var note = (id) => {
 	cur$1 = id;
-	for (const f of subs$1) f();
+	for (const f of subs$2) f();
 };
 function useReading() {
 	const [, n] = d(0);
 	h(() => {
 		const f = () => n((x) => x + 1);
-		subs$1.add(f);
-		return () => subs$1.delete(f);
+		subs$2.add(f);
+		return () => subs$2.delete(f);
 	}, []);
 	return cur$1;
 }
@@ -7976,18 +7984,18 @@ function useSpeakMode({ scope, send, page, status }) {
 }
 //#endregion
 //#region web/ui/drafts.js
-var LS = "gfw.drafts";
-var DAYS = 30;
+var LS$1 = "gfw.drafts";
+var DAYS$1 = 30;
 var drafts = null;
 var lost = /* @__PURE__ */ new Map();
 var kept$1 = /* @__PURE__ */ new Map();
 var draftKey = (project, session) => `${project || ""}\x1f${session || ""}`;
-function load$1() {
+function load$2() {
 	if (drafts) return drafts;
 	drafts = /* @__PURE__ */ new Map();
 	try {
-		const o = JSON.parse(localStorage.getItem(LS) || "{}") || {};
-		const old = Date.now() / 1e3 - DAYS * 86400;
+		const o = JSON.parse(localStorage.getItem(LS$1) || "{}") || {};
+		const old = Date.now() / 1e3 - DAYS$1 * 86400;
 		for (const [k, v] of Object.entries(o)) {
 			if (!v || typeof v.text !== "string" || (v.at || 0) < old) continue;
 			drafts.set(k, v);
@@ -7998,22 +8006,22 @@ function load$1() {
 }
 function persist() {
 	try {
-		localStorage.setItem(LS, JSON.stringify(Object.fromEntries(drafts)));
+		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(drafts)));
 	} catch {}
 }
 function draftText(key) {
-	const d = load$1().get(key);
+	const d = load$2().get(key);
 	return d ? d.text : "";
 }
 function draftFiles(key) {
 	return kept$1.get(key) || [];
 }
 function lostFiles(key) {
-	load$1();
+	load$2();
 	return lost.get(key) || 0;
 }
 function keepDraft(key, text, files = draftFiles(key)) {
-	const m = load$1();
+	const m = load$2();
 	if (files.length) kept$1.set(key, files);
 	else kept$1.delete(key);
 	const n = files.filter((f) => f.state !== "err").length;
@@ -8031,6 +8039,139 @@ function seenLost(key) {
 function sentDraft(key) {
 	seenLost(key);
 	keepDraft(key, "", []);
+}
+//#endregion
+//#region web/ui/outbox.js
+var LS = "gfw.outbox";
+var DAYS = 30;
+var box = null;
+var subs$1 = /* @__PURE__ */ new Set();
+var chains = /* @__PURE__ */ new Map();
+var aliases = /* @__PURE__ */ new Map();
+var NONE = [];
+var norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+function load$1() {
+	if (box) return box;
+	box = /* @__PURE__ */ new Map();
+	try {
+		const o = JSON.parse(localStorage.getItem(LS) || "{}") || {};
+		const old = Date.now() - DAYS * 864e5;
+		for (const [k, list] of Object.entries(o)) {
+			const keep = (Array.isArray(list) ? list : []).filter((i) => i && typeof i.message === "string" && i.at > old && i.state !== "sent").map((i) => ({
+				...i,
+				state: "failed"
+			}));
+			if (keep.length) box.set(k, keep);
+		}
+	} catch {}
+	return box;
+}
+function changed() {
+	try {
+		localStorage.setItem(LS, JSON.stringify(Object.fromEntries(box)));
+	} catch {}
+	for (const f of [...subs$1]) f();
+}
+function put(key, list) {
+	if (list.length) load$1().set(key, list);
+	else load$1().delete(key);
+	changed();
+}
+var outbox = (key) => load$1().get(key) || NONE;
+function onOutbox(f) {
+	subs$1.add(f);
+	return () => subs$1.delete(f);
+}
+var patch = (key, id, fields) => put(key, outbox(key).map((i) => i.id === id ? {
+	...i,
+	...fields
+} : i));
+function seenOf(page) {
+	const msgs = page?.messages || [];
+	return {
+		since: page ? msgs.reduce((m, x) => Math.max(m, Number(x.ts) || 0), 0) : Math.floor(Date.now() / 1e3) - 60,
+		seen: msgs.filter((m) => m.role === "user").map((m) => `${m.ts}:${norm(m.text)}`),
+		seenQ: (page?.queued || []).map((q) => `${q.at}:${norm(q.text)}`)
+	};
+}
+function post(key, { message, after = false, page }, run) {
+	const id = `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	put(key, [...outbox(key), {
+		id,
+		message,
+		after,
+		at: Date.now(),
+		state: "sending",
+		...seenOf(page)
+	}]);
+	return {
+		id,
+		done: deliver(key, id, run)
+	};
+}
+function retry(key, id, page, run) {
+	patch(key, id, {
+		state: "sending",
+		at: Date.now(),
+		...seenOf(page)
+	});
+	return deliver(key, id, run);
+}
+function deliver(key, id, run) {
+	const done = (chains.get(key) || Promise.resolve()).then(async () => {
+		const mine = outbox(key).find((i) => i.id === id);
+		if (!mine) return true;
+		if (mine.state !== "sending") return false;
+		let r = null;
+		try {
+			r = await run();
+		} catch {}
+		if (r) patch(key, id, {
+			state: "sent",
+			into: !!r.into
+		});
+		else put(key, outbox(key).map((i) => i.id === id || i.state === "sending" ? {
+			...i,
+			state: "failed"
+		} : i));
+		return !!r;
+	});
+	chains.set(key, done);
+	return done;
+}
+function reconcile(key, rows, queued) {
+	const items = outbox(key);
+	const alias = aliases.get(key) || /* @__PURE__ */ new Map();
+	aliases.set(key, alias);
+	const inQueue = new Set(queued.map((x) => `q:${x.at}:${norm(x.text)}`));
+	for (const k of alias.keys()) if (k.startsWith("q:") && !inQueue.has(k)) alias.delete(k);
+	const waiting = [], confirmed = [];
+	const taken = new Set(alias.keys());
+	const had = new Set(alias.values());
+	for (const it of items) {
+		if (had.has(it.id)) {
+			confirmed.push(it.id);
+			continue;
+		}
+		const want = norm(it.message);
+		const row = rows.find(([k, m]) => m.role === "user" && !taken.has(k) && (Number(m.ts) || 0) >= it.since && norm(m.text) === want && !it.seen.includes(`${m.ts}:${want}`));
+		const q = row ? null : queued.map((x) => [`q:${x.at}:${norm(x.text)}`, x]).find(([k, x]) => !taken.has(k) && norm(x.text) === want && !it.seenQ.includes(`${x.at}:${want}`));
+		const hit = row ? row[0] : q ? q[0] : null;
+		if (hit) {
+			taken.add(hit);
+			alias.set(hit, it.id);
+			confirmed.push(it.id);
+		} else if (it.state === "sent" && Date.now() - it.at > 12e4) confirmed.push(it.id);
+		else waiting.push(it);
+	}
+	return {
+		waiting,
+		confirmed,
+		alias
+	};
+}
+function settle(key, ids) {
+	if (ids.length) put(key, outbox(key).filter((i) => !ids.includes(i.id)));
 }
 //#endregion
 //#region web/ui/switch.jsx
@@ -8348,6 +8489,57 @@ function keyed(msgs) {
 		return [`${k}:${n}`, m];
 	});
 }
+var ENTER_MS = 600;
+function mine(item, who, onRetry) {
+	const failed = item.state === "failed";
+	return /* @__PURE__ */ u("div", {
+		"data-k": item.id,
+		class: `msg me${item.state === "sending" ? " sending" : ""}${failed ? " failed" : ""}${Date.now() - item.at < ENTER_MS ? " enter" : ""}`,
+		children: [/* @__PURE__ */ u("div", {
+			class: "who",
+			children: [failed ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("span", {
+				class: "unsent",
+				role: "status",
+				children: t("sess.notSent")
+			}), /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "link-btn retry",
+				onClick: () => onRetry(item.id),
+				children: t("sess.retry")
+			})] }) : /* @__PURE__ */ u(S$1, { children: [who, /* @__PURE__ */ u("span", {
+				class: "when",
+				children: item.state === "sending" ? t("sess.sending") : sinceTs(Math.floor(item.at / 1e3))
+			})] }), /* @__PURE__ */ u("span", {
+				class: "read-btn hold",
+				"aria-hidden": "true",
+				children: /* @__PURE__ */ u(Icon, { name: "play" })
+			})]
+		}), /* @__PURE__ */ u("div", {
+			class: "bubble",
+			children: /* @__PURE__ */ u("p", {
+				class: "plain",
+				children: item.message
+			})
+		})]
+	}, item.id);
+}
+function Thinking({ on }) {
+	return /* @__PURE__ */ u("div", {
+		class: `thinking${on ? " on" : ""}`,
+		role: "status",
+		children: on ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("span", {
+			class: "thinking-ship",
+			"aria-hidden": "true",
+			children: /* @__PURE__ */ u(Ship, {
+				state: "working",
+				size: 40
+			})
+		}), /* @__PURE__ */ u("span", {
+			class: "sr",
+			children: t("sess.thinking")
+		})] }) : null
+	});
+}
 function ChatLoading({ load }) {
 	return /* @__PURE__ */ u("div", {
 		class: "chat sk-late",
@@ -8370,7 +8562,7 @@ function ChatLoading({ load }) {
 var OLDER_NEAR_PX = 240;
 var SWIPE_NEXT = 60;
 var EDGE = 24;
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0 }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry }) {
 	const author = useSlot("author");
 	const reading = useReading();
 	const ref = A(null);
@@ -8381,6 +8573,25 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	const swipe = A(null);
 	const msgs = page.messages || [];
 	const rows = keyed(msgs);
+	const { waiting, confirmed, alias } = reconcile(boxKey, rows, queued);
+	_(() => {
+		settle(boxKey, confirmed);
+	});
+	const keyOf = (k) => alias.get(k) || k;
+	const enterOf = (k) => {
+		const id = alias.get(k);
+		return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? " enter" : "";
+	};
+	const who = author({ role: "user" }) || t("sess.instruction");
+	const anchors = A(/* @__PURE__ */ new Map());
+	const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : "";
+	const after = /* @__PURE__ */ new Map(), atEnd = [];
+	for (const it of waiting) {
+		if (it.into && !anchors.current.has(it.id)) anchors.current.set(it.id, tail);
+		const a = anchors.current.get(it.id);
+		if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...after.get(a) || [], it]);
+		else atEnd.push(it);
+	}
 	const last = rows.length ? rows[rows.length - 1][0] : "";
 	const toEnd = (n) => {
 		n.scrollTop = n.scrollHeight;
@@ -8526,73 +8737,86 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 				class: "start muted center",
 				children: t("chat.start")
 			}) : null,
-			!msgs.length ? /* @__PURE__ */ u("p", {
+			!msgs.length && !waiting.length && !loading ? /* @__PURE__ */ u("p", {
 				class: "muted center",
 				children: t("sess.noMsgs")
 			}) : null,
-			rows.map(([k, m]) => {
-				if (m.role === "tools") {
-					const tools = m.tools || [];
-					const names = [...new Set(tools.map((x) => x.name))];
-					return /* @__PURE__ */ u("details", {
-						"data-k": k,
-						class: "tools",
-						children: [/* @__PURE__ */ u("summary", { children: [
-							/* @__PURE__ */ u(Icon, { name: "gear" }),
-							" ",
-							t("sess.actions", { n: tools.length }),
-							" · ",
-							names.slice(0, 4).join(", "),
-							names.length > 4 ? "…" : "",
-							/* @__PURE__ */ u("span", {
-								class: "when",
-								children: sinceTs(m.ts)
+			[
+				...rows.map(([k, m]) => {
+					if (m.role === "tools") {
+						const tools = m.tools || [];
+						const names = [...new Set(tools.map((x) => x.name))];
+						return /* @__PURE__ */ u("details", {
+							"data-k": k,
+							class: "tools",
+							children: [/* @__PURE__ */ u("summary", { children: [
+								/* @__PURE__ */ u(Icon, { name: "gear" }),
+								" ",
+								t("sess.actions", { n: tools.length }),
+								" · ",
+								names.slice(0, 4).join(", "),
+								names.length > 4 ? "…" : "",
+								/* @__PURE__ */ u("span", {
+									class: "when",
+									children: sinceTs(m.ts)
+								})
+							] }), /* @__PURE__ */ u("ul", { children: tools.map((x, j) => /* @__PURE__ */ u("li", { children: [
+								/* @__PURE__ */ u("b", { children: x.name }),
+								" ",
+								/* @__PURE__ */ u("span", { children: x.detail })
+							] }, j)) })]
+						}, k);
+					}
+					const row = /* @__PURE__ */ u("div", {
+						"data-k": keyOf(k),
+						class: `msg ${m.role === "user" ? "me" : "ai"}${enterOf(k)}`,
+						children: [/* @__PURE__ */ u("div", {
+							class: "who",
+							children: [
+								m.role === "user" ? /* @__PURE__ */ u(S$1, { children: author(m) || t("sess.instruction") }) : "Claude",
+								/* @__PURE__ */ u("span", {
+									class: "when",
+									children: sinceTs(m.ts)
+								}),
+								/* @__PURE__ */ u(ReadBtn, {
+									on: reading === `${scope}:${k}`,
+									onClick: () => toggleRead(`${scope}:${k}`, m.text)
+								})
+							]
+						}), /* @__PURE__ */ u("div", {
+							class: "bubble",
+							children: m.role === "user" ? /* @__PURE__ */ u("p", {
+								class: "plain",
+								children: m.text
+							}) : /* @__PURE__ */ u(Markdown, { text: m.text })
+						})]
+					}, keyOf(k));
+					const own = after.get(keyOf(k));
+					return own ? [row, ...own.map((it) => mine(it, who, onRetry))] : [row];
+				}).flat(),
+				...queued.map((q, i) => {
+					const k = `q:${q.at}:${String(q.text || "").replace(/\s+/g, " ").trim()}`;
+					return /* @__PURE__ */ u("div", {
+						class: "msg me pending",
+						children: [/* @__PURE__ */ u("div", {
+							class: "who",
+							children: [t("sess.queuedMsg"), /* @__PURE__ */ u("span", {
+								class: "read-btn hold",
+								"aria-hidden": "true",
+								children: /* @__PURE__ */ u(Icon, { name: "play" })
+							})]
+						}), /* @__PURE__ */ u("div", {
+							class: "bubble",
+							children: /* @__PURE__ */ u("p", {
+								class: "plain",
+								children: q.text
 							})
-						] }), /* @__PURE__ */ u("ul", { children: tools.map((x, j) => /* @__PURE__ */ u("li", { children: [
-							/* @__PURE__ */ u("b", { children: x.name }),
-							" ",
-							/* @__PURE__ */ u("span", { children: x.detail })
-						] }, j)) })]
-					}, k);
-				}
-				return /* @__PURE__ */ u("div", {
-					"data-k": k,
-					class: `msg ${m.role === "user" ? "me" : "ai"}`,
-					children: [/* @__PURE__ */ u("div", {
-						class: "who",
-						children: [
-							m.role === "user" ? /* @__PURE__ */ u(S$1, { children: author(m) || t("sess.instruction") }) : "Claude",
-							/* @__PURE__ */ u("span", {
-								class: "when",
-								children: sinceTs(m.ts)
-							}),
-							/* @__PURE__ */ u(ReadBtn, {
-								on: reading === `${scope}:${k}`,
-								onClick: () => toggleRead(`${scope}:${k}`, m.text)
-							})
-						]
-					}), /* @__PURE__ */ u("div", {
-						class: "bubble",
-						children: m.role === "user" ? /* @__PURE__ */ u("p", {
-							class: "plain",
-							children: m.text
-						}) : /* @__PURE__ */ u(Markdown, { text: m.text })
-					})]
-				}, k);
-			}),
-			queued.map((q, i) => /* @__PURE__ */ u("div", {
-				class: "msg me pending",
-				children: [/* @__PURE__ */ u("div", {
-					class: "who",
-					children: t("sess.queuedMsg")
-				}), /* @__PURE__ */ u("div", {
-					class: "bubble",
-					children: /* @__PURE__ */ u("p", {
-						class: "plain",
-						children: q.text
-					})
-				})]
-			}, `q${i}`))
+						})]
+					}, alias.get(k) || `q${i}`);
+				}),
+				...atEnd.map((it) => mine(it, who, onRetry))
+			],
+			/* @__PURE__ */ u(Thinking, { on: thinking })
 		]
 	});
 }
@@ -8998,6 +9222,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	h(() => () => clearTimeout(typingPause.current), []);
 	const sentAt = A(0);
 	const [sends, setSends] = d(0);
+	const [, outboxTick] = d(0);
+	h(() => onOutbox(() => outboxTick((n) => n + 1)), []);
 	const statusNow = A("unknown");
 	const quietRef = A(quiet);
 	quietRef.current = quiet;
@@ -9063,15 +9289,53 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 			refresh();
 			return r;
 		} catch (e) {
-			if (e.body?.changed) {
-				toast(t("sess.changed"), "bad");
-				pane.reload();
-			} else if (tool === "fleet_wake" || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
-			else toast(e.message, "bad");
+			refused(tool, e);
 			return null;
 		} finally {
 			setBusy(false);
 		}
+	};
+	const refused = (tool, e) => {
+		if (e.body?.changed) {
+			toast(t("sess.changed"), "bad");
+			pane.reload();
+		} else if (tool === "fleet_wake" || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
+		else toast(e.message, "bad");
+	};
+	const sender = (message, after) => async () => {
+		try {
+			const r = await fleet.act("fleet_send", {
+				project,
+				session: name,
+				...after ? {
+					prompt: message,
+					after_turn: true
+				} : { prompt: message }
+			}, {});
+			if (r.queued === "question") toast(t("sess.queuedQ"), "");
+			else if (r.queued) toast(t("sess.queuedTurn"), "");
+			else if (r.into) toast(t("sess.intoTurn"), "");
+			sentAt.current = Date.now();
+			refresh();
+			return r;
+		} catch (e) {
+			refused("fleet_send", e);
+			return null;
+		}
+	};
+	const deliver = (message, after = false) => {
+		const sent = post(dkey, {
+			message,
+			after,
+			page: tr.page
+		}, sender(message, after));
+		sentAt.current = Date.now();
+		setSends((n) => n + 1);
+		return sent.done;
+	};
+	const resend = (id) => {
+		const it = outbox(dkey).find((i) => i.id === id);
+		if (it) retry(dkey, id, tr.page, sender(it.message, it.after));
 	};
 	const answer = async (text, noEnter) => {
 		if (!canAnswer || answering.current || !prompt) return;
@@ -9114,14 +9378,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		scope,
 		page: tr.page,
 		status: st,
-		send: async (text) => {
-			const r = await act("fleet_send", { prompt: text });
-			if (r) {
-				sentAt.current = Date.now();
-				setSends((n) => n + 1);
-			}
-			return !!r;
-		}
+		send: (text) => deliver(text)
 	});
 	h(() => () => stopRead(scope), [scope]);
 	const addFiles = (list) => {
@@ -9168,7 +9425,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	};
 	const sendMenuFresh = () => Date.now() - hold.current.at < 400;
 	h(() => () => clearTimeout(hold.current.timer), []);
-	const sendDraft = async (after = false) => {
+	const sendDraft = (after = false) => {
 		if (prompt) {
 			showRequest();
 			return;
@@ -9178,19 +9435,13 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		if (!text && !ready.length || uploading) return;
 		const list = ready.map((f) => `- ${f.path}`).join("\n");
 		const message = !ready.length ? text : `${text || t("sess.attaching", { n: ready.length })}\n\n${t("sess.attached", { n: ready.length })}:\n${list}`;
-		if (await act("fleet_send", after ? {
-			prompt: message,
-			after_turn: true
-		} : { prompt: message })) {
-			sentAt.current = Date.now();
-			typing.current = false;
-			setSends((n) => n + 1);
-			for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
-			sentDraft(dkey);
-			setDraftState("");
-			setLost(0);
-			if (mounted.current) setFilesState([]);
-		}
+		typing.current = false;
+		deliver(message, after);
+		for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
+		sentDraft(dkey);
+		setDraftState("");
+		setLost(0);
+		setFilesState([]);
 	};
 	const stop = (reclaim) => setConfirm({
 		title: reclaim ? t("sess.stopRmTitle") : t("sess.stopTitle"),
@@ -9215,6 +9466,13 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		}
 	});
 	const parked = st === "parked";
+	const pending = outbox(dkey);
+	const thinking = !prompt && ![
+		"limit",
+		"asleep",
+		"lost",
+		"need-you"
+	].includes(st) && (st === "working" || st === "starting" || pending.some((i) => i.state === "sending" || i.state === "sent" && Date.now() - i.at < 15e3));
 	return /* @__PURE__ */ u("section", {
 		class: "session",
 		children: [
@@ -9625,15 +9883,19 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				kind: tool,
 				quiet,
 				onUnavailable: embedded ? () => setLocalTool(null) : null
-			}, tool) : tab === "chat" ? !tr.page ? /* @__PURE__ */ u(ChatLoading, { load: tr.load }) : /* @__PURE__ */ u(Chat, {
+			}, tool) : tab === "chat" ? !tr.page && !pending.length ? /* @__PURE__ */ u(ChatLoading, { load: tr.load }) : /* @__PURE__ */ u(Chat, {
 				scope,
-				page: tr.page,
-				queued: tr.page.queued || [],
+				page: tr.page || {},
+				loading: !tr.page,
+				queued: tr.page?.queued || [],
 				older: tr.older,
 				onOlder: tr.loadOlder,
 				onRetryOlder: tr.retryOlder,
 				onStep,
-				sent: sends
+				sent: sends,
+				box: dkey,
+				thinking,
+				onRetry: resend
 			}) : /* @__PURE__ */ u(Terminal, { pane: pane.data?.pane ?? null }),
 			!tool && /* @__PURE__ */ u("form", {
 				class: `composer${drag ? " drag" : ""}`,
@@ -9689,11 +9951,19 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 										size: 24
 									})
 								}),
-								/* @__PURE__ */ u("span", {
+								f.preview ? null : /* @__PURE__ */ u("span", {
 									class: "att-name",
 									children: f.name
 								}),
-								/* @__PURE__ */ u("small", { children: f.state === "up" ? t("sess.uploading") : f.state === "err" ? t("sess.notUploaded") : `${Math.max(1, Math.round(f.size / 1024))} KB` }),
+								f.state === "ok" ? null : /* @__PURE__ */ u("small", {
+									class: f.preview ? "sr" : "",
+									children: f.state === "up" ? t("sess.uploading") : t("sess.notUploaded")
+								}),
+								f.preview && f.state === "err" ? /* @__PURE__ */ u("i", {
+									class: "att-warn",
+									"aria-hidden": "true",
+									children: /* @__PURE__ */ u(Icon, { name: "warning" })
+								}) : null,
 								/* @__PURE__ */ u("button", {
 									type: "button",
 									class: "att-x",
@@ -11304,15 +11574,17 @@ function Toggle({ label, hint, on, busy, onChange }) {
 function SwitchSection({ title, part, label, icon }) {
 	const [st, setSt] = d(null);
 	const [busy, setBusy] = d(false);
+	const [want, setWant] = d(null);
 	const load = () => part.state().then(setSt, (e) => setSt({
 		ready: false,
 		why: e.message
-	}));
+	})).finally(() => setWant(null));
 	h(() => {
 		load();
 	}, []);
 	const flip = async (on) => {
 		setBusy(true);
+		setWant(on);
 		try {
 			await part.set(on);
 		} catch (e) {
@@ -11340,7 +11612,7 @@ function SwitchSection({ title, part, label, icon }) {
 			}) : /* @__PURE__ */ u(Toggle, {
 				label,
 				hint: st.why,
-				on: st.on,
+				on: want ?? st.on,
 				busy,
 				onChange: flip
 			})

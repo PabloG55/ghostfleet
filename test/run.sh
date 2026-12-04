@@ -25396,6 +25396,13 @@ if [ -d "$ROOT/web" ]; then
   #     full feed, 2085 px down a 437 px one. A send that used scrollIntoView, with a frame tall
   #     enough to scroll, turned "...it is the chat that scrolled, not the window or the frame" red
   #     ("main 82"), and the box that stopped scrolling turned "in view" red through its on-screen half.
+  #   - a message in the chat at the tap (chat-send.mjs), run against the release before it: the
+  #     send behind a 2 s server was not there ("0" bubbles, the box still holding its words), a
+  #     refused one was gone with its words ("0"), no ship at the foot, the box 12 px under its top
+  #     and 40 under its foot (74 with a home indicator), and a picture in the box read
+  #     "WhatsApp Image … .png". On this branch, the three child lists the chat used to draw turned
+  #     "...in the same element" red: Preact matches a key inside one array only, so the server's
+  #     copy was a new element and the entrance played twice.
   PHC="$(mktemp -d "$TEST_RUNS.$$.phone.XXXXXX")"
   node "$ROOT/test/helpers/phone-check.mjs" > "$PHC/out" 2> "$PHC/err"
   phcrc=$?

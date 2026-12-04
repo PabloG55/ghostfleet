@@ -38,6 +38,7 @@ import { requestArrivals } from './request-arrival.mjs';
 import { requestTyping } from './request-typing.mjs';
 import { phoneFit } from './phone-fit.mjs';
 import { sendScroll } from './send-scroll.mjs';
+import { chatSend } from './chat-send.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -48,7 +49,8 @@ const typingOnly = argv[0] === '--typing-only';
 // with a mouse: `(pointer: coarse)` moves more than the fields it is there for.
 const fitOnly = argv[0] === '--fit-only';
 const sendOnly = argv[0] === '--send-only';
-const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
+const chatOnly = argv[0] === '--chat-only';
+const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
 const US = '\x1f';
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
@@ -140,7 +142,7 @@ try {
     await open(390, 844);
     await b.call('Page.navigate', { url: srv.base + '/' });
 
-    if (arrivalOnly || typingOnly || fitOnly || sendOnly) {
+    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly) {
       await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
       await clickText('.auth-card button', 'without a passkey');
       if (fitOnly) {
@@ -150,6 +152,10 @@ try {
       } else if (sendOnly) {
         await until(() => !!document.querySelector('.app'));
         await sendScroll({ b, is, shots: process.env.SEND_SCROLL_SHOTS || '' });
+        is('no page error, anywhere on the way', '', errors.join(' | '));
+      } else if (chatOnly) {
+        await until(() => !!document.querySelector('.app'));
+        await chatSend({ b, is });
         is('no page error, anywhere on the way', '', errors.join(' | '));
       } else if (typingOnly) await requestTyping({ b, is, shots: process.env.REQUEST_TYPING_SHOTS || '' });
       else await requestArrivals({ b, is, shots: process.env.REQUEST_SHOTS || '', go: async () => {
@@ -1224,6 +1230,7 @@ try {
     } });
     await requestTyping({ b, is });
     await sendScroll({ b, is });
+    await chatSend({ b, is });
     is('no page error, anywhere on the way', '', errors.join(' | '));
     }
   }
@@ -1234,7 +1241,7 @@ try {
   try { srv?.close(); } catch {}
 }
 // Not in --fit-only: that is its own group, and the stacks are the main run's to report.
-if (!served && !fitOnly && !sendOnly && !rows.some(r => r.includes('no chrome'))) {
+if (!served && !fitOnly && !sendOnly && !chatOnly && !rows.some(r => r.includes('no chrome'))) {
   try { rows.push(...await stackChecks(), ...await realStackChecks()); }
   catch (e) { is('stack checks ran to the end', '', String(e.stack || e).split('\n').slice(0, 2).join(' ')); }
 }
