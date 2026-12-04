@@ -3157,8 +3157,17 @@ async function voiceRequest(req, res, url, ip, bearer) {
 //                      the turn's own guard (hooks), not here
 //
 // The app treats base_url as opaque (contract §0). This server makes it `<origin>` for a
-// session here and `<origin>/host/<peer key>` for one on a paired machine; the prefix is
-// stripped in requestHandler and the rest forwarded.
+// session here and `<origin>/host/<peer key>` for one on a paired machine, never ending in
+// '/' (connect.baseUrl); the prefix is stripped in requestHandler and the rest forwarded.
+//
+// An app that appends to a base ending in '/' anyway sends `<prefix>//api/connect/…`, and
+// `new URL` reads a leading '//' as an AUTHORITY: '//api/connect/agent' parses to host 'api'
+// and path '/connect/agent', a 404 from the static files with nothing to say why. So the
+// junction is folded back to one slash before anything parses the request line, the
+// /host/<key> prefix included, and nothing after that can route the two spellings apart.
+// Only the junction, and only before the app's own routes and its sign-in page: every other
+// path on this server is served as written.
+const CONNECT_SLASHES = /^(\/host\/[a-z0-9][a-z0-9-]{0,23})?\/{2,}(api\/connect\/|connect(?=[?#]|$))/;
 const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth)$/;
 const CONNECT_VIA = /^\/host\/([a-z0-9][a-z0-9-]{0,23})(\/api\/connect\/.*)$/;
 const CONNECT_BODY_CAP = 32 * 1024;            // 4000 chars of text and 8 KB of context, with room
@@ -3290,7 +3299,7 @@ async function connectExchange(body, { origin, ip }) {
   const r = connect.redeemCode({ code: body.code, client: body.client_id, redirect: body.redirect_uri, verifier: body.code_verifier });
   if (r.error) { log(`connect: token exchange refused from ${ip}: ${r.why}`); return appFail(400, 'invalid_grant', r.why); }
   const a = r.agent;
-  let minted, base = origin;
+  let minted, base = connect.baseUrl(origin);
   if (!a.host) minted = await connectMint({ client: r.client, redirect: r.redirect, agent: a }, { who: `connect/${r.client}`, ip });
   else {
     const peer = peers().peers.find(x => x.key === a.host);
@@ -3299,7 +3308,7 @@ async function connectExchange(body, { origin, ip }) {
                                       body: { client: r.client, redirect: r.redirect, agent: { sock: a.sock, session: a.session } } });
     if (!pr.status) return appFail(503, 'agent_offline', `${peer.label} did not answer (${pr.error}); connect again`, { retryable: true, retry_after_ms: 5000 });
     minted = { status: pr.status, json: pr.json };
-    base = `${origin}/host/${peer.key}`;
+    base = connect.baseUrl(origin, peer.key);
     auditAppend({ ts: now(), client: `connect/${r.client}`, ip, verb: 'connect_token', subject: `${r.client}:${a.session}`, via: 'proxy', host: peer.label,
                   result: pr.status === 200 ? 'ran' : 'refused', output: pr.status === 200 ? `minted on ${peer.label}` : String(pr.json?.error?.message || pr.status).slice(0, 300) });
   }
@@ -3475,7 +3484,7 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
   }
   if (p === '/api/connect/apps' && req.method === 'GET') {
     const hosts = await connectHosts(req);
-    const base = (c.origins || [])[0] || '';
+    const base = connect.baseUrl((c.origins || [])[0]);
     return send(res, 200, { ok: true, base_url: base,
       clients: hosts.flatMap(h => (h.reg?.clients || []).map(x => ({ id: x.id, name: x.name, host: h.label, host_key: h.key,
         ...(x.setup && base ? { setup: connect.redirectWith(x.setup, { base_url: base }) } : {}) }))),
@@ -4772,7 +4781,7 @@ function requestHandler(req, res) {
   });
 
   let url;
-  try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { ok: false, error: 'bad request line' }); }
+  try { url = new URL(String(req.url || '').replace(CONNECT_SLASHES, '$1/$2'), 'http://x'); } catch { return send(res, 400, { ok: false, error: 'bad request line' }); }
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }).end('ok\n'); return; }
 
   let c;

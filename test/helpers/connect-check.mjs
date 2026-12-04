@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
@@ -82,6 +83,36 @@ async function grant(phone, base, k, agent, over = {}) {
 const exchange = (base, code, verifier, over = {}) => request(base, 'POST', '/api/connect/token',
   { body: { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: 'toolbox', redirect_uri: REDIRECT, ...over } });
 const bearer = (tok) => ({ headers: { authorization: `Bearer ${tok}` } });
+// The path exactly as written. request() resolves its path as a URL, and a URL reads a leading
+// '//' as a host, so '//api/connect/agent' would never leave this process as itself.
+function raw(base, method, p, { headers = {}, body } = {}) {
+  const u = new URL(base), data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: u.hostname, port: u.port, path: p, method,
+      headers: { ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}), ...headers } }, (res) => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => { const text = Buffer.concat(parts).toString('utf8'); let j = null; try { j = JSON.parse(text); } catch {} resolve({ status: res.statusCode, headers: res.headers, text, json: j }); });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+// The same request with one slash and with two where base_url meets the route: every route an
+// app reaches from base_url, each with the answer it gives. What is compared is everything a
+// route decides (status, error code, agent, redirect, which page), so a doubled slash that
+// routed anywhere else differs here.
+async function slashes(base, prefix, routes) {
+  const differ = [];
+  const sig = r => JSON.stringify([r.status, r.json?.error?.code ?? r.json?.agent?.id ?? null, r.headers.location ?? null, /connect\.js/.test(r.text)]);
+  for (const [m, p, tok, body] of routes) {
+    const o = { headers: tok ? { authorization: `Bearer ${tok}` } : {}, body };
+    const one = await raw(base, m, `${prefix}/${p}`, o), two = await raw(base, m, `${prefix}//${p}`, o);
+    if (sig(one) !== sig(two)) differ.push(`${m} ${prefix}//${p.split('?')[0]} ${sig(two)}, not ${sig(one)}`);
+  }
+  return differ;
+}
 const agentOf = (base, tok, extra = {}) => request(base, 'GET', '/api/connect/agent', { headers: { ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...extra } });
 const err = (r) => r.json?.error ? [r.status, r.json.error.code] : [r.status, r.json?.text ? 'text' : null];
 async function connected(phone, base, agent) {
@@ -208,8 +239,26 @@ try {
     cli('fleet-connect', ['revoke', idD], h.env);
     is('a revoke from the terminal lands on the running server at once', [401, 'auth_revoked'], err(await agentOf(h.base, tokD)));
 
+    // ── base_url ends in no '/', and a doubled one routes as a single one (contract §0) ──
+    // An origin typed with a trailing slash is how one would get in. The second, slash-free
+    // entry keeps the Origin check every POST here passes through.
+    const cfg0 = json(h.config);
+    fs.writeFileSync(h.config, JSON.stringify({ ...cfg0, origins: [`${h.origin}/`, h.origin] }));
+    const xE = await connected(phone, h.base, { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' });
+    const appsE = await phone.api(h.base, 'GET', '/api/connect/apps');
+    const setupE = new URL(appsE.json?.clients?.[0]?.setup || 'x:').searchParams.get('base_url');
+    is('base_url never ends in "/": the token exchange, Settings, and the setup link', [h.origin, h.origin, h.origin], [xE.base_url, appsE.json?.base_url, setupE]);
+    fs.writeFileSync(h.config, JSON.stringify(cfg0));
+    const tokE = xE.access_token || '';
+    const differ = await slashes(h.base, '', [['GET', 'api/connect/agent', tokE], ['GET', 'api/connect/agent', ''], ['GET', 'api/connect/turns/t_missing', tokE],
+      ['GET', 'api/connect/nope', tokE], ['POST', 'api/connect/token', '', { grant_type: 'authorization_code', code: 'x', code_verifier: 'y', client_id: 'toolbox', redirect_uri: REDIRECT }],
+      ['GET', 'connect' + query(pkce())]]);
+    const delE = await raw(h.base, 'DELETE', '//api/connect/token', bearer(tokE));
+    is('a doubled slash before api/connect routes exactly as one: every route, and a sign-out through it lands', [[], 204, [401, 'auth_revoked']],
+       [differ, delE.status, err(await agentOf(h.base, tokE))]);
+
     // ── the store ──
-    const minted = [tokA, tokB, tokC, tokD];
+    const minted = [tokA, tokB, tokC, tokD, tokE];
     is('no token is stored or logged anywhere in plaintext', false, minted.some(t => holds(h.dir, t)));
     const tf2 = json(tf);
     is('the store holds hashes, readable by the owner only', [true, '600', '700'],
@@ -287,6 +336,20 @@ try {
     is('Settings on the box lists the paired host\'s token', ['billing-svc', 'api-fix'], [remote?.host, remote?.session]);
     is('...and revokes it there', 200, (await phone.api(box.base, 'POST', '/api/connect/apps/revoke', { id: remote?.id, host: 'billing-svc' })).status);
     is('...which is 401 through the box', [401, 'auth_revoked'], err(await via(tok2)));
+
+    // base_url through the box: no trailing '/' from an origin typed with one, and a doubled
+    // slash after /host/<key> forwarded as a single one.
+    const box0 = json(box.config);
+    fs.writeFileSync(box.config, JSON.stringify({ ...box0, origins: [`${box.origin}/`, box.origin] }));
+    const xV = await connected(phone, box.base, { host: 'billing-svc', sock: 'cf-personal-acme-web', session: 'api-fix' });
+    fs.writeFileSync(box.config, JSON.stringify(box0));
+    is('through the box, base_url never ends in "/" either', `${box.origin}/host/billing-svc`, xV.base_url);
+    const tokV = xV.access_token || '';
+    const differV = await slashes(box.base, '/host/billing-svc', [['GET', 'api/connect/agent', tokV], ['GET', 'api/connect/agent', ''],
+      ['GET', 'api/connect/turns/t_missing', tokV], ['GET', 'api/connect/nope', tokV]]);
+    const delV = await raw(box.base, 'DELETE', '/host/billing-svc//api/connect/token', bearer(tokV));
+    is('through the box, a doubled slash after /host/<key> is forwarded as one, and a sign-out through it lands', [[], 204, [401, 'auth_revoked']],
+       [differV, delV.status, err(await via(tokV))]);
 
     // The paired host gone: retryable, and not a reason for the app to drop its token.
     const tok3 = (await connected(phone, box.base, { host: 'billing-svc', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;
