@@ -244,7 +244,13 @@ async function scenario(name, run, { desktop = false, wide = false, open = null,
     b = desktop ? await launch({ width: 1280, height: 800, scale: 1 })
                 : await launch({ width: 390, height: 844, scale: 2, mobile: true });
     if (!desktop) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    if (reduce) await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    // THE MOTION PREFERENCE IS SET BOTH WAYS, NEVER INHERITED. A macOS runner's Chrome reports
+    // reduced motion, so a scenario that left it alone ran there as `arrives-reduced` does: the
+    // answer simply there and the ship gone with the turn, which is right for a reader who asked
+    // for less motion and read as five failures of the motion this scenario is about. Chrome with
+    // --force-prefers-reduced-motion reproduces it row for row (phone-check.mjs's skeleton pulse
+    // was bitten the same way).
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' }] });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: INIT() });
     await b.call('Page.navigate', { url: `${d.base}/#/p/${PROJECT}/s/${SESSION}` });
     const chat = () => b.evaluate(() => { const c = document.querySelector('.chat'); return c ? c.textContent : ''; });
