@@ -80,7 +80,16 @@ try {
     };
   });
   const composer = () => b.evaluate(() => { const c = document.querySelector('.session > .composer'); if (!c) return null; const r = c.getBoundingClientRect(); return { top: Math.round(r.top), h: Math.round(r.height) }; });
-  const speakLabel = () => b.evaluate(() => document.querySelector('.speak-btn')?.getAttribute('aria-label') || '');
+  // Voice mode is in the session's More (the composer's mic records a voice note): turned on from
+  // there, and while it is on the mic is its off switch and says so.
+  const speakLabel = () => b.evaluate(() => document.querySelector('.composer .mic-btn')?.getAttribute('aria-label') || '');
+  const voiceMode = async () => {
+    await b.evaluate(() => { document.querySelector('.sess-head .more-btn')?.click(); return null; });
+    await until(() => b.evaluate(() => !!document.querySelector('.menu .voice-mode')), 3000);
+    await b.evaluate(() => { document.querySelector('.menu .voice-mode')?.click(); return null; });
+  };
+  const voiceOff = () => b.evaluate(() => { document.querySelector('.composer .mic-btn')?.click(); return null; });
+  const OFF = 'Voice note: hold to record', ON = 'Turn voice mode off';
 
   async function fresh(size) {
     await b.call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: size.scale, mobile: size.touch });
@@ -96,7 +105,7 @@ try {
     }), 10000);
     await sleep(300);
     await b.evaluate(() => { location.hash = '#/p/acme-api/s/types'; return null; });
-    await until(() => b.evaluate(() => !!document.querySelector('.speak-btn')), 8000);
+    await until(() => b.evaluate(() => !!document.querySelector('.composer .mic-btn')), 8000);
     await sleep(400);
   }
   async function step(name, fn) {
@@ -108,10 +117,10 @@ try {
     await step(`${at} · the sheet`, async () => {
       await fresh(size);
       const before = await composer();
-      await b.evaluate(() => { document.querySelector('.speak-btn').click(); return null; });
+      await voiceMode();
       // ...and once its slide-up (ui.css sheet-up, 0.22 s) has finished, or the anchor is mid-flight.
       const s = (await until(sheet, 4000)) && (await sleep(450), await sheet());
-      is(`${at} · speak mode on a machine that cannot hear opens the voice sheet`, true, !!s);
+      is(`${at} · voice mode on a machine that cannot hear opens the voice sheet`, true, !!s);
       is(`${at} · ...titled with the machine it is about`, 'Voice isn’t set up on laptop', (s && s.title) || '');
       is(`${at} · ...saying why it cannot hear`, true, /no whisper\.cpp on this machine/.test((s && s.text) || ''));
       is(`${at} · ...and its reason without the command glued on`, false, /no whisper\.cpp on this machine — run:/.test((s && s.text) || ''));
@@ -130,21 +139,21 @@ try {
     await step(`${at} · closing it`, async () => {
       await b.evaluate(() => { [...document.querySelectorAll('.voice-setup footer button')].find(x => x.textContent.trim() === 'Close')?.click(); return null; });
       is(`${at} · Close takes the sheet away`, true, !!(await until(async () => !(await sheet()), 3000)));
-      is(`${at} · ...and turns speak mode back off, rather than on and deaf`, 'Speak mode', await until(async () => ((await speakLabel()) === 'Speak mode' ? 'Speak mode' : null), 3000));
+      is(`${at} · ...and turns voice mode back off, rather than on and deaf`, OFF, await until(async () => ((await speakLabel()) === OFF ? OFF : null), 3000));
       is(`${at} · ...having listened to nothing`, 0, await b.evaluate(() => window.__rec.starts));
     });
     await step(`${at} · choosing dictation`, async () => {
-      await b.evaluate(() => { document.querySelector('.speak-btn').click(); return null; });
+      await voiceMode();
       await until(sheet, 4000);
       await b.evaluate(() => { [...document.querySelectorAll('.voice-setup footer button')].find(x => /dictation/.test(x.textContent))?.click(); return null; });
       is(`${at} · choosing the device's dictation listens with it`, true, !!(await until(() => b.evaluate(() => window.__rec.starts >= 1), 3000)));
-      is(`${at} · ...with speak mode on`, 'Turn speak mode off', await speakLabel());
-      await b.evaluate(() => { document.querySelector('.speak-btn').click(); return null; });
+      is(`${at} · ...with voice mode on`, ON, await speakLabel());
+      await voiceOff();
       await sleep(200);
-      await b.evaluate(() => { document.querySelector('.speak-btn').click(); return null; });
+      await voiceMode();
       await sleep(500);
       is(`${at} · ...and, chosen once, it is not asked again on this page`, false, !!(await sheet()));
-      await b.evaluate(() => { document.querySelector('.speak-btn').click(); return null; });
+      await voiceOff();
     });
   }
 } catch (e) {

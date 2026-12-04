@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 926cb2e197ca
+// CLIENT-HASH: bd25c0dd524a
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -521,7 +521,16 @@
 // shows the agent it runs and a switch still waiting on its turn. One new fixture (models.json).
 // A phone on an older client has no Switch agent entry until it is relaunched; the switch itself
 // is fleet-model's, so it loses nothing else.
-const VERSION = 'ghostfleet-v131';
+// v132 puts a sent message in the chat at the tap (web/ui/outbox.js): the box clears at once, the
+// server's copy takes the message's place without a redraw, and a refused one stays, said not
+// sent, with Retry. The agent at work is its ship at the foot of the chat; the box sits centred
+// in its bar with the home indicator's inset counted once; a picture in the box is its thumbnail.
+// The mic records a voice note, held like a messenger's: release sends it, up locks it, left
+// throws it away, a tap says how. The machine hears it (/api/voice/hear) and its words go as an
+// ordinary message; speak mode is More's "Voice mode" now.
+// A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
+// as before; it loses nothing else.
+const VERSION = 'ghostfleet-v132';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

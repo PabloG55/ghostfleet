@@ -8,7 +8,7 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
     for (let i = 0; i < 80; i++) { if (await b.evaluate(fn, ...args)) return true; await sleep(100); }
     return false;
   };
-  const rects = () => b.evaluate(() => ['.session > .tabs', '.session > .chat', '.session > .composer', '.composer .speak-btn', '.composer button[type=submit]'].map(s => {
+  const rects = () => b.evaluate(() => ['.session > .tabs', '.session > .chat', '.session > .composer', '.composer .mic-btn', '.composer button[type=submit]'].map(s => {
     const r = document.querySelector(s)?.getBoundingClientRect();
     return r ? [r.x, r.y, r.width, r.height].map(x => Math.round(x * 100) / 100) : null;
   }));

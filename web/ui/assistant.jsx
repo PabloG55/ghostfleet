@@ -281,7 +281,9 @@ function useAboveComposers(ref) {
       if (!d.height) return;
       put('--launch-h', `${Math.round(d.height)}px`);
       const under = [];
-      for (const c of app.querySelectorAll('.composer')) {
+      // Voice mode's pill floats over its composer, out of the box's flow: it is measured too, or
+      // the button lies across its Stop.
+      for (const c of app.querySelectorAll('.composer, .composer > .speak-state')) {
         if (!watched.has(c)) { watched.add(c); ro.observe(c); }
         const r = c.getBoundingClientRect();
         if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);

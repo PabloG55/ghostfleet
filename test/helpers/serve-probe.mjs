@@ -284,6 +284,13 @@ if (phase === 'jarvisswitch') {
   row('voice.hear.noToken', await request(base, 'POST', '/api/voice/hear', { body: wav, contentType: 'audio/wav' }));
   row('voice.hear', await a.api(base, 'POST', '/api/voice/hear', wav, { contentType: 'audio/wav' }));
   row('voice.hear.text', await a.api(base, 'POST', '/api/voice/hear', Buffer.from('this is not audio at all, only text wearing a header'), { contentType: 'audio/wav' }));
+  // A voice note is as long as Telegram's may be (fleet-serve HEAR_BODY_CAP): a WAV of the same
+  // header over 5 MB of silence, 2 min 44 s, past the 4 MB that bounded speak mode's utterances.
+  // Nothing past the 20 MB is sent: the daemon refuses it mid-upload, the request dies with the
+  // socket, and every row after it here came back empty. The client stops a note at ten minutes,
+  // 19.2 MB, so it never sends one.
+  const wavOf = (bytes) => { const h = Buffer.from(wav.subarray(0, 44)); h.writeUInt32LE(36 + bytes, 4); h.writeUInt32LE(bytes, 40); return Buffer.concat([h, Buffer.alloc(bytes)]); };
+  row('voice.hear.long', await a.api(base, 'POST', '/api/voice/hear', wavOf(5 * 1024 * 1024), { contentType: 'audio/wav' }));
   row('projects', await a.api(base, 'GET', '/api/projects?rollup=0'));
   row('speak', await a.api(base, 'POST', '/api/speak', { text: 'Hello from the fleet.' }));
 }

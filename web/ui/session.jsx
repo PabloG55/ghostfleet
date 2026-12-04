@@ -14,6 +14,9 @@ import { useTranscript } from './transcript.js';
 import { useReading, toggleRead, stopRead, useSpeakMode } from './chatvoice.js';
 import { draftKey, draftText, draftFiles, lostFiles, keepDraft, seenLost, sentDraft } from './drafts.js';
 import { useWake, ASLEEP_FAILED } from './wake.jsx';
+import { outbox, onOutbox, post, retry, reconcile, settle, fill, discard, wasNote } from './outbox.js';
+import { hearNote } from './voice.js';
+import { useVoiceNote, keepNoteAudio, noteAudio, forgetNoteAudio, mmss } from './voicenote.jsx';
 import { SwitchAgent } from './switch.jsx';
 
 // Claude's dialog speaks English; the buttons say what pressing them does.
@@ -100,6 +103,47 @@ function keyed(msgs) {
   return msgs.map((m) => { const k = `${m.ts}:${m.role}`; const n = seen.get(k) || 0; seen.set(k, n + 1); return [`${k}:${n}`, m]; });
 }
 
+// One of the owner's messages not yet in the transcript: sending, accepted, or not sent. The same
+// shape as a message that has landed (the play button's room is held, unseen), so the server's copy takes
+// its place without a pixel moving.
+// A plain element and not a component, of the same shape as the server's copy: the copy keeps
+// this one's key, so Preact patches the SAME node (an animation under way carries on) instead of
+// swapping one element type for another.
+const ENTER_MS = 600;
+// A voice note's mark, beside the time: on the note while it is heard and sent, and on the server's
+// copy that takes its place, so confirming it moves nothing.
+const noteMark = () => <span class="note-mark" title={t('chat.voiceNote')}><Icon name="mic" label={t('chat.voiceNote')} /></span>;
+function mine(item, who, onRetry) {
+  const failed = item.state === 'failed';
+  // Its words are not back yet: the bubble says it is being heard (a shimmer while it is, still when
+  // it could not be), and how long it is. The words take the line's place when they arrive.
+  const unheard = item.voice && !item.message;
+  return (
+    <div key={item.id} data-k={item.id} class={`msg me${item.state === 'sending' ? ' sending' : ''}${failed ? ' failed' : ''}${item.voice ? ' note' : ''}${Date.now() - item.at < ENTER_MS ? ' enter' : ''}`}>
+      <div class="who">
+        {failed ? <><span class="unsent" role="status">{t(unheard ? 'chat.noteUnheard' : 'sess.notSent')}</span>
+          <button type="button" class="link-btn retry" onClick={() => onRetry(item.id)}>{t('sess.retry')}</button></>
+          : <>{who}{item.voice ? noteMark() : null}<span class="when">{item.state === 'sending' ? t(unheard ? 'chat.noteHearing' : 'sess.sending') : sinceTs(Math.floor(item.at / 1000))}</span></>}
+        <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>
+      </div>
+      <div class="bubble">{unheard
+        ? <p key="wait" class={`plain note-wait${failed ? '' : ' shimmer'}`}><Icon name="mic" /> {t('chat.voiceNote')} · {mmss((item.secs || 0) * 1000)}</p>
+        : <p key="words" class={`plain${item.voice ? ' note-words' : ''}`}>{item.message}</p>}</div>
+    </div>
+  );
+}
+
+// THE AGENT AT WORK, where its answer will appear: the ship under way on its dotted water. Its
+// slot is always the chat's last row, drawn or empty, so showing it and taking it away move
+// nothing above.
+function Thinking({ on }) {
+  return (
+    <div class={`thinking${on ? ' on' : ''}`} role="status">
+      {on ? <><span class="thinking-ship" aria-hidden="true"><Ship state="working" size={40} /></span><span class="sr">{t('sess.thinking')}</span></> : null}
+    </div>
+  );
+}
+
 // Waiting is drawn as the shape of a conversation, without words — the phone's rule. A read that
 // FAILED says so in one line, why and that it is being asked again, because a skeleton that never
 // resolves is exactly the "it does not load until I send" this was reported as.
@@ -125,7 +169,7 @@ const OLDER_NEAR_PX = 240;
 const SWIPE_NEXT = 60, EDGE = 24;
 
 // `author(message)` is an app's slot: who wrote a prompt. Without it, every prompt is an instruction.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0 }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -136,6 +180,24 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const swipe = useRef(null);
   const msgs = page.messages || [];
   const rows = keyed(msgs);
+  const { waiting, confirmed, alias } = reconcile(boxKey, rows, queued);
+  useLayoutEffect(() => { settle(boxKey, confirmed); });
+  // Where the server's copy confirmed a message of ours, it keeps that message's key.
+  const keyOf = (k) => alias.get(k) || k;
+  const enterOf = (k) => { const id = alias.get(k); return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? ' enter' : ''; };
+  const who = author({ role: 'user' }) || t('sess.instruction');
+  // ONE TYPED INTO A RUNNING TURN is read by the agent at its next step and may never come back as
+  // a message of the owner's. It stays after what the chat held when the server took it, so the
+  // answer that follows goes below it, as it would have for the server's own copy.
+  const anchors = useRef(new Map());
+  const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : '';
+  const after = new Map(), atEnd = [];
+  for (const it of waiting) {
+    if (it.into && !anchors.current.has(it.id)) anchors.current.set(it.id, tail);
+    const a = anchors.current.get(it.id);
+    if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...(after.get(a) || []), it]);
+    else atEnd.push(it);
+  }
   const last = rows.length ? rows[rows.length - 1][0] : '';
   const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; };
   const rememberReader = (box) => {
@@ -232,8 +294,11 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
                           <button class="link" onClick={() => { measure(); onRetryOlder(); }}>{t('sess.older')}</button></div>
           : null)
         : msgs.length ? <p class="start muted center">{t('chat.start')}</p> : null}
-      {!msgs.length ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
-      {rows.map(([k, m]) => {
+      {!msgs.length && !waiting.length && !loading ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
+      {/* ONE LIST, so a key can move within it: Preact matches keys inside one array only, and
+          the server's copy of a message comes in among the rows while the message it replaces
+          stood at the end. Three arrays would redraw it. */}
+      {[...rows.map(([k, m]) => {
         if (m.role === 'tools') {
           const tools = m.tools || [];
           const names = [...new Set(tools.map(x => x.name))];
@@ -244,25 +309,32 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
             </details>
           );
         }
-        return (
-          <div key={k} data-k={k} class={`msg ${m.role === 'user' ? 'me' : 'ai'}`}>
+        const row = (
+          <div key={keyOf(k)} data-k={keyOf(k)} class={`msg ${m.role === 'user' ? 'me' : 'ai'}${enterOf(k)}`}>
             <div class="who">
               {m.role === 'user'
-                ? <>{author(m) || t('sess.instruction')}</>
+                ? <>{author(m) || t('sess.instruction')}{wasNote(keyOf(k)) ? noteMark() : null}</>
                 : 'Claude'}
               <span class="when">{sinceTs(m.ts)}</span>
               <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.text)} />
             </div>
-            <div class="bubble">{m.role === 'user' ? <p class="plain">{m.text}</p> : <Markdown text={m.text} />}</div>
+            <div class="bubble">{m.role === 'user' ? <p key="words" class={`plain${wasNote(keyOf(k)) ? ' note-words' : ''}`}>{m.text}</p> : <Markdown text={m.text} />}</div>
           </div>
         );
-      })}
-      {queued.map((q, i) => (
-        <div key={`q${i}`} class="msg me pending">
-          <div class="who">{t('sess.queuedMsg')}</div>
-          <div class="bubble"><p class="plain">{q.text}</p></div>
-        </div>
-      ))}
+        const own = after.get(keyOf(k));
+        return own ? [row, ...own.map(it => mine(it, who, onRetry))] : [row];
+      }).flat(),
+      ...queued.map((q, i) => {
+        const k = `q:${q.at}:${String(q.text || '').replace(/\s+/g, ' ').trim()}`;
+        return (
+          <div key={alias.get(k) || `q${i}`} class="msg me pending">
+            <div class="who">{t('sess.queuedMsg')}<span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span></div>
+            <div class="bubble"><p class="plain">{q.text}</p></div>
+          </div>
+        );
+      }),
+      ...atEnd.map(it => mine(it, who, onRetry))]}
+      <Thinking on={thinking} />
     </div>
   );
 }
@@ -536,6 +608,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const sentAt = useRef(0);
   // How many messages this screen has sent: each one takes the chat to its end (Chat's `sent`).
   const [sends, setSends] = useState(0);
+  // The messages being sent (outbox.js), drawn again whenever that list changes.
+  const [, outboxTick] = useState(0);
+  useEffect(() => onOutbox(() => outboxTick(n => n + 1)), []);
   const statusNow = useRef('unknown');
   const quietRef = useRef(quiet); quietRef.current = quiet;
   const tr = useTranscript(fleet, project, name, () => !quietRef.current &&
@@ -589,12 +664,56 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       else if (r.into) toast(t('sess.intoTurn'), '');
       refresh();
       return r;
-    } catch (e) {
-      if (e.body?.changed) { toast(t('sess.changed'), 'bad'); pane.reload(); }
-      else if (tool === 'fleet_wake' || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
-      else toast(e.message, 'bad');
-      return null;
-    } finally { setBusy(false); }
+    } catch (e) { refused(tool, e); return null; } finally { setBusy(false); }
+  };
+  const refused = (tool, e) => {
+    if (e.body?.changed) { toast(t('sess.changed'), 'bad'); pane.reload(); }
+    else if (tool === 'fleet_wake' || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
+    else toast(e.message, 'bad');
+  };
+  // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and
+  // sent while this one is still going. The message is in the outbox before the request leaves.
+  const sender = (message, after) => async () => {
+    try {
+      const r = await fleet.act('fleet_send', { project, session: name, ...(after ? { prompt: message, after_turn: true } : { prompt: message }) }, {});
+      if (r.queued === 'question') toast(t('sess.queuedQ'), '');
+      else if (r.queued) toast(t('sess.queuedTurn'), '');
+      else if (r.into) toast(t('sess.intoTurn'), '');
+      sentAt.current = Date.now();
+      refresh();
+      return r;
+    } catch (e) { refused('fleet_send', e); return null; }
+  };
+  const deliver = (message, after = false) => {
+    const sent = post(dkey, { message, after, page: tr.page }, sender(message, after));
+    sentAt.current = Date.now(); setSends(n => n + 1);
+    return sent.done;
+  };
+  const resend = (id) => {
+    const it = outbox(dkey).find(i => i.id === id);
+    if (it) retry(dkey, id, tr.page, it.voice ? noteRun : sender(it.message, it.after));
+  };
+  // A VOICE NOTE: in the chat at once, heard by the machine, then sent as the words it heard — an
+  // ordinary message, in its turn among the others (the outbox sends one at a time, in order). Its
+  // sound is let go the moment its words are back. One the machine could not hear stays, with its
+  // sound, as not sent; Retry hears it again.
+  const noteRun = async (it) => {
+    let text = it.message;
+    if (!text) {
+      const wav = noteAudio(it.id);
+      if (!wav) return null;
+      try { text = String(await hearNote(wav) || '').trim(); }
+      catch (e) { if (!e.shown) toast(t('voice.transcribeFailed', { why: e.message }), 'bad'); return null; }
+      forgetNoteAudio(it.id);
+      if (!text) { discard(dkey, it.id); toast(t('chat.noteEmpty'), ''); return {}; }
+      fill(dkey, it.id, text);
+    }
+    return sender(text, false)();
+  };
+  const sendNote = ({ wav, secs }) => {
+    const sent = post(dkey, { message: '', voice: true, secs, page: tr.page }, noteRun);
+    keepNoteAudio(sent.id, wav);
+    sentAt.current = Date.now(); setSends(n => n + 1);
   };
   const answer = async (text, noEnter) => {
     if (!canAnswer || answering.current || !prompt) return;
@@ -628,8 +747,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const scope = `${project}/${name}`;
   const speakMode = useSpeakMode({
     scope, page: tr.page, status: st,
-    send: async (text) => { const r = await act('fleet_send', { prompt: text }); if (r) { sentAt.current = Date.now(); setSends(n => n + 1); } return !!r; },
+    send: (text) => deliver(text),
   });
+  const composerRow = useRef(null);
+  const note = useVoiceNote({ row: composerRow, onSend: sendNote, voiceOn: speakMode.on, onVoiceOff: speakMode.toggle });
   useEffect(() => () => stopRead(scope), [scope]);
   // Each file goes up as soon as it is picked, so "Send" only sends the words that name them.
   const addFiles = (list) => {
@@ -656,7 +777,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   useEffect(() => () => clearTimeout(hold.current.timer), []);
   // after: the composer's "send after this turn" (the Send button held, or right-clicked). A plain
   // send to a working session goes INTO its turn (bin/fleet-send), so holding it is the choice.
-  const sendDraft = async (after = false) => {
+  const sendDraft = (after = false) => {
     if (prompt) { showRequest(); return; }
     if (st === 'limit') return;
     const text = draft.trim();
@@ -665,13 +786,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     const list = ready.map(f => `- ${f.path}`).join('\n');
     const message = !ready.length ? text
       : `${text || t('sess.attaching', { n: ready.length })}\n\n${t('sess.attached', { n: ready.length })}:\n${list}`;
-    const r = await act('fleet_send', after ? { prompt: message, after_turn: true } : { prompt: message });
-    if (r) {
-      sentAt.current = Date.now(); typing.current = false; setSends(n => n + 1);
-      for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
-      sentDraft(dkey); setDraftState(''); setLost(0);
-      if (mounted.current) setFilesState([]);
-    }
+    // The box empties and the message is in the chat now; from here the outbox holds the words.
+    typing.current = false;
+    deliver(message, after);
+    for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
+    sentDraft(dkey); setDraftState(''); setLost(0); setFilesState([]);
   };
 
   const stop = (reclaim) => setConfirm({
@@ -685,6 +804,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   });
 
   const parked = st === 'parked';
+  // Under way: the session says so, or a message of ours is on its way to it or has just been
+  // taken and the card has not caught up. Never while it waits on the person.
+  const pending = outbox(dkey);
+  const thinking = !prompt && !['limit', 'asleep', 'lost', 'need-you'].includes(st)
+    && (st === 'working' || st === 'starting' || pending.some(i => i.state === 'sending' || (i.state === 'sent' && Date.now() - i.at < 15000)));
   return (
     <section class="session">
       <header class={`sess-head${embedded ? ' embedded' : ''}`}>
@@ -782,6 +906,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                     fleet-model has nothing to move in an asleep or lost one. */}
                 {card && fleet.models && can('fleet_model') && !card.exited && !['asleep', 'lost'].includes(st)
                   ? <button onClick={() => { setMenu(false); setSwitchOpen(true); }}><Icon name="swap" /> {t('sess.switchAgent')}</button> : null}
+                {/* Speak mode, as it always was: it listens, sends what it heard, reads the answer
+                    and listens again. The composer's mic records a voice note instead. */}
+                <button class="voice-mode" aria-pressed={speakMode.on} onClick={() => { setMenu(false); speakMode.toggle(); }}>
+                  <Icon name="mic" /> {speakMode.on ? t('chat.speakOff') : t('chat.speak')}</button>
                 {can('gfw_label') ? <button onClick={() => { setMenu(false); setLabelEdit(card?.label || ''); }}><Icon name="tag" /> {t('sess.setLabel')}</button> : null}
                 {can('gfw_schedule') ? <button onClick={() => { setMenu(false); setSchedOpen(true); }}><Icon name="clock" /> {t('sess.schedule')}</button> : null}
                 {/* The schedule's × rides in its chip, which a phone does not draw (above), so its
@@ -823,9 +951,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />
       </div>
       {tool ? <ToolPanel key={tool} project={project} session={name} kind={tool} quiet={quiet} onUnavailable={embedded ? () => setLocalTool(null) : null} /> : tab === 'chat'
-        ? (!tr.page ? <ChatLoading load={tr.load} />
-            : <Chat scope={scope} page={tr.page} queued={tr.page.queued || []} older={tr.older} onOlder={tr.loadOlder}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} />)
+        ? (!tr.page && !pending.length ? <ChatLoading load={tr.load} />
+            : <Chat scope={scope} page={tr.page || {}} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
@@ -842,14 +970,18 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
             {files.map(f => (
               <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name}>
                 {f.preview ? <img src={f.preview} alt="" /> : <i class="att-ico"><Icon name="file" size={24} /></i>}
-                <span class="att-name">{f.name}</span>
-                <small>{f.state === 'up' ? t('sess.uploading') : f.state === 'err' ? t('sess.notUploaded') : `${Math.max(1, Math.round(f.size / 1024))} KB`}</small>
+                {/* A picture says what it is: its name and size are noise beside it. A file
+                    cannot, so it keeps a short name. Uploading and a failed upload are drawn on
+                    the tile (ui.css), and said to a screen reader. */}
+                {f.preview ? null : <span class="att-name">{f.name}</span>}
+                {f.state === 'ok' ? null : <small class={f.preview ? 'sr' : ''}>{f.state === 'up' ? t('sess.uploading') : t('sess.notUploaded')}</small>}
+                {f.preview && f.state === 'err' ? <i class="att-warn" aria-hidden="true"><Icon name="warning" /></i> : null}
                 <button type="button" class="att-x" aria-label={t('sess.remove', { name: f.name })} onClick={() => dropFile(f.id)}><Icon name="close" /></button>
               </span>
             ))}
           </div>
         ) : null}
-        <div class="composer-row">
+        <div class="composer-row" ref={composerRow}>
           <button type="button" class="cbtn attach-btn" onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
@@ -873,9 +1005,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
             {t(prompt ? (canAnswer ? 'sess.answerRequest' : 'sess.viewRequest') : 'sess.viewLimit')}
           </button> : null}
           </div>
-          <button type="button" class={`cbtn speak-btn${speakMode.on ? ' on' : ''}`} aria-pressed={speakMode.on}
-                  aria-label={speakMode.on ? t('chat.speakOff') : t('chat.speak')} title={speakMode.on ? t('chat.speakOff') : t('chat.speak')}
-                  onClick={speakMode.toggle}><Icon name="mic" size={24} /></button>
+          {note.mic}
           {/* HELD, OR RIGHT-CLICKED, IT ASKS WHEN. A tap sends at once, into the running turn
               when there is one; the choice of waiting for that turn to end opens as a sheet over
               the screen (a modal on a desk), never as something inline that would move the
@@ -892,8 +1022,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                    onTouchEnd={(e) => { if (hold.current.fired) e.preventDefault(); }}
                    onContextMenu={(e) => { e.preventDefault(); clearTimeout(hold.current.timer); if (!sendOff) { hold.current.fired = true; openSendMenu(); } }}
                    onClick={(e) => { if (hold.current.fired) { e.preventDefault(); hold.current.fired = false; } }} />
+          {note.strip}
         </div>
-        <p class="speak-state muted small" role="status" aria-live="polite">{speakMode.on ? t(STATE_KEY[speakMode.phase] || 'chat.speakListening') : ''}</p>
+        {/* VOICE MODE SAYS IT IS ON, AND HOW TO STOP IT, over the bar: it is in More now, so the
+            screen has to say what it is doing without the mic to say it. */}
+        {speakMode.on ? <div class="speak-state small"><span class="vm-dot" aria-hidden="true" /><b>{t('chat.speak')}</b>
+          <span class="muted" role="status" aria-live="polite">{t(STATE_KEY[speakMode.phase] || 'chat.speakListening')}</span>
+          <button type="button" class="link-btn vm-stop" onClick={speakMode.toggle}>{t('chat.speakStop')}</button></div> : null}
       </form>}
 
       {confirm ? <Confirm {...confirm} onClose={() => setConfirm(null)} /> : null}
