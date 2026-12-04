@@ -27,7 +27,9 @@
 //                      and the lead's, and counts the rest)
 //
 //   fleet-know describe <project> "<one line>"            what the project is
-//   fleet-know decide <project> "<decision>" [--why "…"] [--supersedes <id>]
+//   fleet-know decide <project> "<decision>" [--words "<verbatim>"] [--why "…"] [--supersedes <id>]
+//                                      --words keeps what the owner said beside the paraphrase,
+//                                      and with it the paraphrase may be left out
 //                                      a decision, stated; --supersedes closes the old one (the
 //                                      page prints each id), which stays readable with --at
 //   fleet-know fact <project> <key> <value>               a keyed fact; a new value closes the old
@@ -72,7 +74,7 @@ for (let i = 0; i < args.length; i++) {
   const x = args[i];
   if (x === '--json' || x === '--check' || x === '--off' || x === '--no-sync' || x === '--trusted' || x === '--all' || x === '--purge' || x === '--dry-run') flags[x.slice(2)] = true;
   else if (x === '-h' || x === '--help') flags.help = true;
-  else if (['--at', '--known-at', '--why', '--profile', '--scope', '--quote', '--supersedes', '--reason', '--since', '--until', '--via'].includes(x)) { flags[x.slice(2)] = args[++i]; if (flags[x.slice(2)] === undefined) die(`${x} needs a value`); }
+  else if (['--at', '--known-at', '--why', '--profile', '--scope', '--quote', '--supersedes', '--words', '--reason', '--since', '--until', '--via'].includes(x)) { flags[x.slice(2)] = args[++i]; if (flags[x.slice(2)] === undefined) die(`${x} needs a value`); }
   else if (x === '--') { pos.push(...args.slice(i + 1)); break; }
   else if (x.startsWith('--')) die(`unknown option ${x} (fleet-know --help)`);
   else pos.push(x);
@@ -281,7 +283,7 @@ switch (verb) {
     break;
   }
   case 'decide': {
-    if (!pos[1] || !pos[2]) die('decide <project> "<decision>" [--why "<why>"] [--supersedes <id>]');
+    if (!pos[1] || (!pos[2] && !flags.words)) die('decide <project> "<decision>" [--words "<verbatim>"] [--why "<why>"] [--supersedes <id>]');
     const p = target(pos[1]), old = flags.supersedes;
     // Said here rather than left to the fold, which can only ignore it: the writer would then
     // believe the old decision had closed while the page went on showing it.
@@ -293,7 +295,7 @@ switch (verb) {
       if (!K.decisionsHolding(v.g, hit.id).some(d => d.id === old)) die(`nothing recorded: decision ${old} is already closed`, 1);
       if (!K.outranks(myAuthority(), K.attr(n, 'authority'))) die(`nothing recorded: decision ${old} is the ${K.attr(n, 'authority')}'s word, and this is a ${myAuthority()}'s`, 1);
     }
-    const ev = writeTo(p, 'decision', { text: pos.slice(2).join(' '), why: flags.why, source: 'stated', supersedes: old });
+    const ev = writeTo(p, 'decision', { text: pos.slice(2).join(' '), words: flags.words, why: flags.why, source: 'stated', supersedes: old });
     out(`recorded the decision for ${pos[1]} (${ev.id})${old ? `; ${old} no longer holds, and --at still reads it` : ''}`, { id: ev.id, supersedes: old });
     break;
   }
