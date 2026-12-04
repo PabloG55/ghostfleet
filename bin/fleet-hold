@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# fleet-hold — a PR the owner said must not go in yet, in the owner's own words.
+#
+#   fleet-hold add [<owner/name>] <PR number> "<the owner's words>" [--branch <name>]
+#   fleet-hold list
+#   fleet-hold release [<owner/name>] <PR number>        THE OWNER ONLY
+#
+# The repo defaults to the GitHub remote of the checkout you are in. Holds are machine-wide
+# (~/.config/ghostfleet/holds.json, 0600), because a lead in any profile can merge. While one is
+# active, hooks/fleet-guard.sh refuses an agent's merge of that PR, a push of its branch onto
+# staging or main, and a deploy from a checkout on that branch; the briefing prints it.
+#
+# WHY A COMMAND AND NOT A DECISION: the owner's "local for now, I want to see it first" was
+# recorded as a paraphrase that lost the second half, the lead then read the rest as WHERE the
+# feature runs, listed its PR to merge on green, and nothing between the record and `gh pr merge`
+# looked. A hold keeps the sentence whole and sits in front of the tool.
+#
+# WHY AN AGENT CANNOT RELEASE ONE. Claude Code runs PreToolUse hooks for the tool calls the MODEL
+# makes, and not for a command a person types: neither their own terminal nor a `!` line in a
+# Claude prompt. The guard refuses every Bash tool call that runs `fleet-hold release`, so the
+# model's is stopped before it starts, and the owner's, in either place, never reaches the guard.
+# `add` will not replace a hold that exists, so a hold cannot be weakened by adding it again.
+# This command does not check who is calling: a `!` line carries the same environment as the
+# model's shell, so any such check would refuse the owner too.
+#
+# WHAT IT IS NOT: a sandbox. A merge written into a script, an edit of the holds file itself, the
+# GitHub web page, or an agent without Claude Code's hooks gets past it.
+#
+# A launcher, like bin/fleet-know: the work is node, and this puts it on PATH.
+set -uo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+command -v node >/dev/null 2>&1 || { echo "fleet-hold: node is required (>=18)" >&2; exit 1; }
+exec node --no-warnings "$(cd "$(dirname "$src")" && pwd)/fleet-hold.mjs" "$@"

@@ -195,13 +195,15 @@ async function download(token, fileId, { max = ATTACH_MAX_BYTES, timeout = 60000
 
 // Markdown out, as Telegram HTML, chunked; a chunk Telegram cannot parse goes again plain.
 // `from` resumes a reply that was cut off part-way, so a retry never repeats a chunk.
-async function sendText(token, chat, text, { replyTo = 0, from = 0, onChunk } = {}) {
+async function sendText(token, chat, text, { replyTo = 0, from = 0, onChunk, literal = false } = {}) {
   const chunks = telegramChunks(text);
   for (let i = from; i < chunks.length; i++) {
     const base = { chat_id: chat, link_preview_options: { is_disabled: true },
                    ...(i === 0 && replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) };
     try {
-      await api(token, 'sendMessage', { ...base, text: chunks[i].html || '…', parse_mode: 'HTML' });
+      await api(token, 'sendMessage', { ...base, ...(literal
+        ? { text: chunks[i].plain || '…' }
+        : { text: chunks[i].html || '…', parse_mode: 'HTML' }) });
     } catch (e) {
       if (e.code !== 400) throw e;
       await api(token, 'sendMessage', { ...base, text: chunks[i].plain || '…' });
@@ -425,7 +427,7 @@ async function quotedBlock(msg, sec, t) {
 
 // The message's own part of the prompt: its words, the line of any file it stored, and whether
 // its answer should be spoken back.
-const HEARD = 'your answer will also reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown';
+const HEARD = 'your answer will reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown';
 // What the turn is told when the words carry a cut mark (lib/transcribe.mjs loopGuard): the
 // mark says where; this says what to do about it, so the rest is asked for, not lost.
 const CUT_ASK = 'possibly cut off where the bracketed mark is, so ask the owner what they said from there on';
@@ -749,12 +751,12 @@ function runSpeak(cmd, out, text) {
     child.stdin.end(text);
   });
 }
-// Never throws and never reaches the chat: the owner already has the answer as text, and a line
-// about a broken voice would only be noise on the phone. The log says what failed, by exit status and
-// never by what the command printed, which may be the answer's own words. Returns 'stopped' when
-// the daemon stopped under it, and the caller then leaves the answer in the outbox: its text is
-// recorded as sent, so the next start speaks it without repeating it.
+// Voice is the answer, not a second copy after text. Never throws: 'sent' lets the caller
+// record delivery before sending links; '' asks it to fall back to the complete text. Failures
+// go only to the log, by status rather than command output that may quote the answer.
+// 'stopped' keeps the answer in the outbox for the next start, without a text fallback.
 async function speak(text, replyTo, sec) {
+  if (stopping) return 'stopped';
   const cmd = String(config().speak_cmd || '');
   if (!cmd) return '';
   let tmp = '';
@@ -762,7 +764,7 @@ async function speak(text, replyTo, sec) {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-telegram-'));
     const out = path.join(tmp, 'voice.ogg');
     const bad = await runSpeak(cmd, out, text);
-    if (bad === 'stopped') return 'stopped';
+    if (bad === 'stopped' || stopping) return 'stopped';
     if (bad) { log(`speak-cmd failed: ${bad}`); return ''; }
     const size = (() => { try { return fs.statSync(out).size; } catch { return 0; } })();
     if (!size) { log('speak-cmd failed: it wrote no file'); return ''; }
@@ -775,11 +777,30 @@ async function speak(text, replyTo, sec) {
     form.append('chat_id', sec.chat);
     if (replyTo) form.append('reply_parameters', JSON.stringify({ message_id: replyTo, allow_sending_without_reply: true }));
     form.append('voice', new Blob([buf], { type: 'audio/ogg' }), 'voice.ogg');
-    await api(sec.token, 'sendVoice', form, { timeout: 120000 });
+    if (stopping) return 'stopped';
+    await api(sec.token, 'sendVoice', form, { timeout: 120000, signal: inflight.signal });
     log(`spoke: ${Math.round(size / 1024)} KB`);
-  } catch (e) { log(`speak failed: ${e.message}`); }
-  finally { if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); }
+    return 'sent';
+  } catch (e) { if (stopping) return 'stopped'; log(`speak failed: ${e.message}`); }
+  finally { if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { log('speak cleanup failed'); } } }
   return '';
+}
+
+// Links need an openable text reply; reading their addresses aloud adds noise. Keep labels
+// and sentence punctuation in the speech, and balanced parentheses within the extracted URL.
+function voiceParts(text) {
+  const urls = [];
+  const speech = text.replace(/\bhttps?:\/\/[^\s<>"`]+/gi, (match) => {
+    let url = match.replace(/[.,!?;:]+$/, '');
+    while (/[)\]}]$/.test(url)) {
+      const close = url.at(-1), open = { ')': '(', ']': '[', '}': '{' }[close];
+      if (url.split(close).length <= url.split(open).length) break;
+      url = url.slice(0, -1).replace(/[.,!?;:]+$/, '');
+    }
+    urls.push(url);
+    return match.slice(url.length);
+  }).replace(/\[([^\]\n]+)\]\(\)/g, '$1').replace(/<>/g, '').trim();
+  return { speech, links: [...new Set(urls)].join('\n') };
 }
 
 // The outbox: one JSON file per answer, written by hooks/fleet-event.sh at the Stop of a
@@ -849,11 +870,23 @@ async function pump() {
       // Nor is the note a turn gets for ending with no message.
       const spoken = /^v\d+$/.test(String(rec.reply_to || '')) && rec.event !== 'asks' && String(rec.text || '').trim() !== '';
       try {
-        const n2 = await sendText(sec.token, sec.chat, text, { replyTo, from: Number(rec.sent) || 0,
-          onChunk: (k) => { rec.sent = k; try { writeJson(f, rec); } catch {} } });
-        // After the text, always, and inside this one pump: a voice never overtakes its own
-        // answer or the next one, and a slow command holds the outbox for SPEAK_SECS at most.
-        if (spoken && await speak(text, replyTo, sec) === 'stopped') return;
+        // Voice in gets voice out. Persist success before the links so a restart cannot
+        // repeat the voice. A failed voice chooses the full text instead; remember that
+        // choice too, so a retry of partial text never adds a voice copy. The arrival ack
+        // belongs to hold(), before this answer; URLs are the only text after a sent voice.
+        const parts = voiceParts(text);
+        if (spoken && config().speak_cmd && !rec.voice_sent && !rec.voice_failed) {
+          const result = await speak(parts.speech, replyTo, sec);
+          if (result === 'stopped') return;
+          if (result === 'sent') { rec.voice_sent = true; delete rec.sent; }
+          else rec.voice_failed = true;
+          writeJson(f, rec);
+        }
+        if (stopping) return;
+        const outgoing = rec.voice_sent ? parts.links : text;
+        const n2 = outgoing ? await sendText(sec.token, sec.chat, outgoing, { replyTo, from: Number(rec.sent) || 0,
+          literal: Boolean(rec.voice_sent),
+          onChunk: (k) => { rec.sent = k; try { writeJson(f, rec); } catch {} } }) : 0;
         fs.rmSync(f, { force: true });
         state.sent = (state.sent || 0) + 1;
         log(`sent ${rec.event || 'answered'} from ${who}: ${n2} message${n2 === 1 ? '' : 's'}, ${text.length} chars`);
