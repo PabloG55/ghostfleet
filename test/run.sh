@@ -34429,6 +34429,7 @@ AGENT
   rec() { jq -r "$2" "$CT/connect/turns/$(cat "$CT/id.r")/$1.json" 2>/dev/null; }
   until_ok 40 test "$(rec "$R2" .state)" = failed
   is "a disconnected app's waiting turns fail"           "failed:failed:turn_failed" "$(rec "$R1" .state):$(rec "$R2" .state):$(rec "$R1" .error.code)"
+  is "...for good: no retry can send as that app"        "false:false" "$(rec "$R1" .error.retryable):$(rec "$R2" .error.retryable)"
   is "...and are never typed"                            "0:0" "$(typed "$R1"):$(typed "$R2")"
 
   # ── a prefix nobody handed over runs with nothing allowed, and answers no one ──
@@ -34482,6 +34483,85 @@ AGENT
 
   is "the store's log says what happened, in no words of any message" "yes:0" \
      "$([ "$(grep -c ' queued for ' "$CT/connect/turns/log" 2>/dev/null)" -ge 10 ] && echo yes || echo no):$(grep -cE 'acme-web build|billing-svc invoices|in line|this hour' "$CT/connect/turns/log" 2>/dev/null || true)"
+
+  # ── a session whose task has shipped still takes its app's messages ──
+  # A worker in a linked worktree, one finished turn, clean and even with origin's default branch.
+  SG="$CT/git"; mkdir -p "$SG"
+  git init -q --bare -b main "$SG/origin.git" 2>/dev/null
+  git clone -q "$SG/origin.git" "$SG/repo" 2>/dev/null
+  git -C "$SG/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$SG/repo" push -q origin HEAD:main 2>/dev/null
+  git -C "$SG/repo" remote set-head origin main 2>/dev/null
+  git -C "$SG/repo" worktree add -q "$SG/api-fix" -b api-fix 2>/dev/null
+  mkdir -p "$CT/s2"
+  tmux -L cf-personal-acme-web new-session -d -x 220 -y 40 -s api-fix -c "$SG/api-fix" \
+    "env HOME='$FH' CLAUDE_CONFIG_DIR='$CC' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-personal-acme-web \
+         CLAUDE_FLEET_SLOT=api-fix CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
+         HOOK='$ROOT/hooks/fleet-event.sh' PATH='$ROOT/bin':\"\$PATH\" bash '$CT/agent' '$CT/s2' ct-3" 2>/dev/null
+  for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cf-personal-acme-web capture-pane -p -t api-fix 2>/dev/null)" && break; sleep 0.1; done
+  printf '%s\tapi-fix\tdone\tfirst task\n' "$(date +%s)" >> "$FF/cf-personal-acme-web.inbox"
+  ctw() { env -u TMUX -u TMUX_PANE HOME="$FH" CLAUDE_CONFIG_DIR="$CC" CLAUDE_FLEET_DIR="$FF" PATH="$ROOT/bin:$PATH" "$@" 2>&1; }
+  is "the fixture session is one fleet-shipped calls shipped" "clean and even with origin/main" \
+     "$(ctw "$ROOT/bin/fleet-shipped" -s cf-personal-acme-web api-fix)"
+  is "...which a lead's send is still refused for"       "1" \
+     "$(grep -c 'already finished a task that shipped' <<< "$(ctw "$ROOT/bin/fleet-send" -s cf-personal-acme-web api-fix 'a new brief')" || true)"
+  CTD mint acme-app cf-personal-acme-web api-fix personal "$CT/tok.s" > "$CT/id.s"; tokfile s
+  post s "$(msg s-1 'how did that go')" >/dev/null; S1="$(body .turn.id)"
+  settled s "$S1"
+  is "...while its app's message is delivered and answered" "answered|answer to: [app:acme-app $S1] how did that go" \
+     "$(body '.turn.state + "|" + (.turn.reply.text // .turn.error.message)')"
+
+  # ── retryable: false only for what sending it again cannot change ──
+  # A wake that fails: the agent exits as it starts. It may stay up next time.
+  printf '%s\t%s\t%s\t%s\n' 0 "eeeeeeee-3333-3333-3333-000000000003" "$FH/acme-web" 30 > "$FF/cf-personal-acme-web.docs-pass.asleep"
+  mv "$CT/bin/agent-here" "$CT/agent-here.ok"
+  printf '#!/bin/sh\nexit 1\n' > "$CT/bin/agent-here"; chmod +x "$CT/bin/agent-here"
+  CTD mint acme-app cf-personal-acme-web docs-pass personal "$CT/tok.n" > "$CT/id.n"; tokfile n
+  post n "$(msg n-1 'wake up')" >/dev/null; N1="$(body .turn.id)"
+  settled n "$N1"
+  mv -f "$CT/agent-here.ok" "$CT/bin/agent-here"
+  is "a wake that failed is a refusal worth retrying"    "failed:true:1" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring)'):$(body .turn.error.message | grep -c 'is asleep and did not wake' || true)"
+  # A session gone while its turn waits behind a dialog: found by the dispatcher itself.
+  tmux -L cf-personal-acme-web new-session -d -s toolbox -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  printf '{"sock":"cf-personal-acme-web","slot":"toolbox","session_id":"ct-4","status":"need-you"}\n' > "$FF/ct-4.json"
+  CTD mint acme-app cf-personal-acme-web toolbox personal "$CT/tok.t" > "$CT/id.t"; tokfile t
+  post t "$(msg t-1 'still there')" >/dev/null; T1="$(body .turn.id)"
+  tmux -L cf-personal-acme-web kill-session -t '=toolbox' 2>/dev/null
+  rm -f "$FF/ct-4.json"
+  settled t "$T1"
+  is "a session that went away is not worth retrying"    "failed:false:the agent is gone" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+
+  # ── and one gone between that look and the send: fleet-send's own refusal says so ──
+  # The same handlers beside a fleet-send that ends the session just before the real one runs.
+  kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
+  RT="$CT/rt"; mkdir -p "$RT/bin" "$RT/test/helpers"; cp -R "$ROOT/lib" "$RT/lib"
+  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$RT/test/helpers/"
+  cat > "$RT/bin/fleet-send" <<STUB
+#!/usr/bin/env bash
+case " \$* " in *' --would-queue '*) ;; *) tmux -L cf-personal-acme-web kill-session -t '=scratch-api' 2>/dev/null ;; esac
+exec "$ROOT/bin/fleet-send" "\$@"
+STUB
+  chmod +x "$RT/bin/fleet-send"
+  tmux -L cf-personal-acme-web new-session -d -s scratch-api -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  rm -f "$CT/port"
+  env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u XDG_CONFIG_HOME \
+      HOME="$FH" GHOSTFLEET_CONNECT_DIR="$CT/connect" GHOSTFLEET_CONNECT_TICK_MS=300 \
+      PATH="$ROOT/bin:$PATH" node "$RT/test/helpers/connect-turns-driver.mjs" serve "$CT/port" > "$CT/serve-rt.log" 2>&1 &
+  CTPID=$!
+  for _ in $(seq 1 50); do [ -s "$CT/port" ] && break; sleep 0.1; done
+  CTPORT="$(cat "$CT/port" 2>/dev/null)"
+  CTD mint acme-app cf-personal-acme-web scratch-api personal "$CT/tok.v" > "$CT/id.v"; tokfile v
+  post v "$(msg v-1 'one last thing')" >/dev/null; V1="$(body .turn.id)"
+  settled v "$V1"
+  is "...nor is fleet-send's own 'no session' refusal"  "failed:false:1" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring)'):$(body .turn.error.message | grep -c "no session 'scratch-api'" || true)"
+
+  # ── two read roots with one name are told apart ──
+  is "read roots that share a name show enough path to tell them apart" \
+     '["notes/training.md","skills/training","journal","a/deep/log","b/deep/log"]' \
+     "$(node -e 'import(process.argv[1]).then(m => console.log(JSON.stringify(m.scopeSummary({ read: ["/srv/notes/training.md", "/srv/skills/training", "/srv/notes/journal.md", "/srv/a/deep/log", "/srv/b/deep/log"] }).read)))' "$ROOT/lib/connect-auth.mjs")"
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
   tmux -L cf-personal-acme-api kill-server 2>/dev/null
   tmux -L cf-personal-acme-web kill-server 2>/dev/null
