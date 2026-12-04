@@ -204,6 +204,7 @@ fleet-know describe acme-api "The public REST API behind acme-web: Node and Post
 fleet-know decide acme-api "Keep the v1 export endpoint until acme-web moves to v2" --why "acme-web still calls /v1/export"
 fleet-know relate acme-web depends-on acme-api        # --off closes it
 fleet-know decide acme-api "Bill the export endpoint per row" --supersedes <id>
+fleet-know decide acme-api "Export stays local" --words "local for now, I want to see it first"
 fleet-know fact acme-api deploy.target vercel-production
 fleet-know rule add "Every change lands through a PR, reviewed" --scope profile
 ```
