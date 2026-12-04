@@ -6110,6 +6110,76 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -f "$BGD/$B2.jsonl"
   is "a hand-off to nowhere stays on what exists"   "1" "$([ "$(bgread toolbox | grep -c 'half done')" -ge 1 ] && echo 1 || echo 0)"
 
+  # ── the same conversation, moved under its OWN id (a usage limit) ──
+  # Claude Code moves a session that waits out a usage limit into its daemon without a new
+  # id: no `continued-in`, no predecessor, the same transcript, which then says so. Its hooks
+  # run in the daemon's host (no $TMUX, the daemon's borrowed env), and its own record, from its
+  # own pane, is the only evidence of who it is. The owner's Telegram message reaches it by the
+  # paste (bin/fleet-send), so its turn must be marked, armed and answered on its own slot.
+  tmux -L cf-scratch new-session -d -s acme-web -c "$BG/toolbox" -x 120 -y 30 "sleep 600; :" 2>/dev/null
+  BG_PANE4="$(tmux -L cf-scratch display-message -p -t acme-web '#{pane_id}' 2>/dev/null)"
+  B4=dddddddd-4444-4444-8444-444444444444; TR4="$BGD/$B4.jsonl"; TGB="$BG/tg"; mkdir -p "$TGB"
+  printf '%s\n' '{"type":"user","message":{"role":"user","content":"build the stepper"},"timestamp":"2026-09-24T11:00:00.000Z"}' > "$TR4"
+  printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s"}' "$B4" "$BG/toolbox" "$TR4" \
+  | env TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE="$BG_PANE4" CLAUDE_FLEET_SLOT=acme-web CLAUDE_FLEET_SOCK=cf-scratch \
+        CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
+        "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  # The markers Claude Code writes at the move, in the same transcript.
+  printf '%s\n' \
+    "{\"type\":\"system\",\"subtype\":\"informational\",\"sessionId\":\"$B4\",\"content\":\"Automatic continue cancelled · this session moved to the background, so the task will not resume on its own when the usage limit resets\"}" \
+    "{\"type\":\"attachment\",\"sessionId\":\"$B4\",\"sessionKind\":\"bg\",\"attachment\":{\"type\":\"session_cron_carry\",\"tasks\":[]}}" >> "$TR4"
+  # fleet-send --reply-to telegram/m77 left the address before it pasted.
+  printf 'telegram\037m77\037%s\n' "$TGB" > "$BGF/cf-scratch.acme-web.reply-to"
+  bgsay() {  # event, prompt: the moved conversation's hook, in the daemon's host
+    jq -nc --arg e "$1" --arg s "$B4" --arg c "$BG/toolbox" --arg t "$TR4" --arg p "$2" \
+       '{hook_event_name:$e, session_id:$s, cwd:$c, transcript_path:$t} + (if $p != "" then {prompt:$p} else {} end)' \
+    | env -u TMUX -u TMUX_PANE HOME="$BG" CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc \
+          CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+  bgtool() {  # session id, env: a Bash call through the Telegram guard
+    local sid="$1"; shift
+    jq -nc --arg s "$sid" '{hook_event_name:"PreToolUse", session_id:$s, tool_name:"Bash", tool_input:{command:"ls"}}' \
+    | env "$@" HOME="$BG" CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" "$ROOT/hooks/fleet-telegram-guard.sh" >/dev/null 2>&1; echo $?; }
+  bgsay UserPromptSubmit "[telegram] is the stepper done"
+  is "moved under its own id: it keeps its fleet"   "cf-scratch acme-web $BG_PANE4@$BG_PID" "$(rec "$B4" '"\(.sock) \(.slot) \(.pane)"')"
+  is "...its Telegram turn is marked on its slot"   "1" "$([ -f "$BGF/cf-scratch.acme-web.telegram" ] && echo 1 || echo 0)"
+  is "...its reply address is armed by that turn"   "1" "$([ -f "$BGF/cf-scratch.acme-web.reply-to.armed" ] && echo 1 || echo 0)"
+  is "...the hook said what it decided"             "1" "$([ "$(grep -c "bg UserPromptSubmit $B4: moved under its own id, keeps cf-scratch/acme-web" "$BGF/hook-debug.log" 2>/dev/null)" -ge 1 ] && echo 1 || echo 0)"
+  # The guard in the same host, whose env names the daemon's session: held to the list.
+  is "...its shell call is held to the phone's list" "2" \
+     "$(bgtool "$B4" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc)"
+  printf '%s\n' '{"type":"assistant","sessionKind":"bg","message":{"role":"assistant","content":[{"type":"text","text":"the stepper is done"}]},"timestamp":"2026-09-24T11:05:00.000Z"}' >> "$TR4"
+  bgsay Stop ""
+  is "...and its answer goes back to the phone"     "m77 cf-scratch acme-web the stepper is done" \
+     "$(cat "$TGB"/outbox/*.json 2>/dev/null | jq -r '"\(.reply_to) \(.sock) \(.session) \(.text)"' 2>/dev/null)"
+  is "...its mark and its address are spent"        "0 0" \
+     "$([ -f "$BGF/cf-scratch.acme-web.telegram" ] && echo 1 || echo 0) $([ -f "$BGF/cf-scratch.acme-web.reply-to" ] && echo 1 || echo 0)"
+  is "...and nothing went to the daemon's fleet"    "0" "$(ls "$BGF" | grep -c '^cf-billing-svc\.' || true)"
+  # Its shell's fleet-ledger, with no name: the daemon's env names a session that has a ledger
+  # of its own, which is where an ask the moved conversation added would otherwise be kept.
+  B5=eeeeeeee-5555-4555-8555-555555555555
+  jq -n --arg i "$B5" '{session_id:$i, sock:"cf-billing-svc", slot:"scratch", ts:1}' > "$BGF/$B5.json"
+  printf '{"v":1,"items":[]}\n' > "$BGF/$B4.ledger"; printf '{"v":1,"items":[]}\n' > "$BGF/$B5.ledger"
+  env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_CODE_SESSION_ID="$B4" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc \
+      CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" "$ROOT/bin/fleet-ledger" add "ship the stepper" >/dev/null 2>&1
+  is "its fleet-ledger keeps its own ledger"        "ship the stepper|" \
+     "$(jq -r '[.items[].text] | join(",")' "$BGF/$B4.ledger" 2>/dev/null)|$(jq -r '[.items[].text] | join(",")' "$BGF/$B5.ledger" 2>/dev/null)"
+  is "...once out of the turn, the same call runs"  "0" \
+     "$(bgtool "$B4" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc)"
+  # NOT KNOWING WHICH SESSION cannot mean it is not the phone's: a slot tmux did not answer
+  # for is refused while a Telegram turn runs on the socket, as #231 refuses it for an app.
+  printf '%s\n' "$TGB" > "$BGF/cf-scratch.acme-web.telegram"
+  is "an unread slot is refused during a phone turn" "2" \
+     "$(bgtool "$B1" TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE=%999 CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  is "...and a read one, of another session, runs"  "0" \
+     "$(bgtool "$B1" TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE="$BG_PANE" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  # A bg process that names no session of its own, in a host whose env names one: refused too.
+  is "...and a bg host with no identity is refused" "2" \
+     "$(bgtool "$B3" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  rm -f "${BGF:?}/cf-scratch.acme-web.telegram"
+  is "...which runs when no phone turn is running"   "0" \
+     "$(bgtool "$B3" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+
   # ── a silent exit is no longer silent ──
   printf '{"hook_event_name":"Stop"}' | env -u TMUX CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
     "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1

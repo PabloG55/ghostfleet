@@ -72,11 +72,16 @@ CMD_MAX=32768
 # id (a rename cannot reach an exported CLAUDE_FLEET_SLOT).
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) _s="${_t%%,*}"; SOCK="${_s##*/}" ;; esac
+# Set only for a background host's tool call, below; never taken from the environment.
+BG=""; BG_SLOT=""
 
 # Status 1 when tmux was asked and did not answer: the name printed is then only the exported
-# one, which a rename leaves pointing at the session's old name.
+# one, which a rename leaves pointing at the session's old name. In a background host (BG,
+# below) the record's slot, and status 1 when it names none: the exported one there is the
+# daemon's, which is somebody else's.
 slot() {
   local live="" rc=0
+  if [ -n "${BG:-}" ]; then printf '%s' "$BG_SLOT"; [ -n "$BG_SLOT" ]; return; fi
   if [ -n "${TMUX_PANE:-}" ]; then
     case "${TMUX:-}" in *"/$SOCK,"*)
       live="$(tmux -u -L "$SOCK" display-message -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)" || rc=1
@@ -86,6 +91,21 @@ slot() {
   case "$live" in ''|_*|+*) live="${CLAUDE_FLEET_SLOT:-}" ;; esac
   printf '%s' "$live"
   return "$rc"
+}
+
+# Any Telegram turn on this socket, whichever session's it is: its mark, or an armed reply
+# address to telegram (the two signals the check below holds a turn on).
+telegram_marked() {
+  local LC_ALL=C f a
+  for f in "$FLEET_DIR/$SOCK".*; do
+    case "$f" in
+      "$FLEET_DIR/$SOCK".*.telegram) { [ -e "$f" ] || [ -L "$f" ]; } && return 0 ;;
+      "$FLEET_DIR/$SOCK".*.reply-to.armed)
+        a=""; IFS=$'\x1f' read -r a _ < "${f%.armed}" 2>/dev/null
+        [ "$a" = telegram ] && return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # Any connected app's mark on this socket, whichever session's it is.
@@ -331,6 +351,24 @@ case "${1:-}" in
 esac
 
 input="$(cat)"
+# ── A BACKGROUND HOST RUNS UNDER THE DAEMON'S ENVIRONMENT ───────────────────────────────────
+# Claude Code moves a conversation into its background daemon (on its own, for one that waits
+# out a usage limit), and its tool calls then come from a process with no $TMUX whose
+# CLAUDE_FLEET_SOCK and CLAUDE_FLEET_SLOT are those of whichever session started the daemon
+# (hooks/fleet-event.sh, "A BACKGROUNDED CONVERSATION"). Read as this session's, they sent
+# this check to another session's marks: a Telegram turn pasted into the moved conversation
+# found no mark there and ran with every tool. The event hook has already worked out who
+# this conversation is, from its own record or its predecessor's, and keeps it in the record
+# under this id; that is read here, and nothing else. A record that names no slot leaves it
+# unresolved, which is refused below whenever an app or Telegram turn is running.
+if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -z "${TMUX:-}" ]; then
+  BG=1
+  _sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)"
+  case "$_sid" in ''|*[!A-Za-z0-9._-]*) ;; *)
+    IFS=$'\x1f' read -r _bsock _bslot < <(jq -r '[(.sock // ""), (.slot // "")] | join("\u001f")' "$FLEET_DIR/$_sid.json" 2>/dev/null)
+    if [ -n "${_bsock:-}" ] && [ -n "${_bslot:-}" ]; then SOCK="$_bsock"; BG_SLOT="$_bslot"; fi ;;
+  esac
+fi
 [ -n "$SOCK" ] || exit 0
 # The free question first: a mark or an armed address anywhere on this socket.
 #
@@ -361,6 +399,13 @@ SLOT="$(slot)"; _srv=$?
 # unresolved slot is refused while any app turn is running on the socket.
 if { [ "$_srv" != 0 ] || [ -z "$SLOT" ]; } && app_marked; then
   printf '%s\n' "[fleet] A connected app has a turn running on this fleet, and which session this call comes from could not be read, so it is refused. Answer in words with what you have." >&2
+  exit 2
+fi
+# The same holds for a Telegram turn: the exported name a failed lookup falls back to finds no
+# mark, so the phone's turn would have run with every tool. Refused while any Telegram turn is
+# running on the socket, with the same words of what it may do.
+if { [ "$_srv" != 0 ] || [ -z "$SLOT" ]; } && telegram_marked; then
+  printf '%s\n' "[fleet] The owner has a Telegram turn running on this fleet, and which session this call comes from could not be read, so it is refused. Answer in words with what you have, or delegate it: fleet_send the task to a session that can do it." >&2
   exit 2
 fi
 [ -n "$SLOT" ] || exit 0
