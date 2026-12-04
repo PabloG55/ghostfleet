@@ -22634,6 +22634,8 @@ if CLAUDE_FLEET_WHISPER_BIN="$JW/whisper-cli" CLAUDE_FLEET_WHISPER_MODEL="$JW/gg
   is "...to the words the transcriber said"     "hello fleet" "$(jj voice.hear jswoff text)"
   is "...behind the token too"                  "401"  "$(jpf voice.hear.noToken jswoff)"
   is "...and text wearing a header is refused"  "415"  "$(jpf voice.hear.text jswoff)"
+  # The phone's voice note is held to Telegram's length (serve-probe.mjs): 413 at the old 4 MB.
+  is "...a voice note past two minutes is heard" "200"  "$(jpf voice.hear.long jswoff)"
   # AN INSTALLED PHONE KEEPS ITS OLD CLIENT (CLAUDE.md), and that client hears through
   # /api/jarvis/hear and reads its voice from /api/jarvis. With Jarvis on both still answer,
   # beside the new routes that answer the same.
@@ -25403,6 +25405,14 @@ if [ -d "$ROOT/web" ]; then
   #     "WhatsApp Image … .png". On this branch, the three child lists the chat used to draw turned
   #     "...in the same element" red: Preact matches a key inside one array only, so the server's
   #     copy was a new element and the entrance played twice.
+  #   - the mic records a voice note, held like a messenger's (voice-note.mjs), run against the
+  #     release before it: the mic was speak mode, so a hold found no strip, no microphone asked for
+  #     ("speak mode"), no note in the chat, no words sent ("0 0"), no lock and no tip ("no tip"),
+  #     and More had no Voice mode (null). Its negative halves ("nothing sent") were green there, as
+  #     they should be. On this branch, the Assistant's button lay over the tap's tip and over Voice
+  #     mode's Stop ("under as-launch") until the dock stepped aside and measured the pill; and a
+  #     recorder made to wait for a touch before it listened turned the first-touch rows red ("null
+  #     bytes"): a session opened from a notification is held before it is ever tapped.
   PHC="$(mktemp -d "$TEST_RUNS.$$.phone.XXXXXX")"
   node "$ROOT/test/helpers/phone-check.mjs" > "$PHC/out" 2> "$PHC/err"
   phcrc=$?

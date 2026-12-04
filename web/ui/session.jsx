@@ -14,7 +14,9 @@ import { useTranscript } from './transcript.js';
 import { useReading, toggleRead, stopRead, useSpeakMode } from './chatvoice.js';
 import { draftKey, draftText, draftFiles, lostFiles, keepDraft, seenLost, sentDraft } from './drafts.js';
 import { useWake, ASLEEP_FAILED } from './wake.jsx';
-import { outbox, onOutbox, post, retry, reconcile, settle } from './outbox.js';
+import { outbox, onOutbox, post, retry, reconcile, settle, fill, discard, wasNote } from './outbox.js';
+import { hearNote } from './voice.js';
+import { useVoiceNote, keepNoteAudio, noteAudio, forgetNoteAudio, mmss } from './voicenote.jsx';
 import { SwitchAgent } from './switch.jsx';
 
 // Claude's dialog speaks English; the buttons say what pressing them does.
@@ -108,17 +110,25 @@ function keyed(msgs) {
 // this one's key, so Preact patches the SAME node (an animation under way carries on) instead of
 // swapping one element type for another.
 const ENTER_MS = 600;
+// A voice note's mark, beside the time: on the note while it is heard and sent, and on the server's
+// copy that takes its place, so confirming it moves nothing.
+const noteMark = () => <span class="note-mark" title={t('chat.voiceNote')}><Icon name="mic" label={t('chat.voiceNote')} /></span>;
 function mine(item, who, onRetry) {
   const failed = item.state === 'failed';
+  // Its words are not back yet: the bubble says it is being heard (a shimmer while it is, still when
+  // it could not be), and how long it is. The words take the line's place when they arrive.
+  const unheard = item.voice && !item.message;
   return (
-    <div key={item.id} data-k={item.id} class={`msg me${item.state === 'sending' ? ' sending' : ''}${failed ? ' failed' : ''}${Date.now() - item.at < ENTER_MS ? ' enter' : ''}`}>
+    <div key={item.id} data-k={item.id} class={`msg me${item.state === 'sending' ? ' sending' : ''}${failed ? ' failed' : ''}${item.voice ? ' note' : ''}${Date.now() - item.at < ENTER_MS ? ' enter' : ''}`}>
       <div class="who">
-        {failed ? <><span class="unsent" role="status">{t('sess.notSent')}</span>
+        {failed ? <><span class="unsent" role="status">{t(unheard ? 'chat.noteUnheard' : 'sess.notSent')}</span>
           <button type="button" class="link-btn retry" onClick={() => onRetry(item.id)}>{t('sess.retry')}</button></>
-          : <>{who}<span class="when">{item.state === 'sending' ? t('sess.sending') : sinceTs(Math.floor(item.at / 1000))}</span></>}
+          : <>{who}{item.voice ? noteMark() : null}<span class="when">{item.state === 'sending' ? t(unheard ? 'chat.noteHearing' : 'sess.sending') : sinceTs(Math.floor(item.at / 1000))}</span></>}
         <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>
       </div>
-      <div class="bubble"><p class="plain">{item.message}</p></div>
+      <div class="bubble">{unheard
+        ? <p key="wait" class={`plain note-wait${failed ? '' : ' shimmer'}`}><Icon name="mic" /> {t('chat.voiceNote')} · {mmss((item.secs || 0) * 1000)}</p>
+        : <p key="words" class={`plain${item.voice ? ' note-words' : ''}`}>{item.message}</p>}</div>
     </div>
   );
 }
@@ -303,12 +313,12 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           <div key={keyOf(k)} data-k={keyOf(k)} class={`msg ${m.role === 'user' ? 'me' : 'ai'}${enterOf(k)}`}>
             <div class="who">
               {m.role === 'user'
-                ? <>{author(m) || t('sess.instruction')}</>
+                ? <>{author(m) || t('sess.instruction')}{wasNote(keyOf(k)) ? noteMark() : null}</>
                 : 'Claude'}
               <span class="when">{sinceTs(m.ts)}</span>
               <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.text)} />
             </div>
-            <div class="bubble">{m.role === 'user' ? <p class="plain">{m.text}</p> : <Markdown text={m.text} />}</div>
+            <div class="bubble">{m.role === 'user' ? <p key="words" class={`plain${wasNote(keyOf(k)) ? ' note-words' : ''}`}>{m.text}</p> : <Markdown text={m.text} />}</div>
           </div>
         );
         const own = after.get(keyOf(k));
@@ -681,7 +691,29 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   };
   const resend = (id) => {
     const it = outbox(dkey).find(i => i.id === id);
-    if (it) retry(dkey, id, tr.page, sender(it.message, it.after));
+    if (it) retry(dkey, id, tr.page, it.voice ? noteRun : sender(it.message, it.after));
+  };
+  // A VOICE NOTE: in the chat at once, heard by the machine, then sent as the words it heard — an
+  // ordinary message, in its turn among the others (the outbox sends one at a time, in order). Its
+  // sound is let go the moment its words are back. One the machine could not hear stays, with its
+  // sound, as not sent; Retry hears it again.
+  const noteRun = async (it) => {
+    let text = it.message;
+    if (!text) {
+      const wav = noteAudio(it.id);
+      if (!wav) return null;
+      try { text = String(await hearNote(wav) || '').trim(); }
+      catch (e) { if (!e.shown) toast(t('voice.transcribeFailed', { why: e.message }), 'bad'); return null; }
+      forgetNoteAudio(it.id);
+      if (!text) { discard(dkey, it.id); toast(t('chat.noteEmpty'), ''); return {}; }
+      fill(dkey, it.id, text);
+    }
+    return sender(text, false)();
+  };
+  const sendNote = ({ wav, secs }) => {
+    const sent = post(dkey, { message: '', voice: true, secs, page: tr.page }, noteRun);
+    keepNoteAudio(sent.id, wav);
+    sentAt.current = Date.now(); setSends(n => n + 1);
   };
   const answer = async (text, noEnter) => {
     if (!canAnswer || answering.current || !prompt) return;
@@ -717,6 +749,8 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     scope, page: tr.page, status: st,
     send: (text) => deliver(text),
   });
+  const composerRow = useRef(null);
+  const note = useVoiceNote({ row: composerRow, onSend: sendNote, voiceOn: speakMode.on, onVoiceOff: speakMode.toggle });
   useEffect(() => () => stopRead(scope), [scope]);
   // Each file goes up as soon as it is picked, so "Send" only sends the words that name them.
   const addFiles = (list) => {
@@ -872,6 +906,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                     fleet-model has nothing to move in an asleep or lost one. */}
                 {card && fleet.models && can('fleet_model') && !card.exited && !['asleep', 'lost'].includes(st)
                   ? <button onClick={() => { setMenu(false); setSwitchOpen(true); }}><Icon name="swap" /> {t('sess.switchAgent')}</button> : null}
+                {/* Speak mode, as it always was: it listens, sends what it heard, reads the answer
+                    and listens again. The composer's mic records a voice note instead. */}
+                <button class="voice-mode" aria-pressed={speakMode.on} onClick={() => { setMenu(false); speakMode.toggle(); }}>
+                  <Icon name="mic" /> {speakMode.on ? t('chat.speakOff') : t('chat.speak')}</button>
                 {can('gfw_label') ? <button onClick={() => { setMenu(false); setLabelEdit(card?.label || ''); }}><Icon name="tag" /> {t('sess.setLabel')}</button> : null}
                 {can('gfw_schedule') ? <button onClick={() => { setMenu(false); setSchedOpen(true); }}><Icon name="clock" /> {t('sess.schedule')}</button> : null}
                 {/* The schedule's × rides in its chip, which a phone does not draw (above), so its
@@ -943,7 +981,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
             ))}
           </div>
         ) : null}
-        <div class="composer-row">
+        <div class="composer-row" ref={composerRow}>
           <button type="button" class="cbtn attach-btn" onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files); e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
@@ -967,9 +1005,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
             {t(prompt ? (canAnswer ? 'sess.answerRequest' : 'sess.viewRequest') : 'sess.viewLimit')}
           </button> : null}
           </div>
-          <button type="button" class={`cbtn speak-btn${speakMode.on ? ' on' : ''}`} aria-pressed={speakMode.on}
-                  aria-label={speakMode.on ? t('chat.speakOff') : t('chat.speak')} title={speakMode.on ? t('chat.speakOff') : t('chat.speak')}
-                  onClick={speakMode.toggle}><Icon name="mic" size={24} /></button>
+          {note.mic}
           {/* HELD, OR RIGHT-CLICKED, IT ASKS WHEN. A tap sends at once, into the running turn
               when there is one; the choice of waiting for that turn to end opens as a sheet over
               the screen (a modal on a desk), never as something inline that would move the
@@ -986,8 +1022,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                    onTouchEnd={(e) => { if (hold.current.fired) e.preventDefault(); }}
                    onContextMenu={(e) => { e.preventDefault(); clearTimeout(hold.current.timer); if (!sendOff) { hold.current.fired = true; openSendMenu(); } }}
                    onClick={(e) => { if (hold.current.fired) { e.preventDefault(); hold.current.fired = false; } }} />
+          {note.strip}
         </div>
-        <p class="speak-state muted small" role="status" aria-live="polite">{speakMode.on ? t(STATE_KEY[speakMode.phase] || 'chat.speakListening') : ''}</p>
+        {/* VOICE MODE SAYS IT IS ON, AND HOW TO STOP IT, over the bar: it is in More now, so the
+            screen has to say what it is doing without the mic to say it. */}
+        {speakMode.on ? <div class="speak-state small"><span class="vm-dot" aria-hidden="true" /><b>{t('chat.speak')}</b>
+          <span class="muted" role="status" aria-live="polite">{t(STATE_KEY[speakMode.phase] || 'chat.speakListening')}</span>
+          <button type="button" class="link-btn vm-stop" onClick={speakMode.toggle}>{t('chat.speakStop')}</button></div> : null}
       </form>}
 
       {confirm ? <Confirm {...confirm} onClose={() => setConfirm(null)} /> : null}

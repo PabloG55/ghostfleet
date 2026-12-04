@@ -636,9 +636,86 @@ textarea { resize: vertical; }
    whenever speak mode is off, which is nearly always: 24 px under the input against 13 over it,
    so the box sat high in its bar on a desk and a phone had a strip of nothing under it. Now it
    floats just over the bar, left, while there is something to say, and the bar is its row. */
-.speak-state { margin: 0; position: absolute; left: 22px; bottom: calc(100% + 6px); z-index: 1; padding: 2px 8px;
-  background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); pointer-events: none; }
+.speak-state { margin: 0; position: absolute; left: 22px; bottom: calc(100% + 6px); z-index: 1; padding: 2px 4px 2px 8px;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100% - 44px);
+  background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); }
 .speak-state:empty { display: none; }
+.speak-state > .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speak-state b { white-space: nowrap; }
+.speak-state .vm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }
+.speak-state .vm-stop { flex: none; padding: 4px 8px; }
+
+/* THE VOICE NOTE (voicenote.jsx). Held, the mic is the recording: the strip lies over the composer's
+   row, inside it, so the bar is the height it was and nothing moves; the lock and the tip float over
+   the mic, out of the flow. The press is the app's, not the page's: no callout, no selection, no
+   scroll while the finger is on it. */
+.composer-row { position: relative; }
+.mic-wrap { position: relative; flex: none; display: flex; }
+.mic-btn { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: none; }
+.mic-wrap.holding { z-index: 3; }
+.mic-btn.rec { background: var(--red); border-color: var(--red); color: var(--white); transform: scale(1.3); }
+.vn-strip { position: absolute; inset: 0; z-index: 2; display: flex; align-items: flex-end; gap: 10px; background: var(--bg);
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: none; }
+/* Held: room on the right for the mic under the finger (and Send's square beside it, covered). */
+.vn-strip.holding, .vn-strip.leaving { padding-right: calc(var(--tap) * 2 + 20px); }
+.vn-strip.locked { z-index: 4; }
+.vn-rec, .vn-slide { height: var(--tap); display: flex; align-items: center; }
+.vn-rec { gap: 10px; padding-left: 4px; }
+/* ...and the hint slides UNDER the readout, never across it: the readout is the strip's own ground. */
+.vn-strip.holding .vn-rec, .vn-strip.leaving .vn-rec { position: relative; z-index: 1; padding-right: 10px; background: inherit; }
+.vn-strip.locked .vn-rec { flex: 1 1 auto; }
+.vn-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+.vn-time { font-variant-numeric: tabular-nums; color: var(--white); min-width: 4ch; }
+.vn-level { display: flex; align-items: center; gap: 3px; height: 20px; }
+.vn-level i { width: 3px; height: 100%; border-radius: 2px; background: var(--cyan); transform-origin: center;
+  transform: scaleY(calc(.18 + var(--vn-lv, 0) * var(--k, .8))); }
+.vn-level i:nth-child(1) { --k: .5; } .vn-level i:nth-child(2) { --k: .9; } .vn-level i:nth-child(3) { --k: 1.2; }
+.vn-level i:nth-child(4) { --k: .8; } .vn-level i:nth-child(5) { --k: .45; }
+/* "‹ slide to cancel" goes with the finger, and fades as it nears the end. */
+.vn-slide { margin-left: auto; gap: 4px; color: var(--dim); white-space: nowrap;
+  transform: translateX(var(--vn-dx, 0px)); opacity: calc(1 - var(--vn-cancel, 0) * .8); }
+.vn-slide .px-ico { transform: rotate(180deg); }
+.vn-trash { color: var(--red); }
+/* The lock: over the mic, rising as the finger goes up; engaged, it closes and goes. */
+.vn-lock { position: absolute; left: 50%; bottom: calc(100% + 14px); z-index: 3; display: flex; flex-direction: column;
+  align-items: center; gap: 4px; padding: 10px 8px 8px; border-radius: 999px; pointer-events: none;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--dim);
+  translate: -50% calc(var(--vn-up, 0) * -26px); }
+.vn-lock .vn-chev { display: flex; transform: rotate(-90deg); opacity: calc(1 - var(--vn-up, 0)); }
+.vn-lock.engaged { color: var(--cyan); border-color: var(--cyan); }
+.vn-tip { position: absolute; right: -12px; bottom: calc(100% + 12px); z-index: 3; white-space: nowrap;
+  padding: 6px 10px; border-radius: var(--r); background: var(--panel2); border: 1px solid var(--line);
+  color: var(--white); font-size: 13px; pointer-events: none; }
+/* The mic is the bar's last but one, by the screen's right edge on a phone and a desk alike, so the
+   tip leans left from it: centred, it ran past the edge at 1440. */
+/* The Assistant's button floats where the lock rises and the tip shows: it steps aside while a
+   note records, and for the tip's moment. */
+.app:has(.vn-strip, .vn-tip) .as-dock { visibility: hidden; opacity: 0; }
+/* A note's mark beside its time, and the line its bubble holds until its words are back. */
+.note-mark { display: inline-flex; align-items: center; color: var(--dim); }
+.note-wait { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .mic-btn { transition: transform .16s cubic-bezier(.23,1,.32,1), background-color .16s, border-color .16s; }
+  .vn-strip.holding, .vn-strip.locked { animation: vn-in .18s cubic-bezier(.23,1,.32,1); }
+  .vn-strip.leaving { animation: vn-out .2s cubic-bezier(.4,0,1,1) forwards; }
+  .vn-level i { transition: transform 90ms linear; }
+  .vn-dot { animation: vn-blink 1.1s ease-in-out infinite; }
+  .vn-lock { animation: vn-rise .2s cubic-bezier(.23,1,.32,1); }
+  .vn-lock.engaged { animation: vn-shut .7s cubic-bezier(.23,1,.32,1) forwards; }
+  .vn-tip { animation: vn-tip 1.8s cubic-bezier(.23,1,.32,1) forwards; }
+  /* Shimmer: the line is being heard. Words take its place with a short fade, nothing more. */
+  .note-wait.shimmer { background: linear-gradient(90deg, var(--dim) 0 40%, var(--white) 50%, var(--dim) 60% 100%) 0 0 / 300% 100%;
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: vn-shimmer 1.6s linear infinite; }
+  .msg.me.note .note-words { animation: vn-words .2s ease-out; }
+}
+@keyframes vn-in { from { opacity: 0; transform: translateX(14px); } }
+@keyframes vn-out { to { opacity: 0; transform: translateX(-40px); } }
+@keyframes vn-blink { 50% { opacity: .25; } }
+@keyframes vn-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes vn-shut { 0% { transform: scale(1); } 25% { transform: scale(1.15); } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(1); } }
+@keyframes vn-tip { from { opacity: 0; transform: translateY(6px); } 12% { opacity: 1; transform: none; } 85% { opacity: 1; } to { opacity: 0; } }
+@keyframes vn-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes vn-words { from { opacity: 0; } }
 .att-list { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A draft's files that a reload could not keep (drafts.js): said above the box until it is read. */
 .att-lost { margin: 0 0 8px; font-size: 13px; color: var(--yellow); }

@@ -18,6 +18,9 @@ let box = null;                       // key -> [item]
 const subs = new Set();
 const chains = new Map();             // key -> the tail of this session's sends
 const aliases = new Map();            // key -> Map(server row key -> the item it confirmed)
+// Which items were voice notes, kept past the item itself: the server's copy of a note is an
+// ordinary message of the owner's, and it keeps the note's mark (Chat) where it took its key.
+const noted = new Set();
 
 const NONE = [];
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -29,9 +32,11 @@ function load() {
     const o = JSON.parse(localStorage.getItem(LS) || '{}') || {};
     const old = Date.now() - DAYS * 86400000;
     for (const [k, list] of Object.entries(o)) {
+      // A voice note's sound is held in memory only (voicenote.js), so one not yet heard when the
+      // page went has nothing left to hear; one whose words came back is a message like any other.
       const keep = (Array.isArray(list) ? list : [])
-        .filter(i => i && typeof i.message === 'string' && i.at > old && i.state !== 'sent')
-        .map(i => ({ ...i, state: 'failed' }));
+        .filter(i => i && typeof i.message === 'string' && i.at > old && i.state !== 'sent' && (i.message || !i.voice))
+        .map(i => { if (i.voice) noted.add(i.id); return { ...i, state: 'failed' }; });
       if (keep.length) box.set(k, keep);
     }
   } catch {}
@@ -47,6 +52,7 @@ function put(key, list) {
 }
 
 export const outbox = (key) => load().get(key) || NONE;
+export const wasNote = (id) => noted.has(id);
 export function onOutbox(f) { subs.add(f); return () => subs.delete(f); }
 const patch = (key, id, fields) => put(key, outbox(key).map(i => (i.id === id ? { ...i, ...fields } : i)));
 
@@ -61,13 +67,19 @@ function seenOf(page) {
   };
 }
 
-// `run()` is the send itself: resolves to the server's answer, or to null / throws when it was
+// `run(item)` is the send itself: resolves to the server's answer, or to null / throws when it was
 // not taken. Returns { id, done } where done resolves true once the server accepted it.
-export function post(key, { message, after = false, page }, run) {
+//   A VOICE NOTE (`voice`) is posted with no words: it is in the chat, in its place in the order,
+// while the machine hears it, and its run fills them in (fill) before it sends them. Not `note`:
+// that is fleet-read's field, the terminal's hint the chat must never print (pwa-check).
+export function post(key, { message, after = false, page, voice = false, secs = 0 }, run) {
   const id = `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  put(key, [...outbox(key), { id, message, after, at: Date.now(), state: 'sending', ...seenOf(page) }]);
+  if (voice) noted.add(id);
+  put(key, [...outbox(key), { id, message, after, at: Date.now(), state: 'sending', ...(voice ? { voice, secs } : {}), ...seenOf(page) }]);
   return { id, done: deliver(key, id, run) };
 }
+export const fill = (key, id, message) => patch(key, id, { message });
+export const discard = (key, id) => put(key, outbox(key).filter(i => i.id !== id));
 export function retry(key, id, page, run) {
   patch(key, id, { state: 'sending', at: Date.now(), ...seenOf(page) });
   return deliver(key, id, run);
@@ -79,7 +91,7 @@ function deliver(key, id, run) {
     if (!mine) return true;                              // already in the transcript
     if (mine.state !== 'sending') return false;          // the one ahead of it failed
     let r = null;
-    try { r = await run(); } catch {}
+    try { r = await run(mine); } catch {}
     if (r) patch(key, id, { state: 'sent', into: !!r.into });
     else put(key, outbox(key).map(i => (i.id === id || i.state === 'sending' ? { ...i, state: 'failed' } : i)));
     return !!r;
@@ -110,6 +122,7 @@ export function reconcile(key, rows, queued) {
   for (const it of items) {
     if (had.has(it.id)) { confirmed.push(it.id); continue; }    // matched, not yet forgotten
     const want = norm(it.message);
+    if (!want) { waiting.push(it); continue; }                   // a note not heard yet
     const row = rows.find(([k, m]) => m.role === 'user' && !taken.has(k) && (Number(m.ts) || 0) >= it.since
       && norm(m.text) === want && !it.seen.includes(`${m.ts}:${want}`));
     const q = row ? null : queued.map((x) => [`q:${x.at}:${norm(x.text)}`, x])

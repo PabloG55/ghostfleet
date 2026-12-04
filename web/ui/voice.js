@@ -229,6 +229,94 @@ function listenLoudness({ onLevel, onState, onSpeaking, onText, onError, pauseMs
   return { stop: () => finish(true), cancel: () => finish(false) };
 }
 
+// ── a voice note: held to record, the whole of it heard at once ──────────────────────────
+// Not a turn of speak mode: nothing listens for the end, the person's finger is the end. What is
+// kept while it records is already 16 kHz 16-bit — a phone kept ten minutes of 48 kHz floats as
+// 115 MB before it could encode one byte — so the longest note is the size of its WAV and no more.
+//   THE LONGEST NOTE IS TELEGRAM'S: the server takes a note's WAV up to the 20 MB the Telegram
+// channel downloads (fleet-serve HEAR_BODY_CAP), which is ten minutes of this, and the transcriber
+// behind both is the same one, chunked to the end, with the same mark where a loop was cut.
+export const NOTE_MAX_MS = 10 * 60e3;
+function pcm16k(rate) {
+  const ratio = rate / 16000;
+  let out = new Int16Array(16000 * 8), n = 0, sum = 0, k = 0, next = ratio, i = 0;
+  return {
+    push(d) {
+      for (let j = 0; j < d.length; j++, i++) {
+        sum += d[j]; k++;
+        if (i + 1 < next) continue;
+        if (n === out.length) { const o = new Int16Array(out.length * 2); o.set(out); out = o; }
+        const s = Math.max(-1, Math.min(1, sum / k));
+        out[n++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        sum = 0; k = 0; next += ratio;
+      }
+    },
+    get ms() { return Math.round(n / 16); },
+    wav() {
+      const head = new DataView(new ArrayBuffer(44));
+      const str = (off, s) => { for (let x = 0; x < s.length; x++) head.setUint8(off + x, s.charCodeAt(x)); };
+      str(0, 'RIFF'); head.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+      head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true);
+      head.setUint32(24, 16000, true); head.setUint32(28, 32000, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true);
+      str(36, 'data'); head.setUint32(40, n * 2, true);
+      return new Blob([head.buffer, out.subarray(0, n)], { type: 'audio/wav' });
+    },
+  };
+}
+// Returns {stop, cancel}: stop() resolves to {wav, ms} (null when nothing was recorded), cancel()
+// lets the microphone go and keeps nothing. onLevel(0..1) while it records; onError(why) if the
+// microphone is refused.
+export function recordNote({ onLevel, onError } = {}) {
+  let stream = null, ctx = null, src = null, node = null, pcm = null, done = false;
+  const release = async () => {
+    try { node?.disconnect(); src?.disconnect(); } catch {}
+    try { stream?.getTracks().forEach(x => x.stop()); } catch {}
+    try { await ctx?.close(); } catch {}
+  };
+  const started = (async () => {
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO }); }
+    catch { if (!done) onError?.(micDenied()); done = true; return; }
+    if (done) { release(); return; }
+    ctx = new AudioContext();
+    try { await ctx.resume(); } catch {}
+    pcm = pcm16k(ctx.sampleRate);
+    src = ctx.createMediaStreamSource(stream);
+    node = ctx.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = (e) => {
+      if (done) return;
+      const d = e.inputBuffer.getChannelData(0);
+      pcm.push(d);
+      onLevel?.(Math.min(1, rmsOf(d) * 12));
+    };
+    src.connect(node); node.connect(ctx.destination);
+  })();
+  return {
+    stop: async () => {
+      await started;
+      if (done) return null;
+      done = true;
+      await release();
+      return pcm && pcm.ms ? { wav: pcm.wav(), ms: pcm.ms } : null;
+    },
+    cancel: () => { if (done) return; done = true; started.then(release); },
+  };
+}
+// The note's words, from the machine and only from it: never the device's dictation, which could
+// not hear a recording anyway and would send it to the browser's maker. A machine that cannot hear
+// is said in the sheet speak mode uses (voicesetup.jsx), and the error comes back marked `shown`.
+//   Asked fresh every time: a remembered "it can hear" sent a note to a machine that had stopped
+// hearing, to be refused and explained without the machine's name; one request beside a
+// transcription costs nothing that is felt.
+export async function hearNote(wav) {
+  const vs = await voiceStatus(true);
+  if (!vs.hear?.ready) {
+    const e = Object.assign(new Error(vs.hear?.why || t('voice.noHear')), { needs: 'voice' });
+    if (voiceMissing(vs, {})) e.shown = true;
+    throw e;
+  }
+  return transcribe(wav);
+}
+
 // ── hearing, in the browser: Chrome/Edge/Safari's recogniser ────────────────────────────
 const Recognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
 export const browserCanHear = !!Recognition;

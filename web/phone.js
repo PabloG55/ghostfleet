@@ -854,8 +854,19 @@ var en_default = {
 	"sess.writeToShort": "Write to {name}…",
 	"chat.read": "Read aloud",
 	"chat.stopRead": "Stop reading",
-	"chat.speak": "Speak mode",
-	"chat.speakOff": "Turn speak mode off",
+	"chat.speak": "Voice mode",
+	"chat.speakOff": "Turn voice mode off",
+	"chat.speakStop": "Stop",
+	"chat.voiceNote": "Voice note",
+	"chat.noteHold": "Voice note: hold to record",
+	"chat.noteTip": "Hold to record, release to send",
+	"chat.noteRecording": "Recording a voice note",
+	"chat.noteSlide": "slide to cancel",
+	"chat.noteDiscard": "Discard the voice note",
+	"chat.noteSend": "Send the voice note",
+	"chat.noteHearing": "Transcribing…",
+	"chat.noteUnheard": "Not transcribed",
+	"chat.noteEmpty": "Nothing was heard in that voice note.",
 	"chat.speakListening": "Listening — speak, then pause to send",
 	"chat.speakHearing": "Hearing you…",
 	"chat.speakSending": "Sending…",
@@ -1891,6 +1902,17 @@ var es_default = {
 	"chat.stopRead": "Dejar de leer",
 	"chat.speak": "Modo voz",
 	"chat.speakOff": "Apagar el modo voz",
+	"chat.speakStop": "Detener",
+	"chat.voiceNote": "Nota de voz",
+	"chat.noteHold": "Nota de voz: mantén presionado para grabar",
+	"chat.noteTip": "Mantén presionado para grabar y suelta para enviar",
+	"chat.noteRecording": "Grabando una nota de voz",
+	"chat.noteSlide": "desliza para cancelar",
+	"chat.noteDiscard": "Descartar la nota de voz",
+	"chat.noteSend": "Enviar la nota de voz",
+	"chat.noteHearing": "Transcribiendo…",
+	"chat.noteUnheard": "No transcrita",
+	"chat.noteEmpty": "No se escuchó nada en esa nota de voz.",
 	"chat.speakListening": "Escuchando — habla y haz una pausa para enviar",
 	"chat.speakHearing": "Te escucho…",
 	"chat.speakSending": "Enviando…",
@@ -4208,6 +4230,121 @@ function listenLoudness({ onLevel, onState, onSpeaking, onText, onError, pauseMs
 		stop: () => finish(true),
 		cancel: () => finish(false)
 	};
+}
+function pcm16k(rate) {
+	const ratio = rate / 16e3;
+	let out = /* @__PURE__ */ new Int16Array(128e3), n = 0, sum = 0, k = 0, next = ratio, i = 0;
+	return {
+		push(d) {
+			for (let j = 0; j < d.length; j++, i++) {
+				sum += d[j];
+				k++;
+				if (i + 1 < next) continue;
+				if (n === out.length) {
+					const o = new Int16Array(out.length * 2);
+					o.set(out);
+					out = o;
+				}
+				const s = Math.max(-1, Math.min(1, sum / k));
+				out[n++] = s < 0 ? s * 32768 : s * 32767;
+				sum = 0;
+				k = 0;
+				next += ratio;
+			}
+		},
+		get ms() {
+			return Math.round(n / 16);
+		},
+		wav() {
+			const head = /* @__PURE__ */ new DataView(/* @__PURE__ */ new ArrayBuffer(44));
+			const str = (off, s) => {
+				for (let x = 0; x < s.length; x++) head.setUint8(off + x, s.charCodeAt(x));
+			};
+			str(0, "RIFF");
+			head.setUint32(4, 36 + n * 2, true);
+			str(8, "WAVE");
+			str(12, "fmt ");
+			head.setUint32(16, 16, true);
+			head.setUint16(20, 1, true);
+			head.setUint16(22, 1, true);
+			head.setUint32(24, 16e3, true);
+			head.setUint32(28, 32e3, true);
+			head.setUint16(32, 2, true);
+			head.setUint16(34, 16, true);
+			str(36, "data");
+			head.setUint32(40, n * 2, true);
+			return new Blob([head.buffer, out.subarray(0, n)], { type: "audio/wav" });
+		}
+	};
+}
+function recordNote({ onLevel, onError } = {}) {
+	let stream = null, ctx = null, src = null, node = null, pcm = null, done = false;
+	const release = async () => {
+		try {
+			node?.disconnect();
+			src?.disconnect();
+		} catch {}
+		try {
+			stream?.getTracks().forEach((x) => x.stop());
+		} catch {}
+		try {
+			await ctx?.close();
+		} catch {}
+	};
+	const started = (async () => {
+		try {
+			stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO });
+		} catch {
+			if (!done) onError?.(micDenied());
+			done = true;
+			return;
+		}
+		if (done) {
+			release();
+			return;
+		}
+		ctx = new AudioContext();
+		try {
+			await ctx.resume();
+		} catch {}
+		pcm = pcm16k(ctx.sampleRate);
+		src = ctx.createMediaStreamSource(stream);
+		node = ctx.createScriptProcessor(4096, 1, 1);
+		node.onaudioprocess = (e) => {
+			if (done) return;
+			const d = e.inputBuffer.getChannelData(0);
+			pcm.push(d);
+			onLevel?.(Math.min(1, rmsOf(d) * 12));
+		};
+		src.connect(node);
+		node.connect(ctx.destination);
+	})();
+	return {
+		stop: async () => {
+			await started;
+			if (done) return null;
+			done = true;
+			await release();
+			return pcm && pcm.ms ? {
+				wav: pcm.wav(),
+				ms: pcm.ms
+			} : null;
+		},
+		cancel: () => {
+			if (done) return;
+			done = true;
+			started.then(release);
+		}
+	};
+}
+async function hearNote(wav) {
+	const vs = await voiceStatus(true);
+	if (!vs.hear?.ready) {
+		const e = Object.assign(new Error(vs.hear?.why || t("voice.noHear")), { needs: "voice" });
+		if (voiceMissing(vs, {})) e.shown = true;
+		throw e;
+	}
+	return transcribe(wav);
 }
 var Recognition = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
 var browserCanHear = !!Recognition;
@@ -7746,7 +7883,7 @@ var taskLoop = null;
 function resetWatch() {
 	prev = null;
 }
-async function tick() {
+async function tick$1() {
 	if (!S.target || document.hidden) return;
 	const project = S.target;
 	let g;
@@ -7783,7 +7920,7 @@ function bind(next) {
 	if (next.fleet !== ctx?.fleet) voiceBackend(next.fleet);
 	ctx = next;
 	if (!loop) {
-		loop = setInterval(tick, 2500);
+		loop = setInterval(tick$1, 2500);
 		taskLoop = setInterval(pollTasks, 3e3);
 		pollTasks();
 		resetWatch();
@@ -8048,6 +8185,7 @@ var box = null;
 var subs$1 = /* @__PURE__ */ new Set();
 var chains = /* @__PURE__ */ new Map();
 var aliases = /* @__PURE__ */ new Map();
+var noted = /* @__PURE__ */ new Set();
 var NONE = [];
 var norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
 function load$1() {
@@ -8057,10 +8195,13 @@ function load$1() {
 		const o = JSON.parse(localStorage.getItem(LS) || "{}") || {};
 		const old = Date.now() - DAYS * 864e5;
 		for (const [k, list] of Object.entries(o)) {
-			const keep = (Array.isArray(list) ? list : []).filter((i) => i && typeof i.message === "string" && i.at > old && i.state !== "sent").map((i) => ({
-				...i,
-				state: "failed"
-			}));
+			const keep = (Array.isArray(list) ? list : []).filter((i) => i && typeof i.message === "string" && i.at > old && i.state !== "sent" && (i.message || !i.voice)).map((i) => {
+				if (i.voice) noted.add(i.id);
+				return {
+					...i,
+					state: "failed"
+				};
+			});
 			if (keep.length) box.set(k, keep);
 		}
 	} catch {}
@@ -8078,6 +8219,7 @@ function put(key, list) {
 	changed();
 }
 var outbox = (key) => load$1().get(key) || NONE;
+var wasNote = (id) => noted.has(id);
 function onOutbox(f) {
 	subs$1.add(f);
 	return () => subs$1.delete(f);
@@ -8094,14 +8236,19 @@ function seenOf(page) {
 		seenQ: (page?.queued || []).map((q) => `${q.at}:${norm(q.text)}`)
 	};
 }
-function post(key, { message, after = false, page }, run) {
+function post(key, { message, after = false, page, voice = false, secs = 0 }, run) {
 	const id = `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+	if (voice) noted.add(id);
 	put(key, [...outbox(key), {
 		id,
 		message,
 		after,
 		at: Date.now(),
 		state: "sending",
+		...voice ? {
+			voice,
+			secs
+		} : {},
 		...seenOf(page)
 	}]);
 	return {
@@ -8109,6 +8256,8 @@ function post(key, { message, after = false, page }, run) {
 		done: deliver(key, id, run)
 	};
 }
+var fill = (key, id, message) => patch(key, id, { message });
+var discard = (key, id) => put(key, outbox(key).filter((i) => i.id !== id));
 function retry(key, id, page, run) {
 	patch(key, id, {
 		state: "sending",
@@ -8124,7 +8273,7 @@ function deliver(key, id, run) {
 		if (mine.state !== "sending") return false;
 		let r = null;
 		try {
-			r = await run();
+			r = await run(mine);
 		} catch {}
 		if (r) patch(key, id, {
 			state: "sent",
@@ -8154,6 +8303,10 @@ function reconcile(key, rows, queued) {
 			continue;
 		}
 		const want = norm(it.message);
+		if (!want) {
+			waiting.push(it);
+			continue;
+		}
 		const row = rows.find(([k, m]) => m.role === "user" && !taken.has(k) && (Number(m.ts) || 0) >= it.since && norm(m.text) === want && !it.seen.includes(`${m.ts}:${want}`));
 		const q = row ? null : queued.map((x) => [`q:${x.at}:${norm(x.text)}`, x]).find(([k, x]) => !taken.has(k) && norm(x.text) === want && !it.seenQ.includes(`${x.at}:${want}`));
 		const hit = row ? row[0] : q ? q[0] : null;
@@ -8172,6 +8325,325 @@ function reconcile(key, rows, queued) {
 }
 function settle(key, ids) {
 	if (ids.length) put(key, outbox(key).filter((i) => !ids.includes(i.id)));
+}
+//#endregion
+//#region web/ui/voicenote.jsx
+var HOLD_MS = 200;
+var MIN_MS = 500;
+var LOCK_PX = 80;
+var CANCEL_PX = 110;
+var TIP_MS = 1800;
+var LEAVE_MS = 200;
+var audio = /* @__PURE__ */ new Map();
+var keepNoteAudio = (id, wav) => audio.set(id, wav);
+var noteAudio = (id) => audio.get(id) || null;
+var forgetNoteAudio = (id) => audio.delete(id);
+var mmss = (ms) => {
+	const s = Math.max(0, Math.floor(ms / 1e3));
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+var tick = () => {
+	try {
+		navigator.vibrate?.(12);
+	} catch {}
+};
+var still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+function useVoiceNote({ row, onSend, voiceOn = false, onVoiceOff }) {
+	const [phase, setPhase] = d("idle");
+	const [ms, setMs] = d(0);
+	const [tip, setTip] = d(false);
+	const [engaged, setEngaged] = d(false);
+	const R = A({
+		phase: "idle",
+		timer: 0,
+		rec: null,
+		id: null,
+		x: 0,
+		y: 0,
+		t0: 0,
+		clock: 0,
+		tipT: 0,
+		lockT: 0
+	});
+	const latest = A(onSend);
+	latest.current = onSend;
+	const go = (p) => {
+		R.current.phase = p;
+		setPhase(p);
+	};
+	const css = (k, v) => row.current?.style.setProperty(k, v);
+	const rest = () => {
+		for (const k of [
+			"--vn-lv",
+			"--vn-dx",
+			"--vn-cancel",
+			"--vn-up"
+		]) row.current?.style.removeProperty(k);
+	};
+	const stopClock = () => {
+		clearInterval(R.current.clock);
+		R.current.clock = 0;
+	};
+	const showTip = () => {
+		setTip(true);
+		clearTimeout(R.current.tipT);
+		R.current.tipT = setTimeout(() => setTip(false), TIP_MS);
+	};
+	const begin = (locked) => {
+		const r = R.current;
+		if (r.rec) return;
+		setTip(false);
+		r.rec = recordNote({
+			onLevel: (v) => css("--vn-lv", v.toFixed(2)),
+			onError: (why) => {
+				if (!r.rec) return;
+				r.rec = null;
+				stopClock();
+				rest();
+				go("idle");
+				toast(why, "bad");
+			}
+		});
+		r.t0 = Date.now();
+		setMs(0);
+		r.clock = setInterval(() => {
+			const e = Date.now() - r.t0;
+			setMs(e);
+			if (e >= 6e5) send();
+		}, 250);
+		tick();
+		go(locked ? "locked" : "holding");
+	};
+	const send = async () => {
+		const r = R.current;
+		if (!r.rec) return;
+		const rec = r.rec;
+		r.rec = null;
+		stopClock();
+		rest();
+		setEngaged(false);
+		go("idle");
+		const got = await rec.stop();
+		if (!got || got.ms < MIN_MS) {
+			showTip();
+			return;
+		}
+		latest.current({
+			wav: got.wav,
+			secs: Math.max(1, Math.round(got.ms / 1e3))
+		});
+	};
+	const cancel = () => {
+		const r = R.current;
+		if (!r.rec) return;
+		r.rec.cancel();
+		r.rec = null;
+		stopClock();
+		tick();
+		setEngaged(false);
+		go("leaving");
+		setTimeout(() => {
+			if (R.current.phase === "leaving") {
+				rest();
+				go("idle");
+			}
+		}, still() ? 0 : LEAVE_MS);
+	};
+	const lock = () => {
+		const r = R.current;
+		if (r.phase !== "holding") return;
+		css("--vn-up", "1");
+		css("--vn-dx", "0px");
+		css("--vn-cancel", "0");
+		tick();
+		go("locked");
+		setEngaged(true);
+		clearTimeout(r.lockT);
+		r.lockT = setTimeout(() => setEngaged(false), 700);
+	};
+	h(() => () => {
+		const r = R.current;
+		clearTimeout(r.timer);
+		clearTimeout(r.tipT);
+		clearTimeout(r.lockT);
+		stopClock();
+		if (r.rec) {
+			r.rec.cancel();
+			r.rec = null;
+		}
+	}, []);
+	const handlers = {
+		onPointerDown: (e) => {
+			if (voiceOn || e.button > 0 || R.current.phase !== "idle") return;
+			e.preventDefault();
+			try {
+				e.currentTarget.setPointerCapture(e.pointerId);
+			} catch {}
+			const r = R.current;
+			r.id = e.pointerId;
+			r.x = e.clientX;
+			r.y = e.clientY;
+			clearTimeout(r.timer);
+			r.timer = setTimeout(() => {
+				r.timer = 0;
+				begin(false);
+			}, HOLD_MS);
+		},
+		onPointerMove: (e) => {
+			const r = R.current;
+			if (e.pointerId !== r.id || r.phase !== "holding") return;
+			const left = Math.max(0, r.x - e.clientX), lift = Math.max(0, r.y - e.clientY);
+			if (left >= lift) {
+				css("--vn-up", "0");
+				css("--vn-dx", `${-left}px`);
+				css("--vn-cancel", Math.min(1, left / CANCEL_PX).toFixed(2));
+				if (left >= CANCEL_PX) cancel();
+			} else {
+				css("--vn-dx", "0px");
+				css("--vn-cancel", "0");
+				css("--vn-up", Math.min(1, lift / LOCK_PX).toFixed(2));
+				if (lift >= LOCK_PX) lock();
+			}
+		},
+		onPointerUp: (e) => {
+			const r = R.current;
+			if (e.pointerId !== r.id) return;
+			r.id = null;
+			if (r.timer) {
+				clearTimeout(r.timer);
+				r.timer = 0;
+				showTip();
+				return;
+			}
+			if (r.phase === "holding") send();
+		},
+		onPointerCancel: (e) => {
+			const r = R.current;
+			if (e.pointerId !== r.id) return;
+			r.id = null;
+			if (r.timer) {
+				clearTimeout(r.timer);
+				r.timer = 0;
+				return;
+			}
+			if (r.phase === "holding") lock();
+		},
+		onContextMenu: (e) => e.preventDefault(),
+		onTouchMove: (e) => {
+			if (R.current.phase === "holding" || R.current.id != null) e.preventDefault();
+		},
+		onClick: (e) => {
+			if (voiceOn) {
+				onVoiceOff?.();
+				return;
+			}
+			if (e.detail === 0 && R.current.phase === "idle") begin(true);
+		}
+	};
+	const label = voiceOn ? t("chat.speakOff") : t("chat.noteHold");
+	return {
+		phase,
+		mic: /* @__PURE__ */ u("span", {
+			class: `mic-wrap${phase !== "idle" ? ` ${phase}` : ""}`,
+			children: [
+				/* @__PURE__ */ u("button", {
+					type: "button",
+					class: `cbtn mic-btn${phase === "holding" ? " rec" : ""}${voiceOn ? " on" : ""}`,
+					"aria-label": label,
+					title: label,
+					"aria-pressed": voiceOn ? "true" : void 0,
+					...handlers,
+					children: /* @__PURE__ */ u(Icon, {
+						name: "mic",
+						size: 24
+					})
+				}),
+				phase === "holding" || engaged ? /* @__PURE__ */ u("span", {
+					class: `vn-lock${engaged ? " engaged" : ""}`,
+					"aria-hidden": "true",
+					children: [/* @__PURE__ */ u(Icon, {
+						name: "lock",
+						size: 18
+					}), /* @__PURE__ */ u("span", {
+						class: "vn-chev",
+						children: /* @__PURE__ */ u(Icon, {
+							name: "chevron",
+							size: 14
+						})
+					})]
+				}) : null,
+				tip ? /* @__PURE__ */ u("span", {
+					class: "vn-tip",
+					role: "status",
+					children: t("chat.noteTip")
+				}) : null
+			]
+		}),
+		strip: phase === "idle" ? null : /* @__PURE__ */ u("div", {
+			class: `vn-strip ${phase}`,
+			role: "group",
+			"aria-label": t("chat.noteRecording"),
+			children: [
+				phase === "locked" ? /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "cbtn vn-trash",
+					onClick: cancel,
+					"aria-label": t("chat.noteDiscard"),
+					title: t("chat.noteDiscard"),
+					children: /* @__PURE__ */ u(Icon, {
+						name: "close",
+						size: 20
+					})
+				}) : null,
+				/* @__PURE__ */ u("span", {
+					class: "vn-rec",
+					children: [
+						/* @__PURE__ */ u("span", {
+							class: "vn-dot",
+							"aria-hidden": "true"
+						}),
+						/* @__PURE__ */ u("span", {
+							class: "vn-time",
+							role: "timer",
+							children: mmss(ms)
+						}),
+						/* @__PURE__ */ u("span", {
+							class: "vn-level",
+							"aria-hidden": "true",
+							children: [
+								/* @__PURE__ */ u("i", {}),
+								/* @__PURE__ */ u("i", {}),
+								/* @__PURE__ */ u("i", {}),
+								/* @__PURE__ */ u("i", {}),
+								/* @__PURE__ */ u("i", {})
+							]
+						})
+					]
+				}),
+				phase === "locked" ? /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "cbtn send vn-send",
+					onClick: send,
+					"aria-label": t("chat.noteSend"),
+					title: t("chat.noteSend"),
+					children: /* @__PURE__ */ u(Icon, {
+						name: "send",
+						size: 24
+					})
+				}) : /* @__PURE__ */ u("span", {
+					class: "vn-slide",
+					children: [
+						/* @__PURE__ */ u(Icon, {
+							name: "chevron",
+							size: 12
+						}),
+						" ",
+						t("chat.noteSlide")
+					]
+				})
+			]
+		})
+	};
 }
 //#endregion
 //#region web/ui/switch.jsx
@@ -8490,36 +8962,58 @@ function keyed(msgs) {
 	});
 }
 var ENTER_MS = 600;
+var noteMark = () => /* @__PURE__ */ u("span", {
+	class: "note-mark",
+	title: t("chat.voiceNote"),
+	children: /* @__PURE__ */ u(Icon, {
+		name: "mic",
+		label: t("chat.voiceNote")
+	})
+});
 function mine(item, who, onRetry) {
 	const failed = item.state === "failed";
+	const unheard = item.voice && !item.message;
 	return /* @__PURE__ */ u("div", {
 		"data-k": item.id,
-		class: `msg me${item.state === "sending" ? " sending" : ""}${failed ? " failed" : ""}${Date.now() - item.at < ENTER_MS ? " enter" : ""}`,
+		class: `msg me${item.state === "sending" ? " sending" : ""}${failed ? " failed" : ""}${item.voice ? " note" : ""}${Date.now() - item.at < ENTER_MS ? " enter" : ""}`,
 		children: [/* @__PURE__ */ u("div", {
 			class: "who",
 			children: [failed ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("span", {
 				class: "unsent",
 				role: "status",
-				children: t("sess.notSent")
+				children: t(unheard ? "chat.noteUnheard" : "sess.notSent")
 			}), /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "link-btn retry",
 				onClick: () => onRetry(item.id),
 				children: t("sess.retry")
-			})] }) : /* @__PURE__ */ u(S$1, { children: [who, /* @__PURE__ */ u("span", {
-				class: "when",
-				children: item.state === "sending" ? t("sess.sending") : sinceTs(Math.floor(item.at / 1e3))
-			})] }), /* @__PURE__ */ u("span", {
+			})] }) : /* @__PURE__ */ u(S$1, { children: [
+				who,
+				item.voice ? noteMark() : null,
+				/* @__PURE__ */ u("span", {
+					class: "when",
+					children: item.state === "sending" ? t(unheard ? "chat.noteHearing" : "sess.sending") : sinceTs(Math.floor(item.at / 1e3))
+				})
+			] }), /* @__PURE__ */ u("span", {
 				class: "read-btn hold",
 				"aria-hidden": "true",
 				children: /* @__PURE__ */ u(Icon, { name: "play" })
 			})]
 		}), /* @__PURE__ */ u("div", {
 			class: "bubble",
-			children: /* @__PURE__ */ u("p", {
-				class: "plain",
+			children: unheard ? /* @__PURE__ */ u("p", {
+				class: `plain note-wait${failed ? "" : " shimmer"}`,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "mic" }),
+					" ",
+					t("chat.voiceNote"),
+					" · ",
+					mmss((item.secs || 0) * 1e3)
+				]
+			}, "wait") : /* @__PURE__ */ u("p", {
+				class: `plain${item.voice ? " note-words" : ""}`,
 				children: item.message
-			})
+			}, "words")
 		})]
 	}, item.id);
 }
@@ -8773,7 +9267,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						children: [/* @__PURE__ */ u("div", {
 							class: "who",
 							children: [
-								m.role === "user" ? /* @__PURE__ */ u(S$1, { children: author(m) || t("sess.instruction") }) : "Claude",
+								m.role === "user" ? /* @__PURE__ */ u(S$1, { children: [author(m) || t("sess.instruction"), wasNote(keyOf(k)) ? noteMark() : null] }) : "Claude",
 								/* @__PURE__ */ u("span", {
 									class: "when",
 									children: sinceTs(m.ts)
@@ -8786,9 +9280,9 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						}), /* @__PURE__ */ u("div", {
 							class: "bubble",
 							children: m.role === "user" ? /* @__PURE__ */ u("p", {
-								class: "plain",
+								class: `plain${wasNote(keyOf(k)) ? " note-words" : ""}`,
 								children: m.text
-							}) : /* @__PURE__ */ u(Markdown, { text: m.text })
+							}, "words") : /* @__PURE__ */ u(Markdown, { text: m.text })
 						})]
 					}, keyOf(k));
 					const own = after.get(keyOf(k));
@@ -9335,7 +9829,38 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	};
 	const resend = (id) => {
 		const it = outbox(dkey).find((i) => i.id === id);
-		if (it) retry(dkey, id, tr.page, sender(it.message, it.after));
+		if (it) retry(dkey, id, tr.page, it.voice ? noteRun : sender(it.message, it.after));
+	};
+	const noteRun = async (it) => {
+		let text = it.message;
+		if (!text) {
+			const wav = noteAudio(it.id);
+			if (!wav) return null;
+			try {
+				text = String(await hearNote(wav) || "").trim();
+			} catch (e) {
+				if (!e.shown) toast(t("voice.transcribeFailed", { why: e.message }), "bad");
+				return null;
+			}
+			forgetNoteAudio(it.id);
+			if (!text) {
+				discard(dkey, it.id);
+				toast(t("chat.noteEmpty"), "");
+				return {};
+			}
+			fill(dkey, it.id, text);
+		}
+		return sender(text, false)();
+	};
+	const sendNote = ({ wav, secs }) => {
+		keepNoteAudio(post(dkey, {
+			message: "",
+			voice: true,
+			secs,
+			page: tr.page
+		}, noteRun).id, wav);
+		sentAt.current = Date.now();
+		setSends((n) => n + 1);
 	};
 	const answer = async (text, noEnter) => {
 		if (!canAnswer || answering.current || !prompt) return;
@@ -9379,6 +9904,13 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		page: tr.page,
 		status: st,
 		send: (text) => deliver(text)
+	});
+	const composerRow = A(null);
+	const note = useVoiceNote({
+		row: composerRow,
+		onSend: sendNote,
+		voiceOn: speakMode.on,
+		onVoiceOff: speakMode.toggle
 	});
 	h(() => () => stopRead(scope), [scope]);
 	const addFiles = (list) => {
@@ -9728,6 +10260,19 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 											t("sess.switchAgent")
 										]
 									}) : null,
+									/* @__PURE__ */ u("button", {
+										class: "voice-mode",
+										"aria-pressed": speakMode.on,
+										onClick: () => {
+											setMenu(false);
+											speakMode.toggle();
+										},
+										children: [
+											/* @__PURE__ */ u(Icon, { name: "mic" }),
+											" ",
+											speakMode.on ? t("chat.speakOff") : t("chat.speak")
+										]
+									}),
 									can("gfw_label") ? /* @__PURE__ */ u("button", {
 										onClick: () => {
 											setMenu(false);
@@ -9976,6 +10521,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 					}) : null,
 					/* @__PURE__ */ u("div", {
 						class: "composer-row",
+						ref: composerRow,
 						children: [
 							/* @__PURE__ */ u("button", {
 								type: "button",
@@ -10042,18 +10588,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 									}), t(prompt ? canAnswer ? "sess.answerRequest" : "sess.viewRequest" : "sess.viewLimit")]
 								}) : null]
 							}),
-							/* @__PURE__ */ u("button", {
-								type: "button",
-								class: `cbtn speak-btn${speakMode.on ? " on" : ""}`,
-								"aria-pressed": speakMode.on,
-								"aria-label": speakMode.on ? t("chat.speakOff") : t("chat.speak"),
-								title: speakMode.on ? t("chat.speakOff") : t("chat.speak"),
-								onClick: speakMode.toggle,
-								children: /* @__PURE__ */ u(Icon, {
-									name: "mic",
-									size: 24
-								})
-							}),
+							note.mic,
 							/* @__PURE__ */ u(SendBtn, {
 								busy: uploading,
 								disabled: sendOff,
@@ -10088,15 +10623,32 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 										hold.current.fired = false;
 									}
 								}
-							})
+							}),
+							note.strip
 						]
 					}),
-					/* @__PURE__ */ u("p", {
-						class: "speak-state muted small",
-						role: "status",
-						"aria-live": "polite",
-						children: speakMode.on ? t(STATE_KEY[speakMode.phase] || "chat.speakListening") : ""
-					})
+					speakMode.on ? /* @__PURE__ */ u("div", {
+						class: "speak-state small",
+						children: [
+							/* @__PURE__ */ u("span", {
+								class: "vm-dot",
+								"aria-hidden": "true"
+							}),
+							/* @__PURE__ */ u("b", { children: t("chat.speak") }),
+							/* @__PURE__ */ u("span", {
+								class: "muted",
+								role: "status",
+								"aria-live": "polite",
+								children: t(STATE_KEY[speakMode.phase] || "chat.speakListening")
+							}),
+							/* @__PURE__ */ u("button", {
+								type: "button",
+								class: "link-btn vm-stop",
+								onClick: speakMode.toggle,
+								children: t("chat.speakStop")
+							})
+						]
+					}) : null
 				]
 			}),
 			confirm ? /* @__PURE__ */ u(Confirm, {
@@ -15104,7 +15656,7 @@ function useAboveComposers(ref) {
 			if (!d.height) return;
 			put("--launch-h", `${Math.round(d.height)}px`);
 			const under = [];
-			for (const c of app.querySelectorAll(".composer")) {
+			for (const c of app.querySelectorAll(".composer, .composer > .speak-state")) {
 				if (!watched.has(c)) {
 					watched.add(c);
 					ro.observe(c);
@@ -16558,7 +17110,7 @@ function phoneAdapter({ lock, go, place }) {
 			const j = await api$1.getVoice();
 			return {
 				hear: {
-					ready: server() && !!j.voice?.ready,
+					ready: (server() || api$1.fixtureHearing()) && !!j.voice?.ready,
 					why: j.voice?.why || null,
 					fix: j.voice?.fix || null
 				},
