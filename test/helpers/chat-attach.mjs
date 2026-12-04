@@ -295,6 +295,11 @@ export async function chatAttach({ b, is }) {
   const still = () => until(() => !document.documentElement.dataset.vt, null, 6000);
   const slow = async (on) => { if (on) await still(); await b.call('Animation.setPlaybackRate', { playbackRate: on ? 0.1 : 1 }); };
   await b.call('Animation.enable');
+  // MOTION IS ASKED FOR HERE, NEVER INHERITED: these rows are about presses made while something
+  // moves, and a reader who asked for less motion gets none, so there is nothing to press during.
+  // A macOS runner's Chrome reports reduced motion, and all three rows read "during nothing" there
+  // (Chrome with --force-prefers-reduced-motion reproduces it). Put back as the machine has it after.
+  await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   // (docs-pass: no question waits on its pane, so no sheet the press would close lies over it)
   await b.viewport(390, 844);
   await open('docs-pass');
@@ -326,6 +331,7 @@ export async function chatAttach({ b, is }) {
   is('a click on a desk chat still settling in reaches it', 'true textarea during sess', `${!!switching} ${await pressed()}`);
   await slow(false);
   await still();
+  await b.call('Emulation.setEmulatedMedia', { features: [] });
 
   // ── 8. Settings at a desk is a composed page ────────────────────────────────────────────────
   // It was a 760 px column against the sidebar with the rest of a 1920 px screen empty. A page,
@@ -343,21 +349,73 @@ export async function chatAttach({ b, is }) {
              left: Math.round(r.left - inner.left), index: index.map(x => x.textContent.trim()),
              beside: index.length ? index[0].getBoundingClientRect().right < first.left : false, panel: Math.round(first.width), room: Math.round(own) };
   });
+  // THE INDEX ON A PAGE SHORTER THAN IT. At a desk five of the eight sections cannot be brought
+  // to the top, so a tap on one ends at the page's foot, where "the end marks the last section"
+  // said About to a tap on Notifications. And Connected apps grows by a sixth of the page when its
+  // read lands, which on a slow runner was while the page was still moving: a tap on About stopped
+  // at the old foot with Connected apps marked (seen on CI). Its read is held here from before the
+  // tap until the page has moved, so every run gets the order the slow one got, and not by luck;
+  // under reduced motion the scroll is a jump, and the read then lands just after it.
+  const held = []; let hold = false;
+  const off = b.onEvent((m, p) => { if (m !== 'Fetch.requestPaused') return;
+    if (hold) held.push(p.requestId); else b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); });
+  const letGo = () => { hold = false; for (const id of held.splice(0)) b.call('Fetch.continueRequest', { requestId: id }).catch(() => {}); };
+  await b.call('Network.enable');
+  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await b.call('Fetch.enable', { patterns: [{ urlPattern: '*connect-apps.json*' }] });
+  // what is marked, against what the page shows: the section at the top, whether it is at its end,
+  // and which sections' headings are on screen
+  const index = () => b.evaluate(() => {
+    const m = document.querySelector('.main'), mr = m.getBoundingClientRect(), name = (p) => (p.querySelector('h2')?.textContent || '').trim();
+    const ps = [...document.querySelectorAll('.page.settings section.panel')];
+    const seen = ps.filter(p => { const r = p.getBoundingClientRect(); return r.top >= mr.top - 1 && r.top < mr.bottom - 40; }).map(name);
+    return { on: document.querySelector('.settings-index button.on')?.textContent.trim() || '', top: name(ps.filter(p => p.getBoundingClientRect().top <= mr.top + 80).pop() || ps[0]),
+      end: m.scrollTop >= m.scrollHeight - m.clientHeight - 2, seen, at: Math.round(m.scrollTop), h: `${m.scrollHeight}/${m.clientHeight}` };
+  });
+  // the page has stopped: the same place twice, a quarter of a second apart
+  const settled = async () => { let was = -1;
+    for (let i = 0; i < 40; i++) { const at = await b.evaluate(() => document.querySelector('.main').scrollTop); if (at === was) return; was = at; await sleep(250); } };
+  const wheel = async (dy) => { const [x, y] = await b.evaluate(() => { const r = document.querySelector('.page.settings section.panel').getBoundingClientRect(), m = document.querySelector('.main').getBoundingClientRect();
+    return [Math.round(r.left + r.width / 2), Math.round(m.top + m.height / 2)]; });
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy }); };
   for (const [w, h] of [[1440, 900], [1920, 1000]]) {
     await b.viewport(w, h);
+    await b.evaluate(() => { location.hash = '#/p/acme-api/s/api-fix'; });
+    await until(() => !document.querySelector('.page.settings'), null, 4000);
+    hold = true;
     await b.evaluate(() => { location.hash = '#/settings'; });
     const got = await until(() => document.querySelector('.main .panel') && document.querySelectorAll('.settings-index button').length > 1, null, 4000) && await settings();
     is(`${w}: Settings is centred in the main area`, true, !!got && Math.abs(got.off) <= 2 ? true : got && `off by ${got.off}`);
     is(`${w}: ...a page of its own width, not a column against the sidebar`, true, !!got && got.width >= 900 && got.left > 40 ? true : got && `${got.width} wide, ${got.left} from the left`);
     is(`${w}: ...with an index of its sections beside them`, true, !!got && got.index.length >= 3 && got.index[0] === 'Language' && got.beside ? true : got && got.index.join(' / '));
-    if (w === 1440) {
-      await pressAt('.settings-index button', 'About', false);
-      const at = await until(() => { const m = document.querySelector('.main'), on = document.querySelector('.settings-index button.on');
-        return on && on === [...document.querySelectorAll('.settings-index button')].pop() && m.scrollTop > 0 ? on.textContent.trim() : null; }, null, 3000);
-      is(`${w}: ...a tap on one takes the page to it, and marks it`, 'About', at || await b.evaluate(() => JSON.stringify({ on: document.querySelector('.settings-index button.on')?.textContent,
-        top: document.querySelector('.main').scrollTop, h: `${document.querySelector('.main').scrollHeight}/${document.querySelector('.main').clientHeight}`, n: document.querySelectorAll('.settings-index button').length })));
-    }
+    await b.evaluate(() => { document.querySelector('.main').scrollTop = 0; });
+    for (let i = 0; i < 100 && !held.length; i++) await sleep(40);
+    await pressAt('.settings-index button', 'About', false);
+    const moving = await until(() => document.querySelector('.main').scrollTop > 0, null, 3000);
+    const n = held.length, tall = await b.evaluate(() => document.querySelector('.main').scrollHeight);
+    letGo();
+    const grew = await until((was) => document.querySelector('.main').scrollHeight > was, tall, 4000);
+    await settled();
+    const about = await index();
+    is(`${w}: ...(Connected apps' read held until that tap has moved the page)`, true, n >= 1 && !!moving && !!grew ? true : `${n} held, moving ${!!moving}, grew ${!!grew}`);
+    is(`${w}: ...a tap on one takes the page to it, and marks it`, 'About', about.on === 'About' && about.seen.includes('About') ? 'About' : JSON.stringify(about));
+    await b.evaluate(() => { document.querySelector('.main').scrollTop = 0; });
+    await settled();
+    await pressAt('.settings-index button', 'Notifications', false);
+    await sleep(100); await settled();
+    const note = await index();
+    is(`${w}: ...a tap on one the page cannot bring to the top marks that one, not the last`, 'Notifications',
+      note.on === 'Notifications' && note.seen.includes('Notifications') && note.end ? 'Notifications' : JSON.stringify(note));
+    await wheel(-300); await sleep(100); await settled();
+    const up = await index();
+    is(`${w}: ...a scroll of the person's own takes the mark back from the tap`, true, !up.end && up.on === up.top ? true : JSON.stringify(up));
+    await wheel(3000); await sleep(100); await settled();
+    const foot = await index();
+    is(`${w}: ...and a scroll to the very end marks the last section`, 'About', foot.end ? foot.on : JSON.stringify(foot));
   }
+  off(); letGo();
+  await b.call('Fetch.disable');
+  await b.call('Network.setBypassServiceWorker', { bypass: false });
   await b.viewport(390, 844);
   await b.evaluate(() => { location.hash = '#/settings'; });
   await until(() => !!document.querySelector('.main .panel'), null, 4000);

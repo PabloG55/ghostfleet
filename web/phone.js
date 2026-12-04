@@ -13077,15 +13077,46 @@ function Device({ part }) {
 		]
 	});
 }
+var editable = (n) => !!n?.closest?.("input, textarea, select, [contenteditable]");
 function SettingsIndex({ body }) {
 	const [secs, setSecs] = d([]);
 	const [on, setOn] = d(0);
+	const pick = A(null);
+	const aim = A(null);
+	const panels = () => [...body.current?.querySelectorAll(":scope > section.panel") || []];
+	const go = (i) => {
+		const p = panels()[i];
+		if (!p) return;
+		pick.current = aim.current = p;
+		setOn(i);
+		p.scrollIntoView({
+			block: "start",
+			behavior: reduced() ? "auto" : "smooth"
+		});
+	};
 	_(() => {
 		const box = body.current;
 		if (!box) return void 0;
+		const main = box.closest(".main");
+		const spy = () => {
+			const ps = panels();
+			if (pick.current?.isConnected) {
+				setOn(Math.max(0, ps.indexOf(pick.current)));
+				return;
+			}
+			const top = (main?.getBoundingClientRect().top || 0) + 80;
+			let i = 0;
+			ps.forEach((p, j) => {
+				if (p.getBoundingClientRect().top <= top) i = j;
+			});
+			const max = main ? main.scrollHeight - main.clientHeight : 0;
+			if (max > 2 && main.scrollTop >= max - 2) i = ps.length - 1;
+			setOn(i);
+		};
 		const read = () => {
-			const got = [...box.querySelectorAll(":scope > section.panel")].map((p) => (p.querySelector(":scope > h2, :scope > .row:first-child h2")?.textContent || "").trim());
+			const got = panels().map((p) => (p.querySelector(":scope > h2, :scope > .row:first-child h2")?.textContent || "").trim());
 			setSecs((was) => was.length === got.length && was.every((x, i) => x === got[i]) ? was : got);
+			spy();
 		};
 		read();
 		const mo = new MutationObserver(read);
@@ -13094,32 +13125,54 @@ function SettingsIndex({ body }) {
 			subtree: true,
 			characterData: true
 		});
-		const main = box.closest(".main");
-		const spy = () => {
-			const top = (main?.getBoundingClientRect().top || 0) + 80;
-			const ps = [...box.querySelectorAll(":scope > section.panel")];
-			let i = 0;
-			ps.forEach((p, j) => {
-				if (p.getBoundingClientRect().top <= top) i = j;
+		const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+			if (aim.current?.isConnected) aim.current.scrollIntoView({
+				block: "start",
+				behavior: reduced() ? "auto" : "smooth"
 			});
-			if (main && main.scrollTop + main.clientHeight >= main.scrollHeight - 2) i = ps.length - 1;
-			setOn(i);
+		});
+		ro?.observe(box);
+		const act = (e) => {
+			aim.current = null;
+			if ((e.type === "wheel" || e.type === "touchmove" || e.type === "pointerdown" && e.target === main || e.type === "keydown" && !editable(e.target)) && pick.current) {
+				pick.current = null;
+				spy();
+			}
 		};
-		main?.addEventListener("scroll", spy, { passive: true });
+		const ls = [
+			[
+				"scroll",
+				spy,
+				main
+			],
+			[
+				"wheel",
+				act,
+				main
+			],
+			[
+				"touchmove",
+				act,
+				main
+			],
+			[
+				"pointerdown",
+				act,
+				main
+			],
+			[
+				"keydown",
+				act,
+				window
+			]
+		];
+		for (const [t, f, at] of ls) at?.addEventListener(t, f, { passive: true });
 		return () => {
 			mo.disconnect();
-			main?.removeEventListener("scroll", spy);
+			ro?.disconnect();
+			for (const [t, f, at] of ls) at?.removeEventListener(t, f, { passive: true });
 		};
 	}, []);
-	const go = (i) => {
-		const p = body.current?.querySelectorAll(":scope > section.panel")[i];
-		if (!p) return;
-		setOn(i);
-		p.scrollIntoView({
-			block: "start",
-			behavior: reduced() ? "auto" : "smooth"
-		});
-	};
 	if (secs.length < 2) return /* @__PURE__ */ u("nav", {
 		class: "settings-index",
 		"aria-label": t("settings.sections")
