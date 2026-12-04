@@ -33495,6 +33495,13 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
   tgorder() { tgreqs "$1" | jq -r '.method' | tr '\n' ' ' | sed 's/ $//'; }
   replied() { [ -n "$(tgreqs "$1")" ]; }
   reply_text() { tgreqs "$1" | jq -r 'select(.method == "sendMessage") | .body.text'; }
+  # Only the first chunk carries reply_parameters; following chunks belong to that reply
+  # until another addressed message starts. A first-chunk check misses a truncated fallback.
+  reply_chunks() { tgsent | jq -rs --argjson id "$1" '
+    reduce .[] as $r ({id:0,text:[]};
+      .id = ($r.reply_parameters.message_id // .id)
+      | if .id == $id then .text += [$r.text] else . end)
+    | .text | join("\n")'; }
   outbox_clear() { ! grep -q '\.json$' <<< "$(ls "$TD/outbox" 2>/dev/null)"; }
   # NOT `tgpost _push "$(tgmedia 51 "{\"a\":1,\"b\":2}")"`. macOS's bash 3.2 brace-expands an
   # argument like that inside a quoted command substitution, on the comma: jq runs twice on two
@@ -33685,14 +33692,14 @@ SPEAK
   SPK="'$TG/speak' \"\$@\""
   spoken_n() { ls "$TG/s" | grep -c '^spoken\.' || true; }
   tgvoices() { jq -c 'select(.method == "sendVoice" and .ok != false)' "$TG/stub/requests.jsonl" 2>/dev/null | grep -c . || true; }
-  HEARD='your answer will also reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown'
+  HEARD='your answer will reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown'
   TGC config speak-cmd "$SPK" >/dev/null
   tgpush 201 "$VOICE"
   tgturn
   is "with speak-cmd the transcribed prompt says it will be heard, the words last" \
      "[telegram] (voice note, transcribed — $HEARD) buy milk on the way home" "$P"
   is "...in a turn the guard still holds"               "Bash 2" "$(grep '^Bash ' "$TG/s/tools.$tn" 2>/dev/null)"
-  is "the text goes first, then a voice, both replying to the message" "sendMessage sendVoice" "$(tgorder 201)"
+  is "a voice note gets only a voice, replying to the message" "sendVoice" "$(tgorder 201)"
   is "...the voice is what the command wrote"           "OggS-a-voice-of-1" "$(cat "$TG/stub/voice.1" 2>/dev/null)"
   is "...sent as voice.ogg"                             "voice.ogg" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.voice.filename')"
   is "...to the owner's chat"                           "4242" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.chat_id')"
@@ -33701,17 +33708,26 @@ SPEAK
   is "...which is gone afterwards"                      "no" "$(d="$(cat "$TG/s/spoken-to.1" 2>/dev/null)"; [ -n "$d" ] && [ ! -e "${d%/*}" ] && echo no || echo yes)"
   is "...and the answer was not in its arguments"       "0" "$(head -n 1 "$TG/s/spoken-env.1" 2>/dev/null | grep -c 'answer to:' || true)"
 
-  # A speak failure is the log's, never the chat's: the owner already has the answer as text.
+  # A broken voice must not lose the answer: the whole text is the fallback, without an error
+  # message in the chat. Compare every chunk, not just a phrase the answer happened to contain.
   speak_fails() {   # <label> <speak-cmd> <message id> <what the log says>
     local v0; v0="$(tgvoices)"
     TGC config speak-cmd "$2" >/dev/null
     tgpush "$3" "$VOICE"
     tgturn
     is "$1: the text still goes, and nothing else"      "sendMessage" "$(tgorder "$3")"
+    local full_answer; full_answer="$(node --input-type=module -e '
+      import fs from "node:fs";
+      const {telegramChunks} = await import(process.argv[1]);
+      const tr = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map(JSON.parse);
+      console.log(telegramChunks(tr.at(-1).message.content[0].text).map(c => c.html).join("\n"));
+    ' "$ROOT/lib/telegram-format.mjs" "$TG/s/transcript.jsonl")"
+    is "...the full answer survives, including its links" "yes" "$([ "$full_answer" = "$(reply_chunks "$3")" ] && echo yes || echo no)"
     is "...no voice reached the chat"                   "$v0" "$(tgvoices)"
     is "...logged"                                      "yes" "$(log_has "$4" && echo yes || echo no)"
     is "...and the answer is not sent again"            "yes" "$(outbox_clear && echo yes || echo no)"
   }
+  TGC config transcribe-cmd 'printf "%s" "buy milk; details at https://example.com/list"' >/dev/null
   speak_fails "a speak-cmd that exits non-zero" 'exit 3' 211 'speak-cmd failed: exit 3'
   speak_fails "a speak-cmd that writes nothing" ':' 212 'speak-cmd failed: it wrote no file'
   speak_fails "a speak-cmd that writes something else" 'printf "not a voice" > "$1"' 213 'speak-cmd failed: what it wrote is not an Ogg file'
@@ -33733,12 +33749,18 @@ SPEAK
   is "...and what it started is gone with it"           "yes" "$(child_gone && echo yes || echo no)"
   tgrestart
 
+  # With no TTS configured, a voice turn still has its complete text answer.
+  TGC config speak-cmd '' >/dev/null
+  tgpush 218 "$VOICE"
+  tgturn
+  is "a voice note without speak-cmd gets text only"     "sendMessage" "$(tgorder 218)"
+  is "...the whole answer"                              "answer to: $P" "$(reply_text 218)"
   TGC config speak-cmd "$SPK" >/dev/null
   # A voice note can reply to something too, and keeps it.
   tgpush 217 '{"voice":{"file_id":"vc1","file_unique_id":"v1","duration":2,"mime_type":"audio/ogg"},"reply_to_message":{"message_id":707,"text":"three screenshots of acme-web"}}'
   tgturn
   is "a voice note that replies keeps the quote"        "[telegram] (replying to an earlier message: \"three screenshots of acme-web\") (voice note, transcribed — $HEARD) buy milk on the way home" "$P"
-  is "...and is spoken back"                            "sendMessage sendVoice" "$(tgorder 217)"
+  is "...and is spoken back"                            "sendVoice" "$(tgorder 217)"
 
   sp0="$(spoken_n)"
   tgpost _push "$(tgmsg 221 4242 'a plain message for acme-web')"
@@ -33767,17 +33789,40 @@ SPEAK
   is "...and that note is never spoken either"          "sendMessage" "$(tgorder 278)"
   is "...so the command never ran"                      "$sp0" "$(spoken_n)"
 
+  LINKS=$'https://example.com/a_b_c?x=1&y=2\nhttps://example.org/guide_(intro)'
+  LINK_ANSWER='Read [the guide](https://example.com/a_b_c?x=1&y=2), then <https://example.org/guide_(intro)>.'
+  outrec v279 answered "$LINK_ANSWER"
+  until_ok 80 outbox_clear
+  is "links follow the voice in one text reply"         "sendVoice sendMessage" "$(tgorder 279)"
+  is "...only the URLs, one per line, with punctuation intact" "$LINKS" "$(reply_text 279)"
+  is "...the spoken answer keeps the label and no URLs" "Read the guide, then ." "$(cat "$TG/s/spoken.$(spoken_n)" 2>/dev/null)"
+
+  # A rejected links send holds the pump long enough to stop after the voice was delivered.
+  # Restart must use the on-disk receipt rather than speak that same answer a second time.
+  tgpost _fail '{"method":"sendMessage","code":429,"description":"links must wait"}'
+  outrec v280 answered "$LINK_ANSWER"
+  links_waiting() { [ "$(jq -r '.voice_sent' "$TD/outbox/1.v280.json" 2>/dev/null)" = true ] &&
+                    [ "$(jq -r 'select(.method == "sendMessage" and .ok == false and .body.reply_parameters.message_id == 280) | .method' "$TG/stub/requests.jsonl")" = sendMessage ]; }
+  until_ok 80 links_waiting
+  TGC stop >/dev/null
+  is "a stop before links keeps the voice receipt"       "true" "$(jq -r '.voice_sent' "$TD/outbox/1.v280.json" 2>/dev/null)"
+  is "...only the voice reached the chat"               "sendVoice" "$(tgorder 280)"
+  tgrestart
+  until_ok 80 outbox_clear
+  is "...restart sends the links once without another voice" "sendVoice sendMessage" "$(tgorder 280)"
+  is "...and the links are complete"                    "$LINKS" "$(reply_text 280)"
+
   TGC config transcribe-cmd '' >/dev/null
   tgpush 224 "{\"video_note\":$VNOTE}"
   tgturn
   is "a video note with no transcriber is a file, so it is not spoken" "sendMessage" "$(tgorder 224)"
   tgpush 225 "$VOICE"
   tgturn
-  is "a voice note with no transcriber is still answered out loud" "sendMessage sendVoice" "$(tgorder 225)"
+  is "a voice note with no transcriber is still answered out loud" "sendVoice" "$(tgorder 225)"
   TGC config transcribe-cmd 'printf "%s" "buy milk on the way home"' >/dev/null
 
-  # A stop in the middle of speaking. The text has gone, so the next start speaks it and must
-  # not send it again; the file that holds the voice must not outlive the command.
+  # A stop in the middle of speaking keeps the answer for the next start. No text fallback
+  # is sent on shutdown; the file that holds the voice must not outlive the command.
   TGC config speak-cmd "printf '%s' \"\$1\" > '$TG/s/mid-out'; printf '%s' \"\$\$\" > '$TG/s/mid-pid'; : > '$TG/s/mid-speaking'; exec sleep 93" >/dev/null
   tgpush 231 "$VOICE"
   tn=$((tn + 1)); until_ok 80 test -e "$TG/s/mid-speaking"
@@ -33790,13 +33835,13 @@ SPEAK
   mid_gone() { c="$(cat "$TG/s/mid-pid" 2>/dev/null)"; [ -n "$c" ] && ! kill -0 "$c" 2>/dev/null; }
   until_ok 8 mid_gone
   is "...and the command with it"                       "yes" "$(mid_gone && echo yes || echo no)"
-  is "...with the text already sent"                    "sendMessage" "$(tgorder 231)"
+  is "...without sending a text fallback"               "" "$(tgorder 231)"
   is "...its temp dir gone"                             "no" "$(d="$(cat "$TG/s/mid-out" 2>/dev/null)"; [ -n "$d" ] && [ ! -e "${d%/*}" ] && echo no || echo yes)"
-  is "...and the answer kept, knowing how far it got"   "1" "$(jq -r '.sent' "$TD"/outbox/*.json 2>/dev/null)"
+  is "...and the answer kept, with no voice receipt"    "false" "$(jq -r '.voice_sent // false' "$TD"/outbox/*.json 2>/dev/null)"
   TGC config speak-cmd "$SPK" >/dev/null
   tgrestart
   until_ok 80 outbox_clear
-  is "...the next start speaks it, and does not repeat the text" "sendMessage sendVoice" "$(tgorder 231)"
+  is "...the next start speaks it once"                 "sendVoice" "$(tgorder 231)"
 
   # The spoken flag has to survive the daemon, because a turn can outlast it: a stop while the
   # turn is still running, and an answer that lands with nobody polling.
@@ -33808,7 +33853,7 @@ SPEAK
   is "an answer that lands while the daemon is down waits, still marked to be spoken" "v232" "$(jq -r '.reply_to' "$TD"/outbox/*.json 2>/dev/null)"
   tgrestart
   until_ok 80 outbox_clear
-  is "...and the next start sends it, then speaks it"   "sendMessage sendVoice" "$(tgorder 232)"
+  is "...and the next start speaks it"                  "sendVoice" "$(tgorder 232)"
 
   # ── A voice note is acknowledged at once ───────────────────────────────────
   is "with voice-ack unset, no voice note was acknowledged" "0" "$(tgsent | grep -c 'got it, listening' || true)"
@@ -33820,7 +33865,7 @@ SPEAK
   tgturn
   is "with voice-ack set, a voice note is acknowledged first, as a reply" "got it, listening" "$(tgreqs 241 | jq -r '.body.text // empty' | head -n 1)"
   is "...before the transcriber ran"                    "1" "$(cat "$TG/s/ack-seen" 2>/dev/null)"
-  is "...then the answer, then the voice"               "sendMessage sendMessage sendVoice" "$(tgorder 241)"
+  is "...then only the voice answer"                    "sendMessage sendVoice" "$(tgorder 241)"
   is "...and only the answer is spoken"                 "answer to: $P" "$(cat "$TG/s/spoken.$(spoken_n)" 2>/dev/null)"
   tgpush 242 "{\"video_note\":$VNOTE}"
   tgturn
@@ -33828,14 +33873,14 @@ SPEAK
   is "...before its transcriber ran"                    "2" "$(cat "$TG/s/ack-seen" 2>/dev/null)"
   is "...which is handed an MP4, not an Ogg"            "voice.mp4" "$(basename "$(cat "$TG/s/transcribed" 2>/dev/null)")"
   is "...transcribed, it says it will be heard"         "[telegram] (video note, transcribed — $HEARD) buy milk on the way home" "$P"
-  is "...and is spoken back"                            "sendMessage sendMessage sendVoice" "$(tgorder 242)"
+  is "...and is spoken back"                            "sendMessage sendVoice" "$(tgorder 242)"
   tgpost _push "$(tgmsg 243 4242 'one more plain message')"
   tgturn
   is "a text message is not acknowledged"               "sendMessage" "$(tgorder 243)"
   TGC config voice-ack '' >/dev/null
   tgpush 244 "$VOICE"
   tgturn
-  is "with voice-ack '' the ack is off again"           "sendMessage sendVoice" "$(tgorder 244)"
+  is "with voice-ack '' the ack is off again"           "sendVoice" "$(tgorder 244)"
   is "...the transcriber saw no new one"                "2" "$(cat "$TG/s/ack-seen" 2>/dev/null)"
 
   # ── A long note that loops arrives marked, whoever transcribed it ──────────
@@ -33913,7 +33958,7 @@ SPEAK
   tgjson '($tok | rtrimstr("\n")) as $t | {event:"answered",reply_to:"v253",sock:"cf-acme-api",session:"master",text:("an answer holding "+$t),at:1}'
   cp "$TG/stub/leak.json" "$TD/outbox/.part.v253"; mv "$TD/outbox/.part.v253" "$TD/outbox/1.v253.json"
   until_ok 80 outbox_clear
-  is "a token in an answer reaches the chat redacted"   "an answer holding &lt;redacted&gt;" "$(reply_text 253)"
+  is "a token in a spoken answer produces no text copy" "sendVoice" "$(tgorder 253)"
   is "...and the speak-cmd the same way"                "an answer holding <redacted>" "$(cat "$TG/s/spoken.$(spoken_n)" 2>/dev/null)"
   rm -f "$TG/stub/leak.json"
 
