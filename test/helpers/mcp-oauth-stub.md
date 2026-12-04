@@ -19,6 +19,11 @@ Observed in a scratch interactive session with its own config dir, against this 
   URL. Approve only if you started this sign-in…"), default **No**, appears even with
   permissions bypassed, and neither an allow rule nor a PreToolUse or PermissionRequest hook
   that answers `allow` got past it. Somebody has to answer it, or the re-auth step does not end.
+  Its keys: digits and `y` do nothing; Down, then Enter, approves; Escape declines.
+  `PermissionRequest` fires at once, and the `permission_prompt` Notification about six seconds
+  later (not at all when it is answered first). With the connection's sign-in switch on,
+  ghostfleet answers it itself, in that connection's re-auth step only
+  ([§11, "The sign-in prompt"](../../docs/CONNECT.md#the-sign-in-prompt)).
 - **`claude -p` offers neither tool.**
 
 ## 1. Start the stub and give its sign-in page an https address
@@ -77,7 +82,10 @@ copied when it is issued.
    - the app opens it; the page redirects at once to `http://localhost:<port>/callback?code=…&state=…`,
      which the app posts to `/api/connect/mcp-auth` and gets `202`;
    - at the desk, the scratch session shows the dialog for `complete_authentication`. **A person
-     answers Yes.** Until then the app sees the turn `queued`;
+     answers Yes** (Down, then Enter). Until then the app sees the turn `queued`. With the
+     switch on for the app's connection (`fleet-connect approve-signin <token id> on`, at the
+     desk), ghostfleet answers it within about a second instead, and the turns log says
+     `approved <app>'s sign-in prompt for acme_stub (switch on)`;
    - the turn runs again and is `answered`, and `$STATE/log` ends with `login: a new token` and
      `call whoami: ok`.
 

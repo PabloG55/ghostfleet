@@ -1,0 +1,40 @@
+  repeat the URL.
+
+  http://localhost:61326/callback?code=code_704248e6d7d
+  a19f3f39f16ed0e55fac11f28db96cf5c86c5&state=Asp6D9t54
+  TjTPXkse_edLY50jIkzMLp7LCO1-ZHxEjY
+
+⏺ Calling acme_stub…
+
+────────────────────────────────────────────────────────
+ Tool use
+ acme_stub — Complete Authentication Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ callback_url:
+   │ http://localhost:61326/callback?code=code_7042
+   │ 48e6d7da19f3f39f16ed0e55fac11f28db96cf5c86c5&s
+   │ tate=Asp6D9t54TjTPXkse_edLY50jIkzMLp7LCO1-ZHxE
+   │ jY
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the acme_stub — Complete Authentication Tool:
+ │ Complete an in-progress OAuth flow for the
+ │ "acme_stub" MCP server by submitting the…
+ (ctrl+o to expand description)
+
+ │ Claude submitted this URL. Approve only if you
+ │ started this sign-in and just copied it from your
+ │ own browser. A URL from anywhere else can connect
+ │ this server to someone else's account.
+
+ Do you want to proceed?
+ ❯ No
+   Yes
+
+ Esc to cancel · Tab to amend
+
+
+
+
+
+
+

@@ -7634,6 +7634,65 @@ else
   skip "permission dialog detector" "node missing"
 fi
 
+# ── the MCP sign-in prompt: the one dialog a connected app's re-auth step may have answered ──
+# Claude Code asks "Do you want to proceed?" before mcp__<server>__complete_authentication runs,
+# default No, and no hook or allow rule answers it (docs/CONNECT.md §11). The dispatcher answers
+# it ONLY when lib/permission-dialog.mjs's signinDialog reads that exact prompt on the pane, so
+# the detector is the first of the wall's bricks and is proven against real captures: Claude Code
+# 2.1.336 against the suite's own OAuth stub, at full width and at 56 columns, highlighted on No
+# and on Yes, for two server names and for a claude.ai connector's display name ("claude.ai Acme
+# Docs", which the tool name spells claude_ai_Acme_Docs). BOTH DIRECTIONS: every other capture in
+# test/fixtures — the Bash and file-write dialogs, trust prompts, question pickers, limit panes,
+# idle and busy panes of every agent — must read as no sign-in prompt, or the dispatcher would
+# press Down and Enter on a dialog the owner never agreed to have answered.
+group "the MCP sign-in prompt: detected on real panes, and only on those"
+if command -v node >/dev/null 2>&1; then
+  PD="$ROOT/lib/permission-dialog.mjs"
+  # The dialog as JSON, or "null": one field of it with a dotted path.
+  sdk() { node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs';
+    const d = signinDialog(fs.readFileSync(0, 'utf8')); const v = d ? process.argv[1].split('.').reduce((o, k) => o == null ? o : o[k], d) : null;
+    process.stdout.write(v == null ? 'null' : String(v));" "$2" < "$ROOT/test/fixtures/$1" 2>/dev/null; }
+  SDCB='http://localhost:50968/callback?code=code_1220a5345232d45f27e6290c637ca86a3160c8bf8abcab76&state=helTozgI9PfZKH4TUtOS8WtU1IMTGnJXCwkK8C-Fb2M'
+  is "full width: the server"                 "acme_stub" "$(sdk claude-permission-mcp-signin.txt server)"
+  is "...the tool it runs"                    "mcp__acme_stub__complete_authentication" "$(sdk claude-permission-mcp-signin.txt tool)"
+  is "...the highlight on No"                 "No" "$(sdk claude-permission-mcp-signin.txt choice)"
+  # The callback is the whole URL, unwrapped from the "│ " lines it is drawn in: it is what the
+  # dispatcher compares with the callback the app posted, so one dropped character is a refusal.
+  is "...the callback, unwrapped"             "$SDCB" "$(sdk claude-permission-mcp-signin.txt callback)"
+  is "highlighted on Yes: the same dialog"    "Yes" "$(sdk claude-permission-mcp-signin-yes.txt choice)"
+  is "...and the same fingerprint"            "$(sdk claude-permission-mcp-signin.txt fingerprint)" "$(sdk claude-permission-mcp-signin-yes.txt fingerprint)"
+  is "56 columns: the server"                 "acme_stub" "$(sdk claude-permission-mcp-signin-56col.txt server)"
+  is "...the callback joined across 4 lines"  "1" "$(sdk claude-permission-mcp-signin-56col.txt callback | grep -cE '^http://localhost:61326/callback\?code=code_704248e6d7da19f3f39f16ed0e55fac11f28db96cf5c86c5&state=Asp6D9t54TjTPXkse_edLY50jIkzMLp7LCO1-ZHxEjY$' || true)"
+  is "another server: named as itself"        "mcp__acme_docs__complete_authentication" "$(sdk claude-permission-mcp-signin-other.txt tool)"
+  is "...a different fingerprint"             "no" "$([ "$(sdk claude-permission-mcp-signin.txt fingerprint)" = "$(sdk claude-permission-mcp-signin-other.txt fingerprint)" ] && echo yes || echo no)"
+  is "a connector: its display name"          "claude.ai Acme Docs" "$(sdk claude-permission-mcp-signin-connector.txt server)"
+  is "...and the tool name Claude Code runs"  "mcp__claude_ai_Acme_Docs__complete_authentication" "$(sdk claude-permission-mcp-signin-connector.txt tool)"
+  # Every other capture, whatever it is: none of them is the sign-in prompt.
+  sdn=''
+  for f in "$ROOT"/test/fixtures/*.txt; do
+    case "${f##*/}" in claude-permission-mcp-signin*) continue ;; esac
+    [ "$(sdk "${f##*/}" tool)" = null ] || sdn="$sdn ${f##*/}"
+  done
+  is "no other capture reads as one"          "" "$sdn"
+  is "...and there are captures to ask"       "1" "$([ "$(ls "$ROOT"/test/fixtures/*.txt | grep -vc mcp-signin)" -ge 40 ] && echo 1 || echo 0)"
+  # A QUOTED prompt is history: the same dialog with an idle pane drawn after it is not a question.
+  PQ="$(mktemp)"; cat "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" "$ROOT/test/fixtures/claude-idle.txt" > "$PQ"
+  is "a prompt above an input box is quoted"  "null" "$(node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs'; process.stdout.write(String(signinDialog(fs.readFileSync(0, 'utf8'))))" < "$PQ" 2>/dev/null)"
+  # A second argument line is a different tool's dialog, whatever its heading says.
+  awk '{ print } / callback_url:$/ { getline; print; print " other_arg:"; print "   │ x" }' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
+  is "an extra argument is not the prompt"    "null" "$(node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs'; process.stdout.write(String(signinDialog(fs.readFileSync(0, 'utf8'))))" < "$PQ" 2>/dev/null)"
+  # A heading for a different MCP tool with the same layout is not it either.
+  sed 's/— Complete Authentication Tool: (MCP)/— Delete Everything Tool: (MCP)/' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
+  is "another tool's heading is not the prompt" "null" "$(node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs'; process.stdout.write(String(signinDialog(fs.readFileSync(0, 'utf8'))))" < "$PQ" 2>/dev/null)"
+  # The kind line under the rule is Claude Code's own: "Tool use" is the MCP dialog, and a
+  # heading that merely reads like the sign-in under some other kind is not it.
+  sed 's/^ Tool use$/ Bash command/' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
+  is "another kind of dialog is not the prompt" "null" "$(node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs'; process.stdout.write(String(signinDialog(fs.readFileSync(0, 'utf8'))))" < "$PQ" 2>/dev/null)"
+  rm -f "$PQ"
+else
+  skip "MCP sign-in prompt detector" "node missing"
+fi
+
 # ── claude's question picker (AskUserQuestion) ──────────────────────────────
 # A session sat on a multi-question picker and the phone said "no prompt on screen —
 # Nothing to answer": the generic menu walk looks back 24 lines for the selected option,
@@ -34830,6 +34889,12 @@ group "connected apps: MCP re-auth"
 # can be expired on demand, spoken to over HTTP by mcp-oauth-client.mjs. A real session offers
 # `authenticate` for it only when it STARTED without a valid token (test/helpers/
 # mcp-oauth-stub.md); the scripted one has no connection to go stale, so it asks on the 401.
+#   `dialog.<server>` makes the step draw the prompt Claude Code raises before
+# complete_authentication runs (§11, "The sign-in prompt"), as 2.1.336 draws it, and answer it
+# the way that dialog is answered: Down moves the highlight, Enter takes it, Escape declines.
+# Unanswered for 3s it fires the permission Notification Claude Code fires (6s there), which is
+# the need-you every other permission dialog raises. Without the flag nothing is drawn, so the
+# rows above it are what they were.
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
    && command -v curl >/dev/null 2>&1 && RA0="$(mktemp -d "$TEST_RUNS.$$.creauth.XXXXXX")" && [ -d "$RA0" ]; then
   RA="$(cd "$RA0" && pwd -P)"
@@ -34839,12 +34904,32 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   cat > "$RA/agent" <<'AGENT'
 #!/usr/bin/env bash
 L="$1"; SID="$2"; TR="$L/transcript.jsonl"; : >> "$TR"; rule='────────────────────────────────────────'
+dash='╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌'
 frame() { printf '\033[2J\033[H'
           if [ "$1" = busy ]; then printf '✻ Working… (3s · esc to interrupt)\n'; else printf '\n'; fi
           printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
 ev() { jq -nc --arg e "$1" --arg s "$SID" --arg tr "$TR" --arg d "$PWD" --arg x "${2:-}" \
-         '{hook_event_name:$e,session_id:$s,cwd:$d,transcript_path:$tr} + (if $e == "UserPromptSubmit" then {prompt:$x} else {} end)' \
+         '{hook_event_name:$e,session_id:$s,cwd:$d,transcript_path:$tr} + (if $e == "UserPromptSubmit" then {prompt:$x}
+           elif $e == "Notification" then {message:$x,notification_type:"permission_prompt"} else {} end)' \
        | "$HOOK" >/dev/null 2>&1; }
+# The sign-in prompt, drawn with the callback wrapped at 100 columns, until a key answers it.
+# What answered it lands in $ASKED: yes, no (Enter on No) or esc.
+asks() { local srv="$1" cb="$2" sel=No k r told=''
+  while :; do
+    printf '\033[2J\033[H⏺ Calling %s…\n%s%s\n Tool use\n %s — Complete Authentication Tool: (MCP)\n%s\n callback_url:\n' \
+      "$srv" "$rule" "$rule" "$srv" "$dash"
+    fold -w 100 <<< "$cb" | sed 's/^/   │ /'
+    printf '%s\n About the %s — Complete Authentication Tool:\n │ Complete an in-progress OAuth flow.\n\n Do you want to proceed?\n' "$dash" "$srv"
+    if [ "$sel" = No ]; then printf ' ❯ No\n   Yes\n'; else printf '   No\n ❯ Yes\n'; fi
+    printf ' Esc to cancel · Tab to amend\n'
+    if IFS= read -rsn1 -t 3 k; then
+      case "$k" in
+        $'\e') r=''; IFS= read -rsn2 -t 1 r
+               case "$r" in '[B') sel=Yes ;; '[A') sel=No ;; '') ASKED=esc; return ;; esac ;;
+        '') if [ "$sel" = Yes ]; then ASKED=yes; else ASKED=no; fi; return ;;
+      esac
+    elif [ -z "$told" ]; then told=1; ev Notification "Claude needs your permission to use $srv - Complete Authentication Tool (MCP)"; fi
+  done; }
 # A tool call as Claude Code makes one: the PreToolUse guard first, exit 2 to refuse it.
 call() { jq -nc --arg t "$1" --arg s "$SID" --arg d "$PWD" --arg u "${2:-}" \
            '{hook_event_name:"PreToolUse",session_id:$s,cwd:$d,tool_name:$t,
@@ -34885,10 +34970,24 @@ while :; do
       srv="${tool#mcp__}"; srv="${srv%__complete_authentication}"
       cb="$(grep -E '^https?://' <<< "$p")"
       for t in "$tool" Bash "mcp__${srv}__list_pages"; do call "$t" "$cb"; printf '%s %s\n' "$t" "$?" >> "$L/guard.$n"; done
-      printf '%s' "$cb" > "$L/callback.$n"
-      [ "$srv" != acme_stub ] || stubc complete "$cb" > "$L/exchange.$n"
-      [ -e "$L/refuse.$srv" ] || : > "$L/in.$srv"
-      a="signed in to $srv" ;;
+      ASKED=yes
+      if [ -e "$L/dialog.$srv" ]; then
+        # dialog-late.<server>: seconds before it is drawn; dialog-as.<server>: another server's
+        # prompt in this step; dialog-twice.<server>: a second prompt after the first is taken.
+        sleep "$(cat "$L/dialog-late.$srv" 2>/dev/null || echo 0)"
+        shown="$(cat "$L/dialog-as.$srv" 2>/dev/null || echo "$srv")"
+        asks "$shown" "$cb"; printf '%s\n' "$ASKED" >> "$L/said.$n"
+        if [ "$ASKED" = yes ] && [ -e "$L/dialog-twice.$srv" ]; then
+          asks "$shown" "$cb"; printf '%s\n' "$ASKED" >> "$L/said.$n"; ASKED=yes
+        fi
+        frame busy
+      fi
+      if [ "$ASKED" = yes ]; then
+        printf '%s' "$cb" > "$L/callback.$n"
+        [ "$srv" != acme_stub ] || stubc complete "$cb" > "$L/exchange.$n"
+        [ -e "$L/refuse.$srv" ] || : > "$L/in.$srv"
+        a="signed in to $srv"
+      else a="the sign-in to $srv was not approved"; fi ;;
     "[app:"*needs-login:*)
       srv="$(sed -nE 's/.*needs-login:([A-Za-z0-9_]+).*/\1/p' <<< "${p%%$'\n'*}")"
       if [ ! -e "$L/in.$srv" ]; then login "$srv" "$n"; a="Open this link to sign in to $srv."; fi ;;
@@ -34929,7 +35028,7 @@ AGENT
   until_ok() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
   tokfile() { printf 'authorization: Bearer %s\n' "$(cat "$RA/tok.$1")" > "$RA/h.$1"; }
 
-  RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*,mcp__acme_stub__*'
+  RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*,mcp__acme_stub__*,mcp__acme_crm__*,mcp__acme_mail__*,mcp__acme_cal__*'
   for k in a b; do RAD mint acme-app cf-personal-acme-api master personal "$RA/tok.$k" > "$RA/id.$k"; tokfile "$k"; done
 
   tmux -L cf-personal-acme-api kill-server 2>/dev/null
@@ -34941,7 +35040,7 @@ AGENT
   for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cf-personal-acme-api capture-pane -p -t master 2>/dev/null)" && break; sleep 0.1; done
 
   env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u XDG_CONFIG_HOME \
-      HOME="$FH" GHOSTFLEET_CONNECT_DIR="$RA/connect" GHOSTFLEET_CONNECT_TICK_MS=300 \
+      HOME="$FH" GHOSTFLEET_CONNECT_DIR="$RA/connect" GHOSTFLEET_CONNECT_TICK_MS=300 GHOSTFLEET_TEST_AUDIT="$RA/audit.jsonl" \
       PATH="$ROOT/bin:$PATH" node "$ROOT/test/helpers/connect-turns-driver.mjs" serve "$RA/port" > "$RA/serve.log" 2>&1 &
   RAPID=$!
   for _ in $(seq 1 50); do [ -s "$RA/port" ] && break; sleep 0.1; done
@@ -35064,6 +35163,98 @@ AGENT
   is "the stub logged the logins, expiries and calls"    "yes" \
      "$(l="$(cat "$RA/stub/log" 2>/dev/null)"; grep -q 'login: a new token' <<< "$l" && grep -q 'expire: ' <<< "$l" && grep -q 'call whoami: ok' <<< "$l" && grep -q 'call whoami: 401' <<< "$l" && echo yes || echo no)"
   is "...and no token, code or client id"                "0" "$(grep -cE '(at|rt|code|cid)_[0-9a-f]{16}' "$RA/stub/log" 2>/dev/null || true)"
+
+  # ── the sign-in prompt (docs/CONNECT.md §11): answered only with the switch on, in its own
+  # step, for its own server, once; anything else is left on the pane as a need-you ──
+  TKA="$(cat "$RA/id.a")"
+  pane()      { tmux -L cf-personal-acme-api capture-pane -p -t master 2>/dev/null; }
+  prompted()  { until_ok 60 eval 'grep -q "Do you want to proceed?" <<< "$(pane)"'; }
+  needyou()   { jq -r .status "$FF/ra-1.json" 2>/dev/null; }
+  # A dialog left alone has had ten of the dispatcher's 300ms ticks by the time Claude Code's
+  # Notification (3s here) makes it a need-you, so waiting for that is waiting long enough.
+  leftalone() { prompted; until_ok 40 eval '[ "$(needyou)" = need-you ]'; }
+  # The owner at the desk: Down, then Enter, the way the dialog takes it.
+  desk()      { tmux -L cf-personal-acme-api send-keys -t master Down; sleep 0.3; tmux -L cf-personal-acme-api send-keys -t master Enter; }
+  said()      { paste -sd ' ' "$RA/s/said.$(runof "[app-auth:acme-app $1]")" 2>/dev/null; }
+  claims()    { ls "$RA"/connect/turns/*/"$1".approved-* 2>/dev/null | grep -c . || true; }
+  approvals() { grep -c "turn=$1 token=$TKA approved" "$RA/connect/turns/log" 2>/dev/null || true; }
+  whyleft()   { grep -c "turn=$1 token=$TKA sign-in prompt left alone: $2" "$RA/connect/turns/log" 2>/dev/null || true; }
+  : > "$RA/s/dialog.acme_stub"
+
+  # Off, which is how every connection starts: the prompt is a need-you, as before §11.
+  is "a new connection's switch is off"                  "false" "$(RAD tokens | jq -r --arg id "$TKA" '.[] | select(.id == $id) | .approve_signin.on')"
+  stubx
+  T8="$(rturn a m-8 'use-stub for the acme-api check, at the desk')"
+  rstate a "$T8" needs_auth; held; rauth a "$AID" "$(approve "$AU")" >/dev/null
+  leftalone
+  is "switch off: the sign-in prompt stays on the pane, a need-you" "need-you|1|" \
+     "$(needyou)|$(grep -c 'Do you want to proceed?' <<< "$(pane)" || true)|$(said "$T8")"
+  is "...unanswered, unclaimed, and no approval logged"  "0|0" "$(claims "$T8")|$(approvals "$T8")"
+  desk
+  rstate a "$T8" answered
+  is "...until the owner answers it at the desk, and the turn finishes" "yes|answered|whoami: ok" \
+     "$(said "$T8")|$(rbody '.turn.state + "|" + .turn.reply.text')"
+
+  # On: its own server, its own step, the callback the app posted.
+  is "the desk turns the switch on for one connection"   "true|true" "$(RAD signin "$TKA" on | jq -r .ok)|$(RAD tokens | jq -r --arg id "$TKA" '.[] | select(.id == $id) | .approve_signin.on')"
+  is "...and not for a second one"                       "false|one_app" "$(RAD signin "$(cat "$RA/id.b")" on | jq -r '(.ok|tostring) + "|" + .code')"
+  stubx
+  T9="$(rturn a m-9 'use-stub for the acme-api check, the prompt answered')"
+  rstate a "$T9" needs_auth; held; rauth a "$AID" "$(approve "$AU")" >/dev/null
+  rstate a "$T9" answered
+  is "switch on, its server, its step: the prompt is approved and the turn finishes" "yes|answered|whoami: ok" \
+     "$(said "$T9")|$(rbody '.turn.state + "|" + .turn.reply.text')"
+  is "...once: one claim, one approval"                  "1|1" "$(claims "$T9")|$(approvals "$T9")"
+  is "...and the step traded the code for a token"       "ok" "$(cat "$RA/s/exchange.$(runof "[app-auth:acme-app $T9]")" 2>/dev/null)"
+  # Logged, and shown: the turn log, the audit chain, the agent's fleet memory, the token's row.
+  is "the approval is in the turn log: turn, token, app, server" "1" \
+     "$(grep -c "turn=$T9 token=$TKA approved Acme App's sign-in prompt for acme_stub (switch on)" "$RA/connect/turns/log" 2>/dev/null || true)"
+  is "...in an audit row"                                "connect_signin_approve|connect/acme-app|$TKA:acme_stub|ran|1" \
+     "$(jq -rs --arg t "$T9" 'map(select(.verb == "connect_signin_approve" and (.output | contains($t)))) | (.[0] | [.verb, .client, .subject, .result] | join("|")) + "|" + (length|tostring)' "$RA/audit.jsonl" 2>/dev/null)"
+  is "...in the agent's fleet memory: connection, app, server, turn" "$TKA|Acme App|acme_stub|$T9|1" \
+     "$(jq -rs --arg t "$T9" 'map(select(.kind == "connect.approve" and .f.turn == $t)) | (.[0].f | [.connection, .app, .server, .turn] | join("|")) + "|" + (length|tostring)' "$FF/know.jsonl" 2>/dev/null)"
+  is "...and on the row Settings draws: server, turn, when" "acme_stub|$T9|true" \
+     "$(RAD tokens | jq -r --arg id "$TKA" '.[] | select(.id == $id) | .approve_signin.last | [.server, .turn, (.at | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T") | tostring)] | join("|")')"
+  # (The step's own prompt carries the callback, and the hook's "prompt" event keeps it; that is
+  # the step's record, not the approval's, and these rows read the approval's alone.)
+  is "...none of which carries the callback's code"      "0" \
+     "$({ jq -c 'select(.verb == "connect_signin_approve")' "$RA/audit.jsonl"; jq -c 'select(.kind == "connect.approve")' "$FF/know.jsonl"
+          grep -E 'approved|left alone' "$RA/connect/turns/log"; cat "$RA"/connect/turns/*/"$T9".approved-*; } 2>/dev/null | grep -c 'code=\|code_[0-9a-f]\{8\}' || true)"
+
+  # Another server's complete_authentication in this step: not the prompt this step may answer.
+  : > "$RA/s/dialog.acme_crm"; printf acme_docs > "$RA/s/dialog-as.acme_crm"
+  T10="$(rturn a m-10 'needs-login:acme_crm who owns the billing-svc account')"
+  rstate a "$T10" needs_auth; held; rauth a "$AID" "$GOOD" >/dev/null
+  leftalone
+  is "another server's prompt in the step is left alone, a need-you" "need-you||0|0" \
+     "$(needyou)|$(said "$T10")|$(claims "$T10")|$(approvals "$T10")"
+  is "...and the log names the tool it was for"          "1" "$(whyleft "$T10" 'a prompt for mcp__acme_docs__complete_authentication')"
+  desk; rstate a "$T10" answered >/dev/null
+
+  # A second prompt in the same step: the step's one answer is spent.
+  : > "$RA/s/dialog.acme_mail"; : > "$RA/s/dialog-twice.acme_mail"
+  T11="$(rturn a m-11 'needs-login:acme_mail what came in for acme-web')"
+  rstate a "$T11" needs_auth; held; rauth a "$AID" "$GOOD" >/dev/null
+  until_ok 60 eval '[ "$(said "$T11")" = yes ]'
+  leftalone
+  is "a second prompt in the same step is left alone"    "yes|need-you|1|1" \
+     "$(said "$T11")|$(needyou)|$(claims "$T11")|$(approvals "$T11")"
+  is "...because the step's one answer is spent"         "1" "$(whyleft "$T11" 'answered once')"
+  tmux -L cf-personal-acme-api send-keys -t master Escape
+  rstate a "$T11" answered
+  is "...Escape at the desk declines it, and the turn still finishes" "yes esc|answered" "$(said "$T11")|$(rbody .turn.state)"
+
+  # After the sign-in's own window: no longer in the step's time, whatever the pane shows.
+  : > "$RA/s/dialog.acme_cal"; printf 5 > "$RA/s/dialog-late.acme_cal"; printf 4000 > "$RA/s/ttl"
+  T12="$(rturn a m-12 'needs-login:acme_cal when is the acme-web review')"
+  rstate a "$T12" needs_auth; held; rm -f "$RA/s/ttl"; rauth a "$AID" "$GOOD" >/dev/null
+  leftalone
+  is "a prompt after the sign-in's window closed is left alone" "need-you||0|0" \
+     "$(needyou)|$(said "$T12")|$(claims "$T12")|$(approvals "$T12")"
+  is "...and the log says the window closed"             "1" "$(whyleft "$T12" 'window closed')"
+  desk; rstate a "$T12" answered >/dev/null
+  is "six prompts, two answered by the switch: the first of each step it could" "$T9 $T11" \
+     "$(sed -nE "s/.*turn=([^ ]+) token=$TKA approved .*/\1/p" "$RA/connect/turns/log" 2>/dev/null | paste -sd ' ' -)"
   kill "$STUBPID" 2>/dev/null; wait "$STUBPID" 2>/dev/null
 
   is "no callback reached the store's log"               "0" "$(grep -c 'c_fixture\|st_[0-9]*_fixture' "$RA/connect/turns/log" 2>/dev/null || true)"
@@ -35602,6 +35793,27 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
     is "connect $CCMODE: assertions ran" "yes" "$([ -s "$CCOUT" ] && echo yes || echo no)"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CCOUT"
   done
+  # The guard's seatbelt on the sign-in switch (docs/CONNECT.md §11). The session an app talks
+  # to is the one the switch is about, and an app's words reach it as a prompt, so no session
+  # turns the switch on: not by the command, not by the route, not by writing the store. It is
+  # checked before any question about checkouts, so it holds in a fleet session that sits in no
+  # repo at all. Off, and reading, stay open.
+  SG="$(cd "$(mktemp -d "$TEST_RUNS.$$.sg.XXXXXX")" && pwd -P)"
+  sg() { SGOUT="$(jq -nc --arg c "$1" --arg d "$SG" '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$d,tool_input:{command:$c}}' \
+      | env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_PROJECT_DIR CLAUDE_FLEET_SOCK=cf-x bash "$ROOT/hooks/fleet-guard.sh" 2>&1)"; SGRC=$?; }
+  for c in 'fleet-connect approve-signin k_0abc123 on' 'fleet-connect.mjs approve-signin k_0abc123 on # at the desk' \
+           'cd /x && fleet-connect approve-signin k_0abc123 on' \
+           'curl -s -X POST localhost:7420/api/connect/apps/approve-signin -d "{\"id\":\"k_0abc123\",\"on\":true}"' \
+           'jq ".tokens[0].approve_signin={on:true}" t > ~/.config/ghostfleet/connect/tokens.json' \
+           'cp /tmp/t.json ~/.config/ghostfleet/connect/tokens.json' "sed -i '' s/false/true/ ~/.config/ghostfleet/connect/tokens.json"; do
+    sg "$c"; is "the guard refuses a session's: $c" "2" "$SGRC"
+  done
+  is "...and says who turns it on, and where" "1" "$([ "$(grep -c 'Settings → Connected apps with a passkey' <<< "$SGOUT")" -ge 1 ] && echo 1 || echo 0)"
+  for c in 'fleet-connect approve-signin k_0abc123 off' 'fleet-connect list' 'jq . ~/.config/ghostfleet/connect/tokens.json' \
+           'grep approve-signin docs/CONNECT.md' 'fleet-connect approve-signin k_0abc123 online-check'; do
+    sg "$c"; is "...and lets through: $c" "0" "$SGRC"
+  done
+  rm -rf "$SG"
 else
   skip "connected apps" "node or tmux missing"
 fi
