@@ -1,0 +1,105 @@
+// test/helpers/connect-turns-driver.mjs — lib/connect-turns.mjs behind a real HTTP port, for the
+// suite's "connected apps: turns queue and reply" group, and the few store writes its rows need.
+//
+// The server is the dispatcher bin/fleet-serve.mjs puts in front of these handlers, cut down to
+// what the turn routes use: the bearer checked by the real lib/connect-auth.mjs (no token, 401
+// auth_revoked), the route matched, the body read, and a request that goes away aborting its
+// long-poll. Everything after that is the module's own code, unchanged. It runs under the
+// suite's scratch HOME and GHOSTFLEET_CONNECT_DIR, so the projects it resolves and the tokens
+// it checks are the group's and nobody else's.
+//
+//   serve <port file>                        listen on 127.0.0.1:0, write the port when ready
+//   client <id> <name> <tool,tool,…>         register an app whose turns may use those tools
+//   mint <client> <sock> <session> <profile> <token file>   a token for that session: the bearer
+//                                            goes in the file (0600), the token id to stdout
+//   revoke <token id>
+//   seed <token id> <client> <sock> <session> <count> <minutes ago>
+//                                            answered turns that old, as the hourly limit counts them
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'lib');
+const auth = await import(path.join(LIB, 'connect-auth.mjs'));
+const turns = await import(path.join(LIB, 'connect-turns.mjs'));
+
+const ROUTES = [
+  ['POST', /^\/api\/connect\/turns$/, 'POST /api/connect/turns'],
+  ['GET', /^\/api\/connect\/turns$/, 'GET /api/connect/turns'],
+  ['GET', /^\/api\/connect\/turns\/([A-Za-z0-9_-]{1,64})$/, 'GET /api/connect/turns/:id'],
+];
+const fail = (status, code, message) => ({ status, json: { error: { code, message, retryable: false } } });
+
+async function answer(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const here = ROUTES.filter(([, re]) => re.test(url.pathname));
+  const route = here.find(([m]) => m === req.method);
+  let r;
+  if (!here.length) r = fail(404, 'bad_request', `no route ${url.pathname}`);
+  else if (!route) r = fail(405, 'bad_request', `${url.pathname} takes ${here.map(([m]) => m).join(' or ')}`);
+  else {
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const token = auth.checkAppToken(bearer);
+    let body = {};
+    if (req.method === 'POST') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { body = null; }
+    }
+    if (!token) r = fail(401, 'auth_revoked', 'that token is not live here');
+    else if (body === null) r = fail(400, 'bad_request', 'the body is not JSON');
+    else {
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+      const id = route[1].exec(url.pathname)?.[1];
+      r = await turns.handlers[route[2]]({ method: req.method, path: url.pathname, params: id ? { id } : {},
+        query: Object.fromEntries(url.searchParams), body, token, signal: ac.signal });
+    }
+  }
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(r.status, { 'content-type': 'application/json' });
+  res.end(r.json == null ? '' : JSON.stringify(r.json));
+}
+
+const [cmd, ...a] = process.argv.slice(2);
+switch (cmd) {
+  case 'serve': {
+    const srv = http.createServer((req, res) => {
+      answer(req, res).catch((e) => { try { res.writeHead(500); res.end(JSON.stringify({ error: { code: 'bad_request', message: String(e.message), retryable: false } })); } catch {} });
+    });
+    srv.listen(0, '127.0.0.1', () => fs.writeFileSync(a[0], String(srv.address().port)));
+    process.on('SIGTERM', () => process.exit(0));
+    break;
+  }
+  case 'client':
+    auth.addClient({ id: a[0], name: a[1], redirect: 'http://localhost/callback',
+      scope: { tools: String(a[2] || '').split(',').filter(Boolean) } });
+    break;
+  case 'mint': {
+    const m = auth.mintToken({ client: a[0], agent: { sock: a[1], session: a[2], profile: a[3] } });
+    fs.writeFileSync(a[4], m.token, { mode: 0o600 });
+    console.log(m.id);
+    break;
+  }
+  case 'revoke':
+    auth.revokeToken(a[0]);
+    break;
+  case 'seed': {
+    const [tid, client, sock, session, count, mins] = a;
+    const dir = path.join(turns.turnsDir(), tid);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (let i = 0; i < Number(count); i++) {
+      const at = Date.now() - Number(mins) * 60000 - i * 1000;
+      const id = `t_${at.toString(36).padStart(9, '0')}${crypto.randomBytes(8).toString('hex')}`;
+      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, token: tid, client, agent: { sock, session, profile: '' },
+        client_msg_id: `seed-${i}-${at}`, text: `seeded ${i}`, context: null, state: 'answered', created: at,
+        created_at: new Date(at).toISOString(), reply: { text: 'ok', created_at: new Date(at).toISOString() } }) + '\n', { mode: 0o600 });
+    }
+    break;
+  }
+  default:
+    console.error('usage: connect-turns-driver.mjs serve|client|mint|revoke|seed …');
+    process.exit(2);
+}
