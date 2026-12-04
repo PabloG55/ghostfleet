@@ -1196,6 +1196,39 @@ async function postPairs(path, body) {
   if (!j.ok) throw new Error(j.text || `HTTP ${r.status}`);
   return j;
 }
+// ── connected apps (docs/CONNECT.md) ──────────────────────────────────────
+// The sign-in page an app opens (web/connect.js) and Settings' "Connected apps". The page
+// answers for the server that served it and nothing else: a browser whose own copy of this app
+// was pointed at fixtures or at another server must not take that choice to an app's sign-in,
+// so it is pinned to its own origin for this load, and nothing is stored.
+export async function pinToPage() { resolving = null; resolved = await detect(pageOrigin()); return resolved; }
+async function connectFetch(path, { method = 'GET', body } = {}) {
+  let r;
+  try {
+    r = await fetch(baseUrl() + path, { method, cache: 'no-store',
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}) });
+  } catch (e) { throw new OfflineError(String(e && e.message || e)); }
+  if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
+  slid(r);
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status });
+  return j;
+}
+// The page's first question takes no session: is this app, with this redirect, registered.
+export const connectCheck = (search) => connectFetch(`/api/connect/check${search}`);
+export const connectAuthorize = (search) => connectFetch(`/api/connect/authorize${search}`);
+export const connectGrant = (body) => connectFetch('/api/connect/authorize', { method: 'POST', body });
+export async function connectApps() {
+  if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
+  return fixture('connect-apps.json');
+}
+export async function connectRevoke(id, host = '') {
+  if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/revoke', { method: 'POST', body: { id, ...(host ? { host } : {}) } });
+  record('connect_revoke', { id }, 'ok (fixture — recorded, not executed)');
+  return { ok: true };
+}
+
 export async function unpairHost(host) {
   if ((await ready()).mode === 'server') return postPairs('/api/pairs/unpair', { host });
   overlay.unpaired = true;

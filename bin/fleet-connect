@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# fleet-connect — register the apps that may sign in to this machine's sessions, and see or
+# revoke the tokens they hold. The work is in fleet-connect.mjs, beside this file.
+set -uo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
+exec node "$BIN_DIR/fleet-connect.mjs" "$@"
