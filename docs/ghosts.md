@@ -113,8 +113,9 @@ style of "Start of conversation", with the ghost's answer below it as usual:
 
 | What started the turn | The line |
 |---|---|
-| another ghost's request (`fleet-send --why "check the Today service"`) | Ghost asked Today Reader to check the Today service |
+| another ghost's request (`fleet-send --why "check the Today service" today-reader "…"`) | Ghost asked Today Reader to check the Today service |
 | the same, from the ghost that made this one, in its first half hour | Ghost set up Today Reader |
+| ...when that ghost handed it access as it made it | Ghost set up Today Reader · with access to Today service |
 | an answer relayed back from a ghost it asked | Today Reader answered Ghost |
 | one of its routines | Routine activated · Every day at 08:00 |
 | its check-in, when it found something | Check-in |
@@ -126,6 +127,18 @@ fleet-serve puts in front of every prompt an automation sends to the ghosts' fle
 up among the ghost's routines and its heartbeat. The prompt, the preamble and the sender's tools are
 never shown. A check-in that found nothing is not drawn at all, nor its `HEARTBEAT_OK`, and neither
 is a `[ghostfleet:note]` to the ghost or any other `[fleet]` line.
+
+**Who sent a request never depends on the sender's flags.** A transcript keeps no sender for a
+prompt, so it travels in the text, and fleet-send knows it from the tmux session it runs in. A
+prompt from one ghost to another ghost of the same home, on the ghosts' own fleet, always carries
+the preamble, with or without `--reply-to` and whatever order its flags are in. Before, only
+`--reply-to` wrote it: a principal that sent its new helper a test with `--why` and no `--reply-to`
+had the request, flags and all, drawn in the helper's chat as the owner's own message. A session
+on any other fleet, or one that is not a ghost, sends exactly what it sent before.
+
+The access in the set-up line is what the maker handed over (see **Handing access to a ghost it
+makes**, below), named the way the owner knows it: the maker's skill that uses it ("Today
+service"), or the host, the program or the app when no skill does.
 
 Under a ghost's name, in its header and in the list, is one plain line of what it does (`about`),
 not its instructions (`role`). A ghost that makes a helper writes both: `--about "Checks the Today
@@ -254,6 +267,49 @@ with `fleet-ghost rule <id> --method DELETE --host 127.0.0.1:8899 --path "/*"` (
 **Use this rule**. Only a confirmed rule is enforced, and only in that form: the words never reach
 the hook.
 
+**Reading the team is the team's own business.** A principal that asked a helper for something
+reads the answer, and that look ran into a box asking the owner whether one of their ghosts could
+read another. A read-only look at a ghost of this home, on the ghosts' own fleet, runs without one:
+
+| Tool | Runs without a box | Stays held |
+|---|---|---|
+| `fleet-read <ghost> [n]` (with `--json`, `--limit`, `--before`, `--unless` anywhere, as fleet-read takes them) | the session is a ghost of this home | `-s` (another fleet), a session that is no ghost, a word read as it runs (`"$X"`, a glob), any other flag or a third word, `xargs` |
+| `fleet-list` | no argument | `-s` |
+| `fleet_read`, `fleet_history` (MCP) | `session` is a ghost of this home | a `project` (another fleet), a session that is no ghost |
+| `fleet_list`, `fleet_inbox`, `fleet_worktrees` (MCP) | its own fleet | a `project` |
+| `fleet_digest`, `fleet_projects` (MCP) | never: they read every fleet on the machine | always, as a call it cannot read |
+
+Read as the program reads its own arguments: fleet-read takes its flags in any position, so the
+guard does too. These MCP tools used to run quietly whatever their arguments said, `project`
+included; reading another fleet is not reading the team, so those are held now.
+
+A send to the team is read the same way: fleet-send takes its flags before the
+session and straight after it, up to the first word that is not exactly a flag, and `--` ends them
+wherever it stands, so the guard walks that same loop over the same flags (the suite reads both
+lists and goes red when they part). `-s`, `--reply-to`, `--reply-dir` and any flag other than
+`--why`, `--now` and `--after-turn` are held; `<ghost> Read it -s now` and `<ghost> -- -s …` are a
+prompt and run; a word read as it runs (`"$MSG"`), where a flag may still stand, is held, and after
+`--` it runs.
+
+**Handing access to a ghost it makes.** A principal the owner lets read a service, asked to make a
+helper that reads it every night, would otherwise put the helper's first call in front of the
+owner as a new box for a service they already approved. So the ghost that makes another may hand
+it a copy of what the owner already allowed it, and only that:
+
+- **Only to a ghost it made, while it sets it up**: `madeBy` is the asker, and the helper is less
+  than half an hour old, the same window in which the chat calls its requests "set up".
+- **Only what the owner allowed the maker, exactly**: one of its own Always (a method on a host and
+  path, a program, an app tool), never one it was handed itself, and never anything broader.
+- **A copy, visible, revocable**: the helper's own, listed in its Edit under **Always allowed** as
+  "Open 127.0.0.1:8899/today · from Ghost", where the owner takes it back; taking it from the
+  helper leaves the maker's alone. Each hand-over is one audit row: the maker, the helper and the
+  rule, nothing more.
+
+`fleet-ghost allows` lists what a ghost may hand over, each with an id, and `fleet-ghost new …
+--hand <id>` (or `fleet-ghost hand <ghost> <id>` in that half hour) hands it. fleet-serve's route
+decides from which session asked, never from anything the ghost says; a ghost cannot pretend to be
+another, because setting `CLAUDE_FLEET_*` before a command is a call the guard cannot read.
+
 **What a ghost can never do, asked or not, is loosen its own guard.** Its `.claude` folder (all but
 its skills), any ghost's `.ghost.json`, the Claude profiles, the runtime and a request to
 fleet-serve's own port are refused outright, with every switch off; so is a skill file that would
@@ -320,6 +376,9 @@ fleet-ghost routine remove <ghost> <id>
 fleet-ghost heartbeat <ghost> <minutes|off>
 fleet-ghost ask [--key "Weather key"] "What is the address of the weather service?"   # from the ghost's own session
 fleet-ghost ask --choice "Every morning" --choice "Every evening" "When should I read it?"
+fleet-ghost allows [<ghost>]                    # from a ghost: what the owner allowed it, with ids
+fleet-ghost new --name "Today Reader" --role "…" --hand <id>   # from a ghost: a copy for the one it makes
+fleet-ghost hand <ghost> <id>                   # the same, in that ghost's first half hour
 fleet-ghost start <ghost>
 fleet-ghost remove <ghost>
 ```

@@ -14,6 +14,11 @@ credentials and the profile are inherited as before. If you relied on exporting
 `CLAUDE_FLEET_AGENT` or `CLAUDE_FLEET_MODEL` before starting a server, set the project's agent or
 model instead.
 
+**`fleet-send` reads its flags after the session too.** `fleet-send <session> --why "…" "<prompt>"`
+typed the flag and the reason into the session as part of the prompt, with an empty `Why:` line
+and exit 0. The flags are now read on both sides of the session; a prompt that is itself a flag
+word goes after `--`.
+
 **A hold on a pull request, in the owner's words.** An owner said "local for now, I want to see
 it first"; the record kept the first half, and the feature's PR went on the list to merge on
 green. `fleet-hold add <repo> <PR> "<their words>"` now stops an agent from merging it, pushing

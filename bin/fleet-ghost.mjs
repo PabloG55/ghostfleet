@@ -2,7 +2,7 @@
 // fleet-ghost — everything the Ghosts screen does, from a shell or from a ghost itself.
 //
 //   fleet-ghost list [--json]
-//   fleet-ghost new --name NAME --role TEXT [--about LINE] [--color C] [--principal] [--heartbeat MIN] [--heartbeat-text TEXT]
+//   fleet-ghost new --name NAME --role TEXT [--about LINE] [--color C] [--principal] [--heartbeat MIN] [--heartbeat-text TEXT] [--hand ID …]
 //   fleet-ghost edit <ghost> [--name NAME] [--color C] [--about LINE] [--role TEXT]
 //   fleet-ghost principal <ghost> | --none
 //   fleet-ghost routine add <ghost> (--days mon,wed,fri | --once YYYY-MM-DD) --at HH:MM [--about "a few plain words"] --prompt TEXT
@@ -12,6 +12,8 @@
 //   fleet-ghost remove <ghost>
 //   fleet-ghost ask [--key "friendly name" | --choice "…" …] "question"   (from a ghost: a box in its chat)
 //   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME)   (a rule's exact form)
+//   fleet-ghost allows [<ghost>]                     (what it may do without asking; from a ghost: its own, each with an id)
+//   fleet-ghost hand <ghost> <id>                    (from a ghost: a copy of one of those to a ghost it made, in its first half hour)
 //
 // <ghost> is its slug (the folder and session name `fleet-ghost list` shows) or its name.
 // Colours: teal green yellow red white. A heartbeat runs every 30 to 1440 minutes.
@@ -36,7 +38,7 @@ import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 19).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 21).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
@@ -56,8 +58,9 @@ function parse(argv) {
     else if (BARE.has(k)) v = true;
     else if (i + 1 < argv.length) v = argv[++i];
     else die(`--${k} needs a value`, 2);
-    // --choice is the one flag given more than once: each is a button in the question's box.
-    if (k === 'choice') (opt.choice ||= []).push(v); else opt[k] = v;
+    // --choice and --hand are given more than once: each is a button in the question's box, and
+    // each is one allow handed to the ghost being made.
+    if (k === 'choice' || k === 'hand') (opt[k] ||= []).push(v); else opt[k] = v;
   }
   return { pos, opt };
 }
@@ -157,9 +160,36 @@ async function main() {
       const j = await post('new', { ghost });
       say(j.text); if (j.warning) say(`but: ${j.warning}`);
       say(`slug: ${j.ghost.slug}`);
+      // Each --hand is its own request, judged on its own and written down on its own, after the
+      // ghost exists: the server decides whether this session may hand it over, not this command.
+      let handed = true;
+      for (const id of opt.hand || []) {
+        const h = await call('POST', 'hand', { slug: j.ghost.slug, id, by: by() });
+        if (h.status >= 400 || h.json?.ok === false) { handed = false; say(`not handed (${id}): ${h.json?.text || `HTTP ${h.status}`}`); }
+        else say(h.json.text);
+      }
       // Made is not started, and a caller has to be able to tell: a ghost that ran this reads
       // the exit status before it reads the words.
-      if (j.started === false) process.exit(1);
+      if (j.started === false || !handed) process.exit(1);
+      return;
+    }
+    case 'allows': {
+      const j = check(await call('GET', '', null));
+      const slug = a1 ? await slugOf(a1) : process.env.CLAUDE_FLEET_SLOT;
+      const g = j.ghosts.find(x => x.slug === slug);
+      if (!g) die(a1 ? `there is no ghost '${a1}'` : 'whose? Run it from the ghost\'s own session, or name the ghost', 2);
+      const mine = (g.guard?.allows || []).filter(x => ['http', 'program', 'tool'].includes(x.kind));
+      if (!mine.length) { say(`${g.name} has nothing it may do without asking yet`); return; }
+      for (const x of mine) {
+        const what = x.kind === 'http' ? `${x.method} ${x.host}${x.path}` : x.kind === 'program' ? `the program ${x.program}` : `the app tool ${x.tool}`;
+        say(`${x.id}\t${what}${x.from ? `\t(handed by ${x.from}: not yours to hand on)` : ''}`);
+      }
+      return;
+    }
+    case 'hand': {
+      if (!a1 || (!a2 && !opt.method && !opt.host && !opt.program && !opt.tool)) die('fleet-ghost hand <ghost> <id>   (fleet-ghost allows lists the ids)', 2);
+      const rule = a2 ? null : opt.program ? { program: opt.program } : opt.tool ? { tool: opt.tool } : { method: opt.method || '*', host: opt.host, path: opt.path };
+      say((await post('hand', { slug: await slugOf(a1), ...(a2 ? { id: a2 } : { rule }) })).text);
       return;
     }
     case 'edit': {

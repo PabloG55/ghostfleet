@@ -257,11 +257,11 @@ do_agent() {
   if [ "$a" = "$WA" ] && [ "$WA" = claude ]; then
     if [ -n "$WM" ]; then
       MODEL="$WM"
-      if [ "$HAS_MESSAGE" = 1 ]; then ( do_set ) || exit $?; "$BIN_DIR/fleet-send" -s "$SOCK" "$SESSION" "$MESSAGE"; exit $?; fi
+      if [ "$HAS_MESSAGE" = 1 ]; then ( do_set ) || exit $?; "$BIN_DIR/fleet-send" -s "$SOCK" -- "$SESSION" "$MESSAGE"; exit $?; fi
       do_set; return
     fi
     echo "fleet-model: $SESSION already runs claude"
-    [ "$HAS_MESSAGE" = 1 ] && exec "$BIN_DIR/fleet-send" -s "$SOCK" "$SESSION" "$MESSAGE"
+    [ "$HAS_MESSAGE" = 1 ] && exec "$BIN_DIR/fleet-send" -s "$SOCK" -- "$SESSION" "$MESSAGE"
     exit 0
   fi
   if [ "$HAS_MESSAGE" = 1 ]; then
@@ -276,7 +276,7 @@ do_agent() {
         already*) echo "fleet-model: $SESSION already runs $WA${WM:+ on $WM}" ;;
         *)        echo "fleet-model: $SESSION already runs $WA${WM:+ on $WM} — the pending switch is cancelled" ;;
       esac
-      [ "$HAS_MESSAGE" = 1 ] && exec "$BIN_DIR/fleet-send" -s "$SOCK" "$SESSION" "$MESSAGE"
+      [ "$HAS_MESSAGE" = 1 ] && exec "$BIN_DIR/fleet-send" -s "$SOCK" -- "$SESSION" "$MESSAGE"
       exit 0 ;;
     missing*) set -- $res; echo "fleet-model: $2 is not installed ('$3' is not on PATH) — $SESSION stays on $4" >&2; exit 1 ;;
     pending-busy*) echo "fleet-model: $SESSION moves from ${res#pending-busy } to $WA${WM:+ ($WM)} when its current turn ends, with its thread handed over. Check with: fleet-model $SESSION" ;;

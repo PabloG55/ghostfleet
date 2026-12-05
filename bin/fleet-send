@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # fleet-send [-s SOCKET] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>]
-#            [--reply-dir DIR] [--anyway] <session> <prompt...>
+#            [--reply-dir DIR] [--anyway] [--why "<one line>"] <session> <prompt...>
+# The flags are read before <session> and straight after it, up to the first word that is not
+# exactly one of them. `--` ends them wherever it stands: a prompt that is itself a flag word
+# goes after it.
 # fleet-send [-s SOCKET] --dequeue <session>        (what the Stop hook runs)
 # fleet-send [-s SOCKET] --would-queue <session>    (what a plain send would meet right now:
 #                                                   working | need-you | backlog | idle)
@@ -94,14 +97,20 @@ XPROF=0
 MODE=send
 KIND=""
 AFTER=0
+# ONE LOOP, ON BOTH SIDES OF THE SESSION. It used to stop at the first word that was not a
+# flag, so `<session> --why "<reason>" "<prompt>"` typed the flag and its reason into the
+# session as part of the prompt, left the Why line empty, and exited 0.
+#   A flag with its value missing shifts what is there: `shift 2` with one word left shifts
+# nothing, and the loop would read the same flag for ever.
+SESSION=""; HAVE_SESSION=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -s)          SOCK="${2:-}";      shift 2 ;;
-    --reply-to)  REPLY_TO="${2:-}";  shift 2 ;;
-    --reply-dir) REPLY_DIR="${2:-}"; shift 2 ;;
+    -s)          SOCK="${2:-}";      shift 2 || shift ;;
+    --reply-to)  REPLY_TO="${2:-}";  shift 2 || shift ;;
+    --reply-dir) REPLY_DIR="${2:-}"; shift 2 || shift ;;
     --anyway)    ANYWAY=1;           shift ;;
     # One line, whatever arrives: a pasted paragraph is folded onto one.
-    --why)       WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 ;;
+    --why)       WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 || shift ;;
     --now)       MODE=now;           shift ;;
     # Held until the running turn ends, as a turn of its own: the sender's explicit choice
     # (the client's "send after this turn", bin/fleet-telegram for a message it holds).
@@ -126,14 +135,15 @@ while [ $# -gt 0 ]; do
     --stranded)  MODE=stranded;      shift ;;
     --requeue)   MODE=requeue;       shift ;;
     --discard)   MODE=discard;       shift ;;
-    # The end of the flags: what follows is the session and the prompt, whatever they spell.
-    # mcp/fleet-dispatch.mjs always passes it, so no session or prompt a caller hands the MCP
-    # tool can be read as --owner (or any other flag).
+    # The end of the flags: what follows is the session (if not read yet) and the prompt,
+    # whatever they spell. Anything that forwards words it did not write passes it, so no
+    # session or prompt a caller hands over can be read as --owner (or any other flag).
     --)          shift; break ;;
-    *) break ;;
+    *) [ "$HAVE_SESSION" = 0 ] || break
+       SESSION="$1"; HAVE_SESSION=1; shift ;;
   esac
 done
-SESSION="${1:-}"; shift || true
+[ "$HAVE_SESSION" = 1 ] || { SESSION="${1:-}"; shift || true; }
 MSG="$*"
 # Under the words, where the worker reads it after what it is asked to do: the head of a brief
 # is what a session reads first and what the manifest shows as its task.
@@ -146,7 +156,7 @@ Why: $WHY"
 # over a dead one's lock can tell a delivery that is still running from one that died.
 [ "$MODE" = queued ] && [ -n "${CLAUDE_FLEET_QUEUE_JOURNAL:-}" ] \
   && printf 'child %s\n' $$ >> "$CLAUDE_FLEET_QUEUE_JOURNAL" 2>/dev/null
-[ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] <session> <prompt>
+[ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] [--why \"<reason>\"] <session> <prompt>
   (to a working session the prompt goes into the running turn, labelled as queued work;
    --after-turn holds it until that turn ends; --now interrupts with no label)" >&2; exit 1; }
 [ "$AFTER" = 1 ] && [ "$MODE" = now ] && { echo "fleet-send: --after-turn and --now ask for opposite things; pass one" >&2; exit 1; }
@@ -706,7 +716,7 @@ if [ "$MODE" = dequeue ]; then
   # between this paste and the spinner, and fold the next prompt into this one. The head
   # stays in the queue meanwhile; the journal says it is out for delivery.
   printf '%s\n' "$_line" > "$QJ"
-  CLAUDE_FLEET_QUEUE_JOURNAL="$QJ" "$SELF" "${_args[@]}" "$SESSION" "$_body"
+  CLAUDE_FLEET_QUEUE_JOURNAL="$QJ" "$SELF" "${_args[@]}" -- "$SESSION" "$_body"
   _rc=$?
   case "$_rc" in
     0) _qdrop_head ;;
@@ -809,8 +819,30 @@ if [ "$MODE" = send ] || [ "$MODE" = now ]; then
   elif [ -z "$KIND" ] && [ -z "${RSESS:-}" ] && [ "$SESSION" != master ] \
        && ! _why_exempt "$MSG"; then
     # On stdout, the stream the MCP tool returns, as fleet-spawn's brief-check is.
-    echo "fleet-send: no --why — '$SESSION' is told what to do but not what it is for. Add one line (--why \"<reason>\", or why on fleet_send): it rides under the brief and beside the task in your briefing."
+    echo "fleet-send: no --why — '$SESSION' is told what to do but not what it is for. Add one line (fleet-send --why \"<reason>\" <session> \"<prompt>\", or why on fleet_send): it rides under the brief and beside the task in your briefing."
   fi
+fi
+# ── ONE GHOST TO ANOTHER: SAY WHO ASKED ────────────────────────────────────────────
+# A transcript keeps no sender for a prompt, so who sent one travels in its text, and the only
+# mark that said "another agent" was the --reply-to preamble below. A principal that made a
+# helper and asked it for a test sent no --reply-to, and the helper's chat drew the request,
+# flags and all, as the owner's own message. The sender is known here ($TMUX, above), so a
+# prompt from one ghost to another of the same home, on the same fleet, carries the mark the
+# chat reads (web/ui/ghosts.jsx eventOf), whatever flags were passed. Only there: a session in
+# a ghost's folder is a ghost, and both folders must sit side by side in one home. Into the
+# body before the queue keeps it, so a queued send is marked as surely as one delivered now,
+# and a send already marked (the drain's own delivery, a reply) is left as it is.
+if { [ "$MODE" = send ] || [ "$MODE" = now ]; } && [ -z "$REPLY_TO" ] && [ -n "$SELF_SESS" ] \
+   && [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" != "$SESSION" ]; then
+  case "$MSG" in '[fleet] '*) ;; *)
+    _gdir="$(tmux -u -L "$SOCK" display-message -p -t "=$SELF_SESS:" '#{session_path}' 2>/dev/null)"
+    if [ -n "$_gdir" ] && [ "$(basename "$_gdir")" = "$SELF_SESS" ] && [ -f "$_gdir/.ghost.json" ] \
+       && [ -f "$(dirname "$_gdir")/$SESSION/.ghost.json" ]; then
+      MSG="[fleet] This request comes from another agent (${SOCK#cf-}/$SELF_SESS), not a human: a ghost of your team. Nobody waits on a reply; do what it asks, and your answer stays in your own chat, where the owner reads it.
+
+$MSG"
+    fi ;;
+  esac
 fi
 RAW_MSG="$MSG"
 
