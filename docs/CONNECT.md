@@ -74,7 +74,10 @@ GET <base>/connect?client_id=toolbox
    lists the work profile. A project's lead is left out unless "Show project leads" is on,
    because a lead runs the whole project, and an app that talks to one by accident has been
    handed the fleet. Each row shows the session's status colour and whether it is asleep,
-   idle or busy.
+   idle or busy. A search field sits above the list. It matches session and project names,
+   ignoring case and accents, and finds leads too, with the switch left as it was. Clearing it
+   gives back the list the switch asks for. On a keyboard, typing anywhere goes into it, and
+   Enter on a single match opens its consent; it never allows.
 4. **Consent**, a modal on a desktop and a bottom sheet on a phone. It names the app, the
    session, and what the app may use. **Allow** redirects to
    `toolbox://connect/done?code=<code>&state=<state>`. **Cancel**, from the picker or the

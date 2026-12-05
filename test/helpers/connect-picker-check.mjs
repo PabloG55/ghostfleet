@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// test/helpers/connect-picker-check.mjs — the search field on the sign-in picker (web/connect.js),
+// in a real browser, against a stub of the three routes the page asks. The daemon's own side of
+// those routes is connect-check.mjs's.
+//
+//     node test/helpers/connect-picker-check.mjs [web-dir]   one "name <US> want <US> got" row each
+//     PICKER_SHOTS=<dir> node test/helpers/connect-picker-check.mjs   ...and stills there
+//
+// `web-dir` defaults to this checkout's web/; a copy of staging's is how the rows were watched red.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { launch, sleep } from '../../lib/browser.mjs';
+
+const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
+const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
+const SHOTS = process.env.PICKER_SHOTS || '';
+const US = '\x1f';
+const rows = [];
+const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+
+const s = (project, session, state, lead = false, color = '#5fd7d7') => ({ host: '', host_label: '', sock: `cf-${project}`, session, project, lead, state, color });
+const SESSIONS = [
+  s('acme-api', 'master', 'idle', true), s('acme-api', 'api-fix', 'busy'), s('acme-api', 'docs-pass', 'idle'),
+  s('acme-web', 'master', 'asleep', true, '#d7af5f'), s('acme-web', 'índice-refactor', 'idle', false, '#d7af5f'),
+  s('billing-svc', 'invoices', 'asleep', false, '#af87d7'),
+  s('scratch', 'playground', 'idle', false, '#87d787'),
+];
+let asked = [], grants = 0, slowAll = 0;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const json = (j) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+  if (u.pathname === '/api/health') return json({ ok: true, local_trust: true });
+  if (u.pathname === '/api/connect/check') return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, cancel: 'toolbox://connect/done?error=access_denied' });
+  if (u.pathname === '/api/connect/authorize' && req.method === 'POST') { grants++; return json({ ok: true, redirect: 'about:blank' }); }
+  if (u.pathname === '/api/connect/authorize') {
+    const all = u.searchParams.get('all') === '1';
+    asked.push(all ? 'all' : 'some');
+    if (all && slowAll) await sleep(slowAll);
+    return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, hosts: [{ key: '', label: '', name: 'Toolbox', consent: { mcp: ['acme_api'], read: ['notes'], skills: [] } }],
+      sessions: all ? SESSIONS : SESSIONS.filter(x => !x.lead), leads_hidden: all ? 0 : 2, offline: [] });
+  }
+  const p = path.join(WEB, path.normalize(decodeURIComponent(u.pathname)));
+  fs.readFile(p, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+    res.end(buf);
+  });
+});
+
+let b = null;
+const errors = [];
+const until = async (fn, ...a) => {
+  for (let i = 0; i < 100; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(50); }
+  return null;
+};
+const press = async (key, code, text) => {
+  await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
+  await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code });
+};
+const type = async (str) => { for (const c of str) await press(c, c.toUpperCase().charCodeAt(0), c); };
+const enter = () => press('Enter', 13, '\r');
+// Set the field as one input event would, then wait for whatever it asked for to be drawn.
+const query = async (q) => {
+  await b.evaluate((v) => { const f = document.querySelector('.connect-search input'); if (!f) return; f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); }, q);
+  await sleep(120);
+};
+const names = () => b.evaluate(() => [...document.querySelectorAll('.connect-row b')].map(x => `${x.closest('.connect-row').getAttribute('aria-label').split(', ')[1].split(' · ')[0]}/${x.textContent}`));
+// Everything under "Pick a session" as drawn, and the switch: what a cleared query has to give back.
+const snapshot = () => b.evaluate(() => ({ list: document.querySelector('.connect-sessions')?.innerHTML ?? null,
+  held: document.querySelector('.connect-sessions')?.style.minHeight ?? null,
+  leads: document.querySelector('.set-row input')?.checked ?? null }));
+const tops = () => b.evaluate(() => ['.connect-search', '.set-row', '.connect-actions'].map(q => { const el = document.querySelector(q); return el ? Math.round(el.getBoundingClientRect().top) : null; }));
+const shot = async (name) => {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+};
+const open = async (base, w, h, lang = 'en') => {
+  await b.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: w < 600 });
+  await b.call('Page.navigate', { url: `${base}/connect.html?client_id=toolbox&warm=1` });
+  await until(() => document.readyState === 'complete');
+  await b.evaluate((l) => localStorage.setItem('gfw.lang', l), lang);
+  await b.call('Page.navigate', { url: `${base}/connect.html?client_id=toolbox&lang=${lang}&w=${w}` });
+  await until((q) => location.search.includes(q) && !!document.querySelector('.connect-row'), `lang=${lang}&w=${w}`);
+  await sleep(150);
+};
+
+try {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  b = await launch({ width: 393, height: 852, scale: 2, mobile: true });
+  b.onEvent((m, p) => {
+    if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
+  });
+
+  for (const [w, h] of [[393, 852], [1440, 900]]) {
+    const at = ` (${w})`;
+    await open(base, w, h);
+    await shot(`empty-${w}`);
+    is(`the field is there on arrival, above the first session${at}`, true, await b.evaluate(() => {
+      const f = document.querySelector('.connect-search input'), r = document.querySelector('.connect-row');
+      return !!f && f.getBoundingClientRect().bottom <= r.getBoundingClientRect().top;
+    }));
+    is(`...and it does not take the focus, so no keyboard comes up over the list${at}`, false, await b.evaluate(() => document.activeElement?.type === 'search'));
+    const first = await snapshot(), where = await tops();
+    const plain = await names();
+    is(`arrival lists the sessions, no lead${at}`, ['acme-api/api-fix', 'acme-api/docs-pass', 'acme-web/índice-refactor', 'billing-svc/invoices', 'scratch/playground'], plain);
+    const rowH = await b.evaluate(() => document.querySelector('.connect-row').offsetHeight);
+
+    asked = [];
+    await query('FIX');
+    is(`a query filters by session name, whatever its case${at}`, ['acme-api/api-fix'], await names());
+    await shot(`typing-${w}`);
+    is(`...and neither the field nor what is under the list moves${at}`, where, await tops());
+    await query('INDICE');
+    is(`...whatever its accents${at}`, ['acme-web/índice-refactor'], await names());
+    await query('billing');
+    is(`a query filters by project name${at}`, ['billing-svc/invoices'], await names());
+
+    await query('mast');
+    is(`a hidden lead is found by name, the switch off${at}`, ['acme-api/master', 'acme-web/master'], await names());
+    is(`...asked for with all=1, once for the whole query${at}`, ['all'], asked);
+    is(`...and the switch stays off${at}`, false, (await snapshot()).leads);
+    await query('acme-web');
+    is(`a project's name brings its lead too${at}`, ['acme-web/master', 'acme-web/índice-refactor'], await names());
+    is(`...and the field has not moved with more rows than before${at}`, where[0], (await tops())[0]);
+
+    await query('zzz');
+    const none = await b.evaluate(() => { const n = document.querySelector('.connect-nomatch'); return n ? [n.textContent, n.offsetHeight, n.scrollWidth <= n.clientWidth] : null; });
+    is(`no match is said in one line the size of a row${at}`, ['No session matches ‘zzz’', rowH, true], none);
+    is(`...with nothing around it moved${at}`, where, await tops());
+    await shot(`nomatch-${w}`);
+
+    const had = await b.evaluate(() => { const c = document.querySelector('.connect-clear'); c?.click(); return !!c; });
+    await sleep(100);
+    is(`the clear button empties the field${at}`, [true, ''], [had, await b.evaluate(() => document.querySelector('.connect-search input')?.value ?? null)]);
+    is(`...and the list is exactly as it was, switch included${at}`, first, await snapshot());
+    is(`...and the button goes with the query${at}`, true, await b.evaluate(() => !!document.querySelector('.connect-clear')?.hidden));
+  }
+
+  // ── the switch on: cleared, the leads it asked for are still there ──
+  await b.evaluate(() => document.querySelector('.set-row input').click());
+  await until(() => document.querySelectorAll('.connect-row').length === 7);
+  const withLeads = await snapshot();
+  await query('docs');
+  await query('');
+  is('with "show project leads" on, a cleared query restores the leads too', withLeads, await snapshot());
+
+  // ── a keyboard ──
+  await open(base, 1440, 901);
+  await type('doc');
+  is('typing anywhere goes into the field', ['doc', true], await b.evaluate(() => [document.querySelector('.connect-search input')?.value ?? null, document.activeElement?.type === 'search']));
+  await press('Escape', 27);
+  is('Escape empties it', '', await b.evaluate(() => document.querySelector('.connect-search input')?.value ?? null));
+  await query('acme');
+  await enter();
+  await sleep(150);
+  is('Enter with several matches opens nothing', false, await b.evaluate(() => !!document.querySelector('[role=dialog]')));
+  slowAll = 600;
+  await query('');
+  await query('fix');
+  await enter();
+  is('...nor with one match while the leads are still on their way', false, await b.evaluate(() => !!document.querySelector('[role=dialog]')));
+  await sleep(800);
+  slowAll = 0;
+  await enter();
+  await sleep(150);
+  is('Enter on a single match picks it', 'Let Toolbox talk to api-fix?', await b.evaluate(() => document.querySelector('[role=dialog]')?.getAttribute('aria-label') ?? null));
+  await enter();
+  await sleep(200);
+  is('...and a second Enter authorizes nothing', [0, true], [grants, await b.evaluate(() => !!document.querySelector('[role=dialog]'))]);
+
+  await open(base, 393, 853, 'es');
+  await query('zzz');
+  is('the field and the no-match line speak Spanish', ['Buscar por sesión o proyecto', 'Ninguna sesión coincide con «zzz»'],
+     await b.evaluate(() => [document.querySelector('.connect-search input')?.placeholder ?? null, document.querySelector('.connect-nomatch')?.textContent ?? null]));
+  is('no page error', [], errors);
+} catch (e) {
+  if (/no chrome/i.test(String(e?.message || e))) { rows.length = 0; rows.push('#SKIP' + US + 'the connect picker in a browser' + US + 'no chrome'); }
+  else { process.stderr.write(String(e?.stack || e) + '\n'); process.exitCode = 1; }
+} finally {
+  if (b) await b.close();
+  server.close();
+  process.stdout.write(rows.join('\n') + '\n');
+}

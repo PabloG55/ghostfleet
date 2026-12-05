@@ -36431,6 +36431,26 @@ fi
 # work-profile or lead session it was never offered, and a token that outlived its revoke or
 # its ninety idle days. The paired half proves the box in the middle decides nothing: the hop
 # is signed, the agent's host checks the bearer, and a forged identity is refused.
+group "connected apps: the picker's search, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # The sign-in picker with many sessions is hard to scan, so it has a search field. The rows are
+  # about what a query reaches (names, accents, the hidden leads), what clearing gives back, that
+  # nothing moves, and that Enter picks without authorizing. Watched red against staging's web/:
+  # 25 of 43. The second-Enter row is green there for lack of a sheet to open, so it was watched
+  # red on a copy that left the focus on Allow: one grant, from a key pressed twice.
+  CPS="$(mktemp -d "$TEST_RUNS.$$.picker.XXXXXX")"
+  node "$ROOT/test/helpers/connect-picker-check.mjs" > "$CPS/rows" 2> "$CPS/err"
+  is "connect picker: harness completed" "0" "$?"
+  is "connect picker: no harness errors" "" "$(cat "$CPS/err")"
+  is "connect picker: assertions ran" "yes" "$([ -s "$CPS/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$CPS/rows"
+  rm -rf "$CPS"
+else
+  skip "connected apps: the picker's search" "node missing"
+fi
+
 group "connected apps: authorize and token"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for CCMODE in authorize pair; do

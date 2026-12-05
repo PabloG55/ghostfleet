@@ -6,6 +6,9 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Search on the sign-in picker.** When a connected app asks which session it may talk to, there
+is now a field above the list that filters by session or project name, project leads included.
+
 **A fleet started from inside a session no longer inherits that session.** The new lead was handed
 the caller's conversation id, tried to resume a conversation that was open elsewhere, and its pane
 closed at once. Every session now drops what it only inherited from whoever started the tmux
