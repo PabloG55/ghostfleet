@@ -6110,6 +6110,76 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -f "$BGD/$B2.jsonl"
   is "a hand-off to nowhere stays on what exists"   "1" "$([ "$(bgread toolbox | grep -c 'half done')" -ge 1 ] && echo 1 || echo 0)"
 
+  # ── the same conversation, moved under its OWN id (a usage limit) ──
+  # Claude Code moves a session that waits out a usage limit into its daemon without a new
+  # id: no `continued-in`, no predecessor, the same transcript, which then says so. Its hooks
+  # run in the daemon's host (no $TMUX, the daemon's borrowed env), and its own record, from its
+  # own pane, is the only evidence of who it is. The owner's Telegram message reaches it by the
+  # paste (bin/fleet-send), so its turn must be marked, armed and answered on its own slot.
+  tmux -L cf-scratch new-session -d -s acme-web -c "$BG/toolbox" -x 120 -y 30 "sleep 600; :" 2>/dev/null
+  BG_PANE4="$(tmux -L cf-scratch display-message -p -t acme-web '#{pane_id}' 2>/dev/null)"
+  B4=dddddddd-4444-4444-8444-444444444444; TR4="$BGD/$B4.jsonl"; TGB="$BG/tg"; mkdir -p "$TGB"
+  printf '%s\n' '{"type":"user","message":{"role":"user","content":"build the stepper"},"timestamp":"2026-09-24T11:00:00.000Z"}' > "$TR4"
+  printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s"}' "$B4" "$BG/toolbox" "$TR4" \
+  | env TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE="$BG_PANE4" CLAUDE_FLEET_SLOT=acme-web CLAUDE_FLEET_SOCK=cf-scratch \
+        CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
+        "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  # The markers Claude Code writes at the move, in the same transcript.
+  printf '%s\n' \
+    "{\"type\":\"system\",\"subtype\":\"informational\",\"sessionId\":\"$B4\",\"content\":\"Automatic continue cancelled · this session moved to the background, so the task will not resume on its own when the usage limit resets\"}" \
+    "{\"type\":\"attachment\",\"sessionId\":\"$B4\",\"sessionKind\":\"bg\",\"attachment\":{\"type\":\"session_cron_carry\",\"tasks\":[]}}" >> "$TR4"
+  # fleet-send --reply-to telegram/m77 left the address before it pasted.
+  printf 'telegram\037m77\037%s\n' "$TGB" > "$BGF/cf-scratch.acme-web.reply-to"
+  bgsay() {  # event, prompt: the moved conversation's hook, in the daemon's host
+    jq -nc --arg e "$1" --arg s "$B4" --arg c "$BG/toolbox" --arg t "$TR4" --arg p "$2" \
+       '{hook_event_name:$e, session_id:$s, cwd:$c, transcript_path:$t} + (if $p != "" then {prompt:$p} else {} end)' \
+    | env -u TMUX -u TMUX_PANE HOME="$BG" CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc \
+          CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+  bgtool() {  # session id, env: a Bash call through the Telegram guard
+    local sid="$1"; shift
+    jq -nc --arg s "$sid" '{hook_event_name:"PreToolUse", session_id:$s, tool_name:"Bash", tool_input:{command:"ls"}}' \
+    | env "$@" HOME="$BG" CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" "$ROOT/hooks/fleet-telegram-guard.sh" >/dev/null 2>&1; echo $?; }
+  bgsay UserPromptSubmit "[telegram] is the stepper done"
+  is "moved under its own id: it keeps its fleet"   "cf-scratch acme-web $BG_PANE4@$BG_PID" "$(rec "$B4" '"\(.sock) \(.slot) \(.pane)"')"
+  is "...its Telegram turn is marked on its slot"   "1" "$([ -f "$BGF/cf-scratch.acme-web.telegram" ] && echo 1 || echo 0)"
+  is "...its reply address is armed by that turn"   "1" "$([ -f "$BGF/cf-scratch.acme-web.reply-to.armed" ] && echo 1 || echo 0)"
+  is "...the hook said what it decided"             "1" "$([ "$(grep -c "bg UserPromptSubmit $B4: moved under its own id, keeps cf-scratch/acme-web" "$BGF/hook-debug.log" 2>/dev/null)" -ge 1 ] && echo 1 || echo 0)"
+  # The guard in the same host, whose env names the daemon's session: held to the list.
+  is "...its shell call is held to the phone's list" "2" \
+     "$(bgtool "$B4" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc)"
+  printf '%s\n' '{"type":"assistant","sessionKind":"bg","message":{"role":"assistant","content":[{"type":"text","text":"the stepper is done"}]},"timestamp":"2026-09-24T11:05:00.000Z"}' >> "$TR4"
+  bgsay Stop ""
+  is "...and its answer goes back to the phone"     "m77 cf-scratch acme-web the stepper is done" \
+     "$(cat "$TGB"/outbox/*.json 2>/dev/null | jq -r '"\(.reply_to) \(.sock) \(.session) \(.text)"' 2>/dev/null)"
+  is "...its mark and its address are spent"        "0 0" \
+     "$([ -f "$BGF/cf-scratch.acme-web.telegram" ] && echo 1 || echo 0) $([ -f "$BGF/cf-scratch.acme-web.reply-to" ] && echo 1 || echo 0)"
+  is "...and nothing went to the daemon's fleet"    "0" "$(ls "$BGF" | grep -c '^cf-billing-svc\.' || true)"
+  # Its shell's fleet-ledger, with no name: the daemon's env names a session that has a ledger
+  # of its own, which is where an ask the moved conversation added would otherwise be kept.
+  B5=eeeeeeee-5555-4555-8555-555555555555
+  jq -n --arg i "$B5" '{session_id:$i, sock:"cf-billing-svc", slot:"scratch", ts:1}' > "$BGF/$B5.json"
+  printf '{"v":1,"items":[]}\n' > "$BGF/$B4.ledger"; printf '{"v":1,"items":[]}\n' > "$BGF/$B5.ledger"
+  env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_CODE_SESSION_ID="$B4" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc \
+      CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" "$ROOT/bin/fleet-ledger" add "ship the stepper" >/dev/null 2>&1
+  is "its fleet-ledger keeps its own ledger"        "ship the stepper|" \
+     "$(jq -r '[.items[].text] | join(",")' "$BGF/$B4.ledger" 2>/dev/null)|$(jq -r '[.items[].text] | join(",")' "$BGF/$B5.ledger" 2>/dev/null)"
+  is "...once out of the turn, the same call runs"  "0" \
+     "$(bgtool "$B4" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=scratch CLAUDE_FLEET_SOCK=cf-billing-svc)"
+  # NOT KNOWING WHICH SESSION cannot mean it is not the phone's: a slot tmux did not answer
+  # for is refused while a Telegram turn runs on the socket, as #231 refuses it for an app.
+  printf '%s\n' "$TGB" > "$BGF/cf-scratch.acme-web.telegram"
+  is "an unread slot is refused during a phone turn" "2" \
+     "$(bgtool "$B1" TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE=%999 CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  is "...and a read one, of another session, runs"  "0" \
+     "$(bgtool "$B1" TMUX="$BG_SOCK,$BG_PID,0" TMUX_PANE="$BG_PANE" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  # A bg process that names no session of its own, in a host whose env names one: refused too.
+  is "...and a bg host with no identity is refused" "2" \
+     "$(bgtool "$B3" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+  rm -f "${BGF:?}/cf-scratch.acme-web.telegram"
+  is "...which runs when no phone turn is running"   "0" \
+     "$(bgtool "$B3" -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$BG/job" CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_SOCK=cf-scratch)"
+
   # ── a silent exit is no longer silent ──
   printf '{"hook_event_name":"Stop"}' | env -u TMUX CLAUDE_FLEET_DIR="$BGF" CLAUDE_CONFIG_DIR="$BGC" CLAUDE_FLEET_NOTIFIER=off \
     "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
@@ -6609,8 +6679,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 193 ] && ok "mod: ...and all 193 tests ran" \
-      || bad "mod: ...and all 193 tests ran" ">= 193 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 202 ] && ok "mod: ...and all 202 tests ran" \
+      || bad "mod: ...and all 202 tests ran" ">= 202 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -13245,14 +13315,16 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   cat > "$M/mod" <<'MOD'
 #!/usr/bin/env bash
 # $1 = fleet dir, $2 = turn log, $3 = seconds a turn lasts (a task-slow-* turn, longer)
-dir="$1"; log="$2"; dur="$3"; sid=fm-1; sp="$dir/$sid.handoff"; st=ready; n=0
+# FX_SID: a second copy for the same slot under its own session id, with no pane of its own
+# (a background host's mod beside the one in the pane), which draws nothing.
+dir="$1"; log="$2"; dur="$3"; sid="${FX_SID:-fm-1}"; sp="$dir/$sid.handoff"; st=ready; n=0
 rule='────────────────────────────────────────'
 mkdir -p "$sp"
-rec() { jq -n --arg s "$st" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
-          '{session_id:"fm-1", sock:"cffm", slot:"w1", status:$s, state:$s, source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
-          > "$dir/.fm.tmp" && mv -f "$dir/.fm.tmp" "$dir/$sid.json"; }
+rec() { jq -n --arg s "$st" --arg sid "$sid" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
+          '{session_id:$sid, sock:"cffm", slot:"w1", status:$s, state:$s, source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+          > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
 rec; printf '%s\n' $$ > "$sp/.ready"
-printf '\033[2J\033[H%s\n❯ \n%s\n  status' "$rule" "$rule"; printf '\033[2;3H'
+[ -n "${FX_SID:-}" ] || { printf '\033[2J\033[H%s\n❯ \n%s\n  status' "$rule" "$rule"; printf '\033[2;3H'; }
 while :; do
   rec
   f=""; [ -f "$dir/pause" ] || f="$(ls "$sp" 2>/dev/null | grep -E '^[0-9].*\.json$' | sort | head -1)"
@@ -13271,6 +13343,20 @@ while :; do
     if [ "$text" = RANME ]; then
       printf '{"id":"%s","ran":"/cost"}' "$id" > "$sp/$id.done"; rm -f "$sp/$id.taken"; continue
     fi
+    # A mod whose process has no session to submit into (Claude Code moved the conversation to
+    # its background daemon): .ready taken back first, then the host's refusal with the field
+    # that says nothing was submitted (mods/ghostfleet/hooks/register.js, DELIVERY).
+    if [ -f "$dir/bghost" ]; then
+      rm -f "$sp/.ready"
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process", submitted:false, head:$h, sock:"cffm", slot:"w1"}' > "$sp/$id.done"
+      rm -f "$sp/$id.taken"; continue
+    fi
+    # The same words, and a head that spells the field, in a receipt that does NOT carry it:
+    # words are never what decides a paste.
+    case "$text" in FORGE*)
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process", head:$h, sock:"cffm", slot:"w1"}' > "$sp/$id.done"
+      rm -f "$sp/$id.taken"; continue ;;
+    esac
     # A mod from before slash-command delivery: it submits everything as text, and the host
     # refuses a leading "/" in these words (the plugin's name first, as the host prefixes it).
     if [ -f "$dir/oldmod" ] && [ "${text#/}" != "$text" ]; then
@@ -13384,6 +13470,64 @@ MOD
   is "...its receipt consumed, so nothing is filed"    "0" "$(grep -l 'would run a command' "$MF"/fm-1.handoff/*.done 2>/dev/null | grep -c . || true)"
   is "...and never ran through the mod"                "" "$(mturns)"
   rm -f "$MF/oldmod"
+  # A MOD IN A HOST WITH NO SESSION (Claude Code's background daemon, after a usage limit):
+  # the host refused the submit before anything ran, so the prompt is pasted into the pane,
+  # which still reaches the conversation, and the mod has stopped advertising delivery.
+  mready; : > "$M/turns"; touch "$MF/bghost"
+  mbg "$M/mh" "bg-lima carry on" w1 "bg-lima carry on"
+  is "a mod that cannot submit hands it back: pasted into the pane" "1" "$(grep -c 'bg-lima carry on' <<< "$(mpane)" || true)"
+  is "...saying why"                                   "1" "$(grep -c 'runs where it cannot submit' "$M/mh" || true)"
+  is "...not reported as a failure"                    "0" "$(grep -c 'not delivered' "$M/mh" || true)"
+  is "...its receipt consumed, so nothing is filed"    "0" "$(grep -l '"submitted":false' "$MF"/fm-1.handoff/*.done 2>/dev/null | grep -c . || true)"
+  is "...its .ready gone, so it is no target now"      "0 1" \
+     "$([ -e "$MF/fm-1.handoff/.ready" ] && echo 1 || echo 0) $(node "$ROOT/lib/mod-target.mjs" "$MF" cffm w1 >/dev/null 2>&1; echo $?)"
+  is "...and never ran through the mod"                "" "$(mturns)"
+  # The next send does not hand anything over at all: the paste, from the start.
+  mbg "$M/mh2" "bg-mike next" w1 "bg-mike next"
+  is "...the next send pastes at once, handing over nothing" "1 0 0" \
+     "$(grep -c 'bg-mike next' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mh2" || true) $(grep -rl 'bg-mike' "$MF/fm-1.handoff" 2>/dev/null | grep -c . || true)"
+  # TWO MODS FOR ONE SLOT, BOTH REFUSING. A move to the background leaves two: the host's, and
+  # the one in the REPL that handed the conversation off, whose pane is now only the host's
+  # screen. Each beats and each has its own .ready, and lib/mod-target.mjs hands a send to the
+  # fresher. Seen live: with one .ready taken back by hand, the next send went to the other and
+  # came back "not delivered". The pane here is the screen; the host is a copy with no pane.
+  jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  env FX_SID=fm-2 HOOK=/bin/true bash "$M/mod" "$MF" "$M/turns2" 0.3 >/dev/null 2>&1 & fx2=$!
+  for _ in $(seq 1 30); do [ -s "$MF/fm-2.handoff/.ready" ] && break; sleep 0.1; done
+  mready; : > "$M/turns"; : > "$M/turns2"
+  is "two fresh records for one slot, each with its own .ready" "fm-1 fm-2" \
+     "$(for s in fm-1 fm-2; do [ "$(cat "$MF/$s.handoff/.ready" 2>/dev/null)" = "$(jq -r .mod.pid "$MF/$s.json" 2>/dev/null)" ] && printf '%s ' "$s"; done | sed 's/ $//')"
+  mbg "$M/mt1" "two-november" w1 "two-november"
+  mbg "$M/mt2" "two-oscar" w1 "two-oscar"
+  is "...a send is pasted, and so is the next, handed back by the other record" "1 1 1 1" \
+     "$(grep -c 'two-november' <<< "$(mpane)" || true) $(grep -c 'two-oscar' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mt1" || true) $(grep -c 'cannot submit' "$M/mt2" || true)"
+  is "...neither is reported as a failure" "0" "$(grep -c 'not delivered' <<< "$(cat "$M/mt1" "$M/mt2")" || true)"
+  is "...and neither record keeps its .ready, so the slot has no target" "0 0 1" \
+     "$([ -e "$MF/fm-1.handoff/.ready" ] && echo 1 || echo 0) $([ -e "$MF/fm-2.handoff/.ready" ] && echo 1 || echo 0) $(node "$ROOT/lib/mod-target.mjs" "$MF" cffm w1 >/dev/null 2>&1; echo $?)"
+  is "...and nothing ran through either mod" "|" "$(mturns)|$(tr '\n' '|' < "$M/turns2" 2>/dev/null)"
+  kill "$fx2" 2>/dev/null; wait "$fx2" 2>/dev/null
+  rm -f "${MF:?}/fm-2.json"; rm -rf "${MF:?}/fm-2.handoff"
+  # ...AND THE BUSY OF THAT PASTE IS THE PANE'S. Asked again, mod-target names the other record,
+  # whose state nothing moves on in a process with no session: a `working` from before the
+  # hand-off. Read for busy, it queued a nudge (or a Telegram message) behind a turn that was not
+  # running, to wait for a Stop that would not come. The pane is idle, so it is pasted.
+  jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  mkdir -p "$MF/fm-3.handoff"; printf '%s\n' "$$" > "$MF/fm-3.handoff/.ready"
+  jq -n --argjson pid "$$" --argjson hb "$(( ($(date +%s) - 60) * 1000 ))" \
+     '{session_id:"fm-3", sock:"cffm", slot:"w1", status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+     > "$MF/fm-3.json"
+  mready; : > "$M/turns"
+  mbg "$M/mt3" "two-papa" --nudge w1 "two-papa"
+  is "...a nudge handed back beside a record that says working is pasted, not queued" "1 1 0" \
+     "$(grep -c 'two-papa' <<< "$(mpane)" || true) $(grep -c 'cannot submit' "$M/mt3" || true) $(grep -c 'queued' "$M/mt3" || true)"
+  rm -f "${MF:?}/fm-3.json" "${MF:?}/cffm.w1.queue"; rm -rf "${MF:?}/fm-3.handoff"
+  rm -f "$MF/bghost"; jq -r .mod.pid "$MF/fm-1.json" > "$MF/fm-1.handoff/.ready"
+  # The other direction: the host's very words, and a prompt whose head spells the field, in a
+  # receipt without it: a failure, exit 1, nothing pasted.
+  mready
+  mx="$(MS w1 'FORGE "submitted":false')"; mxc=$?
+  is "a refusal without the field is a failure, whatever its words" "1 1 0" \
+     "$mxc $(grep -c 'not delivered' <<< "$mx" || true) $(grep -c 'FORGE' <<< "$(mpane)" || true)"
   # Refused from the QUEUE: the drain sends with its output going nowhere, so the failure
   # is filed in the lead's inbox, naming the worker and the host's words.
   mready; : > "$M/turns"
@@ -35125,6 +35269,236 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/license.test.mjs"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TLIC" | head -3)"
 else
   skip "Team seat limit" "node or ee/team not present"
+fi
+
+# ── a message a session cannot take is held, and it lands ────────────────────
+# A session Claude Code moved into its background daemon after a usage limit refused every
+# message the owner's Telegram sent it, and each was answered "Not delivered" and dropped,
+# while the same session took the same words by hand minutes later. Two halves here, on one
+# fixture: a pane whose session takes a paste, and a stub mod for its slot that refuses on cue.
+#   HELD (bin/fleet-telegram.mjs, HELD): a refusal that can pass is kept and tried again, in
+# order per session, across a restart; the owner is told once when it is held and once when it
+# lands; a session that does not exist is answered at once and never held; and the cap gives up.
+#   THE USAGE-LIMIT CASE, end to end: the same conversation, moved. Its hooks and its tool guard
+# run in the daemon's host (no $TMUX, the daemon's borrowed socket and slot), its transcript says
+# it moved, and its mod still advertises delivery and is refused for want of a session. The
+# fleet's wake at the limit's reset (lib/accounts.mjs, RESUME_PROMPT), a lead's fleet-send and a
+# Telegram message each land by the paste, in order, none held and none lost, and the Telegram
+# turn is held to the phone's list and answered on the phone.
+#   Watched red: no hold (each held row), the order check (a later one tried first), the restart
+# (nothing kept), the "gone" check (the dead session held), the cap (never given up), fleet-send's
+# not-submitted branch (the wake and the lead lost, the phone's held), the event hook's own-record
+# identity (no answer on the phone), the guard's record read (the phone's turn ran every tool).
+group "a message a session cannot take is held, and lands in order"
+tghclean() { local r="${TMPDIR:-/tmp}"; r="${r%/}"; [ -n "$r" ] || r=/tmp
+             case "$1" in "$r"/?*|/tmp/?*|/private/tmp/?*) rm -rf "${1:?}" ;;
+               *) printf '  not removing %s: it is not under %s\n' "$1" "$r" >&2 ;; esac; }
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && command -v curl >/dev/null 2>&1 && TH="$(mktemp -d)" && [ -d "$TH" ]; then
+  FH="$TH/home"; FF="$FH/.claude/fleet"; TD="$FH/.config/ghostfleet/telegram"; FL="$TH/flags"
+  mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$FH/keys" "$TH/s/job" "$TH/stub" "$FL"
+  printf 'acme-api\t%s\twork\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
+  THTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
+  printf '%s\n' "$THTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"; printf '%s\n' "$THTOK" > "$TH/stub/token"
+  # The conversation, in its pane: every pasted line is a turn with the real hooks and the real
+  # guard. Once "$L/bg" exists the hooks run as the daemon's host runs them.
+  cat > "$TH/agent" <<'AGENT'
+#!/usr/bin/env bash
+L="$1"; TR="$L/transcript.jsonl"; : >> "$TR"; rule='────────────────────────────────────────'
+frame() { printf '\033[2J\033[H'
+          if [ "$1" = busy ]; then printf '✻ Working… (3s · esc to interrupt)\n'; else printf '\n'; fi
+          printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
+hk() { if [ -e "$L/bg" ]; then env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$L/job" CLAUDE_FLEET_SOCK=cf-billing-svc CLAUDE_FLEET_SLOT=scratch "$@"
+       else "$@"; fi; }
+n=0
+while :; do
+  frame idle
+  IFS= read -r line || exit 0
+  # Busy from the first line, as Claude Code is from the Enter: a send that looks while the
+  # rest of a paste is still being read must see a turn, not an idle box to paste into. Drawn
+  # into the idle frame's blank top row, so the paste's echo, which fleet-send waits for before
+  # its Enter, stays on the screen.
+  printf '\0337\033[1;1H✻ Working… (3s · esc to interrupt)\0338'
+  p="$line"
+  while IFS= read -r -t 1 more; do p="$p"$'\n'"$more"; done
+  n=$((n + 1)); frame busy
+  printf '%s' "$p" > "$L/prompt.$n"
+  jq -nc --arg p "$p" --arg tr "$TR" --arg d "$PWD" \
+     '{hook_event_name:"UserPromptSubmit",session_id:"tg-1",cwd:$d,transcript_path:$tr,prompt:$p}' | hk "$HOOK" >/dev/null 2>&1
+  jq -nc '{hook_event_name:"PreToolUse",session_id:"tg-1",tool_name:"Bash",tool_input:{command:"ls"}}' | hk "$GUARD" >/dev/null 2>&1
+  printf 'Bash %s\n' "$?" > "$L/tools.$n"
+  a="answer to: ${p##*$'\n'}"
+  jq -nc --arg a "$a" --arg id "msg_$n" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"
+  frame idle
+  jq -nc --arg tr "$TR" --arg d "$PWD" '{hook_event_name:"Stop",session_id:"tg-1",cwd:$d,transcript_path:$tr}' | hk "$HOOK" >/dev/null 2>&1
+  : > "$L/stop.$n"
+done
+AGENT
+  # Its mod, as fleet-send sees one (lib/mod-target.mjs): a live record for the slot and a
+  # .ready naming the same process. It submits nothing. With "$FL/bghost" it is the mod in the
+  # daemon's host: .ready taken back and the host's refusal, not submitted. Without, a refusal
+  # that may pass later. Every prompt handed to it is logged, by its last line.
+  cat > "$TH/mod" <<'MOD'
+#!/usr/bin/env bash
+dir="$1"; fl="$2"; sp="$dir/mod-1.handoff"; mkdir -p "$sp"
+rec() { jq -n --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
+          '{session_id:"mod-1", sock:"cf-acme-api", slot:"master", status:"ready", state:"ready", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+          > "$dir/.mod-1.tmp" && mv -f "$dir/.mod-1.tmp" "$dir/mod-1.json"; }
+rec; printf '%s\n' $$ > "$sp/.ready"
+while :; do
+  rec
+  f="$(ls "$sp" 2>/dev/null | grep -E '^[0-9].*\.json$' | sort | head -1)"
+  if [ -n "$f" ] && mv "$sp/$f" "$sp/${f%.json}.taken" 2>/dev/null; then
+    id="${f%.json}"; text="$(jq -r .text "$sp/$id.taken" | tail -n 1)"
+    printf '%s\n' "$text" >> "$fl/handed"
+    if [ -f "$fl/bghost" ]; then
+      rm -f "${sp:?}/.ready"
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: $.prompt.submit is not available in this mode: no session is bound in this process", submitted:false, head:$h}' > "$sp/$id.done"
+    else
+      jq -nc --arg id "$id" --arg h "$text" '{id:$id, error:"ghostfleet: the session is not taking prompts yet", head:$h}' > "$sp/$id.done"
+    fi
+    rm -f "${sp:?}/${id:?}.taken"
+  fi
+  sleep 0.2
+done
+MOD
+  jq -n --arg ev "$ROOT/hooks/fleet-event.sh" --arg g "$ROOT/hooks/fleet-telegram-guard.sh" \
+    '{hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: $ev}]}], PreToolUse: [{matcher: "", hooks: [{type: "command", command: $g}]}]}}' \
+    > "$FH/.claude/settings.json"
+  node "$ROOT/test/helpers/telegram-stub.mjs" "$TH/stub" > "$TH/stub/out" 2>&1 &
+  THSPID=$!
+  for _ in $(seq 1 50); do [ -s "$TH/stub/port" ] && break; sleep 0.1; done
+  THPORT="$(cat "$TH/stub/port" 2>/dev/null)"
+  # Every step 1 s; the cap is six hours unless a row sets THCAP.
+  THC() { env -u TMUX -u TMUX_PANE -u XDG_CONFIG_HOME -u GHOSTFLEET_LAUNCH_AGENTS -u GHOSTFLEET_TELEGRAM_DIR \
+              -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT \
+              HOME="$FH" GHOSTFLEET_TELEGRAM_API="http://127.0.0.1:$THPORT" GHOSTFLEET_TELEGRAM_POLL=1 \
+              GHOSTFLEET_TELEGRAM_HOLD_STEPS=1 GHOSTFLEET_TELEGRAM_HOLD_CAP="${THCAP:-}" \
+              CLAUDE_FLEET_WHISPER_BIN= CLAUDE_FLEET_WHISPER_MODEL= CLAUDE_FLEET_WHISPER_VAD= \
+              GHOSTFLEET_TELEGRAM_SERVICE=pidfile PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-telegram" "$@" 2>&1; }
+  THS() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT HOME="$FH" CLAUDE_CONFIG_DIR="$FH/.claude" CLAUDE_FLEET_DIR="$FF" \
+              PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-api "$@" 2>&1; }
+  thpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$(jq -nc --argjson id "$1" --arg t "$2" \
+               '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},from:{id:4242},text:$t}}')" \
+               "http://127.0.0.1:$THPORT/_push" >/dev/null; }
+  thsent() { jq -c 'select(.method == "sendMessage" and .ok != false) | .body' "$TH/stub/requests.jsonl" 2>/dev/null; }
+  thhas() { grep -qF -- "$1" <<< "$(thsent)"; }
+  thcount() { local n; n="$(thsent | jq -r '.text' 2>/dev/null | grep -cF -- "$1")"; echo "${n:-0}"; }
+  thlog() { grep -qF -- "$1" "$TD/log" 2>/dev/null; }
+  thturned() { [ -e "$TH/s/stop.$1" ]; }
+  thhanded() { [ "$(grep -c . "$FL/handed" 2>/dev/null)" -ge "$1" ]; }
+  thheld() { jq -r '[(.held // [])[].body] | join("|")' "$TD/state.json" 2>/dev/null; }
+  thready() { printf '%s\n' "$THMPID" > "$FF/mod-1.handoff/.ready"; }
+  thuntil() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
+  # Its own last line, which is what the stub agent answers to and the stub mod logs.
+  thlast() { local p; p="$(cat "$TH/s/prompt.$1" 2>/dev/null)"; printf '%s' "${p##*$'\n'}"; }
+
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  tmux -L cf-acme-api new-session -d -x 220 -y 40 -s master -c "$FH/acme-api" \
+    "env HOME='$FH' CLAUDE_CONFIG_DIR='$FH/.claude' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-acme-api \
+         CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
+         HOOK='$ROOT/hooks/fleet-event.sh' GUARD='$ROOT/hooks/fleet-telegram-guard.sh' \
+         PATH='$ROOT/bin':\"\$PATH\" bash '$TH/agent' '$TH/s'" 2>/dev/null
+  for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cf-acme-api capture-pane -p -t master 2>/dev/null)" && break; sleep 0.1; done
+  bash "$TH/mod" "$FF" "$FL" >/dev/null 2>&1 &
+  THMPID=$!
+  for _ in $(seq 1 30); do [ -s "$FF/mod-1.handoff/.ready" ] && break; sleep 0.1; done
+  is "fixture: the stub mod is what a send reaches"     "mod-1" "$(node "$ROOT/lib/mod-target.mjs" "$FF" cf-acme-api master | cut -f1)"
+  THC link acme-api/master >/dev/null
+  THC config secret-cmd 'cat "$HOME/keys/$1"' >/dev/null
+  THC config coalesce-ms 0 >/dev/null
+  THC start >/dev/null
+
+  # ── HELD: refused, held, told once, kept in order ──
+  thpost 31 'first: deploy acme-web'
+  thuntil 80 thhas 'Held: not delivered to master yet'
+  is "a refused message is held, and he is told"        "1" "$(thcount 'Held: not delivered to master yet')"
+  is "...with why"                                      "1" "$([ "$(thcount 'the session is not taking prompts yet')" -ge 1 ] && echo 1 || echo 0)"
+  is "...and nothing reached the session"               "0" "$(ls "$TH/s" | grep -c '^prompt\.' || true)"
+  thpost 32 'second: then acme-api'
+  thuntil 80 thhas 'Held: an earlier message to master'
+  is "a later one waits behind it, and he is told"      "1" "$(thcount 'This goes after it, in order')"
+  thuntil 80 thhanded 4
+  is "the held one is tried again"                      "yes" "$([ "$(grep -c 'first: deploy acme-web' "$FL/handed" 2>/dev/null)" -ge 3 ] && echo yes || echo no)"
+  is "...the later one never ahead of it"               "0" "$(grep -c 'second' "$FL/handed" 2>/dev/null || true)"
+  is "...and he was told once"                          "1" "$(thcount 'Held: not delivered to master yet')"
+  THC stop >/dev/null
+  is "a stopped daemon keeps them, in order"            "first: deploy acme-web|second: then acme-api" "$(thheld)"
+  THC start >/dev/null
+  thuntil 40 thlog 'kept from the last run: 2 messages held'
+  is "...and the next one says so"                      "1" "$(grep -c 'kept from the last run: 2 messages held' "$TD/log" 2>/dev/null || true)"
+
+  # ── the session can take it: both land, in order, and he hears it ──
+  rm -f "${FF:?}/mod-1.handoff/.ready"
+  thuntil 120 thturned 2
+  is "the held messages land in the order sent"         "first: deploy acme-web|second: then acme-api" "$(thlast 1)|$(thlast 2)"
+  is "...saying when they were sent"                    "1" "$(grep -cE '^\[telegram\] \(sent at [0-9]{2}:[0-9]{2}, and held until this session could take it\)$' "$TH/s/prompt.1" 2>/dev/null || true)"
+  is "...as turns held to the phone's list"             "Bash 2|Bash 2" "$(cat "$TH/s/tools.1" 2>/dev/null)|$(cat "$TH/s/tools.2" 2>/dev/null)"
+  thuntil 80 thhas 'answer to: second: then acme-api'
+  is "he hears each land"                               "2" "$(thcount 'Delivered to master now (held since')"
+  is "...and gets each answer"                          "31 32" \
+     "$(thsent | jq -r 'select(.text | startswith("answer to: ")) | .reply_parameters.message_id' | sort -n | tr '\n' ' ' | sed 's/ $//')"
+  is "...and nothing is held after"                     "" "$(thheld)"
+
+  # ── a session that does not exist: answered at once, never held ──
+  THC link acme-api/ghost >/dev/null
+  thpost 41 'anyone there'
+  thuntil 80 thhas "there is no session 'ghost' in acme-api"
+  is "a message to no session is answered with why"     "1" "$(thcount "Not delivered to ghost — there is no session 'ghost' in acme-api")"
+  is "...and not held"                                  "0 " "$(thcount 'Held: not delivered to ghost') $(thheld)"
+  THC link acme-api/master >/dev/null
+
+  # ── the cap: given up, and said ──
+  THC stop >/dev/null; THCAP=3 THC start >/dev/null
+  thready
+  thpost 51 'third: never lands'
+  thuntil 80 thhas 'still refused after 3 s'
+  is "past the cap it is given up, and he is told"      "1" "$(thcount 'Not delivered to master — held since')"
+  is "...once"                                          "1" "$(thcount 'still refused after 3 s')"
+  is "...and it is not kept"                            "" "$(thheld)"
+  is "...nor did it reach the session"                  "2" "$(ls "$TH/s" | grep -c '^prompt\.' || true)"
+  THC stop >/dev/null; THC start >/dev/null
+
+  # ── THE USAGE-LIMIT CASE: the conversation moved into the daemon's host ──
+  printf '%s\n' \
+    '{"type":"system","subtype":"informational","sessionId":"tg-1","content":"Automatic continue cancelled · this session moved to the background, so the task will not resume on its own when the usage limit resets"}' \
+    '{"type":"attachment","sessionId":"tg-1","sessionKind":"bg","attachment":{"type":"session_cron_carry","tasks":[]}}' >> "$TH/s/transcript.jsonl"
+  : > "$TH/s/bg"; : > "$FL/bghost"; : > "$FL/handed"
+  THHELD="$(thcount 'Held:')"
+  RESUME="$(cd "$TH" && HOME="$FH" node --input-type=module -e "import('$ROOT/lib/accounts.mjs').then((m) => process.stdout.write(m.RESUME_PROMPT))" 2>/dev/null)"
+  is "fixture: the wake's own words"                    "1" "$(grep -c '^\[fleet\] resume:' <<< "$RESUME" || true)"
+  # The wake, as lib/accounts.mjs sends it at the reset: --anyway, no tmux, no slot of its own.
+  thready
+  wout="$(THS --anyway master "$RESUME")"; wrc=$?
+  thuntil 80 thturned 3
+  is "the wake lands by the paste"                      "0 $RESUME" "$wrc $(cat "$TH/s/prompt.3" 2>/dev/null)"
+  is "...after the mod was refused"                     "1 1" \
+     "$(grep -c 'resume:' "$FL/handed" 2>/dev/null || true) $(grep -c 'runs where it cannot submit' <<< "$wout" || true)"
+  is "...which took its .ready back"                    "0" "$([ -e "$FF/mod-1.handoff/.ready" ] && echo 1 || echo 0)"
+  is "...as a turn with the session's own tools"        "Bash 0" "$(cat "$TH/s/tools.3" 2>/dev/null)"
+  # A lead's send, to a mod that advertised again: the worst case, each time.
+  thready
+  lout="$(THS master 'lead: carry on with acme-web')"; lrc=$?
+  thuntil 80 thturned 4
+  is "a lead's send lands by the paste"                 "0 lead: carry on with acme-web" "$lrc $(cat "$TH/s/prompt.4" 2>/dev/null)"
+  is "...not reported as lost"                          "0" "$(grep -c 'not delivered' <<< "$lout" || true)"
+  thready
+  thpost 61 'how far is acme-web'
+  thuntil 120 thhas 'answer to: [telegram] how far is acme-web'
+  is "the phone's message lands by the paste"           "[telegram] how far is acme-web" "$(cat "$TH/s/prompt.5" 2>/dev/null)"
+  is "...at once, never held"                           "$THHELD" "$(thcount 'Held:')"
+  is "...its turn held to the phone's list"             "Bash 2" "$(cat "$TH/s/tools.5" 2>/dev/null)"
+  is "...and its answer comes back to his message"      "61" \
+     "$(thsent | jq -r 'select(.text == "answer to: [telegram] how far is acme-web") | .reply_parameters.message_id' 2>/dev/null | head -1)"
+  is "none lost: each reached the mod and then the pane" "3 5" "$(grep -c . "$FL/handed" 2>/dev/null || true) $(ls "$TH/s" | grep -c '^prompt\.' || true)"
+  is "...and nothing went to the daemon's own fleet"    "0" "$(ls "$FF" | grep -c '^cf-billing-svc\.' || true)"
+
+  THC stop >/dev/null
+  kill "$THMPID" "$THSPID" 2>/dev/null; wait "$THMPID" "$THSPID" 2>/dev/null
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  tghclean "$TH"
+else
+  skip "a message a session cannot take is held" "tmux, jq, node or curl missing"
 fi
 
 group "messages sent together from Telegram are one turn"

@@ -1274,8 +1274,10 @@ _report_failed() {
 #   not claimed within the window, and the session has gone busy (a turn started in the
 #     gap): taken back and queued, exactly as if it had been busy at the gate;
 #   not claimed and still idle (a mod that is stuck, or died a moment ago): taken back and
-#     pasted below, as if there were no mod at all.
-# A prompt the mod claimed is never pasted: the rename that would take it back fails.
+#     pasted below, as if there were no mod at all;
+#   claimed and handed back `submitted: false` (a mod whose process has no session to submit
+#     into, which has taken its .ready back): pasted below, or queued if busy, the same way.
+# A prompt the mod claimed is otherwise never pasted: the rename that would take it back fails.
 # The queue's drain marks the point after which this prompt may have reached the session
 # (see "a prompt the drain stranded"): a drain that dies past here must not re-send it.
 [ "$MODE" = queued ] && [ -n "${CLAUDE_FLEET_QUEUE_JOURNAL:-}" ] \
@@ -1350,6 +1352,30 @@ if [ "$USE_MOD" = 1 ]; then
         # A slash command that ran without a turn of its own (a panel, a local command).
         SENT_OUT=ran
         echo "fleet-send: → $SESSION (ran $_ran; it started no turn)"
+      elif [[ "$_rcpt" == *'"submitted":false'* ]]; then
+        # A MOD WHOSE PROCESS HAS NO SESSION TO SUBMIT INTO. Claude Code moves a session that
+        # waits out a usage limit into its background daemon, and the mod loads in that host
+        # with no session bound: the host refused every submit before anything ran, and each
+        # refusal was reported here as "not delivered" — the fleet's own wake once the limit
+        # reset, a lead's dispatch, the owner's Telegram message — while the pane, which still
+        # reaches the conversation, was never tried. The mod says so as a field, never in words
+        # a prompt could carry (a quote inside a JSON string is escaped, so the head of the
+        # prompt cannot spell this key), and has taken its .ready back, so the next send pastes
+        # from the start. This one goes exactly as to a session with no mod.
+        #   AND ITS BUSY IS THE PANE'S. The move leaves two mods on one slot: the background
+        # host's and the REPL's that handed the conversation off, now only that host's screen.
+        # Asked again here, lib/mod-target.mjs names the OTHER record, and `busy` took that
+        # record's word: a state it set before the hand-off, which nothing in a process with no
+        # session ever moves on. A `working` there queued a nudge or a Telegram message behind a
+        # turn that was not running, to wait for a Stop that would not come. The paste goes to
+        # the pane, so the pane says whether a turn is running in it. The prompt is not handed to
+        # that other record either: it would refuse it the same way, and the pane reaches the
+        # conversation whichever process draws it.
+        rm -f "$_spool/$_hid.done" 2>/dev/null
+        echo "fleet-send: note — the mod in '$SESSION' runs where it cannot submit (Claude Code moved the session to the background); pasting it instead" >&2
+        MOD_SID=""; MOD_STATE=""
+        busy && _mod_requeue
+        USE_MOD=0
       elif [ -n "$_rcpt" ] && [[ "$_why" == *"a text beginning with / would run a command"* ]]; then
         # A MOD OLDER THAN THE FLEET THAT SENDS TO IT. Slash text is run by the mod as the
         # command it is only since the delivery learned `$.command.run`; a session that loaded
