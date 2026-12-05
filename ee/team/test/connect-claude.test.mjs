@@ -1,0 +1,167 @@
+// Connect Claude (docs/ghosts-team.md §6): a person's own Claude subscription, signed in from the
+// browser. The container half is ee/ghosts-team/space/login.mjs, run here for real in a tmux pane
+// against a stub claude (ee/ghosts-team/test/stub-claude) that prints the screen Claude Code
+// 2.1.336 prints and ECHOES what is typed, as the real prompt does.
+//
+// THE SENTINEL ROW pastes a code made up for the run through the Team server's own route, sees
+// the stub receive it (by its sha256) and sign in, and then looks for the code everywhere it must
+// not be: every file the run wrote, every answer the server gave, everything the server printed,
+// and the audit log. No assertion here prints the code, the half before its '#', or any line
+// that could hold them: a failure names the file or the source, never the value.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createLogin, signInAddress } from '../../ghosts-team/space/login.mjs';
+import { spacesServer, filesUnder } from './helpers/spaces-rig.mjs';
+
+const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
+const STUB = here('../../ghosts-team/test/stub-claude');
+const SHIM = here('./helpers/tmux-record');
+const REAL_TMUX = (() => { try { return execFileSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim(); } catch { return ''; } })();
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const sentinel = () => `gfwsentinel${crypto.randomBytes(12).toString('hex')}#${crypto.randomBytes(12).toString('hex')}`;
+const wait = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 100)); } };
+
+// A private tmux namespace inside whichever one this run was given (test/run.sh gives each run
+// its own TMUX_TMPDIR), short enough for a socket path on macOS.
+function scratch(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-connect-'));
+  const tmuxDir = fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || '/tmp', 'gfl-'));
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(tmuxDir, { recursive: true, force: true }); });
+  const record = path.join(root, 'stub-record'), tmuxLog = path.join(root, 'tmux-log');
+  fs.writeFileSync(record, ''); fs.writeFileSync(tmuxLog, '');
+  return { root, tmuxDir, record, tmuxLog,
+    received: () => fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse),
+    tmuxCalls: () => fs.readFileSync(tmuxLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) };
+}
+function login(t, s, stubEnv = {}) {
+  const home = path.join(s.root, 'home'); fs.mkdirSync(home, { recursive: true });
+  const l = createLogin({ home, claude: STUB, tmux: SHIM, pollMs: 100, startWaitMs: 5000, clearAfterMs: 200, checkTimeoutMs: 15000,
+    env: { PATH: process.env.PATH, TMUX_TMPDIR: s.tmuxDir, LANG: 'C.UTF-8', STUB_CLAUDE_RECORD: s.record, TEST_TMUX_LOG: s.tmuxLog, TEST_REAL_TMUX: REAL_TMUX, ...stubEnv } });
+  t.after(() => l.close());
+  return { l, home };
+}
+// After the code was typed: no read of the pane, and the history cleared.
+function typedThenCleared(calls) {
+  const sub = (c) => c.find(a => ['capture-pane', 'send-keys', 'clear-history', 'new-session', 'kill-server', 'has-session'].includes(a));
+  const typed = calls.findIndex(c => sub(c) === 'send-keys' && c.includes('-l'));
+  assert.ok(typed > 0, 'the code was typed');
+  const after = calls.slice(typed + 1).map(sub);
+  assert.ok(!after.includes('capture-pane'), 'the pane was read after the code was typed');
+  assert.deepEqual(after.slice(0, 3), ['send-keys', 'send-keys', 'clear-history'], 'Enter, Ctrl-U, then the history cleared');
+  assert.deepEqual(calls[typed + 1].slice(-1), ['Enter']);
+  assert.deepEqual(calls[typed + 2].slice(-1), ['C-u']);
+  assert.equal(calls.slice(0, typed).map(sub).at(-1), 'capture-pane', 'the last read was before the code');
+}
+
+test('the sign-in address: the measured 2.1.336 screen and the long form pass; anything else is unexpected', () => {
+  const measured = fs.readFileSync(here('./fixtures/claude-auth-login-2.1.336.txt'), 'utf8');
+  assert.deepEqual(signInAddress(measured), { url: `https://claude.ai/oauth/authorize?z-${'a'.repeat(43)}`, state: null });
+  const long = 'https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=abc&code_challenge_method=S256&state=xyz';
+  assert.deepEqual(signInAddress(`visit:\n${long}\nPaste code here if prompted >`), { url: long, state: 'xyz' });
+  const swap = (u) => measured.replace(/^https:\/\/\S+/m, u);
+  for (const bad of ['https://claude.ai.evil.example/oauth/authorize?z-' + 'a'.repeat(43), 'http://claude.ai/oauth/authorize?z-' + 'a'.repeat(43),
+    'https://claude.ai:8443/oauth/authorize?z-' + 'a'.repeat(43), 'https://x@claude.ai/oauth/authorize?z-' + 'a'.repeat(43),
+    'https://claude.ai/login?z-' + 'a'.repeat(43), 'https://claude.ai/oauth/authorize?z-' + 'a'.repeat(43) + '&redirect_uri=https://evil.example',
+    'https://claude.ai/oauth/authorize', 'https://claude.ai/oauth/authorize?z-' + 'a'.repeat(43) + '#frag'])
+    assert.equal(signInAddress(swap(bad)), null, bad);
+  assert.equal(signInAddress(measured.replace('Paste code here if prompted >', '')), null, 'no prompt, no address');
+});
+
+test('end to end through the Team routes: the code reaches Claude, and nothing else ever holds it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s0 = scratch(t);
+  const s = await spacesServer(t, { env: { TEST_STUB_CLAUDE: STUB, TEST_SPACE_HOMES: path.join(s0.root, 'spaces'), TEST_TMUX_TMPDIR: s0.tmuxDir,
+    STUB_CLAUDE_RECORD: s0.record, TEST_LOGIN_TMUX: SHIM, TEST_TMUX_LOG: s0.tmuxLog, TEST_REAL_TMUX: REAL_TMUX } });
+  const admin = (await s.firstAdmin()).login;
+  const sam = (await s.join((await s.invite(admin, 'Sam Rivera')).token, 'Sam Rivera')).login;
+
+  const idle = await s.call('GET', '/api/space/login/status', undefined, sam);
+  assert.deepEqual(idle.body, { state: 'idle' });
+  const start = await s.call('POST', '/api/space/login/start', {}, sam);
+  assert.equal(start.status, 200, start.text);
+  assert.equal(start.body.state, 'waiting-code');
+  assert.match(start.body.url, /^https:\/\/claude\.ai\/oauth\/authorize\?z-[A-Za-z0-9_-]{43}$/);
+
+  const CODE = sentinel();
+  const typed = await s.call('POST', '/api/space/login/code', { code: CODE }, sam);
+  assert.equal(typed.status, 200);
+  assert.ok(['checking', 'connected'].includes(typed.body.state), `state ${typed.body.state}`);
+  const done = await wait(async () => { const r = await s.call('GET', '/api/space/login/status', undefined, sam); return r.body.state !== 'checking' && r; });
+  assert.deepEqual(done.body, { state: 'connected', account: 'sam@acme.example' });
+
+  // It arrived: the stub saw exactly this code, once.
+  assert.deepEqual(s0.received().map(r => r.sha256), [sha(CODE)]);
+  typedThenCleared(s0.tmuxCalls());
+  // And it is nowhere else.
+  const forms = [CODE, CODE.split('#')[0], CODE.split('#')[1], Buffer.from(CODE).toString('base64'), encodeURIComponent(CODE)];
+  const scanned = [];
+  for (const root of [s.root, s0.root, s0.tmuxDir]) for (const [f, bytes] of filesUnder(root)) {
+    scanned.push(f);
+    for (const v of forms) assert.ok(!bytes.includes(v), `${path.basename(f)} holds the code`);
+  }
+  assert.ok(scanned.some(f => f.endsWith('activity.jsonl')) && scanned.some(f => f.endsWith('.claude.json')), 'the scan reached the audit log and the account file');
+  for (const [i, a] of s.answers.entries()) for (const v of forms) assert.ok(!a.includes(v), `answer #${i} holds the code`);
+  for (const v of forms) assert.ok(!s.log().includes(v), 'the server printed the code');
+  const rows = s.activity().filter(r => r.verb === 'claude_login');
+  assert.deepEqual(rows.map(r => r.subject), ['start', 'code']);
+  assert.equal(rows[1].output, 'login code relayed');
+  // The pane went with the sign-in: no server answers on its socket (tmux may leave the file).
+  const serverUp = () => { try { execFileSync(REAL_TMUX, ['-u', '-L', 'ghost-login', 'list-sessions'], { env: { ...process.env, TMUX_TMPDIR: s0.tmuxDir }, stdio: 'ignore' }); return true; } catch { return false; } };
+  assert.equal(await wait(() => !serverUp(), 5000), true, 'the login tmux server is gone');
+
+  // Someone else's session never saw any of it.
+  const other = await s.call('GET', '/api/space/login/status', undefined, admin);
+  assert.deepEqual(other.body, { state: 'idle' });
+});
+
+test('a pane that offers any other address is "unexpected", and nothing is typed into it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = login(t, s, { STUB_CLAUDE_URL: `https://claude.ai.evil.example/oauth/authorize?z-${'b'.repeat(43)}` });
+  const r = await l.start();
+  assert.equal(r.state, 'failed');
+  assert.match(r.error, /unexpected/);
+  assert.equal(r.url, undefined);
+  const after = await l.code(sentinel());
+  assert.equal(after.state, 'failed');
+  assert.deepEqual(s.received(), []);
+  assert.ok(!s.tmuxCalls().some(c => c.includes('send-keys')), 'nothing was typed');
+});
+
+test('the long form: a code for another sign-in is refused before it is typed; the right one connects', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, home } = login(t, s, { STUB_CLAUDE_FORM: 'long' });
+  const r = await l.start();
+  assert.equal(r.state, 'waiting-code');
+  const state = new URL(r.url).searchParams.get('state');
+  assert.ok(state);
+  const wrong = await l.code(`abc#${'z'.repeat(state.length)}`);
+  assert.equal(wrong.state, 'waiting-code');
+  assert.match(wrong.error, /another sign-in/);
+  assert.equal((await l.code('no-hash-in-it')).state, 'waiting-code');
+  assert.deepEqual(s.received(), [], 'nothing reached Claude');
+  const CODE = `${crypto.randomBytes(16).toString('hex')}#${state}`;
+  assert.equal((await l.code(CODE)).state, 'checking');
+  const done = await wait(async () => { const v = await l.status(); return v.state !== 'checking' && v; });
+  assert.deepEqual(done, { state: 'connected', account: 'sam@acme.example' });
+  assert.deepEqual(s.received().map(x => x.sha256), [sha(CODE)]);
+  typedThenCleared(s.tmuxCalls());
+  assert.ok(fs.existsSync(path.join(home, '.claude', '.credentials.json')));
+});
+
+test('a code Claude refuses ends in failed, with a way forward', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = login(t, s, { STUB_CLAUDE_REJECT: '1' });
+  assert.equal((await l.start()).state, 'waiting-code');
+  assert.equal((await l.code(sentinel())).state, 'checking');
+  const done = await wait(async () => { const v = await l.status(); return v.state !== 'checking' && v; });
+  assert.equal(done.state, 'failed');
+  assert.match(done.error, /did not accept that code/);
+  assert.equal(s.received().length, 1);
+  // And it can start over.
+  assert.equal((await l.start()).state, 'waiting-code');
+});
