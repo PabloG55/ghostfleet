@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 22f031a35c88
+// CLIENT-HASH: e5503991ee14
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -582,7 +582,8 @@
 // so it loses a tap and nothing else.
 // v147 is staging's v135 on top of v146: the sign-in prompt's card from staging, Ghosts' motion
 // from here. A phone on either runs the half it has until it is relaunched.
-const VERSION = 'ghostfleet-v147';
+// v148: a server that offers Ghosts only names it (fixedMode) and keeps an admin's pages (extra.keep).
+const VERSION = 'ghostfleet-v148';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
