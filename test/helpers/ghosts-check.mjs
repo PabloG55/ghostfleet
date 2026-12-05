@@ -778,6 +778,24 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const hb = meta('steady-heron')?.heartbeatId, rid = (meta('amber-otter')?.routines || [])[0];
     const at = automation(rid)?.trigger?.at || '?';
     const made = meta('amber-otter').created, amberMeta = meta('amber-otter');
+    // Every ghost list the client takes in, as it takes it in: the Ghosts page reads the list every
+    // 4 s and draws "set up" from that list's madeBy, so a chat opened just after the file below is
+    // written draws from the list read before it, and reads as "asked … to check the key works".
+    // It has five lines either way, so the count in open() cannot tell the two apart. Recorded at
+    // the client's own json(), so the read has reached the screen's poll and not only the network.
+    await browser.evaluate(() => {
+      if (window.__ghostReads) return;
+      window.__ghostReads = [];
+      const f = window.fetch;
+      window.fetch = async (...a) => {
+        const r = await f(...a);
+        if (/\/api\/ghosts(\?|$)/.test(String(a[0]?.url || a[0]))) {
+          const json = r.json.bind(r);
+          r.json = async () => { const d = await json(); window.__ghostReads.push(d); return d; };
+        }
+        return r;
+      };
+    });
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify({ ...amberMeta, madeBy: 'steady-heron' }));
     const pre = (peer) => `[fleet] This request comes from another agent (${peer}), not a human, and it is\nwaiting on the answer. Answer it BOTH ways, in this order:\n  1. call SendMessage with to: "${peer}" and the full answer as the message\nSelf-contained either way: they don't share your context.\n\n`;
     const tE = Math.floor(Date.now() / 1000) - 900;
@@ -811,6 +829,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await until(async () => (await evs()).lines.length === n, 8000);
       return evs();
     };
+    // Read once the list the client holds says who made Amber Otter: that is the event, not a time.
+    await browser.evaluate((h) => { location.hash = h; }, '#/ghosts/amber-otter');
+    await until(() => browser.evaluate(() => (window.__ghostReads || []).some(d =>
+      (d?.ghosts || []).some(g => g.slug === 'amber-otter' && g.madeBy === 'steady-heron'))), 10000);
     const amberEn = await open('amber-otter', 5);
     is('another ghost\'s request, a routine and a relayed answer are each one line, in place of the message',
        [`Routine activated · ${at}`, 'Steady Heron set up Amber Otter', 'Steady Heron asked Amber Otter to check the status page',
