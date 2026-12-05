@@ -29,6 +29,7 @@ import { createTerminal } from './terminal.mjs';
 import { createScreenRoutes } from './screen-routes.mjs';
 import { realScreenSource } from './screen-source.mjs';
 import { createScreenDemo } from './screen-demo.mjs';
+import { clientIp, secureOrigin, originHost } from './proxy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -60,7 +61,11 @@ if (!bindable(BIND)) {
 // with vite's port, and a rebinding page differs in the NAME. GFW_HOSTS adds more names
 // (a MagicDNS name, comma-separated).
 const hostName = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-const HOSTS = new Set(['127.0.0.1', 'localhost', '::1', hostName(BIND),
+// Spaces mode (GFW_SPACES=1): a container per person behind Caddy at GFW_PUBLIC_ORIGIN, passkeys
+// instead of passwords (server/people.mjs). Its name is one this server is reached by.
+const SPACES = process.env.GFW_SPACES === '1';
+const ORIGIN = String(process.env.GFW_PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+const HOSTS = new Set(['127.0.0.1', 'localhost', '::1', hostName(BIND), ...(SPACES && ORIGIN ? [originHost(ORIGIN)] : []),
   ...String(process.env.GFW_HOSTS || '').split(',').map(hostName).filter(Boolean)]);
 
 const fleet = MODE === 'demo' ? await import('./demo.mjs') : await import('./fleet.mjs');
@@ -118,7 +123,7 @@ function dropLogins(userId, keep) {
   for (const [k, s] of Object.entries(logins)) if (s.user === userId && k !== keep) delete logins[k];
   writeJson('logins.json', logins);
 }
-const cookie = (tok, maxAge) => `gfw=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+const cookie = (tok, maxAge) => `gfw=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${SPACES && secureOrigin(ORIGIN) ? '; Secure' : ''}`;
 
 // Count failures before yielding for the response delay, so parallel guesses cannot all
 // enter an empty window. Names share slug() with login; addresses come from the socket.
@@ -284,11 +289,12 @@ const q = (url, k) => url.searchParams.get(k) || '';
 // ── routes ──────────────────────────────────────────────────────────────────────────────
 async function route(req, res, url) {
   const p = url.pathname;
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req, { trust: SPACES && process.env.GFW_TRUST_PROXY === '1' });
 
   // A cross-site page cannot set a custom header without a CORS preflight, which this server
   // never answers — so a POST that carries it came from this app. SameSite=Strict covers the rest.
   if (req.method !== 'GET' && req.headers['x-gfw'] !== '1') throw httpErr(403, t('err.noXGFW'));
+  if (people && await people.route(req, res, url, { ip })) return;
 
   if (p === '/api/health') {
     const w = whoIs(req, res);
@@ -592,6 +598,18 @@ autos.start();
 const license = createLicense({ dir: DATA, demo: MODE === 'demo', users: () => store.list, readJson, writeJson, audit, httpErr });
 license.start();
 const admin = createAdmin({ store, fleet, audit, dropLogins, httpErr, license });
+// Spaces mode: the provisioner's client (the demo's stands in for it in --demo), and the people
+// routes, which answer before everything else in route(). Off, neither module is even loaded.
+if (SPACES && !ORIGIN) { console.error('ghostfleet team: GFW_SPACES=1 needs GFW_PUBLIC_ORIGIN (https://ghosts.acme.example)'); process.exit(2); }
+const spaces = !SPACES ? null : MODE === 'demo' ? (await import('./spaces-demo.mjs')).createSpacesDemo({ clock: () => Date.now() })
+  : (await import('./spaces.mjs')).createSpaces({ dir: DATA, clock: () => Date.now(),
+      socket: process.env.GFW_PROVISIONER_SOCKET || '/run/ghostfleet-prov/provisioner.sock',
+      tokenFile: process.env.GFW_PROVISIONER_TOKEN_FILE || '/etc/ghostfleet/provisioner.token' });
+const people = !SPACES ? null : (await import('./people.mjs')).createPeople({ dir: DATA, mode: MODE, store, spaces, audit, license, origin: ORIGIN,
+  clock: () => Date.now(), retentionDays: Number(process.env.GFW_RETENTION_DAYS) || 30, mintLogin, dropLogins, cookie, idle: IDLE,
+  whoIs, asUser, body, send, httpErr, readJson, writeJson,
+  companyKey: process.env.GFW_SECRET_KEY_FILE ? (await import('./company-key.mjs')).createCompanyKey({ dir: DATA, keyFile: process.env.GFW_SECRET_KEY_FILE }) : null });
+people?.start();
 const cfgFor = MODE === 'demo' ? null : (await import(pathToFileURL(path.join(GF_HOME, 'lib', 'projects.mjs')).href)).cfgFor;
 const aiAccount = createAiAccount({ dir: DATA, demo: MODE === 'demo', profiles: profilesOf(fleet, cfgFor), readJson, writeJson, audit });
 const terminal = createTerminal({ fleet, demo: MODE === 'demo', audit,
@@ -642,5 +660,5 @@ server.listen(PORT, BIND, () => {
   console.log(`ghostfleet team · ${MODE === 'demo' ? 'DEMO mode (sample data)' : 'REAL mode (your fleet)'}`);
   console.log(`  ${origin}`);
   console.log(`  data: ${DATA}`);
-  if (!store.list.length) console.log(`  no accounts yet: node server/admin-cli.mjs create-admin <name>${MODE === 'demo' ? ' --demo' : ''}`);
+  if (!store.list.length) console.log(`  no accounts yet: node server/admin-cli.mjs ${SPACES ? 'invite-admin' : 'create-admin'} <name>${MODE === 'demo' ? ' --demo' : ''}`);
 });
