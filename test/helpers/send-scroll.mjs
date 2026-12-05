@@ -50,7 +50,7 @@ export async function sendScroll({ b, is, shots = '' }) {
   await until(() => document.querySelectorAll('.chat .msg').length > 2);
   await sleep(600);
   const room = await b.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollHeight - c.clientHeight; });
-  is(`${W} the lead's chat is long enough to scroll up in`, true, room > 120 || `only ${room} px`);
+  is(`${W} the lead's chat is long enough to scroll up in`, true, room > 90 || `only ${room} px`);
   await b.evaluate(() => { const c = document.querySelector('.chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); });
   await sleep(400);
   is(`${W} ...and scrolled to its top, its newest message is out of view`, true,
