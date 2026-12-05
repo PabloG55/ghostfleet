@@ -293,7 +293,7 @@ handoff() {   # to from resumed [carried]
 send_prompt() {
   # a prompt typed before the input box is listening lands nowhere (fleet-restart)
   sleep "${CLAUDE_FLEET_SWITCH_PROMPT_DELAY:-2}"
-  "$BIN_DIR/fleet-send" -s "$SOCK" "$SLOT" "$1" >/dev/null 2>&1 \
+  "$BIN_DIR/fleet-send" -s "$SOCK" -- "$SLOT" "$1" >/dev/null 2>&1 \
     || log "the handoff prompt to $SLOT did not send"
 }
 

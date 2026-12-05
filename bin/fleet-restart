@@ -647,7 +647,7 @@ run_plan() {
             # The agent needs a moment to be listening before a prompt is typed into
             # it; fleet-send types into the pane, so an early send lands nowhere.
             sleep 2
-            if fleet-send -s "$sock" "$slot" "${FORCE_CONT:-$CONTINUE_PROMPT}" >/dev/null 2>&1; then
+            if fleet-send -s "$sock" -- "$slot" "${FORCE_CONT:-$CONTINUE_PROMPT}" >/dev/null 2>&1; then
               n_cont=$((n_cont+1))
             else
               n_fail=$((n_fail+1))
