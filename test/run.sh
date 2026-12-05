@@ -36950,8 +36950,11 @@ fi
 #   the heartbeat prompt word for word, and a heartbeat under 30 minutes is refused;
 #   a ghost made by fleet-ghost, or by the tool, is in the screen's list with the same fields,
 #   and a routine saved by any of the three is the same automation;
-#   a ghost may not remove itself or the principal, the thirteenth ghost is refused, and a
-#   folder Ghosts did not make is never taken;
+#   a ghost may not remove itself or the principal, a thirteenth is made when memory allows and
+#   none when it is full (a 409 in English and Spanish), the owner's CLAUDE_FLEET_GHOSTS_MAX still
+#   refuses, and a folder Ghosts did not make is never taken; the roster's foot says the memory
+#   used and left, full it disables New ghost in place and opens a sheet that says why, and a ghost
+#   that crashed three times says so with the last lines its pane showed;
 #   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
 #   is Ghosts and Settings with every fleet address landing on Ghosts;
 #   Ask me first: the hook a ghost's settings name holds a call for each switch and lets it run
@@ -36978,6 +36981,54 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$GK"
 else
   skip "Ghosts end to end" "node or tmux missing"
+fi
+
+# ── Ghosts: memory decides how many, not a count ──
+# lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
+# Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
+# What it holds: what is left is the cgroup's limit inside a space and the host's otherwise, never
+# os.freemem; page cache counts as room; a ghost costs the median of the running ghosts' process
+# trees and never under 400 MB; the next one is refused when what is left, less the reserve, is
+# under that, and never for being the thirteenth; CLAUDE_FLEET_GHOSTS_MAX still refuses when set;
+# the refusal says what is full and what to do, in English and Spanish.
+group "Ghosts: memory decides how many there can be, read from real captures"
+if command -v node >/dev/null 2>&1; then
+  GC="$(mktemp -d "$TEST_RUNS.$$.gc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-capacity-check.mjs" > "$GC/rows" 2> "$GC/err"
+  is "capacity helper exits cleanly" "0" "$?"
+  is "capacity helper: no errors" "" "$(cat "$GC/err")"
+  is "capacity helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GC/rows")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$GC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GC/rows"
+  rm -rf "$GC"
+else
+  skip "Ghosts memory" "node missing"
+fi
+
+# ── Ghosts: one that dies comes back ──
+# lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
+# and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
+# killed ghost comes back resumed after its backoff, and every restart is an audit line; one the
+# owner stopped stays stopped; three crashes in ten minutes leave it stopped with the last lines its
+# pane showed, and the owner is told once; with memory full it waits and says so once instead of
+# looping, and a Start is refused; after the machine restarts, every ghost that was running comes
+# back and the stopped one does not.
+group "Ghosts: one that dies comes back, and one the owner stopped does not"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-keeper-check.mjs" > "$GKP/rows" 2> "$GKP/err"
+  is "keeper helper exits cleanly" "0" "$?"
+  is "keeper helper: no errors" "" "$(cat "$GKP/err")"
+  is "keeper helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GKP/rows")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$GKP/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GKP/rows"
+  rm -rf "$GKP"
+else
+  skip "Ghosts keeper" "node or tmux missing"
 fi
 
 group "a file's mtime is one epoch, under a GNU-shaped stat too"

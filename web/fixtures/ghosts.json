@@ -2,7 +2,7 @@
   "ok": true,
   "project": "ghosts",
   "home": "~/ghosts",
-  "max": 12,
+  "memory": {"known": true, "full": false, "why": "memory", "scope": "host", "used": 1717986918, "left": 8482560409, "estimate": 558345748, "reserve": 6871947673, "available": 15354508083, "total": 68719476736, "running": 3, "fits": 15, "cap": null},
   "automations": true,
   "conflict": null,
   "grid_error": null,

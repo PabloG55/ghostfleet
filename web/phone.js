@@ -1520,8 +1520,42 @@ var en_default = {
 	"phone.nav.ghosts": "Ghosts",
 	"ghosts.new": "New ghost",
 	"ghosts.stopped": "Stopped",
-	"ghosts.count": "{n} ghosts · room for {max}",
-	"ghosts.full": "{max} ghosts, the most this machine runs",
+	"ghosts.restarting": "Restarting",
+	"ghosts.waitMemory": "Waiting for memory",
+	"ghosts.crashedN": "Crashed {n} times",
+	"ghosts.crashedSay": "{name} crashed {n} times in 10 minutes, so it was left stopped.",
+	"ghosts.crashedHint": "Start it again when you are ready. It picks up its conversation where it stopped.",
+	"ghosts.lastLines": "The last lines it showed",
+	"ghosts.restartingSay": "{name} stopped unexpectedly and is coming back on its own conversation.",
+	"ghosts.restartingBtn": "Coming back…",
+	"ghosts.memorySay": "{name} stopped, and there is not enough memory to bring it back yet.",
+	"ghosts.mem.machine": "this machine",
+	"ghosts.mem.space": "this space",
+	"ghosts.mem.used": "{used} used",
+	"ghosts.mem.left": "{left} left",
+	"ghosts.mem.full": "Memory full",
+	"ghosts.mem.capFull": "Ghost limit reached",
+	"ghosts.mem.ofCap": "{n} of {cap} ghosts",
+	"ghosts.mem.title": "Memory",
+	"ghosts.mem.fullTitle": "Memory is full",
+	"ghosts.mem.capTitle": "Ghost limit reached",
+	"ghosts.mem.how": "Each ghost needs memory to run, so a new one is made only while {where} has room for it.",
+	"ghosts.mem.unknown": "There is no way to read how much memory {where} has left, so ghosts are not limited by it here.",
+	"ghosts.mem.fullSay": "{n} ghosts use about {used}, and a new one needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.fullSay.one": "1 ghost uses about {used}, and a new one needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.fullSayNone": "A new ghost needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.whatNone": "No ghost is running, so something else is using the memory. Close it, or give {where} more memory.",
+	"ghosts.mem.capSay": "There are {n} ghosts, and the most set for this machine is {cap}.",
+	"ghosts.mem.rowRunning": "{n} ghosts running",
+	"ghosts.mem.rowRunning.one": "1 ghost running",
+	"ghosts.mem.rowNeeds": "A new ghost needs about",
+	"ghosts.mem.rowLeft": "Left on {where}",
+	"ghosts.mem.rowRoom": "Room for",
+	"ghosts.mem.more": "about {n} more",
+	"ghosts.mem.none": "none",
+	"ghosts.mem.what": "Stop or remove a ghost you are not using, or give {where} more memory. The ghosts already running keep running.",
+	"ghosts.mem.capWhat": "Remove a ghost to make another, or raise CLAUDE_FLEET_GHOSTS_MAX on this machine.",
+	"ghosts.mem.keep": "{reserve} is kept free for the rest of {where}, so it never runs out of memory itself.",
 	"ghosts.intro.hi": "Hi, I'm {name}. Want to call me something else?",
 	"ghosts.intro.keep": "Keep {name}",
 	"ghosts.intro.namePh": "Or type another name",
@@ -1647,7 +1681,6 @@ var en_default = {
 	"ghosts.color.red": "Red",
 	"ghosts.color.white": "White",
 	"ghosts.form.role": "What it does",
-	"ghosts.count.one": "1 ghost · room for {max}",
 	"sess.stopTurn": "Stop",
 	"ghosts.form.save": "Save",
 	"ghosts.form.saving": "Saving…",
@@ -2762,8 +2795,42 @@ var es_default = {
 	"phone.nav.ghosts": "Ghosts",
 	"ghosts.new": "Nuevo ghost",
 	"ghosts.stopped": "Detenido",
-	"ghosts.count": "{n} ghosts · caben {max}",
-	"ghosts.full": "{max} ghosts, lo máximo que corre esta máquina",
+	"ghosts.restarting": "Reiniciando",
+	"ghosts.waitMemory": "Esperando memoria",
+	"ghosts.crashedN": "Falló {n} veces",
+	"ghosts.crashedSay": "{name} falló {n} veces en 10 minutos, así que quedó detenido.",
+	"ghosts.crashedHint": "Inícialo otra vez cuando quieras. Retoma su conversación donde quedó.",
+	"ghosts.lastLines": "Las últimas líneas que mostró",
+	"ghosts.restartingSay": "{name} se detuvo sin aviso y está volviendo con su propia conversación.",
+	"ghosts.restartingBtn": "Volviendo…",
+	"ghosts.memorySay": "{name} se detuvo, y todavía no hay memoria suficiente para traerlo de vuelta.",
+	"ghosts.mem.machine": "esta máquina",
+	"ghosts.mem.space": "este espacio",
+	"ghosts.mem.used": "{used} en uso",
+	"ghosts.mem.left": "quedan {left}",
+	"ghosts.mem.full": "Memoria llena",
+	"ghosts.mem.capFull": "Límite de ghosts alcanzado",
+	"ghosts.mem.ofCap": "{n} de {cap} ghosts",
+	"ghosts.mem.title": "Memoria",
+	"ghosts.mem.fullTitle": "La memoria está llena",
+	"ghosts.mem.capTitle": "Límite de ghosts alcanzado",
+	"ghosts.mem.how": "Cada ghost necesita memoria para funcionar, así que se crea uno nuevo solo mientras a {where} le quede espacio para él.",
+	"ghosts.mem.unknown": "En {where} no se sabe cuánta memoria queda, así que aquí la memoria no limita a los ghosts.",
+	"ghosts.mem.fullSay": "{n} ghosts usan unos {used}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.fullSay.one": "1 ghost usa unos {used}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.fullSayNone": "Un ghost nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.whatNone": "No hay ningún ghost en marcha, así que otra cosa está usando la memoria. Ciérrala, o dale más memoria a {where}.",
+	"ghosts.mem.capSay": "Hay {n} ghosts, y lo máximo fijado para esta máquina es {cap}.",
+	"ghosts.mem.rowRunning": "{n} ghosts en marcha",
+	"ghosts.mem.rowRunning.one": "1 ghost en marcha",
+	"ghosts.mem.rowNeeds": "Un ghost nuevo necesita unos",
+	"ghosts.mem.rowLeft": "Queda en {where}",
+	"ghosts.mem.rowRoom": "Caben",
+	"ghosts.mem.more": "unos {n} más",
+	"ghosts.mem.none": "ninguno",
+	"ghosts.mem.what": "Detén o quita un ghost que no estés usando, o dale más memoria a {where}. Los ghosts que ya están en marcha siguen funcionando.",
+	"ghosts.mem.capWhat": "Quita un ghost para crear otro, o sube CLAUDE_FLEET_GHOSTS_MAX en esta máquina.",
+	"ghosts.mem.keep": "Se dejan {reserve} libres para el resto de {where}, para que nunca se quede sin memoria.",
 	"ghosts.intro.hi": "Hola, soy {name}. ¿Quieres llamarme de otra forma?",
 	"ghosts.intro.keep": "Mantener {name}",
 	"ghosts.intro.namePh": "O escribe otro nombre",
@@ -2889,7 +2956,6 @@ var es_default = {
 	"ghosts.color.red": "Rojo",
 	"ghosts.color.white": "Blanco",
 	"ghosts.form.role": "Qué hace",
-	"ghosts.count.one": "1 ghost · caben {max}",
 	"sess.stopTurn": "Detener",
 	"ghosts.form.save": "Guardar",
 	"ghosts.form.saving": "Guardando…",
@@ -15670,9 +15736,114 @@ var isHeartbeatOk = (text) => String(text ?? "").replace(/[\s`*]/g, "").replace(
 //#region web/ui/ghosts.jsx
 var introducing = (g) => !!g.setup && g.setup.step !== "done";
 var stateOf = (g) => introducing(g) ? "new" : g.status;
-var shipState = (status) => status === "stopped" || status === "new" ? "idle" : status;
-var statusWord = (status) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : (STATUS[status] || STATUS.unknown).label;
-var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : (STATUS[status] || STATUS.unknown).color;
+var KEPT = {
+	restarting: {
+		ship: "starting",
+		color: "green"
+	},
+	memory: {
+		ship: "need-you",
+		color: "yellow"
+	},
+	crashed: {
+		ship: "interrupted",
+		color: "red"
+	}
+};
+var shipState = (status) => status === "stopped" || status === "new" ? "idle" : KEPT[status] ? KEPT[status].ship : status;
+var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : (STATUS[status] || STATUS.unknown).label;
+var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color;
+var gb = (bytes) => `${new Intl.NumberFormat(locale(), {
+	minimumFractionDigits: 1,
+	maximumFractionDigits: 1
+}).format((Number(bytes) || 0) / 2 ** 30)} GB`;
+var whereWord = (m) => t(m && m.scope === "space" ? "ghosts.mem.space" : "ghosts.mem.machine");
+function MemoryLine({ m, n }) {
+	if (!m) return "\xA0";
+	if (m.full && m.why === "cap") return /* @__PURE__ */ u(S$1, { children: [
+		/* @__PURE__ */ u("span", {
+			class: "ghost-st c-yellow",
+			children: t("ghosts.mem.capFull")
+		}),
+		" · ",
+		t("ghosts.mem.ofCap", {
+			n,
+			cap: m.cap
+		})
+	] });
+	const cap = m.cap ? ` · ${t("ghosts.mem.ofCap", {
+		n,
+		cap: m.cap
+	})}` : "";
+	if (m.full) return /* @__PURE__ */ u(S$1, { children: [
+		/* @__PURE__ */ u("span", {
+			class: "ghost-st c-yellow",
+			children: t("ghosts.mem.full")
+		}),
+		" · ",
+		t("ghosts.mem.used", { used: gb(m.used) }),
+		cap
+	] });
+	if (!m.known) return /* @__PURE__ */ u(S$1, { children: [t("ghosts.mem.used", { used: gb(m.used) }), cap] });
+	return /* @__PURE__ */ u(S$1, { children: [
+		t("ghosts.mem.used", { used: gb(m.used) }),
+		" · ",
+		t("ghosts.mem.left", { left: gb(m.left) }),
+		cap
+	] });
+}
+function MemorySheet({ m, n, onClose }) {
+	const where = whereWord(m);
+	const cap = m.full && m.why === "cap";
+	const title = cap ? t("ghosts.mem.capTitle") : m.full ? t("ghosts.mem.fullTitle") : t("ghosts.mem.title");
+	const row = (k, v) => /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("dt", { children: k }), /* @__PURE__ */ u("dd", { children: v })] });
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title,
+		onClose,
+		children: /* @__PURE__ */ u("div", {
+			class: "modal-body ghost-mem",
+			children: [
+				/* @__PURE__ */ u("p", { children: cap ? t("ghosts.mem.capSay", {
+					n,
+					cap: m.cap
+				}) : m.full && !m.running ? t("ghosts.mem.fullSayNone", {
+					estimate: gb(m.estimate),
+					left: gb(m.left),
+					where
+				}) : m.full ? t("ghosts.mem.fullSay", {
+					n: m.running,
+					used: gb(m.used),
+					estimate: gb(m.estimate),
+					left: gb(m.left),
+					where
+				}) : m.known ? t("ghosts.mem.how", { where }) : t("ghosts.mem.unknown", { where }) }),
+				m.known ? /* @__PURE__ */ u("dl", {
+					class: "ghost-mem-rows",
+					children: [
+						row(t("ghosts.mem.rowRunning", { n: m.running }), gb(m.used)),
+						row(t("ghosts.mem.rowNeeds"), gb(m.estimate)),
+						row(t("ghosts.mem.rowLeft", { where }), gb(m.left)),
+						row(t("ghosts.mem.rowRoom"), m.full ? t("ghosts.mem.none") : t("ghosts.mem.more", { n: m.fits }))
+					]
+				}) : null,
+				/* @__PURE__ */ u("p", {
+					class: "muted",
+					children: cap ? t("ghosts.mem.capWhat") : m.full && !m.running ? t("ghosts.mem.whatNone", { where }) : m.full ? t("ghosts.mem.what", { where }) : t("ghosts.mem.keep", {
+						reserve: gb(m.reserve),
+						where
+					})
+				})
+			]
+		})
+	});
+}
+var createProps = (m, openNew, openMem) => m && m.full ? {
+	onClick: openMem,
+	"aria-disabled": "true",
+	"aria-haspopup": "dialog",
+	title: m.why === "cap" ? t("ghosts.mem.capFull") : t("ghosts.mem.full")
+} : { onClick: openNew };
 var rank = (g) => g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length;
 var route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
 var PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
@@ -15765,8 +15936,8 @@ function DrawerList({ close, id }) {
 	const fleet = useFleet();
 	const { data, error } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
 	const ghosts = data?.ghosts || [];
-	const full = ghosts.length >= (data?.max || 12);
 	const [adding, setAdding] = d(false);
+	const [memOpen, setMemOpen] = d(false);
 	const openNew = async () => {
 		setAdding(true);
 		try {
@@ -15774,7 +15945,7 @@ function DrawerList({ close, id }) {
 			close();
 			fleet.go(route(r.ghost.slug));
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			toast(refusal(e), "bad");
 		} finally {
 			setAdding(false);
 		}
@@ -15810,25 +15981,31 @@ function DrawerList({ close, id }) {
 					}),
 					/* @__PURE__ */ u("span", {
 						class: `ghost-st small c-${statusColor(stateOf(g))}`,
-						children: statusWord(stateOf(g))
+						children: statusWord(stateOf(g), g)
 					})
 				]
 			}, g.slug)),
 			data ? /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "nav ghost-nav-new",
-				onClick: openNew,
-				disabled: full || !!data.conflict || adding,
+				...createProps(data.memory, openNew, () => setMemOpen(true)),
+				disabled: !!data.conflict || adding,
 				"aria-busy": adding ? "true" : void 0,
 				children: [
 					/* @__PURE__ */ u(Icon, { name: "plus" }),
 					" ",
 					t("ghosts.new")
 				]
+			}) : null,
+			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
+				m: data.memory,
+				n: ghosts.length,
+				onClose: () => setMemOpen(false)
 			}) : null
 		]
 	});
 }
+var refusal = (e) => locale() === "es" && e && e.json && e.json.text_es || e && e.message || String(e);
 function useWide() {
 	const q = typeof matchMedia === "function" ? matchMedia("(min-width: 901px)") : null;
 	const [w, setW] = d(() => q ? q.matches : true);
@@ -15849,8 +16026,7 @@ function Ghosts({ id }) {
 	const ghosts = data?.ghosts || [];
 	const principal = ghosts.find((g) => g.principal);
 	const sel = ghosts.find((g) => g.slug === id) || (wide ? principal || ghosts[0] : null) || null;
-	const max = data?.max || 12;
-	const full = ghosts.length >= max;
+	const [memOpen, setMemOpen] = d(false);
 	const done = (slug) => {
 		setForm(null);
 		reload();
@@ -15864,7 +16040,8 @@ function Ghosts({ id }) {
 			reload();
 			fleet.go(route(r.ghost.slug));
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			toast(refusal(e), "bad");
+			reload();
 		} finally {
 			setAdding(false);
 		}
@@ -15926,106 +16103,121 @@ function Ghosts({ id }) {
 	const opening = !ghosts.length && (making.busy || data && !data.conflict && !making.err && !asked.current || !!id);
 	return /* @__PURE__ */ u("div", {
 		class: `page ghosts${sel || opening ? " has-open" : ""}`,
-		children: [/* @__PURE__ */ u("div", {
-			class: "ghosts-split",
-			children: [/* @__PURE__ */ u("aside", {
-				class: "ghost-roster",
-				"aria-label": t("phone.nav.ghosts"),
-				children: [
-					/* @__PURE__ */ u("header", {
-						class: "ghost-roster-head",
-						children: [
-							only ? /* @__PURE__ */ u(MenuBtn, {}) : null,
-							/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }),
-							/* @__PURE__ */ u("span", {
-								class: "ghost-roster-acts",
-								children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
-									kind: sel ? "" : "primary",
-									icon: "plus",
-									onClick: openNew,
-									disabled: !data || full || !!data.conflict || adding,
-									"aria-busy": adding ? "true" : void 0,
-									children: t("ghosts.new")
-								})]
-							})
-						]
-					}),
-					problem,
-					loading && !data ? /* @__PURE__ */ u(Skeleton, {
-						shape: "rows",
-						n: 3
-					}) : /* @__PURE__ */ u("ul", {
-						class: "ghost-list",
-						children: ghosts.map((g) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("a", {
-							class: "ghost-row",
-							href: `#${route(g.slug)}`,
-							"aria-current": sel?.slug === g.slug ? "true" : void 0,
-							style: { "--hull": `var(--gf-${g.color})` },
-							onClick: (e) => {
-								e.preventDefault();
-								fleet.go(route(g.slug));
-							},
-							children: [/* @__PURE__ */ u(Ship, {
-								state: shipState(stateOf(g)),
-								size: 40,
-								hull: g.color
-							}), /* @__PURE__ */ u("span", {
-								class: "ghost-row-text",
-								children: [
-									/* @__PURE__ */ u("span", {
-										class: "ghost-row-top",
-										children: /* @__PURE__ */ u("b", {
-											class: "ghost-name",
-											children: g.name
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "ghosts-split",
+				children: [/* @__PURE__ */ u("aside", {
+					class: "ghost-roster",
+					"aria-label": t("phone.nav.ghosts"),
+					children: [
+						/* @__PURE__ */ u("header", {
+							class: "ghost-roster-head",
+							children: [
+								only ? /* @__PURE__ */ u(MenuBtn, {}) : null,
+								/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }),
+								/* @__PURE__ */ u("span", {
+									class: "ghost-roster-acts",
+									children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
+										kind: sel ? "" : "primary",
+										icon: "plus",
+										...createProps(data?.memory, openNew, () => setMemOpen(true)),
+										disabled: !data || !!data.conflict || adding,
+										"aria-busy": adding ? "true" : void 0,
+										children: t("ghosts.new")
+									})]
+								})
+							]
+						}),
+						problem,
+						loading && !data ? /* @__PURE__ */ u(Skeleton, {
+							shape: "rows",
+							n: 3
+						}) : /* @__PURE__ */ u("ul", {
+							class: "ghost-list",
+							children: ghosts.map((g) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("a", {
+								class: "ghost-row",
+								href: `#${route(g.slug)}`,
+								"aria-current": sel?.slug === g.slug ? "true" : void 0,
+								style: { "--hull": `var(--gf-${g.color})` },
+								onClick: (e) => {
+									e.preventDefault();
+									fleet.go(route(g.slug));
+								},
+								children: [/* @__PURE__ */ u(Ship, {
+									state: shipState(stateOf(g)),
+									size: 40,
+									hull: g.color
+								}), /* @__PURE__ */ u("span", {
+									class: "ghost-row-text",
+									children: [
+										/* @__PURE__ */ u("span", {
+											class: "ghost-row-top",
+											children: /* @__PURE__ */ u("b", {
+												class: "ghost-name",
+												children: g.name
+											})
+										}),
+										/* @__PURE__ */ u("span", {
+											class: "ghost-row-meta",
+											children: [/* @__PURE__ */ u("span", {
+												class: `ghost-st c-${statusColor(stateOf(g))}`,
+												children: statusWord(stateOf(g), g)
+											}), g.age != null ? /* @__PURE__ */ u("span", {
+												class: "muted",
+												children: ago(g.age)
+											}) : null]
+										}),
+										/* @__PURE__ */ u("span", {
+											class: "ghost-row-role muted",
+											children: g.about
 										})
-									}),
-									/* @__PURE__ */ u("span", {
-										class: "ghost-row-meta",
-										children: [/* @__PURE__ */ u("span", {
-											class: `ghost-st c-${statusColor(stateOf(g))}`,
-											children: statusWord(stateOf(g))
-										}), g.age != null ? /* @__PURE__ */ u("span", {
-											class: "muted",
-											children: ago(g.age)
-										}) : null]
-									}),
-									/* @__PURE__ */ u("span", {
-										class: "ghost-row-role muted",
-										children: g.about
-									})
-								]
-							})]
-						}) }, g.slug))
-					}),
-					data ? /* @__PURE__ */ u("p", {
-						class: "ghost-count muted small",
-						children: full ? t("ghosts.full", { max }) : t("ghosts.count", {
-							n: ghosts.length,
-							max
+									]
+								})]
+							}) }, g.slug))
+						}),
+						/* @__PURE__ */ u("button", {
+							type: "button",
+							class: "ghost-count muted small",
+							"aria-haspopup": "dialog",
+							disabled: !data?.memory,
+							onClick: () => setMemOpen(true),
+							children: /* @__PURE__ */ u("span", {
+								class: "ellipsis",
+								children: /* @__PURE__ */ u(MemoryLine, {
+									m: data?.memory,
+									n: ghosts.length
+								})
+							})
 						})
-					}) : null
-				]
-			}), /* @__PURE__ */ u("section", {
-				class: "ghost-pane",
-				children: sel ? /* @__PURE__ */ u(GhostChat, {
-					g: sel,
-					team: ghosts,
-					project: data.project,
-					only,
-					onEdit: () => setForm({ ghost: sel }),
-					onChanged: reload
-				}, sel.slug) : null
-			})]
-		}), form ? /* @__PURE__ */ u(GhostForm, {
-			ghost: form.ghost,
-			current: ghosts.find((x) => x.slug === form.ghost.slug),
-			project: data?.project,
-			team: ghosts,
-			working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
-			onClose: () => setForm(null),
-			onDone: done,
-			onChanged: reload
-		}) : null]
+					]
+				}), /* @__PURE__ */ u("section", {
+					class: "ghost-pane",
+					children: sel ? /* @__PURE__ */ u(GhostChat, {
+						g: sel,
+						team: ghosts,
+						project: data.project,
+						only,
+						onEdit: () => setForm({ ghost: sel }),
+						onChanged: reload
+					}, sel.slug) : null
+				})]
+			}),
+			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
+				m: data.memory,
+				n: ghosts.length,
+				onClose: () => setMemOpen(false)
+			}) : null,
+			form ? /* @__PURE__ */ u(GhostForm, {
+				ghost: form.ghost,
+				current: ghosts.find((x) => x.slug === form.ghost.slug),
+				project: data?.project,
+				team: ghosts,
+				working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
+				onClose: () => setForm(null),
+				onDone: done,
+				onChanged: reload
+			}) : null
+		]
 	});
 }
 function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
@@ -16054,7 +16246,8 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			toast((await fleet.ghostVerb("start", { slug: g.slug })).text || t("ghosts.started", { name: g.name }), "good");
 			onChanged();
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			toast(refusal(e), "bad");
+			onChanged();
 		} finally {
 			setBusy(false);
 		}
@@ -16112,7 +16305,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 				setAhead(null);
 				setWaking(0);
 			}
-			toast(e.message || String(e), "bad");
+			toast(refusal(e), "bad");
 			onChanged();
 			return false;
 		} finally {
@@ -16198,7 +16391,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 						children: [
 							/* @__PURE__ */ u("span", {
 								class: `ghost-st c-${statusColor(status)}`,
-								children: statusWord(status)
+								children: statusWord(status, g)
 							}),
 							control ? /* @__PURE__ */ u("button", {
 								type: "button",
@@ -16252,21 +16445,39 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			tapped,
 			onAnswer: answer
 		}) : /* @__PURE__ */ u("div", {
-			class: "ghost-stopped",
+			class: `ghost-stopped${status === "crashed" ? " ghost-crashed" : ""}`,
+			"aria-live": "polite",
 			children: [
 				/* @__PURE__ */ u(Ship, {
-					state: "idle",
+					state: shipState(status === "stopped" ? "stopped" : status),
 					size: 64,
 					hull: color
 				}),
-				/* @__PURE__ */ u("p", { children: t("ghosts.notRunning", { name: g.name }) }),
+				status === "crashed" ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", { children: /* @__PURE__ */ u("b", { children: t("ghosts.crashedSay", {
+						name: g.name,
+						n: g.crashed?.n || 3
+					}) }) }),
+					g.crashed?.tail?.length ? /* @__PURE__ */ u("pre", {
+						class: "ghost-tail",
+						"aria-label": t("ghosts.lastLines"),
+						children: g.crashed.tail.join("\n")
+					}) : null,
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("ghosts.crashedHint")
+					})
+				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "memory" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.memorySay", { name: g.name }) }), g.waitingFor ? /* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: locale() === "es" ? g.waitingFor.es : g.waitingFor.en
+				}) : null] }) : /* @__PURE__ */ u("p", { children: t("ghosts.notRunning", { name: g.name }) }),
 				/* @__PURE__ */ u(Btn, {
 					kind: "primary",
 					icon: "play",
 					onClick: start,
-					disabled: busy,
-					"aria-busy": busy ? "true" : void 0,
-					children: busy ? t("ghosts.starting") : t("ghosts.start")
+					disabled: busy || status === "restarting",
+					"aria-busy": busy || status === "restarting" ? "true" : void 0,
+					children: status === "restarting" ? t("ghosts.restartingBtn") : busy ? t("ghosts.starting") : t("ghosts.start")
 				})
 			]
 		})]

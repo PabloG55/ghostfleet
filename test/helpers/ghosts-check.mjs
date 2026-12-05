@@ -28,6 +28,11 @@ const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(t
 const MODELED = path.join(tmp, 'modeled');
 const RAN = path.join(tmp, 'ran'), FOUND = path.join(tmp, 'found'), CARDS = path.join(tmp, 'cards.json'), SENT = path.join(tmp, 'sent');
 const PAGES = path.join(tmp, 'pages');
+// MEMORY, as the daemon reads it (lib/ghost-capacity.mjs): a real capture, swapped in place by the
+// rows that fill it. A roomy Linux host to begin with, so no row depends on the runner's memory.
+const MEMDIR = path.join(tmp, 'memory');
+const setMemory = (name) => { fs.rmSync(MEMDIR, { recursive: true, force: true }); fs.cpSync(path.join(root, 'test/fixtures/memory', name), MEMDIR, { recursive: true }); };
+setMemory('linux-host');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -40,6 +45,9 @@ for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') && k !== 'CL
 // real secret store. A key here is kept with a key file, never in a Keychain.
 delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN;
 Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_SECRET_FILE_KEY: '1' });
+// Its ghosts are stubs with no session behind them, so a keeper would restart every one of them on
+// its first look (test/helpers/ghost-keeper-check.mjs is where the keeper is checked, on real ones).
+Object.assign(env, { CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_MEMORY_ROOT: MEMDIR });
 let server, browser;
 
 async function until(fn, ms = 8000) {
@@ -1715,19 +1723,118 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     fs.rmSync(GH, { recursive: true, force: true });
     fs.renameSync(`${GH}-aside`, GH);
   }
+
+  // ── ROOM FOR ANOTHER, as the owner sees it ─────────────────────────────────────────────────
+  // The roster's foot says what the ghosts use and what is left, where the count was. Full, it says
+  // so in the same place, New ghost stays where it is and looks disabled, and a tap on it opens a
+  // sheet that says why and what to do. Nothing moves when it fills: the line, its place and the
+  // button's width are measured on both sides of it. At a phone's width and a desk's.
+  {
+    const memAt = () => browser.evaluate(() => {
+      const line = document.querySelector('.ghost-roster .ghost-count');
+      const btn = document.querySelector('.ghost-roster-head .btn');
+      const r = line?.getBoundingClientRect(), b = btn?.getBoundingClientRect();
+      const sheet = document.querySelector('.modal.sheet');
+      return { line: line?.textContent.replace(/\s+/g, ' ').trim() ?? null, lineBox: r ? [Math.round(r.top), Math.round(r.height)] : null,
+               fits: !!line && line.scrollWidth <= line.clientWidth + 1, btn: btn?.getAttribute('aria-disabled') || null, btnOff: !!btn?.disabled,
+               btnBox: b ? [Math.round(b.left), Math.round(b.width)] : null, opacity: btn ? getComputedStyle(btn).opacity : null,
+               sheet: sheet ? { title: sheet.querySelector('h2')?.textContent.trim(), says: [...sheet.querySelectorAll('.ghost-mem > p')].map(x => x.textContent.trim()),
+                                rows: [...sheet.querySelectorAll('.ghost-mem-rows > div')].map(x => [x.querySelector('dt').textContent.trim(), x.querySelector('dd').textContent.trim()]) } : null };
+    });
+    const many = (((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length;
+    for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
+      setMemory('linux-host');
+      await closeModals();
+      await browser.evaluate(() => { location.hash = '#/ghosts'; });
+      await until(async () => / GB used · .* GB left$/.test((await memAt()).line || '') && await browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3), 12000);
+      await atRest();
+      const roomy = await memAt();
+      await shot(`memory-room-${tag}`);
+      setMemory('linux-2g-full');
+      await until(async () => /^Memory full · /.test((await memAt()).line || ''), 12000);
+      await atRest();
+      const full = await memAt();
+      await shot(`memory-full-${tag}`);
+      is(`${tag}: the roster's foot says the GB used and left, on one line`, [true, true], [/^\d+\.\d GB used · \d+\.\d GB left$/.test(roomy.line || ''), roomy.fits]);
+      is(`${tag}: full, it says so in the same place, on one line`, [true, true, true], [/^Memory full · \d+\.\d GB used$/.test(full.line || ''), full.fits, JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox)]);
+      is(`${tag}: ...New ghost stays where it was, looks disabled and still takes a tap`, [null, 'true', false, true, '0.45'],
+         [roomy.btn, full.btn, full.btnOff, JSON.stringify(full.btnBox) === JSON.stringify(roomy.btnBox), full.opacity]);
+      await browser.evaluate(() => document.querySelector('.ghost-roster-head .btn').click());
+      await until(async () => !!(await memAt()).sheet, 4000);
+      await sleep(400);
+      const sh = (await memAt()).sheet;
+      await shot(`memory-sheet-${tag}`);
+      // These ghosts are stubs with no process, so none is running: the sheet says what a new one
+      // needs and that something else holds the memory (ghost-capacity-check has the other sentence).
+      is(`${tag}: ...and a tap opens the sheet: what is full, what is used, what to do`,
+         ['Memory is full', 'A new ghost needs about 0.4 GB, more than the 0.1 GB this space has left.',
+          [['0 ghosts running', '0.0 GB'], ['A new ghost needs about', '0.4 GB'], ['Left on this space', '0.1 GB'], ['Room for', 'none']],
+          'No ghost is running, so something else is using the memory. Close it, or give this space more memory.'],
+         [sh?.title, sh?.says?.[0], sh?.rows, sh?.says?.[1]]);
+      is(`${tag}: ...and nothing was made`, many, (((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length);
+      await closeModals();
+    }
+    setMemory('linux-host');
+
+    // CRASHED THREE TIMES: its card says so, with the last lines its pane showed, and Start.
+    const AO = 'amber-otter', aoWas = meta(AO), cardsWas = read(CARDS);
+    fs.writeFileSync(CARDS, JSON.stringify(JSON.parse(cardsWas).filter(c => c.name !== AO)));
+    fs.writeFileSync(path.join(GH, AO, '.ghost.json'), JSON.stringify({ ...aoWas, crashed: { at: Math.floor(Date.now() / 1000), n: 3,
+      tail: ['Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset', 'Killed: 9'] } }));
+    const crashedAt = () => browser.evaluate(() => ({
+      st: document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim() ?? null,
+      row: [...document.querySelectorAll('a.ghost-row')].find(a => /Amber Otter/.test(a.textContent))?.querySelector('.ghost-st')?.textContent.trim() ?? null,
+      says: document.querySelector('.ghost-crashed b')?.textContent.trim() ?? null,
+      tail: document.querySelector('.ghost-crashed .ghost-tail')?.textContent ?? null,
+      start: document.querySelector('.ghost-crashed .btn.primary')?.textContent.trim() ?? null }));
+    for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
+      await browser.evaluate(() => { location.hash = '#/ghosts/amber-otter'; });
+      await until(async () => !!(await crashedAt()).says, 12000);
+      await atRest();
+      const c = await crashedAt();
+      await shot(`crashed-${tag}`);
+      is(`${tag}: a ghost that crashed three times says so, with the last lines its pane showed, and Start`,
+         ['Crashed 3 times', 'Amber Otter crashed 3 times in 10 minutes, so it was left stopped.',
+          'Reading the weekly numbers for billing-svc\nError: the connection to acme-api was reset\nKilled: 9', 'Start'],
+         [c.st, c.says, c.tail, c.start]);
+    }
+    fs.writeFileSync(CARDS, cardsWas);
+    fs.writeFileSync(path.join(GH, AO, '.ghost.json'), JSON.stringify(aoWas));
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  }
   } catch (e) {
     if (!/no chrome:/.test(String(e))) throw e;
     rows.push('#SKIP\x1fGhosts browser rows\x1fno chrome installed');
   }
 
-  // ── the cap ──────────────────────────────────────────────────────────────────────────────
-  // Three now; nine more is twelve, the default most.
-  const fill = ['Brisk Finch', 'Calm Plover', 'Dusky Wren', 'Early Lark', 'Fair Robin', 'Gentle Swift', 'Hazy Crane', 'Ivory Stork', 'Jolly Petrel'];
+  // ── no count: memory decides ─────────────────────────────────────────────────────────────
+  // Twelve was the most there could be, and the thirteenth was refused with memory to spare. Three
+  // now; ten more is thirteen.
+  setMemory('linux-host');
+  const fill = ['Brisk Finch', 'Calm Plover', 'Dusky Wren', 'Early Lark', 'Fair Robin', 'Gentle Swift', 'Hazy Crane', 'Ivory Stork', 'Jolly Petrel', 'Keen Gannet'];
   const filled = fill.map(n => ghostCli(['new', '--name', n, '--role', 'Fills a seat.']).code);
-  is('cap: twelve are made', [12, true], [(((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length, filled.every(x => x === 0)]);
-  const thirteenth = ghostCli(['new', '--name', 'Last Tern', '--role', 'One too many.']);
-  is('cap: the thirteenth is refused, saying why, and nothing is made',
-     [true, true, false], [thirteenth.code !== 0, /already 12 ghosts/.test(thirteenth.err), fs.existsSync(path.join(GH, 'last-tern'))]);
+  const v13 = (await api('GET', '/api/ghosts')).json || {};
+  is('no count: with memory to spare a thirteenth is made', [13, true, false], [(v13.ghosts || []).length, filled.every(x => x === 0), !!v13.memory?.full]);
+  is('...and the list says what memory there is, not a most', [false, 'host', 'number'], ['max' in v13, v13.memory?.scope, typeof v13.memory?.left]);
+  // FULL: a 2 GB space with its memory held.
+  setMemory('linux-2g-full');
+  // The list's own reading is kept two seconds (every open screen polls it); a refusal reads afresh.
+  await until(async () => !!((await api('GET', '/api/ghosts')).json || {}).memory?.full, 5000);
+  const vf = (await api('GET', '/api/ghosts')).json || {};
+  is('full: the list says so, with what it is short of', [true, 'memory', 'space', 0], [vf.memory?.full, vf.memory?.why, vf.memory?.scope, vf.memory?.fits]);
+  const nope = ghostCli(['new', '--name', 'Last Tern', '--role', 'No room.']);
+  is('full: fleet-ghost new is refused, saying memory is full, what the ghosts use and what to do; nothing is made',
+     [true, true, false], [nope.code !== 0, /Memory is full: a new ghost needs about 0\.4 GB, more than the 0\.1 GB this space has left\. No ghost is running, so something else is using the memory: close it, or give this space more memory\./.test(nope.err), fs.existsSync(path.join(GH, 'last-tern'))]);
+  const viaScreen = await api('POST', '/api/ghosts/setup', { new: true });
+  is('full: New ghost on the screen is a 409, in English and Spanish, with the figures',
+     [409, true, true, true], [viaScreen.status, /^Memory is full: /.test(viaScreen.json?.text || ''), /^La memoria está llena: /.test(viaScreen.json?.text_es || ''), viaScreen.json?.memory?.full]);
+  is('full: Start on a stopped ghost is a new session, so it is refused too', 409,
+     (await api('POST', '/api/ghosts/start', { slug: 'brisk-finch' })).status);
+  is('...and nothing running was stopped for it', '', (read(RAN) || '').split('\n').filter(l => l.startsWith('fleet-stop ')).filter(l => /brisk|calm|dusky/.test(l)).join());
+  setMemory('linux-host');
+  // THE OWNER'S CAP still holds when it is set: CLAUDE_FLEET_GHOSTS_MAX, below (in-process).
 } catch (e) {
   is('ghosts helper ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
 } finally {
@@ -1740,7 +1847,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
 try {
   const home2 = path.join(tmp, 'home2');
   fs.mkdirSync(path.join(home2, '.config/ghostfleet'), { recursive: true });
-  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work' });
+  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_MEMORY_ROOT: MEMDIR });
   for (const k of Object.keys(process.env)) if (/^CLAUDE_FLEET_(SOCK|SLOT|DIR|SCOPE|ROOT|PROFILE)$/.test(k)) delete process.env[k];
   const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
   const full = path.join(tmp, 'full');
@@ -1752,8 +1859,8 @@ try {
   process.env.CLAUDE_FLEET_GHOSTS_HOME = path.join(tmp, 'fresh');
   process.env.CLAUDE_FLEET_GHOSTS_MAX = '1';
   const one = await G.create({ name: 'Test Wren', role: 'x' }, { start: null }).then(r => r.ghost.slug, e => `${e.status} ${e.message}`);
-  const two = await G.create({ name: 'Test Finch', role: 'x' }, { start: null }).then(() => 0, e => e.status);
-  is('an empty folder is taken, and CLAUDE_FLEET_GHOSTS_MAX=1 refuses the second', ['test-wren', 409], [one, two]);
+  const two = await G.create({ name: 'Test Finch', role: 'x' }, { start: null }).then(() => 0, e => [e.status, /CLAUDE_FLEET_GHOSTS_MAX=1/.test(e.message)]);
+  is('an empty folder is taken, and the owner\'s cap, CLAUDE_FLEET_GHOSTS_MAX=1, refuses the second with memory to spare, naming it', ['test-wren', [409, true]], [one, two]);
 
   // ── the introduction's steps, on the server: lib/ghosts.mjs route(), as fleet-serve calls it ──
   // A fresh machine (its own HOME, so the ghosts project is registered there and nowhere else),
