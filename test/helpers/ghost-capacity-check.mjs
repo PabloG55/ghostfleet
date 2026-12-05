@@ -76,16 +76,36 @@ is('...and below it, memory decides', true, C.admit({ mem: roomy, trees: [], cou
 // ── what the owner is told, in both languages ──
 const w = C.fullWords(C.admit({ mem: C.readMemory({ root: at('linux-2g-full') }), trees: [500 * MB, 600 * MB] }));
 is('refused, it says what is full, what the ghosts use and what to do',
-   'Memory is full: 2 ghosts use about 1.1 GB, and a new one needs about 0.5 GB, more than the 0.1 GB this space has left. Stop or remove a ghost, or give this space more memory.', w.en);
+   'Memory is full: 2 ghosts use about 1.1 GB, and a new one needs about 550 MB, more than the 130 MB this space has left. Stop or remove a ghost, or give this space more memory.', w.en);
 is('...and says it in Spanish',
-   'La memoria está llena: 2 ghosts usan unos 1,1 GB, y uno nuevo necesita unos 0,5 GB, más de los 0,1 GB que le quedan a este espacio. Detén o quita un ghost, o dale más memoria a este espacio.', w.es);
+   'La memoria está llena: 2 ghosts usan unos 1,1 GB, y uno nuevo necesita unos 550 MB, más de los 130 MB que le quedan a este espacio. Detén o quita un ghost, o dale más memoria a este espacio.', w.es);
 const hw = C.fullWords(C.admit({ mem: { scope: 'host', total: 16384 * MB, available: 1200 * MB }, trees: [700 * MB] }));
-is('...and names this machine when it is not a space', true, /1 ghost uses about 0\.7 GB.*this machine has left.*give this machine more memory/.test(hw.en));
+is('...and names this machine when it is not a space', true, /1 ghost uses about 700 MB.*this machine has left.*give this machine more memory/.test(hw.en));
 const none = C.fullWords(C.admit({ mem: C.readMemory({ root: at('linux-2g-full') }), trees: [] }));
 is('...and with no ghost running, says something else holds the memory rather than to stop a ghost',
-   ['Memory is full: a new ghost needs about 0.4 GB, more than the 0.1 GB this space has left. No ghost is running, so something else is using the memory: close it, or give this space more memory.',
-    'La memoria está llena: un ghost nuevo necesita unos 0,4 GB, más de los 0,1 GB que le quedan a este espacio. No hay ningún ghost en marcha, así que otra cosa está usando la memoria: ciérrala, o dale más memoria a este espacio.'],
+   ['Memory is full: a new ghost needs about 400 MB, more than the 130 MB this space has left. No ghost is running, so something else is using the memory: close it, or give this space more memory.',
+    'La memoria está llena: un ghost nuevo necesita unos 400 MB, más de los 130 MB que le quedan a este espacio. No hay ningún ghost en marcha, así que otra cosa está usando la memoria: ciérrala, o dale más memoria a este espacio.'],
    [none.en, none.es]);
+// RUNNING IS THE SESSIONS. Two ghosts with a session and no tree that could be measured (ps failed,
+// a pid missing from the table, a /proc the container hides) are two running, never none; one of
+// two measured is a lower bound, and is said as one.
+const blind = C.admit({ mem: C.readMemory({ root: at('linux-2g-full') }), trees: [], running: 2 });
+const bw = C.fullWords(blind);
+is('two running ghosts that cannot be measured are two running, none measured', [2, 0, false], [blind.running, blind.measured, /No ghost is running|ningún ghost/.test(bw.en + bw.es)]);
+is('...and the refusal says they are running, with no figure for them',
+   ['Memory is full: 2 ghosts are running, and a new one needs about 400 MB, more than the 130 MB this space has left. Stop or remove a ghost, or give this space more memory.',
+    'La memoria está llena: 2 ghosts están en marcha, y uno nuevo necesita unos 400 MB, más de los 130 MB que le quedan a este espacio. Detén o quita un ghost, o dale más memoria a este espacio.'],
+   [bw.en, bw.es]);
+const half = C.fullWords(C.admit({ mem: C.readMemory({ root: at('linux-2g-full') }), trees: [500 * MB], running: 2 }));
+is('one of two measured: what they use is at least that',
+   ['Memory is full: 2 ghosts use at least 500 MB, and a new one needs about 500 MB, more than the 130 MB this space has left. Stop or remove a ghost, or give this space more memory.',
+    'La memoria está llena: 2 ghosts usan al menos 500 MB, y uno nuevo necesita unos 500 MB, más de los 130 MB que le quedan a este espacio. Detén o quita un ghost, o dale más memoria a este espacio.'],
+   [half.en, half.es]);
+// A SIZE AS A PERSON READS IT: GB to one decimal, and under a GB whole MB to the nearest ten
+// ("0.1 GB" left is a figure nobody can act on). web/ui/ghosts.jsx says sizes by the same rule.
+is('a size under a GB is MB to the nearest ten, a GB and over is GB to one decimal',
+   ['0 MB', '10 MB', '130 MB', '520 MB', '990 MB', '1.0 GB', '1.0 GB', '19.9 GB', '1,5 GB', '130 MB'],
+   [C.gb(0), C.gb(7 * MB), C.gb(129 * MB), C.gb(517 * MB), C.gb(994 * MB), C.gb(996 * MB), C.gb(1024 * MB), C.gb(19.9 * 1024 * MB), C.gb(1.5 * 1024 * MB, 'es'), C.gb(129 * MB, 'es')]);
 const cw = C.fullWords(C.admit({ mem: roomy, trees: [], count: 3, cap: 3 }));
 is('the cap says it is the cap', true, /CLAUDE_FLEET_GHOSTS_MAX/.test(cw.en) && /CLAUDE_FLEET_GHOSTS_MAX/.test(cw.es));
 

@@ -1531,7 +1531,13 @@ var en_default = {
 	"ghosts.memorySay": "{name} stopped, and there is not enough memory to bring it back yet.",
 	"ghosts.mem.machine": "this machine",
 	"ghosts.mem.space": "this space",
-	"ghosts.mem.used": "{used} used",
+	"ghosts.mem.use": "{n} ghosts use {used}",
+	"ghosts.mem.use.one": "1 ghost uses {used}",
+	"ghosts.mem.useLeast": "{n} ghosts use at least {used}",
+	"ghosts.mem.useLeast.one": "1 ghost uses at least {used}",
+	"ghosts.mem.useNone": "No ghosts running",
+	"ghosts.mem.atLeast": "at least {used}",
+	"ghosts.mem.unmeasured": "not measured",
 	"ghosts.mem.left": "{left} left",
 	"ghosts.mem.full": "Memory full",
 	"ghosts.mem.capFull": "Ghost limit reached",
@@ -1541,8 +1547,7 @@ var en_default = {
 	"ghosts.mem.capTitle": "Ghost limit reached",
 	"ghosts.mem.how": "Each ghost needs memory to run, so a new one is made only while {where} has room for it.",
 	"ghosts.mem.unknown": "There is no way to read how much memory {where} has left, so ghosts are not limited by it here.",
-	"ghosts.mem.fullSay": "{n} ghosts use about {used}, and a new one needs about {estimate}, more than the {left} {where} has left.",
-	"ghosts.mem.fullSay.one": "1 ghost uses about {used}, and a new one needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.fullSay": "{use}, and a new one needs about {estimate}, more than the {left} {where} has left.",
 	"ghosts.mem.fullSayNone": "A new ghost needs about {estimate}, more than the {left} {where} has left.",
 	"ghosts.mem.whatNone": "No ghost is running, so something else is using the memory. Close it, or give {where} more memory.",
 	"ghosts.mem.capSay": "There are {n} ghosts, and the most set for this machine is {cap}.",
@@ -2806,7 +2811,13 @@ var es_default = {
 	"ghosts.memorySay": "{name} se detuvo, y todavía no hay memoria suficiente para traerlo de vuelta.",
 	"ghosts.mem.machine": "esta máquina",
 	"ghosts.mem.space": "este espacio",
-	"ghosts.mem.used": "{used} en uso",
+	"ghosts.mem.use": "{n} ghosts usan {used}",
+	"ghosts.mem.use.one": "1 ghost usa {used}",
+	"ghosts.mem.useLeast": "{n} ghosts usan al menos {used}",
+	"ghosts.mem.useLeast.one": "1 ghost usa al menos {used}",
+	"ghosts.mem.useNone": "Ningún ghost en marcha",
+	"ghosts.mem.atLeast": "al menos {used}",
+	"ghosts.mem.unmeasured": "sin medir",
 	"ghosts.mem.left": "quedan {left}",
 	"ghosts.mem.full": "Memoria llena",
 	"ghosts.mem.capFull": "Límite de ghosts alcanzado",
@@ -2816,8 +2827,7 @@ var es_default = {
 	"ghosts.mem.capTitle": "Límite de ghosts alcanzado",
 	"ghosts.mem.how": "Cada ghost necesita memoria para funcionar, así que se crea uno nuevo solo mientras a {where} le quede espacio para él.",
 	"ghosts.mem.unknown": "En {where} no se sabe cuánta memoria queda, así que aquí la memoria no limita a los ghosts.",
-	"ghosts.mem.fullSay": "{n} ghosts usan unos {used}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
-	"ghosts.mem.fullSay.one": "1 ghost usa unos {used}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.fullSay": "{use}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
 	"ghosts.mem.fullSayNone": "Un ghost nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
 	"ghosts.mem.whatNone": "No hay ningún ghost en marcha, así que otra cosa está usando la memoria. Ciérrala, o dale más memoria a {where}.",
 	"ghosts.mem.capSay": "Hay {n} ghosts, y lo máximo fijado para esta máquina es {cap}.",
@@ -15753,11 +15763,20 @@ var KEPT = {
 var shipState = (status) => status === "stopped" || status === "new" ? "idle" : KEPT[status] ? KEPT[status].ship : status;
 var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : (STATUS[status] || STATUS.unknown).label;
 var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color;
-var gb = (bytes) => `${new Intl.NumberFormat(locale(), {
-	minimumFractionDigits: 1,
-	maximumFractionDigits: 1
-}).format((Number(bytes) || 0) / 2 ** 30)} GB`;
+var gb = (bytes) => {
+	const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
+	if (mb < 1e3) return `${new Intl.NumberFormat(locale()).format(mb)}\u00a0MB`;
+	return `${new Intl.NumberFormat(locale(), {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1
+	}).format(b / 2 ** 30)}\u00a0GB`;
+};
 var whereWord = (m) => t(m && m.scope === "space" ? "ghosts.mem.space" : "ghosts.mem.machine");
+var measuredOf = (m) => m.measured ?? m.running;
+var useWords = (m) => !m.running ? t("ghosts.mem.useNone") : !measuredOf(m) ? t("ghosts.mem.rowRunning", { n: m.running }) : t(measuredOf(m) < m.running ? "ghosts.mem.useLeast" : "ghosts.mem.use", {
+	n: m.running,
+	used: gb(m.used)
+});
 function MemoryLine({ m, n }) {
 	if (!m) return "\xA0";
 	if (m.full && m.why === "cap") return /* @__PURE__ */ u(S$1, { children: [
@@ -15781,12 +15800,12 @@ function MemoryLine({ m, n }) {
 			children: t("ghosts.mem.full")
 		}),
 		" · ",
-		t("ghosts.mem.used", { used: gb(m.used) }),
+		useWords(m),
 		cap
 	] });
-	if (!m.known) return /* @__PURE__ */ u(S$1, { children: [t("ghosts.mem.used", { used: gb(m.used) }), cap] });
+	if (!m.known) return /* @__PURE__ */ u(S$1, { children: [useWords(m), cap] });
 	return /* @__PURE__ */ u(S$1, { children: [
-		t("ghosts.mem.used", { used: gb(m.used) }),
+		useWords(m),
 		" · ",
 		t("ghosts.mem.left", { left: gb(m.left) }),
 		cap
@@ -15812,8 +15831,7 @@ function MemorySheet({ m, n, onClose }) {
 					left: gb(m.left),
 					where
 				}) : m.full ? t("ghosts.mem.fullSay", {
-					n: m.running,
-					used: gb(m.used),
+					use: useWords(m),
 					estimate: gb(m.estimate),
 					left: gb(m.left),
 					where
@@ -15821,7 +15839,7 @@ function MemorySheet({ m, n, onClose }) {
 				m.known ? /* @__PURE__ */ u("dl", {
 					class: "ghost-mem-rows",
 					children: [
-						row(t("ghosts.mem.rowRunning", { n: m.running }), gb(m.used)),
+						row(t("ghosts.mem.rowRunning", { n: m.running }), !m.running || measuredOf(m) === m.running ? gb(m.used) : measuredOf(m) ? t("ghosts.mem.atLeast", { used: gb(m.used) }) : t("ghosts.mem.unmeasured")),
 						row(t("ghosts.mem.rowNeeds"), gb(m.estimate)),
 						row(t("ghosts.mem.rowLeft", { where }), gb(m.left)),
 						row(t("ghosts.mem.rowRoom"), m.full ? t("ghosts.mem.none") : t("ghosts.mem.more", { n: m.fits }))

@@ -59,15 +59,29 @@ const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'gre
 // place the count was, and a tap on it says the rest in a sheet. Full, New ghost stays where it is
 // and looks disabled, and a tap on it opens that same sheet: a button that does nothing when
 // tapped is what a refusal looked like before. The figures are the server's; the words are here.
-const gb = (bytes) => `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format((Number(bytes) || 0) / 2 ** 30)} GB`;
+// A size as lib/ghost-capacity.mjs gb() says it: GB to one decimal, and under a GB whole MB to the
+// nearest ten, because "0.1 GB" left is a figure nobody can act on.
+// A no-break space holds a figure to its unit: a sentence that wraps put "510" on one line and
+// "MB" on the next.
+const gb = (bytes) => {
+  const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
+  if (mb < 1000) return `${new Intl.NumberFormat(locale()).format(mb)}\u00a0MB`;
+  return `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(b / 2 ** 30)}\u00a0GB`;
+};
 const whereWord = (m) => t(m && m.scope === 'space' ? 'ghosts.mem.space' : 'ghosts.mem.machine');
+// What the running ghosts use, said as the ghosts' and not the machine's: about the sum when each
+// one was measured, at least it when some could not be, and only how many when none could.
+const measuredOf = (m) => m.measured ?? m.running;
+const useWords = (m) => !m.running ? t('ghosts.mem.useNone')
+  : !measuredOf(m) ? t('ghosts.mem.rowRunning', { n: m.running })
+  : t(measuredOf(m) < m.running ? 'ghosts.mem.useLeast' : 'ghosts.mem.use', { n: m.running, used: gb(m.used) });
 function MemoryLine({ m, n }) {
   if (!m) return '\u00a0';
   if (m.full && m.why === 'cap') return <><span class="ghost-st c-yellow">{t('ghosts.mem.capFull')}</span> · {t('ghosts.mem.ofCap', { n, cap: m.cap })}</>;
   const cap = m.cap ? ` · ${t('ghosts.mem.ofCap', { n, cap: m.cap })}` : '';
-  if (m.full) return <><span class="ghost-st c-yellow">{t('ghosts.mem.full')}</span> · {t('ghosts.mem.used', { used: gb(m.used) })}{cap}</>;
-  if (!m.known) return <>{t('ghosts.mem.used', { used: gb(m.used) })}{cap}</>;
-  return <>{t('ghosts.mem.used', { used: gb(m.used) })} · {t('ghosts.mem.left', { left: gb(m.left) })}{cap}</>;
+  if (m.full) return <><span class="ghost-st c-yellow">{t('ghosts.mem.full')}</span> · {useWords(m)}{cap}</>;
+  if (!m.known) return <>{useWords(m)}{cap}</>;
+  return <>{useWords(m)} · {t('ghosts.mem.left', { left: gb(m.left) })}{cap}</>;
 }
 function MemorySheet({ m, n, onClose }) {
   const where = whereWord(m);
@@ -79,11 +93,12 @@ function MemorySheet({ m, n, onClose }) {
       <div class="modal-body ghost-mem">
         <p>{cap ? t('ghosts.mem.capSay', { n, cap: m.cap })
           : m.full && !m.running ? t('ghosts.mem.fullSayNone', { estimate: gb(m.estimate), left: gb(m.left), where })
-          : m.full ? t('ghosts.mem.fullSay', { n: m.running, used: gb(m.used), estimate: gb(m.estimate), left: gb(m.left), where })
+          : m.full ? t('ghosts.mem.fullSay', { use: useWords(m), estimate: gb(m.estimate), left: gb(m.left), where })
           : m.known ? t('ghosts.mem.how', { where }) : t('ghosts.mem.unknown', { where })}</p>
         {m.known ? (
           <dl class="ghost-mem-rows">
-            {row(t('ghosts.mem.rowRunning', { n: m.running }), gb(m.used))}
+            {row(t('ghosts.mem.rowRunning', { n: m.running }), !m.running || measuredOf(m) === m.running ? gb(m.used)
+              : measuredOf(m) ? t('ghosts.mem.atLeast', { used: gb(m.used) }) : t('ghosts.mem.unmeasured'))}
             {row(t('ghosts.mem.rowNeeds'), gb(m.estimate))}
             {row(t('ghosts.mem.rowLeft', { where }), gb(m.left))}
             {row(t('ghosts.mem.rowRoom'), m.full ? t('ghosts.mem.none') : t('ghosts.mem.more', { n: m.fits }))}

@@ -31,7 +31,13 @@ const PAGES = path.join(tmp, 'pages');
 // MEMORY, as the daemon reads it (lib/ghost-capacity.mjs): a real capture, swapped in place by the
 // rows that fill it. A roomy Linux host to begin with, so no row depends on the runner's memory.
 const MEMDIR = path.join(tmp, 'memory');
-const setMemory = (name) => { fs.rmSync(MEMDIR, { recursive: true, force: true }); fs.cpSync(path.join(root, 'test/fixtures/memory', name), MEMDIR, { recursive: true }); };
+// memPs, when set, is the process table every reading gets (MEMDIR/ps: pid ppid rss-kB), so the
+// ghosts with a live session are sized as this check says, whatever fixture holds the figures.
+let memPs = null;
+const setMemory = (name) => {
+  fs.rmSync(MEMDIR, { recursive: true, force: true }); fs.cpSync(path.join(root, 'test/fixtures/memory', name), MEMDIR, { recursive: true });
+  if (memPs) fs.writeFileSync(path.join(MEMDIR, 'ps'), memPs);
+};
 setMemory('linux-host');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
@@ -1738,16 +1744,27 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       return { line: line?.textContent.replace(/\s+/g, ' ').trim() ?? null, lineBox: r ? [Math.round(r.top), Math.round(r.height)] : null,
                fits: !!line && line.scrollWidth <= line.clientWidth + 1, btn: btn?.getAttribute('aria-disabled') || null, btnOff: !!btn?.disabled,
                btnBox: b ? [Math.round(b.left), Math.round(b.width)] : null, opacity: btn ? getComputedStyle(btn).opacity : null,
-               sheet: sheet ? { title: sheet.querySelector('h2')?.textContent.trim(), says: [...sheet.querySelectorAll('.ghost-mem > p')].map(x => x.textContent.trim()),
-                                rows: [...sheet.querySelectorAll('.ghost-mem-rows > div')].map(x => [x.querySelector('dt').textContent.trim(), x.querySelector('dd').textContent.trim()]) } : null };
+               // Every space read as one: a figure is held to its unit by a no-break space.
+               sheet: sheet ? { title: sheet.querySelector('h2')?.textContent.trim(), says: [...sheet.querySelectorAll('.ghost-mem > p')].map(x => x.textContent.replace(/\s+/g, ' ').trim()),
+                                rows: [...sheet.querySelectorAll('.ghost-mem-rows > div')].map(x => [x.querySelector('dt').textContent.trim(), x.querySelector('dd').textContent.replace(/\s+/g, ' ').trim()]),
+                                held: [...sheet.querySelectorAll('.ghost-mem > p')].some(x => /\d\u00a0[MG]B/.test(x.textContent)) } : null };
     });
     const many = (((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length;
+    // THE TWO THE ROSTER SAYS ARE UP ARE UP: Steady Heron and Amber Otter get a real session each on
+    // this check's own ghosts socket (a sleep, under its TMUX_TMPDIR), and the process table sizes
+    // them at 544 MB and 480 MB: 1.0 GB between them, and a median, so a new one's estimate, of
+    // 512 MB. With no session the line said "0 ghosts" under a roster showing one Working.
+    const gt = (...a) => spawnSync('tmux', ['-u', '-L', 'cf-ghosts', ...a], { encoding: 'utf8', timeout: 10000, env });
+    for (const g of ['steady-heron', 'amber-otter']) gt('new-session', '-d', '-s', g, 'sleep 900');
+    const upPid = new Map((gt('list-panes', '-a', '-F', '#{session_name}\t#{pane_pid}').stdout || '').trim().split('\n').map(l => l.split('\t')).map(([n, p]) => [n, Number(p)]));
+    memPs = `${upPid.get('steady-heron')} 1 557056\n${upPid.get('amber-otter')} 1 491520\n`;
+    is('the two ghosts the roster shows as up have a session each', [true, true], [upPid.get('steady-heron') > 0, upPid.get('amber-otter') > 0]);
     for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
       await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
       setMemory('linux-host');
       await closeModals();
       await browser.evaluate(() => { location.hash = '#/ghosts'; });
-      await until(async () => / GB used · .* GB left$/.test((await memAt()).line || '') && await browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3), 12000);
+      await until(async () => / left$/.test((await memAt()).line || '') && await browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3), 12000);
       await atRest();
       const roomy = await memAt();
       await shot(`memory-room-${tag}`);
@@ -1756,8 +1773,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await atRest();
       const full = await memAt();
       await shot(`memory-full-${tag}`);
-      is(`${tag}: the roster's foot says the GB used and left, on one line`, [true, true], [/^\d+\.\d GB used · \d+\.\d GB left$/.test(roomy.line || ''), roomy.fits]);
-      is(`${tag}: full, it says so in the same place, on one line`, [true, true, true], [/^Memory full · \d+\.\d GB used$/.test(full.line || ''), full.fits, JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox)]);
+      // Who uses it and how much, then what is left: "used" alone did not say whose.
+      is(`${tag}: the roster's foot says what the ghosts use and what is left, on one line`, ['2 ghosts use 1.0 GB · 19.9 GB left', true], [roomy.line, roomy.fits]);
+      is(`${tag}: full, it says so in the same place, on one line`, ['Memory full · 2 ghosts use 1.0 GB', true, true], [full.line, full.fits, JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox)]);
       is(`${tag}: ...New ghost stays where it was, looks disabled and still takes a tap`, [null, 'true', false, true, '0.45'],
          [roomy.btn, full.btn, full.btnOff, JSON.stringify(full.btnBox) === JSON.stringify(roomy.btnBox), full.opacity]);
       await browser.evaluate(() => document.querySelector('.ghost-roster-head .btn').click());
@@ -1765,43 +1783,79 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await sleep(400);
       const sh = (await memAt()).sheet;
       await shot(`memory-sheet-${tag}`);
-      // These ghosts are stubs with no process, so none is running: the sheet says what a new one
-      // needs and that something else holds the memory (ghost-capacity-check has the other sentence).
-      is(`${tag}: ...and a tap opens the sheet: what is full, what is used, what to do`,
-         ['Memory is full', 'A new ghost needs about 0.4 GB, more than the 0.1 GB this space has left.',
-          [['0 ghosts running', '0.0 GB'], ['A new ghost needs about', '0.4 GB'], ['Left on this space', '0.1 GB'], ['Room for', 'none']],
-          'No ghost is running, so something else is using the memory. Close it, or give this space more memory.'],
+      // Under a GB a size is MB to the nearest ten: 130 MB left, not "0.1 GB".
+      is(`${tag}: ...and a tap opens the sheet: what is full, what the ghosts use, what to do`,
+         ['Memory is full', '2 ghosts use 1.0 GB, and a new one needs about 510 MB, more than the 130 MB this space has left.',
+          [['2 ghosts running', '1.0 GB'], ['A new ghost needs about', '510 MB'], ['Left on this space', '130 MB'], ['Room for', 'none']],
+          'Stop or remove a ghost you are not using, or give this space more memory. The ghosts already running keep running.'],
          [sh?.title, sh?.says?.[0], sh?.rows, sh?.says?.[1]]);
+      is(`${tag}: ...each figure held to its unit, so a wrap never parts them`, true, sh?.held);
       is(`${tag}: ...and nothing was made`, many, (((await api('GET', '/api/ghosts')).json || {}).ghosts || []).length);
       await closeModals();
     }
+    // ON A HOST, NOT IN A SPACE: the sheet names this machine. The Linux host capture with its
+    // MemAvailable lowered to 2.6 GB (derived here, not a capture): a GB or a tenth is kept, which
+    // on its 23.4 GB is 2.3 GB, so 300 MB is left and a 512 MB ghost does not fit.
+    {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
+      setMemory('linux-host');
+      const mi = path.join(MEMDIR, 'proc/meminfo');
+      fs.writeFileSync(mi, fs.readFileSync(mi, 'utf8').replace(/^MemAvailable:\s+\d+ kB$/m, `MemAvailable:   ${2457040 + 300 * 1024} kB`));
+      await closeModals();
+      // Full before as well as after, so "Memory full" on the line proves nothing: the list keeps
+      // its reading two seconds, and the sheet is waited on until it is this reading's.
+      await until(async () => ((await api('GET', '/api/ghosts')).json || {}).memory?.scope === 'host', 8000);
+      await browser.evaluate(() => { location.hash = '#/ghosts'; });
+      await until(async () => /^Memory full · /.test((await memAt()).line || ''), 12000);
+      await browser.evaluate(() => document.querySelector('.ghost-roster-head .btn').click());
+      await until(async () => /this machine/.test(JSON.stringify((await memAt()).sheet || '')), 12000);
+      await sleep(400);
+      const hs = (await memAt()).sheet;
+      await shot('memory-sheet-host-phone-393');
+      is('phone-393: on a host the sheet says this machine, never this space',
+         ['2 ghosts use 1.0 GB, and a new one needs about 510 MB, more than the 300 MB this machine has left.',
+          [['2 ghosts running', '1.0 GB'], ['A new ghost needs about', '510 MB'], ['Left on this machine', '300 MB'], ['Room for', 'none']],
+          'Stop or remove a ghost you are not using, or give this machine more memory. The ghosts already running keep running.', false],
+         [hs?.says?.[0], hs?.rows, hs?.says?.[1], /this space/.test(JSON.stringify(hs))]);
+      await closeModals();
+    }
+    // A crashed ghost has no session, and the one beside it is still up: Amber Otter's ends,
+    // Steady Heron's stays, so the foot says one ghost and its 540 MB, as the roster says.
+    gt('kill-session', '-t', '=amber-otter');
+    memPs = `${upPid.get('steady-heron')} 1 557056\n`;
     setMemory('linux-host');
 
     // CRASHED THREE TIMES: its card says so, with the last lines its pane showed, and Start.
     const AO = 'amber-otter', aoWas = meta(AO), cardsWas = read(CARDS);
     fs.writeFileSync(CARDS, JSON.stringify(JSON.parse(cardsWas).filter(c => c.name !== AO)));
     fs.writeFileSync(path.join(GH, AO, '.ghost.json'), JSON.stringify({ ...aoWas, crashed: { at: Math.floor(Date.now() / 1000), n: 3,
-      tail: ['Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset', 'Killed: 9'] } }));
+      tail: ['Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset'] } }));
     const crashedAt = () => browser.evaluate(() => ({
       st: document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim() ?? null,
       row: [...document.querySelectorAll('a.ghost-row')].find(a => /Amber Otter/.test(a.textContent))?.querySelector('.ghost-st')?.textContent.trim() ?? null,
       says: document.querySelector('.ghost-crashed b')?.textContent.trim() ?? null,
       tail: document.querySelector('.ghost-crashed .ghost-tail')?.textContent ?? null,
-      start: document.querySelector('.ghost-crashed .btn.primary')?.textContent.trim() ?? null }));
+      start: document.querySelector('.ghost-crashed .btn.primary')?.textContent.trim() ?? null,
+      line: document.querySelector('.ghost-roster .ghost-count')?.textContent.replace(/\s+/g, ' ').trim() ?? null }));
     for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
       await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
       await browser.evaluate(() => { location.hash = '#/ghosts/amber-otter'; });
-      await until(async () => !!(await crashedAt()).says, 12000);
+      await until(async () => !!(await crashedAt()).says && (mobile || /^1 ghost uses /.test((await crashedAt()).line || '')), 12000);
       await atRest();
       const c = await crashedAt();
+      // The desk has the roster beside the card; the phone shows the card alone.
+      if (!mobile) is(`${tag}: ...beside it the foot counts the ghost that is up, not the crashed one`, '1 ghost uses 540 MB · 19.9 GB left', c.line);
       await shot(`crashed-${tag}`);
       is(`${tag}: a ghost that crashed three times says so, with the last lines its pane showed, and Start`,
          ['Crashed 3 times', 'Amber Otter crashed 3 times in 10 minutes, so it was left stopped.',
-          'Reading the weekly numbers for billing-svc\nError: the connection to acme-api was reset\nKilled: 9', 'Start'],
+          'Reading the weekly numbers for billing-svc\nError: the connection to acme-api was reset', 'Start'],
          [c.st, c.says, c.tail, c.start]);
     }
     fs.writeFileSync(CARDS, cardsWas);
     fs.writeFileSync(path.join(GH, AO, '.ghost.json'), JSON.stringify(aoWas));
+    gt('kill-server');
+    memPs = null;
+    setMemory('linux-host');
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   }
   } catch (e) {
@@ -1826,7 +1880,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('full: the list says so, with what it is short of', [true, 'memory', 'space', 0], [vf.memory?.full, vf.memory?.why, vf.memory?.scope, vf.memory?.fits]);
   const nope = ghostCli(['new', '--name', 'Last Tern', '--role', 'No room.']);
   is('full: fleet-ghost new is refused, saying memory is full, what the ghosts use and what to do; nothing is made',
-     [true, true, false], [nope.code !== 0, /Memory is full: a new ghost needs about 0\.4 GB, more than the 0\.1 GB this space has left\. No ghost is running, so something else is using the memory: close it, or give this space more memory\./.test(nope.err), fs.existsSync(path.join(GH, 'last-tern'))]);
+     [true, true, false], [nope.code !== 0, /Memory is full: a new ghost needs about 400 MB, more than the 130 MB this space has left\. No ghost is running, so something else is using the memory: close it, or give this space more memory\./.test(nope.err), fs.existsSync(path.join(GH, 'last-tern'))]);
   const viaScreen = await api('POST', '/api/ghosts/setup', { new: true });
   is('full: New ghost on the screen is a 409, in English and Spanish, with the figures',
      [409, true, true, true], [viaScreen.status, /^Memory is full: /.test(viaScreen.json?.text || ''), /^La memoria está llena: /.test(viaScreen.json?.text_es || ''), viaScreen.json?.memory?.full]);
@@ -1839,6 +1893,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('ghosts helper ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
 } finally {
   try { await browser?.close(); } catch {}
+  // The two sleeping sessions the memory rows start, should a row have thrown before their end.
+  spawnSync('tmux', ['-u', '-L', 'cf-ghosts', 'kill-server'], { encoding: 'utf8', timeout: 10000, env });
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
 }
 

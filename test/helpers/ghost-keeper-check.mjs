@@ -130,8 +130,21 @@ try {
   is('...its held pane is ended', [], sessions());
   const c = meta('steady-heron')?.crashed;
   is('...its card says it crashed 3 times', 3, c?.n);
-  is('...with the last lines its pane showed, not the composer\'s frame or the exit notice',
-     ['Welcome', 'Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset', 'Terminated: 15'], (c?.tail || []).map(l => l.trim()));
+  is('...with the last lines the agent said, not the composer\'s frame or the exit notice',
+     ['Welcome', 'Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset'], (c?.tail || []).map(l => l.trim()));
+  is('...and not the shell\'s notice of the signal that ended it', false, (c?.tail || []).some(l => /Terminated|Killed|\$launcher|agent-here/.test(l)));
+  // THE SHELL'S JOB NOTICE, AS EACH PLATFORM PRINTS IT, under what the agent said. Captured: bash
+  // on macOS (above, from this check's own pane there) and on the Linux CI runner, where it has no
+  // path and no signal number, and a row that only knew the first put launcher syntax on the card.
+  const said = ['Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset', 'Killed the stale worker on acme-api'];
+  const frame = `\n${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`;
+  for (const [how, notice] of [
+    ['Linux, SIGTERM', 'Terminated                 "$launcher" "$@"'],
+    ['Linux, SIGKILL', 'Killed                     "$launcher" "$@"'],
+    ['macOS, SIGTERM', `${RT}/bin/agent-here: line 206:  4521 Terminated: 15          "$launcher" "$@"`],
+    ['macOS, SIGKILL', `${RT}/bin/agent-here: line 206:  4521 Killed: 9               "$launcher" "$@"`],
+    ['a bare notice', 'Killed: 9'],
+  ]) is(`the crashed card keeps the agent's lines and drops the shell's job notice (${how})`, said, G.paneLines(`${said.join('\n')}\n${notice}${frame}`));
   is('...and it stays stopped', [[], []], [await keep(600), sessions()]);
   is('the give-up is audited once', 1, audit.filter(r => r.verb === 'ghost_crashed').length);
   const S = await import(pathToFileURL(path.join(RT, 'bin/fleet-serve.mjs')).href);
@@ -160,6 +173,46 @@ try {
   setMemory('linux-host');
   is('with room again it comes back', [{ slug: 'amber-otter', restarted: true, why: 'gone', n: 1 }], await keep(5));
   is('...and is no longer waiting', null, meta('amber-otter')?.waiting ?? null);
+
+  // ── RUNNING IS THE SESSIONS, NOT WHAT COULD BE MEASURED ──
+  // Two ghosts up, and a process table that sizes neither of them: this memory fixture has no ps
+  // and no /proc/<pid>, which is a ps that failed or a /proc a container will not show. Counted
+  // from the trees they were none, and the refusal said something else was using the memory.
+  setMemory('linux-2g-full');
+  const two = G.capacity(t, { fresh: true });
+  is('two live ghosts that cannot be measured are two running, none measured', ['amber-otter', 'steady-heron', 2, 0], [...sessions(), two.running, two.measured]);
+  const said2 = await G.route({ method: 'POST', p: '/api/ghosts/setup', body: { new: true }, deps });
+  is('...so full, the refusal says two are running and never that none is',
+     [409, true, false, true, false],
+     [said2.status, /^Memory is full: 2 ghosts are running, and a new one needs about 400 MB, more than the 130 MB this space has left\./.test(said2.json.text),
+      /No ghost is running/.test(said2.json.text), /^La memoria está llena: 2 ghosts están en marcha, /.test(said2.json.text_es), /ningún ghost/i.test(said2.json.text_es)]);
+  is('...and the screen is told how many ran and how many were sized', [2, 0], [said2.json.memory?.running, said2.json.memory?.measured]);
+
+  // ── A WAKE IS A START: a sleeping ghost wakes only while there is memory for it ──
+  // Asleep as bin/fleet-hibernate leaves one: no session, and its marker (a never-prompted one's
+  // `fresh` shape, so the wake needs no transcript). The wake is the real one.
+  tmux('kill-session', '-t', '=amber-otter');
+  for (let i = 0; i < 50 && sessions().includes('amber-otter'); i++) await sleep(100);
+  const asleep = path.join(FLEET, `${SOCK}.amber-otter.asleep`);
+  fs.writeFileSync(asleep, [clock, 'fresh', path.join(GH, 'amber-otter'), 0, 'claude', t.cfg].join('\t') + '\n');
+  // PATH leads with this copy's bin, as lib/ghosts.mjs fleetEnv does for every start it makes: the
+  // wake's pane runs `agent-here` off PATH, and with this machine's PATH that was the INSTALLED
+  // runtime, whose claude-here started the real claude under the scratch HOME (it stopped at
+  // first-run setup, and the wake said so). The autoupdater is off in case anything ever does.
+  const wakeEnv = { ...process.env, PATH: `${path.join(RT, 'bin')}${path.delimiter}${process.env.PATH || ''}`, DISABLE_AUTOUPDATER: '1',
+                    CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET,
+                    CLAUDE_FLEET_WAKE_LOGIN_CHECK: '0', CLAUDE_FLEET_WAKE_SETTLE: '1' };
+  const wake = () => spawnSync(path.join(RT, 'bin/fleet-hibernate'), ['-s', SOCK, '--wake', 'amber-otter', '--timeout', '20'], { encoding: 'utf8', timeout: 60000, env: wakeEnv });
+  const startsBefore = startsOf('amber-otter').length;
+  const full = wake();
+  is('with memory full a sleeping ghost is not woken, and the wake says why',
+     [true, true, ['steady-heron'], true, 0],
+     [full.status !== 0, /'amber-otter' was not woken: Memory is full: 1 ghost is running, and a new one needs about 400 MB, more than the 130 MB this space has left\./.test(full.stderr),
+      sessions(), fs.existsSync(asleep), startsOf('amber-otter').length - startsBefore]);
+  setMemory('linux-host');
+  const room = wake();
+  is('...and with room it wakes', [0, ['amber-otter', 'steady-heron'], false, 1],
+     [room.status, sessions(), fs.existsSync(asleep), startsOf('amber-otter').length - startsBefore]);
 
   // ── THE MACHINE RESTARTS: every ghost that was running comes back, a stopped one does not ──
   await G.create({ name: 'Quiet Tern', color: 'violet', role: 'Watches the inbox' });
