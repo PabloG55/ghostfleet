@@ -70,6 +70,7 @@ export function teamAdapter(ctx) {
     voice: api.voice,
     hear: api.hear,
     speak: api.speak,
+    speakStop: api.speakStop,
     speakAudio: (id) => `/api/speak/${encodeURIComponent(id)}`,
     voices: api.voices,
     // Only an admin installs or deletes a voice; the server answers anyone else with 404.

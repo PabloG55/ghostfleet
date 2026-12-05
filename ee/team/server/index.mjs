@@ -496,7 +496,8 @@ async function route(req, res, url) {
   }
   if (p === '/api/speak' && req.method === 'POST') {
     const b = await body(req);
-    const r = voice.plan(b.text, b.more === true, b.voice);
+    if (b.stop === true) return send(res, 200, { ok: true, stopped: voice.stop(b.plan) });
+    const r = voice.plan(b.text, b.more === true, b.voice, { plan: typeof b.plan === 'string' ? b.plan : '', total: Number(b.total) || 0 });
     return r.error ? send(res, 503, { ok: false, text: r.error }) : send(res, 200, { ok: true, ...r });
   }
   if (p.startsWith('/api/speak/') && req.method === 'GET') {

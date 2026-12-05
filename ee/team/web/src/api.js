@@ -47,7 +47,10 @@ export const api = {
     ws.binaryType = 'arraybuffer';
     return ws;
   },
-  speak: (text, voice) => call('POST', '/api/speak', { text, voice }),
+  // A long reply is planned whole at the first tap (web/ui/voice.js): `more` and `plan` say a chunk
+  // continues the one before it, and a stop names the plan whose rest the server drops.
+  speak: (text, voice, opts = {}) => call('POST', '/api/speak', { text, voice, ...opts }),
+  speakStop: (plan) => call('POST', '/api/speak', { stop: true, plan }).catch(() => {}),
   // A 16 kHz WAV of what was said; the text whisper heard in it.
   hear: async (wav) => {
     const res = await fetch('/api/hear', { method: 'POST', headers: { 'X-GFW': '1', 'X-GFW-Lang': lang(), 'Content-Type': 'audio/wav' }, body: wav, credentials: 'same-origin' });

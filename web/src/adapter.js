@@ -188,8 +188,8 @@ export function phoneAdapter({ lock, go, place }) {
   // The sentence audio, as URLs an <audio> can play. The last few are kept and the older ones
   // let go, so a long reply does not pin every sentence it ever spoke in memory.
   const urls = [];
-  async function speakAudio(id) {
-    const buf = await guard(api.speakAudio(id));
+  async function speakAudio(id, plan = '') {
+    const buf = await guard(api.speakAudio(id, plan));
     const url = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
     urls.push(url);
     while (urls.length > 8) { try { URL.revokeObjectURL(urls.shift()); } catch {} }
@@ -288,8 +288,9 @@ export function phoneAdapter({ lock, go, place }) {
                machine: j.machine || null };
     },
     hear: (wav) => guard(api.hear(wav)),
-    speak: async (text) => ({ sentences: await guard(api.speakPlan(text)) }),
+    speak: (text, voice, opts) => guard(api.speakPlan(text, opts)),
     speakAudio,
+    speakStop: (plan) => api.speakStop(plan),
     settings: {
       push: {
         state: () => push.state(t),

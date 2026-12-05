@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: de45978d805b
+// CLIENT-HASH: 6540d3974102
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -544,7 +544,11 @@
 // desk, or the connected app's own switch) where the number keys were, and a digit typed at it
 // answers nothing. A phone on v134 draws the keys, which fleet-answer now refuses with a reason,
 // so it loses a tap and nothing else.
-const VERSION = 'ghostfleet-v135';
+// v136 reads a long reply aloud without stopping between sentences: the whole reply is planned
+// with the machine at the tap, as one plan, the next sentences' audio is fetched while one plays,
+// and a stop tells the machine, so it stops making the rest. A phone on v135 still reads every
+// reply, with the old gaps on a busy machine; the machine answers its requests as before.
+const VERSION = 'ghostfleet-v136';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
