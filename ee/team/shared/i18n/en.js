@@ -330,7 +330,6 @@ export default {
   'usage.week': 'Week',
   'usage.see': 'See Claude usage',
   'usage.wk': 'wk',
-  'board.quiet.one': '{n} quiet',
   // ── project ──
   'project.alsoHere': 'Also looking at this session',
   'project.typing': 'typing…',

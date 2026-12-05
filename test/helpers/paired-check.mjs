@@ -91,7 +91,7 @@ try {
       names: groups.flatMap(x => x.items),
       board: [...document.querySelectorAll('.main .fleet-name')].map(n => n.textContent.replace(/\s+/g, ' ').trim()),
       h1: t('.main h1'),
-      usage: t('.main .usage'),
+      usage: t('.side .usage'),       // the menu's line (the first page is the sea)
       queue: [...document.querySelectorAll('.main .extra-card')].map(c => `${(c.querySelector('h3') || {}).textContent || ''} | ${((c.querySelector('p.muted') || {}).textContent || '').trim()}`),
       tools: [...document.querySelectorAll('.main .tool-tab')].map(n => n.textContent.trim()),
       termWhy: t('.main .term-why'),
@@ -212,7 +212,7 @@ try {
       is(`${at}: ...this machine's projects of the same names are still under this one`, true,
          ['acme-api', 'billing-svc'].every(n => ((s.groups.find(g => /^laptop:/.test(g.host)) || {}).items || []).includes(n)));
       is(`${at}: ...no project is drawn by its address`, false, [...s.names, ...s.board].some(x => /@/.test(x)));
-      // (the board draws the busy fleets; a quiet one waits behind its own toggle)
+      // (the first page draws every project as a fleet, its machine after its name on the flag)
       is(`${at}: ...the board says which machine a remote project is on`, true, s.board.includes('acme-api · vm'));
       is(`${at}: ...and the accounts line says whose each profile is`, true, /laptop · work/.test(s.usage) && /laptop · personal/.test(s.usage));
     });

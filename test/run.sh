@@ -26169,7 +26169,8 @@ if [ -d "$ROOT/web" ]; then
   #   The old client's own features that were rebuilt in web/ui are checked here too, and each
   # was broken on purpose and watched going red:
   #   - Jarvis's proposals on the first page: the list taken out of the home card turned its 4
-  #     rows red; a No that sent a yes turned "what was sent is a no" red — the toast follows the
+  #     rows red (the first page is the sea now, and the rows read the list in the assistant's
+  #     panel, opened from its button); a No that sent a yes turned "what was sent is a no" red — the toast follows the
   #     button, so only the row that reads what the fixture backend recorded can see that one.
   #   - a draft per session (web/ui/drafts.js): the draft not read back when the box mounts
   #     turned 3 rows red, and a send that left the stored draft behind turned 2.
@@ -26339,6 +26340,76 @@ if [ -d "$ROOT/web" ]; then
     done < "$PFIT/out"
   fi
   rm -rf "$PFIT"
+else
+  skip "phone client" "web/ not present"
+fi
+
+group "phone client: the first page is a sea, and every session is on it"
+if [ -d "$ROOT/web" ]; then
+  # ── the sea (web/ui/sea.jsx, sea-layout.js): the project list it replaced, asked of again ─────
+  # test/helpers/sea-check.mjs says what each row is for. The fixture fleet at a phone's size and a
+  # desk's: every project a fleet and every session a named link from the whole sea, boats big
+  # enough to tell apart from there, places that a reload, a project more or a turned phone do not
+  # move, the camera in by a tap or Enter and out by Esc or back, the search (a project, a session,
+  # an accent typed without it, several), the states' counts that keep their words and light and
+  # dim without moving anything, an idle sea that stops in flight, when hidden and under reduced
+  # motion, and what Jarvis waits on a yes for: opened as a sheet by itself over the whole screen,
+  # put away to a button beside the counts that opens it again, and gone with nothing waiting; and
+  # a sleeping boat whose wake fails, saying why in a sheet over the whole screen too. On a phone
+  # the button is short (how many, a word, in the yellow) and the counts' row runs on under a fade:
+  # no count's words cut square, by the row's edge or by the button.
+  #   Watched red, each on a copy of the built client broken one way (sea-check --web <copy>),
+  #   rows red of 117 (of 131, 133, 141 and 143 for the last ones):
+  #   - a boat left undrawn: 14 (every session, the reader's, the Tab stops, the counts).
+  #   - the cell memory ignored: 4 ("...every fleet that was there keeps its cell", and "no fleet
+  #     or boat moves for it": a project more re-settles the rest by hash order).
+  #   - a fleet's offset by chance: 13 (the reload rows, and every row that compares the world).
+  #   - Esc not handled: 2. A zoom with no history entry of its own: 3, and then the helper stops,
+  #     the app having left its own page, which "sea-check ran" below reports.
+  #   - the search folding no accent: 4; a state dimming its own boats: 4; boats in the Tab order
+  #     from far: 2; a boat named without its fleet: 2; a need-you fleet with no glow: 2; a hidden
+  #     page that keeps running: 2; a reduced-motion rule that never matches: 2.
+  #   - a cleared search that leaves the camera on the matches: 2.
+  #   - the flight marked with a class the render rewrites: 6, the sea reading as still mid-flight.
+  #   - the in-flight pause without !important: 2 (the ships' own rule, later, wins).
+  #   - an upright phone laid out wide: 2 ("boats 11px"); the counts without their words: 2; a
+  #     turned phone that keeps the old camera close up: 1.
+  #   - the first page without the proposals (the build before they came back): 10, all of theirs
+  #     but the one with nothing waiting. The page made a paint container: 2, the sheet's scrim
+  #     then covering the page alone ("0,70 393x782", "260,25 1180x875"). The counts not stepping
+  #     aside for the button: 1, on the phone, where the line is full; the desk's has room. The
+  #     wake's sheet drawn inside the sea, where it was first: 2, the same box ("0,70 393x782").
+  #   - the build with the long button on a phone and no fade: 3 ("2 Just finished" cut square at
+  #     the button, "4 Open" at the row's end, and the button's own words, grey, 168 px). The fade
+  #     alone taken away: 1 ("4 Open" cut square); beside the short button the row holds exactly
+  #     two counts, so nothing reaches its end there. The slot as wide as what is in it: 2 ("116
+  #     116 0": with nothing waiting it shrank to nothing). The counts not stepping aside: 2.
+  #   - the places kept under the fleets' names: 2 ("6 kept, names acme-web acme-api ..."), the
+  #     names in storage before the passkey, which the startup group refuses too. No place kept at
+  #     all: 4 ("0 kept", and a desk's reload moving two fleets), so the row cannot pass on an
+  #     empty memory.
+  #   Two breaks never went red, and what that taught is in the helper. A reduced-motion rule
+  #   misspelt "rEduce" still matched (CSS keywords ignore case). The row itself was reading a page
+  #   an earlier row had marked hidden: an open of the address already open differs only after the
+  #   #, which Chrome takes as a jump within the page, so every open now loads a fresh document.
+  #   A list of matches set in the flow pushes nothing at all: the sea is a contained, clipped box
+  #   whose every child is placed absolutely. Its row stays, as the guard on that.
+  #   SKIPPED where there is no Chrome.
+  SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
+  node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
+  searc=$?
+  if grep -q '^#SKIP' "$SEA/out" 2>/dev/null; then
+    skip "the sea" "no chrome to draw it in"
+  else
+    is "sea-check ran"                  "0" "$searc"
+    is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
+    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 125 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$SEA/out"
+  fi
+  rm -rf "$SEA"
 else
   skip "phone client" "web/ not present"
 fi

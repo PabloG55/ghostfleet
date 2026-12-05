@@ -1,0 +1,529 @@
+#!/usr/bin/env node
+// sea-check — the first page is a sea (web/ui/sea.jsx): every project a fleet, every session a
+// boat, a camera that is the only thing that moves. Drawn by a real browser on the fixture fleet,
+// at a phone's size and at a desk's, and asked what a person and a screen reader would ask of it.
+//
+//     node test/helpers/sea-check.mjs [--web <dir>]   # "name <US> want <US> got" rows
+//
+// --web serves another copy of the client (a built one broken on purpose, to watch a row go red)
+// in place of the repo's web/.
+//
+// WHAT EACH PART IS FOR:
+//   - every project a fleet, every session a boat: the sea replaced a list, and a list shows
+//     everything; a sea that drew 9 of 10 boats would look exactly as calm as one that drew 10.
+//     The boats are asked of the page's own data layer (api.js, the module instance the app runs),
+//     so a fixture that grows is counted too.
+//   - a boat is a named link from anywhere: from far the boats are too small to aim at, and the
+//     first version that took them out of the tab order took them out of the reader's reach too.
+//   - places that never move: a fleet's place is its name's (sea-layout.js); the rows reload, add
+//     a project, open a fleet, light a state and search, and ask after each that no fleet moved.
+//   - the camera: a tap, ⏎, Esc and the back button, each asked of the page's history and of the
+//     bar that names the fleet, so a camera that flew without the entry (or the other way) fails.
+//   - the search: a project, a session, a name with an accent typed without it, and several.
+//   - the states' counts: a count that is its boats, a tap that lights them and dims the rest
+//     without moving anything, a second tap that clears it.
+//   - the list's actions, each where it lives now (the PR's inventory).
+//   - motion: running idle, none under reduced motion or with the page hidden. Both directions,
+//     because a sea with no animation at all would pass the second half.
+//
+// The variants reach the page through its own fetch: a script installed before the app runs
+// rewrites the fixture reads for ?sea=more (a project added), ?sea=accent (a project and a
+// session named with accents) and ?sea=need (two sessions that need the owner).
+//   ONE BROWSER AT A TIME, phone then desk: the suite's ceiling is four.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const wi = process.argv.indexOf('--web');
+const WEB = wi > 0 && process.argv[wi + 1] ? path.resolve(process.argv[wi + 1]) : path.join(ROOT, 'web');
+const US = '\x1f';
+const rows = [];
+const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+const skipGroup = (what, why) => rows.push('#SKIP' + US + what + US + why);
+const done = (code = 0) => { console.log(rows.join('\n')); process.exit(code); };
+process.on('uncaughtException', (e) => { console.log(rows.join('\n')); console.error(String(e && e.stack || e)); process.exit(1); });
+
+const INJECT = `(() => {
+  const v = new URLSearchParams(location.search).get('sea') || '';
+  // The fixture where acme-api's sessions are asleep, and one's wake fails (api.js fleet_wake).
+  if (v === 'asleep') { try { localStorage.setItem('gf.fixture', 'grid-asleep.json'); } catch {} }
+  const real = window.fetch.bind(window);
+  const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
+  window.fetch = async (u, o) => {
+    const s = String((u && u.url) || u);
+    // The fixture holds one proposal, and the first page opens it as a sheet by itself: every row
+    // but the ones about it reads the sea with none waiting ('asks' keeps it).
+    if (/fixtures\\/jarvis\\.json/.test(s) && v !== 'asks') return json({ ...await (await real(u, o)).json(), pending: [] });
+    if (/fixtures\\/projects\\.json/.test(s) && (v === 'more' || v === 'accent')) {
+      const j = await (await real(u, o)).json();
+      const base = j.projects.find(p => p.name === 'acme-web') || j.projects[0];
+      const name = v === 'more' ? 'acme-docs' : 'señal';
+      j.projects.push({ ...base, name, socket: 'cf-' + name, path: '/Users/you/gf-demo/' + name });
+      return json(j);
+    }
+    if (/fixtures\\/grid-acme-api\\.json/.test(s) && (v === 'accent' || v === 'need')) {
+      const j = await (await real(u, o)).json();
+      if (v === 'accent') j.cards[j.cards.length - 1].name = 'diseño-api';
+      if (v === 'need') { j.cards[1].status = 'need-you'; j.cards[4].status = 'need-you'; }
+      return json(j);
+    }
+    return real(u, o);
+  };
+})();`;
+
+const sorted = (a) => [...a].sort();
+const byKey = (o) => Object.fromEntries(Object.entries(o).sort(([a], [z]) => (a < z ? -1 : 1)));
+
+let b = null, srv = null;
+try {
+  srv = await serveDir(WEB);
+  for (const [size, opts] of [['phone', { width: 393, height: 852, scale: 2, mobile: true }],
+                              ['desk', { width: 1440, height: 900, scale: 1, mobile: false }]]) {
+    try { b = await launch(opts); }
+    catch (e) {
+      if (/no chrome/i.test(String(e && e.message))) { skipGroup('the sea', 'no chrome to draw it in'); done(0); }
+      throw e;
+    }
+    await b.call('Page.enable', {});
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: INJECT });
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    const until = async (fn, ms = 8000, ...a) => {
+      const end = Date.now() + ms;
+      for (;;) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(80); }
+    };
+    // Opens the first page on a variant, unlocked as a person unlocks it, and waits for the sea to
+    // have every fleet it is going to have (the rollups land one after the other).
+    // Every open is a new document, by way of a blank page: a navigation to the address already
+    // open differs from it only after the #, and Chrome takes that as a jump within the page and
+    // loads nothing. The reduced-motion row read the page a row before had marked hidden, and
+    // said "nothing runs" whatever the reduced-motion rule did.
+    const open = async (variant = '', { keep = false } = {}) => {
+      const url = `${srv.base}/index.html${variant ? `?sea=${variant}` : ''}#/`;
+      const load = async () => { await b.call('Page.navigate', { url: 'about:blank' }); await b.call('Page.navigate', { url }); };
+      await load();
+      if (!keep) { await sleep(300); await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; }); await load(); }
+      await until(() => {
+        const e = [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent));
+        if (e) e.click();
+        return !!document.querySelector('.sea-map .sea-stage:not(.sk) .sea-flag');
+      }, 15000);
+      // Settled: the count of boats has not changed for a moment, and the camera is not flying.
+      let last = -1;
+      for (let i = 0; i < 40; i++) {
+        const n = await b.evaluate(() => document.querySelectorAll('.sea-map a.fboat').length + ':' + document.querySelectorAll('.sea-map .sea-flag').length);
+        if (n === last && !(await b.evaluate(() => document.querySelector('.sea-map[data-moving]')))) break;
+        last = n; await sleep(250);
+      }
+      // A mark on this document: a row that goes "back" can then tell the sea's own entry from
+      // a load of whatever page came before, which also shows a whole sea, from the start.
+      await b.evaluate(() => { window.__seaDoc = 'this page'; return null; });
+    };
+    const samePage = () => b.evaluate(() => window.__seaDoc || 'another page');
+    const state = () => b.evaluate(() => ({
+      near: document.querySelector('.sea-map')?.classList.contains('near') || false,
+      entry: (history.state && history.state.sea) || '',
+      hud: document.querySelector('.sea-hud .sea-hud-name .ellipsis')?.textContent || '',
+    }));
+    // Every fleet's and every boat's place in the world: its own inline left/top, which only the
+    // data writes. A camera move changes the world's transform and nothing here.
+    const places = () => b.evaluate(() => Object.fromEntries([...document.querySelectorAll('.sea-world .sea-flag, .sea-world a.fboat')]
+      .map(el => [`${el.dataset.project}/${el.dataset.session || ''}`, `${el.style.left},${el.style.top}`])));
+    const cells = () => b.evaluate(() => Object.fromEntries([...document.querySelectorAll('.sea-world .sea-fleet')].map(el => [el.dataset.project, el.dataset.cell])));
+    const unmoved = (a, z) => { const moved = Object.keys(a).filter(k => k in z && a[k] !== z[k]); return moved.length ? moved.slice(0, 3).join(', ') : 'none moved'; };
+    const key = async (k, mods = 0) => {
+      const code = { Escape: 27, Enter: 13, Tab: 9 }[k] || (k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0);
+      for (const type of ['keyDown', 'keyUp']) await b.call('Input.dispatchKeyEvent', { type, key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, windowsVirtualKeyCode: code, modifiers: mods, ...(type === 'keyDown' && k === 'Enter' ? { text: '\r' } : {}), ...(type === 'keyDown' && k.length === 1 && !mods ? { text: k } : {}) });
+    };
+    const type = async (text) => {
+      await b.evaluate(() => { const i = document.querySelector('.sea-search'); i.focus(); i.select(); return null; });
+      await b.call('Input.insertText', { text });
+      await sleep(700);                    // the search's own wait (220 ms) and a flight
+      await until(() => !document.querySelector('.sea-map[data-moving]'), 3000);
+    };
+    const running = () => b.evaluate(() => {
+      const m = document.querySelector('.sea-map');
+      return document.getAnimations().filter(a => a.playState === 'running' && a.effect && a.effect.target && m && m.contains(a.effect.target)).length;
+    });
+
+    // ── every project a fleet, every session a boat ─────────────────────────────────────────
+    await open();
+    const want = await b.evaluate(async () => {
+      const api = await import('./api.js');
+      const ps = (await api.getProjects()).projects;
+      const out = { projects: ps.map(p => p.name), boats: [] };
+      for (const p of ps) {
+        const g = await api.getGrid(p.name);
+        for (const c of g.cards || []) out.boats.push({ project: p.name, name: c.name, lead: !!c.lead });
+      }
+      return out;
+    });
+    const fixtureNames = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', 'projects.json'), 'utf8')).projects.map(p => p.name);
+    is(`${size}: the data has the fixture's projects (the rows below ask of something)`, sorted(fixtureNames), sorted(want.projects));
+    is(`${size}: every project is a fleet on the sea`, sorted(want.projects),
+       sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-flag')].map(n => n.dataset.project))));
+    is(`${size}: ...its flag a button named for it`, [],
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-flag')]
+         .filter(n => n.tagName !== 'BUTTON' || !(n.getAttribute('aria-label') || '').startsWith(n.dataset.project)).map(n => n.dataset.project)));
+    is(`${size}: ...and a fleet's size follows its sessions (one boat each)`, 'yes',
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-fleet')].every(f => f.querySelectorAll('a.fboat').length ===
+         Number((/(\d+) sessions?/.exec(f.querySelector('.sea-flag').getAttribute('aria-label')) || [0, 0])[1])) ? 'yes' : 'no'));
+    is(`${size}: the data has sessions to draw`, true, want.boats.length >= 10);
+    is(`${size}: every session is a boat`, sorted(want.boats.map(x => `${x.project}/${x.name}`)),
+       sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat')].map(n => `${n.dataset.project}/${n.dataset.session}`))));
+    is(`${size}: ...each a link to its own chat`, [],
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat')]
+         .filter(n => n.getAttribute('href') !== `#/p/${encodeURIComponent(n.dataset.project)}/s/${encodeURIComponent(n.dataset.session)}`).map(n => n.dataset.session)));
+    // From the whole sea, where the boats take no tap: still in the reader's reach, by name.
+    is(`${size}: ...each named for a reader from the whole sea: its name, its fleet and its state`, [],
+       await b.evaluate((boats) => boats.filter(x => {
+         const n = [...document.querySelectorAll('.sea-world a.fboat')].find(a => a.dataset.project === x.project && a.dataset.session === x.name);
+         if (!n) return true;
+         const l = n.getAttribute('aria-label') || '', cs = getComputedStyle(n);
+         return !l.startsWith(x.lead ? 'lead' : x.name) || !l.includes(x.project) || n.closest('[aria-hidden="true"]') || cs.visibility === 'hidden' || cs.display === 'none' || !n.getClientRects().length;
+       }).map(x => x.name), want.boats));
+    is(`${size}: from the whole sea the camera is far, and a boat takes no Tab stop`, 'far 0',
+       await b.evaluate(() => `${document.querySelector('.sea-map').classList.contains('far') ? 'far' : 'near'} ${[...document.querySelectorAll('a.fboat')].filter(a => a.tabIndex >= 0).length}`));
+    // From the whole sea a boat is big enough to tell its colour from its neighbour's, and no fleet
+    // is fitted off the edge. An upright screen draws the sea upright (sea-layout.js cellCenter):
+    // laid out wide, the fixture's five fleets in two rows were fitted into a band a fifth of a
+    // phone's height, and a boat was drawn eleven pixels long.
+    const wholeSea = () => b.evaluate(() => {
+      const w = Math.min(...[...document.querySelectorAll('.sea-world a.fboat:not(.big) svg')].map(n => n.getBoundingClientRect().width));
+      const v = document.querySelector('.sea-stage').getBoundingClientRect();
+      const off = [...document.querySelectorAll('.sea-world .sea-flag, .sea-world a.fboat')].filter((n) => {
+        const r = n.getBoundingClientRect();
+        return r.left < v.left - 1 || r.right > v.right + 1 || r.top < v.top - 1 || r.bottom > v.bottom + 1;
+      }).length;
+      return `${w >= 20 ? 'boats big enough' : `boats ${Math.round(w)}px`}, ${off ? `${off} off screen` : 'all on screen'}`;
+    });
+    is(`${size}: from the whole sea a boat is drawn at least 20 pixels long, and every fleet is on screen`, 'boats big enough, all on screen', await wholeSea());
+    is(`${size}: each count says its state in words, not by its colour alone`, [],
+       await b.evaluate(() => [...document.querySelectorAll('.sea-chips button')].filter(n => !(n.querySelector('small')?.offsetWidth > 0)).map(n => n.className)));
+    if (size === 'phone') {
+      // Turned on its side, the sea turns with it: the camera is put back on the whole sea, which
+      // still fits, and turned upright again every fleet and boat is where it was.
+      const up = await places(), cu = await cells();
+      await b.viewport(852, 393);
+      await sleep(500); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000); await sleep(200);
+      is('phone: turned on its side, the sea turns and the camera fits it again', 'all on screen', (await wholeSea()).split(', ')[1]);
+      is('phone: ...every fleet keeps its cell', byKey(cu), byKey(await cells()));
+      await b.viewport(393, 852);
+      await sleep(500); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000); await sleep(200);
+      is('phone: ...and turned upright again, every fleet and boat is where it was', 'none moved', unmoved(up, await places()));
+      is('phone: ...with the whole sea in view', 'boats big enough, all on screen', await wholeSea());
+      // Close up, turned: the fleet moved with the sea, and the camera goes where the fleet went,
+      // exactly where a tap on it at that size puts it. (From the whole sea an untouched camera
+      // follows the fleets by itself, so the rows above pass without the turn's own refit; and
+      // "the fleet is in view" passed too, the old camera happening to frame the moved fleet.)
+      const camAt = () => b.evaluate(() => `${document.querySelector('.sea-hud .sea-hud-name .ellipsis')?.textContent || 'no fleet'} ${document.querySelector('.sea-world').style.transform}`);
+      const goIn = async () => {
+        await b.evaluate(() => { document.querySelector('.sea-flag[data-project="acme-api"]').click(); return null; });
+        await sleep(200); await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+      };
+      const settle = async () => { await sleep(500); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000); await sleep(200); };
+      await goIn();
+      const upright = await camAt();
+      await b.viewport(852, 393); await settle();
+      const turned = await camAt();
+      await b.viewport(393, 852); await settle();
+      is('phone: close up and turned there and back, the camera is where it was', upright, await camAt());
+      await b.viewport(852, 393);
+      await open(); await goIn();
+      is('phone: turned close up, the camera is where a tap on that fleet puts it at that size', await camAt(), turned);
+      await b.viewport(393, 852);
+      await open();
+    }
+
+    // ── places that never move ──────────────────────────────────────────────────────────────
+    const p0 = await places(), c0 = await cells();
+    await b.evaluate(() => location.reload());
+    await open('', { keep: true });
+    is(`${size}: after a reload every fleet and boat stands where it stood`, 'none moved', unmoved(p0, await places()));
+    is(`${size}: ...in the same places on the sea`, c0, await cells());
+    // The same browser, a project more: the cells this browser gave are kept (sea-layout.js
+    // place(names, memory)), so the newcomer settles around them. Opened WITHOUT clearing the
+    // storage, which is the memory; a fresh browser lays out the new set from scratch.
+    await open('more', { keep: true });
+    const c1 = await cells(), p1 = await places();
+    is(`${size}: a project added is a fleet`, true, !!c1['acme-docs']);
+    is(`${size}: ...every fleet that was there keeps its cell`, c0, Object.fromEntries(Object.keys(c0).map(k => [k, c1[k]])));
+    is(`${size}: ...and no fleet or boat moves for it`, 'none moved', unmoved(p0, p1));
+    is(`${size}: ...which takes a place of its own`, 'free', c1['acme-docs'] && !Object.entries(c1).some(([k, v]) => k !== 'acme-docs' && v === c1['acme-docs']) ? 'free' : `shares ${c1['acme-docs']}`);
+    // The memory those places come from is written in the clear, before the passkey: it holds a
+    // place for every fleet and the name of none (sea.jsx keyOf; src/listcache.js seals the list).
+    is(`${size}: ...the places this browser keeps are one per fleet, and name none of them`, `${Object.keys(c1).length} kept, no name`,
+      await b.evaluate((names) => {
+        let kept = {};
+        try { kept = JSON.parse(localStorage.getItem('gf.sea.at') || '{}'); } catch {}
+        const text = JSON.stringify(kept), named = names.filter(n => text.includes(n));
+        return `${Object.keys(kept).length} kept, ${named.length ? `names ${named.join(' ')}` : 'no name'}`;
+      }, Object.keys(c1)));
+
+    // ── the camera: in by a tap or ⏎, back by Esc or back ───────────────────────────────────
+    await open();
+    const flag = (p) => b.evaluate((x) => { document.querySelector(`.sea-flag[data-project="${x}"]`)?.click(); return null; }, p);
+    // Partway through the flight (420 ms), after the render the tap set off: the sea says it is
+    // flying, and the boats hold their bob while the camera moves.
+    const mid = await b.evaluate(async () => {
+      document.querySelector('.sea-flag[data-project="acme-api"]').click();
+      await new Promise(r => setTimeout(r, 150));
+      const m = document.querySelector('.sea-map');
+      const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
+      return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
+    });
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', mid);
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    let s = await state();
+    is(`${size}: a tap on a fleet's flag flies the camera to it`, { near: true, entry: 'acme-api', hud: 'acme-api' }, s);
+    is(`${size}: ...close up, its boats take a Tab stop each`, want.boats.filter(x => x.project === 'acme-api').length,
+       await b.evaluate(() => [...document.querySelectorAll('a.fboat[data-project="acme-api"]')].filter(a => a.tabIndex === 0).length));
+    is(`${size}: ...and the bar under the search opens its project`, '#/p/acme-api',
+       await b.evaluate(() => document.querySelector('.sea-hud a.sea-open')?.getAttribute('href') || ''));
+    is(`${size}: ...the world under the camera did not move`, 'none moved', unmoved(p0, await places()));
+    await b.evaluate(() => { document.activeElement?.blur(); return null; });
+    await key('Escape');
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.far'), 3000);
+    is(`${size}: Esc comes back to the whole sea, and leaves its entry`, { near: false, entry: '', hud: '' }, await state());
+    is(`${size}: ...an entry of the sea's own, so the page is the one it was`, 'this page', await samePage());
+    // Gone back past the page (no entry of its own): the rows below need a sea to ask, so it is
+    // opened again rather than every later row failing on a blank page.
+    if (await samePage() !== 'this page') await open();
+    await b.evaluate(() => { document.querySelector('.sea-flag[data-project="toolbox"]').focus(); return null; });
+    await key('Enter');
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    is(`${size}: ⏎ on a focused flag flies in too`, { near: true, entry: 'toolbox', hud: 'toolbox' }, await state());
+    await b.evaluate(() => { history.back(); return null; });
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.far'), 3000);
+    is(`${size}: ...and the back button comes back`, { near: false, entry: '', hud: '' }, await state());
+    is(`${size}: ...without leaving the page`, 'this page', await samePage());
+    if (await samePage() !== 'this page') await open();
+
+    // ── the search ──────────────────────────────────────────────────────────────────────────
+    const whole = await b.evaluate(() => document.querySelector('.sea-world').style.transform);
+    await type('toolbox');
+    is(`${size}: the search finds a project, and flies to it`, { near: true, entry: 'toolbox', hud: 'toolbox' }, await state());
+    await type('api-fix');
+    is(`${size}: ...a session, ringed in its fleet`, 'acme-api acme-api/api-fix',
+       `${(await state()).entry} ${await b.evaluate(() => { const f = document.querySelector('a.fboat.found'); return f ? `${f.dataset.project}/${f.dataset.session}` : 'none'; })}`);
+    const st0 = await b.evaluate(() => { const r = document.querySelector('.sea-stage').getBoundingClientRect(); return `${r.top},${r.height}`; });
+    await type('ACME');
+    is(`${size}: ...several, as a list over the map, any case`, ['acme-api', 'acme-web'],
+       sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-found .sea-hit .grow')].map(n => n.textContent.trim()))));
+    is(`${size}: ...a list that pushes nothing`, st0,
+       await b.evaluate(() => { const r = document.querySelector('.sea-stage').getBoundingClientRect(); return `${r.top},${r.height}`; }));
+    is(`${size}: ...and a reader is told how many`, '2 matches', await b.evaluate(() => document.querySelector('.sea-sr')?.textContent || ''));
+    await b.evaluate(() => { const i = document.querySelector('.sea-search'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); return null; });
+    await sleep(200);
+    await until(() => !document.querySelector('.sea-map[data-moving]'), 3000);
+    // Several matches are framed together, with no entry of their own: the words gone, the
+    // camera goes back to the whole sea rather than staying on what they found.
+    is(`${size}: ...and cleared, the camera is back on the whole sea`, whole,
+       await b.evaluate(() => document.querySelector('.sea-world').style.transform));
+    await open('accent');
+    await type('senal');
+    is(`${size}: a name typed without its accent finds it`, 'señal', (await state()).entry);
+    await type('DISENO');
+    is(`${size}: ...a session's too, any case`, 'acme-api/diseño-api',
+       await b.evaluate(() => { const f = document.querySelector('a.fboat.found'); return f ? `${f.dataset.project}/${f.dataset.session}` : 'none'; }));
+
+    // ── the states' counts: lit, dimmed, cleared ────────────────────────────────────────────
+    await open();
+    const chips = await b.evaluate(() => [...document.querySelectorAll('.sea-chips button')].map(c => ({
+      look: ([...c.classList].find(k => k.startsWith('lk-')) || '').slice(3), n: Number((/^\d+/.exec(c.getAttribute('aria-label') || '') || [-1])[0]),
+      boats: document.querySelectorAll(`a.fboat.${[...c.classList].find(k => k.startsWith('lk-'))}`).length })));
+    is(`${size}: there are states to count`, true, chips.length >= 2);
+    is(`${size}: each state's count is its boats`, chips.map(c => `${c.look} ${c.boats}`), chips.map(c => `${c.look} ${c.n}`));
+    const pick = chips.find(c => c.look === 'work') || chips[0];
+    const total = want.boats.length;
+    const pAt = await places(), camAt = await b.evaluate(() => document.querySelector('.sea-world').style.transform);
+    await b.evaluate((lk) => { document.querySelector(`.sea-chips button.lk-${lk}`).click(); return null; }, pick.look);
+    await sleep(300);
+    const lit = await b.evaluate((lk) => ({
+      lit: [...document.querySelectorAll('a.fboat.lit')].map(a => [...a.classList].includes(`lk-${lk}`) ? lk : 'other'),
+      dim: [...document.querySelectorAll('a.fboat.dim')].filter(a => ![...a.classList].includes(`lk-${lk}`)).length,
+      pressed: document.querySelector(`.sea-chips button.lk-${lk}`).getAttribute('aria-pressed'),
+      cam: document.querySelector('.sea-world').style.transform,
+    }), pick.look);
+    is(`${size}: a tap on a count lights that state's boats, and only those`, Array(pick.n).fill(pick.look), lit.lit);
+    is(`${size}: ...and dims the rest`, total - pick.n, lit.dim);
+    is(`${size}: ...says it is pressed`, 'true', lit.pressed);
+    is(`${size}: ...and moves nothing: not a boat, not the camera`, `none moved ${camAt}`, `${unmoved(pAt, await places())} ${lit.cam}`);
+    await b.evaluate((lk) => { document.querySelector(`.sea-chips button.lk-${lk}`).click(); return null; }, pick.look);
+    await sleep(300);
+    is(`${size}: a second tap clears it`, '0 0 false',
+       await b.evaluate((lk) => `${document.querySelectorAll('a.fboat.lit').length} ${document.querySelectorAll('a.fboat.dim').length} ${document.querySelector(`.sea-chips button.lk-${lk}`).getAttribute('aria-pressed')}`, pick.look));
+
+    // ── a fleet that needs the owner, seen from far ─────────────────────────────────────────
+    await open('need');
+    is(`${size}: a fleet that needs the owner glows, flares and says how many, from the whole sea`, 'acme-api glow flare 2',
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-fleet.need')].map(f =>
+         `${f.dataset.project} ${f.querySelector('.sea-glow') ? 'glow' : '-'} ${f.querySelector('.flag-flare') ? 'flare' : '-'} ${f.querySelector('.flag-need')?.textContent || '-'}`).join(' | ')));
+    is(`${size}: ...and says so to a reader`, true, await b.evaluate(() => /2 need you/.test(document.querySelector('.sea-flag[data-project="acme-api"]')?.getAttribute('aria-label') || '')));
+    is(`${size}: ...a fleet that does not, none of it`, 0, await b.evaluate(() => document.querySelectorAll('.sea-fleet:not(.need) .sea-glow, .sea-fleet:not(.need) .flag-flare').length));
+
+    // ── the counts' row ends in a fade, never a word cut by a box ───────────────────────────
+    // A phone's line holds three counts at most, and the row scrolls sideways for the rest. What
+    // shows of each count is the question: one that stops before the row ends is whole, one that
+    // runs past the end must run on under a fade (more this way), and none may lie under the
+    // proposals' button. "Just fin" cut square by the button, and the next count hidden behind
+    // it, read as a broken screen. THE FADE IS ASKED OF THE STYLE, a mask whose last stop is
+    // clear at the right, so a row that fades only its left does not pass for one that fades its
+    // right.
+    const cuts = () => b.evaluate(() => {
+      const row = document.querySelector('.sea-chips');
+      if (!row) return 'no row';
+      const R = row.getBoundingClientRect();
+      const btn = document.querySelector('.sea-page > .proposal-slot .proposal-return');
+      const B = btn && btn.getClientRects().length ? btn.getBoundingClientRect() : null;
+      const cs = getComputedStyle(row);
+      const fades = /^linear-gradient\(to right, .*rgba\(0, 0, 0, 0\)\)$/.test(String(cs.maskImage || cs.webkitMaskImage || 'none').trim());
+      const bad = [];
+      for (const c of row.querySelectorAll('.lg')) {
+        const q = c.getBoundingClientRect(), word = c.textContent.replace(/\s+/g, ' ').trim();
+        if (q.left >= R.right - 1 || q.right <= R.left + 1) continue;     // scrolled out of sight
+        if (B && Math.min(q.right, R.right) > B.left && q.left < B.right && q.bottom > B.top && q.top < B.bottom) bad.push(`"${word}" under the button`);
+        else if (q.right > R.right + 1 && !fades) bad.push(`"${word}" cut square at ${Math.round(R.right)}`);
+      }
+      return bad.join(', ') || 'none cut';
+    });
+    is(`${size}: a count that runs past the end of its row runs on under a fade, never cut square`, 'none cut', await cuts());
+
+    // ── the list's actions, where each lives now ────────────────────────────────────────────
+    await open();
+    is(`${size}: the assistant is a row of the menu on the first page too, and opens its panel over the sea`, true,
+      await b.evaluate(() => { document.querySelector('.side .as-entry')?.click(); return null; }) ?? !!(await until(() => !!document.querySelector('.assistant .console input'), 5000)));
+    await b.evaluate(() => { document.querySelector('.assistant .as-head .x')?.click(); return null; });
+    await until(() => !document.querySelector('.assistant'), 3000);
+    is(`${size}: the accounts line is in the menu`, true, await b.evaluate(() => !!document.querySelector('nav.side .usage')));
+    is(`${size}: nothing of the list is left`, 0, await b.evaluate(() => document.querySelectorAll('.board, .home-agent, .quiet-toggle').length));
+    await b.evaluate(() => { document.querySelector('a.fboat[data-session="api-fix"]').focus(); return null; });
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    is(`${size}: a boat's card shows on focus (the ship tip), as it did on the list`, true, !!(await until(() => !!document.querySelector('.ship-tip'), 2000)));
+    is(`${size}: ...and focusing a boat flies to its fleet`, 'acme-api', (await state()).entry);
+    if (size === 'desk') {
+      await b.evaluate(() => { document.querySelector('.sea-flag[data-project="acme-api"]').focus(); return null; });
+      await key('s', 2);
+      is('desk: Ctrl-s on a fleet opens its project page', '#/p/acme-api', await until(() => /^#\/p\/[^/]+$/.test(location.hash) && location.hash, 3000));
+      await open();
+      await b.evaluate(() => { document.activeElement?.blur(); return null; });
+      await key('1');
+      is('desk: 1 opens the first project\'s lead', true, !!(await until(() => /^#\/p\/[^/]+\/s\/[^/]+$/.test(location.hash), 3000)));
+      // Tab reads as the eye does: the search, the counts, then the fleets.
+      await open();
+      await b.evaluate(() => { document.querySelector('.sea-chips button:last-child').focus(); return null; });
+      await key('Tab');
+      is('desk: Tab goes from the counts to the fleets', 'sea-flag', await b.evaluate(() => document.activeElement?.className || ''));
+    }
+
+    // ── motion ──────────────────────────────────────────────────────────────────────────────
+    await open('need');
+    await sleep(600);
+    const idle = await running();
+    is(`${size}: idle, the sea moves (the water, the stars, the boats, the flare)`, true, idle > 0 || idle);
+    await b.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      return null;
+    });
+    await sleep(200);
+    is(`${size}: ...hidden, nothing on it runs`, 0, await running());
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await open('need');
+    await sleep(600);
+    is(`${size}: under reduced motion nothing runs`, 0, await running());
+    await flag('acme-api');
+    await sleep(120);
+    is(`${size}: ...and a tap still goes in, as a cut`, { near: true, entry: 'acme-api', hud: 'acme-api' }, await state());
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+    // ── what Jarvis waits on a yes for, raised on the first page ────────────────────────────
+    // A raised thing opens as a sheet, by itself, wherever it is raised; the first page is where
+    // the owner answers Jarvis, so a proposal that waits opens there without a tap, the sheet the
+    // assistant's panel draws too (assistant.jsx Proposals). OVER THE WHOLE SCREEN: drawn inside
+    // the sea, a sheet would be boxed by it (its paint containment makes it the box a fixed
+    // element is placed in) and stacked under the bar, so the scrim's size is asked, not its being.
+    const asks = () => b.evaluate(() => {
+      const slot = document.querySelector('.sea-page > .proposal-slot');
+      const d = slot?.querySelector('[role=dialog]'), sc = d?.closest('.scrim'), back = slot?.querySelector('.proposal-return');
+      const r = sc?.getBoundingClientRect();
+      return { sheet: d ? (d.textContent.match(/K7Q2/) || ['no id'])[0] : 'no sheet',
+               screen: r ? `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}` : '',
+               back: !!back && back.getClientRects().length > 0 };
+    });
+    const screen = await b.evaluate(() => `0,0 ${innerWidth}x${innerHeight}`);
+    await open('asks');
+    await until(() => !!document.querySelector('.sea-page > .proposal-slot [role=dialog]'), 8000);
+    const slotW = () => b.evaluate(() => { const n = document.querySelector('.sea-page > .proposal-slot'); return n ? Math.round(n.getBoundingClientRect().width) : 'no slot'; });
+    const slotWs = [await slotW()];
+    let a = await asks();
+    is(`${size}: a proposal waiting on a yes opens its sheet on the first page, by itself`, 'K7Q2', a.sheet);
+    is(`${size}: ...over the whole screen, as a sheet is everywhere`, screen, a.screen);
+    await b.evaluate(() => { document.querySelector('.sea-page > .proposal-slot .modal .x')?.click(); return null; });
+    await until(() => !document.querySelector('.sea-page > .proposal-slot [role=dialog]'), 3000);
+    a = await asks();
+    is(`${size}: ...its close puts it away, and the way back to it stays on the page`, 'no sheet true', `${a.sheet} ${a.back}`);
+    slotWs.push(await slotW());
+    // ON A PHONE THE BUTTON IS SHORT, how many wait and a word, in the yellow of needing the owner;
+    // its name is the whole of it, which a reader hears. A desk has the room for the words.
+    is(`${size}: ...on a phone short, how many and a word, in the yellow; named in full`,
+       size === 'phone' ? '1 · Answer | Answer the request | 120 or less | yellow' : 'Answer the request | Answer the request',
+       await b.evaluate((phone) => {
+         const n = document.querySelector('.sea-page > .proposal-slot .proposal-return');
+         if (!n) return 'no button';
+         const probe = document.createElement('i'); probe.style.color = 'var(--yellow)'; document.body.append(probe);
+         const yellow = getComputedStyle(probe).color; probe.remove();
+         const w = n.getBoundingClientRect().width, said = n.innerText.replace(/\s+/g, ' ').trim();
+         const name = n.getAttribute('aria-label') || n.textContent.replace(/\s+/g, ' ').trim();
+         return phone ? `${said} | ${name} | ${w <= 120 ? '120 or less' : `${Math.round(w)} px`} | ${getComputedStyle(n).color === yellow ? 'yellow' : getComputedStyle(n).color}` : `${said} | ${name}`;
+       }, size === 'phone'));
+    is(`${size}: ...and no count's words are cut by it: each ends before it, or runs on under the row's fade`, 'none cut', await cuts());
+    is(`${size}: ...a button that covers none of the search or its counts`, 'clear', await b.evaluate(() => {
+      const r = document.querySelector('.sea-page > .proposal-slot .proposal-return')?.getBoundingClientRect();
+      if (!r) return 'no button';
+      // What shows of each: a count past the end of its row is scrolled out of it, not under the
+      // button, so a count is measured as far as its row shows it.
+      const row = document.querySelector('.sea-chips')?.getBoundingClientRect();
+      const hit = [...document.querySelectorAll('.sea-find, .sea-chips .lg')].find(n => {
+        const q = n.getBoundingClientRect(), right = n.matches('.lg') && row ? Math.min(q.right, row.right) : q.right;
+        return right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom;
+      });
+      return hit ? `covers ${hit.className}` : 'clear';
+    }));
+    await b.evaluate(() => { document.querySelector('.sea-page > .proposal-slot .proposal-return')?.click(); return null; });
+    is(`${size}: ...and opens it again`, 'K7Q2', (await until(() => !!document.querySelector('.sea-page > .proposal-slot [role=dialog]'), 3000)) && (await asks()).sheet);
+    await b.evaluate(() => { document.querySelector('.sea-page > .proposal-slot .modal .x')?.click(); return null; });
+    await until(() => !document.querySelector('.sea-page > .proposal-slot [role=dialog]'), 3000);
+    await b.evaluate(() => { document.querySelector('.side .as-entry')?.click(); return null; });
+    is(`${size}: ...and the assistant's panel lists it too`, true, !!(await until(() => !!document.querySelector('.assistant .proposal-return'), 5000)));
+    await b.evaluate(() => { document.querySelector('.assistant .as-head .x')?.click(); return null; });
+    await open();
+    await sleep(800);
+    a = await asks();
+    is(`${size}: with nothing waiting, the first page has no sheet and no button`, 'no sheet false', `${a.sheet} ${a.back}`);
+    // THE SLOT KEEPS ITS WIDTH, the button in it or not, so nothing beside it moves when one comes
+    // or goes: with the sheet open, with the button, and with nothing waiting.
+    slotWs.push(await slotW());
+    is(`${size}: ...and the slot keeps its width, the sheet open, the button there, or nothing waiting`, `${slotWs[1]} ${slotWs[1]} ${slotWs[1]}`, slotWs.join(' '));
+
+    // ── a wake that fails says why, over the whole screen too ─────────────────────────────────
+    // A sleeping boat wakes before it opens (wake.jsx), and one whose wake fails says why in a
+    // sheet: csv-export's, whose folder went with its merge in the asleep fixture. The sea draws
+    // that sheet, and drawn inside its box it was boxed as the proposals' would be (above).
+    await open('asleep');
+    await b.evaluate(() => { [...document.querySelectorAll('.fboat')].find(n => /^csv-export,/.test(n.getAttribute('aria-label') || ''))?.click(); return null; });
+    is(`${size}: a sleeping boat whose wake fails says why in a sheet over the whole screen`, screen, await until(() => {
+      const d = [...document.querySelectorAll('[role=dialog]')].find(n => /csv-export/.test(n.textContent));
+      const r = d?.closest('.scrim')?.getBoundingClientRect();
+      return r && `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+    }, 6000));
+
+    await b.close(); b = null;
+  }
+} finally {
+  if (b) await b.close().catch(() => {});
+  if (srv) srv.close();
+}
+done(0);
