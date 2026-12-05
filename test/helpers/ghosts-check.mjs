@@ -921,6 +921,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await sleep(400);
       return { up, opened, at40, closed: await seen(), gone: await browser.evaluate(() => !document.querySelector('.scrim')) };
     };
+    // Motion asked for, not assumed: the macOS runner's Chrome reports reduced motion, and under it
+    // these two rows read nothing moving, which is the next row's answer and not theirs.
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const moved = await arrival('The venue confirmed the head count.');
     is("Ghosts motion: a ghost's answer landing in its open chat comes in as an arrival (ai-in)",
        [true, true], [/\benter\b/.test(moved.cls), moved.ran.includes('ai-in')]);
