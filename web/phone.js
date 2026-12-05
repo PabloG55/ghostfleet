@@ -10265,9 +10265,10 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	const [, outboxTick] = d(0);
 	h(() => onOutbox(() => outboxTick((n) => n + 1)), []);
 	const statusNow = A("unknown");
+	const turnOver = A(0);
 	const quietRef = A(quiet);
 	quietRef.current = quiet;
-	const tr = useTranscript(fleet, project, name, () => !quietRef.current && (statusNow.current === "working" || statusNow.current === "starting" || Date.now() - sentAt.current < 12e4));
+	const tr = useTranscript(fleet, project, name, () => !quietRef.current && (statusNow.current === "working" || statusNow.current === "starting" || Date.now() - sentAt.current < 12e4 || Date.now() - turnOver.current < SHIP_WAIT_MS));
 	const lastPane = A({
 		at: 0,
 		data: null
@@ -10290,6 +10291,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		return () => clearInterval(iv);
 	}, [project, name]);
 	const st = card ? statusOf(card) : tr.page?.status || "unknown";
+	const inTurn = (x) => x === "working" || x === "starting";
+	if (inTurn(statusNow.current) && !inTurn(st)) turnOver.current = Date.now();
 	statusNow.current = st;
 	const shaped = waiting && !card;
 	const owner = card?.owner || tr.page?.owner || null;

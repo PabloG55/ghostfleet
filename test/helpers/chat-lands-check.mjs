@@ -708,6 +708,10 @@ const SCENARIOS = [
   ['arrives-late', async ({ b, st, has, say }) => {
     st.answered = true;
     is('arrives-late: the agent at work is its ship', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
+    // the moment the client drew the turn as over, on the page's own clock: what the ship's wait counts from
+    await b.evaluate(() => { const t = window.__turn = { end: 0 };
+      new MutationObserver(() => { if (!t.end && !document.querySelector('.chat .thinking .sr')) t.end = performance.now(); })
+        .observe(document.querySelector('.chat'), { subtree: true, childList: true }); });
     st.cardStatus = 'ready';
     const ended = await until(() => b.evaluate(() => !document.querySelector('.chat .thinking .sr')), 8000);
     await sleep(1000);
@@ -719,12 +723,46 @@ const SCENARIOS = [
         if (!log.gone && !document.querySelector('.chat .thinking-ship')) log.gone = performance.now();
       }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     });
+    // CHAT_LANDS_SAY_LAG=1500: the answer is said later still, as on a runner slow to get here.
+    if (+process.env.CHAT_LANDS_SAY_LAG) await sleep(+process.env.CHAT_LANDS_SAY_LAG);
     say(REPLY);
+    // THE ANSWER IS READ WHEN IT IS SAID, NOT ON THE POLL'S NEXT BEAT. A macOS runner said it after
+    // the one read due near +2 s, and the next came at the idle pace, at +7 s, with the ship gone at
+    // +4.2 s (CHAT_LANDS_SAY_LAG=1600 with CHAT_LANDS_NO_NUDGE=1 reproduces that on the old client).
+    // The pace is the client's bug and waits-live is its row. Even at the live pace, the beat after
+    // +2 s falls near +4 s, a coin toss against the ship's own 4 s on a runner that slow, and the
+    // beat is not what this row is about. So the read is asked for at once, by the path the app
+    // already reads on (a focus), and the margin is the rest of the 4 s rather than none.
+    if (!process.env.CHAT_LANDS_NO_NUDGE) await b.evaluate(() => dispatchEvent(new Event('focus')));
     is('arrives-late: the answer appears', true, !!(await until(() => has(REPLY), 9000)));
     await sleep(800);
     const log = await b.evaluate(() => window.__late);
-    is('arrives-late: ...with the ship still there to hand over to it', true, !!log.reply && log.gone !== -1 && (!log.gone || log.gone >= log.reply));
+    // said with the timeline when it fails: the answer and the ship's going, from the turn's end
+    const when = await b.evaluate(() => { const e = window.__turn.end, L = window.__late;
+      return `answer +${Math.round(L.reply - e)} ms, ship gone ${L.gone > 0 ? `+${Math.round(L.gone - e)} ms` : L.gone ? 'before it was said' : 'not yet'}`; });
+    is('arrives-late: ...with the ship still there to hand over to it', true, !!log.reply && log.gone !== -1 && (!log.gone || log.gone >= log.reply) ? true : when);
     is('arrives-late: ...which then sails', false, await b.evaluate(() => !!document.querySelector('.chat .thinking-ship')));
+  }],
+  // ...and while it waits, the chat is read at the live pace. It fell to the idle one (5 s) the moment
+  // the turn was read as over, so a ship that waits 4 s was waiting on a read due after it had gone:
+  // with the answer said a little late, it came in at +7 s and the ship had left at +4.2 s. Counted on
+  // the page's own clock from the turn being drawn as over: two reads in the 4 s at the live pace,
+  // one at the idle. No answer is ever said here, so the wait runs out, and the ship has to go.
+  ['waits-live', async ({ b, st }) => {
+    st.answered = true;
+    is('waits-live: the agent at work is its ship', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
+    await b.evaluate(() => { const t = window.__turn = { end: 0 };
+      new MutationObserver(() => { if (!t.end && !document.querySelector('.chat .thinking .sr')) { t.end = performance.now(); performance.clearResourceTimings(); } })
+        .observe(document.querySelector('.chat'), { subtree: true, childList: true }); });
+    st.cardStatus = 'ready';
+    const ended = await until(() => b.evaluate(() => !!window.__turn.end), 8000);
+    await sleep(4300);
+    const reads = await b.evaluate(() => { const e = window.__turn.end;
+      return performance.getEntriesByType('resource').filter(x => /\/api\/session\b/.test(x.name)).map(x => Math.round(x.startTime - e)).filter(t => t >= 0 && t < 4000); });
+    is('waits-live: while the ship waits for its answer, the chat is read at the live pace', true,
+      !!ended && reads.length >= 2 ? true : `${reads.length} read(s) in the 4 s, at +${reads.join(', +')} ms`);
+    is('waits-live: ...and with no answer by the end of the wait, the ship goes', true,
+      !!(await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 3000)));
   }],
   // ...and to a person who asked for less motion it is simply there, the ship gone with the turn.
   ['arrives-reduced', async ({ b, st, has, say }) => {

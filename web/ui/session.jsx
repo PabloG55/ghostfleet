@@ -727,9 +727,16 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const [, outboxTick] = useState(0);
   useEffect(() => onOutbox(() => outboxTick(n => n + 1)), []);
   const statusNow = useRef('unknown');
+  // A SHIP WAITING FOR ITS ANSWER IS AN ANSWER OWED. The chat read at the idle pace (5 s) from the
+  // moment the turn was read as over, while the ship waits 4 s for the answer: an answer that missed
+  // the one read already due came 5 s later, with the ship long gone, which is the very jump the
+  // ship waits to prevent (measured: answer at +7 s, the ship gone at +4.2 s). So the pace stays live
+  // for as long as the ship can wait.
+  const turnOver = useRef(0);
   const quietRef = useRef(quiet); quietRef.current = quiet;
   const tr = useTranscript(fleet, project, name, () => !quietRef.current &&
-    (statusNow.current === 'working' || statusNow.current === 'starting' || Date.now() - sentAt.current < 120000));
+    (statusNow.current === 'working' || statusNow.current === 'starting' || Date.now() - sentAt.current < 120000
+      || Date.now() - turnOver.current < SHIP_WAIT_MS));
   const lastPane = useRef({ at: 0, data: null });
   const pane = usePoll(async () => {
     const was = lastPane.current;
@@ -745,6 +752,8 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   }, [project, name]);
 
   const st = card ? statusOf(card) : (tr.page?.status || 'unknown');
+  const inTurn = (x) => x === 'working' || x === 'starting';
+  if (inTurn(statusNow.current) && !inTurn(st)) turnOver.current = Date.now();
   statusNow.current = st;
   // THE HEADER IS A SHAPE UNTIL THE CARD LANDS, its controls included. With no card the state
   // above is the conversation's own read, which can land first: a working session then drew
