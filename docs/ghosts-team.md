@@ -390,6 +390,34 @@ npx ghostfleet-cli uninstall                # removes the units, the table, the 
 `npx ghostfleet-cli` with no argument is still the one-person install, as before. `install` and
 `uninstall` are the company install, and on macOS they say so and stop.
 
+### The first checks on a real VM
+
+What no test here can do, run once by a person on the first real install:
+
+1. **A real passkey over HTTPS**, signing up on a phone and signing in on a laptop.
+2. **Connect Claude with a real account**, from a real space: Settings → Claude account → Connect.
+3. **DNS from inside a space.** The table drops every private and link-local destination from a
+   space's bridge, and Docker's embedded DNS forwards a space's lookups from the space's own
+   network namespace. On a cloud VM whose resolver sits at a private or link-local address (a
+   VPC resolver at `10.x`, or `169.254.169.254`), every lookup is dropped and the space has no
+   internet at all. Check it:
+
+   ```bash
+   sudo docker ps --filter label=ghostfleet.team=1 --format '{{.Names}}'   # gfc-<id>, one per person
+   sudo docker exec gfc-<id> getent hosts api.anthropic.com                # must print an address
+   ```
+
+   If it prints nothing, find the VM's resolver (`resolvectl dns`, or the `nameserver` lines in
+   `/run/systemd/resolve/resolv.conf`) and let the spaces reach that one address on port 53 only:
+
+   ```bash
+   sudo nft insert rule inet ghostfleet_team forward iifname "gft*" ip daddr 10.0.0.2 \
+     meta l4proto { udp, tcp } th dport 53 accept                         # 10.0.0.2: your resolver
+   ```
+
+   `insert` puts it ahead of the drops. It lasts until the table is next loaded (a reboot, or a
+   re-install), so making a resolver allowance part of the installer's answers is a follow-up.
+
 ## Proof
 
 The rows, and where each runs:
@@ -407,4 +435,4 @@ The rows, and where each runs:
 
 The rig rows need Docker and a privileged container, which CI's runners are not set up for; they
 are run by hand, and the PR says what they printed. A real Claude login cannot run anywhere but
-by a person: the one manual step is in the PR.
+by a person: it is in [the first checks on a real VM](#the-first-checks-on-a-real-vm).
