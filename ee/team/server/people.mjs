@@ -409,7 +409,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     }
 
     // Everything below is a signed-in person's.
-    const mine = p === '/api/me/space' || p.startsWith('/api/space/login/') || p.startsWith('/api/admin/people') ||
+    const mine = p === '/api/me/space' || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
       p.startsWith('/api/admin/invites') || p === '/api/admin/company-key' ||
       ['/api/admin/users', '/api/admin/users/reset', '/api/admin/users/update'].includes(p);
     if (!mine) return false;
@@ -420,6 +420,18 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
 
     // Which account Claude works on is said here too, so Settings can say "nothing to connect".
     if (p === '/api/me/space' && m === 'GET') { send(res, 200, { ok: true, ...(await ensureSpace(me)), ai: aiMode() }); return true; }
+
+    // The setting-up screen's question, in --demo only. On a real server the relay answers it
+    // (spaces.mjs route(), ready = the space's gate answered its health check); the demo has no
+    // gate to ask, so ready is the pretend space being up, which comes a few seconds after it
+    // was created, as on a first real start. A creating space is reported running-but-not-ready,
+    // the one state the relay's enum has for it.
+    if (p === '/api/space/state' && m === 'GET') {
+      const s = await spaces.status(me.id).catch(() => ({ state: 'absent' }));
+      const up = s.state === 'running';
+      send(res, 200, { ok: true, state: s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up });
+      return true;
+    }
 
     // Connect Claude: the signed-in person's own gate, and only theirs.
     if (p === '/api/space/login/start' && m === 'POST') {

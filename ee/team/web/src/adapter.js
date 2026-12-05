@@ -27,7 +27,43 @@ export function canTerm(me, project) {
   return (RANK[g] || 0) >= RANK.member;
 }
 
+// Spaces mode (GFW_SPACES=1): every person has a space of their own, and the app is Ghosts in it
+// and nothing else. The relay (server/spaces.mjs route()) answers the paths below from the
+// signed-in person's space; the Team server's shared-fleet pages (projects, the queue, tasks,
+// activity, automations, the assistant) have no fleet behind them here and the server answers
+// them 404, so they are not offered either: web/ui hides a page whose member is missing, and
+// `fixedMode` means there is no choice of app to make (web/ui/mode.jsx). Hiding is presentation;
+// the 404 is the guard. An admin keeps Administration (main.jsx `keep`).
+export function spacesAdapter(ctx) {
+  return {
+    hasPeople: false,
+    fixedMode: 'ghosts',
+    ghosts: api.ghosts,
+    ghostVerb: api.ghostVerb,
+    grid: api.grid,
+    session: api.session,
+    pane: api.pane,
+    act: api.act,
+    attach: api.attach,
+    attachPerMessage: ATTACH_PER_MESSAGE,
+    // A space is one person's: whoever is signed in may answer in it.
+    canAnswer: () => true,
+    // The model a ghost runs on is read from fleet-serve's /api/models, which the relay does not
+    // carry. Refused, the ghost's sheet draws the control disabled rather than throwing.
+    models: () => Promise.reject(new Error(t('agent.noServer'))),
+    signIn: ctx.signIn,
+    go: ctx.go,
+    place,
+    saveLang: api.setLang,
+    settings: {
+      connection: { state: () => ({ text: ctx.mode === 'demo' ? t('settings.demo') : t('settings.real') }) },
+    },
+    slots: teamSlots(ctx),
+  };
+}
+
 export function teamAdapter(ctx) {
+  if (ctx.spaces) return spacesAdapter(ctx);
   return {
     ...teamScreenExtras(ctx),
     hasPeople: true,

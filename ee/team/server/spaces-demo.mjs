@@ -53,6 +53,9 @@ export function createSpacesDemo({ clock = () => Date.now(), readyAfterMs = 3500
     async archive(id) { const s = must(id); s.state = 'archived'; s.archivedAt = Math.floor(ms() / 1000); return view(id, s); },
     async remove(id) { all.delete(id); return { state: 'absent' }; },
     async status(id) { return view(id, all.get(id)); },
+    // The relay (spaces.mjs route()) has nothing to relay to here: every request goes on to the
+    // routes that follow it, which in --demo answer from fixtures or not at all.
+    async route() { return false; },
     async list() { return [...all].map(([id, s]) => ({ id, ...view(id, s) })); },
     async gate(id, path, { method = 'GET', body } = {}) {
       const s = all.get(id);
