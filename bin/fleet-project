@@ -79,6 +79,7 @@ src="${BASH_SOURCE[0]}"
 while [ -L "$src" ]; do t="$(readlink "$src")"; case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac; done
 BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
 CONF="$BIN_DIR/../tmux/cf.tmux.conf"
+. "$BIN_DIR/../lib/caller-env.sh"
 
 CFG_HOME="$HOME/.config/ghostfleet"
 profile_dir() { case "$1" in work|default|"") echo "$HOME/.claude" ;; *) echo "$HOME/.claude-$1" ;; esac; }
@@ -105,10 +106,14 @@ start_master() {   # name root profile
     # environment, which a server this starts takes as its GLOBAL one. Run from a session on
     # another profile (the MCP's fleet_project_add is), the server otherwise took the
     # caller's fleet dir, and every session opened on it later wrote there.
-    env CLAUDE_CONFIG_DIR="$CDIR" CLAUDE_FLEET_DIR="$CDIR/fleet" CLAUDE_FLEET_PROFILE="$PROFILE" \
+    # Nor anything that says who the CALLER is (lib/caller-env.sh), and the scope and root are
+    # this project's, not the one the caller's grid exported.
+    caller_unset_args
+    env "${CALLER_UNSET[@]}" CLAUDE_CONFIG_DIR="$CDIR" CLAUDE_FLEET_DIR="$CDIR/fleet" CLAUDE_FLEET_PROFILE="$PROFILE" \
+      CLAUDE_FLEET_SCOPE="$NAME" CLAUDE_FLEET_ROOT="$ROOT" CLAUDE_FLEET_SOCK="$SOCK" \
     tmux -L "$SOCK" -f "$CONF" new-session -d -s master -c "$main" \
       -e "CLAUDE_CONFIG_DIR=$CDIR" -e "CLAUDE_FLEET_DIR=$CDIR/fleet" -e "CLAUDE_FLEET_PROFILE=$PROFILE" \
-      -e "CLAUDE_FLEET_SOCK=$SOCK" "exec agent-here master" \
+      -e "CLAUDE_FLEET_SOCK=$SOCK" -e "CLAUDE_FLEET_SCOPE=$NAME" -e "CLAUDE_FLEET_ROOT=$ROOT" "exec agent-here master" \
       && echo "fleet-project: started master in $main" \
       || { echo "fleet-project: could not start master" >&2; return 1; }
   fi

@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A fleet started from inside a session no longer inherits that session.** The new lead was handed
+the caller's conversation id, tried to resume a conversation that was open elsewhere, and its pane
+closed at once. Every session now drops what it only inherited from whoever started the tmux
+server (conversation, slot, agent, model, Claude Code's own session variables). Accounts,
+credentials and the profile are inherited as before. If you relied on exporting
+`CLAUDE_FLEET_AGENT` or `CLAUDE_FLEET_MODEL` before starting a server, set the project's agent or
+model instead.
+
 **A hold on a pull request, in the owner's words.** An owner said "local for now, I want to see
 it first"; the record kept the first half, and the feature's PR went on the list to merge on
 green. `fleet-hold add <repo> <PR> "<their words>"` now stops an agent from merging it, pushing
