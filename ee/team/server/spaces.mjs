@@ -27,8 +27,10 @@ const SERVER_OWN = new Set(['/api/logout', '/api/lang', '/api/health']);
 const SERVER_OWN_PREFIX = ['/api/admin/', '/api/people/'];
 const ATTACH_MAX = 32 * 1048576;
 
-export function createSpaces({ socket, tokenFile, token, clock = () => new Date(), client = null, connect = null, gatePort = GATE_PORT } = {}) {
+export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(), client = null, connect = null, gatePort = GATE_PORT } = {}) {
   const prov = client || createClient({ socket, tokenFile, token });
+  // The clock may answer a Date or epoch milliseconds (people.mjs passes Date.now).
+  const now = () => { const v = clock(); return typeof v === 'number' ? v : v.getTime(); };
   // address + gate token per person, from the provisioner; dropped on any change of state and
   // on a connection error, so a restarted container (a new address) is found on the next call.
   const targets = new Map();
@@ -45,11 +47,14 @@ export function createSpaces({ socket, tokenFile, token, clock = () => new Date(
 
   async function target(id, fresh = false) {
     const t = targets.get(id);
-    if (!fresh && t && clock().getTime() - t.at < TTL) return t;
+    if (!fresh && t && now() - t.at < TTL) return t;
     const s = await ask('status', id);
     if (s.state !== 'running' || !s.address || !s.gateToken)
       throw Object.assign(fail(503, s.state === 'running' ? 'your space is starting' : 'your space is not running'), { state: s.state });
-    const n = { address: s.address, token: s.gateToken, at: clock().getTime() };
+    // The provisioner states the gate's whole endpoint, `ip:port`.
+    const m = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(String(s.address));
+    if (!m) throw fail(502, 'the provisioner gave no usable address');
+    const n = { address: m[1], port: m[2] ? Number(m[2]) : gatePort, token: s.gateToken, at: now() };
     targets.set(id, n);
     return n;
   }
@@ -60,7 +65,7 @@ export function createSpaces({ socket, tokenFile, token, clock = () => new Date(
     return new Promise((resolve, reject) => {
       const headers = { Authorization: `Bearer ${t.token}`, Accept: 'application/json' };
       if (body) { headers['Content-Type'] = contentType || 'application/json'; headers['Content-Length'] = body.length; }
-      const opts = { host: t.address, port: gatePort, path, method, headers, timeout: 120000 };
+      const opts = { host: t.address, port: t.port, path, method, headers, timeout: 120000 };
       const req = connect ? connect(opts) : http.request(opts);
       req.on('response', (r) => {
         if (!collect) return resolve({ status: r.statusCode, type: r.headers['content-type'], stream: r });

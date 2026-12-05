@@ -33,11 +33,12 @@ async function rig() {
     calls.push([verb, id]);
     if (verb === 'list') return { status: 200, json: { spaces: Object.keys(TOK).map((i) => ({ id: i, state: 'running' })) } };
     if (!TOK[id]) return { status: 404, json: { ok: false, text: 'no such space' } };
-    return { status: 200, json: { id, state: 'running', address: ADDR[id], gateToken: TOK[id] } };
+    // As the provisioner states it: the gate's whole endpoint.
+    return { status: 200, json: { id, state: 'running', address: `${ADDR[id]}:8790`, gateToken: TOK[id] } };
   } };
   // Only the address is redirected to the fake; the token and the path are what spaces.mjs chose.
   const connect = (o) => http.request({ ...o, host: '127.0.0.1', port: portOf[o.host] });
-  const spaces = createSpaces({ client, connect });
+  const spaces = createSpaces({ client, connect, clock: () => Date.now() });
   const audits = [];
   const deps = {
     body: (req) => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b ? JSON.parse(b) : {})); }),
