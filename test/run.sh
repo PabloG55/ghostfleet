@@ -35913,6 +35913,39 @@ else
   skip "Team seat limit" "node or ee/team not present"
 fi
 
+# ── Ghosts for a company: invites, passkeys, leaving, Connect Claude, the company key ──
+# Spaces mode (GFW_SPACES=1): one container per person, a passkey instead of a password. Four
+# files, each mostly the real server process in REAL mode against a recording fake of the
+# provisioner. The proof rows of docs/ghosts-team.md §4-§6:
+#   passkey       sign-up and sign-in by a software ES256/RS256 authenticator; another origin,
+#                 another rp id, a reused or late challenge, a counter that goes backwards and a
+#                 missing user-verification flag are each refused, one change from a passing one
+#   people        an invite is single-use, expires after 7 days, is refused past the seats when
+#                 made AND when used, and only its hash is on disk; deactivating stops then
+#                 archives the space, drops the logins and refuses the passkey; retention on an
+#                 injected clock keeps day 29 and removes day 31 with one audit row; the admin's
+#                 answer is numbers and states only; a member's reach into anyone else is 404
+#   company-key   AES-256-GCM at rest, no form of the key on disk or in an answer, a wrong key
+#                 file fails closed
+#   connect-claude  a code made up for the run goes through the Team route into a real tmux pane
+#                 with a stub claude that echoes it, and is then found nowhere: not in a file,
+#                 an answer, the server's output or the audit log; the pane is never read after
+#                 the code is typed. The tmux rows skip without tmux; the count floor says so.
+#   Watched red: each guard deleted or loosened in turn (34 of them) turned its own row red.
+group "Team spaces mode: invites, passkeys, leaving, Connect Claude, company key"
+if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" ]; then
+  TSPC="$(node --test --test-reporter=tap "$ROOT/ee/team/test/passkey.test.mjs" "$ROOT/ee/team/test/people.test.mjs" \
+          "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" 2>&1)"
+  is "the spaces-mode rows pass"            "0" "$?"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 39 ] && echo yes || echo "no: $n top-level oks")"
+  is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
+  if command -v tmux >/dev/null 2>&1; then
+    is "...and the tmux rows ran, not skipped" "" "$(grep -E '^ok [0-9]+ .*# SKIP' <<< "$TSPC" | head -3)"
+  fi
+else
+  skip "Team spaces mode" "node or ee/team not present"
+fi
+
 # ── a message a session cannot take is held, and it lands ────────────────────
 # A session Claude Code moved into its background daemon after a usage limit refused every
 # message the owner's Telegram sent it, and each was answered "Not delivered" and dropped,
