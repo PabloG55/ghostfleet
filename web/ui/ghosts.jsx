@@ -21,12 +21,13 @@
 //     opens by pushing the page down.
 // The hull is the ghost's colour and says WHO it is; the lamp and the motion are the session's
 // status, as on every boat in the app, and say what it is doing.
+import { Fragment } from 'preact';
 import { useState, useEffect, useLayoutEffect, useRef, useContext } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { SessionView, Said } from './session.jsx';
 import { Ship } from './fleet.jsx';
 import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, toast, ago, STATUS } from './ui.jsx';
-import { MenuOpen } from './shell.jsx';
+import { MenuOpen, hostGroups } from './shell.jsx';
 import { sendsOnEnter } from './keys.js';
 import { Skeleton } from './skeleton.jsx';
 import { BackLink } from './back.jsx';
@@ -114,7 +115,32 @@ const createProps = (m, openNew, openMem) => (m && m.full
   ? { onClick: openMem, 'aria-disabled': 'true', 'aria-haspopup': 'dialog', title: m.why === 'cap' ? t('ghosts.mem.capFull') : t('ghosts.mem.full') }
   : { onClick: openNew });
 const rank = (g) => (g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length);
-const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+const route = (id) => `/ghosts/${encodeURIComponent(id)}`;
+
+// ── A GHOST ON A PAIRED MACHINE (fleet-serve GHOSTS) ─────────────────────────────────────────
+// The roster carries each paired machine's ghosts after this one's, each with `host` (the machine's
+// label, as every other screen names it) and `host_key`; this machine's have an empty key. Its
+// address is `<slug>@<key>`, as a paired project's is, so a link to one never opens a ghost of the
+// same name here. With no paired machine there is no key, no `hosts`, and every id is the bare slug.
+const idOf = (g) => (g && g.host_key ? `${g.slug}@${g.host_key}` : g ? g.slug : '');
+// A verb goes to the machine the ghost runs on: this one, or the paired one it names.
+const onHost = (g, body) => (g && g.host_key ? { ...body, host: g.host_key } : body);
+// The machines, when there is more than one: this one first, then each paired one that has ghosts
+// to show, or that is not answering (one row, never left out).
+const machines = (data) => (Array.isArray(data?.hosts) && data.hosts.length > 1 ? data.hosts : null);
+const roomOn = (h) => h.self || h.online !== false;
+const fullOn = (h) => !!(h.memory && h.memory.full);
+// What a machine has room for, in a word or two: under its name in New ghost, on its heading.
+const roomWord = (h) => (h.online === false ? t('settings.hostOffline')
+  : fullOn(h) ? t(h.memory.why === 'cap' ? 'ghosts.mem.capFull' : 'ghosts.mem.full')
+  : h.self ? t('settings.hostThis')
+  : h.memory && h.memory.known && h.memory.left != null ? t('ghosts.mem.left', { left: gb(h.memory.left) }) : '');
+// The memory New ghost answers to: this machine's alone, or with a paired one, full only when no
+// machine that answers has room.
+const newMemory = (data, hosts) => (hosts && hosts.some(h => roomOn(h) && !fullOn(h)) ? null : data?.memory);
+// New ghost from the drawer, which slides away before the page can open the picker: said here, and
+// taken by the page when it is next drawn (Ghosts).
+const wanted = { picker: false };
 
 // ── what a turn the owner did not type is drawn as (session.jsx Chat eventOf) ───────────────────
 // Each kind is read from how it was delivered, never from what it says:
@@ -214,37 +240,142 @@ function DrawerList({ close, id }) {
   // The Ghosts page's own read, kept under the same key, so the drawer opens on the list already shown.
   const { data, error } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const ghosts = data?.ghosts || [];
+  const hosts = machines(data);
+  const mine = ghosts.filter(g => !g.host_key).length;
+  // With a paired machine New ghost asks which (NewGhost), so it is shut only when no machine that
+  // answers has room: this one being full is then a reason to pick the other, not a dead button.
+  const mem = newMemory(data, hosts);
   const [adding, setAdding] = useState(false);
   const [memOpen, setMemOpen] = useState(false);
   const gate = useGhostGate(fleet);
   const openNew = async () => {
+    // Which machine is asked on the page, where the picker opens over the roster.
+    if (hosts) { wanted.picker = true; close(); fleet.go('/ghosts'); dispatchEvent(new Event('gf-ghost-new')); return; }
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); close(); fleet.go(route(r.ghost.slug)); }
     catch (e) { said(e); }
     finally { setAdding(false); }
   };
+  const row = (g) => (
+    <a key={idOf(g)} class={`nav ghost-nav${id === idOf(g) ? ' on' : ''}`} href={`#${route(idOf(g))}`} aria-current={id === idOf(g) ? 'true' : undefined}
+       onClick={(e) => { e.preventDefault(); close(); fleet.go(route(idOf(g))); }}>
+      <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
+      <span class="grow ellipsis ghost-nav-name">{g.name}</span>
+      <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>
+    </a>
+  );
   return (
     <div class="side-list ghost-drawer">
       {error && !data ? <p class="err small">{error.message}</p> : !data ? <Skeleton shape="lines" n={3} /> : null}
-      {ghosts.map(g => (
-        <a key={g.slug} class={`nav ghost-nav${id === g.slug ? ' on' : ''}`} href={`#${route(g.slug)}`} aria-current={id === g.slug ? 'true' : undefined}
-           onClick={(e) => { e.preventDefault(); close(); fleet.go(route(g.slug)); }}>
-          <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
-          <span class="grow ellipsis ghost-nav-name">{g.name}</span>
-          <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>
-        </a>
-      ))}
+      {hosts ? hostGroups(ghosts, hosts).map(({ h, items }) => (h.online === false || items.length ? (
+        <Fragment key={`h:${h.key}`}>
+          <p class={`side-host ghost-nav-host${h.online === false ? ' down' : ''}`}><span class="ellipsis">{h.label}</span>{h.online === false ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}</p>
+          {h.online === false ? <OfflineRow h={h} small /> : items.map(row)}
+        </Fragment>
+      ) : null)) : ghosts.map(row)}
       {data && gate.blocked ? <button type="button" class="nav ghost-nav-new is-blocked" aria-disabled="true"
                                       onClick={() => { close(); gate.open(ghosts.length ? 'new' : 'first', ghosts.length ? openNew : null); }}><Icon name="lock" /> {gate.label}</button>
-        : data ? <button type="button" class="nav ghost-nav-new" {...createProps(data.memory, openNew, () => setMemOpen(true))} disabled={!!data.conflict || adding}
+        : data ? <button type="button" class="nav ghost-nav-new" {...createProps(mem, openNew, () => setMemOpen(true))} disabled={!!data.conflict || adding}
                          aria-busy={adding ? 'true' : undefined}><Icon name="plus" /> {t('ghosts.new')}</button> : null}
-      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={ghosts.length} onClose={() => setMemOpen(false)} /> : null}
+      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
     </div>
   );
 }
 
 // A refusal in the owner's language: a 409 for memory carries its Spanish beside the English.
 const refusal = (e) => (locale() === 'es' && e && e.json && e.json.text_es) || (e && e.message) || String(e);
+
+// A MACHINE THAT IS NOT ANSWERING IS ONE ROW, where its ghosts were: what it is and since when,
+// at a ghost row's height, so the rows above it stay where they are and the row is the same one
+// every poll until it answers again. Not a link: there is nothing on the other side to open.
+function OfflineRow({ h, small = false }) {
+  const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1000) - h.last_seen) : null;
+  const line = since != null ? t('ghosts.host.offline', { ago: ago(since) }) : t('settings.hostOffline');
+  return small ? (
+    <p class="nav ghost-nav ghost-offline" role="status"><Ship state="idle" size={24} /><span class="grow ellipsis muted">{line}</span></p>
+  ) : (
+    <div class="ghost-row ghost-offline" role="status">
+      <Ship state="idle" size={40} />
+      <span class="ghost-row-text">
+        <span class="ghost-row-top"><b class="ghost-name">{h.label}</b></span>
+        <span class="ghost-row-meta"><span class="ghost-st c-grey">{line}</span></span>
+      </span>
+    </div>
+  );
+}
+
+// NEW GHOST, WHEN THERE IS MORE THAN ONE MACHINE: which one it runs on, asked in a sheet over the
+// roster before anything is made. This machine is picked already, so the one tap that made a ghost
+// still makes it here, unless its memory is full and another's is not; a machine that is not
+// answering, or has no room, is shown and cannot be picked, with the reason under its name. The ghost is made where it was picked and opens
+// there, introducing itself in its own chat as one made here does.
+function NewGhost({ hosts, onClose, onMade }) {
+  const fleet = useFleet();
+  // The first machine with room, which is this one unless it is full.
+  const [pick, setPick] = useState(() => (hosts.find(h => roomOn(h) && !fullOn(h)) || hosts[0]).key);
+  const [busy, setBusy] = useState(false);
+  const go = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try { const r = await fleet.ghostVerb('setup', pick ? { new: true, host: pick } : { new: true }); onMade(r); }
+    catch (x) { said(x); setBusy(false); }
+  };
+  return (
+    <Modal sheet title={t('ghosts.new')} onClose={onClose}>
+      <form class="modal-body ghost-new" onSubmit={go}>
+        <fieldset class="field">
+          <legend><span>{t('ghosts.host.where')}</span></legend>
+          <div class="seg ghost-hosts" role="radiogroup" aria-label={t('ghosts.host.where')}>
+            {hosts.map(h => {
+              const can = roomOn(h) && !fullOn(h);
+              return (
+                <button key={h.key} type="button" role="radio" aria-checked={pick === h.key} class={pick === h.key ? 'on' : ''}
+                        disabled={!can || busy} onClick={() => setPick(h.key)}>
+                  <span class="ellipsis">{h.label}</span><span class="muted small">{roomWord(h)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+        <footer>
+          <Btn onClick={onClose}>{t('common.cancel')}</Btn>
+          <Btn kind="primary" type="submit" disabled={busy} aria-busy={busy ? 'true' : undefined}>{busy ? t('common.wait') : t('ghosts.host.make')}</Btn>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+// A GHOST ON ANOTHER MACHINE IS TALKED TO HERE AND CHANGED THERE (fleet-serve GHOSTS): its name and
+// colour, Ask me first, its rules, its skills, its routines and removing it are that machine's to
+// decide, and the server refuses each one named. So Edit says so, in a sheet like the form it stands
+// in for, rather than drawing a form whose every control would be refused.
+function PeerSettings({ ghost, onClose }) {
+  return (
+    <Modal sheet title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose}>
+      <div class="modal-body ghost-elsewhere">
+        <p>{t('ghosts.host.settings', { name: ghost.name, host: ghost.host })}</p>
+        <p class="ghost-elsewhere-do"><b>{t('ghosts.host.changeThere', { host: ghost.host })}</b></p>
+      </div>
+      <footer><Btn kind="primary" onClick={onClose}>{t('common.close')}</Btn></footer>
+    </Modal>
+  );
+}
+
+// The ghost asked for is on a machine that has stopped answering: said in its place, rather than
+// opening another ghost under the person's finger.
+function GhostAway({ h, id }) {
+  const name = id.slice(0, id.lastIndexOf('@'));
+  const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1000) - h.last_seen) : null;
+  return (
+    <div class="ghost-stopped" role="status">
+      <Ship state="idle" size={64} />
+      <p>{t('ghosts.host.away', { name, host: h.label })}</p>
+      <p class="muted small">{since != null ? t('ghosts.host.offline', { ago: ago(since) }) : t('settings.hostOffline')}</p>
+    </div>
+  );
+}
 
 // A desk shows the roster and the chat side by side; a phone shows one at a time.
 function useWide() {
@@ -266,25 +397,43 @@ export function Ghosts({ id }) {
   const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const [form, setForm] = useState(null);               // null | { ghost } (Edit)
   const ghosts = data?.ghosts || [];
-  const principal = ghosts.find(g => g.principal);
+  const hosts = machines(data);
+  // The principal is this machine's: each machine keeps its own up, and the one the owner talks to
+  // on a desk is the one on the desk's own machine.
+  const principal = ghosts.find(g => g.principal && !g.host_key) || ghosts.find(g => g.principal);
+  // The ghost asked for is on a machine that is not answering: its place says so (GhostAway).
+  const away = id && id.includes('@') && hosts ? hosts.find(h => !h.self && h.online === false && id.endsWith(`@${h.key}`)) || null : null;
   // A desk always has someone open: the one asked for, else the principal (the one the owner
   // talks to), else the first. A phone opens one only when asked.
-  const sel = ghosts.find(g => g.slug === id) || (wide ? principal || ghosts[0] : null) || null;
+  const sel = ghosts.find(g => idOf(g) === id) || (wide && !away ? principal || ghosts[0] : null) || null;
   const [memOpen, setMemOpen] = useState(false);
+  // This machine's ghosts: its memory line and its sheet count these, not the other machine's.
+  const mine = ghosts.filter(g => !g.host_key).length;
+  const mem = newMemory(data, hosts);
   const done = (slug) => { setForm(null); reload(); if (slug) fleet.go(route(slug)); };
   // NEW GHOST MAKES ONE AND OPENS ITS CHAT, where it introduces itself (GhostIntro). The server
-  // names it ("Ghost 2", …) and gives it the first colour nobody has.
+  // names it ("Ghost 2", …) and gives it the first colour nobody has. With a paired machine it
+  // first asks which machine (NewGhost), this one already picked.
   const [adding, setAdding] = useState(false);
   const gate = useGhostGate(fleet);
+  const [picking, setPicking] = useState(false);
+  const made = (r) => { setPicking(false); reload(); fleet.go(route(idOf({ ...r.ghost, host_key: r.host_key || '' }))); };
   const openNew = async () => {
+    if (hosts) { setPicking(true); return; }
     setAdding(true);
-    try { const r = await fleet.ghostVerb('setup', { new: true }); reload(); fleet.go(route(r.ghost.slug)); }
+    try { made(await fleet.ghostVerb('setup', { new: true })); }
     catch (e) { said(e); reload(); }
     finally { setAdding(false); }
   };
   // Blocked, New ghost opens the gate; once through it, a new ghost is made as if pressed again,
   // and the first one by the page itself (below), so it is never made twice.
   const newBlocked = () => gate.open(ghosts.length ? 'new' : 'first', ghosts.length ? openNew : null);
+  useEffect(() => {
+    const take = () => { if (wanted.picker) { wanted.picker = false; setPicking(true); } };
+    take();
+    addEventListener('gf-ghost-new', take);
+    return () => removeEventListener('gf-ghost-new', take);
+  }, []);
   // NO GHOSTS IS NOT A PAGE OF ITS OWN. Opened with none, the page makes "Ghost" and goes straight
   // to its chat: there was a screen saying there were none, with one button on it, and the button
   // was the only thing anyone could do there. Made once per visit; a refusal is said where the
@@ -294,7 +443,7 @@ export function Ghosts({ id }) {
   // Not while the gate holds it; a refusal the gate took (the server said Claude first) is asked
   // again once the gate lets it through, rather than left as an error with a retry.
   useEffect(() => {
-    if (!data || ghosts.length || data.conflict || asked.current || gate.blocked || gate.held) return;
+    if (!data || ghosts.length || data.conflict || asked.current || away || gate.blocked || gate.held) return;
     asked.current = true;
     setMaking({ busy: true, err: '' });
     fleet.ghostVerb('setup', {})
@@ -309,9 +458,28 @@ export function Ghosts({ id }) {
   // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
   // already, so the roster does not flash up first and give way to the chat a moment later.
   const opening = !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !gate.held) || !!id);
+  const row = (g) => (
+    <li key={idOf(g)}>
+      <a class="ghost-row" href={`#${route(idOf(g))}`} aria-current={sel && idOf(sel) === idOf(g) ? 'true' : undefined}
+         style={{ '--hull': `var(--gf-${g.color})` }}
+         onClick={(e) => { e.preventDefault(); fleet.go(route(idOf(g))); }}>
+        <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
+        <span class="ghost-row-text">
+          <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
+          <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
+          {/* What it is for, one line: a name says who, and this says why you would open it. */}
+          <span class="ghost-row-role muted">{g.about}</span>
+        </span>
+      </a>
+    </li>
+  );
+  // ONE HEADING PER MACHINE, this one first, as the project list draws them (shell.jsx hostGroups),
+  // only when there is more than one. A machine with nothing to list has no heading; one that is not
+  // answering keeps its heading and one row under it, so it is seen to be down, not missed.
+  const groups = hosts ? hostGroups(ghosts, hosts).filter(({ h, items }) => h.online === false || items.length) : null;
 
   return (
-    <div class={`page ghosts${sel || opening ? ' has-open' : ''}`}>
+    <div class={`page ghosts${sel || opening || away ? ' has-open' : ''}`}>
       <div class="ghosts-split">
         <aside class="ghost-roster" aria-label={t('phone.nav.ghosts')}>
           <header class={`ghost-roster-head${gate.blocked ? ' is-gated' : ''}`}>
@@ -321,44 +489,44 @@ export function Ghosts({ id }) {
               {only ? <SettingsGear /> : null}
               {gate.blocked
                 ? <Btn kind="is-blocked" icon="lock" aria-disabled="true" onClick={newBlocked}>{gate.label}</Btn>
-                : <Btn kind={sel ? '' : 'primary'} icon="plus" {...createProps(data?.memory, openNew, () => setMemOpen(true))} disabled={!data || !!data.conflict || adding}
+                : <Btn kind={sel ? '' : 'primary'} icon="plus" {...createProps(mem, openNew, () => setMemOpen(true))} disabled={!data || !!data.conflict || adding}
                        aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>}
             </span>
           </header>
           {problem}
           {data && gate.blocked && !ghosts.length ? <p class="ghost-gate muted">{gate.hint}</p> : null}
-          {loading && !data ? <Skeleton shape="rows" n={3} /> : (
-            <ul class="ghost-list">
-              {ghosts.map(g => (
-                <li key={g.slug}>
-                  <a class="ghost-row" href={`#${route(g.slug)}`} aria-current={sel?.slug === g.slug ? 'true' : undefined}
-                     style={{ '--hull': `var(--gf-${g.color})` }}
-                     onClick={(e) => { e.preventDefault(); fleet.go(route(g.slug)); }}>
-                    <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
-                    <span class="ghost-row-text">
-                      <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
-                      <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
-                      {/* What it is for, one line: a name says who, and this says why you would open it. */}
-                      <span class="ghost-row-role muted">{g.about}</span>
-                    </span>
-                  </a>
-                </li>
+          {loading && !data ? <Skeleton shape="rows" n={3} /> : groups ? (
+            <div class="ghost-list ghost-hosts-list">
+              {groups.map(({ h, items }) => (
+                <section key={`h:${h.key}`} class="ghost-host-group" aria-label={h.label}>
+                  <h2 class={`ghost-host${h.online === false ? ' down' : ''}`}><span class="ellipsis">{h.label}</span>
+                    {h.online === false ? <small>{t('settings.hostOffline')}</small> : h.self ? <small class="muted">{t('settings.hostThis')}</small> : null}
+                    {!h.self && h.online !== false && roomWord(h) ? <small class={`ghost-host-n ${fullOn(h) ? 'c-yellow' : 'muted'}`}>{roomWord(h)}</small> : null}</h2>
+                  {h.online === false ? <OfflineRow h={h} /> : <ul class="ghost-group">{items.map(row)}</ul>}
+                </section>
               ))}
-            </ul>
+            </div>
+          ) : (
+            <ul class="ghost-list">{ghosts.map(row)}</ul>
           )}
-          {/* Always drawn, a line tall before the first read, so nothing under the roster moves. */}
+          {/* Always drawn, a line tall before the first read, so nothing under the roster moves. With a
+              paired machine it is this machine's, and says so: the other's is on its heading. */}
           <button type="button" class="ghost-count muted small" aria-haspopup="dialog" disabled={!data?.memory} onClick={() => setMemOpen(true)}>
-            <span class="ellipsis"><MemoryLine m={data?.memory} n={ghosts.length} /></span>
+            <span class="ellipsis">{hosts ? `${(hosts.find(h => h.self) || hosts[0]).label} · ` : null}<MemoryLine m={data?.memory} n={mine} /></span>
           </button>
         </aside>
         <section class="ghost-pane">
-          {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
+          {sel ? <GhostChat key={idOf(sel)} g={sel} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
+                            project={sel.host_key ? sel.project : data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
+            : away ? <GhostAway h={away} id={id} /> : null}
         </section>
       </div>
-      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={ghosts.length} onClose={() => setMemOpen(false)} /> : null}
-      {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project} team={ghosts}
-                         working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
+      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
+      {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
+        : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)}
+                         working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
+      {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
     </div>
   );
 }
@@ -387,22 +555,28 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
   const start = async () => {
     setBusy(true);
-    try { const r = await fleet.ghostVerb('start', { slug: g.slug }); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
+    try { const r = await fleet.ghostVerb('start', onHost(g, { slug: g.slug })); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
     catch (e) { said(e); onChanged(); }
     finally { setBusy(false); }
   };
   // ITS ONE CONTROL, beside its state: Stop while it works, and Reopen when its process is gone,
   // which a message cannot wake. Nothing otherwise: the session's row of controls is not drawn for
   // a ghost (session.jsx `simple`), and a square that only stops is the kind of control Pause was.
+  // Stop is the ghost's own route (lib/ghosts.mjs stop-turn), so it reaches a ghost on a paired
+  // machine as a ghost's Stop; Reopen is the session's, which already crosses for every project.
   const turnAct = async (tool) => {
     if (busy) return;
     setBusy(true);
-    try { await fleet.act(tool, { project, session: g.slug }); onChanged(); }
+    try {
+      if (tool === 'stop') await fleet.ghostVerb('stop-turn', onHost(g, { slug: g.slug }));
+      else await fleet.act(tool, { project, session: g.slug });
+      onChanged();
+    }
     catch (e) { said(e); }
     finally { setBusy(false); }
   };
   const control = !g.card ? null
-    : status === 'working' ? ['fleet_interrupt', t('sess.stopTurn')]
+    : status === 'working' ? ['stop', t('sess.stopTurn')]
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
   const answer = async (ans) => {
     if (busy) return false;
@@ -417,7 +591,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
       setWaking(Date.now());
     }
     try {
-      const r = await fleet.ghostVerb('setup', { slug: g.slug, answer: ans });
+      const r = await fleet.ghostVerb('setup', onHost(g, { slug: g.slug, answer: ans }));
       setAhead(r.ghost);
       if (r.started) setWaking(Date.now());
       else if (r.started === false) { setWaking(0); toast(r.text, 'bad'); }
@@ -466,9 +640,11 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
         <Ship state={shipState(status)} size={36} hull={color} />
         <div class="ghost-head-text">
           {/* No "principal" tag: it is the team's word, and the person talking to a ghost has no use for it. */}
+          {/* A ghost on the other machine says which, right after its name. */}
           {/* USE THIS COMPUTER, while it is on: one small mark beside the name, the same size every
               time, so a ghost that asks about nothing never looks like one that asks. */}
           <h2><span class="ghost-name">{g.name}</span>
+            {g.host_key ? <small class="muted ghost-on">{g.host}</small> : null}
             {g.guard?.computer ? <span class="ghost-computer-badge">{t('ghosts.computer.on')}</span> : null}</h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
@@ -686,7 +862,7 @@ function AskCard({ g, x, onAnswered, enter = null }) {
     if (busy || x.answered) return false;
     setBusy(why);
     try {
-      const r = await fleet.ghostVerb('ask-answer', { slug: g.slug, id: x.id, ...(skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }) });
+      const r = await fleet.ghostVerb('ask-answer', onHost(g, { slug: g.slug, id: x.id, ...(skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }) }));
       onAnswered(r.ask);
       return true;
     } catch (e) { toast(e.message || String(e), 'bad'); return false; }
@@ -808,7 +984,7 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
     if (busy || state) return;
     setBusy(true); setPicked(k);
     try {
-      const r = await fleet.ghostVerb('hold-answer', { slug: g.slug, id: h.id, answer: k });
+      const r = await fleet.ghostVerb('hold-answer', onHost(g, { slug: g.slug, id: h.id, answer: k }));
       if (r.warning) toast(r.warning, 'bad');
       onAnswered(r.hold);
     } catch (e) { setPicked(null); toast(e.message || String(e), 'bad'); }

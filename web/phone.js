@@ -1578,6 +1578,12 @@ var en_default = {
 	"ghosts.mem.what": "Stop or remove a ghost you are not using, or give {where} more memory. The ghosts already running keep running.",
 	"ghosts.mem.capWhat": "Remove a ghost to make another, or raise CLAUDE_FLEET_GHOSTS_MAX on this machine.",
 	"ghosts.mem.keep": "{reserve} is kept free for the rest of {where}, so it never runs out of memory itself.",
+	"ghosts.host.offline": "offline · last seen {ago}",
+	"ghosts.host.where": "Where it runs",
+	"ghosts.host.make": "Make it",
+	"ghosts.host.settings": "{name} runs on {host}. You can talk to it here, start it, stop its turn and answer what it asks. Its name and colour, Ask me first, Use this computer, its rules, its skills, its routines and removing it stay with {host}, so nothing on this machine can widen what it may do.",
+	"ghosts.host.changeThere": "Change this on {host}.",
+	"ghosts.host.away": "{name} runs on {host}, which is not answering.",
 	"ghosts.intro.hi": "Hi, I'm {name}. Want to call me something else?",
 	"ghosts.intro.keep": "Keep {name}",
 	"ghosts.intro.namePh": "Or type another name",
@@ -2890,6 +2896,12 @@ var es_default = {
 	"ghosts.mem.what": "Detén o quita un ghost que no estés usando, o dale más memoria a {where}. Los ghosts que ya están en marcha siguen funcionando.",
 	"ghosts.mem.capWhat": "Quita un ghost para crear otro, o sube CLAUDE_FLEET_GHOSTS_MAX en esta máquina.",
 	"ghosts.mem.keep": "Se dejan {reserve} libres para el resto de {where}, para que nunca se quede sin memoria.",
+	"ghosts.host.offline": "sin conexión · visto {ago}",
+	"ghosts.host.where": "Dónde corre",
+	"ghosts.host.make": "Crearlo",
+	"ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
+	"ghosts.host.changeThere": "Cámbialo en {host}.",
+	"ghosts.host.away": "{name} corre en {host}, que no responde.",
 	"ghosts.intro.hi": "Hola, soy {name}. ¿Quieres llamarme de otra forma?",
 	"ghosts.intro.keep": "Mantener {name}",
 	"ghosts.intro.namePh": "O escribe otro nombre",
@@ -17761,7 +17773,18 @@ var createProps = (m, openNew, openMem) => m && m.full ? {
 	title: m.why === "cap" ? t("ghosts.mem.capFull") : t("ghosts.mem.full")
 } : { onClick: openNew };
 var rank = (g) => g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length;
-var route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+var route = (id) => `/ghosts/${encodeURIComponent(id)}`;
+var idOf = (g) => g && g.host_key ? `${g.slug}@${g.host_key}` : g ? g.slug : "";
+var onHost = (g, body) => g && g.host_key ? {
+	...body,
+	host: g.host_key
+} : body;
+var machines = (data) => Array.isArray(data?.hosts) && data.hosts.length > 1 ? data.hosts : null;
+var roomOn = (h) => h.self || h.online !== false;
+var fullOn = (h) => !!(h.memory && h.memory.full);
+var roomWord = (h) => h.online === false ? t("settings.hostOffline") : fullOn(h) ? t(h.memory.why === "cap" ? "ghosts.mem.capFull" : "ghosts.mem.full") : h.self ? t("settings.hostThis") : h.memory && h.memory.known && h.memory.left != null ? t("ghosts.mem.left", { left: gb(h.memory.left) }) : "";
+var newMemory = (data, hosts) => hosts && hosts.some((h) => roomOn(h) && !fullOn(h)) ? null : data?.memory;
+var wanted = { picker: false };
 var PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 var RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 var ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
@@ -17870,10 +17893,20 @@ function DrawerList({ close, id }) {
 	const fleet = useFleet();
 	const { data, error } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
 	const ghosts = data?.ghosts || [];
+	const hosts = machines(data);
+	const mine = ghosts.filter((g) => !g.host_key).length;
+	const mem = newMemory(data, hosts);
 	const [adding, setAdding] = d(false);
 	const [memOpen, setMemOpen] = d(false);
 	const gate = useGhostGate(fleet);
 	const openNew = async () => {
+		if (hosts) {
+			wanted.picker = true;
+			close();
+			fleet.go("/ghosts");
+			dispatchEvent(new Event("gf-ghost-new"));
+			return;
+		}
 		setAdding(true);
 		try {
 			const r = await fleet.ghostVerb("setup", { new: true });
@@ -17885,6 +17918,31 @@ function DrawerList({ close, id }) {
 			setAdding(false);
 		}
 	};
+	const row = (g) => /* @__PURE__ */ u("a", {
+		class: `nav ghost-nav${id === idOf(g) ? " on" : ""}`,
+		href: `#${route(idOf(g))}`,
+		"aria-current": id === idOf(g) ? "true" : void 0,
+		onClick: (e) => {
+			e.preventDefault();
+			close();
+			fleet.go(route(idOf(g)));
+		},
+		children: [
+			/* @__PURE__ */ u(Ship, {
+				state: shipState(stateOf(g)),
+				size: 24,
+				hull: g.color
+			}),
+			/* @__PURE__ */ u("span", {
+				class: "grow ellipsis ghost-nav-name",
+				children: g.name
+			}),
+			/* @__PURE__ */ u("span", {
+				class: `ghost-st small c-${statusColor(stateOf(g))}`,
+				children: statusWord(stateOf(g), g)
+			})
+		]
+	}, idOf(g));
 	return /* @__PURE__ */ u("div", {
 		class: "side-list ghost-drawer",
 		children: [
@@ -17895,31 +17953,16 @@ function DrawerList({ close, id }) {
 				shape: "lines",
 				n: 3
 			}) : null,
-			ghosts.map((g) => /* @__PURE__ */ u("a", {
-				class: `nav ghost-nav${id === g.slug ? " on" : ""}`,
-				href: `#${route(g.slug)}`,
-				"aria-current": id === g.slug ? "true" : void 0,
-				onClick: (e) => {
-					e.preventDefault();
-					close();
-					fleet.go(route(g.slug));
-				},
-				children: [
-					/* @__PURE__ */ u(Ship, {
-						state: shipState(stateOf(g)),
-						size: 24,
-						hull: g.color
-					}),
-					/* @__PURE__ */ u("span", {
-						class: "grow ellipsis ghost-nav-name",
-						children: g.name
-					}),
-					/* @__PURE__ */ u("span", {
-						class: `ghost-st small c-${statusColor(stateOf(g))}`,
-						children: statusWord(stateOf(g), g)
-					})
-				]
-			}, g.slug)),
+			hosts ? hostGroups(ghosts, hosts).map(({ h, items }) => h.online === false || items.length ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", {
+				class: `side-host ghost-nav-host${h.online === false ? " down" : ""}`,
+				children: [/* @__PURE__ */ u("span", {
+					class: "ellipsis",
+					children: h.label
+				}), h.online === false ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null]
+			}), h.online === false ? /* @__PURE__ */ u(OfflineRow, {
+				h,
+				small: true
+			}) : items.map(row)] }, `h:${h.key}`) : null) : ghosts.map(row),
 			data && gate.blocked ? /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "nav ghost-nav-new is-blocked",
@@ -17936,7 +17979,7 @@ function DrawerList({ close, id }) {
 			}) : data ? /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "nav ghost-nav-new",
-				...createProps(data.memory, openNew, () => setMemOpen(true)),
+				...createProps(mem, openNew, () => setMemOpen(true)),
 				disabled: !!data.conflict || adding,
 				"aria-busy": adding ? "true" : void 0,
 				children: [
@@ -17947,13 +17990,156 @@ function DrawerList({ close, id }) {
 			}) : null,
 			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
 				m: data.memory,
-				n: ghosts.length,
+				n: mine,
 				onClose: () => setMemOpen(false)
 			}) : null
 		]
 	});
 }
 var refusal = (e) => locale() === "es" && e && e.json && e.json.text_es || e && e.message || String(e);
+function OfflineRow({ h, small = false }) {
+	const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1e3) - h.last_seen) : null;
+	const line = since != null ? t("ghosts.host.offline", { ago: ago(since) }) : t("settings.hostOffline");
+	return small ? /* @__PURE__ */ u("p", {
+		class: "nav ghost-nav ghost-offline",
+		role: "status",
+		children: [/* @__PURE__ */ u(Ship, {
+			state: "idle",
+			size: 24
+		}), /* @__PURE__ */ u("span", {
+			class: "grow ellipsis muted",
+			children: line
+		})]
+	}) : /* @__PURE__ */ u("div", {
+		class: "ghost-row ghost-offline",
+		role: "status",
+		children: [/* @__PURE__ */ u(Ship, {
+			state: "idle",
+			size: 40
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-row-text",
+			children: [/* @__PURE__ */ u("span", {
+				class: "ghost-row-top",
+				children: /* @__PURE__ */ u("b", {
+					class: "ghost-name",
+					children: h.label
+				})
+			}), /* @__PURE__ */ u("span", {
+				class: "ghost-row-meta",
+				children: /* @__PURE__ */ u("span", {
+					class: "ghost-st c-grey",
+					children: line
+				})
+			})]
+		})]
+	});
+}
+function NewGhost({ hosts, onClose, onMade }) {
+	const fleet = useFleet();
+	const [pick, setPick] = d(() => (hosts.find((h) => roomOn(h) && !fullOn(h)) || hosts[0]).key);
+	const [busy, setBusy] = d(false);
+	const go = async (e) => {
+		e.preventDefault();
+		if (busy) return;
+		setBusy(true);
+		try {
+			onMade(await fleet.ghostVerb("setup", pick ? {
+				new: true,
+				host: pick
+			} : { new: true }));
+		} catch (x) {
+			said(x);
+			setBusy(false);
+		}
+	};
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("ghosts.new"),
+		onClose,
+		children: /* @__PURE__ */ u("form", {
+			class: "modal-body ghost-new",
+			onSubmit: go,
+			children: [/* @__PURE__ */ u("fieldset", {
+				class: "field",
+				children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.host.where") }) }), /* @__PURE__ */ u("div", {
+					class: "seg ghost-hosts",
+					role: "radiogroup",
+					"aria-label": t("ghosts.host.where"),
+					children: hosts.map((h) => {
+						const can = roomOn(h) && !fullOn(h);
+						return /* @__PURE__ */ u("button", {
+							type: "button",
+							role: "radio",
+							"aria-checked": pick === h.key,
+							class: pick === h.key ? "on" : "",
+							disabled: !can || busy,
+							onClick: () => setPick(h.key),
+							children: [/* @__PURE__ */ u("span", {
+								class: "ellipsis",
+								children: h.label
+							}), /* @__PURE__ */ u("span", {
+								class: "muted small",
+								children: roomWord(h)
+							})]
+						}, h.key);
+					})
+				})]
+			}), /* @__PURE__ */ u("footer", { children: [/* @__PURE__ */ u(Btn, {
+				onClick: onClose,
+				children: t("common.cancel")
+			}), /* @__PURE__ */ u(Btn, {
+				kind: "primary",
+				type: "submit",
+				disabled: busy,
+				"aria-busy": busy ? "true" : void 0,
+				children: busy ? t("common.wait") : t("ghosts.host.make")
+			})] })]
+		})
+	});
+}
+function PeerSettings({ ghost, onClose }) {
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("ghosts.form.editTitle", { name: ghost.name }),
+		onClose,
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body ghost-elsewhere",
+			children: [/* @__PURE__ */ u("p", { children: t("ghosts.host.settings", {
+				name: ghost.name,
+				host: ghost.host
+			}) }), /* @__PURE__ */ u("p", {
+				class: "ghost-elsewhere-do",
+				children: /* @__PURE__ */ u("b", { children: t("ghosts.host.changeThere", { host: ghost.host }) })
+			})]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: onClose,
+			children: t("common.close")
+		}) })]
+	});
+}
+function GhostAway({ h, id }) {
+	const name = id.slice(0, id.lastIndexOf("@"));
+	const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1e3) - h.last_seen) : null;
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-stopped",
+		role: "status",
+		children: [
+			/* @__PURE__ */ u(Ship, {
+				state: "idle",
+				size: 64
+			}),
+			/* @__PURE__ */ u("p", { children: t("ghosts.host.away", {
+				name,
+				host: h.label
+			}) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: since != null ? t("ghosts.host.offline", { ago: ago(since) }) : t("settings.hostOffline")
+			})
+		]
+	});
+}
 function useWide() {
 	const q = typeof matchMedia === "function" ? matchMedia("(min-width: 901px)") : null;
 	const [w, setW] = d(() => q ? q.matches : true);
@@ -17972,9 +18158,13 @@ function Ghosts({ id }) {
 	const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
 	const [form, setForm] = d(null);
 	const ghosts = data?.ghosts || [];
-	const principal = ghosts.find((g) => g.principal);
-	const sel = ghosts.find((g) => g.slug === id) || (wide ? principal || ghosts[0] : null) || null;
+	const hosts = machines(data);
+	const principal = ghosts.find((g) => g.principal && !g.host_key) || ghosts.find((g) => g.principal);
+	const away = id && id.includes("@") && hosts ? hosts.find((h) => !h.self && h.online === false && id.endsWith(`@${h.key}`)) || null : null;
+	const sel = ghosts.find((g) => idOf(g) === id) || (wide && !away ? principal || ghosts[0] : null) || null;
 	const [memOpen, setMemOpen] = d(false);
+	const mine = ghosts.filter((g) => !g.host_key).length;
+	const mem = newMemory(data, hosts);
 	const done = (slug) => {
 		setForm(null);
 		reload();
@@ -17982,12 +18172,23 @@ function Ghosts({ id }) {
 	};
 	const [adding, setAdding] = d(false);
 	const gate = useGhostGate(fleet);
+	const [picking, setPicking] = d(false);
+	const made = (r) => {
+		setPicking(false);
+		reload();
+		fleet.go(route(idOf({
+			...r.ghost,
+			host_key: r.host_key || ""
+		})));
+	};
 	const openNew = async () => {
+		if (hosts) {
+			setPicking(true);
+			return;
+		}
 		setAdding(true);
 		try {
-			const r = await fleet.ghostVerb("setup", { new: true });
-			reload();
-			fleet.go(route(r.ghost.slug));
+			made(await fleet.ghostVerb("setup", { new: true }));
 		} catch (e) {
 			said(e);
 			reload();
@@ -17996,13 +18197,24 @@ function Ghosts({ id }) {
 		}
 	};
 	const newBlocked = () => gate.open(ghosts.length ? "new" : "first", ghosts.length ? openNew : null);
+	h(() => {
+		const take = () => {
+			if (wanted.picker) {
+				wanted.picker = false;
+				setPicking(true);
+			}
+		};
+		take();
+		addEventListener("gf-ghost-new", take);
+		return () => removeEventListener("gf-ghost-new", take);
+	}, []);
 	const [making, setMaking] = d({
 		busy: false,
 		err: ""
 	});
 	const asked = A(false);
 	h(() => {
-		if (!data || ghosts.length || data.conflict || asked.current || gate.blocked || gate.held) return;
+		if (!data || ghosts.length || data.conflict || asked.current || away || gate.blocked || gate.held) return;
 		asked.current = true;
 		setMaking({
 			busy: true,
@@ -18059,8 +18271,49 @@ function Ghosts({ id }) {
 		]
 	}) : null;
 	const opening = !ghosts.length && !gate.blocked && (making.busy || data && !data.conflict && !making.err && !asked.current && !gate.held || !!id);
+	const row = (g) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("a", {
+		class: "ghost-row",
+		href: `#${route(idOf(g))}`,
+		"aria-current": sel && idOf(sel) === idOf(g) ? "true" : void 0,
+		style: { "--hull": `var(--gf-${g.color})` },
+		onClick: (e) => {
+			e.preventDefault();
+			fleet.go(route(idOf(g)));
+		},
+		children: [/* @__PURE__ */ u(Ship, {
+			state: shipState(stateOf(g)),
+			size: 40,
+			hull: g.color
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-row-text",
+			children: [
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-top",
+					children: /* @__PURE__ */ u("b", {
+						class: "ghost-name",
+						children: g.name
+					})
+				}),
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-meta",
+					children: [/* @__PURE__ */ u("span", {
+						class: `ghost-st c-${statusColor(stateOf(g))}`,
+						children: statusWord(stateOf(g), g)
+					}), g.age != null ? /* @__PURE__ */ u("span", {
+						class: "muted",
+						children: ago(g.age)
+					}) : null]
+				}),
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-role muted",
+					children: g.about
+				})
+			]
+		})]
+	}) }, idOf(g));
+	const groups = hosts ? hostGroups(ghosts, hosts).filter(({ h, items }) => h.online === false || items.length) : null;
 	return /* @__PURE__ */ u("div", {
-		class: `page ghosts${sel || opening ? " has-open" : ""}`,
+		class: `page ghosts${sel || opening || away ? " has-open" : ""}`,
 		children: [
 			/* @__PURE__ */ u("div", {
 				class: "ghosts-split",
@@ -18084,7 +18337,7 @@ function Ghosts({ id }) {
 									}) : /* @__PURE__ */ u(Btn, {
 										kind: sel ? "" : "primary",
 										icon: "plus",
-										...createProps(data?.memory, openNew, () => setMemOpen(true)),
+										...createProps(mem, openNew, () => setMemOpen(true)),
 										disabled: !data || !!data.conflict || adding,
 										"aria-busy": adding ? "true" : void 0,
 										children: t("ghosts.new")
@@ -18100,48 +18353,35 @@ function Ghosts({ id }) {
 						loading && !data ? /* @__PURE__ */ u(Skeleton, {
 							shape: "rows",
 							n: 3
-						}) : /* @__PURE__ */ u("ul", {
-							class: "ghost-list",
-							children: ghosts.map((g) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("a", {
-								class: "ghost-row",
-								href: `#${route(g.slug)}`,
-								"aria-current": sel?.slug === g.slug ? "true" : void 0,
-								style: { "--hull": `var(--gf-${g.color})` },
-								onClick: (e) => {
-									e.preventDefault();
-									fleet.go(route(g.slug));
-								},
-								children: [/* @__PURE__ */ u(Ship, {
-									state: shipState(stateOf(g)),
-									size: 40,
-									hull: g.color
-								}), /* @__PURE__ */ u("span", {
-									class: "ghost-row-text",
+						}) : groups ? /* @__PURE__ */ u("div", {
+							class: "ghost-list ghost-hosts-list",
+							children: groups.map(({ h, items }) => /* @__PURE__ */ u("section", {
+								class: "ghost-host-group",
+								"aria-label": h.label,
+								children: [/* @__PURE__ */ u("h2", {
+									class: `ghost-host${h.online === false ? " down" : ""}`,
 									children: [
 										/* @__PURE__ */ u("span", {
-											class: "ghost-row-top",
-											children: /* @__PURE__ */ u("b", {
-												class: "ghost-name",
-												children: g.name
-											})
+											class: "ellipsis",
+											children: h.label
 										}),
-										/* @__PURE__ */ u("span", {
-											class: "ghost-row-meta",
-											children: [/* @__PURE__ */ u("span", {
-												class: `ghost-st c-${statusColor(stateOf(g))}`,
-												children: statusWord(stateOf(g), g)
-											}), g.age != null ? /* @__PURE__ */ u("span", {
-												class: "muted",
-												children: ago(g.age)
-											}) : null]
-										}),
-										/* @__PURE__ */ u("span", {
-											class: "ghost-row-role muted",
-											children: g.about
-										})
+										h.online === false ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", {
+											class: "muted",
+											children: t("settings.hostThis")
+										}) : null,
+										!h.self && h.online !== false && roomWord(h) ? /* @__PURE__ */ u("small", {
+											class: `ghost-host-n ${fullOn(h) ? "c-yellow" : "muted"}`,
+											children: roomWord(h)
+										}) : null
 									]
+								}), h.online === false ? /* @__PURE__ */ u(OfflineRow, { h }) : /* @__PURE__ */ u("ul", {
+									class: "ghost-group",
+									children: items.map(row)
 								})]
-							}) }, g.slug))
+							}, `h:${h.key}`))
+						}) : /* @__PURE__ */ u("ul", {
+							class: "ghost-list",
+							children: ghosts.map(row)
 						}),
 						/* @__PURE__ */ u("button", {
 							type: "button",
@@ -18151,10 +18391,10 @@ function Ghosts({ id }) {
 							onClick: () => setMemOpen(true),
 							children: /* @__PURE__ */ u("span", {
 								class: "ellipsis",
-								children: /* @__PURE__ */ u(MemoryLine, {
+								children: [hosts ? `${(hosts.find((h) => h.self) || hosts[0]).label} · ` : null, /* @__PURE__ */ u(MemoryLine, {
 									m: data?.memory,
-									n: ghosts.length
-								})
+									n: mine
+								})]
 							})
 						})
 					]
@@ -18162,28 +18402,39 @@ function Ghosts({ id }) {
 					class: "ghost-pane",
 					children: sel ? /* @__PURE__ */ u(GhostChat, {
 						g: sel,
-						team: ghosts,
-						project: data.project,
+						team: ghosts.filter((x) => (x.host_key || "") === (sel.host_key || "")),
+						project: sel.host_key ? sel.project : data.project,
 						only,
 						onEdit: () => setForm({ ghost: sel }),
 						onChanged: reload
-					}, sel.slug) : null
+					}, idOf(sel)) : away ? /* @__PURE__ */ u(GhostAway, {
+						h: away,
+						id
+					}) : null
 				})]
 			}),
 			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
 				m: data.memory,
-				n: ghosts.length,
+				n: mine,
 				onClose: () => setMemOpen(false)
 			}) : null,
-			form ? /* @__PURE__ */ u(GhostForm, {
+			form && form.ghost.host_key ? /* @__PURE__ */ u(PeerSettings, {
 				ghost: form.ghost,
-				current: ghosts.find((x) => x.slug === form.ghost.slug),
+				onClose: () => setForm(null)
+			}) : form ? /* @__PURE__ */ u(GhostForm, {
+				ghost: form.ghost,
+				current: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug),
 				project: data?.project,
-				team: ghosts,
-				working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
+				team: ghosts.filter((x) => !x.host_key),
+				working: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug)?.status === "working",
 				onClose: () => setForm(null),
 				onDone: done,
 				onChanged: reload
+			}) : null,
+			picking && hosts ? /* @__PURE__ */ u(NewGhost, {
+				hosts,
+				onClose: () => setPicking(false),
+				onMade: made
 			}) : null
 		]
 	});
@@ -18211,7 +18462,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 	const start = async () => {
 		setBusy(true);
 		try {
-			toast((await fleet.ghostVerb("start", { slug: g.slug })).text || t("ghosts.started", { name: g.name }), "good");
+			toast((await fleet.ghostVerb("start", onHost(g, { slug: g.slug }))).text || t("ghosts.started", { name: g.name }), "good");
 			onChanged();
 		} catch (e) {
 			said(e);
@@ -18224,7 +18475,8 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 		if (busy) return;
 		setBusy(true);
 		try {
-			await fleet.act(tool, {
+			if (tool === "stop") await fleet.ghostVerb("stop-turn", onHost(g, { slug: g.slug }));
+			else await fleet.act(tool, {
 				project,
 				session: g.slug
 			});
@@ -18235,7 +18487,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			setBusy(false);
 		}
 	};
-	const control = !g.card ? null : status === "working" ? ["fleet_interrupt", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
+	const control = !g.card ? null : status === "working" ? ["stop", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
 	const answer = async (ans) => {
 		if (busy) return false;
 		setBusy(true);
@@ -18256,10 +18508,10 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			setWaking(Date.now());
 		}
 		try {
-			const r = await fleet.ghostVerb("setup", {
+			const r = await fleet.ghostVerb("setup", onHost(g, {
 				slug: g.slug,
 				answer: ans
-			});
+			}));
 			setAhead(r.ghost);
 			if (r.started) setWaking(Date.now());
 			else if (r.started === false) {
@@ -18351,13 +18603,20 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 				}),
 				/* @__PURE__ */ u("div", {
 					class: "ghost-head-text",
-					children: [/* @__PURE__ */ u("h2", { children: [/* @__PURE__ */ u("span", {
-						class: "ghost-name",
-						children: g.name
-					}), g.guard?.computer ? /* @__PURE__ */ u("span", {
-						class: "ghost-computer-badge",
-						children: t("ghosts.computer.on")
-					}) : null] }), /* @__PURE__ */ u("p", {
+					children: [/* @__PURE__ */ u("h2", { children: [
+						/* @__PURE__ */ u("span", {
+							class: "ghost-name",
+							children: g.name
+						}),
+						g.host_key ? /* @__PURE__ */ u("small", {
+							class: "muted ghost-on",
+							children: g.host
+						}) : null,
+						g.guard?.computer ? /* @__PURE__ */ u("span", {
+							class: "ghost-computer-badge",
+							children: t("ghosts.computer.on")
+						}) : null
+					] }), /* @__PURE__ */ u("p", {
 						class: "ghost-head-line",
 						children: [
 							/* @__PURE__ */ u("span", {
@@ -18694,11 +18953,11 @@ function AskCard({ g, x, onAnswered, enter = null }) {
 		if (busy || x.answered) return false;
 		setBusy(why);
 		try {
-			onAnswered((await fleet.ghostVerb("ask-answer", {
+			onAnswered((await fleet.ghostVerb("ask-answer", onHost(g, {
 				slug: g.slug,
 				id: x.id,
 				...skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }
-			})).ask);
+			}))).ask);
 			return true;
 		} catch (e) {
 			toast(e.message || String(e), "bad");
@@ -18904,11 +19163,11 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
 		setBusy(true);
 		setPicked(k);
 		try {
-			const r = await fleet.ghostVerb("hold-answer", {
+			const r = await fleet.ghostVerb("hold-answer", onHost(g, {
 				slug: g.slug,
 				id: h.id,
 				answer: k
-			});
+			}));
 			if (r.warning) toast(r.warning, "bad");
 			onAnswered(r.hold);
 		} catch (e) {
