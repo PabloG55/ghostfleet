@@ -37,6 +37,7 @@ export const P = {
   state: '/etc/ghostfleet/install.json',
   varLib: '/var/lib/ghostfleet',
   teamData: '/var/lib/ghostfleet/team',
+  caddyData: '/var/lib/ghostfleet/caddy',
   provState: '/var/lib/ghostfleet-prov',
   provRun: '/run/ghostfleet-prov',
   socket: '/run/ghostfleet-prov/provisioner.sock',
@@ -85,6 +86,9 @@ export const MODES = {
   opt:       { owner: 'root', group: 'root', mode: 0o755 },
   varLib:    { owner: 'root', group: 'root', mode: 0o755 },
   teamData:  { owner: USERS.team, group: GROUP, mode: 0o700 },
+  // Caddy is uid 0 on the host with every capability but NET_BIND_SERVICE dropped, so it can
+  // write only what root owns: it has no DAC_OVERRIDE. See caddyVolumeArgs.
+  caddyData: { owner: 'root', group: 'root', mode: 0o700 },
   unit:      { owner: 'root', group: 'root', mode: 0o644 },
 };
 
@@ -267,6 +271,19 @@ export function units({ docker, https }) {
   };
 }
 
+// Caddy's data volume: still a volume labelled ghostfleet.team=1, but a bind of a directory
+// the installer makes root:root 0700 rather than one in Docker's own store. Under userns-remap
+// Docker makes a volume, and copies the image's /data into it, owned by the REMAPPED root
+// (100000 on Ubuntu), and Caddy (below) is a uid 0 holding no DAC_OVERRIDE, which cannot
+// write there. Measured in the rig: `touch /data/x` was refused while Caddy went on serving a
+// private-CA certificate, so the install looked done; public HTTPS keeps its ACME account
+// and certificates there and would have had nowhere to put them. The mount's volume-nocopy
+// keeps Docker from chowning the directory to the image's /data owner on first use.
+export function caddyVolumeArgs() {
+  return ['volume', 'create', '--label', LABEL, '--driver', 'local',
+    '--opt', 'type=none', '--opt', 'o=bind', '--opt', `device=${P.caddyData}`, CADDY_VOLUME];
+}
+
 // The Caddy container. `--network host` is what lets it reach the Team server on 127.0.0.1,
 // and Docker refuses the host's network namespace to a container under userns-remap unless
 // that one container opts out of the remap (`--userns host`). So Caddy is the one container
@@ -284,7 +301,7 @@ export function caddyRun({ docker, https }) {
     ['--security-opt', 'no-new-privileges:true'],
     ['--tmpfs', '/tmp:size=16m,nosuid,nodev,noexec'],
     ['--tmpfs', '/config:size=1m,nosuid,nodev,noexec'],
-    ['--mount', `type=volume,src=${CADDY_VOLUME},dst=/data`],
+    ['--mount', `type=volume,src=${CADDY_VOLUME},dst=/data,volume-nocopy`],
     ['--mount', `type=bind,src=${P.caddyfile},dst=/etc/caddy/Caddyfile,readonly`],
     ...(https === 'private' ? [['--mount', `type=bind,src=${P.tls},dst=${P.tls},readonly`]] : []),
     [CADDY_IMAGE],

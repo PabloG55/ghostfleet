@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import {
   P, MODES, USERS, GROUP, LABEL, SERVICES, unitPath, units, provisionerJson, teamEnv, caddyfile,
   CADDY_IMAGE, NODE_IMAGE, PNPM, CADDY_VOLUME, WEB_BUILD_CONTAINER, RELEASE_SCRIPTS,
-  TEAM_PORT, SYSTEMD_PATH, caddyRun,
+  TEAM_PORT, SYSTEMD_PATH, caddyRun, caddyVolumeArgs,
 } from './layout.mjs';
 import { copyRelease } from './release.mjs';
 
@@ -60,7 +60,7 @@ export function probe(ctx) {
   users.teamGroups = users.team ? groupsOf(USERS.team) : [];
 
   const files = {};
-  for (const p of [P.etc, P.tls, P.opt, P.releases, P.varLib, P.teamData, P.provJson, P.provToken,
+  for (const p of [P.etc, P.tls, P.opt, P.releases, P.varLib, P.teamData, P.caddyData, P.provJson, P.provToken,
     P.teamKey, P.teamEnv, P.caddyfile, P.cert, P.key, P.state, ...SERVICES.map(unitPath)]) {
     files[p] = fileState(sys, p);
   }
@@ -76,6 +76,14 @@ export function probe(ctx) {
   const imageRef = provCfg?.image || null;
   const imageId = imageRef && /(?:^|@)(sha256:[0-9a-f]{64})$/.exec(imageRef)?.[1] || null;
   const has = (args) => docker ? sys.run(docker, args).status === 0 : false;
+  // Caddy's volume, and where it keeps its data: null when there is none (see caddyVolumeArgs).
+  const caddyVolume = (() => {
+    const r = docker ? sys.run(docker, ['volume', 'inspect', '--format', '{{json .Options}}', CADDY_VOLUME]) : { status: 1 };
+    if (r.status !== 0) return null;
+    let opts = null;
+    try { opts = JSON.parse(r.stdout); } catch { opts = null; }
+    return { device: opts?.o === 'bind' ? opts.device || null : null };
+  })();
 
   const services = {};
   for (const s of SERVICES) {
@@ -94,7 +102,7 @@ export function probe(ctx) {
     imageId,
     spaceImage: imageId ? has(['image', 'inspect', imageId]) : false,
     caddyImage: has(['image', 'inspect', CADDY_IMAGE]),
-    caddyVolume: has(['volume', 'inspect', CADDY_VOLUME]),
+    caddyVolume,
     release: {
       have: release ? sys.lstat(`${P.releases}/${release.id}`)?.isDirectory() === true : false,
       current: sys.readlink(P.current),
@@ -194,7 +202,7 @@ export function plan(ctx, st) {
   // ── directories ──
   const dirs = [
     [P.etc, MODES.etc], [P.opt, MODES.opt], [P.releases, MODES.opt],
-    [P.varLib, MODES.varLib], [P.teamData, MODES.teamData],
+    [P.varLib, MODES.varLib], [P.teamData, MODES.teamData], [P.caddyData, MODES.caddyData],
     ...(answers.https === 'private' ? [[P.tls, MODES.tls]] : []),
   ];
   for (const [p, spec] of dirs) {
@@ -304,9 +312,14 @@ export function plan(ctx, st) {
       run: async () => mustRun(sys, docker, ['pull', CADDY_IMAGE], { stdio: 'inherit' }) }));
   }
   if (!st.caddyVolume) {
-    const args = ['volume', 'create', '--label', LABEL, CADDY_VOLUME];
-    steps.push(step('docker', '+', `volume ${CADDY_VOLUME} (label ${LABEL}): Caddy's certificates and state`, { cmds: [[docker, ...args]],
-      run: async () => mustRun(sys, docker, args) }));
+    const args = caddyVolumeArgs();
+    steps.push(step('docker', '+', `volume ${CADDY_VOLUME} (label ${LABEL}): Caddy's certificates and state, kept in ${P.caddyData}`,
+      { cmds: [[docker, ...args]], touches: ['ghostfleet-caddy'], run: async () => mustRun(sys, docker, args) }));
+  } else if (st.caddyVolume.device !== P.caddyData) {
+    // Not removed here: it may hold certificates, and it may not be this installer's at all.
+    throw new Error(`a Docker volume named ${CADDY_VOLUME} is already here, and it keeps its data somewhere other than `
+      + `${P.caddyData}, the one place Caddy can write. Remove it (stop ghostfleet-caddy first if it runs: `
+      + `systemctl stop ghostfleet-caddy; docker volume rm ${CADDY_VOLUME}), then run this again.`);
   }
 
   // ── units ──

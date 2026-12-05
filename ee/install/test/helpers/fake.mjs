@@ -79,6 +79,7 @@ export function readyWorld() {
     units: {},
     images: new Map(),        // id → { refs: Set, labels }
     volumes: new Map(),       // name → labels
+    volumeOpts: new Map(),    // name → its driver options (--opt k=v), for the ones made with any
     containers: new Map(),    // name → labels
     networks: new Map(),      // name → labels
     nftTable: false,
@@ -130,10 +131,21 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
       return ok();
     }
     if (v === 'pull') { W.images.set(`sha256:${crypto.createHash('sha256').update(w).digest('hex')}`, { refs: new Set([w]), labels: [] }); return ok(); }
-    if (v === 'volume' && w === 'inspect') return W.volumes.has(r[0]) ? ok('[]') : no('no such volume');
-    if (v === 'volume' && w === 'create') { const l = r.indexOf('--label'); W.volumes.set(r[r.length - 1], l >= 0 ? [r[l + 1]] : []); return ok(); }
+    if (v === 'volume' && w === 'inspect') {
+      const name = r[r.length - 1];
+      if (!W.volumes.has(name)) return no(`no such volume: ${name}`);
+      return ok(r.includes('{{json .Options}}') ? JSON.stringify(W.volumeOpts.get(name) || null) : '[]');
+    }
+    if (v === 'volume' && w === 'create') {
+      const name = r[r.length - 1];
+      const l = r.indexOf('--label');
+      W.volumes.set(name, l >= 0 ? [r[l + 1]] : []);
+      const opts = r.flatMap((x, i) => (x === '--opt' ? [r[i + 1].split(/=(.*)/s).slice(0, 2)] : []));
+      if (opts.length) W.volumeOpts.set(name, Object.fromEntries(opts));
+      return ok();
+    }
     if (v === 'volume' && w === 'ls') return ok(labelled(W.volumes, r[r.indexOf('--filter') + 1].replace(/^label=/, '')).join('\n'));
-    if (v === 'volume' && w === 'rm') { for (const n of r) W.volumes.delete(n); return ok(); }
+    if (v === 'volume' && w === 'rm') { for (const n of r) { W.volumes.delete(n); W.volumeOpts.delete(n); } return ok(); }
     if (v === 'network' && w === 'ls') return ok(labelled(W.networks, r[r.indexOf('--filter') + 1].replace(/^label=/, '')).join('\n'));
     if (v === 'network' && w === 'rm') { for (const n of r) W.networks.delete(n); return ok(); }
     if (v === 'ps') return ok(labelled(W.containers, a[a.indexOf('--filter') + 1].replace(/^label=/, '')).join('\n'));

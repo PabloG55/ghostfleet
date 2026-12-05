@@ -104,7 +104,12 @@ async function run(argv, io) {
   const ctx = { sys, out, docker: pre.docker, node: pre.node, pkgRoot, release, answers };
 
   const st = probe(ctx);
-  const steps = plan(ctx, st);
+  let steps;
+  try { steps = plan(ctx, st); } catch (e) {
+    err(`\nThe install cannot go ahead: ${e.message}`);
+    err('Nothing was changed.');
+    return 1;
+  }
 
   out(`\nGhosts for a company, on this VM`);
   out(`  name:   https://${answers.domain}   (HTTPS: ${answers.https === 'public' ? 'public, Caddy gets the certificate' : 'private, your CA\'s certificate'})`);
