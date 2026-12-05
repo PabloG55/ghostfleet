@@ -7,7 +7,7 @@
 #   own CA; every path has the owner and mode of the layout; a second run changes nothing;
 #   uninstall leaves the machine as it found it.
 # Pieces other workers own and have not landed yet are stubbed (rig/stubs/), and the run says
-# which. Exit status: the number of failed checks.
+# which. Exit status: 0 when every check passed, 1 when any failed (the FAIL lines name them).
 set -uo pipefail
 PKG="$1"
 RIG="$(cd "$(dirname "$0")" && pwd -P)"
@@ -21,6 +21,11 @@ gf()    { node "$PKG/bin/npx-install.mjs" "$@"; }
 
 # Everything the install could change, as sorted text: users, groups, files, units, Docker
 # objects and the nft tables. Equal before and after is the claim "nothing changed".
+# The tables iptables-nft keeps for dockerd itself (ip and ip6: filter, nat, raw, mangle,
+# security) are left out: dockerd makes `table ip raw` the first time a container joins its
+# bridge (here, the Team web build) and never takes it away, so it is the state of Docker,
+# which was here before the install and stays after it. The installer's own table,
+# inet ghostfleet_team, is in the list and is also checked by name.
 snap() {
   {
     getent passwd ghostfleet ghostfleet-prov; getent group ghostfleet docker
@@ -33,7 +38,7 @@ snap() {
     docker images --no-trunc --format 'image {{.ID}} {{.Repository}}:{{.Tag}}'
     docker volume ls --format 'volume {{.Name}}'
     docker network ls --format 'network {{.Name}}'
-    nft list tables
+    nft list tables | grep -vE '^table ip6? (filter|nat|raw|mangle|security)$'
   } 2>/dev/null | sort
 }
 
@@ -115,6 +120,7 @@ row /etc/ghostfleet/team.env          root:ghostfleet 640
 row /etc/ghostfleet/Caddyfile         root:root 644
 row /etc/ghostfleet/tls/key.pem       root:root 640
 row /var/lib/ghostfleet/team          ghostfleet:ghostfleet 700
+row /var/lib/ghostfleet/caddy         root:root 700
 row /opt/ghostfleet/current/ee/team/server/index.mjs root:root 644
 row /run/ghostfleet-prov              ghostfleet-prov:ghostfleet 750
 for s in firewall provisioner team caddy; do row "/etc/systemd/system/ghostfleet-$s.service" root:root 644; done
@@ -150,20 +156,28 @@ say "Caddy's container"
 CADDY_IMG="$(grep -oE 'caddy:2@sha256:[0-9a-f]{64}' /etc/systemd/system/ghostfleet-caddy.service | head -1)"
 docker inspect ghostfleet-caddy --format '  net={{.HostConfig.NetworkMode}} userns={{.HostConfig.UsernsMode}} readonly={{.HostConfig.ReadonlyRootfs}} capdrop={{.HostConfig.CapDrop}} capadd={{.HostConfig.CapAdd}} securityopt={{.HostConfig.SecurityOpt}} user="{{.Config.User}}"  image={{.Config.Image}}'
 check "Caddy: read-only, all caps dropped but NET_BIND_SERVICE, no-new-privileges, pinned" sh -c \
-  "docker inspect ghostfleet-caddy --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}} {{.Config.Image}}' | grep -qE '^true \[ALL\] \[NET_BIND_SERVICE\] \[no-new-privileges:true\] caddy:2@sha256:'"
+  "docker inspect ghostfleet-caddy --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{.HostConfig.SecurityOpt}} {{.Config.Image}}' | grep -qE '^true \[ALL\] \[(CAP_)?NET_BIND_SERVICE\] \[no-new-privileges:true\] caddy:2@sha256:'"
 check "...its data volume is labelled ghostfleet.team=1" sh -c '[ "$(docker volume inspect ghostfleet-caddy-data --format "{{index .Labels \"ghostfleet.team\"}}")" = 1 ]'
+echo "  volume ghostfleet-caddy-data: $(docker volume inspect ghostfleet-caddy-data --format '{{json .Options}}')"
+check "...and keeps its data in /var/lib/ghostfleet/caddy" sh -c '[ "$(docker volume inspect ghostfleet-caddy-data --format "{{.Options.device}}")" = /var/lib/ghostfleet/caddy ]'
 w="$(docker exec ghostfleet-caddy sh -c 'touch /data/.rig && rm /data/.rig && echo writable || echo NOT writable' 2>&1)"
 echo "  /data inside Caddy: $w"
 check "...and Caddy can write its data volume" [ "$w" = writable ]
+echo "  what Caddy has written there: $(cd /var/lib/ghostfleet/caddy && find . -mindepth 1 -printf '%p %u:%g %m, ' 2>/dev/null | cut -c1-300)"
 journalctl -u ghostfleet-caddy --no-pager -o cat 2>/dev/null | grep -iE '"level":"(error|warn)"' | head -5 | cut -c1-220 | sed 's/^/  caddy: /'
 # Decision 4, measured: why Caddy is uid 0 holding one capability rather than a non-root user.
-# Under userns-remap, --network host needs --userns host; the image gives /usr/bin/caddy the
-# file capability cap_net_bind_service, and no-new-privileges is what refuses file capabilities.
+# Under userns-remap, --network host needs --userns host. The image gives /usr/bin/caddy the
+# file capability cap_net_bind_service, which is the only way a non-root Caddy could bind a
+# port below 1024 here; this asks whether it does, with no-new-privileges on and off.
 for nnp in yes no; do
   o=(); [ "$nnp" = yes ] && o=(--security-opt no-new-privileges:true)
   r="$(docker run --rm --network host --userns host --user 65534:65534 --cap-drop ALL --cap-add NET_BIND_SERVICE "${o[@]}" \
-        --read-only --tmpfs /config --tmpfs /data --entrypoint /bin/sh "$CADDY_IMG" \
-        -c 'timeout 4 caddy respond --listen :444 ok >/tmp/o 2>&1; c=$?; grep -oiE "permission denied|operation not permitted" /tmp/o | head -1; echo "exit $c"' 2>&1 | tr '\n' ' ')"
+        --read-only --tmpfs /tmp --tmpfs /config --tmpfs /data --entrypoint /bin/sh "$CADDY_IMG" \
+        -c 'timeout 4 caddy respond --listen :444 ok >/tmp/o 2>&1; c=$?
+            e="$(grep -oiE "permission denied|operation not permitted" /tmp/o | head -1)"
+            if [ -n "$e" ]; then echo "refused ($e)"
+            elif [ $c = 124 ] || [ $c = 143 ]; then echo "bound, and served until the 4s timeout"
+            else echo "exit $c: $(tail -1 /tmp/o | cut -c1-160)"; fi' 2>&1 | tr '\n' ' ')"
   echo "  measured: Caddy as uid 65534, no-new-privileges=$nnp, bind :444 → $r"
 done
 
@@ -192,4 +206,5 @@ check "the machine is as it was before the dry run" [ "$BEFORE_ALL" = "$AFTER" ]
 
 say "result: $FAILS failed"
 printf '\n── appendix: the dry run, as printed ──\n'; cat /root/dry.txt
-exit "$FAILS"
+# Pass or fail, never the count: a status wraps at 256, and vm-rig.sh keeps 75 for its lock.
+[ "$FAILS" = 0 ] || exit 1

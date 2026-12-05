@@ -16,8 +16,11 @@
 #   GFI_RIG_LABEL  the label (default ghostfleet.test=install-rig)
 #   GFI_RIG_CPUS   --cpus for the rig (default 3)
 #   GFI_RIG_LOCK   a directory to mkdir as a lock first, and rmdir after, when several people
-#                  share one Docker; if it exists, the rig does not start (exit 3)
-# Exit status: 0 when every check inside passed.
+#                  share one Docker; if it exists, the rig does not start (exit 75)
+# Exit status: 0 when every check inside passed, 1 when any failed (its FAIL lines name them),
+# 2 when it could not start, 75 (EX_TEMPFAIL) when the lock is held. Retry on 75 alone: the
+# lock once exited 3 and a run passed its failure count through, so a run with three failed
+# checks read as "lock held" to a retry loop, which ran it again over the only log of it.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$HERE/../../.." && pwd -P)"
@@ -35,7 +38,7 @@ for t in docker npm; do command -v "$t" >/dev/null || { echo "vm-rig: needs $t" 
 docker info >/dev/null 2>&1 || { echo "vm-rig: the Docker daemon does not answer" >&2; exit 2; }
 
 if [ -n "$LOCK" ]; then
-  mkdir "$LOCK" 2>/dev/null || { echo "vm-rig: $LOCK exists: another rig is running; try again when it is gone" >&2; exit 3; }
+  mkdir "$LOCK" 2>/dev/null || { echo "vm-rig: $LOCK exists: another rig is running; try again when it is gone" >&2; exit 75; }
 fi
 HAD_BASE=0; docker image inspect "$BASE" >/dev/null 2>&1 && HAD_BASE=1
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/gfi-rig.XXXXXX")"
@@ -116,5 +119,6 @@ set +e
 docker exec "$NAME" bash /root/rig/inside.sh "$PKGDIR"
 rc=$?
 set -e
-log "inside.sh: $rc failed check(s)"
-exit "$rc"
+if [ "$rc" = 0 ]; then log "inside.sh: every check passed"; exit 0; fi
+log "inside.sh: exit $rc; the FAIL lines above name the checks"
+exit 1

@@ -33,6 +33,7 @@ test('every path of the layout table, with its owner and mode (private CA)', noC
       '/etc/ghostfleet/tls/cert.pem': ['root:root', '0644'],
       '/etc/ghostfleet/tls/key.pem': ['root:root', '0640'],
       '/var/lib/ghostfleet/team': ['ghostfleet:ghostfleet', '0700'],
+      '/var/lib/ghostfleet/caddy': ['root:root', '0700'],
       '/opt/ghostfleet/releases': ['root:root', '0755'],
       '/etc/systemd/system/ghostfleet-firewall.service': ['root:root', '0644'],
       '/etc/systemd/system/ghostfleet-provisioner.service': ['root:root', '0644'],
@@ -93,6 +94,8 @@ test('every path of the layout table, with its owner and mode (private CA)', noC
       assert.deepEqual([vm.world.units[s].enabled, vm.world.units[s].active], [true, true], s);
     }
     assert.deepEqual(vm.world.volumes.get('ghostfleet-caddy-data'), ['ghostfleet.team=1']);
+    // ...and bound to the directory above, the one a uid 0 with no DAC_OVERRIDE can write.
+    assert.deepEqual(vm.world.volumeOpts.get('ghostfleet-caddy-data'), { type: 'none', o: 'bind', device: '/var/lib/ghostfleet/caddy' });
     // The node image was only for the web build: pulled for it and removed after it.
     assert.ok(![...vm.world.images.values()].some((i) => i.refs.has(NODE_IMAGE)));
     assert.ok([...vm.world.images.values()].some((i) => i.refs.has(CADDY_IMAGE)));
@@ -133,7 +136,7 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
     assert.match(cd, /^After=docker\.service ghostfleet-team\.service$/m);
     const run = cd.slice(cd.indexOf('ExecStart='), cd.indexOf('ExecStop=')).replace(/\\\n\s*/g, '');
     for (const f of ['--network host', '--read-only', '--cap-drop ALL --cap-add NET_BIND_SERVICE', '--security-opt no-new-privileges:true',
-      '--label ghostfleet.team=1', '--mount type=volume,src=ghostfleet-caddy-data,dst=/data',
+      '--label ghostfleet.team=1', '--mount type=volume,src=ghostfleet-caddy-data,dst=/data,volume-nocopy',
       '--mount type=bind,src=/etc/ghostfleet/Caddyfile,dst=/etc/caddy/Caddyfile,readonly',
       '--mount type=bind,src=/etc/ghostfleet/tls,dst=/etc/ghostfleet/tls,readonly']) assert.ok(run.includes(f), `caddy: ${f}`);
     assert.match(run, /caddy:2@sha256:[0-9a-f]{64}\s*$/, 'caddy is pinned by digest');
@@ -316,6 +319,21 @@ test('answers that cannot be written safely are refused before anything happens'
       assert.match(r.err, re);
     }
     assert.deepEqual(vm.snapshot(), before);
+  } finally { vm.cleanup(); }
+});
+
+test('a ghostfleet-caddy-data volume that keeps its data elsewhere stops it, and is left alone', async () => {
+  const vm = fakeVM({ name: 'foreign-volume' });
+  try {
+    vm.world.volumes.set('ghostfleet-caddy-data', []);   // a plain volume, in Docker's own store
+    const before = vm.snapshot();
+    const r = await install(vm, [...PUBLIC, '--yes']);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.err, /ghostfleet-caddy-data is already here.*\/var\/lib\/ghostfleet\/caddy.*docker volume rm ghostfleet-caddy-data/s);
+    assert.match(r.err, /Nothing was changed/);
+    assert.deepEqual(mutating(vm.calls), []);
+    assert.deepEqual(vm.snapshot(), before);
+    assert.ok(vm.world.volumes.has('ghostfleet-caddy-data'));
   } finally { vm.cleanup(); }
 });
 
