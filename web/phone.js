@@ -18008,14 +18008,20 @@ function phoneAdapter({ lock, go, place }) {
 			rollup: false,
 			sessions: true
 		}));
+		const all = j.projects || [];
+		const listed = (p) => Array.isArray(p.session_list);
+		const digest = all.some((p) => !p.host_key && !listed(p)) ? await within(api$1.getDigest(), null) : null;
+		const local = new Map((digest?.projects || []).map((p) => [p.name, p]));
+		const pick = (list) => list.map((s) => ({
+			name: s.name,
+			status: s.status,
+			ts: s.ts,
+			lead: !!s.lead
+		}));
 		return {
-			projects: await Promise.all((j.projects || []).map(async (p) => {
-				const sessions = Array.isArray(p.session_list) ? p.session_list.map((s) => ({
-					name: s.name,
-					status: s.status,
-					ts: s.ts,
-					lead: !!s.lead
-				})) : p.host_key ? await peerSessions(p.name) : fromCards((await within(api$1.getGrid(p.name), { cards: [] })).cards);
+			projects: await Promise.all(all.map(async (p) => {
+				const d = !p.host_key && !listed(p) && local.get(p.name);
+				const sessions = listed(p) ? pick(p.session_list) : d ? pick(d.sessions || []) : p.host_key ? await peerSessions(p.name) : fromCards((await within(api$1.getGrid(p.name), { cards: [] })).cards);
 				return {
 					name: p.name,
 					path: p.path,

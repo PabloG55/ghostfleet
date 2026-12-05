@@ -133,12 +133,22 @@ export function phoneAdapter({ lock, go, place }) {
     // row of a paired machine, through this one: 25-30 of them on a launch, in waves of six, and
     // `Promise.all` held the whole list until the last answered. Measured from the unlock to the
     // first list: 1.4 s with fourteen projects on loopback, 1-6 s on the phone.
-    //   A row with no list is read the old way: a paired machine too old to send one, or a digest
-    // that failed. The list is asked for WITHOUT its rollup, a grid run per fleet on the daemon
-    // for a count nothing here reads (api.js getProjects).
+    //   A row with no list is read the old way: a paired machine too old to send one through its
+    // grids, and this machine's own rows through ONE digest read for all of them, as before the
+    // lists, never a grid each. A grid each was a burst of reads at exactly the moment the daemon's
+    // digest had failed, which is when it is too loaded to take them (chat-lands-check "slow").
+    // The list is asked for WITHOUT its rollup, a grid run per fleet on the daemon for a count
+    // nothing here reads (api.js getProjects).
     const j = await guard(api.getProjects({ rollup: false, sessions: true }));
-    const rows = await Promise.all((j.projects || []).map(async (p) => {
-      const sessions = Array.isArray(p.session_list) ? p.session_list.map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }))
+    const all = j.projects || [];
+    const listed = (p) => Array.isArray(p.session_list);
+    const digest = all.some(p => !p.host_key && !listed(p)) ? await within(api.getDigest(), null) : null;
+    const local = new Map((digest?.projects || []).map(p => [p.name, p]));
+    const pick = (list) => list.map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }));
+    const rows = await Promise.all(all.map(async (p) => {
+      const d = !p.host_key && !listed(p) && local.get(p.name);
+      const sessions = listed(p) ? pick(p.session_list)
+        : d ? pick(d.sessions || [])
         : p.host_key ? await peerSessions(p.name)
         : fromCards((await within(api.getGrid(p.name), { cards: [] })).cards);
       return { name: p.name, path: p.path, profile: p.profile, agent: p.agent || null, model: p.model || null,
