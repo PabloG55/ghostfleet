@@ -5407,7 +5407,7 @@ var saveSoon = () => {
 	if (!saveTimer) saveTimer = setTimeout(flush, 300);
 };
 var nameOf = (el) => el?.classList?.contains("main") ? "main" : el?.dataset?.keepScroll || null;
-function where$1(el) {
+function where$2(el) {
 	const max = el.scrollHeight - el.clientHeight;
 	return {
 		top: Math.round(el.scrollTop),
@@ -5418,7 +5418,7 @@ function onScroll(e) {
 	const el = e.target;
 	const name = nameOf(el);
 	if (!name || !cur$2) return;
-	rec(cur$2.id).scroll[name] = where$1(el);
+	rec(cur$2.id).scroll[name] = where$2(el);
 	saveSoon();
 }
 var stopRestore = () => {
@@ -5460,7 +5460,7 @@ function restore(want) {
 		}
 		restoring = null;
 		if (!cur$2) return;
-		for (const name of Object.keys(targets)) if (els[name]) rec(cur$2.id).scroll[name] = where$1(els[name]);
+		for (const name of Object.keys(targets)) if (els[name]) rec(cur$2.id).scroll[name] = where$2(els[name]);
 		saveSoon();
 	};
 	requestAnimationFrame(step);
@@ -8332,7 +8332,7 @@ function useSpeakMode({ scope, send, page, status }) {
 }
 //#endregion
 //#region web/ui/drafts.js
-var LS$1 = "gfw.drafts";
+var LS$2 = "gfw.drafts";
 var DAYS$1 = 30;
 var drafts = null;
 var lost = /* @__PURE__ */ new Map();
@@ -8342,7 +8342,7 @@ function load$2() {
 	if (drafts) return drafts;
 	drafts = /* @__PURE__ */ new Map();
 	try {
-		const o = JSON.parse(localStorage.getItem(LS$1) || "{}") || {};
+		const o = JSON.parse(localStorage.getItem(LS$2) || "{}") || {};
 		const old = Date.now() / 1e3 - DAYS$1 * 86400;
 		for (const [k, v] of Object.entries(o)) {
 			if (!v || typeof v.text !== "string" || (v.at || 0) < old) continue;
@@ -8354,7 +8354,7 @@ function load$2() {
 }
 function persist() {
 	try {
-		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(drafts)));
+		localStorage.setItem(LS$2, JSON.stringify(Object.fromEntries(drafts)));
 	} catch {}
 }
 function draftText(key) {
@@ -8390,7 +8390,7 @@ function sentDraft(key) {
 }
 //#endregion
 //#region web/ui/outbox.js
-var LS = "gfw.outbox";
+var LS$1 = "gfw.outbox";
 var DAYS = 30;
 var box = null;
 var subs$1 = /* @__PURE__ */ new Set();
@@ -8403,7 +8403,7 @@ function load$1() {
 	if (box) return box;
 	box = /* @__PURE__ */ new Map();
 	try {
-		const o = JSON.parse(localStorage.getItem(LS) || "{}") || {};
+		const o = JSON.parse(localStorage.getItem(LS$1) || "{}") || {};
 		const old = Date.now() - DAYS * 864e5;
 		for (const [k, list] of Object.entries(o)) {
 			const keep = (Array.isArray(list) ? list : []).filter((i) => i && typeof i.message === "string" && i.at > old && i.state !== "sent" && (i.message || !i.voice)).map((i) => {
@@ -8420,7 +8420,7 @@ function load$1() {
 }
 function changed() {
 	try {
-		localStorage.setItem(LS, JSON.stringify(Object.fromEntries(box)));
+		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(box)));
 	} catch {}
 	for (const f of [...subs$1]) f();
 }
@@ -13495,14 +13495,14 @@ function describeTrigger(tr) {
 	});
 }
 var everyWords = (m) => m % 1440 === 0 ? t("phone.auto.every.days", { n: m / 1440 }) : m % 60 === 0 ? `${m / 60} h` : `${m} min`;
-var where = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
+var where$1 = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
 var clip = (x) => `${String(x || "").slice(0, 60)}${String(x || "").length > 60 ? "…" : ""}`;
 function describeStep(s) {
 	const d = ACTIONS$1[s.action];
 	if (!d) return s.action;
 	switch (s.action) {
 		case "send": return t("phone.auto.step.send", {
-			where: where(s),
+			where: where$1(s),
 			prompt: clip(s.prompt)
 		});
 		case "spawn": return t(s.prompt ? "phone.auto.step.spawnTask" : "phone.auto.step.spawn", {
@@ -13513,10 +13513,10 @@ function describeStep(s) {
 		case "wait": return t("phone.auto.step.wait", { minutes: s.minutes });
 		case "summary": return t("phone.auto.step.summary");
 		case "check": return t("phone.auto.step.check", {
-			where: where(s),
+			where: where$1(s),
 			states: (s.status || []).map((x) => STATES$2[x] || x).join(t("phone.auto.or")) || "?"
 		});
-		default: return `${d.label} ${where(s)}`;
+		default: return `${d.label} ${where$1(s)}`;
 	}
 }
 var TEMPLATES = worded({
@@ -17332,6 +17332,109 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	});
 }
 //#endregion
+//#region web/src/listcache.js
+var LS = "gf.list";
+var REWRITE_MS = 6e4;
+var where = () => api$1.mode() === "server" && api$1.baseUrl() ? `${LS}:${api$1.baseUrl()}` : "";
+var subtle = () => globalThis.crypto && globalThis.crypto.subtle || null;
+var enc = (bytes) => {
+	const u = new Uint8Array(bytes);
+	let s = "";
+	for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768));
+	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+var dec = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+var key = null;
+var keyAt = "";
+var asking = null;
+var wrote = {
+	text: "",
+	at: 0
+};
+async function theKey() {
+	const at = where();
+	if (!at || !subtle()) return null;
+	if (key && keyAt === at) return key;
+	if (!asking) asking = (async () => {
+		const raw = await api$1.getListKey().catch(() => null);
+		if (!raw) return null;
+		const k = await subtle().importKey("raw", dec(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+		key = k;
+		keyAt = at;
+		return k;
+	})().catch(() => null).finally(() => {
+		asking = null;
+	});
+	return asking;
+}
+async function open() {
+	const at = where();
+	if (!at) return null;
+	let rec = null;
+	try {
+		rec = JSON.parse(localStorage.getItem(at) || "null");
+	} catch {}
+	if (!rec || rec.v !== 1 || typeof rec.iv !== "string" || typeof rec.ct !== "string") return null;
+	const k = await theKey();
+	if (!k) return null;
+	try {
+		const plain = await subtle().decrypt({
+			name: "AES-GCM",
+			iv: dec(rec.iv)
+		}, k, dec(rec.ct));
+		const j = JSON.parse(new TextDecoder().decode(plain));
+		return j && j.data ? {
+			data: j.data,
+			at: Number(j.at) || 0
+		} : null;
+	} catch {
+		forget();
+		return null;
+	}
+}
+async function seal(data) {
+	const at = where();
+	if (!at || !data) return;
+	const text = JSON.stringify(data);
+	const now = Date.now();
+	if (text === wrote.text && now - wrote.at < REWRITE_MS) return;
+	const k = await theKey();
+	if (!k) return;
+	const iv = crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(12));
+	const ct = await subtle().encrypt({
+		name: "AES-GCM",
+		iv
+	}, k, new TextEncoder().encode(JSON.stringify({
+		data,
+		at: now
+	})));
+	try {
+		localStorage.setItem(at, JSON.stringify({
+			v: 1,
+			iv: enc(iv),
+			ct: enc(ct)
+		}));
+		wrote = {
+			text,
+			at: now
+		};
+	} catch {}
+}
+function drop() {
+	key = null;
+	keyAt = "";
+	wrote = {
+		text: "",
+		at: 0
+	};
+}
+function forget() {
+	const at = where();
+	try {
+		if (at) localStorage.removeItem(at);
+	} catch {}
+}
+//#endregion
 //#region web/src/tasks.js
 var KEY = "gf.tasks";
 var FOLLOW_S = 259200;
@@ -17901,12 +18004,13 @@ function phoneAdapter({ lock, go, place }) {
 		});
 	});
 	async function projects() {
-		const [j, digest] = await Promise.all([guard(api$1.getProjects({ rollup: false })), within(api$1.getDigest(), null)]);
-		const local = new Map((digest?.projects || []).map((p) => [p.name, p]));
+		const j = await guard(api$1.getProjects({
+			rollup: false,
+			sessions: true
+		}));
 		return {
 			projects: await Promise.all((j.projects || []).map(async (p) => {
-				const d = !p.host_key && local.get(p.name);
-				const sessions = d ? (d.sessions || []).map((s) => ({
+				const sessions = Array.isArray(p.session_list) ? p.session_list.map((s) => ({
 					name: s.name,
 					status: s.status,
 					ts: s.ts,
@@ -18092,6 +18196,7 @@ function phoneAdapter({ lock, go, place }) {
 					kind: "danger",
 					run: () => {
 						passkey.forget();
+						forget();
 						lock();
 					}
 				}] : []]
@@ -18439,9 +18544,32 @@ function PushOffer() {
 		})]
 	});
 }
+function AsOfLast({ at }) {
+	const s = Math.max(0, (Date.now() - at) / 1e3);
+	return /* @__PURE__ */ u("span", {
+		class: "muted small as-of",
+		role: "status",
+		"data-refreshing": true,
+		children: s < 60 ? t("skel.asOfNow") : t("skel.asOf", { n: Math.round(s / 60) })
+	});
+}
 function Phone() {
 	const fleet = useFleet();
-	const { data, error } = usePoll(() => fleet.projects(), 5e3, []);
+	const { data, error } = usePoll(async () => {
+		const d = await fleet.projects();
+		seal(d).catch(() => {});
+		return d;
+	}, 5e3, []);
+	const [last, setLast] = d(null);
+	h(() => {
+		let live = true;
+		open().then((x) => {
+			if (live && x) setLast(x);
+		}, () => {});
+		return () => {
+			live = false;
+		};
+	}, []);
 	const okAt = A(0);
 	h(() => {
 		if (data) okAt.current = Date.now();
@@ -18449,15 +18577,20 @@ function Phone() {
 	h(() => {
 		sync();
 	}, []);
+	const shown = data || last?.data;
+	const old = !data && last ? last.at : 0;
 	return /* @__PURE__ */ u(FleetApp, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
-		projects: data?.projects,
-		hosts: data?.hosts,
-		frame: { banner: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Bar, {
-			error,
-			okAt: okAt.current
-		}), /* @__PURE__ */ u(PushOffer, {})] }) }
+		projects: shown?.projects,
+		hosts: shown?.hosts,
+		frame: {
+			banner: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Bar, {
+				error,
+				okAt: okAt.current || old
+			}), /* @__PURE__ */ u(PushOffer, {})] }),
+			topEnd: old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0
+		}
 	});
 }
 function Root() {
@@ -18466,6 +18599,7 @@ function Root() {
 	const [ver, setVer] = d(0);
 	const lock = () => {
 		api$1.clearToken();
+		drop();
 		unbind();
 		setLocked(true);
 	};

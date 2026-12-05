@@ -24620,6 +24620,39 @@ else
   skip "an asleep session woken from the phone, through a pairing" "node missing"
 fi
 
+# THE PHONE'S START, TIMED, AND THE LOCK AROUND IT (test/helpers/startup-check.mjs: two real daemons
+# paired the way a phone reaches a machine through another, real tmux fleets under this run's
+# $TMUX_TMPDIR, a real passkey in headless Chrome, and a proxy in front of the phone's daemon that
+# holds one kind of read on demand). It was slow to open because the list was a read of the projects
+# and then a grid read per project on the paired machine, six at a time, waited on to the last; the
+# first list after an unlock is the slowest read there is; and every list read ran fleet-agent seven
+# times, synchronously, because its minute-long cache was made anew by each request. Rows: with grid
+# reads held 6 s the list paints within 3 s of the unlock, and no grid read precedes it; three list
+# reads run fleet-agent four times, not twelve; a cold relaunch with the list's own read held 6 s
+# paints last time's list within 1.5 s, says how old it is in the top bar, and gives way to the fresh
+# one. And the lock: the kept list is ciphertext under a per-client key that no request without a
+# session gets and a revoke drops; before the passkey no fleet name is in the page or in either
+# storage, and no answer from the daemon is in Cache Storage, which on staging held the list, the
+# grids and the secrets. Watched red against staging (13 of 24 rows: every timing, the one read,
+# the key, the sealed copy and the cache), and the name row red against a tree whose page wrote a
+# fleet name into localStorage. Three rows pass on staging by having nothing to say, and are guards.
+group "phone: the list paints soon after the unlock, and nothing of the fleet is readable before it"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  STC="$(mktemp -d "$TEST_RUNS.$$.startup.XXXXXX")"
+  node "$ROOT/test/helpers/startup-check.mjs" > "$STC/out" 2> "$STC/err"
+  stcrc=$?
+  is "startup-check ran"              "0" "$stcrc"
+  is "...without complaining"         ""  "$(head -2 "$STC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(grep -c "$US" "$STC/out")" -ge 12 ] && echo yes || echo "no: $(wc -l < "$STC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$STC/out"
+  rm -rf "$STC"
+else
+  skip "the phone's start, timed and locked" "node or tmux missing"
+fi
+
 group "fleet-serve: two machines, paired — proxied, scoped, audited on both, unpaired on both"
 if command -v node >/dev/null 2>&1; then
   PRC="$(mktemp -d "$TEST_RUNS.$$.pair.XXXXXX")"

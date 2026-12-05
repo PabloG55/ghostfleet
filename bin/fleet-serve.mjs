@@ -3700,6 +3700,37 @@ async function connectCheck(req, res, url, ip) {
     cancel: connect.redirectWith(m.redirect, { error: 'access_denied', state: url.searchParams.get('state') }) });
 }
 
+// WHICH AGENTS THE PHONE MAY OFFER, asked of the machine rather than listed here. The
+// names come from `fleet-agent list`, the presence from `fleet-agent installed`, and the
+// warning from `fleet-agent caveat` — so a fourth agent appears in the picker, with its
+// own caveat, without a line changing in this file or in the client. Hardcoding the three
+// names here would put the list in a fourth place and guarantee it drifts.
+//
+// ONLY WHAT IS INSTALLED IS OFFERED. An option that cannot run is worse than a missing
+// one: picking it would leave the next master dead at `exec agent-here` with nothing on
+// screen to say why.
+//
+// Cached for a minute, not for the process lifetime: this daemon runs for days, somebody
+// installing codex should not have to restart it to see the option, and re-running six
+// subprocesses on every 5s poll is not the alternative.
+//   AT THE TOP OF THE MODULE, NOT INSIDE api(). It sat in api()'s body, where the `let` is made
+// afresh by every request, so the minute never started: each /api/projects ran fleet-agent seven
+// times, one after another and synchronously, about 80 ms with the whole daemon blocked. That was
+// on every 5 s poll of every open client, and on every forwarded read from a paired machine.
+let agentCache = { at: 0, list: [] };
+function agentCatalogue() {
+  const now = Date.now();
+  if (now - agentCache.at < 60000) return agentCache.list;
+  const ask = (args) => { try { return execFileSync(path.join(BIN, 'fleet-agent'), args,
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim(); } catch { return ''; } };
+  const installed = new Set(ask(['installed']).split('\n').filter(Boolean));
+  const list = ask(['list']).split('\n').filter(Boolean)
+    .filter(a => installed.has(a))
+    .map(a => ({ name: a, caveat: ask(['caveat', a]) }));
+  agentCache = { at: now, list };
+  return list;
+}
+
 async function api(req, res, url, ip) {
   let c;
   try { c = loadConfig(); } catch (e) { return send(res, 500, { ok: false, text: `config unreadable: ${e.message}` }); }
@@ -3963,32 +3994,6 @@ async function api(req, res, url, ip) {
   // A project address with an `@` is a peer's: forwarded, or refused here with the reason.
   if (!req.client.pair && await proxyRemote(req, res, p, url, body, ip)) return;
 
-// WHICH AGENTS THE PHONE MAY OFFER, asked of the machine rather than listed here. The
-// names come from `fleet-agent list`, the presence from `fleet-agent installed`, and the
-// warning from `fleet-agent caveat` — so a fourth agent appears in the picker, with its
-// own caveat, without a line changing in this file or in the client. Hardcoding the three
-// names here would put the list in a fourth place and guarantee it drifts.
-//
-// ONLY WHAT IS INSTALLED IS OFFERED. An option that cannot run is worse than a missing
-// one: picking it would leave the next master dead at `exec agent-here` with nothing on
-// screen to say why.
-//
-// Cached for a minute, not for the process lifetime: this daemon runs for days, somebody
-// installing codex should not have to restart it to see the option, and re-running six
-// subprocesses on every 5s poll is not the alternative.
-let agentCache = { at: 0, list: [] };
-function agentCatalogue() {
-  const now = Date.now();
-  if (now - agentCache.at < 60000) return agentCache.list;
-  const ask = (args) => { try { return execFileSync(path.join(BIN, 'fleet-agent'), args,
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim(); } catch { return ''; } };
-  const installed = new Set(ask(['installed']).split('\n').filter(Boolean));
-  const list = ask(['list']).split('\n').filter(Boolean)
-    .filter(a => installed.has(a))
-    .map(a => ({ name: a, caveat: ask(['caveat', a]) }));
-  agentCache = { at: now, list };
-  return list;
-}
 
   // ── reads ─────────────────────────────────────────────────────────────────
   if (p === '/api/projects' && req.method === 'GET') {
@@ -4002,8 +4007,20 @@ function agentCatalogue() {
     // the Projects screen would be the summary line lying at a glance, which is the one
     // place docs/mobile.md says it must not.
     const rollup = url.searchParams.get('rollup') !== '0' && gridSupportsJson();
+    // EVERY ROW'S SESSIONS, IN THIS ONE READ (`sessions=1`), from the digest: the boats the phone
+    // draws. Without it the phone asked each row's grid on its own, and for a paired machine's
+    // rows that was one fleet-grid run there per project, through this machine, before the list
+    // could paint at all: 25-30 reads in waves of six (Safari's connection limit) on every
+    // launch, measured at 1-6 s between the unlock and the first list. The peer is asked for the
+    // same thing, so its rows arrive with their sessions in the same hop. The digest is the
+    // one already shared and kept (digestOnce), and it reads only fleets this host keeps; a row
+    // left without a list (a digest that failed, a peer too old to know the flag) is read the
+    // old way by the client, one grid at a time.
+    const withSessions = url.searchParams.get('sessions') === '1';
+    const q = [rollup ? '' : 'rollup=0', withSessions ? 'sessions=1' : ''].filter(Boolean).join('&');
     // Asked of every peer at the same moment this host counts its own, not after.
-    const fan = fanOut(`/api/projects${rollup ? '' : '?rollup=0'}`, req);
+    const fan = fanOut(`/api/projects${q ? '?' + q : ''}`, req);
+    const digest = withSessions ? digestOnce().then((out) => JSON.parse(typeof out === 'string' ? out : String(out.text)), () => null) : null;
     // JARVIS SWITCHED OFF IS GONE FROM THE PHONE, its own project included: that project is
     // Jarvis's home, and a card for it would be a way to start its master with the contract
     // and none of the switch. `jarvis_enabled` is how the client learns the switch — from
@@ -4015,10 +4032,13 @@ function agentCatalogue() {
     // no name, no path and no count — and this machine's own phone still gets every one.
     const sc = peerScope(req);
     const all = projects().filter(t => !(jHide && t.name === jHide.name && t.profile === jHide.profile) && (!sc || sc.sees(t)));
+    // Each fleet's count is its own tmux server, asked together and without blocking: one
+    // execFileSync per project after another held the whole daemon for ~6 ms a project, every
+    // read, while every other request waited behind it.
+    const liveOf = (t) => new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'list-sessions', '-F', '#{session_name}'],
+      { encoding: 'utf8', timeout: 5000 }, (err, out) => resolve(err ? 0 : String(out).split('\n').filter(Boolean).length)));
     const counted = await Promise.all(all.map(async (t) => {
-      let live = 0;
-      try { live = execFileSync('tmux', ['-u', '-L', t.sock, 'list-sessions', '-F', '#{session_name}'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean).length; } catch {}
+      const live = await liveOf(t);
       const row = { name: t.name, profile: t.profile, path: t.path, agent: t.agent || 'claude', model: projectModel(t), sock: t.sock, live };
       if (!rollup) return row;
       const g = await gridJson(t);
@@ -4038,8 +4058,35 @@ function agentCatalogue() {
     // `automations_enabled` is that switch's twin, and `automations_unseen` (null when off) is
     // what the Projects screen counts on its entry to the automations screen.
     const aUnseen = automations.unseen();
+    if (digest) {
+      // Matched on the profile and the socket together: a socket name is unique on a machine,
+      // and the profile keeps a work project called `personal-x` off a personal one called `x`.
+      const d = await digest;
+      const by = new Map((d?.projects || []).map(x => [`${x.profile}\0${x.sock}`, x]));
+      for (const row of counted) {
+        const x = by.get(`${row.profile}\0${row.sock}`);
+        if (x) row.session_list = (x.sessions || []).map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }));
+      }
+    }
     return send(res, 200, await mergeProjects({ home: HOME, projects: counted, agents: agentCatalogue(), jarvis_enabled: jOn, speak: speech.status(),
                                                 automations_enabled: aUnseen !== null, automations_unseen: aUnseen }, await fan, peers()));
+  }
+
+  // THE KEY TO THIS PHONE'S LAST LIST (web/src/listcache.js). After an unlock the phone paints the
+  // list it saw last while the fresh one is read, and that copy is kept on the device SEALED with
+  // this key: AES-GCM, the key here, handed out only on a live token. So the lock is what it was:
+  // before the passkey there is no token, no key and nothing on the phone that reads as a fleet,
+  // and a revoked client's copy is noise. One random key per enrolled client, made on first ask
+  // and kept on its record the way its push subscriptions are. Never to a paired machine (it has
+  // no list of its own on that phone) and never to a desk on local trust (it has no record); both
+  // get a 404, which the client reads as "keep nothing", where a 403 would end the session.
+  if (p === '/api/list-key' && req.method === 'GET') {
+    if (req.client.pair || req.localTrust) return send(res, 404, { ok: false, text: 'only an enrolled client keeps a sealed list' });
+    const cc = loadConfig();
+    const cl = cc.clients.find(x => x.id === req.client.id && !x.revoked);
+    if (!cl) return send(res, 401, { ok: false, text: 'that client is gone' });
+    if (!cl.list_key) { cl.list_key = crypto.randomBytes(32).toString('base64url'); saveConfig(cc); }
+    return send(res, 200, { ok: true, key: cl.list_key });
   }
 
   if (p === '/api/grid' && req.method === 'GET') {
@@ -5450,6 +5497,9 @@ async function main() {
     // surface too. allSubs() skips revoked clients as well, so this holds even if a row
     // survives somewhere.
     if ((x.push || []).length) { log(`fleet-serve: dropping ${x.push.length} push endpoint(s) with '${id}'`); delete x.push; }
+    // AND THE KEY ITS LAST LIST IS SEALED WITH (/api/list-key). The lost phone's copy is then noise
+    // for good, even if this id is enrolled again on another device.
+    delete x.list_key;
     saveConfig(c);
     const gone = dropPersistedSessions(id);
     auditAppend({ ts: now(), client: id, ip: 'cli', verb: 'revoke', subject: id, result: 'ran', output: 'token and passkeys removed' });

@@ -52,7 +52,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { projects, checkoutOf, BIN, self } from '../mcp/fleet-dispatch.mjs';
-import { fleetDirs, scanStatus, markersFor, inboxSince, parentsFor, lostSessions, serverStart, profileDirs } from '../lib/fleet-scan.mjs';
+import { fleetDirs, scanStatus, markersFor, inboxSince, parentsFor, lostSessions, profileDirs, recordReader } from '../lib/fleet-scan.mjs';
 
 const HOME = os.homedir();
 // ONE STAMP PER READER. "Since last look" is a question about a particular looker: a lead
@@ -84,21 +84,26 @@ function writeStamp(t) {
 function haveTmux() {
   try { execFileSync('tmux', ['-V'], { stdio: ['ignore', 'pipe', 'ignore'] }); return true; } catch { return false; }
 }
-function liveSessions(sock) {
+// WHAT ONE TMUX SERVER HOLDS, IN ONE ASK: its sessions, its panes as `<pane_id>@<server pid>` (the
+// shape the hook writes into a record, so a session renamed by hand is not reported lost under its
+// old name) and when it started. Three asks per project, one after another, were 630 ms of a 31-
+// project digest; every session has a pane, so the pane list names them all. A tab between fields,
+// the one separator every tmux prints verbatim. No server on that socket: nothing live.
+function tmuxState(sock) {
+  const live = new Set(), panes = new Set();
+  let started = 0;
   try {
-    return new Set(execFileSync('tmux', ['-u', '-L', sock, 'list-sessions', '-F', '#{session_name}'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
-      .split('\n').filter(n => n && !/^_(?:term|edit)-/.test(n)));
-  } catch { return new Set(); }        // no server on that socket: nothing live
-}
-
-// The panes on a socket, as `<pane_id>@<server pid>` — the shape the hook writes into a
-// record — so a session renamed by hand is not reported lost under its old name.
-function livePanes(sock) {
-  try {
-    return new Set(execFileSync('tmux', ['-u', '-L', sock, 'list-panes', '-a', '-F', '#{pane_id}@#{pid}'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).split('\n').filter(Boolean));
-  } catch { return new Set(); }
+    const out = execFileSync('tmux', ['-u', '-L', sock, 'list-panes', '-a', '-F', '#{session_name}\t#{pane_id}@#{pid}\t#{start_time}'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    for (const line of out.split('\n')) {
+      const [name, pane, start] = line.split('\t');
+      if (!name || pane === undefined) continue;
+      if (!/^_(?:term|edit)-/.test(name)) live.add(name);
+      if (pane) panes.add(pane);
+      if (!started) started = Number(start) || 0;
+    }
+  } catch {}
+  return { live, panes, started };
 }
 
 // Open PRs the cache already knows. fleet-merged --prs --cached prints
@@ -126,10 +131,12 @@ export function buildDigest({ since, tmuxOk }) {
     bySock.get(r.sock).set(r.slot, r);
   }
   const out = [];
+  const records = recordReader();   // each fleet dir read once for every project's lost sessions
   for (const t of all) {
     const dir = path.join(t.cfg, 'fleet');
     const marks = markersFor(dir, t.sock);
-    const live = tmuxOk ? liveSessions(t.sock) : null;
+    const tm = tmuxOk ? tmuxState(t.sock) : null;
+    const live = tm ? tm.live : null;
     const recs = bySock.get(t.sock) || new Map();
     // Every name that is either live, marked, or (with no way to ask) recorded.
     const names = new Set();
@@ -150,7 +157,7 @@ export function buildDigest({ since, tmuxOk }) {
     // Lost is only asked when liveness was: with no tmux to ask, every record would read
     // as a dead session, which is the empty-fleet lie the header above warns about.
     if (live) {
-      for (const l of lostSessions({ dir, dirs: profileDirs(dir, all), sock: t.sock, live, panes: livePanes(t.sock), cfg: t.cfg, started: serverStart(t.sock) })) {
+      for (const l of lostSessions({ dir, dirs: profileDirs(dir, all), sock: t.sock, live, panes: tm.panes, cfg: t.cfg, started: tm.started, records })) {
         if (names.has(l.name)) continue;
         names.add(l.name);
         sessions.push({ name: l.name, status: 'lost', ts: l.at, lead: l.name === 'master' });
