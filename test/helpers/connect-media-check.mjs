@@ -6,7 +6,11 @@
 // a marker word and logs each run it makes: what is proved here is the route and the queue, not
 // the model. No live daemon, profile, fleet or token is read or written.
 //
-//   node test/helpers/connect-media-check.mjs local|pair
+// The voice modes are a voice turn's spoken answer (§4): the owner's speak_cmd (a stub that writes
+// a real Ogg/Opus) or the built-in Kokoro (a stub worker), the clip transcoded to AAC, and
+// GET /api/connect/audio/:id on the machine and through the box.
+//
+//   node test/helpers/connect-media-check.mjs local|pair|voice|voice-pair
 // prints one row per assertion, `name \x1f want \x1f got` (JSON), for test/run.sh to judge.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,7 +44,8 @@ const JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODww
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQMAAABIeJ9nAAAAA1BMVEUwgMAj9oKxAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC';
 const WEBP = 'UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQwMIUuP+BiOh/AAA=';
 const MB6 = 6 * 1024 * 1024, MB9 = 9 * 1024 * 1024;
-const HEAR_CAP = 60 * 32000 + 4096;
+// Ten minutes of 16 kHz mono 16-bit, and a WAV header's room: lib/transcribe.mjs NOTE_MAX_S.
+const HEAR_S = 600, HEAR_CAP = HEAR_S * 32000 + 4096;
 // A PNG's magic in front of `n` bytes, as base64: decodes to n + 8 bytes.
 const bigPng = (n) => Buffer.concat([Buffer.from(PNG, 'base64').subarray(0, 8), Buffer.alloc(n)]).toString('base64');
 
@@ -80,7 +85,7 @@ function fleet(sock, ...sessions) {
 }
 // A host; with `whisper`, the stub transcriber is this machine's. Its TMPDIR is its own, so
 // what the transcriber leaves behind can be looked for.
-async function host(name, projects, { whisper = null } = {}) {
+async function host(name, projects, { whisper = null, extra = {} } = {}) {
   const dir = path.join(T, name), home = path.join(dir, 'home'), p = await port();
   const cfgDir = path.join(home, '.config/ghostfleet'), tmp = path.join(T, `tmp-${name}`);
   fs.mkdirSync(cfgDir, { recursive: true }); fs.mkdirSync(tmp, { recursive: true });
@@ -92,13 +97,15 @@ async function host(name, projects, { whisper = null } = {}) {
     GHOSTFLEET_AT_MAC_FILE: path.join(dir, 'no-keyboard.json'), GHOSTFLEET_CONNECT_DIR: path.join(cfgDir, 'connect'),
     // Turns stay queued: what is proved here is what a POST takes, not the delivery.
     GHOSTFLEET_CONNECT_DISPATCH: 'off',
-    ...(whisper ? { CLAUDE_FLEET_WHISPER_BIN: whisper.bin, CLAUDE_FLEET_WHISPER_MODEL: whisper.model } : { CLAUDE_FLEET_WHISPER_BIN: path.join(T, 'no-whisper') }) };
+    ...(whisper ? { CLAUDE_FLEET_WHISPER_BIN: whisper.bin, CLAUDE_FLEET_WHISPER_MODEL: whisper.model } : { CLAUDE_FLEET_WHISPER_BIN: path.join(T, 'no-whisper') }),
+    // Kokoro is nowhere unless a row puts it somewhere: the built-in voice is the suite's stub or none.
+    CLAUDE_FLEET_KOKORO_DIR: path.join(T, 'no-kokoro'), CLAUDE_FLEET_SPEECH_CACHE: path.join(dir, 'speech'), ...extra };
   cli('fleet-serve', ['init', '--bind', '127.0.0.1', '--port', String(p)], e);
   const c = json(e.GHOSTFLEET_SERVE_CONFIG); c.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
   fs.writeFileSync(e.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c));
   return { name, dir, home, tmp, env: e, base: `http://localhost:${p}`, origin: c.origins[0], config: e.GHOSTFLEET_SERVE_CONFIG,
            store: e.GHOSTFLEET_CONNECT_DIR, log: path.join(dir, 'serve.log'), audit: e.GHOSTFLEET_SERVE_AUDIT,
-           attach: path.join(home, '.claude/fleet/attach') };
+           attach: path.join(home, '.claude/fleet/attach'), telegram: path.join(cfgDir, 'telegram') };
 }
 async function start(h) {
   const fd = fs.openSync(h.log, 'a');
@@ -157,6 +164,74 @@ echo "end $n" >> "$C/runs"
 
 
 
+// ── a voice turn's spoken answer (docs/CONNECT.md §4) ──────────────────────────────────
+// A REAL OGG/OPUS, ONE SECOND OF A 330 Hz TONE AT 8 kbps, made once with ffmpeg's libopus and
+// kept here: what the owner's speak_cmd writes for Telegram, so the transcoder reads the real
+// format and this suite needs no Opus encoder.
+const OGG = 'T2dnUwACAAAAAAAAAAAAAAAAAAAAAAIotXIBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAAAAAAABAAAASZW+VAEuT3B1c1RhZ3MGAAAAZmZtcGVnAQAAABQAAABlbmNvZGVyPUxhdmMgbGlib3B1c09nZ1MAAIC7AAAAAAAAAAAAAAIAAADNmDV1MhkSEA4NEREREQ8PDw4OEA0PEQ4ODQ4RDgwNEw0TDQsLCwsMDQsLCwsLCwsLCgsLCwsLCIKINV1Bf8zUxq2VeO2y3X8QbMN3CWC1iAigsdlKl0ox+csl4kDOoo+TYAicjJbMnTI7Rc4dlKGSOzAInIyWzJ0yOjZKhS1tGgicjJbMnTJMUOip3tAInIyWzJ0zbzeNKkSdVf20KwicjJbMnTNvN5rAZlCsiBGACJyMlsydMjtFziCUSvW3MxAInIyWzJ0yO0WFSAD29822mAicjJbMnTJMUOoVdEt5PAicjJbMnTNvLxBZ1tGUKAicjJbMnTNvN5rI6V8zLgicjJbMnTI7Rc39o8VACJyMlsydMjo2e2XUrMMInIyWzJ0yTFDpmvkHNlccCJyMlsydM28vED8fwAicjJbMnTNvN6aj09MPmgicjJbMnTI7Rc4KJu0zXQ2gCJyMlsydMjo2H1rBOawInIyWzJ0yTFEASTnDQAicjJbMnTNvLxDTwSAInIyWzJ0yOkYJdgbgYAictzjApstK1jISx4u/rA5ACJ1fk205Hr+MzwC0dCAInV+TbTQdIgF1pvMInV+TbTQdIgGnGnbgCJ1V6BtXypsYd/FgYqXJTyPGeAidX5NtOR6CNrrfUvQInVXoG1fKmxh31js9liagvj/ICJ1fk205HoI2uu5vYAg3bJQYNggHyM2YCDghuAo+CwSQfN8IOCG4Cj3pvlHIwAg4IbgKPgr+GhJSCDghuAo+F4OndP5ICDghuAo+F4LoHjCbgAg4IbgKPgsErdK3CDghuAo96Z06QkYIOCG4Cj4LBQkfjgg4IbgKPgrdZONVCDghuAo+F2104MAIOCG4Cj4K6ex9Fwg4IbgKPem8GeSACDghuAo+Cu16igEIOCG4Cj4K0FV2CDghuAo+F3PqhL8IOCG4Cj4dvuoVIAg4IbgKPcipzDQwCDghuAo+CwVM5ckIOCG4Cj4K52AfsU9nZ1MABLi8AAAAAAAAAAAAAAMAAAD6TZA/AREIBhsApjyxJF85Tj5D3d8sxA==';
+// The owner's speaker, as the Telegram config holds it, written into the HOST'S OWN fake HOME
+// through the file the one loader reads (lib/voice.mjs settings): '' for none.
+function speaker(h, cmd) {
+  fs.mkdirSync(h.telegram, { recursive: true });
+  fs.writeFileSync(path.join(h.telegram, 'config.json'), JSON.stringify(cmd ? { speak_cmd: cmd } : {}));
+}
+// A speak_cmd that writes the Ogg above, after `wait` seconds, and keeps what it was asked to
+// say in `said` (outside every host dir, so the rows about the host's files stay honest).
+const stubSpeak = (wait = 0) => `${wait ? `sleep ${wait}; ` : ''}cat > '${T}/said'; cp '${T}/voice.ogg' "$1"`;
+// THE HOOK'S HALF OF A TURN, written as the Stop hook writes it: the answer beside the turn.
+function answer(h, tid, id, text) {
+  const f = path.join(h.store, 'turns', tid, `${id}.reply.json`);
+  fs.writeFileSync(`${f}.tmp`, JSON.stringify({ state: 'answered', text, at: Math.floor(Date.now() / 1000) }));
+  fs.renameSync(`${f}.tmp`, f);
+}
+// The turn once it is over, through whichever base and prefix the app uses.
+async function over(base, tok, id, prefix = '') {
+  let t = null;
+  for (let i = 0; i < 12; i++) {
+    t = (await request(base, 'GET', `${prefix}/api/connect/turns/${id}?wait=10`, { headers: auth(tok) })).json?.turn || t;
+    if (t && ['answered', 'failed'].includes(t.state)) return t;
+  }
+  return t;
+}
+// What a player reads from the clip: ffprobe where there is one, afinfo on a Mac without it.
+function probe(buf) {
+  const f = path.join(T, `probe-${crypto.randomBytes(4).toString('hex')}.m4a`);
+  fs.writeFileSync(f, buf);
+  try {
+    try {
+      const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,channels:format=duration', '-of', 'json', f], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }));
+      return { codec: j.streams?.[0]?.codec_name, channels: j.streams?.[0]?.channels, s: Math.round(Number(j.format?.duration) * 10) / 10 };
+    } catch (e) { if (e.code !== 'ENOENT') return { error: 'ffprobe could not read it' }; }
+    const o = execFileSync('afinfo', [f], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { codec: /\baac\b/.test(o) ? 'aac' : 'other', channels: Number((o.match(/(\d+) ch,/) || [])[1]),
+             s: Math.round(Number((o.match(/estimated duration: ([\d.]+)/) || [])[1]) * 10) / 10 };
+  } catch { return { error: 'no ffprobe and no afinfo' }; } finally { fs.rmSync(f, { force: true }); }
+}
+// THE BUILT-IN VOICE'S STAND-IN: Kokoro's worker on the same pipe (lib/speech.mjs), writing each
+// sentence as a 24 kHz mono 16-bit WAV of a tone, 40 ms a character, and logging what it was
+// given. The model files are there at the stand-in pins, so status() says ready.
+function stubKokoro() {
+  const d = path.join(T, 'kokoro'); fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'kokoro-v1.0.onnx'), 'model'); fs.writeFileSync(path.join(d, 'voices-v1.0.bin'), 'voices');
+  const log = path.join(T, 'kokoro.log'), worker = path.join(d, 'worker.mjs');
+  fs.writeFileSync(worker, `#!/usr/bin/env node
+import fs from 'node:fs'; import readline from 'node:readline';
+console.log(JSON.stringify({ ready: true }));
+for await (const l of readline.createInterface({ input: process.stdin })) {
+  const j = JSON.parse(l), n = j.text.length * 40 * 24, d = Buffer.alloc(n * 2), h = Buffer.alloc(44);
+  for (let i = 0; i < n; i++) d.writeInt16LE(Math.round(6000 * Math.sin(i * 2 * Math.PI * 220 / 24000)), i * 2);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40);
+  fs.writeFileSync(j.out + '.part', Buffer.concat([h, d])); fs.renameSync(j.out + '.part', j.out);
+  fs.appendFileSync(${JSON.stringify(log)}, j.voice + ' ' + j.text.length + '\\n');
+  console.log(JSON.stringify({ id: j.id, ok: true, ms: 1, audio_ms: j.text.length * 40 }));
+}
+`, { mode: 0o755 });
+  return { env: { CLAUDE_FLEET_KOKORO_DIR: d, CLAUDE_FLEET_KOKORO_PYTHON: worker,
+                  CLAUDE_FLEET_KOKORO_PINS: JSON.stringify({ model: { name: 'kokoro-v1.0.onnx', size: 5 }, voices: { name: 'voices-v1.0.bin', size: 6 } }) },
+           runs: () => read(log).split('\n').filter(Boolean) };
+}
 
 try {
   for (const d of ['bin', 'mcp', 'lib', 'hooks', 'mods', 'web', 'tmux']) if (fs.existsSync(path.join(SRC, d))) fs.cpSync(path.join(SRC, d), path.join(RT, d), { recursive: true });
@@ -261,11 +336,14 @@ try {
     is('stereo is 415 bad_type', [415, 'bad_type'], err(await hear(h.base, tok2, wav(1, { channels: 2 }))));
     is('8-bit is 415 bad_type', [415, 'bad_type'], err(await hear(h.base, tok2, wav(1, { bits: 8 }))));
     is('bytes that are not a WAV are 415 bad_type', [415, 'bad_type'], err(await hear(h.base, tok2, Buffer.from('{"not":"audio"}'.repeat(10)))));
-    const long = await hear(h.base, tok2, wav(60.1));
-    is('a note over 60 s that fits the byte cap is 413 by its length', [413, 'too_large', HEAR_CAP, true],
-       [long.status, long.json?.error?.code, long.json?.error?.limit_bytes, /60 s/.test(long.json?.error?.message || '')]);
-    const huge = await hear(h.base, tok2, wav(62));
-    is('a body over a minute of WAV is 413 too_large', [413, 'too_large', HEAR_CAP], [huge.status, huge.json?.error?.code, huge.json?.error?.limit_bytes]);
+    const ten = await hear(h.base, tok2, wav(HEAR_S));
+    // One word heard in ten minutes is what heard() flags as possibly cut off: the word is there.
+    is('a note of exactly ten minutes is 200, heard', [200, true], [ten.status, (ten.json?.text || '').includes(WORD)]);
+    const long = await hear(h.base, tok2, wav(HEAR_S + 0.1));
+    is('a note over 600 s that fits the byte cap is 413 by its length', [413, 'too_large', HEAR_CAP, true],
+       [long.status, long.json?.error?.code, long.json?.error?.limit_bytes, /600 s/.test(long.json?.error?.message || '')]);
+    const huge = await hear(h.base, tok2, wav(HEAR_S + 1));
+    is('a body of 601 s of WAV is 413 too_large', [413, 'too_large', HEAR_CAP], [huge.status, huge.json?.error?.code, huge.json?.error?.limit_bytes]);
     is('no token is 401 auth_revoked', [401, 'auth_revoked'], err(await hear(h.base, '', wav(1))));
     is('GET is 405', 405, (await request(h.base, 'GET', '/api/connect/hear', { headers: auth(tok2) })).status);
     // One at a time per token: the second while the first is being heard.
@@ -345,8 +423,8 @@ try {
     const big = noisePng(820);
     const pb = await request(box.base, 'POST', via('/api/connect/attachments'), { headers: auth(tok), body: { kind: 'photo', mime: 'image/png', data: big.toString('base64') } });
     is('a 2 MB photo through the box is 201: the signed hop carries it', [true, 201], [big.length > 2e6, pb.status]);
-    const nb = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(59), contentType: 'audio/wav' });
-    is('...and so is a 59 s note, heard there', [200, true], [nb.status, (nb.json?.text || '').includes(WORD)]);
+    const nb = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(HEAR_S), contentType: 'audio/wav' });
+    is('...and so is a ten-minute note, 25.6 MB as base64, heard there', [200, true], [nb.status, (nb.json?.text || '').includes(WORD)]);
     const hv = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(1), contentType: 'audio/wav' });
     is('a voice note through the box is heard on the agent\'s machine', [200, WORD], [hv.status, hv.json?.text]);
     is('...and the box keeps neither the words nor the audio', [[], []], [holds(box.dir, WORD), holds(box.tmp, WORD)]);
@@ -365,18 +443,40 @@ try {
     const stranger = await request(ah.base, 'POST', '/api/connect/hop', { body: { method: 'POST', path: '/api/connect/attachments', bearer: tok, body: { data: 'A'.repeat(2 * 1024 * 1024) } },
       headers: { 'x-fleet-pair': crypto.randomUUID(), 'x-fleet-pair-ts': String(Math.floor(Date.now() / 1000)), 'x-fleet-pair-nonce': b64u(crypto.randomBytes(18)), 'x-fleet-pair-sig': crypto.randomBytes(32).toString('hex') } });
     is('a big hop from a pairing the machine does not hold is held to 1 MB', 413, stranger.status);
+    // THE NOTE-SIZED HOP CARRIES A NOTE AND NOTHING ELSE. It asks for its cap in the signed path;
+    // every other hop keeps the photo's, and every other signed request its 1 MB.
+    is('another signed path that says for=hear is still held to 1 MB', 413,
+       (await P.peerRequest(peerBox, { method: 'POST', pathq: '/api/connect/revoke?for=hear', body: { pad: 'y'.repeat(2 * 1024 * 1024) }, onBehalf: 'connect', timeout: 30000 })).status);
+    // A REFUSED BODY IS DRAINED, so the connection it came on is good for the next request. Node
+    // keeps that socket alive, and the request below goes out on it: with the rest of the 2 MB
+    // left paused on the server, it was never read and waited out its whole timeout (status 0).
+    const hopFor = (envelope, q = '?for=hear', timeout = 30000) => P.peerRequest(peerBox, { method: 'POST', pathq: `/api/connect/hop${q}`, body: { query: '', bearer: tok, ...envelope }, onBehalf: 'connect', timeout });
+    const t0 = Date.now();
+    is('...and the next signed request on that kept-alive connection is answered: a hop sized for a note that carries a turn is 400',
+       [400, 'bad_request', true],
+       [...err(await hopFor({ method: 'POST', path: '/api/connect/turns', body: { client_msg_id: crypto.randomUUID(), text: 'x' } }, '?for=hear', 8000)), Date.now() - t0 < 5000]);
+    const note12 = wav(400).toString('base64');
+    is('...and one that carries a photo-route body of 12 MB is refused too', true,
+       [400, 413].includes((await hopFor({ method: 'POST', path: '/api/connect/attachments', body: { kind: 'photo', mime: 'image/png', data: note12 } })).status));
+    is('a hop that does not ask for the note\'s cap is held to the photo\'s (9 MB and the envelope)', 413,
+       (await hopFor({ method: 'POST', path: '/api/connect/hear', body: { wav: note12 } }, '')).status);
+
 
     // THE FORWARD TIMEOUT grows with the body (attachForwardTimeout), and a note's adds the
     // time whisper is given for it, so neither is cut off at the turn's 40 s.
     const S0 = await import(pathToFileURL(path.join(RT, 'bin/fleet-serve.mjs')));
     const S = { attachForwardTimeout: S0.attachForwardTimeout, connectForwardTimeout: S0.connectForwardTimeout || (() => null) };
     const J = await import(pathToFileURL(path.join(RT, 'lib/jarvis.mjs')));
-    const b64of6 = Math.ceil(MB6 / 3) * 4, note = wav(60);
+    const b64of6 = Math.ceil(MB6 / 3) * 4, note = wav(HEAR_S);
     is('the hop waits 40 s for a turn, the photo\'s own time for a photo, transfer plus hearing for a note',
        [40000, 40000, S.attachForwardTimeout(b64of6), S.attachForwardTimeout(Math.ceil(note.length / 3) * 4) + J.hearTimeout(note), true],
        [S.connectForwardTimeout('/api/connect/turns', {}), S.connectForwardTimeout('/api/connect/attachments', { data: PNG }),
         S.connectForwardTimeout('/api/connect/attachments', { data: 'A'.repeat(b64of6) }), S.connectForwardTimeout('/api/connect/hear', note),
         S.connectForwardTimeout('/api/connect/hear', note) > 120000]);
+    // ...and that ceiling is bounded: a ten-minute note gets its transfer and whisper's own
+    // budget, about 13 minutes, and never the request timeout's 20 (srv.requestTimeout).
+    is('a ten-minute note\'s hop waits under the 20 minutes a request may take', true,
+       S.connectForwardTimeout('/api/connect/hear', note) < 20 * 60 * 1000);
 
     // THE BOX ENFORCES THE CAPS ITSELF. With the agent's machine gone, an oversize photo or note
     // is still 413 (decided at the box), while one that fits is 503 agent_offline (forwarded).
@@ -387,12 +487,182 @@ try {
     is('...one over 6 MB decoded is 413 at the box', [413, 'too_large', MB6], [b6.status, b6.json?.error?.code, b6.json?.error?.limit_bytes]);
     const b9 = await request(box.base, 'POST', via('/api/connect/attachments'), { headers: auth(tok), body: Buffer.alloc(MB9 + 1024, 0x20), contentType: 'application/json' });
     is('...a body over 9 MB is 413 at the box', [413, 'too_large', MB9], [b9.status, b9.json?.error?.code, b9.json?.error?.limit_bytes]);
-    const l6 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(60.1), contentType: 'audio/wav' });
-    is('...a note over 60 s is 413 at the box', [413, 'too_large', HEAR_CAP], [l6.status, l6.json?.error?.code, l6.json?.error?.limit_bytes]);
-    const l7 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(62), contentType: 'audio/wav' });
-    is('...and so is a body over a minute of WAV', [413, 'too_large'], err(l7));
+    const l6 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(HEAR_S + 0.1), contentType: 'audio/wav' });
+    is('...a note over 600 s is 413 at the box', [413, 'too_large', HEAR_CAP], [l6.status, l6.json?.error?.code, l6.json?.error?.limit_bytes]);
+    const l7 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(HEAR_S + 1), contentType: 'audio/wav' });
+    is('...and so is a body of 601 s of WAV', [413, 'too_large'], err(l7));
+    const l8 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(HEAR_S), contentType: 'audio/wav' });
+    is('...while ten minutes passes the box and is forwarded: 503 agent_offline', [503, 'agent_offline'], err(l8));
     const n1 = await request(box.base, 'POST', via('/api/connect/hear'), { headers: auth(tok), body: wav(1), contentType: 'audio/wav' });
     is('...while a note that fits is forwarded, and finds the machine down: 503 agent_offline', [503, 'agent_offline'], err(n1));
+  } else if (mode === 'voice') {
+    // A VOICE TURN ANSWERED OUT LOUD, on the agent's own machine. `hold` keeps the dispatcher
+    // from handing anything to a session (there is none to answer): the rows write the answer
+    // where the Stop hook writes it, and everything from there is the server's own.
+    fs.writeFileSync(path.join(T, 'voice.ogg'), Buffer.from(OGG, 'base64'));
+    const K = stubKokoro();
+    const VOICE = { GHOSTFLEET_CONNECT_DISPATCH: 'hold', GHOSTFLEET_CONNECT_TICK_MS: '200', GHOSTFLEET_TELEGRAM_SPEAK_TIMEOUT: '4' };
+    const h = await host('billing-svc', [['acme-web', 'personal']], { extra: { ...VOICE, ...K.env } });
+    fleet('cf-personal-acme-web', 'master', 'api-fix');
+    cli('fleet-connect', ['client', 'add', 'toolbox', '--name', 'Toolbox', '--redirect', REDIRECT], h.env);
+    await start(h);
+    const phone = await phoneOn(h);
+    const agent = { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' };
+    const ids = (hh) => (json(path.join(hh.store, 'tokens.json'))?.tokens || []).map(t => t.id);
+    const mint = async (hh, ph) => { const b = ids(hh), tk = (await connected(ph, hh.base, agent)).access_token; return { tok: tk, tid: ids(hh).find(i => !b.includes(i)) }; };
+    const rec = (hh, tid, id) => json(path.join(hh.store, 'turns', tid || '-', `${id}.json`)) || {};
+    const clip = (base, tok, id, headers = {}, prefix = '') => request(base, 'GET', `${prefix}/api/connect/audio/${id}`, { headers: { ...auth(tok), ...headers } });
+    const stored = (hh, tid, id) => { try { return fs.readFileSync(path.join(hh.store, 'audio', tid, `${id}.m4a`)); } catch { return Buffer.alloc(0); } };
+    const tlog = () => read(path.join(h.store, 'turns', 'log'));
+    const A = await mint(h, phone);
+
+    // ── the field ──
+    for (const [label, v] of [['"yes"', 'yes'], ['1', 1], ['null', null]])
+      is(`voice ${label} is 400 bad_request: it is true or false`, [400, 'bad_request'], err(await turn(h.base, A.tok, { text: 'x', voice: v })));
+    const plain = await turn(h.base, A.tok, { text: 'no voice here', voice: false }), PID = plain.json?.turn?.id;
+    is('voice false is taken, and the record does not say voice', [202, false], [plain.status, 'voice' in rec(h, A.tid, PID)]);
+    answer(h, A.tid, PID, 'Plain answer.');
+    const pt = await over(h.base, A.tok, PID);
+    is('a turn without voice is answered as it always was: the text, and no audio field', ['answered', ['created_at', 'id', 'reply', 'state'], ['created_at', 'text']],
+       [pt?.state, Object.keys(pt || {}).sort(), Object.keys(pt?.reply || {}).sort()]);
+
+    // ── spoken by the owner's speak_cmd ──
+    speaker(h, stubSpeak(1.5));
+    const v = await turn(h.base, A.tok, { text: 'how is the deploy', voice: true }), VID = v.json?.turn?.id;
+    is('voice true is 202 queued, and the record keeps it', [202, 'queued', true], [v.status, v.json?.turn?.state, rec(h, A.tid, VID).voice]);
+    const SAY = 'Deploy finished on acme-web. Logs are at https://example.com/run/42 if you need them.';
+    answer(h, A.tid, VID, SAY);
+    let sp = null;
+    await until(async () => (sp = (await request(h.base, 'GET', `/api/connect/turns/${VID}`, { headers: auth(A.tok) })).json?.turn)?.state === 'speaking', 5000);
+    is('answered, a voice turn is speaking: its text already in the reply, no audio yet', ['speaking', SAY, false],
+       [sp?.state, sp?.reply?.text, 'audio' in (sp?.reply || {})]);
+    const vt = await over(h.base, A.tok, VID), au = vt?.reply?.audio || {};
+    is('...then answered: the text and its audio (id, audio/mp4, the length spoken, the size)', ['answered', SAY, true, 'audio/mp4', true, true, false],
+       [vt?.state, vt?.reply?.text, /^au_[0-9a-f]{32}$/.test(au.id || ''), au.mime, au.duration_ms >= 950 && au.duration_ms <= 1050, au.bytes > 1000, 'audio_error' in (vt?.reply || {})]);
+    is('the speaker was given the words and not the link', [true, false], [read(path.join(T, 'said')).includes('Deploy finished'), read(path.join(T, 'said')).includes('example.com')]);
+    is('the turns log says who spoke it, never the words', [true, false], [/spoken by speak-cmd/.test(tlog()), tlog().includes('Deploy finished')]);
+
+    // ── the clip ──
+    const disk = stored(h, A.tid, au.id);
+    const g = await clip(h.base, A.tok, au.id);
+    is('GET /api/connect/audio/:id is the clip: 200 audio/mp4, its length, ranges, the stored bytes', [200, 'audio/mp4', String(au.bytes), 'bytes', true],
+       [g.status, g.headers['content-type'], g.headers['content-length'], g.headers['accept-ranges'], disk.length === au.bytes && g.buf.equals(disk)]);
+    const pg = probe(g.buf);
+    is('...and a player reads it: AAC, one channel, the second spoken', ['aac', 1, true], [pg.codec, pg.channels, Math.abs(pg.s - 1) <= 0.2]);
+    const r1 = await clip(h.base, A.tok, au.id, { range: 'bytes=0-99' });
+    is('Range bytes=0-99 is 206 with those 100 bytes', [206, `bytes 0-99/${au.bytes}`, '100', true],
+       [r1.status, r1.headers['content-range'], r1.headers['content-length'], r1.buf.equals(disk.subarray(0, 100))]);
+    const r2 = await clip(h.base, A.tok, au.id, { range: 'bytes=-10' });
+    is('...a suffix range is the last bytes', [206, true], [r2.status, r2.buf.equals(disk.subarray(-10))]);
+    const r3 = await clip(h.base, A.tok, au.id, { range: `bytes=${au.bytes}-` });
+    is('...and a range past the end is 416, naming the size', [416, `bytes */${au.bytes}`], [r3.status, r3.headers['content-range']]);
+    const B = await mint(h, phone);
+    const other = await clip(h.base, B.tok, au.id), never = await clip(h.base, A.tok, `au_${'0'.repeat(32)}`);
+    is('another token of the same app gets 404 audio_gone, the very answer an unknown id gets', [[404, 'audio_gone'], true], [err(other), other.text === never.text]);
+    is('no token is 401 auth_revoked', [401, 'auth_revoked'], err(await clip(h.base, '', au.id)));
+    is('POST is 405', 405, (await request(h.base, 'POST', `/api/connect/audio/${au.id}`, { headers: auth(A.tok), body: {} })).status);
+
+    // ── the built-in voice, with no speak_cmd ──
+    speaker(h, '');
+    const kk = await turn(h.base, A.tok, { text: 'and the checks', voice: true });
+    answer(h, A.tid, kk.json?.turn?.id, 'All three checks passed. Nothing else needs you today.');
+    const kt = await over(h.base, A.tok, kk.json?.turn?.id), ka = kt?.reply?.audio || {};
+    const kp = probe(ka.id ? (await clip(h.base, A.tok, ka.id)).buf : Buffer.alloc(0));
+    is('with no speak_cmd the built-in voice speaks it: Kokoro, a run a sentence, its English voice, AAC mono',
+       ['answered', true, ['af_heart', 'af_heart'], true, 'aac', 1],
+       [kt?.state, /^au_/.test(ka.id || ''), K.runs().map(l => l.split(' ')[0]), /spoken by kokoro/.test(tlog()), kp.codec, kp.channels]);
+    is('...its length is the sentences\' own', K.runs().reduce((a, l) => a + Number(l.split(' ')[1]) * 40, 0), ka.duration_ms);
+
+    // ── when it cannot be spoken, the text still arrives ──
+    const failing = async (cmd, words) => {
+      speaker(h, cmd);
+      const t = await turn(h.base, A.tok, { text: 'again', voice: true });
+      answer(h, A.tid, t.json?.turn?.id, words);
+      const o = await over(h.base, A.tok, t.json?.turn?.id);
+      return [o?.state, o?.reply?.text, o?.reply?.audio, o?.reply?.audio_error];
+    };
+    is('a speaker that fails: answered, audio null, audio_error speak_failed, the text intact',
+       ['answered', 'One row is red.', null, 'speak_failed'], await failing('exit 3', 'One row is red.'));
+    is('a speaker that writes something other than an Ogg: speak_failed',
+       ['answered', 'Two rows are red.', null, 'speak_failed'], await failing('printf nope > "$1"', 'Two rows are red.'));
+    is('a speaker that hangs past its time: speak_timeout',
+       ['answered', 'Still running.', null, 'speak_timeout'], await failing('sleep 30', 'Still running.'));
+
+    // ── revoked: unreachable at once, and deleted ──
+    cli('fleet-connect', ['revoke', A.tid], h.env);
+    is('revoked, its clip is 401 auth_revoked at once, and its audio is gone from the store', [[401, 'auth_revoked'], false],
+       [err(await clip(h.base, A.tok, au.id)), fs.existsSync(path.join(h.store, 'audio', A.tid))]);
+
+    // ── a machine with no speaker, and one with no transcoder ──
+    const n = await host('scratch', [['acme-web', 'personal']], { extra: { ...VOICE, CLAUDE_FLEET_AFCONVERT: '', CLAUDE_FLEET_FFMPEG: path.join(T, 'no-ffmpeg') } });
+    cli('fleet-connect', ['client', 'add', 'toolbox', '--name', 'Toolbox', '--redirect', REDIRECT], n.env);
+    await start(n);
+    const N = await mint(n, await phoneOn(n));
+    const nothing = async (cmd, words) => {
+      speaker(n, cmd);
+      const t = await turn(n.base, N.tok, { text: 'again', voice: true });
+      answer(n, N.tid, t.json?.turn?.id, words);
+      const o = await over(n.base, N.tok, t.json?.turn?.id);
+      return [o?.state, o?.reply?.text, o?.reply?.audio, o?.reply?.audio_error];
+    };
+    is('no speak_cmd and no Kokoro: answered, audio null, audio_error no_speaker', ['answered', 'Done.', null, 'no_speaker'], await nothing('', 'Done.'));
+    is('a speaker and no transcoder: no_transcoder, not a crash', ['answered', 'Done again.', null, 'no_transcoder'], await nothing(stubSpeak(), 'Done again.'));
+    is('...and the server is still up', 200, (await request(n.base, 'GET', '/healthz')).status);
+  } else if (mode === 'voice-pair') {
+    // THE SAME, WITH THE APP ON THE BOX: the answer is spoken on the agent's machine, and the clip
+    // reaches the app through the signed hop (§6), bytes, ranges and refusals alike.
+    fs.writeFileSync(path.join(T, 'voice.ogg'), Buffer.from(OGG, 'base64'));
+    const box = await host('scratch', [['scratch', 'personal']]);
+    const ah = await host('billing-svc', [['acme-web', 'personal']], { extra: { GHOSTFLEET_CONNECT_DISPATCH: 'hold', GHOSTFLEET_CONNECT_TICK_MS: '200' } });
+    fleet('cf-personal-acme-web', 'master', 'api-fix');
+    cli('fleet-connect', ['client', 'add', 'toolbox', '--name', 'Toolbox', '--redirect', REDIRECT], ah.env);
+    const P = await import(pathToFileURL(path.join(RT, 'lib/peers.mjs')));
+    const shared = { id: crypto.randomUUID(), created: Math.floor(Date.now() / 1000) };
+    const boxToAh = crypto.randomBytes(32).toString('hex'), ahToBox = crypto.randomBytes(32).toString('hex');
+    P.savePeers(P.peersFile(box.config), { self: 'scratch', peers: [{ ...shared, key: 'billing-svc', label: 'billing-svc', url: ah.base, out: boxToAh, in: ahToBox }] });
+    P.savePeers(P.peersFile(ah.config), { self: 'billing-svc', peers: [{ ...shared, key: 'scratch', label: 'scratch', url: box.base, out: ahToBox, in: boxToAh }] });
+    await start(box); await start(ah);
+    const phone = await phoneOn(box);
+    const agent = { host: 'billing-svc', sock: 'cf-personal-acme-web', session: 'api-fix' };
+    const ids = () => (json(path.join(ah.store, 'tokens.json'))?.tokens || []).map(t => t.id);
+    const mint = async () => { const b = ids(), tk = (await connected(phone, box.base, agent)).access_token; return { tok: tk, tid: ids().find(i => !b.includes(i)) }; };
+    const V = '/host/billing-svc';
+    const vturn = (tok, body) => request(box.base, 'POST', `${V}/api/connect/turns`, { headers: auth(tok), body: { client_msg_id: crypto.randomUUID(), ...body } });
+    const clip = (tok, id, headers = {}) => request(box.base, 'GET', `${V}/api/connect/audio/${id}`, { headers: { ...auth(tok), ...headers } });
+    const A = await mint();
+    speaker(ah, stubSpeak());
+
+    is('voice "yes" through the box is 400 bad_request, from the agent\'s machine', [400, 'bad_request'], err(await vturn(A.tok, { text: 'x', voice: 'yes' })));
+    const v = await vturn(A.tok, { text: 'how is the deploy', voice: true }), VID = v.json?.turn?.id;
+    is('a voice turn through the box is 202', [202, 'queued'], [v.status, v.json?.turn?.state]);
+    const SAY = 'Deploy finished on acme-web.';
+    answer(ah, A.tid, VID, SAY);
+    const vt = await over(box.base, A.tok, VID, V), au = vt?.reply?.audio || {};
+    is('...answered through the box with its text and audio', ['answered', SAY, true, 'audio/mp4'], [vt?.state, vt?.reply?.text, /^au_[0-9a-f]{32}$/.test(au.id || ''), au.mime]);
+    let disk = Buffer.alloc(0);
+    try { disk = fs.readFileSync(path.join(ah.store, 'audio', A.tid, `${au.id}.m4a`)); } catch {}
+    const g = await clip(A.tok, au.id);
+    is('the clip through the box: 200 audio/mp4, its length, the agent\'s stored bytes exactly', [200, 'audio/mp4', String(au.bytes), 'bytes', true],
+       [g.status, g.headers['content-type'], g.headers['content-length'], g.headers['accept-ranges'], disk.length > 0 && g.buf.equals(disk)]);
+    const pg = probe(g.buf);
+    is('...and a player reads it: AAC, one channel, the second spoken', ['aac', 1, true], [pg.codec, pg.channels, Math.abs(pg.s - 1) <= 0.2]);
+    const r1 = await clip(A.tok, au.id, { range: 'bytes=10-59' });
+    is('Range through the box is 206 with those bytes', [206, `bytes 10-59/${au.bytes}`, '50', true],
+       [r1.status, r1.headers['content-range'], r1.headers['content-length'], r1.buf.equals(disk.subarray(10, 60))]);
+    const r3 = await clip(A.tok, au.id, { range: `bytes=${au.bytes + 5}-` });
+    is('...and past the end, 416 naming the size', [416, `bytes */${au.bytes}`], [r3.status, r3.headers['content-range']]);
+    const B = await mint();
+    const other = await clip(B.tok, au.id), never = await clip(A.tok, `au_${'0'.repeat(32)}`);
+    is('another token through the box gets 404 audio_gone, the very answer an unknown id gets', [[404, 'audio_gone'], true], [err(other), other.text === never.text]);
+    is('the box keeps no copy of the clip and no audio store', [[], false], [disk.length ? holds(box.dir, disk.subarray(0, 4096)) : ['no clip'], fs.existsSync(path.join(box.store, 'audio'))]);
+    speaker(ah, 'exit 3');
+    const f = await vturn(A.tok, { text: 'again', voice: true });
+    answer(ah, A.tid, f.json?.turn?.id, 'One row is red.');
+    const ft = await over(box.base, A.tok, f.json?.turn?.id, V);
+    is('a speaker that fails, through the box: audio null, speak_failed, the text intact', ['answered', 'One row is red.', null, 'speak_failed'],
+       [ft?.state, ft?.reply?.text, ft?.reply?.audio, ft?.reply?.audio_error]);
+    cli('fleet-connect', ['revoke', A.tid], ah.env);
+    is('revoked on the agent\'s machine, the clip through the box is 401 auth_revoked at once', [401, 'auth_revoked'], err(await clip(A.tok, au.id)));
   } else throw new Error(`unknown connect media check '${mode}'`);
 } catch (e) { console.error(`connect-media-check: ${e.name}: ${e.message}\n${e.stack}`); bad = true; }
 finally {

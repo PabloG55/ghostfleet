@@ -35312,6 +35312,27 @@ AGENT
   is "the turn is told to answer plainly, for a bubble read aloud" "yes" \
      "$(yn grep -qF 'in the language of the question, with no markdown and no links' "$P2")"
 
+  # ── a voice turn (docs/CONNECT.md §4) ──
+  # Told what Telegram tells a voice note's turn, in the same words (lib/speak-reply.mjs HEARD),
+  # and answered with its text whether or not the answer could be spoken. This fleet has no
+  # speaker at all (no speak_cmd under its HOME, no Kokoro), so the reply says so: audio null and
+  # why. A turn that did not ask for voice is exactly what it was, prompt line and reply both.
+  CTD mint acme-app cf-personal-acme-api master personal "$CT/tok.v" > "$CT/id.v"; tokfile v
+  st="$(post v "$(jq -nc '{client_msg_id:"m-v1",text:"is the acme-web deploy done",voice:true}')")"; IDV="$(body .turn.id)"
+  is "a voice turn is taken: 202"                        "202" "$st"
+  settled v "$IDV"
+  is "...answered with its text, and audio null with the reason, on a machine that cannot speak" \
+     "answered|answer to: [app:acme-app $IDV] is the acme-web deploy done|null|no_speaker" \
+     "$(body '.turn.state + "|" + .turn.reply.text + "|" + (.turn.reply.audio | tostring) + "|" + .turn.reply.audio_error')"
+  PV="$(grep -lF -- "$IDV" "$CT"/s/prompt.* 2>/dev/null | head -n 1)"
+  is "...and its prompt says, in Telegram's words, that the answer will be heard" "yes:yes" \
+     "$(yn grep -qF 'your answer will reach the owner as a voice note, so write it to be heard' "$PV"):$(yn grep -qF 'played to the owner as audio' "$PV")"
+  is "a turn without voice is not told so, and its last line is the one it always had" \
+     "no:[fleet] The owner sent this from the Acme App app. Answer in a few plain sentences, in the language of the question, with no markdown and no links: your final message is shown in the app as a chat bubble and may be read aloud." \
+     "$(yn grep -qF 'reach the owner as a voice note' "$P2"):$(tail -n 1 "$P2" 2>/dev/null)"
+  get a "/api/connect/turns/$ID2" >/dev/null
+  is "...and its answer carries no audio field"          '["created_at","text"]' "$(body '.turn.reply | keys | tojson')"
+
   # ── the mark the guard holds the turn to: there while it runs, gone after its Stop ──
   MK="$FF/cf-personal-acme-api.master.app"
   st="$(post a "$(msg m-3 'slow: check the billing-svc invoices')")"; ID3="$(body .turn.id)"
@@ -36887,19 +36908,45 @@ fi
 # sending one while the phone's is being heard. And nothing of a note is kept: its words and its
 # bytes are looked for in every file the host and its temp dir hold. The per-turn read of a
 # photo is in "connected apps: turns queue and reply", where the real hook writes the mark.
+#   A note is up to ten minutes (lib/transcribe.mjs NOTE_MAX_S), and a ten-minute one is sent
+# whole, directly and through the box, beside the 600.1 s and 601 s ones that are refused at both.
+#   THE VOICE MODES are a voice turn's spoken answer: the owner's speak_cmd (a stub that writes a
+# real Ogg/Opus) or the built-in Kokoro (a stub worker), the clip read back as AAC, and served by
+# GET /api/connect/audio/:id, ranges included, on the machine and through the box. They need a
+# transcoder, ffmpeg or a Mac's afconvert, as the feature does; a player's reading of the clip
+# needs ffprobe or afinfo.
 group "connected apps: photos and voice notes"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
-  for CMMODE in local pair; do
+  CMMODES="local pair"
+  if { command -v ffmpeg >/dev/null 2>&1 || [ -x /usr/bin/afconvert ]; } \
+     && { command -v ffprobe >/dev/null 2>&1 || command -v afinfo >/dev/null 2>&1; }; then
+    CMMODES="$CMMODES voice voice-pair"
+  else
+    skip "connected apps: a voice turn answered out loud" "no ffmpeg or afconvert, or no ffprobe or afinfo"
+  fi
+  for CMMODE in $CMMODES; do
     CMOUT="$TMUX_TMPDIR/connect-media-$CMMODE.out"
     node "$ROOT/test/helpers/connect-media-check.mjs" "$CMMODE" > "$CMOUT" 2> "$CMOUT.err"
     is "connect media $CMMODE: harness completed" "0" "$?"
     is "connect media $CMMODE: no harness errors" "" "$(cat "$CMOUT.err")"
     # A floor: a harness that dies early prints the rows it reached, and every row that did not
     # print is a row that did not fail.
+    case "$CMMODE" in local) CMFLOOR=46 ;; pair) CMFLOOR=27 ;; voice) CMFLOOR=27 ;; *) CMFLOOR=11 ;; esac
     is "connect media $CMMODE: assertions ran" "yes" \
-       "$([ "$(wc -l < "$CMOUT")" -ge "$([ "$CMMODE" = local ] && echo 45 || echo 21)" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
+       "$([ "$(wc -l < "$CMOUT")" -ge "$CMFLOOR" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CMOUT"
   done
+  # ONE TEN MINUTES (lib/transcribe.mjs NOTE_MAX_S): where the phone's recorder stops, what an
+  # app's /api/connect/hear takes, and what Telegram's 20 MB download holds. The app's cap is
+  # that constant by import, not a number of its own: it was a minute of its own, and a note the
+  # phone and Telegram both took was refused from an app.
+  is "the phone's recorder, an app's hear and Telegram's download are one ten minutes, from one constant" "600000:600000:600:yes:0" \
+     "$(cd "$ROOT" && node --input-type=module -e "
+        import fs from 'node:fs';
+        const ms = Function('return ' + (fs.readFileSync('web/ui/voice.js', 'utf8').match(/export const NOTE_MAX_MS = ([^;]+);/) || [, 'NaN'])[1])();
+        const T = await import('./lib/transcribe.mjs'), M = await import('./lib/connect-media.mjs'), A = await import('./lib/attach.mjs');
+        const own = (fs.readFileSync('lib/connect-media.mjs', 'utf8').match(/HEAR_MAX_S = [0-9]/g) || []).length;
+        console.log([ms, T.NOTE_MAX_S * 1000, M.HEAR_MAX_S, T.NOTE_MAX_S * 32000 + 44 <= A.ATTACH_FILE_MAX_BYTES ? 'yes' : 'no', own].join(':'));" 2>&1)"
 else
   skip "connected apps: photos and voice notes" "node or tmux missing"
 fi

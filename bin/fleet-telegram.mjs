@@ -62,6 +62,7 @@ import { state as codexHookState } from '../lib/codex-hooks.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as J from '../lib/jarvis.mjs';
 import * as T from '../lib/transcribe.mjs';
+import { HEARD, oggProblem, runSpeak, speakCmd, speakSecs, voiceParts } from '../lib/speak-reply.mjs';
 
 const SELF = fs.realpathSync(fileURLToPath(import.meta.url));
 const BIN = path.dirname(SELF);
@@ -77,7 +78,6 @@ const OUTBOX = path.join(DIR, 'outbox');
 // code never needs a real Telegram to be tested, and the suite never contacts one.
 const API = (process.env.GHOSTFLEET_TELEGRAM_API || 'https://api.telegram.org').replace(/\/+$/, '');
 const POLL = Math.max(1, Math.min(50, Number(process.env.GHOSTFLEET_TELEGRAM_POLL) || 50));
-const SPEAK_SECS = Math.max(1, Number(process.env.GHOSTFLEET_TELEGRAM_SPEAK_TIMEOUT) || 180);
 const LABEL = `com.${(() => { try { return os.userInfo().username.replace(/[^A-Za-z0-9._-]/g, ''); } catch { return 'user'; } })()}.ghostfleet.fleet-telegram`;
 const UNIT = 'ghostfleet-telegram.service';
 
@@ -109,7 +109,9 @@ function writeJson(f, v) {
   fs.writeFileSync(tmp, JSON.stringify(v, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, f);
 }
-const config = () => readJson(CONFIG, {});
+// The one loader a connected app's voice reads too (lib/voice.mjs settings): the same file, the
+// same speaker, so the two channels cannot be told apart by ear.
+const config = () => voice.settings();
 const saveConfig = (c) => writeJson(CONFIG, c);
 
 // ── the secrets ──────────────────────────────────────────────────────────────
@@ -427,7 +429,6 @@ async function quotedBlock(msg, sec, t) {
 
 // The message's own part of the prompt: its words, the line of any file it stored, and whether
 // its answer should be spoken back.
-const HEARD = 'your answer will reach the owner as a voice note, so write it to be heard: conversational, in the language they spoke, no markdown';
 // What the turn is told when the words carry a cut mark (lib/transcribe.mjs loopGuard): the
 // mark says where; this says what to do about it, so the rest is asked for, not lost.
 const CUT_ASK = 'possibly cut off where the bracketed mark is, so ask the owner what they said from there on';
@@ -840,56 +841,26 @@ async function transcribe(buf, ext = 'oga', duration = 0) {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
-// An answer out loud, by the owner's own command (`config speak-cmd`), run as
-// `/bin/sh -c <cmd> fleet-telegram-speak <out-file>` with the text on stdin, never in an
-// argument. Spawned rather than execFile'd for three reasons. Nothing is piped from it, so a
-// helper it leaves running cannot hold the outbox open by holding a pipe. Its stdin errors are
-// caught, because a command that exits without reading makes the write fail with EPIPE, and
-// unhandled that takes the whole daemon down. And it is a process group, so a timeout or a
-// stop ends the `say | ffmpeg` pipeline and not only the shell. Resolves '' or why it failed.
-function runSpeak(cmd, out, text) {
-  return new Promise((done) => {
-    let why = '', killer = null, timer = null;
-    const child = spawn('/bin/sh', ['-c', cmd, 'fleet-telegram-speak', out], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
-    const signal = (sig) => { try { process.kill(-child.pid, sig); } catch {} };
-    const end = (reason) => { if (!why) why = reason; signal('SIGTERM'); killer = setTimeout(() => signal('SIGKILL'), 2000); };
-    const onStop = () => end('stopped');
-    const finish = (reason) => {
-      clearTimeout(timer); clearTimeout(killer);
-      inflight.signal.removeEventListener('abort', onStop);
-      child.stdin?.destroy();
-      done(reason);
-    };
-    timer = setTimeout(() => end(`timed out after ${SPEAK_SECS}s`), SPEAK_SECS * 1000);
-    inflight.signal.addEventListener('abort', onStop, { once: true });
-    child.on('error', (e) => finish(why || `could not run: ${e.code || 'error'}`));
-    child.on('exit', (code, sig) => finish(why || (code === 0 ? '' : `exit ${code ?? sig}`)));
-    child.stdin.on('error', () => {});
-    child.stdin.end(text);
-  });
-}
+// An answer out loud, by the owner's own command (`config speak-cmd`): lib/speak-reply.mjs runs
+// it, the same way it runs for a connected app's voice turn, and stops it with this daemon.
 // Voice is the answer, not a second copy after text. Never throws: 'sent' lets the caller
 // record delivery before sending links; '' asks it to fall back to the complete text. Failures
 // go only to the log, by status rather than command output that may quote the answer.
 // 'stopped' keeps the answer in the outbox for the next start, without a text fallback.
 async function speak(text, replyTo, sec) {
   if (stopping) return 'stopped';
-  const cmd = String(config().speak_cmd || '');
+  const cmd = speakCmd();
   if (!cmd) return '';
   let tmp = '';
   try {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-telegram-'));
     const out = path.join(tmp, 'voice.ogg');
-    const bad = await runSpeak(cmd, out, text);
+    const bad = await runSpeak(cmd, out, text, { signal: inflight.signal, secs: speakSecs() });
     if (bad === 'stopped' || stopping) return 'stopped';
     if (bad) { log(`speak-cmd failed: ${bad}`); return ''; }
-    const size = (() => { try { return fs.statSync(out).size; } catch { return 0; } })();
-    if (!size) { log('speak-cmd failed: it wrote no file'); return ''; }
-    if (size > 50 * 1024 * 1024) { log(`speak-cmd failed: it wrote ${Math.round(size / 1048576)} MB, over the 50 MB a bot may send`); return ''; }
-    const buf = fs.readFileSync(out);
-    // Telegram turns anything else into a document, and a stray file in the chat is exactly
-    // what a failure here must not produce.
-    if (buf.subarray(0, 4).toString('latin1') !== 'OggS') { log('speak-cmd failed: what it wrote is not an Ogg file'); return ''; }
+    const ogg = oggProblem(out);
+    if (ogg.why) { log(`speak-cmd failed: ${ogg.why}`); return ''; }
+    const size = ogg.size, buf = fs.readFileSync(out);
     const form = new FormData();
     form.append('chat_id', sec.chat);
     if (replyTo) form.append('reply_parameters', JSON.stringify({ message_id: replyTo, allow_sending_without_reply: true }));
@@ -901,23 +872,6 @@ async function speak(text, replyTo, sec) {
   } catch (e) { if (stopping) return 'stopped'; log(`speak failed: ${e.message}`); }
   finally { if (tmp) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { log('speak cleanup failed'); } } }
   return '';
-}
-
-// Links need an openable text reply; reading their addresses aloud adds noise. Keep labels
-// and sentence punctuation in the speech, and balanced parentheses within the extracted URL.
-function voiceParts(text) {
-  const urls = [];
-  const speech = text.replace(/\bhttps?:\/\/[^\s<>"`]+/gi, (match) => {
-    let url = match.replace(/[.,!?;:]+$/, '');
-    while (/[)\]}]$/.test(url)) {
-      const close = url.at(-1), open = { ')': '(', ']': '[', '}': '{' }[close];
-      if (url.split(close).length <= url.split(open).length) break;
-      url = url.slice(0, -1).replace(/[.,!?;:]+$/, '');
-    }
-    urls.push(url);
-    return match.slice(url.length);
-  }).replace(/\[([^\]\n]+)\]\(\)/g, '$1').replace(/<>/g, '').trim();
-  return { speech, links: [...new Set(urls)].join('\n') };
 }
 
 // The outbox: one JSON file per answer, written by hooks/fleet-event.sh at the Stop of a
