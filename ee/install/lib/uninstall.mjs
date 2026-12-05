@@ -22,8 +22,9 @@ export function survey(ctx) {
   const active = SERVICES.filter((s) => sys.run('systemctl', ['is-active', '--quiet', `${s}.service`]).status === 0);
   const enabled = SERVICES.filter((s) => sys.run('systemctl', ['is-enabled', '--quiet', `${s}.service`]).status === 0);
 
-  // Images: anything labelled, every ghostfleet-space, the one the config names, and the two
-  // pinned images it pulled.
+  // Images: anything labelled, every ghostfleet-space, the one the config names, and the pinned
+  // images it pulled: Caddy, the node image of the web build, and the space image's base, which
+  // `docker build` pulled and keeps (whatever the current release's Dockerfile pins).
   let provImage = null;
   try { provImage = JSON.parse(sys.readText(P.provJson) || 'null')?.image || null; } catch {}
   const images = new Set([
@@ -32,7 +33,9 @@ export function survey(ctx) {
   ]);
   const provId = provImage && /(?:^|@)(sha256:[0-9a-f]{64})$/.exec(provImage)?.[1];
   if (provId && d(['image', 'inspect', provId]).status === 0) images.add(provId);
-  const pulled = [CADDY_IMAGE, NODE_IMAGE].filter((ref) => d(['image', 'inspect', ref]).status === 0);
+  const dockerfile = sys.readText(`${P.current}/${RELEASE_SCRIPTS.spaceBuild.replace(/[^/]+$/, 'Dockerfile')}`) || '';
+  const bases = [...dockerfile.matchAll(/^FROM\s+(\S+@sha256:[0-9a-f]{64})\b/gim)].map((m) => m[1]);
+  const pulled = [...new Set([CADDY_IMAGE, NODE_IMAGE, ...bases])].filter((ref) => d(['image', 'inspect', ref]).status === 0);
 
   return {
     units, loaded, active, enabled,

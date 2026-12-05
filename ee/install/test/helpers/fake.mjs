@@ -30,6 +30,9 @@ export function scratch(name) {
 
 // A small package, shaped like ghostfleet-cli: what `files` names, plus things it must leave
 // out (node_modules, a web/dist, a test dir).
+// The space image's base, pinned the way ee/ghosts-team/space/Dockerfile pins its own.
+export const SPACE_BASE = `node:22-slim@sha256:${'5e'.repeat(32)}`;
+
 export function fixturePackage(dir, { version = '0.7.0' } = {}) {
   const w = (rel, body, mode = 0o644) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -46,6 +49,7 @@ export function fixturePackage(dir, { version = '0.7.0' } = {}) {
   w('ee/team/web/dist/stale.js', '// must not be copied\n');
   w('ee/team/node_modules/vite/index.js', '// must not be copied\n');
   w('ee/ghosts-team/space/build.sh', '#!/bin/sh\n', 0o755);
+  w('ee/ghosts-team/space/Dockerfile', `# the space image\nFROM ${SPACE_BASE}\nRUN true\n`);
   w('ee/ghosts-team/net/firewall.sh', '#!/bin/sh\n', 0o755);
   w('ee/ghosts-team/provisioner/provisioner.mjs', '// provisioner\n');
   w('test/not-shipped.sh', '#!/bin/sh\n', 0o755);
@@ -249,6 +253,9 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
     if (cmd.endsWith('/ee/ghosts-team/space/build.sh')) {
       const id = W.buildOut.trim().split('\n').pop();
       if (/^sha256:/.test(id)) W.images.set(id, { refs: new Set([`ghostfleet-space@${id}`]), labels: [] });
+      // As `docker build` does: the Dockerfile's base is pulled, and stays after the build.
+      const base = /^FROM\s+(\S+)/m.exec(fs.readFileSync(path.join(path.dirname(cmd), 'Dockerfile'), 'utf8'))?.[1];
+      if (base && ![...W.images.values()].some((im) => im.refs.has(base))) docker(['pull', base]);
       return W.buildFails ? no('build failed', 1) : ok(W.buildOut);
     }
     if (cmd.endsWith('/ee/ghosts-team/net/firewall.sh')) { if (args[0] === 'remove') W.nftTable = false; if (args[0] === 'apply') W.nftTable = true; return ok(); }
