@@ -21,9 +21,9 @@ const dockerLog = () => { try { return fs.readFileSync(path.join(dir, 'bin', 'do
 const clearDocker = () => fs.rmSync(path.join(dir, 'bin', 'docker.log'), { force: true });
 const audit = () => fs.readFileSync(path.join(dir, 'state', 'audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
 // A raw request, for the shapes the client refuses to send.
-function raw(method, p, { token = TOKEN, body } = {}) {
+function raw(method, p, { token = TOKEN, body, authorization } = {}) {
   return new Promise((resolve, reject) => {
-    const headers = token === null ? {} : { Authorization: `Bearer ${token}` };
+    const headers = authorization ? { Authorization: authorization } : token === null ? {} : { Authorization: `Bearer ${token}` };
     const req = http.request({ socketPath: cfg.socket, path: p, method, headers }, (res) => {
       let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(b || 'null') }));
     });
@@ -108,6 +108,9 @@ test('no token, a wrong token or a token of the wrong length is refused with 401
     const r = await raw('POST', '/v1/spaces/ben/create', { token });
     assert.equal(r.status, 401, `token ${token === null ? 'absent' : token.length}`);
   }
+  // The right token without the scheme, or under another one, is not a token.
+  for (const authorization of [TOKEN, `Basic ${TOKEN}`, `bearer ${TOKEN}`, `Bearer  ${TOKEN}`])
+    assert.equal((await raw('POST', '/v1/spaces/ben/create', { authorization })).status, 401, authorization.slice(0, 8));
   const r = await raw('GET', '/v1/spaces/ana', { token: null });
   assert.equal(r.status, 401);
   assert.equal(r.json.gateToken, undefined, 'a refused status leaks nothing');

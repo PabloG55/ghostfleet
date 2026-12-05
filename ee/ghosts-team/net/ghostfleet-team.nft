@@ -1,0 +1,57 @@
+# ee/ghosts-team/net/ghostfleet-team.nft: what a person's space may reach. Under the ghostfleet
+# Team License (ee/LICENSE). Loaded by firewall.sh, as root, before the provisioner starts.
+#
+# Every space sits on a bridge of its own named gft<uid> (provisioner/spec.mjs). From such a
+# bridge, the internet is allowed and nothing on the VM or near it is: not the host itself, not
+# another space, not the VPC, not the cloud's metadata address.
+#
+# Its own table at priority -10, ahead of Docker's filter chains (priority 0). In nftables a
+# drop in any base chain is final, whatever another table accepts later, so this holds however
+# Docker writes its own rules (iptables-nft, nftables backend, a daemon restart that rewrites
+# them) and it does not depend on DOCKER-USER existing.
+#
+# `flush table` before the definition makes a second load replace the first instead of adding
+# a second copy of every rule; the `table` line before it makes the flush valid on a first load.
+
+table inet ghostfleet_team
+flush table inet ghostfleet_team
+
+table inet ghostfleet_team {
+	# Never a destination from a space: "this network", private, CGNAT (and so tailnets),
+	# loopback, link-local (169.254.169.254, the metadata service, is in it), IETF protocol
+	# assignments, benchmarking, multicast and the reserved range above it.
+	set private4 {
+		type ipv4_addr
+		flags interval
+		elements = {
+			0.0.0.0/8,
+			10.0.0.0/8,
+			100.64.0.0/10,
+			127.0.0.0/8,
+			169.254.0.0/16,
+			172.16.0.0/12,
+			192.0.0.0/24,
+			192.168.0.0/16,
+			198.18.0.0/15,
+			224.0.0.0/3
+		}
+	}
+
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		# One space to another, either direction.
+		iifname "gft*" oifname "gft*" counter drop
+		# A space to anything that is not the internet.
+		iifname "gft*" ip daddr @private4 counter drop
+		# No IPv6 from a space at all: the networks are made without it, and this is the belt.
+		iifname "gft*" meta nfproto ipv6 counter drop
+	}
+
+	chain input {
+		type filter hook input priority -10; policy accept;
+		# The answer to a connection the host opened (the Team server reaching a space's gate)
+		# comes back in on the bridge; it is let through. Nothing a space starts is.
+		iifname "gft*" ct state established,related accept
+		iifname "gft*" counter drop
+	}
+}

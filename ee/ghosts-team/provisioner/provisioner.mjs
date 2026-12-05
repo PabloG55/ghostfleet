@@ -181,7 +181,9 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       id = m[1] === undefined ? '' : m[1];
       // Before anything else that could vary by caller: the token. A wrong one costs the same
       // time as a right one, and is answered before the id or the body are even looked at.
-      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, ''));
+      // The scheme is part of what is checked: a bare token, or one under another scheme, is refused.
+      const auth = String(req.headers.authorization || '');
+      const got = Buffer.from(auth.startsWith('Bearer ') ? auth.slice(7) : '');
       if (got.length !== token.length || !crypto.timingSafeEqual(got, token)) throw fail(401, 'no valid token');
       if (verb !== 'list' && !S.ID_RE.test(id)) throw fail(400, 'not an id');
       const isRead = verb === 'status' || verb === 'list';

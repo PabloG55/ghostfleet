@@ -17,7 +17,7 @@ export function createClient({ socket, tokenFile, token, timeout = 150000 }) {
   const bearer = () => (token || fs.readFileSync(tokenFile, 'utf8')).trim();
   function call(verb, id) {
     if (!READS.has(verb) && !WRITES.has(verb)) return Promise.reject(new Error(`provisioner client: no verb '${verb}'`));
-    if (verb !== 'list' && !ID_RE.test(String(id))) return Promise.reject(new Error('provisioner client: not a space id'));
+    if (verb !== 'list' && (typeof id !== 'string' || !ID_RE.test(id))) return Promise.reject(new Error('provisioner client: not a space id'));
     const p = verb === 'list' ? '/v1/spaces' : verb === 'status' ? `/v1/spaces/${id}` : `/v1/spaces/${id}/${verb}`;
     return new Promise((resolve, reject) => {
       const req = http.request({ socketPath: socket, path: p, method: READS.has(verb) ? 'GET' : 'POST', timeout,
