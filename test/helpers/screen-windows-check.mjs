@@ -90,8 +90,11 @@ async function main() {
   if (process.platform !== 'win32') return 'this check runs on Windows only';
 
   // ── the stand-in app ──
+  // Not windowsHide: a process started hidden has its FIRST ShowWindow made hidden whatever it asks
+  // for, and in a console program that is the form's. Its Shown event still fires, and its window is
+  // in no list and under no point. Measured on this runner: ready, and "no window's title has it".
   app = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(ROOT, 'test/helpers/screen-standin.ps1'), '-Out', OUT], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    path.join(ROOT, 'test/helpers/screen-standin.ps1'), '-Out', OUT], { stdio: ['ignore', 'pipe', 'pipe'] });
   let appErr = '';
   app.stderr.on('data', d => { appErr += d; });
   const ready = await until(() => file('ready.txt'), 60000);

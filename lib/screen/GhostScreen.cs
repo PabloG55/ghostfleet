@@ -295,12 +295,14 @@ namespace GhostScreen
             OnUi(delegate { form.hideTimer.Stop(); form.Hide(); });
         }
         // What the banner says while it is up, and "" while it is not: what `state` reports, so a
-        // check can read the words a person sees rather than trusting that a window exists.
+        // check can read the words a person sees rather than trusting that a window exists. Up as
+        // WINDOWS has it, not as WinForms does: form.Visible is what was asked for, and a window
+        // can be asked to show and still be hidden.
         public static string Showing()
         {
             string s = "";
             if (form == null) return s;
-            try { form.Invoke((MethodInvoker)delegate { s = form.Visible ? form.label.Text : ""; }); } catch { }
+            try { form.Invoke((MethodInvoker)delegate { s = Native.IsWindowVisible(form.Handle) ? form.label.Text : ""; }); } catch { }
             return s;
         }
         public static Rectangle Where()
