@@ -5,6 +5,19 @@
 .connect .auth-card h1 { margin: 0; font-size: 18px; }
 .connect .auth-card > p { margin: 0; }
 .connect-sessions { display: flex; flex-direction: column; gap: 6px; }
+/* The picker hangs from the top: centred, the card would re-centre as a search changed the list's
+ * height, and the field would move under the finger that is typing in it. */
+.connect.auth:has(.connect-search) { align-items: start; }
+.connect-search { position: relative; }
+.connect-search input { min-height: var(--tap, 44px); padding-right: var(--tap, 44px); }
+.connect-search input::-webkit-search-cancel-button { display: none; }
+.connect-clear { position: absolute; inset: 0 0 0 auto; width: var(--tap, 44px); display: grid; place-items: center; background: none; border: 0; color: var(--dim); font-size: 18px; line-height: 1; cursor: pointer; }
+.connect-clear[hidden] { display: none; }
+.connect-clear:hover { color: var(--white); }
+/* No match: one line, the size of a row. connect.js gives it the row's own height; the one here
+ * is for a list that never had a row. */
+.connect-nomatch { display: flex; align-items: center; height: 58px; padding: 0 .9em; min-width: 0; }
+.connect-nomatch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connect-group { font: 600 11px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 8px 0 2px; }
 .connect-row { min-height: var(--tap, 44px); }
 .connect-row .grow { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
