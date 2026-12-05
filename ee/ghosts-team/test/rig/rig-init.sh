@@ -1,0 +1,16 @@
+#!/bin/sh
+# The rig's PID 1: dockerd (userns-remap comes from /etc/docker/daemon.json), then wait.
+# /var/lib/docker is a volume isolation-rig.sh mounts: overlay2 cannot sit on the rig's own
+# overlay root, and can on a volume.
+set -e
+mkdir -p /var/log
+# cgroup v2: a daemon inside a container cannot put containers under a cgroup whose own
+# processes sit in it beside them ("cannot enter cgroupv2 ... with domain controllers"). Move
+# everything already here into a leaf, then hand every controller down: what dind images do.
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+  mkdir -p /sys/fs/cgroup/init
+  while read -r p; do echo "$p" > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null || :; done < /sys/fs/cgroup/cgroup.procs
+  sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
+fi
+dockerd >/var/log/dockerd.log 2>&1 &
+exec sleep infinity
