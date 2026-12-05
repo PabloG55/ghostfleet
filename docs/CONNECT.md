@@ -611,8 +611,11 @@ and stays a need-you.
    `fleet-answer` still refuses to approve a permission dialog for an agent, as before. For this
    dialog it refuses every key to everyone (an agent, `--human-approved`, the phone): the general
    reader knows it as a sign-in prompt (`lib/permission-dialog.mjs`, exit 13), and its refusal, the
-   phone's card and the inbox's line all say it is answered at the desk or by this switch. Only the
-   dispatcher's own three steps below send it a key.
+   phone's card and the inbox's line all say it is answered at the desk or by this switch. That
+   includes the bottom of one the pane is too small to show whole, which is how a detached
+   session (80×24) draws it: read as a sign-in it cannot name, with no server and no callback,
+   and refused the same way. Only the dispatcher's own three steps below send it a key, and they
+   read the whole prompt, never the cut one.
 
 **Never blind.** The keys go the way `fleet-answer` sends them, to the session's own pane, and
 only after reading it:
@@ -629,7 +632,7 @@ why: `a prompt for mcp__acme_kb__complete_authentication`, `answered once`, `win
 `not this connection`.
 
 `./test/run.sh "the MCP sign-in prompt"` proves the detector against captures of the real
-dialog, at full width and at 56 columns, in both directions. `./test/run.sh "connected apps: MCP
+dialog, at full width, at 56 columns and cut off by a pane too small for it, in both directions. `./test/run.sh "connected apps: MCP
 re-auth"` runs the dialog in the scripted session against these cases:
 - the switch off;
 - the switch on, which goes through the expirable login;
