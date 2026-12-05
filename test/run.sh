@@ -25888,7 +25888,7 @@ if [ -d "$ROOT/web" ]; then
   #     "Conversation" and "Agent's screen" turned it red at 390 and 320 ("36 px past the edge",
   #     "106 px"); the narrow padding taken out turned 320 red ("es: 0 px of room"); and the bar's
   #     no-shrink rule taken out turned all three widths red ("squashed to 12 of 37 px" at 390).
-  #   - the chat at its end, clear of the Assistant button: the chat that only went to its end when
+  #   - the chat at its end: the chat that only went to its end when
   #     a message arrived turned the cold-opened session red ("29 px short of its end") and the
   #     keyboard rows at 390 and 1280 ("44 px", "120 px").
   #   - the project's header keeping its height when the lead's button lands: its phone rule taken
@@ -26008,12 +26008,15 @@ if [ -d "$ROOT/web" ]; then
   #   swipes a page built to move said so, on the Linux leg. Measured on both since: the client
   #   before this change is red on the same 18 rows under Debian's Chromium 156 and macOS's Chrome
   #   157, the three swipe rows among them.
-  #   The Assistant button's rows (section 5 of phone-fit.mjs): on the client before the button
+  #   The Assistant button's rows (section 5 of phone-fit.mjs, while it floated): on the client before the button
   #   measured, it sat 24 px into the text box on every session at 320 and 390 (the words being
   #   typed ran under it), on the stack's Speak mode and Send, and at a desk on the right column's
   #   mic; with the keyboard up it stayed by the screen's foot, 437 px below the composer. The
   #   newest-message rows were green there, the button being low; a chat that leaves 20 px under
   #   its list turned 12 of them red ("under the button by 21 px").
+  #   Nothing floats now: section 5 is phone-chrome.mjs (the lock's one line, the menu's rows and
+  #   badge, a live talk's Done and Stop). Against the client before it: red on the lock, on the
+  #   floating chip and button on every page at both widths, on the badge, the menu rows and Stop.
   #   The box at rest (2c of phone-fit.mjs), reported as "the chat button is taller than the mic
   #   attach and send": on the client before it, 14 rows red at 320, 390 and 430 in both
   #   languages, "box 66, buttons 46", and a box that never grew ("66 -> 66 -> 66 -> 66 (scrolls
@@ -26030,8 +26033,8 @@ if [ -d "$ROOT/web" ]; then
     is "...without complaining"         ""  "$(head -2 "$PFIT/err" | tr '\n' ' ' | sed 's/ *$//')"
     # A floor: a browser that fails to start emits a row or two. 140 rows when it was written, 194
     # with the Assistant button's, 212 with the keyboard-up strip, the hint and the box's inset,
-    # 238 with the box at rest in both languages.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PFIT/out")" -ge 230 ] && echo yes || echo "no: $(wc -l < "$PFIT/out") rows")"
+    # 238 with the box at rest in both languages, 205 with the floating button and its rows gone.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PFIT/out")" -ge 200 ] && echo yes || echo "no: $(wc -l < "$PFIT/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PFIT/out"

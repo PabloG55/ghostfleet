@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Nothing floats over the phone's screens.** The Requests chip and the assistant's button sat on
+the project list and on a chat's last message. Both are rows in the menu now (the sidebar on a
+desk), the menu button counts the requests waiting on you, and a live talk's Done and Stop take
+the wordmark's place in the top bar. The lock screen shows the server's address and nothing else.
+
 **A fleet started from inside a session no longer inherits that session.** The new lead was handed
 the caller's conversation id, tried to resume a conversation that was open elsewhere, and its pane
 closed at once. Every session now drops what it only inherited from whoever started the tmux

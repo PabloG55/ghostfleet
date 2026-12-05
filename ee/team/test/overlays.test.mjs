@@ -48,32 +48,18 @@ test('More closes on Esc, a press outside it, and its button', { timeout: 120000
   await click(BTN); await shut('More again closes it');
 });
 
-// A toast came up in the bottom-right corner on top of the Assistant button, the next thing
-// most people click, and hid it for as long as it showed. The task chip had its own
-// fixed height that was not lifted with the button over a composer, so on a session page
-// the button sat on the chip. All three stack now, from one height.
-test('a toast stacks above the Assistant button and the task chip, and the chip above the button', { timeout: 120000 }, async (t) => {
+// A toast is the one thing still drawn over a page, and on a session's page the foot of the
+// screen is the composer: it stacks above that, measured, and takes the corner where there is none.
+test('a toast stacks above the composer', { timeout: 120000 }, async (t) => {
   if (!findChrome()) { t.skip('no Chrome on this machine'); return; }
   const { b, click, until, go } = await browse(t);
-  // the demo makes no task, so the chip is the app's own markup put beside the button
-  const chip = () => b.evaluate(() => {
-    if (document.querySelector('.tk-chip.floating')) return;
-    const c = document.createElement('button'); c.className = 'tk-chip floating'; c.textContent = 'Tasks 1';
-    document.querySelector('.app').append(c);
-  });
   const overlaps = () => b.evaluate(() => {
     const box = (el) => el.getBoundingClientRect();
     const hit = (a, z) => a.left < z.right && z.left < a.right && a.top < z.bottom && z.top < a.bottom;
-    const btn = document.querySelector('.as-launch'), tk = document.querySelector('.tk-chip.floating');
+    const composer = document.querySelector('.composer');
     const toasts = [...document.querySelectorAll('.toast')];
-    const out = [];
-    if (!btn || !toasts.length) return [`button ${!!btn}, toasts ${toasts.length}`];
-    for (const el of toasts) {
-      if (hit(box(el), box(btn))) out.push(`toast "${el.textContent}" on the button`);
-      if (tk && hit(box(el), box(tk))) out.push(`toast "${el.textContent}" on the chip`);
-    }
-    if (tk && hit(box(tk), box(btn))) out.push('chip on the button');
-    return out;
+    if (!toasts.length) return ['no toast'];
+    return toasts.filter(el => composer && hit(box(el), box(composer))).map(el => `toast "${el.textContent}" on the composer`);
   });
   // More, Schedule a message, In 30 min: the session page's own way to a toast
   const schedule = async () => {
@@ -84,17 +70,7 @@ test('a toast stacks above the Assistant button and the task chip, and the chip 
   };
   const gone = () => until('the toasts to go', () => !document.querySelector('.toast'));
 
-  // the report: a toast on a page with no composer
-  await go('/settings', '.panel');
-  await b.evaluate(() => { [...document.querySelectorAll('.panel .btn')].pop().id = 't-reset'; });
-  await click('#t-reset');
-  await until('a toast', () => !!document.querySelector('.toast'));
-  assert.deepEqual(await overlaps(), [], 'settings, 1280 wide');
-  await gone();
-
-  // a session page lifts the button over its composer; the chip and the toast go above it
   await go('/p/acme-web/s/stripe-billing', '.composer');
-  await chip();
   await schedule();
   assert.deepEqual(await overlaps(), [], 'a session page, 1280 wide');
   await gone();
@@ -102,30 +78,7 @@ test('a toast stacks above the Assistant button and the task chip, and the chip 
   // the same address again is not a navigation, so the phone round reloads to start clean
   await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await b.call('Page.reload', {});
-  await until('the composer', () => innerWidth === 390 && !!document.querySelector('.composer') && !document.querySelector('.tk-chip.floating'));
-  await chip();
+  await until('the composer', () => innerWidth === 390 && !!document.querySelector('.composer'));
   await schedule();
   assert.deepEqual(await overlaps(), [], 'a session page, 390 wide');
-  await gone();
-
-  // The home page has no button, its card is the assistant: the chip takes the button's corner
-  // and a toast still stacks above it. Nothing on the home page makes a toast, so the toast is
-  // the app's own markup put where Toasts puts it, as the chip is.
-  await go('/', '.home-agent');
-  await chip();
-  const home = await b.evaluate(() => {
-    const box = (el) => el.getBoundingClientRect();
-    const hit = (a, z) => a.left < z.right && z.left < a.right && a.top < z.bottom && z.top < a.bottom;
-    const tk = document.querySelector('.tk-chip.floating');
-    const toast = Object.assign(document.createElement('div'), { className: 'toast', textContent: 'Saved' });
-    document.querySelector('.toasts').append(toast);
-    const out = [];
-    if (document.querySelector('.as-launch')) out.push('a floating button on the home page');
-    if (hit(box(toast), box(tk))) out.push('toast on the chip');
-    const lift = Math.round(innerHeight - box(tk).bottom);
-    if (lift > 40) out.push(`the chip is ${lift}px off the corner, over an empty button's place`);
-    toast.remove();
-    return out;
-  });
-  assert.deepEqual(home, [], 'the home page, 390 wide');
 });

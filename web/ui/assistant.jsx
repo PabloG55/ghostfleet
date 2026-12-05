@@ -247,7 +247,7 @@ export function HomeAgent({ projects }) {
   );
 }
 
-// ON EVERY PAGE THE ASSISTANT IS A ROW IN THE MENU (the phone's ☰ drawer, the desk's sidebar), and
+// ON EVERY PAGE THE ASSISTANT IS A ROW IN THE MENU (the phone's menu drawer, the desk's sidebar), and
 // nothing of it floats over the page. It was a button in the bottom corner, measured to sit above
 // whatever composer was there: it still covered the project list and the chat's last message on a
 // phone, where there is no corner that is not somebody's content. The row says what the assistant
