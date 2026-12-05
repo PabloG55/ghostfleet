@@ -299,6 +299,12 @@ talk to: it forwards only to `api.anthropic.com`, only `POST /v1/messages` and
 `/v1/messages/count_tokens`, and it is its own container on every person's network with no route
 between them.
 
+**Not in this release: the gateway.** The key can be saved (encrypted, shown back only by its last
+four characters) and each person's cap can be set, both kept for when the gateway lands, but
+nothing hands the key's use to a space or enforces a cap yet. So in spaces mode the company key
+cannot be chosen: the server refuses it, and Administration → AI account says why. Each person's
+own Claude, through Connect Claude, is what works today.
+
 ## Threat model
 
 Every ghost is treated as hostile code inside its container, because it runs commands, and so
