@@ -17,6 +17,7 @@
 // what makes a phone in someone else's hand different from a phone plus its owner.
 import * as api from '../api.js';
 import * as pk from '../passkey.js';
+import * as lc from './listcache.js';
 import * as push from './push.js';
 import { createTasks } from './tasks.js';
 import { t } from '../ui/i18n.js';
@@ -127,17 +128,27 @@ export function phoneAdapter({ lock, go, place }) {
 
   // Projects, in the shape every shared screen reads, with the machine each one is on.
   async function projects() {
-    // Asked together: neither answer is needed to ask for the other, and one after the other was
-    // two round trips before the first page had anything to draw. The digest is a side read, so
-    // it is held to the same limit as the grids below.
-    // The list is asked for WITHOUT its rollup: every row's sessions come from the digest, a paired
-    // machine's grid or the project's own grid below, and the rollup is a grid run per fleet on
-    // the daemon for a count nothing here reads (api.js getProjects).
-    const [j, digest] = await Promise.all([guard(api.getProjects({ rollup: false })), within(api.getDigest(), null)]);
+    // ONE READ: the list, with every row's sessions on it (`sessions`), a paired machine's rows
+    // included. It used to be the list and this machine's digest, and then a grid read for every
+    // row of a paired machine, through this one: 25-30 of them on a launch, in waves of six, and
+    // `Promise.all` held the whole list until the last answered. Measured from the unlock to the
+    // first list: 1.4 s with fourteen projects on loopback, 1-6 s on the phone.
+    //   A row with no list is read the old way: a paired machine too old to send one through its
+    // grids, and this machine's own rows through ONE digest read for all of them, as before the
+    // lists, never a grid each. A grid each was a burst of reads at exactly the moment the daemon's
+    // digest had failed, which is when it is too loaded to take them (chat-lands-check "slow").
+    // The list is asked for WITHOUT its rollup, a grid run per fleet on the daemon for a count
+    // nothing here reads (api.js getProjects).
+    const j = await guard(api.getProjects({ rollup: false, sessions: true }));
+    const all = j.projects || [];
+    const listed = (p) => Array.isArray(p.session_list);
+    const digest = all.some(p => !p.host_key && !listed(p)) ? await within(api.getDigest(), null) : null;
     const local = new Map((digest?.projects || []).map(p => [p.name, p]));
-    const rows = await Promise.all((j.projects || []).map(async (p) => {
-      const d = !p.host_key && local.get(p.name);
-      const sessions = d ? (d.sessions || []).map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }))
+    const pick = (list) => list.map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }));
+    const rows = await Promise.all(all.map(async (p) => {
+      const d = !p.host_key && !listed(p) && local.get(p.name);
+      const sessions = listed(p) ? pick(p.session_list)
+        : d ? pick(d.sessions || [])
         : p.host_key ? await peerSessions(p.name)
         : fromCards((await within(api.getGrid(p.name), { cards: [] })).cards);
       return { name: p.name, path: p.path, profile: p.profile, agent: p.agent || null, model: p.model || null,
@@ -309,7 +320,7 @@ export function phoneAdapter({ lock, go, place }) {
         },
         actions: () => api.localTrusted() ? [] : [
           { id: 'lock', label: t('phone.lockNow'), run: () => lock() },
-          ...(pk.registered() ? [{ id: 'forget', label: t('phone.forget'), kind: 'danger', run: () => { pk.forget(); lock(); } }] : []),
+          ...(pk.registered() ? [{ id: 'forget', label: t('phone.forget'), kind: 'danger', run: () => { pk.forget(); lc.forget(); lock(); } }] : []),
         ],
       },
       connection: {

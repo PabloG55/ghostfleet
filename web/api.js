@@ -410,9 +410,12 @@ async function fixture(file) {
 // that takes its sessions from the digest (the app's own poll, every 5 s) was paying for a
 // count it never looked at. Measured on a daemon with five small fleets and three devices
 // open: 68 grid runs a minute, about fifty processes each, nearly all of them for this.
-export async function getProjects({ rollup: counts = true } = {}) {
+//   `sessions: true` asks for every row's sessions in the same read (fleet-serve /api/projects),
+// a paired machine's rows included: the boats, without a grid read per project.
+export async function getProjects({ rollup: counts = true, sessions = false } = {}) {
   if ((await ready()).mode === 'server') {
-    const j = await get(counts ? '/api/projects' : '/api/projects?rollup=0');
+    const q = [counts ? '' : 'rollup=0', sessions ? 'sessions=1' : ''].filter(Boolean).join('&');
+    const j = await get('/api/projects' + (q ? '?' + q : ''));
     setHome(j.home || '');
     return j;
   }
@@ -870,6 +873,15 @@ export async function getPane(project, session, scrollback = 0) {
     return { session, pane: '', rows: 0, cols: 0,
              note: `no pane captured for '${session}' in fixture mode.` };
   }
+}
+
+// The key this phone's last project list is sealed with (fleet-serve /api/list-key, read only on a
+// live token; web/src/listcache.js does the sealing). null where there is none to have: fixtures, a
+// desk on local trust, a daemon from before it.
+export async function getListKey() {
+  if ((await ready()).mode !== 'server') return null;
+  try { const j = await get('/api/list-key'); return j && typeof j.key === 'string' ? j.key : null; }
+  catch (e) { if (e && e.status === 404) return null; throw e; }
 }
 
 // Every fleet on this machine and its sessions, in ONE read (fleet-serve /api/digest, the

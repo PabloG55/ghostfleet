@@ -264,7 +264,9 @@ export async function resume() {
   if (api.mode() !== 'server') return 'none';
   await api.retireStoredToken();
   if (!api.haveToken() && !api.restoreToken()) return 'none';
-  try { await api.getProjects(); return 'ok'; }
+  // The cheapest read that needs the token: the list without its rollup. With it, this check
+  // ran a grid for every project, here and on every paired machine, to learn only yes or no.
+  try { await api.getProjects({ rollup: false }); return 'ok'; }
   catch (e) {
     if (e instanceof api.AuthError) return 'rejected';
     if (e instanceof api.OfflineError) return 'offline';
