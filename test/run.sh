@@ -25041,7 +25041,10 @@ fi
 # rows — the press's own log showed the mousedown landing on the section's <h2>. Still is not
 # enough on its own: a read landing after the last measure moves the target just the same (a
 # macOS runner, Connected apps' list growing the panel 244 px), so a press also waits for no read
-# to be out, and says on stderr what it hit when the click did not reach its target.
+# to be out, and says on stderr what it hit when the click did not reach its target. Nor is still
+# and quiet enough: a section that lands between the scroll and the first measure leaves the
+# button still and below the fold, where a tap makes no click at all, so a press also waits for
+# its target to be what is under the point.
 group "phone client: one app for every paired machine"
 PDC="$(mktemp -d "$TEST_RUNS.$$.paired.XXXXXX")"
 node "$ROOT/test/helpers/paired-check.mjs" > "$PDC/out" 2> "$PDC/err"
@@ -25051,8 +25054,9 @@ if grep -q 'no chrome' "$PDC/out" 2>/dev/null; then
 else
   is "paired-check ran"               "0" "$pdcrc"
   is "...without complaining"         ""  "$(head -2 "$PDC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # 54 browser rows: the server-backed terminal gate is exercised by local-trust.mjs.
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PDC/out")" -ge 54 ] && echo yes || echo "no: $(wc -l < "$PDC/out") rows")"
+  # 58 browser rows, 53 when settings' first press misses (it has its own red row): the
+  # server-backed terminal gate is exercised by local-trust.mjs.
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PDC/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PDC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
     is "$name" "$want" "$got"

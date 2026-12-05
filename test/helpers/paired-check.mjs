@@ -118,15 +118,18 @@ try {
       // last measure, then the mouse's events) as a window, and a read landing in it moved the
       // target all the same: on a macOS runner Connected apps' list came in there, the panel grew
       // 244 px, and the press meant for Unpair… landed on Connected apps (PAIRED_LATE_READ=1).
+      // ...and it is WHAT IS UNDER THE POINT. A section landing between the scroll and the first
+      // measure leaves the target still and below the fold (y=1031 in an 844 px phone): a tap
+      // there reaches nothing and makes no click.
       const at = () => b.evaluate(() => {
         const n = document.querySelector('[data-pp]'); if (!n) return null;
-        const r = n.getBoundingClientRect();
-        return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2, out: window.__out || 0 } : null;
+        const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return r.width && r.height ? { x, y, on: n.contains(document.elementFromPoint(x, y)), out: window.__out || 0 } : null;
       });
       let was = await at(), now = was;
       for (let i = 0; i < 20; i++) {
         await sleep(120); now = await at();
-        if (now && was && now.x === was.x && now.y === was.y && !now.out && !was.out) break;
+        if (now && was && now.x === was.x && now.y === was.y && now.on && !now.out && !was.out) break;
         await b.evaluate(() => { document.querySelector('[data-pp]')?.scrollIntoView({ block: 'center', behavior: 'instant' }); return null; });
         was = await at();
       }
@@ -154,9 +157,11 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
     }
     await sleep(300);
+    await until(() => b.evaluate(() => window.__hit !== null), 3000);
     const hit = await b.evaluate(() => { document.querySelector('[data-pp]')?.removeAttribute('data-pp'); return window.__hit; });
-    if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
-    return true;
+    if (hit === null) console.error(`press "${text}" made no click`);
+    else if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
+    return hit === '';
   };
   // A project in the list, by machine: on a phone the drawer is opened first, as a thumb would.
   const openProject = async (host, name) => {
@@ -284,11 +289,18 @@ try {
       s = await settle(x => x.hostsPanel && x.hostsPanel.length > 1);
       is(`${at}: settings has a machines section with both`, true,
          !!s.hostsPanel && s.hostsPanel.some(r => /laptop this machine/.test(r)) && s.hostsPanel.some(r => /^vm answering/.test(r)));
-      await press('.main .panel .row-item button', 'Unpair…');
-      s = await look();
+      // A missed press ends the step on its own row: what follows would only describe a machine
+      // nobody asked to unpair. ('Unpair' also starts 'Unpair…', so a second press after a missed
+      // first one just opens the question.)
+      const asked = await press('.main .panel .row-item button', 'Unpair…');
+      is(`${at}: ...the press on Unpair… lands`, true, asked);
+      if (!asked) return;
+      s = await settle(x => x.hostsPanel && x.hostsPanel.some(r => /^vm .*Unpair\s*Cancel/.test(r)));
       is(`${at}: ...unpair asks first, and the vm is still paired while it asks`, [true, true],
          [!!s.hostsPanel && s.hostsPanel.some(r => /^vm .*Unpair\s*Cancel/.test(r)), s.hosts.includes('vm:')]);
-      await press('.main .panel .row-item button', 'Unpair');
+      const confirmed = await press('.main .panel .row-item button', 'Unpair');
+      is(`${at}: ...the press on Unpair lands`, true, confirmed);
+      if (!confirmed) return;
       s = await settle(x => x.hostsPanel && !x.hostsPanel.some(r => /^vm/.test(r)), 2000);
       is(`${at}: ...and the second press takes it off the machines section at once`, false, !s.hostsPanel || s.hostsPanel.some(r => /^vm/.test(r)));
       // The project list is the app's 5 s read, so it follows on that read: one period and some.
