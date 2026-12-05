@@ -52,9 +52,10 @@ export function request(base, method, path, { body, headers = {}, contentType } 
         const parts = [];
         res.on('data', d => parts.push(d));
         res.on('end', () => {
-          const text = Buffer.concat(parts).toString('utf8');
+          const buf = Buffer.concat(parts), text = buf.toString('utf8');
           let json = null; try { json = JSON.parse(text); } catch {}
-          resolve({ status: res.statusCode, json, text, headers: res.headers });
+          // `buf` for a body that is not text: a clip, whose bytes a utf8 round trip would change.
+          resolve({ status: res.statusCode, json, text, buf, headers: res.headers });
         });
       });
     req.on('error', reject);
