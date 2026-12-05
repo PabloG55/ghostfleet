@@ -2,16 +2,17 @@
 # ee/ghosts-team/space/build.sh [--root <release dir>] [--tag <tag>] [--label k=v]...
 # Under the ghostfleet Team License (ee/LICENSE).
 #
-# Builds the space image from a ghostfleet release (default: the tree this file is in) and
-# prints the image id, `sha256:…`, as its LAST line of stdout. The installer writes
-# `ghostfleet-space@<that id>` into provisioner.json, and the provisioner runs nothing else.
+# Builds the space image from a ghostfleet release (--root, else $GHOSTFLEET_ROOT, else the tree
+# this file is in) with $DOCKER (default: docker on PATH), and prints the image id, `sha256:…`, as
+# its LAST line of stdout. The installer writes that bare id into provisioner.json, and the
+# provisioner runs nothing else.
 #
 # The build context is assembled in a scratch directory from the runtime's own directories,
 # the same list cf-sync stages, so nothing else in the tree (a node_modules, a .git, someone's
 # notes) can reach the image.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-root="$(cd "$here/../../.." && pwd)"
+root="$(cd "${GHOSTFLEET_ROOT:-$here/../../..}" && pwd)"
 tag="ghostfleet-space:local"
 labels=(--label ghostfleet.team=1)
 while [ $# -gt 0 ]; do

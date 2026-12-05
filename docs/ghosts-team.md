@@ -216,8 +216,18 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   spaces.status(userId)  → {state, archivedAt} | {state:'absent'}
   spaces.list()          → [{id, state, archivedAt}]
   spaces.gate(userId, path, {method, body})  → {status, json}   // /gate/login/*, /gate/usage
-  spaces.relay(req, res, me, subpath)        // /api/space/<subpath> → the gate, for `me` only
+  spaces.relay(req, res, me, path, opts)     // a browser request → `me`'s gate, for `me` only
+  spaces.route(req, res, url, me, deps)      // spaces mode's routes, after sign-in
   ```
+
+  The browser calls the **same paths as the one-person app**: `GET /api/ghosts`,
+  `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/attach`, and
+  `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
+  routes spaces mode adds are its own: `GET /api/space/state` answers
+  `{state: running|stopped|archived|absent, archivedAt, ready}`, where `ready` means the space's
+  gate answered its health check (on a first start that comes a few seconds after `running`,
+  and it is what "Setting up your space…" waits on), and `/api/space/login/{start,code,status}`
+  is Connect Claude. Neither carries the space's address or gate token.
 
   The relay takes the container from the **signed-in person**, never from the request: there is
   no parameter that names whose space. A deactivated person has no login, so no relay.
@@ -280,7 +290,8 @@ sheet:
 is stored encrypted (AES-256-GCM, with a key in `/etc/ghostfleet/team.key`, `0400`, which the
 backup of `GFW_DATA` does not contain). **It never enters a container.** Containers get a
 per-person token for the key gateway instead, which holds the real key, counts each person's
-tokens from the responses, and refuses a person over their cap. A key handed to a container
+tokens from the responses, and refuses a person over their cap (the account's `tokenCap.monthly`,
+which the admin sets in Users and AI account). A key handed to a container
 could be read by the ghost and used anywhere with no cap at all; that is why the plan does not
 do it, even though "give the key to the containers" was the first idea. The gateway is the one
 service every space can reach, so it is the one place outside a space that a hostile ghost can

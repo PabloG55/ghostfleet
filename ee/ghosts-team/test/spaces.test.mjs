@@ -148,3 +148,18 @@ test('the login code reaches the gate and appears in no audit row and no answer'
     assert.equal(r.audits.at(-1).output, 'login code relayed');
   } finally { r.close(); }
 });
+
+test('the space\'s state says whether it is ready, and carries no address or token', async () => {
+  const r = await rig();
+  try {
+    const a = await r.req('alice', 'GET', '/api/space/state');
+    assert.equal(a.status, 200);
+    assert.deepEqual(Object.keys(a.json).sort(), ['archivedAt', 'ok', 'ready', 'state']);
+    assert.equal(a.json.state, 'running');
+    assert.equal(a.json.ready, true);
+    const text = JSON.stringify(a.json);
+    assert.equal(text.includes(TOK.alice) || text.includes(ADDR.alice), false, text);
+    assert.equal(r.seen.at(-1).url, '/api/health');
+    assert.equal((await r.req('carol', 'GET', '/api/space/state')).json.state, 'absent');
+  } finally { r.close(); }
+});

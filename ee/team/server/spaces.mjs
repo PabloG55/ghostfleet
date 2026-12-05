@@ -140,7 +140,18 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
       }
       // Ghosts is the app; there is no other mode to choose.
       if (p === '/api/ui-mode') { deps.send(res, 200, { ok: true, mode: 'ghosts' }); return true; }
-      if (p === '/api/space/state' && req.method === 'GET') { deps.send(res, 200, { ok: true, ...(await api.status(me.id)) }); return true; }
+      // What "Setting up your space…" waits on. `running` is the container; `ready` is its gate
+      // answering, which on a first start is a few seconds later (entry.sh fills the volume).
+      if (p === '/api/space/state' && req.method === 'GET') {
+        const s = await api.status(me.id);
+        let ready = false;
+        if (s.state === 'running') {
+          try { ready = (await withTarget(me.id, (t) => toGate(t, 'GET', '/api/health', null, { collect: true }))).status === 200; }
+          catch {}
+        }
+        deps.send(res, 200, { ok: true, state: s.state, archivedAt: s.archivedAt || null, ready });
+        return true;
+      }
 
       if (p.startsWith('/api/space/login/')) {
         const step = p.slice('/api/space/login/'.length);
