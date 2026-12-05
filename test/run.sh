@@ -35926,7 +35926,10 @@ fi
 #                 injected clock keeps day 29 and removes day 31 with one audit row; the admin's
 #                 answer is numbers and states only; a member's reach into anyone else is 404
 #   company-key   AES-256-GCM at rest, no form of the key on disk or in an answer, a wrong key
-#                 file fails closed
+#                 file fails closed; and with no metering gateway in this release, choosing it
+#                 answers 409, a settings.json that already says so is read as each person's
+#                 own Claude, and no provisioner call carries the key or the mode, while saving,
+#                 replacing and removing it and the caps still work
 #   connect-claude  a code made up for the run goes through the Team route into a real tmux pane
 #                 with a stub claude that echoes it, and is then found nowhere: not in a file,
 #                 an answer, the server's output or the audit log; the pane is never read after
@@ -35934,14 +35937,14 @@ fi
 #   spaces-client the client, lifted from the files that ship: a one-app server draws no chooser
 #                 and is not asked, Ghosts-only keeps only an admin's Administration, the adapter
 #                 offers nothing of Ghostfleet's, and the invite token leaves the address bar
-#   Watched red: each guard deleted or loosened in turn (34 + 11 of them) turned its own row red.
+#   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them) turned its own row red.
 group "Team spaces mode: invites, passkeys, leaving, Connect Claude, company key"
 if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" ]; then
   TSPC="$(node --test --test-reporter=tap "$ROOT/ee/team/test/passkey.test.mjs" "$ROOT/ee/team/test/people.test.mjs" \
           "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" \
           "$ROOT/ee/team/test/spaces-client.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 43 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 44 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   if command -v tmux >/dev/null 2>&1; then
     is "...and the tmux rows ran, not skipped" "" "$(grep -E '^ok [0-9]+ .*# SKIP' <<< "$TSPC" | head -3)"

@@ -27,6 +27,9 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
     calls.push(row);
     if (log) fs.appendFileSync(log, JSON.stringify(row) + '\n');
   };
+  // Anything a call carried besides the id, so a row can say what reached a space and not only that
+  // something was asked. The login code is the one body never written down (login.mjs's rule).
+  const more = (rest) => (rest.length ? { args: rest } : {});
   const must = (id) => { const s = all.get(id); if (!s) throw Object.assign(new Error('no such space'), { status: 404 }); return s; };
   const out = (s) => (s ? { state: s.state, uid: 20001, archivedAt: s.archivedAt ?? null } : { state: 'absent' });
   const maybeFail = (op) => { if (fail.has(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
@@ -34,15 +37,15 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
 
   return {
     calls, all,
-    async create(id) { note('create', id); maybeFail('create'); if (all.has(id)) throw Object.assign(new Error('exists'), { status: 409 }); const s = { state: 'running', archivedAt: null }; all.set(id, s); return out(s); },
-    async start(id) { note('start', id); maybeFail('start'); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
-    async stop(id) { note('stop', id); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
-    async archive(id) { note('archive', id); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
-    async remove(id) { note('remove', id); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
+    async create(id, ...rest) { note('create', id, more(rest)); maybeFail('create'); if (all.has(id)) throw Object.assign(new Error('exists'), { status: 409 }); const s = { state: 'running', archivedAt: null }; all.set(id, s); return out(s); },
+    async start(id, ...rest) { note('start', id, more(rest)); maybeFail('start'); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
+    async stop(id, ...rest) { note('stop', id, more(rest)); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
+    async archive(id, ...rest) { note('archive', id, more(rest)); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
+    async remove(id, ...rest) { note('remove', id, more(rest)); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
     async status(id) { return out(all.get(id)); },
     async list() { return [...all].map(([id, s]) => ({ id, ...out(s) })); },
     async gate(id, p, { method = 'GET', body } = {}) {
-      note('gate', id, { path: p });
+      note('gate', id, { path: p, ...(body && Object.keys(body).length && p !== '/gate/login/code' ? { body } : {}) });
       const s = all.get(id);
       if (!s || s.state !== 'running') return { status: 503, json: { ok: false } };
       if (p === '/gate/usage') {

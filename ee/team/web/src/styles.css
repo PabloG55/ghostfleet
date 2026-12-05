@@ -223,6 +223,13 @@
 .cc-steps input { flex: 1 1 12em; min-width: 0; }
 .invite-link { font-size: 14px; letter-spacing: 0; }
 .people-nums .people-last { font-size: 15px; line-height: 1.5; }
+/* A phone draws a tile as one line (usage.css); the cap's note is longer than that line has room
+   for and squeezed the month's number onto two. It takes a line of its own under the number. */
+@media (max-width: 700px) {
+  .people-nums .uadm-tile { flex-wrap: wrap; }
+  .people-nums .uadm-tile b { white-space: nowrap; }
+  .people-nums .uadm-tile small { flex-basis: 100%; }
+}
 
 /* Read and copied from, as the shared screens' messages are (web/ui/ui.css): what the assistant
    and the person said (not a row that opens its session on a press), a task opened in the rail,

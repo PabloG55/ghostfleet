@@ -3,6 +3,11 @@
 // and a monthly token cap per person. The key goes in once and never comes back: the server keeps
 // it encrypted (server/company-key.mjs) and answers only its last four characters. It is never
 // handed to a space either; what a space would use is the gateway's business, not this page's.
+//
+// NOT YET: the metering gateway, which would hand the key's use to spaces and enforce the caps, is
+// not in this release (`gateway: false` from the server, which also refuses the choice with a 409).
+// So the company card cannot be picked and says so, and the caps say they are saved, not applied.
+// Saving the key and the caps works now, for when it lands.
 import { useState, useEffect } from 'preact/hooks';
 import { api } from '../api.js';
 import { Btn, Modal, Confirm, toast } from '../../../../../web/ui/ui.jsx';
@@ -59,6 +64,7 @@ function CapSheet({ u, onSaved, onClose }) {
         <label class="field"><span>{t('spaces.cap.field')}</span>
           <input inputMode="decimal" value={v} onInput={(e) => setV(e.currentTarget.value)} autoFocus placeholder={t('spaces.cap.none')} /></label>
         {u.tokensMonth != null ? <p class="muted small">{t('spaces.cap.used', { n: fmtTokens(u.tokensMonth) })}</p> : null}
+        <p class="muted small">{t('spaces.cap.notYet')}</p>
         <footer>
           <Btn onClick={onClose}>{t('common.cancel')}</Btn>
           <Btn kind="primary" type="submit" disabled={busy || bad}>{busy ? t('common.saving') : t('common.save')}</Btn>
@@ -92,17 +98,22 @@ export function AiSpaces() {
         <h2>{t('spaces.ai.which')}</h2>
         <p class="muted">{t('spaces.ai.whichSub')}</p>
         <div class="ai-modes" role="radiogroup" aria-label={t('spaces.ai.which')}>
-          {Object.keys(MODES).map(m => (
-            <button key={m} type="button" role="radio" aria-checked={v.mode === m} disabled={busy || (m === 'company-key' && !keyOk)}
-                    class={`ai-mode${v.mode === m ? ' on' : ''}`}
-                    onClick={() => m !== v.mode && act({ action: 'mode', mode: m }, t('spaces.ai.modeSet', { mode: said(m, 'name') }))}>
-              <b>{said(m, 'name')}</b>
-              <span><small>{t('spaces.ai.pays')}</small> {said(m, 'pays')}</span>
-              <span><small>{t('spaces.ai.how')}</small> {said(m, 'how')}</span>
-              {m === 'company-key' && !keyOk ? <em class="muted small">{t('spaces.ai.keyFirst')}</em> : null}
-              {v.mode === m ? <em class="ai-on">● {t('ai.inUse')}</em> : null}
-            </button>
-          ))}
+          {Object.keys(MODES).map(m => {
+            const notYet = m === 'company-key' && !v.gateway;
+            const on = v.mode === m && !notYet;
+            return (
+              <button key={m} type="button" role="radio" aria-checked={on} disabled={busy || notYet || (m === 'company-key' && !keyOk)}
+                      aria-describedby={notYet ? 'ai-not-yet' : undefined}
+                      class={`ai-mode${on ? ' on' : ''}`}
+                      onClick={() => m !== v.mode && act({ action: 'mode', mode: m }, t('spaces.ai.modeSet', { mode: said(m, 'name') }))}>
+                <b>{said(m, 'name')}</b>
+                <span><small>{t('spaces.ai.pays')}</small> {said(m, 'pays')}</span>
+                <span><small>{t('spaces.ai.how')}</small> {said(m, 'how')}</span>
+                {notYet ? <em class="ai-not-yet"><span class="pill sm c-grey">{t('spaces.ai.notYet')}</span><span id="ai-not-yet" class="muted small">{t('spaces.ai.needsGateway')}</span></em> : null}
+                {on ? <em class="ai-on">● {t('ai.inUse')}</em> : null}
+              </button>
+            );
+          })}
         </div>
       </section>
 
