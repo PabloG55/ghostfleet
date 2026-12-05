@@ -86,6 +86,7 @@ namespace GhostScreen
         [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
         [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+        [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
     }
 
     // -- the person's hand: the hooks, and whether they took the screen ------------------------
@@ -576,11 +577,30 @@ namespace GhostScreen
             }
             return t == ControlType.Edit || t == ControlType.Document;
         }
+        // A NAME THE BUTTON DOES NOT HAVE. Windows' accessibility proxy gives a Win32 control with no
+        // text of its own the text of a label near it: measured on the windows-latest stand-in, a
+        // button with no text read as "Clave", the password field's label. The guard would take that
+        // for its name, and a press on a button with no name would not be held. So a button with no
+        // window text whose name is the text of a label in its own window has no name here. A name
+        // its app gave it (an accessible name that is no label's) is kept.
+        static bool Borrowed(AutomationElement.AutomationElementInformation c)
+        {
+            if (c.ControlType != ControlType.Button || string.IsNullOrEmpty(c.Name) || c.NativeWindowHandle == 0) return false;
+            IntPtr h = new IntPtr(c.NativeWindowHandle);
+            if (Native.GetWindowTextLength(h) > 0) return false;
+            IntPtr top = Native.GetAncestor(h, 2 /* GA_ROOT */);
+            if (top == IntPtr.Zero) return false;
+            Condition label = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+                                               new PropertyCondition(AutomationElement.NameProperty, c.Name));
+            try { return AutomationElement.FromHandle(top).FindFirst(TreeScope.Descendants, label) != null; } catch { return false; }
+        }
         static Dictionary<string, object> Element(AutomationElement e, bool withValue)
         {
             AutomationElement.AutomationElementInformation c = e.Current;
             Dictionary<string, object> d = new Dictionary<string, object>();
-            d["name"] = c.Name ?? "";
+            bool borrowed = Borrowed(c);
+            d["name"] = borrowed ? "" : c.Name ?? "";
+            if (borrowed) d["lentName"] = c.Name;
             // A tooltip is often the only name an icon-only button has.
             d["help"] = c.HelpText ?? "";
             d["type"] = TypeName(e);

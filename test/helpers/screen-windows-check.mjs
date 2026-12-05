@@ -37,7 +37,7 @@ const ROWS = [
   'look at a window: a PNG of exactly its size',
   'look at a window: there is something in the picture, not one flat colour',
   'look at the whole screen: a PNG of the screen\'s size',
-  'tree: the fields and buttons by name, the password field marked, the unnamed button as one',
+  'tree: the fields and buttons by name, the password field marked, the button with no text as one with no name, not by the label Windows lends it',
   'typed into Cliente and Monto: each allowed, each into the field the guard was shown',
   'typed into Clave: the guard is told how long, never what, and the helper gets it to type',
   'Guardar: allowed, and it writes what the fields say (accents intact, the password only by its length)',
