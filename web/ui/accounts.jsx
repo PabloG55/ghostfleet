@@ -1,4 +1,5 @@
-// web/ui/accounts.jsx — WHICH CLAUDE LOGIN EACH PROFILE IS SPENDING, at the top of the first page.
+// web/ui/accounts.jsx — WHICH CLAUDE LOGIN EACH PROFILE IS SPENDING, in the menu under
+// the pages (the desk's sidebar, the phone's drawer), and on the menu button when one cannot run.
 //
 // One line per profile: its active account and that account's 5h and 7d figures, from the
 // adapter's optional `usage()` (fleet-serve /api/usage, which is `fleet-accounts list`'s own data,
@@ -51,11 +52,11 @@ export function usageLines(u) {
   });
 }
 
-// THE LAST ANSWER IS KEPT (adapter.jsx keptReads), because this line is above the whole first
-// page and it is mounted again on every visit to it: read fresh each time, it was absent for the
+// THE LAST ANSWER IS KEPT (adapter.jsx keptReads). The line was above the whole first page then,
+// and mounted again on every visit to it: read fresh each time, it was absent for the
 // first frames and then pushed the assistant's card and the board down by its own height, every
 // time the page was gone back to — measured at 390 wide as the board going from 361 to 579 px.
-function useUsage(fleet) {
+export function useUsage(fleet) {
   const store = useKeptReads();
   const [u, setKept] = useState(() => (store.get('usage') || {}).data || null);
   const setU = (j) => { store.set('usage', { data: j, at: Date.now() }); setKept(j); };
@@ -86,9 +87,17 @@ function useUsage(fleet) {
   return u;
 }
 
-export function AccountsLine() {
+// The words of the warning the menu button carries while the drawer is shut: the first line that cannot run
+// (red), or none. A stale figure or an unsaved login is yellow and waits for the drawer.
+export function usageAlert(u) {
+  const l = usageLines(u).find((x) => x.color === 'red');
+  return l ? (l.profile ? `${l.profile}: ${l.text}` : l.text) : null;
+}
+
+// `u` is read once by the app (useUsage) and handed here and to the menu button's badge, so the two never
+// disagree and the daemon is asked once.
+export function AccountsLine({ u }) {
   const fleet = useFleet();
-  const u = useUsage(fleet);
   const [open, setOpen] = useState(false);
   const lines = usageLines(u);
   const waiting = u === null && !!fleet.usage;

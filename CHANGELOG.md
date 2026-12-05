@@ -9,6 +9,17 @@ the detail, and every entry here names the PR that carries the argument.
 **Search on the sign-in picker.** When a connected app asks which session it may talk to, there
 is now a field above the list that filters by session or project name, project leads included.
 
+**The phone's first page is a sea.** Every project is a fleet on a night sea, its lead the big
+boat and each session a boat in the colour of what it is doing. A fleet that needs you glows,
+flares and shows its count from the whole view. Tap a fleet (or press Enter on it) and the camera
+flies there; close up, a boat opens its chat, and Esc, back, "All fleets" or a pinch out returns.
+The search at the top finds projects and sessions as you type, in any case and with or without
+accents, and the counts beside it light one state's boats. A fleet keeps its place on the sea, and
+a new project takes a free one. The assistant is reached from its button, as on every other page.
+What it waits on a yes for still opens over the first page by itself, and once put away a button
+beside the counts opens it again (on a phone: how many wait and "Answer"). The Claude accounts
+line moved into the menu, and the menu button is marked while an account is out or needs a sign-in.
+
 **A fleet started from inside a session no longer inherits that session.** The new lead was handed
 the caller's conversation id, tried to resume a conversation that was open elsewhere, and its pane
 closed at once. Every session now drops what it only inherited from whoever started the tmux

@@ -189,7 +189,10 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   );
 }
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, class: extra = '', children }) {
+// `menuAlert`: a warning that lives in the drawer and must be seen without opening it (an account
+// at its limit, accounts.jsx), as a badge on the menu button, drawn over it, and so never changes
+// the bar's size; its words are the button's name.
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, menuAlert = null, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -197,7 +200,9 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
   return (
     <div class={`app${extra}`}>
       <div class="topbar">
-        <button class="icon-btn" aria-label={t('nav.menu')} onClick={open}><Icon name="menu" /></button>
+        <button class="icon-btn menu-btn" aria-label={menuAlert ? t('nav.menuAlert', { what: menuAlert }) : t('nav.menu')} onClick={open}>
+          <Icon name="menu" />{menuAlert ? <span class="badge bad menu-badge" aria-hidden="true">!</span> : null}
+        </button>
         <div class="brand"><Logo size={22} /><b>{name}</b></div>
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>

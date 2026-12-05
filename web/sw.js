@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: ca026a89237f
+// CLIENT-HASH: d3651f4ed5d3
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -550,7 +550,10 @@
 // reply, with the old gaps on a busy machine; the machine answers its requests as before.
 // v137 puts a search field above a connected app's session picker. A phone on v136 lists them
 // as before, without the field.
-const VERSION = 'ghostfleet-v137';
+// v138 opens on a sea of fleets instead of the list of projects, and moves the accounts line into
+// the menu with a mark on its button; what Jarvis waits on a yes for still opens there by itself.
+// A phone on v137 still draws the list, from the same reads.
+const VERSION = 'ghostfleet-v138';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

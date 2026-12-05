@@ -581,18 +581,19 @@ try {
     // Back to the shipped fixture, so no later row reads a lead the switch moved.
     await b.evaluate(async () => (await import('./api.js')).resetOverlay());
 
-    // ── what Jarvis is waiting on a yes for, answered from the assistant ─────
-    // The old Jarvis screen's list, which the one assistant draws now (assistant.jsx Proposals).
+    // ── what Jarvis is waiting on a yes for, answered from the first page ─────
+    // The old Jarvis screen's list, which the one assistant draws now (assistant.jsx Proposals): on
+    // the first page beside the sea (home.jsx), where the home card drew it, and in the panel.
     // The fixture holds one proposal. A No costs no passkey, so it can be pressed here; the Yes is
     // the adapter's assertFor, the same path as every passkey verb.
     await b.evaluate(() => { location.hash = '#/'; });
-    await until(() => !!document.querySelector('.home-agent .proposal-return'));
-    await clickText('.home-agent .proposal-return', '');
-    const ask = await until(() => { const r = document.querySelector('.home-agent .as-ask'); return r && [r.querySelector('.grow'), ...r.querySelectorAll('button')].map(n => n.textContent.replace(/\s+/g, ' ').trim()).join(' | '); });
-    is('the home card lists what Jarvis waits on a yes for', 'Jarvis asks: stop acme-api/docs-pass and remove its worktree? K7Q2 | Yes | No', ask);
-    is('...in the app dialog', true, await b.evaluate(() => !!document.querySelector('.home-agent [role=dialog] .as-asks')));
-    await clickText('.home-agent .as-ask button', '^No$');
-    is('...a No answers it, and it leaves the list', true, !!(await until(() => !document.querySelector('.home-agent .as-ask'))));
+    await until(() => !!document.querySelector('.sea-page .proposal-return'));
+    await clickText('.sea-page .proposal-return', '');
+    const ask = await until(() => { const r = document.querySelector('.sea-page .as-ask'); return r && [r.querySelector('.grow'), ...r.querySelectorAll('button')].map(n => n.textContent.replace(/\s+/g, ' ').trim()).join(' | '); });
+    is('the first page lists what Jarvis waits on a yes for', 'Jarvis asks: stop acme-api/docs-pass and remove its worktree? K7Q2 | Yes | No', ask);
+    is('...in the app dialog', true, await b.evaluate(() => !!document.querySelector('.sea-page [role=dialog] .as-asks')));
+    await clickText('.sea-page .as-ask button', '^No$');
+    is('...a No answers it, and it leaves the list', true, !!(await until(() => !document.querySelector('.sea-page .as-ask'))));
     is('...saying what will not happen', true, !!(await until(() => /Jarvis will not stop acme-api\/docs-pass/.test(document.querySelector('.toasts')?.textContent || ''))));
     // The toast follows the button; what was SENT is the fixture's own record of the call, read
     // from the module instance the app runs (the same URL, so the same module).
@@ -870,6 +871,10 @@ try {
       const kept = {};
       for (const el of page.querySelectorAll(':scope > *, :scope > * > *, :scope > * > * > *')) {
         if (el.closest('.sk') || !el.getClientRects().length) continue;
+        // A layer that moves by its own transform animation (the sea's swell drifts 3 px every
+        // half second) is motion, not the data pushing it: a layout shift is a box moved by
+        // layout, and this read sees transforms too, so it read the swell as a shift.
+        if (el.getAnimations().some(a => a.playState === 'running' && a.effect?.getKeyframes?.().some(k => 'transform' in k))) continue;
         const r = el.getBoundingClientRect();
         el.dataset.mid = String(i);
         kept[i++] = [Math.round(r.top), Math.round(r.left), el.className || el.tagName];
@@ -890,7 +895,7 @@ try {
                sk: !!document.querySelector('.main .sk:not(.sk-line)') };
     }, dataSel);
     // [name, address, the data's first block, the box the skeleton stands in for]
-    const WAITS = [['home', '#/', '.board .fleets', true], ['project', '#/p/acme-api', '.main .group .cards', false],
+    const WAITS = [['home', '#/', '.sea-map .sea-stage:not(.sk)', true], ['project', '#/p/acme-api', '.main .group .cards', false],
                    ['queue', '#/queue', '.main .extra-grid .card, .main .page > .empty', false], ['search', '#/search?q=api', '.main .extra-grid', false],
                    ['reviews', '#/reviews', '.main .extra-grid .card', false]];
     for (const [w, h] of [[390, 844], [1280, 900]]) {

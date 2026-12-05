@@ -2,7 +2,7 @@
 // what it is doing, and the boat that does it. Pure SVG + CSS (ui.css, "lights & boats"),
 // and every motion is switched off under prefers-reduced-motion — the light keeps its colour
 // and glow, so nothing is lost but the movement.
-import { PIXELS, MAST } from './sprite.js';
+import { PIXELS, PIXEL_PATH, MAST } from './sprite.js';
 import { LIGHTS, lightOf } from './lights.js';
 
 const asLight = (state) => (LIGHTS[state] ? state : lightOf(state));
@@ -28,7 +28,7 @@ export function Ship({ state, size = 46, title }) {
       <span class="fship-sea" aria-hidden="true" />
       {motion === 'sail' ? <span class="fship-wake" aria-hidden="true" /> : null}
       <svg class="fship-hull" viewBox="0 -3 32 19" width={size} height={h} shape-rendering="crispEdges" aria-hidden="true">
-        <g class="fship-body">{PIXELS.map(([x, y]) => <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />)}</g>
+        <g class="fship-body"><path d={PIXEL_PATH} /></g>
         <rect class="fship-lamp" x={MAST[0] - 1} y={MAST[1] - 3} width="3" height="3" />
       </svg>
       {l === 'off' ? <span class="fship-z" aria-hidden="true">z</span> : null}
