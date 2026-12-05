@@ -1,0 +1,24 @@
+   │ jU
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the acme_stub — Complete Authentication Tool:
+ │ Complete an in-progress OAuth flow for the
+ │ "acme_stub" MCP server by submitting the…
+ (ctrl+o to expand description)
+
+ │ Claude submitted this URL. Approve only if you
+ │ started this sign-in and just copied it from your
+ │ own browser. A URL from anywhere else can connect
+ │ this server to someone else's account.
+
+ Do you want to proceed?
+ ❯ No
+   Yes
+ ↑ 8 more lines
+ Esc to cancel · Tab to amend
+───────────────────────────── personal-acme-api/master ─
+
+
+
+
+
+
