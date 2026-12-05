@@ -291,12 +291,18 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   }
 
   // ── the AI account in spaces mode: whose Claude, and the company key ─────────────────────
-  const aiMode = () => readJson('settings.json', {}).spaces?.ai === 'company-key' ? 'company-key' : 'own';
+  // THE COMPANY KEY IS STORED, NOT USED. What would hand its use to a space and hold each person
+  // to their cap is the metering gateway (docs/ghosts-team.md), and this release does not have
+  // one. Choosing the key would promise a cap nobody enforces and leave every space with no Claude
+  // at all, so the choice is refused (409) and every space is on its person's own Claude, whatever
+  // an older settings.json says. The key and the caps are kept for when the gateway lands; this
+  // answer, and `gateway` in keyView, are the two places that change then.
+  const aiMode = () => 'own';
   function keyView() {
     let hint = null, error = null;
     try { hint = companyKey ? companyKey.last4() : null; } catch (e) { error = e.message; }
     const s = readJson('settings.json', {}).spaces || {};
-    return { ok: true, mode: aiMode(), key: { set: !!hint || !!error, hint, error, by: s.keyBy || null, at: s.keyAt || null }, available: !!companyKey };
+    return { ok: true, mode: aiMode(), gateway: false, key: { set: !!hint || !!error, hint, error, by: s.keyBy || null, at: s.keyAt || null }, available: !!companyKey };
   }
   function keyAct(me, b) {
     const all = readJson('settings.json', {}); const s = all.spaces || {};
@@ -315,7 +321,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     } else if (action === 'mode') {
       const mode = b.mode === 'company-key' ? 'company-key' : b.mode === 'own' ? 'own' : null;
       if (!mode) throw err(400, 'people.err.mode');
-      if (mode === 'company-key') { let has = false; try { has = !!companyKey?.last4(); } catch {} if (!has) throw err(409, 'people.err.keyFirst'); }
+      if (mode === 'company-key') throw err(409, 'people.err.noGateway');
       s.ai = mode; save();
       audited({ user: me.id, verb: 'ai_mode', subject: mode, result: 'ran' });
     } else throw err(400, 'people.err.action');

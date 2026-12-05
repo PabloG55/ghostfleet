@@ -1,6 +1,10 @@
 // The company's API key (server/company-key.mjs): encrypted at rest under a key file kept
 // elsewhere, refused rather than guessed at when that file is wrong, and never handed to a
 // browser. The last rows ask the real server process, with an admin signed in by passkey.
+//
+// It is STORED, NOT USED, in this release: what would hand its use to a space and hold each
+// person to their cap is the metering gateway, which is not built. So choosing it is refused, and
+// every space stays on its person's own Claude, even where an older settings.json says otherwise.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -77,14 +81,11 @@ test('through the server: the admin sees sk-…last4 and nothing more; a member 
 
   const empty = await s.call('GET', '/api/admin/company-key', undefined, admin);
   assert.equal(empty.status, 200);
-  assert.deepEqual([empty.body.mode, empty.body.key.set, empty.body.available], ['own', false, true]);
-  assert.equal((await s.call('POST', '/api/admin/company-key', { action: 'mode', mode: 'company-key' }, admin)).status, 409, 'no key yet');
+  assert.deepEqual([empty.body.mode, empty.body.key.set, empty.body.available, empty.body.gateway], ['own', false, true, false]);
 
   const set = await s.call('POST', '/api/admin/company-key', { action: 'set', key: KEY }, admin);
   assert.equal(set.status, 200, set.text);
   assert.equal(set.body.key.hint, `sk-…${KEY.slice(-4)}`);
-  const mode = await s.call('POST', '/api/admin/company-key', { action: 'mode', mode: 'company-key' }, admin);
-  assert.equal(mode.body.mode, 'company-key');
   assert.equal((await s.call('GET', '/api/admin/company-key', undefined, member)).status, 404);
   assert.equal((await s.call('POST', '/api/admin/company-key', { action: 'clear' }, member)).status, 404);
 
@@ -93,9 +94,50 @@ test('through the server: the admin sees sk-…last4 and nothing more; a member 
   for (const form of forms(KEY)) assert.ok(!s.log().includes(form), 'the server printed the key');
   assert.ok(s.activity().some(r => r.verb === 'company_key' && r.subject === 'set'));
 
-  // Clearing it puts everyone back on their own accounts.
   const cleared = await s.call('POST', '/api/admin/company-key', { action: 'clear' }, admin);
   assert.deepEqual([cleared.body.mode, cleared.body.key.set], ['own', false]);
+});
+
+test('through the server: with no metering gateway the key cannot be chosen, and nothing of it reaches a space', async (t) => {
+  const s0 = scratch(t);
+  // An install whose settings already say company-key, as one written before this release would.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-company-key-gw-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'data', 'real'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'data', 'real', 'settings.json'), JSON.stringify({ spaces: { ai: 'company-key' } }));
+  const s = await spacesServer(t, { root, env: { GFW_SECRET_KEY_FILE: s0.keyFile } });
+  const admin = (await s.firstAdmin()).login;
+  const member = (await s.join((await s.invite(admin, 'Sam Rivera')).token, 'Sam Rivera')).login;
+  const KEY2 = `sk-ant-api03-${crypto.randomBytes(30).toString('base64url')}`;
+
+  // Saving it works, and so does choosing it, never: refused with a reason, with or without a key.
+  assert.equal((await s.call('POST', '/api/admin/company-key', { action: 'set', key: KEY }, admin)).status, 200);
+  const pick = await s.call('POST', '/api/admin/company-key', { action: 'mode', mode: 'company-key' }, admin);
+  assert.equal(pick.status, 409);
+  assert.match(pick.body.text, /metering gateway/);
+  assert.match(pick.body.text, /own Claude/);
+  const view = (await s.call('GET', '/api/admin/company-key', undefined, admin)).body;
+  assert.deepEqual([view.mode, view.gateway, view.key.set], ['own', false, true], 'the key is kept; the mode is the own one');
+  assert.ok(!s.activity().some(r => r.verb === 'ai_mode'), 'a refused choice is not recorded as made');
+
+  // What a space is told is the person's own Claude, for a member and for the admin alike.
+  for (const who of [member, admin]) {
+    const me = await s.call('GET', '/api/me/space', undefined, who);
+    assert.equal(me.status, 200, me.text);
+    assert.equal(me.body.ai, 'own');
+  }
+
+  // Replacing it, removing it and the caps still work: they are kept for when the gateway lands.
+  assert.equal((await s.call('POST', '/api/admin/company-key', { action: 'set', key: KEY2 }, admin)).body.key.hint, `sk-…${KEY2.slice(-4)}`);
+  assert.equal((await s.call('POST', '/api/admin/usage/cap', { user: 'sam-rivera', daily: null, monthly: 500000 }, admin)).status, 200);
+  assert.equal((await s.call('GET', '/api/admin/people', undefined, admin)).body.people.find(p => p.id === 'sam-rivera').cap, 500000);
+  assert.equal((await s.call('POST', '/api/admin/company-key', { action: 'clear' }, admin)).body.key.set, false);
+
+  // And nothing the provisioner was asked to do carried either key, or the mode.
+  assert.ok(s.spaces().length > 0, 'the spaces were made, so there were calls to read');
+  const asked = fs.readFileSync(path.join(root, 'spaces.log'), 'utf8');
+  for (const k of [KEY, KEY2]) for (const form of forms(k)) assert.ok(!asked.includes(form), 'a provisioner call carried the key');
+  assert.ok(!asked.includes('company'), 'a provisioner call carried the mode');
 });
 
 test('through the server: a key file that no longer opens the key is reported to the admin, not served', async (t) => {
