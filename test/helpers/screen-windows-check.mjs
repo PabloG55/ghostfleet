@@ -55,9 +55,10 @@ const ROWS = [
   'closing its stdin ends the helper, and its hooks with it',
 ];
 const results = new Map();
-function is(name, want, got) {
+// `note`: what a failed row also prints, to say why without another run.
+function is(name, want, got, note) {
   if (!ROWS.includes(name)) throw new Error(`a row nobody declared: ${name}`);
-  results.set(name, { ok: JSON.stringify(want) === JSON.stringify(got), want, got });
+  results.set(name, { ok: JSON.stringify(want) === JSON.stringify(got), want, got, note });
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ghost-screen-'));
@@ -146,9 +147,10 @@ async function main() {
   // ── tree ──
   const tr = await call('tree', { window: TITLE });
   const tt = text(tr);
+  fs.writeFileSync(path.join(SHOTS, 'tree.txt'), `${tt}\n`);
   is(ROWS[7], [false, true, true, true, true, true, true],
      [!!tr.isError, tt.includes('Edit "Cliente"'), tt.includes('Edit "Monto"'), /Edit "Clave" \[password/.test(tt),
-      tt.includes('Button "Guardar"'), tt.includes('Button "Emitir"'), tt.includes('Button (no name)')]);
+      tt.includes('Button "Guardar"'), tt.includes('Button "Emitir"'), tt.includes('Button (no name)')], tt);
 
   // ── type, then Guardar ──
   const focusTo = (name) => until(async () => (await helper.request('focused')).target?.name === name, 3000);
@@ -191,7 +193,8 @@ async function main() {
   const u1 = await call('click', { x: at[0], y: at[1] });
   await wait(1500);
   is(ROWS[13], [true, true, ['unknown'], [], null],
-     [!!blank, !!u1.isError && /held/.test(text(u1)), asked.at(-1)?.reasons, opsSince(n2, 'click'), file('unnamed.txt')]);
+     [!!blank, !!u1.isError && /held/.test(text(u1)), asked.at(-1)?.reasons, opsSince(n2, 'click'), file('unnamed.txt')],
+     JSON.stringify((tree.elements || []).filter(e => e.depth > 0).map(e => [e.type, e.name, e.help, e.automationId, e.className, e.rect])));
   guard = { screen: { unknown: false } };
   const u2 = await call('click', { x: at[0], y: at[1] });
   is(ROWS[14], [false, 'unnamed'], [!!u2.isError, (await until(() => file('unnamed.txt'))) || text(u2)]);
@@ -245,7 +248,7 @@ function report(stopped) {
     const mark = !r ? 'NOT RUN' : r.ok ? 'ok' : 'FAIL';
     if (mark !== 'ok') bad++;
     lines.push(`${mark.padEnd(7)} ${name}`);
-    if (r && !r.ok) lines.push(`        want ${JSON.stringify(r.want)}\n        got  ${JSON.stringify(r.got)}`);
+    if (r && !r.ok) lines.push(`        want ${JSON.stringify(r.want)}\n        got  ${JSON.stringify(r.got)}${r.note ? `\n        note ${String(r.note).replace(/\n/g, '\n             ')}` : ''}`);
     md.push(`| ${mark === 'ok' ? '✅' : mark === 'FAIL' ? '❌' : '⏹ not run'} | ${name.replace(/\|/g, '\\|')} |`);
   }
   if (stopped) lines.push(`stopped early: ${stopped}`);

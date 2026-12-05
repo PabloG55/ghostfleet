@@ -47,7 +47,8 @@ function Button([string]$text, [int]$x, [scriptblock]$onClick) {
 }
 $null = Button 'Guardar' 16 {
   # The password field by its length only: the row proves it arrived without writing it anywhere.
-  [System.IO.File]::WriteAllText((Join-Path $Out 'saved.txt'), ('cliente=' + $cliente.Text + ';monto=' + $monto.Text + ';clave=' + $clave.Text.Length), [System.Text.Encoding]::UTF8)
+  # UTF-8 without a byte-order mark, which [Text.Encoding]::UTF8 would put at the front.
+  [System.IO.File]::WriteAllText((Join-Path $Out 'saved.txt'), ('cliente=' + $cliente.Text + ';monto=' + $monto.Text + ';clave=' + $clave.Text.Length), (New-Object System.Text.UTF8Encoding($false)))
 }
 $null = Button 'Emitir' 140 {
   [System.IO.File]::WriteAllText((Join-Path $Out 'emitted.txt'), 'emitted')
