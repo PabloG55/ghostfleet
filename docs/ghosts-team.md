@@ -169,8 +169,12 @@ Docker's `DOCKER-USER` chain or its firewall backend.
   server opened) is accepted; everything else is dropped. That covers every address the host
   has, the Team server's port, Caddy, sshd and anything else listening.
 
-Name resolution still works: Docker's resolver for a user-defined network answers inside the
-container's own network namespace and asks upstream from the host's.
+Name resolution goes through Docker's resolver for a user-defined network, which answers inside
+the container's own network namespace. It asks the upstream resolver from the host's namespace
+only when that resolver is on the host's loopback; any other upstream it asks from the
+container's, through the bridge and so through this table. A VM whose resolver is a private or
+link-local address (a VPC resolver, `169.254.169.254`) therefore has to allow that one address
+on port 53: see [the first checks on a real VM](#the-first-checks-on-a-real-vm).
 
 ### 3. The space: image, entry and gate
 
