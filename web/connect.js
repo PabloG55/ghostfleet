@@ -11,6 +11,10 @@
 //   3. PICK A SESSION, from the owner's own profiles on this machine and its paired ones. Project
 //      leads are left out by the server until the switch asks for them (all=1): a lead runs a
 //      whole project, and an app talking to one by default would be the wrong default.
+//      A SEARCH FIELD sits above the list, always. A query matches session and project names,
+//      accent- and case-blind, and reaches the leads too (typing a name is asking for it), so it
+//      fetches with all=1 and filters here. Cleared, the list is the switch's again. Only the
+//      list is redrawn as you type: redrawing the card would take the focus and the keyboard.
 //   4. CONSENT, in a sheet (a dialog at a desk): what the app may do, then Allow. The server
 //      issues the code and says where to send the browser; Cancel goes back with access_denied.
 // Plain DOM, no framework: the page is the skin's card and rows (phone.css) and nothing else,
@@ -27,7 +31,9 @@ document.documentElement.lang = lang;
 const root = document.getElementById('connect');
 const search = location.search;
 const params = new URLSearchParams(search);
-const st = { client: null, cancel: '', data: null, showAll: false, err: '', leaving: false };
+// q: what the search field holds. all: the answer with the leads in it, fetched for a query.
+// pending: the fetch whose answer is still wanted. why: why the last one failed.
+const st = { client: null, cancel: '', data: null, showAll: false, err: '', leaving: false, q: '', all: null, pending: null, why: '', rowH: 0 };
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -92,9 +98,24 @@ async function load() {
   picker();
 }
 const where = (s) => [s.project, s.host ? s.host_label : ''].filter(Boolean).join(' · ');
-function picker() {
-  const shown = st.data.sessions || [];
-  const leads = st.showAll || st.data.leads_hidden > 0;
+const fold = (v) => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// The sessions to list, and whether that is the whole answer: until the leads have arrived, a
+// query has only been asked of part of the sessions, and neither "no match" nor "the only
+// match" can be said yet.
+function matches() {
+  const q = fold(st.q.trim());
+  if (!q) return { shown: st.data.sessions || [], complete: true };
+  const from = st.showAll ? st.data : st.all;
+  return { shown: ((from || st.data).sessions || []).filter(s => fold(s.session).includes(q) || fold(s.project).includes(q)), complete: !!from };
+}
+function listNodes() {
+  const { shown, complete } = matches();
+  if (!shown.length) {
+    const q = st.q.trim();
+    if (!q) return [h('p', { class: 'muted' }, t('connect.page.none'))];
+    const text = complete ? t('connect.page.noMatch', { q }) : st.why || '\u00a0';
+    return [h('div', { class: 'connect-nomatch muted', style: st.rowH ? { height: `${st.rowH}px` } : null, title: complete ? text : null }, h('span', null, text))];
+  }
   const rows = [];
   let group = '';
   for (const s of shown) {
@@ -106,27 +127,97 @@ function picker() {
       h('span', { class: 'grow' }, h('b', null, s.session),
         h('small', { class: 'muted' }, t(`connect.page.state.${s.state}`), s.lead ? ` · ${t('connect.page.lead')}` : ''))));
   }
+  return rows;
+}
+const field = () => root.querySelector('.connect-search input');
+// A row's height is read off the screen before it goes: fonts decide it, and the no-match line
+// that takes its place is to be the same size.
+function drawList() {
+  const list = root.querySelector('.connect-sessions');
+  if (!list) return;
+  st.rowH = list.querySelector('.connect-row')?.offsetHeight || st.rowH;
+  list.replaceChildren(...listNodes());
+}
+// The list keeps the height it had when the query began, so what is under it does not climb
+// toward the finger as letters narrow the list.
+function setQuery(q) {
+  st.q = q;
+  const list = root.querySelector('.connect-sessions');
+  const on = !!q.trim();
+  root.querySelector('.connect-clear').hidden = !q;
+  if (!on) { st.all = null; st.pending = null; st.why = ''; list.style.minHeight = ''; return drawList(); }
+  if (!list.style.minHeight) list.style.minHeight = `${list.offsetHeight}px`;
+  if (!st.showAll && !st.all && !st.pending) fetchLeads();
+  drawList();
+}
+async function fetchLeads() {
+  const mine = st.pending = {};
+  st.why = '';
+  try {
+    const all = await api.connectAuthorize(`${search}&all=1`);
+    if (st.pending !== mine) return;
+    st.all = all;
+  } catch (e) {
+    if (st.pending !== mine) return;
+    if (e instanceof api.AuthError) { st.pending = null; return signIn(); }
+    st.why = String(e.message || e);                // the next letter asks again
+  }
+  st.pending = null;
+  drawList();
+}
+function searchField() {
+  const input = h('input', { type: 'search', value: st.q, placeholder: t('connect.page.search'), 'aria-label': t('connect.page.search'),
+    'aria-controls': 'connect-list', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search',
+    oninput: (e) => setQuery(e.currentTarget.value),
+    onkeydown: (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') { e.preventDefault(); input.value = ''; setQuery(''); return; }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const { shown, complete } = matches();
+      if (!e.repeat && st.q.trim() && complete && shown.length === 1) consent(shown[0], true);
+    } });
+  const clear = h('button', { type: 'button', class: 'connect-clear', hidden: st.q ? null : true, 'aria-label': t('connect.page.searchClear'),
+    onclick: () => { input.value = ''; setQuery(''); input.focus(); } }, h('span', { 'aria-hidden': 'true' }, '×'));
+  return h('div', { class: 'connect-search', role: 'search' }, input, clear);
+}
+// Typing anywhere on the picker is typing in the field: the focus moves during the keydown, so
+// the letter lands there. Only a hardware keyboard sends one with nothing focused, so a phone's
+// keyboard is never raised over the list by this. Space stays with the button it would press.
+addEventListener('keydown', (e) => {
+  const f = field();
+  if (!f || e.target === f || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (e.key.length !== 1 || e.key === ' ' || document.querySelector('.scrim')) return;
+  f.focus();
+});
+
+function picker() {
+  const leads = st.showAll || st.data.leads_hidden > 0;
+  st.all = null; st.pending = null; st.why = '';
   card(
     h('h1', null, t('connect.page.title', { name: appName() })),
     h('p', null, t('connect.page.sub', { name: appName() })),
     st.data.offline?.length ? h('p', { class: 'muted small' }, t('connect.offline', { hosts: st.data.offline.join(', ') })) : null,
     h('h2', { class: 'connect-group', id: 'pick' }, t('connect.page.pick')),
-    shown.length ? h('div', { class: 'connect-sessions', role: 'group', 'aria-labelledby': 'pick' }, rows)
-      : h('p', { class: 'muted' }, t('connect.page.none')),
+    searchField(),
+    h('div', { class: 'connect-sessions', id: 'connect-list', role: 'group', 'aria-labelledby': 'pick' }, listNodes()),
     leads ? h('label', { class: 'set-row' },
       h('span', { class: 'grow' }, h('b', null, t('connect.page.showAll'))),
       h('span', { class: 'switch' },
         h('input', { type: 'checkbox', checked: st.showAll ? true : null, onchange: (e) => { st.showAll = e.currentTarget.checked; load(); } }),
         h('i'))) : null,
     h('div', { class: 'connect-actions' }, btn(t('connect.page.cancel'), 'ghost', cancel)));
+  if (st.q) setQuery(st.q);                          // a query outlives the switch and a new sign-in
 }
 
 // ── 4. consent ─────────────────────────────────────────────────────────────
-function consent(s) {
+// byKey: opened with Enter from the field. The focus then rests on the sheet and not on Allow, so
+// a second Enter, or one held down, authorizes nothing.
+function consent(s, byKey = false) {
   const scope = (st.data.hosts || []).find(x => x.key === s.host)?.consent || { mcp: [], read: [], skills: [] };
   const list = (a) => (a && a.length ? a.join(', ') : t('connect.page.nothing'));
   let err = null, busy = false;
-  const close = () => { removeEventListener('keydown', esc); scrim.remove(); };
+  const close = () => { removeEventListener('keydown', esc); scrim.remove(); if (byKey) field()?.focus(); };
   const esc = (e) => { if (e.key === 'Escape' && !busy) close(); };
   const allow = btn(t('connect.page.allow'), 'primary', async () => {
     if (busy) return;
@@ -160,7 +251,7 @@ function consent(s) {
   const scrim = h('div', { class: 'scrim sheet-scrim', onmousedown: (e) => { if (e.target === scrim && !busy) close(); } }, box);
   document.body.append(scrim);
   addEventListener('keydown', esc);
-  allow.focus();
+  (byKey ? box : allow).focus();
 }
 
 function leave(to) {

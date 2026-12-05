@@ -35340,6 +35340,56 @@ AGENT
   is "...and after its Stop the mark is gone"            "answered:no:no" \
      "$(body .turn.state):$([ -e "$MK" ] && echo yes || echo no):$([ -e "$MK.armed" ] && echo yes || echo no)"
 
+  # ── a photo a turn carries (docs/CONNECT.md §4, §9) ──
+  # Stored by the attachments route in lib/attach.mjs's store, named in the prompt after the
+  # words as the phone's chat names one, and readable by THAT turn alone: by its own path, not
+  # its folder or the file beside it, and not by the next turn, which did not attach it. The
+  # guard is the real one, run as Claude Code runs it before a tool.
+  CPNG='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQMAAABIeJ9nAAAAA1BMVEUwgMAj9oKxAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
+  photo() { curl -s -m 35 -o "$CR" -w '%{http_code}' -X POST -H @"$CT/h.$1" -H 'content-type: application/json' \
+              --data-binary @- "http://127.0.0.1:$CTPORT/api/connect/attachments" <<< "{\"kind\":\"photo\",\"mime\":\"image/png\",\"data\":\"$CPNG\"}"; }
+  apath() { jq -r .path "$CT/connect/attachments/$(cat "$CT/id.$1")/$2.json" 2>/dev/null; }
+  # One call through the guard: its status, 0 runs and 2 refuses.
+  tguard() { jq -nc --arg t "$1" --argjson i "$2" --arg c "$FH/acme-api" \
+               '{hook_event_name:"PreToolUse",session_id:"ct-1",cwd:$c,tool_name:$t,tool_input:$i}' \
+             | env -u TMUX -u TMUX_PANE HOME="$FH" CLAUDE_FLEET_DIR="$FF" CLAUDE_FLEET_SOCK=cf-personal-acme-api CLAUDE_FLEET_SLOT=master \
+                 bash "$ROOT/hooks/fleet-telegram-guard.sh" >/dev/null 2>&1; echo $?; }
+  treads() { tguard Read "$(jq -nc --arg p "$1" '{file_path:$p}')"; }
+  # A token of its own, so the counts the rows below keep for token a are not these turns'.
+  CTD mint acme-app cf-personal-acme-api master personal "$CT/tok.p" > "$CT/id.p"; tokfile p
+  st="$(photo p)"; PA="$(body .id)"; PAP="$(apath p "$PA")"
+  is "a photo for a turn is stored: 201, in the session's attachment dir" \
+     "201:$FH/.claude/fleet/attach/cf-personal-acme-api.master" "$st:$(dirname "$PAP")"
+  photo p >/dev/null; PB="$(body .id)"; PBP="$(apath p "$PB")"
+  st="$(post p "$(jq -nc --arg a "$PA" '{client_msg_id:"m-p1",text:"slow: what is in this photo",attachments:[$a]}')")"; IDP="$(body .turn.id)"
+  until_ok 40 state_is p "$IDP" running
+  is "a turn that carries a photo may read exactly that file"  "[\"$PAP\"]:0" "$(jq -c '.allow.read // []' "$MK" 2>/dev/null):$(treads "$PAP")"
+  is "...not another file in the same dir"                    "2" "$(treads "$PBP")"
+  is "...nor search the dir itself"                           "2" "$(tguard Grep "$(jq -nc --arg p "$(dirname "$PAP")" '{pattern:"x",path:$p}')")"
+  settled p "$IDP"
+  PP="$(grep -lF -- "$IDP" "$CT"/s/prompt.* 2>/dev/null | head -n 1)"
+  is "...and its prompt names it after the words, as the phone's chat does" \
+     "[app:acme-app $IDP] slow: what is in this photo [Image 1: $PAP]" "$(head -n 1 "$PP" 2>/dev/null)"
+  st="$(post p "$(msg m-p2 'slow: and the same photo again?')")"; IDQ="$(body .turn.id)"
+  until_ok 40 state_is p "$IDQ" running
+  is "the next turn, which did not attach it, may not read it" "[]:2" "$(jq -c '.allow.read // []' "$MK" 2>/dev/null):$(treads "$PAP")"
+  settled p "$IDQ"
+  st="$(post p "$(jq -nc --arg a "$PA" '{client_msg_id:"m-p4",text:"",attachments:[$a]}')")"; IDS="$(body .turn.id)"
+  settled p "$IDS"
+  is "a photo sent with no words is a turn of its own"       "answered|answer to: [app:acme-app $IDS] [Image 1: $PAP]" \
+     "$(body '.turn.state + "|" + .turn.reply.text')"
+  # Deleted while it waits (24 h, the quota, a sign-out): the turn fails rather than run without
+  # it. Queued behind another app turn on the same agent, which holds the line until it ends, so
+  # the delete lands before the hand-over looks.
+  st="$(post p "$(msg m-p5 'slow: first, the plan')")"; IDW="$(body .turn.id)"
+  until_ok 40 state_is p "$IDW" running
+  st="$(post p "$(jq -nc --arg a "$PB" '{client_msg_id:"m-p3",text:"",attachments:[$a]}')")"; IDR="$(body .turn.id)"
+  rm -f "$PBP"
+  settled p "$IDR"
+  is "a turn whose photo is deleted while it waits fails, not retryable, and is never typed" "202:failed:false:0" \
+     "$st:$(body '.turn.state + ":" + (.turn.error.retryable | tostring)'):$(typed "$IDR")"
+  settled p "$IDW"
+
   # ── behind a busy turn: it waits, runs as its own turn, and gets its own answer ──
   n0="$(prompts)"
   FSD master "a slow desk task for acme-api" >/dev/null
@@ -36792,6 +36842,26 @@ fi
 # work-profile or lead session it was never offered, and a token that outlived its revoke or
 # its ninety idle days. The paired half proves the box in the middle decides nothing: the hop
 # is signed, the agent's host checks the bearer, and a forged identity is refused.
+group "connected apps: the picker's search, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # The sign-in picker with many sessions is hard to scan, so it has a search field. The rows are
+  # about what a query reaches (names, accents, the hidden leads), what clearing gives back, that
+  # nothing moves, and that Enter picks without authorizing. Watched red against staging's web/:
+  # 25 of 43. The second-Enter row is green there for lack of a sheet to open, so it was watched
+  # red on a copy that left the focus on Allow: one grant, from a key pressed twice.
+  CPS="$(mktemp -d "$TEST_RUNS.$$.picker.XXXXXX")"
+  node "$ROOT/test/helpers/connect-picker-check.mjs" > "$CPS/rows" 2> "$CPS/err"
+  is "connect picker: harness completed" "0" "$?"
+  is "connect picker: no harness errors" "" "$(cat "$CPS/err")"
+  is "connect picker: assertions ran" "yes" "$([ -s "$CPS/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$CPS/rows"
+  rm -rf "$CPS"
+else
+  skip "connected apps: the picker's search" "node missing"
+fi
+
 group "connected apps: authorize and token"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for CCMODE in authorize pair; do
@@ -36825,6 +36895,30 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$SG"
 else
   skip "connected apps" "node or tmux missing"
+fi
+
+# A connected app's photos and voice notes (docs/CONNECT.md §4): every route and every refusal
+# the contract names, the ids a turn may name and who may name them, and both routes through a
+# paired box, which checks the caps itself before it forwards anything. Hearing is the phone's
+# own: the app's note waits in the same queue for the same whisper call, which the rows prove by
+# sending one while the phone's is being heard. And nothing of a note is kept: its words and its
+# bytes are looked for in every file the host and its temp dir hold. The per-turn read of a
+# photo is in "connected apps: turns queue and reply", where the real hook writes the mark.
+group "connected apps: photos and voice notes"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  for CMMODE in local pair; do
+    CMOUT="$TMUX_TMPDIR/connect-media-$CMMODE.out"
+    node "$ROOT/test/helpers/connect-media-check.mjs" "$CMMODE" > "$CMOUT" 2> "$CMOUT.err"
+    is "connect media $CMMODE: harness completed" "0" "$?"
+    is "connect media $CMMODE: no harness errors" "" "$(cat "$CMOUT.err")"
+    # A floor: a harness that dies early prints the rows it reached, and every row that did not
+    # print is a row that did not fail.
+    is "connect media $CMMODE: assertions ran" "yes" \
+       "$([ "$(wc -l < "$CMOUT")" -ge "$([ "$CMMODE" = local ] && echo 45 || echo 21)" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
+    while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CMOUT"
+  done
+else
+  skip "connected apps: photos and voice notes" "node or tmux missing"
 fi
 
 
