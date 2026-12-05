@@ -466,7 +466,10 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
         <Ship state={shipState(status)} size={36} hull={color} />
         <div class="ghost-head-text">
           {/* No "principal" tag: it is the team's word, and the person talking to a ghost has no use for it. */}
-          <h2><span class="ghost-name">{g.name}</span></h2>
+          {/* USE THIS COMPUTER, while it is on: one small mark beside the name, the same size every
+              time, so a ghost that asks about nothing never looks like one that asks. */}
+          <h2><span class="ghost-name">{g.name}</span>
+            {g.guard?.computer ? <span class="ghost-computer-badge">{t('ghosts.computer.on')}</span> : null}</h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
           <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status, g)}</span>
@@ -767,6 +770,7 @@ function actWords(a) {
   if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
+  if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
 function reasonWords(r, rules = []) {
@@ -782,6 +786,7 @@ function allowWords(x) {
   if (x.kind === 'host') return t('ghosts.allow.host', { host: x.host });
   if (x.kind === 'call') return t('ghosts.allow.call', { what: x.label || t('ghosts.hold.aCommand') });
   if (x.kind === 'file') return t('ghosts.hold.change', { name: baseName(x.path) });
+  if (x.kind === 'ghost') return t('ghosts.allow.ghost', { name: x.ghost });
   return actWords(x);
 }
 
@@ -912,6 +917,24 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
     catch (x) { setSw(m => { const n = { ...m }; delete n[k]; return n; }); toast(x.message || String(x), 'bad'); }
     finally { setSwBusy(''); }
   };
+  // USE THIS COMPUTER: on only after the confirm sheet says what it hands over (and, away from this
+  // machine, a passkey: lib/ghosts.mjs needsPasskey); off at once, since it takes nothing from
+  // anyone. The four switches keep their own values under it, so off puts them back as they were.
+  const [comp, setComp] = useState(null);
+  const [compAsk, setCompAsk] = useState(false);
+  const [compBusy, setCompBusy] = useState(false);
+  useEffect(() => { setComp(c => (c === !!guard.computer ? null : c)); }, [!!guard.computer]);
+  const computer = comp === null ? !!guard.computer : comp;
+  const setComputer = async (on) => {
+    if (compBusy) return;
+    setCompBusy(true); setComp(on);
+    try {
+      await fleet.ghostVerb('computer', { slug: ghost.slug, on });
+      toast(t(on ? 'ghosts.computer.onDone' : 'ghosts.computer.offDone', { name: g.name }), 'good');
+      onChanged?.();
+    } catch (x) { setComp(null); toast(x.message || String(x), 'bad'); }
+    finally { setCompBusy(false); }
+  };
   const [words, setWords] = useState('');
   const [added, setAdded] = useState([]);
   const [ruleOn, setRuleOn] = useState([]);
@@ -1004,6 +1027,17 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
     );
   }
 
+  // Use this computer asks first, over the form, in the words of what it hands over.
+  if (compAsk) {
+    ask = (
+      <Confirm title={t('ghosts.computer.title', { name: g.name })} action={t('ghosts.computer.yes')} danger sheet
+               body={<><p>{t('ghosts.computer.body', { name: g.name })}</p><p>{t('ghosts.computer.trust', { name: g.name })}</p>
+                      <p class="muted">{t('ghosts.computer.kept')}</p></>}
+               onYes={() => setComputer(true)}
+               onClose={() => setCompAsk(false)} />
+    );
+  }
+
   // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
   if (removing) {
     ask = (
@@ -1071,13 +1105,31 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
           </div>
 
           <div class="ghost-pane-guard" role="tabpanel" id="ghost-pane-guard" aria-labelledby="ghost-tab-guard" data-off={tab !== 'guard' || undefined} inert={tab !== 'guard' || undefined}>
-            <p class="muted ghost-guard-lead">{t('ghosts.guard.lead', { name: g.name })}</p>
-            <ul class="ghost-switches">
+            {/* USE THIS COMPUTER first, apart from the four it covers. Its change opens nothing here:
+                turning it on asks in a sheet over the form, and the lines below swap in place. */}
+            <label class={`ghost-switch-row ghost-computer${computer ? ' is-on' : ''}`} for="ghost-sw-computer">
+              <span class="ghost-switch-text"><span>{t('ghosts.computer')}</span><span class="muted small">{t('ghosts.computer.hint')}</span></span>
+              <span class="switch"><input id="ghost-sw-computer" type="checkbox" role="switch" checked={computer} disabled={compBusy}
+                                          aria-busy={compBusy ? 'true' : undefined}
+                                          onChange={(e) => {
+                                            const on = e.currentTarget.checked;
+                                            // Not on until the sheet says yes: the switch stays where it was under it.
+                                            e.currentTarget.checked = computer;
+                                            if (on) setCompAsk(true); else setComputer(false);
+                                          }} /><i /></span>
+            </label>
+            {/* Both lines are drawn in one cell and only one is seen, so the cell is as tall as the
+                longer at every width and the switches under it never move. */}
+            <p class="muted ghost-guard-lead">
+              <span aria-hidden={computer || undefined}>{t('ghosts.guard.lead', { name: g.name })}</span>
+              <span aria-hidden={!computer || undefined}>{t('ghosts.computer.covered', { name: g.name })}</span>
+            </p>
+            <ul class={`ghost-switches${computer ? ' is-covered' : ''}`}>
               {GUARD_SWITCHES.map(k => (
                 <li key={k}>
                   <label class="ghost-switch-row" for={`ghost-sw-${k}`}>
                     <span class="ghost-switch-text"><span>{t(`ghosts.sw.${k}`)}</span><span class="muted small">{t(`ghosts.sw.${k}.hint`)}</span></span>
-                    <span class="switch"><input id={`ghost-sw-${k}`} type="checkbox" role="switch" checked={switches[k] !== false} disabled={!!swBusy}
+                    <span class="switch"><input id={`ghost-sw-${k}`} type="checkbox" role="switch" checked={switches[k] !== false} disabled={!!swBusy || computer}
                                                 aria-busy={swBusy === k ? 'true' : undefined} onChange={(e) => flip(k, e.currentTarget.checked)} /><i /></span>
                   </label>
                 </li>

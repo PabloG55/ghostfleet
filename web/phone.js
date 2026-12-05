@@ -1628,6 +1628,17 @@ var en_default = {
 	"ghosts.sw.money.hint": "Payments, orders, anything billed",
 	"ghosts.sw.host": "A new web address",
 	"ghosts.sw.host.hint": "A site it hasn't been allowed to reach yet",
+	"ghosts.computer": "Use this computer",
+	"ghosts.computer.hint": "Does anything this account can, without asking. Only you can turn it on.",
+	"ghosts.computer.on": "Uses this computer",
+	"ghosts.computer.covered": "While Use this computer is on, {name} asks about none of these. Turn it off and they are back as you left them.",
+	"ghosts.computer.title": "Let {name} use this computer?",
+	"ghosts.computer.body": "{name} can read, change, delete and run anything this account can on this machine. It is not asked first.",
+	"ghosts.computer.trust": "While it is on, {name} is as trusted as the account it runs as. Your own rules still hold, and it can never change its own settings.",
+	"ghosts.computer.kept": "Everything it would have asked about is recorded. Turn it off here at any time.",
+	"ghosts.computer.yes": "Turn on",
+	"ghosts.computer.onDone": "{name} uses this computer",
+	"ghosts.computer.offDone": "{name} asks first again",
 	"ghosts.rule.title": "Your own rules",
 	"ghosts.rule.words": "“{words}”",
 	"ghosts.rule.writing": "{name} is writing the exact rule…",
@@ -1645,6 +1656,7 @@ var en_default = {
 	"ghosts.allow.empty": "Nothing yet. When {name} asks and you answer Always, it shows here.",
 	"ghosts.allow.host": "Reach {host}",
 	"ghosts.allow.call": "This one command ({what})",
+	"ghosts.allow.ghost": "Messages to {name}",
 	"ghosts.allow.from": "from {name}",
 	"ghosts.allow.dropDone": "It asks again next time",
 	"ghosts.skills.title": "Skills",
@@ -1664,6 +1676,7 @@ var en_default = {
 	"ghosts.hold.use": "Use {app}: {what}",
 	"ghosts.hold.useApp": "Use {app}",
 	"ghosts.hold.unknown": "Run something that can't be checked first ({what})",
+	"ghosts.hold.ghost": "Ask {name} to do something",
 	"ghosts.hold.aCommand": "a command",
 	"ghosts.hold.once": "Allow once",
 	"ghosts.hold.always": "Always",
@@ -1677,6 +1690,8 @@ var en_default = {
 	"ghosts.why.money": "Spends money",
 	"ghosts.why.host": "A new web address",
 	"ghosts.why.unknown": "Can't be checked first",
+	"ghosts.why.folder": "Always asked outside its folder",
+	"ghosts.why.computer": "That ghost uses this computer",
 	"ghosts.why.rule": "Your rule “{words}”",
 	"ghosts.why.aRule": "One of your rules",
 	"ghosts.every.min": "{n} minutes",
@@ -2925,6 +2940,17 @@ var es_default = {
 	"ghosts.sw.money.hint": "Pagos, pedidos, cualquier cosa que se cobre",
 	"ghosts.sw.host": "Una dirección web nueva",
 	"ghosts.sw.host.hint": "Un sitio al que todavía no le has dejado entrar",
+	"ghosts.computer": "Usar esta computadora",
+	"ghosts.computer.hint": "Hace todo lo que puede esta cuenta, sin preguntar. Solo tú puedes activarlo.",
+	"ghosts.computer.on": "Usa esta computadora",
+	"ghosts.computer.covered": "Mientras Usar esta computadora esté activo, {name} no pregunta por ninguna de estas. Al desactivarlo vuelven como las dejaste.",
+	"ghosts.computer.title": "¿Dejar que {name} use esta computadora?",
+	"ghosts.computer.body": "{name} podrá leer, cambiar, borrar y ejecutar todo lo que esta cuenta puede en esta máquina. No se le pregunta antes.",
+	"ghosts.computer.trust": "Mientras esté activo, {name} tiene la misma confianza que la cuenta con la que corre. Tus propias reglas se siguen cumpliendo, y nunca puede cambiar su propia configuración.",
+	"ghosts.computer.kept": "Todo lo que habría preguntado queda registrado. Puedes desactivarlo aquí cuando quieras.",
+	"ghosts.computer.yes": "Activar",
+	"ghosts.computer.onDone": "{name} usa esta computadora",
+	"ghosts.computer.offDone": "{name} vuelve a preguntar antes",
 	"ghosts.rule.title": "Tus propias reglas",
 	"ghosts.rule.words": "“{words}”",
 	"ghosts.rule.writing": "{name} está escribiendo la regla exacta…",
@@ -2942,6 +2968,7 @@ var es_default = {
 	"ghosts.allow.empty": "Nada todavía. Cuando {name} pregunte y respondas Siempre, aparece aquí.",
 	"ghosts.allow.host": "Entrar a {host}",
 	"ghosts.allow.call": "Este comando ({what})",
+	"ghosts.allow.ghost": "Mensajes a {name}",
 	"ghosts.allow.from": "de {name}",
 	"ghosts.allow.dropDone": "La próxima vez vuelve a preguntar",
 	"ghosts.skills.title": "Habilidades",
@@ -2961,6 +2988,7 @@ var es_default = {
 	"ghosts.hold.use": "Usar {app}: {what}",
 	"ghosts.hold.useApp": "Usar {app}",
 	"ghosts.hold.unknown": "Ejecutar algo que no se puede revisar antes ({what})",
+	"ghosts.hold.ghost": "Pedirle algo a {name}",
 	"ghosts.hold.aCommand": "un comando",
 	"ghosts.hold.once": "Solo esta vez",
 	"ghosts.hold.always": "Siempre",
@@ -2974,6 +3002,8 @@ var es_default = {
 	"ghosts.why.money": "Gasta dinero",
 	"ghosts.why.host": "Una dirección web nueva",
 	"ghosts.why.unknown": "No se puede revisar antes",
+	"ghosts.why.folder": "Fuera de su carpeta siempre se pregunta",
+	"ghosts.why.computer": "Ese ghost usa esta computadora",
 	"ghosts.why.rule": "Tu regla “{words}”",
 	"ghosts.why.aRule": "Una de tus reglas",
 	"ghosts.every.min": "{n} minutos",
@@ -18321,10 +18351,13 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 				}),
 				/* @__PURE__ */ u("div", {
 					class: "ghost-head-text",
-					children: [/* @__PURE__ */ u("h2", { children: /* @__PURE__ */ u("span", {
+					children: [/* @__PURE__ */ u("h2", { children: [/* @__PURE__ */ u("span", {
 						class: "ghost-name",
 						children: g.name
-					}) }), /* @__PURE__ */ u("p", {
+					}), g.guard?.computer ? /* @__PURE__ */ u("span", {
+						class: "ghost-computer-badge",
+						children: t("ghosts.computer.on")
+					}) : null] }), /* @__PURE__ */ u("p", {
 						class: "ghost-head-line",
 						children: [
 							/* @__PURE__ */ u("span", {
@@ -18837,6 +18870,7 @@ function actWords(a) {
 			what: w.what
 		}) : t("ghosts.hold.useApp", { app: w.app });
 	}
+	if (a.kind === "ghost") return t("ghosts.hold.ghost", { name: a.ghost });
 	return t("ghosts.hold.unknown", { what: a.what || t("ghosts.hold.aCommand") });
 }
 function reasonWords(r, rules = []) {
@@ -18851,6 +18885,7 @@ function allowWords(x) {
 	if (x.kind === "host") return t("ghosts.allow.host", { host: x.host });
 	if (x.kind === "call") return t("ghosts.allow.call", { what: x.label || t("ghosts.hold.aCommand") });
 	if (x.kind === "file") return t("ghosts.hold.change", { name: baseName(x.path) });
+	if (x.kind === "ghost") return t("ghosts.allow.ghost", { name: x.ghost });
 	return actWords(x);
 }
 var ANSWERS = [
@@ -19010,6 +19045,31 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 			toast(x.message || String(x), "bad");
 		} finally {
 			setSwBusy("");
+		}
+	};
+	const [comp, setComp] = d(null);
+	const [compAsk, setCompAsk] = d(false);
+	const [compBusy, setCompBusy] = d(false);
+	h(() => {
+		setComp((c) => c === !!guard.computer ? null : c);
+	}, [!!guard.computer]);
+	const computer = comp === null ? !!guard.computer : comp;
+	const setComputer = async (on) => {
+		if (compBusy) return;
+		setCompBusy(true);
+		setComp(on);
+		try {
+			await fleet.ghostVerb("computer", {
+				slug: ghost.slug,
+				on
+			});
+			toast(t(on ? "ghosts.computer.onDone" : "ghosts.computer.offDone", { name: g.name }), "good");
+			onChanged?.();
+		} catch (x) {
+			setComp(null);
+			toast(x.message || String(x), "bad");
+		} finally {
+			setCompBusy(false);
 		}
 	};
 	const [words, setWords] = d("");
@@ -19173,6 +19233,22 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 			onClose: () => setDrop(null)
 		});
 	}
+	if (compAsk) ask = /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.computer.title", { name: g.name }),
+		action: t("ghosts.computer.yes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("p", { children: t("ghosts.computer.body", { name: g.name }) }),
+			/* @__PURE__ */ u("p", { children: t("ghosts.computer.trust", { name: g.name }) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("ghosts.computer.kept")
+			})
+		] }),
+		onYes: () => setComputer(true),
+		onClose: () => setCompAsk(false)
+	});
 	if (removing) ask = /* @__PURE__ */ u(Confirm, {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
@@ -19319,12 +19395,45 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 								"data-off": tab !== "guard" || void 0,
 								inert: tab !== "guard" || void 0,
 								children: [
+									/* @__PURE__ */ u("label", {
+										class: `ghost-switch-row ghost-computer${computer ? " is-on" : ""}`,
+										for: "ghost-sw-computer",
+										children: [/* @__PURE__ */ u("span", {
+											class: "ghost-switch-text",
+											children: [/* @__PURE__ */ u("span", { children: t("ghosts.computer") }), /* @__PURE__ */ u("span", {
+												class: "muted small",
+												children: t("ghosts.computer.hint")
+											})]
+										}), /* @__PURE__ */ u("span", {
+											class: "switch",
+											children: [/* @__PURE__ */ u("input", {
+												id: "ghost-sw-computer",
+												type: "checkbox",
+												role: "switch",
+												checked: computer,
+												disabled: compBusy,
+												"aria-busy": compBusy ? "true" : void 0,
+												onChange: (e) => {
+													const on = e.currentTarget.checked;
+													e.currentTarget.checked = computer;
+													if (on) setCompAsk(true);
+													else setComputer(false);
+												}
+											}), /* @__PURE__ */ u("i", {})]
+										})]
+									}),
 									/* @__PURE__ */ u("p", {
 										class: "muted ghost-guard-lead",
-										children: t("ghosts.guard.lead", { name: g.name })
+										children: [/* @__PURE__ */ u("span", {
+											"aria-hidden": computer || void 0,
+											children: t("ghosts.guard.lead", { name: g.name })
+										}), /* @__PURE__ */ u("span", {
+											"aria-hidden": !computer || void 0,
+											children: t("ghosts.computer.covered", { name: g.name })
+										})]
 									}),
 									/* @__PURE__ */ u("ul", {
-										class: "ghost-switches",
+										class: `ghost-switches${computer ? " is-covered" : ""}`,
 										children: GUARD_SWITCHES.map((k) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("label", {
 											class: "ghost-switch-row",
 											for: `ghost-sw-${k}`,
@@ -19341,7 +19450,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 													type: "checkbox",
 													role: "switch",
 													checked: switches[k] !== false,
-													disabled: !!swBusy,
+													disabled: !!swBusy || computer,
 													"aria-busy": swBusy === k ? "true" : void 0,
 													onChange: (e) => flip(k, e.currentTarget.checked)
 												}), /* @__PURE__ */ u("i", {})]
@@ -22020,7 +22129,8 @@ var adapterExtras = {
 	setUiMode: api$1.setUiMode,
 	ghosts: api$1.getGhosts,
 	async ghostVerb(verb, body) {
-		return api$1.ghostVerb(verb, body, verb === "new" || verb === "remove" || verb === "setup" && body?.answer?.step === "role" ? await assertion(`${verb} ghost`) : null);
+		const fresh = verb === "new" || verb === "remove" || verb === "setup" && body?.answer?.step === "role" || verb === "computer" && body?.on === true;
+		return api$1.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
 	}
 };
 //#endregion

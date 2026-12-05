@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 1176410cba9e
+// CLIENT-HASH: 30d88ce2fd1f
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -614,7 +614,10 @@
 // rows and the sealed list from staging; Ghosts, Ghosts-only and its gate from here. Ghosts-only keeps
 // none of the menu's assistant, Requests or accounts rows: it has none of those. A phone on either
 // runs the half it has until it is relaunched.
-const VERSION = 'ghostfleet-v157';
+// v158 puts Use this computer in a ghost's Edit, under Ask me first, on top of v157: a switch of its own
+// that asks in a sheet before it is on, and a mark beside the ghost's name while it is. A phone on
+// v157 has neither the switch nor the mark until it is relaunched, and nothing on it can turn the switch on.
+const VERSION = 'ghostfleet-v158';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

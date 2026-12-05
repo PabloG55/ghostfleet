@@ -336,7 +336,7 @@ same names the apps show.
 | `uiMode()` | → `{ mode: 'ghostfleet' \| 'ghosts' \| null, ask }` | Which app opens; `ask: true` shows the chooser | `GET /api/ui-mode` (team: `GET /api/me`, the user's `uiMode`) |
 | `setUiMode(mode)` | → `{ ok }` | The chooser's and Settings' choice, kept by the server | `POST /api/ui-mode` |
 | `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card }] }` | The Ghosts roster; an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
-| `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`; the phone asks for the passkey for `new` and `remove` | `POST /api/ghosts/<verb>` |
+| `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`, `computer` (Use this computer, `{slug, on}`); the phone asks for the passkey for `new`, `remove` and turning `computer` on | `POST /api/ghosts/<verb>` |
 
 The team server exposes `/api/waiting`, `/api/shots`, `/api/shots/run`,
 `/api/shots/media`, `/api/shots/verdict`, and `/api/logins` plus POST

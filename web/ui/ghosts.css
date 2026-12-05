@@ -65,6 +65,10 @@
 .ghosts .ghost-head-text { flex: 1 1 auto; min-width: 0; }
 .ghosts .ghost-head h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ghosts .ghost-head h2 .ghost-name { font-size: 16px; }
+/* A ghost that uses this computer, beside its name: the automations' caution chip, never wider than
+   its words, and the name gives way first. */
+.ghosts .ghost-head h2 .ghost-computer-badge { flex: none; align-self: center; font: 600 11.5px/16px var(--sans); padding: 0 .55em; border-radius: var(--r); white-space: nowrap;
+  color: var(--yellow); border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); }
 .ghosts .ghost-head-line { margin: 2px 0 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
 .ghosts .ghost-head-line .ghost-st { flex: none; }
 /* Stop (or Reopen) beside the state: the link style the key box's Show uses, as small as the state
@@ -204,7 +208,15 @@
 /* Ask me first (the guard tab): four switches, each its words over a line of what it covers, the
    whole row its target; then the owner's own rules and what they said Always to, as the routines'
    rows. A rule keeps two lines in every state, so its exact form arriving moves nothing. */
-.ghost-form .ghost-guard-lead { margin: 0; }
+.ghost-form .ghost-guard-lead { margin: 0; display: grid; }
+/* Use this computer: its own row over the four it covers, which keep their values under it, dimmed
+   and still. Its two lead lines share one cell and only one is seen, so the cell is the longer's
+   height at every width, and turning it on or off moves no row of the sheet. */
+.ghost-form .ghost-computer { border-bottom-color: var(--line); }
+.ghost-form .ghost-guard-lead > span { grid-area: 1 / 1; }
+.ghost-form .ghost-guard-lead > span[aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-switches.is-covered .ghost-switch-row { cursor: default; }
+.ghost-form .ghost-switches.is-covered :is(.ghost-switch-text, .switch) { opacity: .45; }
 .ghost-form .ghost-switches { list-style: none; margin: 0; padding: 0; }
 .ghost-form .ghost-switch-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
 .ghost-form .ghost-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -37608,7 +37608,15 @@ fi
 #   team is read as fleet-send reads its flags, over fleet-send's own flag list;
 #   a ghost hands the one it makes a copy of what the owner allowed it, and nothing else: only
 #   to a ghost it made, in its first half hour, exactly what it holds, one audit line each, and
-#   the chat's set-up line and Edit say so.
+#   the chat's set-up line and Edit say so;
+#   Use this computer, one switch per ghost and off by default: off, a file outside its folder
+#   and a call it cannot read are held with every switch off too, and nothing the ghost can reach
+#   turns it on (a readable write, a script, a shell's startup file, a skill, the server's port,
+#   the route fleet-ghost takes); the owner turns it on with a passkey, kept beside the ghosts and
+#   for that ghost alone, audited; on, everything but the owner's confirmed rules and PROTECTED
+#   runs, each call that would have been held audited in words, a teammate with it off is held
+#   sending to it and refused changing it; off again, the four switches are as they were. Edit
+#   asks in a sheet over the form before it is on, and the header marks it beside the name.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
