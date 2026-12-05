@@ -33,7 +33,7 @@ import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { settleHeight } from './motion.js';
-import { t } from './i18n.js';
+import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import './ghosts.css';
@@ -41,12 +41,78 @@ import './ghosts.css';
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
 const introducing = (g) => !!g.setup && g.setup.step !== 'done';
 const stateOf = (g) => (introducing(g) ? 'new' : g.status);
-const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : status);
+// DEAD AND WANTED (lib/ghosts.mjs keep): coming back on its own, waiting for memory to come back,
+// or crashed three times and left stopped for the owner. Each is drawn as the fleet status it is
+// closest to, so the ship and the light say the same thing the words do.
+const KEPT = { restarting: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' }, crashed: { ship: 'interrupted', color: 'red' } };
+const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
 // A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
 // or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.
-const statusWord = (status) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
-  : status === 'need-you' ? t('ghosts.waiting') : (STATUS[status] || STATUS.unknown).label);
-const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : (STATUS[status] || STATUS.unknown).color);
+const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
+  : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' ? t('ghosts.restarting')
+  : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
+  : (STATUS[status] || STATUS.unknown).label);
+const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
+
+// ── ROOM FOR ANOTHER GHOST (lib/ghost-capacity.mjs) ──────────────────────────────────────────
+// No count: memory decides. The roster's foot says what the ghosts use and what is left, in the
+// place the count was, and a tap on it says the rest in a sheet. Full, New ghost stays where it is
+// and looks disabled, and a tap on it opens that same sheet: a button that does nothing when
+// tapped is what a refusal looked like before. The figures are the server's; the words are here.
+// A size as lib/ghost-capacity.mjs gb() says it: GB to one decimal, and under a GB whole MB to the
+// nearest ten, because "0.1 GB" left is a figure nobody can act on.
+// A no-break space holds a figure to its unit: a sentence that wraps put "510" on one line and
+// "MB" on the next.
+const gb = (bytes) => {
+  const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
+  if (mb < 1000) return `${new Intl.NumberFormat(locale()).format(mb)}\u00a0MB`;
+  return `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(b / 2 ** 30)}\u00a0GB`;
+};
+const whereWord = (m) => t(m && m.scope === 'space' ? 'ghosts.mem.space' : 'ghosts.mem.machine');
+// What the running ghosts use, said as the ghosts' and not the machine's: about the sum when each
+// one was measured, at least it when some could not be, and only how many when none could.
+const measuredOf = (m) => m.measured ?? m.running;
+const useWords = (m) => !m.running ? t('ghosts.mem.useNone')
+  : !measuredOf(m) ? t('ghosts.mem.rowRunning', { n: m.running })
+  : t(measuredOf(m) < m.running ? 'ghosts.mem.useLeast' : 'ghosts.mem.use', { n: m.running, used: gb(m.used) });
+function MemoryLine({ m, n }) {
+  if (!m) return '\u00a0';
+  if (m.full && m.why === 'cap') return <><span class="ghost-st c-yellow">{t('ghosts.mem.capFull')}</span> · {t('ghosts.mem.ofCap', { n, cap: m.cap })}</>;
+  const cap = m.cap ? ` · ${t('ghosts.mem.ofCap', { n, cap: m.cap })}` : '';
+  if (m.full) return <><span class="ghost-st c-yellow">{t('ghosts.mem.full')}</span> · {useWords(m)}{cap}</>;
+  if (!m.known) return <>{useWords(m)}{cap}</>;
+  return <>{useWords(m)} · {t('ghosts.mem.left', { left: gb(m.left) })}{cap}</>;
+}
+function MemorySheet({ m, n, onClose }) {
+  const where = whereWord(m);
+  const cap = m.full && m.why === 'cap';
+  const title = cap ? t('ghosts.mem.capTitle') : m.full ? t('ghosts.mem.fullTitle') : t('ghosts.mem.title');
+  const row = (k, v) => <div><dt>{k}</dt><dd>{v}</dd></div>;
+  return (
+    <Modal sheet title={title} onClose={onClose}>
+      <div class="modal-body ghost-mem">
+        <p>{cap ? t('ghosts.mem.capSay', { n, cap: m.cap })
+          : m.full && !m.running ? t('ghosts.mem.fullSayNone', { estimate: gb(m.estimate), left: gb(m.left), where })
+          : m.full ? t('ghosts.mem.fullSay', { use: useWords(m), estimate: gb(m.estimate), left: gb(m.left), where })
+          : m.known ? t('ghosts.mem.how', { where }) : t('ghosts.mem.unknown', { where })}</p>
+        {m.known ? (
+          <dl class="ghost-mem-rows">
+            {row(t('ghosts.mem.rowRunning', { n: m.running }), !m.running || measuredOf(m) === m.running ? gb(m.used)
+              : measuredOf(m) ? t('ghosts.mem.atLeast', { used: gb(m.used) }) : t('ghosts.mem.unmeasured'))}
+            {row(t('ghosts.mem.rowNeeds'), gb(m.estimate))}
+            {row(t('ghosts.mem.rowLeft', { where }), gb(m.left))}
+            {row(t('ghosts.mem.rowRoom'), m.full ? t('ghosts.mem.none') : t('ghosts.mem.more', { n: m.fits }))}
+          </dl>
+        ) : null}
+        <p class="muted">{cap ? t('ghosts.mem.capWhat') : m.full && !m.running ? t('ghosts.mem.whatNone', { where }) : m.full ? t('ghosts.mem.what', { where }) : t('ghosts.mem.keep', { reserve: gb(m.reserve), where })}</p>
+      </div>
+    </Modal>
+  );
+}
+// What New ghost does and says when there is no room: it opens the sheet instead of making one.
+const createProps = (m, openNew, openMem) => (m && m.full
+  ? { onClick: openMem, 'aria-disabled': 'true', 'aria-haspopup': 'dialog', title: m.why === 'cap' ? t('ghosts.mem.capFull') : t('ghosts.mem.full') }
+  : { onClick: openNew });
 const rank = (g) => (g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length);
 const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
 
@@ -133,12 +199,12 @@ function DrawerList({ close, id }) {
   // The Ghosts page's own read, kept under the same key, so the drawer opens on the list already shown.
   const { data, error } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const ghosts = data?.ghosts || [];
-  const full = ghosts.length >= (data?.max || 12);
   const [adding, setAdding] = useState(false);
+  const [memOpen, setMemOpen] = useState(false);
   const openNew = async () => {
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); close(); fleet.go(route(r.ghost.slug)); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { toast(refusal(e), 'bad'); }
     finally { setAdding(false); }
   };
   return (
@@ -149,14 +215,18 @@ function DrawerList({ close, id }) {
            onClick={(e) => { e.preventDefault(); close(); fleet.go(route(g.slug)); }}>
           <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
           <span class="grow ellipsis ghost-nav-name">{g.name}</span>
-          <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>
+          <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>
         </a>
       ))}
-      {data ? <button type="button" class="nav ghost-nav-new" onClick={openNew} disabled={full || !!data.conflict || adding}
+      {data ? <button type="button" class="nav ghost-nav-new" {...createProps(data.memory, openNew, () => setMemOpen(true))} disabled={!!data.conflict || adding}
                       aria-busy={adding ? 'true' : undefined}><Icon name="plus" /> {t('ghosts.new')}</button> : null}
+      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={ghosts.length} onClose={() => setMemOpen(false)} /> : null}
     </div>
   );
 }
+
+// A refusal in the owner's language: a 409 for memory carries its Spanish beside the English.
+const refusal = (e) => (locale() === 'es' && e && e.json && e.json.text_es) || (e && e.message) || String(e);
 
 // A desk shows the roster and the chat side by side; a phone shows one at a time.
 function useWide() {
@@ -182,8 +252,7 @@ export function Ghosts({ id }) {
   // A desk always has someone open: the one asked for, else the principal (the one the owner
   // talks to), else the first. A phone opens one only when asked.
   const sel = ghosts.find(g => g.slug === id) || (wide ? principal || ghosts[0] : null) || null;
-  const max = data?.max || 12;
-  const full = ghosts.length >= max;
+  const [memOpen, setMemOpen] = useState(false);
   const done = (slug) => { setForm(null); reload(); if (slug) fleet.go(route(slug)); };
   // NEW GHOST MAKES ONE AND OPENS ITS CHAT, where it introduces itself (GhostIntro). The server
   // names it ("Ghost 2", …) and gives it the first colour nobody has.
@@ -191,7 +260,7 @@ export function Ghosts({ id }) {
   const openNew = async () => {
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); reload(); fleet.go(route(r.ghost.slug)); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { toast(refusal(e), 'bad'); reload(); }
     finally { setAdding(false); }
   };
   // NO GHOSTS IS NOT A PAGE OF ITS OWN. Opened with none, the page makes "Ghost" and goes straight
@@ -226,7 +295,7 @@ export function Ghosts({ id }) {
             <h1>{t('phone.nav.ghosts')}</h1>
             <span class="ghost-roster-acts">
               {only ? <SettingsGear /> : null}
-              <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict || adding}
+              <Btn kind={sel ? '' : 'primary'} icon="plus" {...createProps(data?.memory, openNew, () => setMemOpen(true))} disabled={!data || !!data.conflict || adding}
                    aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>
             </span>
           </header>
@@ -241,7 +310,7 @@ export function Ghosts({ id }) {
                     <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
                     <span class="ghost-row-text">
                       <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
-                      <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
+                      <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
                       {/* What it is for, one line: a name says who, and this says why you would open it. */}
                       <span class="ghost-row-role muted">{g.about}</span>
                     </span>
@@ -250,12 +319,16 @@ export function Ghosts({ id }) {
               ))}
             </ul>
           )}
-          {data ? <p class="ghost-count muted small">{full ? t('ghosts.full', { max }) : t('ghosts.count', { n: ghosts.length, max })}</p> : null}
+          {/* Always drawn, a line tall before the first read, so nothing under the roster moves. */}
+          <button type="button" class="ghost-count muted small" aria-haspopup="dialog" disabled={!data?.memory} onClick={() => setMemOpen(true)}>
+            <span class="ellipsis"><MemoryLine m={data?.memory} n={ghosts.length} /></span>
+          </button>
         </aside>
         <section class="ghost-pane">
           {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
         </section>
       </div>
+      {memOpen && data?.memory ? <MemorySheet m={data.memory} n={ghosts.length} onClose={() => setMemOpen(false)} /> : null}
       {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project} team={ghosts}
                          working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
@@ -288,7 +361,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const start = async () => {
     setBusy(true);
     try { const r = await fleet.ghostVerb('start', { slug: g.slug }); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { toast(refusal(e), 'bad'); onChanged(); }
     finally { setBusy(false); }
   };
   // ITS ONE CONTROL, beside its state: Stop while it works, and Reopen when its process is gone,
@@ -325,8 +398,9 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
       return true;
     } catch (e) {
       if (last) { setAhead(null); setWaking(0); }
-      // A 409 is another tab (or a double tap) having answered first: read where it really is.
-      toast(e.message || String(e), 'bad');
+      // A 409 is another tab (or a double tap) having answered first, or no memory for its
+      // session (lib/ghosts.mjs setup asks before writing): read where it really is.
+      toast(refusal(e), 'bad');
       onChanged();
       return false;
     } finally { setBusy(false); setTapped(null); }
@@ -368,7 +442,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
           <h2><span class="ghost-name">{g.name}</span></h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
-          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status)}</span>
+          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status, g)}</span>
             {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
             <span class="ghost-role muted">{g.about}</span></p>
         </div>
@@ -385,10 +459,27 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
       ) : showIntro ? (
         <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
       ) : (
-        <div class="ghost-stopped">
-          <Ship state="idle" size={64} hull={color} />
-          <p>{t('ghosts.notRunning', { name: g.name })}</p>
-          <Btn kind="primary" icon="play" onClick={start} disabled={busy} aria-busy={busy ? 'true' : undefined}>{busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
+        // NOT RUNNING, and why: stopped; coming back on its own (lib/ghosts.mjs keep); waiting for
+        // memory to come back; or crashed three times, with the last lines its pane showed, which
+        // are all there is to go on once its session is gone. The same box and the same button in
+        // each, so the page does not jump as one turns into the next.
+        <div class={`ghost-stopped${status === 'crashed' ? ' ghost-crashed' : ''}`} aria-live="polite">
+          <Ship state={shipState(status === 'stopped' ? 'stopped' : status)} size={64} hull={color} />
+          {status === 'crashed' ? (
+            <>
+              <p><b>{t('ghosts.crashedSay', { name: g.name, n: g.crashed?.n || 3 })}</b></p>
+              {g.crashed?.tail?.length ? <pre class="ghost-tail" aria-label={t('ghosts.lastLines')}>{g.crashed.tail.join('\n')}</pre> : null}
+              <p class="muted small">{t('ghosts.crashedHint')}</p>
+            </>
+          ) : status === 'restarting' ? <p>{t('ghosts.restartingSay', { name: g.name })}</p>
+            : status === 'memory' ? (
+              <>
+                <p>{t('ghosts.memorySay', { name: g.name })}</p>
+                {g.waitingFor ? <p class="muted small">{locale() === 'es' ? g.waitingFor.es : g.waitingFor.en}</p> : null}
+              </>
+            ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
+          <Btn kind="primary" icon="play" onClick={start} disabled={busy || status === 'restarting'} aria-busy={busy || status === 'restarting' ? 'true' : undefined}>
+            {status === 'restarting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
         </div>
       )}
     </div>

@@ -247,6 +247,16 @@ if [ "$SESSION" != master ] && command -v node >/dev/null 2>&1 && [ -f "$LIB/led
   _lids="$(node --no-warnings "$LIB/ledger-carry.mjs" --ids "$FLEET_DIR" "$SOCK" "$SESSION" 2>/dev/null </dev/null)"
 fi
 
+# A STOP THAT WAS MEANT, said BEFORE the kill, so no moment exists with the session gone and
+# nothing saying why. A ghost that dies is started again by fleet-serve (lib/ghosts.mjs keep), and
+# from where that looks a stop and a crash are the same thing: no session. This file is the
+# difference, and a stop is never undone while it is newer than the ghost's last start; only a
+# start clears it. Written for every session, ghost or not: one that is asleep or already dead
+# has no pane to tell a ghost's folder by, and an asleep ghost brought back after its owner
+# stopped it is the failure this exists to prevent. Names are reused, so these stay few.
+mkdir -p "$FLEET_DIR" 2>/dev/null
+date +%s > "$FLEET_DIR/$SOCK.$SESSION.stopped" 2>/dev/null
+
 # 2) kill the tmux session (this is what removes it from fleet-list / the grid)
 if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   tmux -L "$SOCK" kill-session -t "$SESSION" 2>/dev/null \
