@@ -186,9 +186,7 @@ async function detect(origin) {
   catch (e) { return fixturesBecause(`fixtures — nothing answered ${origin}${PROBE_PATH} (${String((e && e.message) || e)})`); }
   if (probeVerdict(r) === 'server')
     return { mode: 'server', base: origin, source: 'probe', localTrust: r.status === 200 && r.body?.local_trust === true,
-             detail: r.status === 401
-               ? `${origin} — served this app, and its API asked for a passkey (401), which is the server enforcing §5`
-               : `${origin} — served this app, and its API answered (${r.status})` };
+             detail: origin };
   return fixturesBecause(`fixtures — ${origin} serves this app but no fleet is behind it `
     + `(${PROBE_PATH} → ${r.status} ${(r.contentType || 'no content-type').split(';')[0]})`);
 }

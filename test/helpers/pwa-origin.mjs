@@ -92,6 +92,8 @@ const plain = await listen((req, res) => {
 // The nastier static server: an SPA fallback, so /api/health answers 200 with a PAGE. A
 // status check alone reads that as success; only the content type gives it away.
 const spa = await listen((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(SHELL); });
+// The other answer the lock can get: an API that says 200 rather than refusing.
+const answers = await listen((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true,"version":"0.0.0"}'); });
 // A port with nothing listening: the connection is refused rather than answered.
 const closed = await listen(() => {});
 const DEAD = closed.base;
@@ -166,8 +168,14 @@ if (LIVE) {
   is('...because it asked, not because it was told', 'probe', r.source);
   is('...and baseUrl() is that origin', LIVE, api.baseUrl());
   is('...and the mode chip names the host', LIVE.replace(/^https?:\/\//, ''), api.modeLabel());
-  is('...and the lock screen says which origin', true, r.detail.includes(LIVE));
+  is('...and the lock screen says the origin and nothing else (a 401 answer)', LIVE, r.detail);
   is('...and there is nothing to bypass', false, pk.bypassAllowed());
+}
+
+{
+  const r = await decide(answers.base);
+  is('a server answering 200: server', 'server', r.mode);
+  is('...and the lock screen says the origin and nothing else (a 200 answer)', answers.base, r.detail);
 }
 
 // A bare static server is how the client gets reviewed (web/README.md), and it has to
@@ -245,5 +253,5 @@ is('an explicit setting skips probing', 'fixtures', api.mode());
 stored.clear(); api.setBaseUrl('http://mac.ts.net:8787');
 is('...in the server direction too', 'server', api.mode());
 
-plain.server.close(); spa.server.close();
+answers.server.close(); plain.server.close(); spa.server.close();
 console.log(rows.join('\n'));

@@ -131,7 +131,7 @@ try {
     is('the lock is drawn once the probe answers', true, !!card);
     const notes = (await texts('.gate-notes p')).join(' | ');
     is('...naming the server it found', true, notes.includes(served.replace(/\/$/, '')));
-    is('...and that a 401 is what proved it', true, /\(401\)/.test(notes));
+    is('...and nothing else on that line: not the status, not why', served.replace(/\/$/, ''), (await texts('.gate-notes .gate-origin')).join(' | '));
     is('...and not claiming demo data', false, /Demo data/.test(notes));
     const btns = (await texts('.auth-card button')).join(' | ');
     is('it does NOT offer the fixture bypass', false, /without a passkey/i.test(btns));
@@ -213,16 +213,13 @@ try {
       ['queue', '#/queue'], ['held', '#/held'], ['reviews', '#/reviews'], ['one review', '#/reviews/-/work/2026-03-05_14-02-11'],
       ['stack picker', '#/stack-picker'], ['stack', `#/stack/${encodeURIComponent(STACK)}`], ['automations', '#/automations'],
       ['sign-ins', '#/sign-ins'], ['search', '#/search?q=api']];
-    // Is the newest chat message clear of the Assistant button, with the page at its end? (below)
+    // Is the chat at its end, with the page at its end? (below)
     const clear = () => b.evaluate(() => {
-      const c = document.querySelector('.chat'), fab = document.querySelector('.as-launch'), main = document.querySelector('.main');
-      const msgs = c ? c.querySelectorAll('.msg') : [];
-      if (!c || !fab || !msgs.length) return 'no chat, message or button';
+      const c = document.querySelector('.chat'), main = document.querySelector('.main');
+      if (!c || !c.querySelectorAll('.msg').length) return 'no chat or message';
       if (main) main.scrollTop = main.scrollHeight;
-      const L = msgs[msgs.length - 1].getBoundingClientRect(), B = fab.getBoundingClientRect();
       const short = Math.round(c.scrollHeight - c.clientHeight - c.scrollTop);
-      const hit = L.right > B.left && L.left < B.right && L.bottom > B.top && L.top < B.bottom;
-      return short > 1 ? `${short} px short of its end` : hit ? `under the button by ${Math.round(L.bottom - B.top)} px` : 'clear';
+      return short > 1 ? `${short} px short of its end` : 'clear';
     });
     // A phone, a narrow phone, and a desk: the same screens at 1280 draw the sidebar beside them.
     for (const [w, h] of [[390, 844], [320, 700], [1280, 900]]) {
@@ -291,7 +288,7 @@ try {
         if (name === 'session') {
           await b.evaluate(() => document.fonts.ready.then(() => 0));
           await sleep(300);
-          is(`${w} session: the newest message clears the Assistant button, as opened`, 'clear', await clear());
+          is(`${w} session: the chat is at its end, as opened`, 'clear', await clear());
           await b.viewport(w, h - 120);
           await sleep(600);
           is(`${w} session: ...and with the screen 120 px shorter, as a keyboard makes it`, 'clear', await clear());
@@ -823,7 +820,7 @@ try {
     // As a notification opens one: the app loads on the session's address and lands there past the
     // lock. Reached by its hash the chat was short of its end only some of the time (the picture in
     // docs/mobile/session.png was one); opened cold it sat 29 px short every time, the newest
-    // message's last line under the Assistant button. After every screen above, because the load
+    // message's last line short of its end. After every screen above, because the load
     // locks the app again.
     //   COLD MEANS A NEW DOCUMENT, and a navigate is not one when only the fragment differs. From
     // `/#/` to `/#/p/acme-api/s/api-fix` Chrome moves within the page it has: no loader, no lock,
@@ -840,10 +837,10 @@ try {
     is('390 session, opened cold from its link: a page of its own, come up locked', 'yes yes',
        `${await b.evaluate(() => (window.__warm ? 'no' : 'yes'))} ${coldLock ? 'yes' : 'no'}`);
     await clickText('.auth-card button', 'without a passkey');
-    await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.as-launch'));
+    await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.composer'));
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await sleep(300);
-    is('390 session, opened cold from its link: the newest message clears the Assistant button', 'clear', await clear());
+    is('390 session, opened cold from its link: the chat is at its end', 'clear', await clear());
 
     // ── waiting is a skeleton, where the data will be (web/ui/skeleton.jsx) ───────────────
     // Every fixture read is held back two seconds, by a wrapper put in before the page's own code

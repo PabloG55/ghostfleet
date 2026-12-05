@@ -17,13 +17,8 @@
 //     touch swipes each way on the page, with something put in the shell that is taller and
 //     wider than the screen, as anything drawn outside .main would be. Wide content (a table, a
 //     code block in a message) must still scroll sideways inside its own box.
-//   - And, seen in this file's own shot of a typed message, the floating Assistant button over the
-//     composer's corner: it floats 8 px above a composer with the keyboard down, at a desk too.
 //
-// Then four seen on the iOS simulator, in the installed app, once those were fixed:
-//   - THE BUTTON OVER A STRIP OF CHAT. With the keyboard up the chat left visible is about 140pt and
-//     the button covered a third of it. It is not drawn while the keyboard is up, and the newest
-//     message sits where it would on a page with no button, a reader at the end staying there.
+// Then three seen on the iOS simulator, in the installed app, once those were fixed:
 //   - THE HINT CUT IN HALF. The placeholder wrapped to three lines in the two-line box and the third
 //     showed half cut off. On a touch screen it is drawn on one line.
 //   - TEXT RUNNING INTO THE BORDER. Three lines in the box, and the first sat flush against its top
@@ -41,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sleep } from '../../lib/browser.mjs';
 import { decodePng } from '../../mods/ghostfleet/hooks/peek-shape.js';
+import { phoneChrome } from './phone-chrome.mjs';
 
 // Every place a field can be: the pages, and the things a tap opens over them.
 const PAGES = [['home', '#/'], ['map', '#/map'], ['project', '#/p/acme-api'], ['lead session', '#/p/acme-api/s/master'],
@@ -128,9 +124,9 @@ export async function phoneFit({ b, is, shots = '' }) {
   await until(() => !!document.querySelector('.side.open'));
   seen += await fields('the drawer');
   await b.evaluate(() => document.querySelector('.side-scrim')?.click());
-  // The assistant's panel, opened from its button, which every page but the first one has.
+  // The assistant's panel, opened from the menu's row.
   await open('#/p/acme-api');
-  await b.evaluate(() => document.querySelector('.as-launch')?.click());
+  await b.evaluate(() => document.querySelector('.side .as-entry')?.click());
   const panel = await until(() => !!document.querySelector('.assistant input'));
   is(`${W} the assistant panel opens, with its box`, true, !!panel);
   seen += await fields('the assistant panel');
@@ -459,120 +455,9 @@ export async function phoneFit({ b, is, shots = '' }) {
   }
   await b.evaluate(() => document.getElementById('fit-code')?.remove());
 
-  // ── 5. the Assistant button floats above a composer, never on it ───────────
-  // Seen in this file's own shot: the button over the box's top-right corner, the words being
-  // typed running under it, because its height over a composer was a guess the taller touch box
-  // outgrew; at a desk it sat on a stack column's mic. It goes 8 px above the composer's real
-  // top, and the chat under it leaves room for its newest message to scroll clear. With the
-  // keyboard up it is not drawn at all (kbRead, below). Asked of the button's whole dock (Done and Stop sit in it while a conversation is
-  // live) against every composer control and every text field on the screen, and of the chat the
-  // button is over, not the first one found: a desk's stack has three.
-  const STACK = (s) => `#/stack/${encodeURIComponent(JSON.stringify(s.map(session => ({ project: 'acme-api', session }))))}`;
-  const dockRead = () => b.evaluate(() => {
-    const dock = document.querySelector('.as-dock');
-    if (!dock) return { cover: 'no button', gap: 'no button', chat: 'no button', kb: false };
-    const D = dock.getBoundingClientRect();
-    const across = (r) => r.width > 0 && r.height > 0 && r.left < D.right - 0.5 && r.right > D.left + 0.5;
-    const hit = (r) => across(r) && r.top < D.bottom - 0.5 && r.bottom > D.top + 0.5;
-    const name = (el) => el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.textContent.trim().slice(0, 24) || el.tagName.toLowerCase();
-    const controls = [...document.querySelectorAll('.composer button, .composer textarea, .composer input, .composer select, textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, [contenteditable="true"]')]
-      .filter(el => !dock.contains(el) && !el.closest('.assistant') && getComputedStyle(el).visibility !== 'hidden');
-    const cover = [...new Set(controls.filter(el => hit(el.getBoundingClientRect())).map(name))].join(' | ') || 'none';
-    const under = [...document.querySelectorAll('.composer')].map(c => c.getBoundingClientRect()).filter(across);
-    const gap = under.length ? `${Math.round(Math.min(...under.map(r => r.top)) - D.bottom)} px` : 'no composer under it';
-    const c = [...document.querySelectorAll('.chat')].find(x => across(x.getBoundingClientRect()));
-    let chat = 'no chat under it';
-    if (c) {
-      // Where a reader can take it: the page to its end as well as the chat. With the keyboard up
-      // a session can be taller than .main, and its sticky composer covers the chat's foot until
-      // .main is scrolled, as the main run's clear() also does.
-      const main = document.querySelector('.main');
-      if (main) main.scrollTop = main.scrollHeight;
-      c.scrollTop = c.scrollHeight;
-      const m = [...c.querySelectorAll('.msg')].pop(), R = m?.getBoundingClientRect();
-      chat = !m ? 'no message' : hit(R) ? `under the button by ${Math.round(R.bottom - D.top)} px` : 'clear';
-    }
-    return { cover, gap, chat, kb: document.documentElement.classList.contains('kb') };
-  });
-  const launchRows = async (label) => {
-    const r = await dockRead();
-    is(`${label}: the Assistant button covers no composer control and no text field`, 'none', r.cover);
-    is(`${label}: ...its bottom edge 8 px above the composer under it`, '8 px', r.gap);
-    is(`${label}: ...and the newest message scrolls clear of it`, 'clear', r.chat);
-  };
-  // WITH THE KEYBOARD UP the chat left on a phone is a strip about 140pt tall (seen on the
-  // simulator), and the button covered a third of it. So it is not drawn, and the chat gives back
-  // the room it kept for it: the newest message sits exactly where it sits with the button taken
-  // out of the page and nothing else changed (taken out, measured and put back in one task, so
-  // nothing renders in between). The chat is the one being typed into, a stack's column's own.
-  // `end` is read FIRST, before this scrolls anything: a reader at the end when the keyboard came
-  // up is still there, so the room going did not move what they were reading.
-  const chatOf = () => document.activeElement?.closest?.('.session')?.querySelector('.chat') || document.querySelector('.chat');
-  const kbRead = () => b.evaluate((chatOfSrc) => {
-    const chatOf = eval(chatOfSrc), c = chatOf();
-    const dock = document.querySelector('.as-dock');
-    const kb = document.documentElement.classList.contains('kb');
-    if (!c || !dock) return { kb, drawn: !dock ? 'no button' : 'drawn', end: 'no chat', same: 'no chat' };
-    const end = c.scrollHeight - c.clientHeight - c.scrollTop < 2 ? 'at the end' : `${Math.round(c.scrollHeight - c.clientHeight - c.scrollTop)} px short of the end`;
-    const drawn = dock.getClientRects().length && getComputedStyle(dock).visibility !== 'hidden' ? `drawn, ${Math.round(dock.getBoundingClientRect().height)} px tall` : 'not drawn';
-    const main = document.querySelector('.main');
-    const toEnd = () => { if (main) main.scrollTop = main.scrollHeight; c.scrollTop = c.scrollHeight; };
-    const last = () => { const m = [...c.querySelectorAll('.msg')].pop(), r = m?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(',') : 'none'; };
-    toEnd();
-    const withIt = last();
-    const parent = dock.parentNode, next = dock.nextSibling;
-    dock.remove(); toEnd();
-    const gone = last();
-    parent.insertBefore(dock, next); toEnd();
-    return { kb, drawn, end, same: withIt === gone ? 'the same' : `${withIt} beside the button, ${gone} with it gone` };
-  }, chatOf.toString());
-  const endRead = () => b.evaluate((chatOfSrc) => {
-    const c = eval(chatOfSrc)(), dock = document.querySelector('.as-dock');
-    if (!c || !dock) return 'no chat';
-    const short = Math.round(c.scrollHeight - c.clientHeight - c.scrollTop);
-    const D = dock.getBoundingClientRect(), m = [...c.querySelectorAll('.msg')].pop()?.getBoundingClientRect();
-    const under = m && D.height && m.left < D.right && m.right > D.left && m.top < D.bottom && m.bottom > D.top;
-    return short >= 2 ? `${short} px short of the end` : !D.height ? 'no button' : under ? `under the button by ${Math.round(m.bottom - D.top)} px` : 'at the end, clear of the button';
-  }, chatOf.toString());
-  for (const w of [320, 390]) {
-    await b.viewport(w, H);
-    // The session with a request open is asked with the keyboard down only: its box is behind
-    // "Answer the request", a tap there opens the request, and no keyboard comes up from it.
-    for (const [name, hash, typed = true] of [['lead session', '#/p/acme-api/s/master'], ['session with a request', '#/p/acme-api/s/api-fix', false],
-      ['quiet session', '#/p/acme-api/s/docs-pass'], ['stack', STACK(['master', 'docs-pass'])]]) {
-      await open(hash);
-      await until(() => !!document.querySelector('.composer textarea') && !!document.querySelector('.as-dock'));
-      await sleep(300);
-      // ...which leaves the chat scrolled to its end: the reader the keyboard rows follow.
-      await launchRows(`${w} ${name}, keyboard down`);
-      if (w === 390 && name === 'lead session') await shot('launch-down');
-      if (!typed) continue;
-      await b.evaluate(() => { document.querySelector('.composer textarea')?.focus(); window.__vv?.(431); });
-      await sleep(400);
-      const r = await kbRead();
-      const label = `${w} ${name}, keyboard up`;
-      is(`${label}: ...the keyboard is up (the app pinned to the visible 431 px)`, true, r.kb);
-      is(`${label}: a reader at the end is still at the end`, 'at the end', r.end);
-      is(`${label}: the Assistant button is not drawn`, 'not drawn', r.drawn);
-      is(`${label}: ...and the newest message sits where it does with no button at all`, 'the same', r.same);
-      if (w === 390 && name === 'lead session') await shot('launch-up');
-      await b.evaluate(() => { document.activeElement?.blur?.(); window.__vv?.(null); });
-      await sleep(400);
-      is(`${w} ${name}, keyboard gone: the button is back, the reader still at the end and clear of it`, 'at the end, clear of the button', await endRead());
-    }
-  }
-  await b.viewport(W, H);
-  await touch(false);
-  // ...and at a desk, with a mouse: the lead's chat, and a stack of three whose right column the
-  // button sat over, its mic under the button.
-  await b.viewport(1280, 900);
-  for (const [name, hash] of [['lead session', '#/p/acme-api/s/master'], ['stack', STACK(['master', 'types', 'docs-pass'])]]) {
-    await open(hash);
-    await until(() => !!document.querySelector('.composer textarea') && !!document.querySelector('.as-dock'));
-    await sleep(400);
-    await launchRows(`1280 ${name}`);
-    if (name === 'stack') await shot('launch-desk-stack');
-  }
+  // ── 5. the lock's line, and nothing floating over the screens (phone-chrome.mjs) ──────────
+  await touch(true);
+  await phoneChrome({ b, is, until, open, shots: process.env.PHONE_CHROME_SHOTS || '' });
   await b.viewport(W, H);
 
   // ── 6. a connected keyboard: pinned, and its ⏎ still sends ─────────────────

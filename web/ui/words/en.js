@@ -111,6 +111,7 @@ export default {
   'nav.search': 'Search…',
   'nav.searchProject': 'Search project',
   'nav.menu': 'Menu',
+  'nav.menuWaiting': 'Menu, requests waiting: {n}',
   'auth.name': 'Name',
   // ── map ──
   'light.work': 'Working',
@@ -530,6 +531,7 @@ export default {
   'task.tickAria': 'Mark as done: {title}',
   'task.tick': 'Done, take it off the list',
   'task.title': 'Requests',
+  'task.none': 'Nothing asked yet.',
   'task.clear': 'Clear replied',
   'task.hide': 'Hide requests',
   'task.deciding': 'Working out where it goes…',
