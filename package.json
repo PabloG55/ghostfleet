@@ -29,6 +29,7 @@
     "ee/install/",
     "!ee/install/test/",
     "ee/ghosts-team/",
+    "!ee/ghosts-team/test/",
     "ee/team/",
     "!ee/team/web/dist/",
     "ee/seats/",

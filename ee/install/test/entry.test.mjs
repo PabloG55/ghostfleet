@@ -60,7 +60,7 @@ test('on a machine that is not Linux, install and uninstall route to ee/install 
 
 test('the package ships the company install and what it needs, and no build output', () => {
   const { files } = packageInfo(repo);
-  for (const f of ['ee/install/', 'ee/ghosts-team/', 'ee/team/', 'ee/seats/', '!ee/team/web/dist/', 'brand/tokens.css']) {
+  for (const f of ['ee/install/', '!ee/install/test/', 'ee/ghosts-team/', '!ee/ghosts-team/test/', 'ee/team/', 'ee/seats/', '!ee/team/web/dist/', 'brand/tokens.css']) {
     assert.ok(files.includes(f), `package.json files has ${f}`);
   }
   const list = packageFiles(repo);
@@ -68,7 +68,7 @@ test('the package ships the company install and what it needs, and no build outp
   assert.ok(list.includes('ee/team/server/index.mjs'));
   assert.ok(list.includes('ee/seats/index.mjs'), 'the Team server imports ee/seats');
   assert.ok(list.includes('brand/tokens.css'), 'the Team web imports brand/tokens.css');
-  assert.ok(!list.some((f) => f.includes('node_modules') || f.startsWith('ee/team/web/dist/') || f.startsWith('ee/install/test/')));
+  assert.ok(!list.some((f) => f.includes('node_modules') || f.startsWith('ee/team/web/dist/') || f.startsWith('ee/install/test/') || f.startsWith('ee/ghosts-team/test/')));
 });
 
 // The release on the VM is copied from package.json's `files`; this holds that list to what npm
