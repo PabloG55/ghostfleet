@@ -24627,7 +24627,10 @@ fi
 # reads land, so a section above can push the button down between the measure and the press: the
 # press lands on a heading and the row reads as a button that does nothing. Measured at the desk:
 # alone the step passed, and after the queue, photo or machine-down step it was red on all four
-# rows — the press's own log showed the mousedown landing on the section's <h2>.
+# rows — the press's own log showed the mousedown landing on the section's <h2>. Still is not
+# enough on its own: a read landing after the last measure moves the target just the same (a
+# macOS runner, Connected apps' list growing the panel 244 px), so a press also waits for no read
+# to be out, and says on stderr what it hit when the click did not reach its target.
 group "phone client: one app for every paired machine"
 PDC="$(mktemp -d "$TEST_RUNS.$$.paired.XXXXXX")"
 node "$ROOT/test/helpers/paired-check.mjs" > "$PDC/out" 2> "$PDC/err"
@@ -35280,7 +35283,7 @@ login() { local srv="$1" n="$2" url resp
 hook_login() { local srv="$1" resp="$2"
   jq -nc --arg s "$SID" --arg d "$PWD" --arg tr "$TR" --arg t "mcp__${srv}__authenticate" --argjson r "$resp" \
      '{hook_event_name:"PostToolUse",session_id:$s,cwd:$d,transcript_path:$tr,tool_name:$t,tool_input:{},tool_response:$r}' \
-    | env GHOSTFLEET_CONNECT_AUTH_TTL_MS="$(cat "$L/ttl" 2>/dev/null)" node "$CAP" >/dev/null 2>&1; }
+    | node "$CAP" >/dev/null 2>&1; }
 n=0
 while :; do
   frame idle
@@ -35301,9 +35304,12 @@ while :; do
       for t in "$tool" Bash "mcp__${srv}__list_pages"; do call "$t" "$cb"; printf '%s %s\n' "$t" "$?" >> "$L/guard.$n"; done
       ASKED=yes
       if [ -e "$L/dialog.$srv" ]; then
-        # dialog-late.<server>: seconds before it is drawn; dialog-as.<server>: another server's
-        # prompt in this step; dialog-twice.<server>: a second prompt after the first is taken.
-        sleep "$(cat "$L/dialog-late.$srv" 2>/dev/null || echo 0)"
+        # dialog-gate.<server>: not drawn until a row makes dialog-go.<server> (a minute at most,
+        # so a broken run does not hang); dialog-as.<server>: another server's prompt in this
+        # step; dialog-twice.<server>: a second prompt after the first is taken.
+        if [ -e "$L/dialog-gate.$srv" ]; then
+          for _ in $(seq 1 600); do [ -e "$L/dialog-go.$srv" ] && break; sleep 0.1; done
+        fi
         shown="$(cat "$L/dialog-as.$srv" 2>/dev/null || echo "$srv")"
         asks "$shown" "$cb"; printf '%s\n' "$ASKED" >> "$L/said.$n"
         if [ "$ASKED" = yes ] && [ -e "$L/dialog-twice.$srv" ]; then
@@ -35356,6 +35362,11 @@ AGENT
   ran() { grep -lF -- "$1" "$RA"/s/prompt.* 2>/dev/null | grep -c . || true; }
   until_ok() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
   tokfile() { printf 'authorization: Bearer %s\n' "$(cat "$RA/tok.$1")" > "$RA/h.$1"; }
+
+  # A sign-in's window, closed on the clock the code reads (the turn's .auth.json says when),
+  # never by waiting one out: a short window also had to outlast the reads and the post a row
+  # makes before it is meant to close, and on a slow runner it did not.
+  lapse() { local f; for f in "$RA"/connect/turns/*/"$1".auth.json; do jq -c '.expires = 0' "$f" > "$f.new" && mv "$f.new" "$f"; done; }
 
   RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*,mcp__acme_stub__*,mcp__acme_crm__*,mcp__acme_mail__*,mcp__acme_cal__*'
   for k in a b; do RAD mint acme-app cf-personal-acme-api master personal "$RA/tok.$k" > "$RA/id.$k"; tokfile "$k"; done
@@ -35441,10 +35452,8 @@ AGENT
   is "the third sign-in in one turn fails it: turn_failed, the login did not take" "failed|turn_failed|1" \
      "$(rbody '.turn.state + "|" + .turn.error.code')|$(grep -c 'did not take' <<< "$(rbody .turn.error.message)" || true)"
   is "...after exactly two re-auth steps"                "2" "$(ran "[app-auth:acme-app $T3]")"
-  printf 1500 > "$RA/s/ttl"
   T4="$(rturn a m-4 'needs-login:acme_kb what changed in billing-svc')"
-  rstate a "$T4" needs_auth; held; rm -f "$RA/s/ttl"
-  sleep 2
+  rstate a "$T4" needs_auth; held; lapse "$T4"
   st="$(rauth a "$AID" "$GOOD")"
   is "an expired sign-in is 409 auth_expired"            "409:auth_expired" "$st:$(rbody .error.code)"
   rstate a "$T4" failed
@@ -35574,9 +35583,15 @@ AGENT
   is "...Escape at the desk declines it, and the turn still finishes" "yes esc|answered" "$(said "$T11")|$(rbody .turn.state)"
 
   # After the sign-in's own window: no longer in the step's time, whatever the pane shows.
-  : > "$RA/s/dialog.acme_cal"; printf 5 > "$RA/s/dialog-late.acme_cal"; printf 4000 > "$RA/s/ttl"
+  # The step is out first, then its window closes, then the dispatcher has said so, and only
+  # then is the prompt drawn: nothing here is timed against anything else.
+  : > "$RA/s/dialog.acme_cal"; : > "$RA/s/dialog-gate.acme_cal"
   T12="$(rturn a m-12 'needs-login:acme_cal when is the acme-web review')"
-  rstate a "$T12" needs_auth; held; rm -f "$RA/s/ttl"; rauth a "$AID" "$GOOD" >/dev/null
+  rstate a "$T12" needs_auth; held; rauth a "$AID" "$GOOD" >/dev/null
+  until_ok 120 eval '[ "$(ran "[app-auth:acme-app $T12]")" = 1 ]'
+  lapse "$T12"
+  until_ok 120 eval '[ "$(whyleft "$T12" "window closed")" = 1 ]'
+  : > "$RA/s/dialog-go.acme_cal"
   leftalone
   is "a prompt after the sign-in's window closed is left alone" "need-you||0|0" \
      "$(needyou)|$(said "$T12")|$(claims "$T12")|$(approvals "$T12")"

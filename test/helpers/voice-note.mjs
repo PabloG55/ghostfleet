@@ -87,8 +87,27 @@ export async function voiceNote({ b, is }) {
   await sleep(400);
   await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }).catch(() => {});
   is('a session no touch has reached yet', true, await b.evaluate(() => navigator.userActivation ? !navigator.userActivation.hasBeenActive : 'no userActivation'));
-  await press({ hold: 2000 });
-  // 16 kHz 16-bit is 32000 bytes a second; the hold is 1.8 s of sound after its first 200 ms.
+  // VOICE_SLOW_MIC=<ms> makes the browser's microphone that slow to open, as a slow runner's is on
+  // a page's first ask: what the row below was red on with a hold of fixed length.
+  if (+process.env.VOICE_SLOW_MIC) await b.evaluate((ms) => {
+    const md = navigator.mediaDevices, real = md.getUserMedia.bind(md);
+    md.getUserMedia = async (c) => { await new Promise(r => setTimeout(r, ms)); return real(c); };
+  }, +process.env.VOICE_SLOW_MIC);
+  // THE HOLD LASTS AS LONG AS THE MIC HAS BEEN HEARING, not a fixed time: a fixed 2 s hold asked
+  // for 1.25 s of sound, and a runner slow to open the microphone on its first ask had less than
+  // that left (26792 bytes). The seconds the recorder's own processor is handed are counted, the
+  // finger stays down until there are 1.5 of them, and the note must carry them. A recorder that
+  // waits for a touch is handed none while the finger is down: the wait runs out, and red.
+  await b.evaluate(() => {
+    window.__micSec = 0;
+    const d = Object.getOwnPropertyDescriptor(ScriptProcessorNode.prototype, 'onaudioprocess');
+    Object.defineProperty(ScriptProcessorNode.prototype, 'onaudioprocess', { configurable: true, get: d.get,
+      set(f) { d.set.call(this, f && function (e) { window.__micSec += e.inputBuffer.duration; return f.call(this, e); }); } });
+  });
+  await press({ hold: 900, keep: true });
+  await until(() => window.__micSec >= 1.5, null, 15000);
+  await touch('touchEnd', await mic());
+  // 16 kHz 16-bit is 32000 bytes a second: 1.5 s heard, less the buffer the release cuts.
   const firstHeard = await until(() => (window.__heardNotes || [])[0]?.bytes, null, 5000);
   is('...held as its first touch, the mic is heard for the whole hold', true, firstHeard > 40000 || `${firstHeard} bytes`);
   is('...and its words are sent', 'the first touch was a hold',
