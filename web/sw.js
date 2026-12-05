@@ -586,11 +586,12 @@
 // with the machine at the tap, as one plan, the next sentences' audio is fetched while one plays,
 // and a stop tells the machine, so it stops making the rest. A phone on v135 still reads every
 // reply, with the old gaps on a busy machine; the machine answers its requests as before.
-// v148 is staging's v136 on top of v147, and a helper's chat says which ghost set it up and the
-// access that came with it ("Ghost set up Today Reader · with access to Today service"), with Edit
-// marking an allow its maker handed it. A phone on v147 or on staging's v136 runs the half it has
-// until it is relaunched.
-const VERSION = 'ghostfleet-v148';
+// v148 is staging's v136 on top of v147: the unbroken read-aloud from staging, Ghosts and its
+// motion from here. A phone on either runs the half it has until it is relaunched.
+// v149: a helper's chat says which ghost set it up and the access that came with it ("Ghost set
+// up Today Reader · with access to Today service"), and Edit marks an allow its maker handed it. A
+// phone on v148 draws that set-up line without the access until it is relaunched.
+const VERSION = 'ghostfleet-v149';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
