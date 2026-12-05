@@ -104,7 +104,7 @@ The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing el
 | status | `GET /v1/spaces/<id>` | `200 {id, state, uid, address, gateToken, archivedAt}` |
 | list | `GET /v1/spaces` | `200 {spaces:[{id, state, archivedAt}]}` (no tokens) |
 
-- **An id** is `^[a-z][a-z0-9-]{0,30}[a-z0-9]$` and is the Team server's user id. Anything else
+- **An id** is `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$` (1 to 32 characters) and is the Team server's user id. Anything else
   (a slash, a dot, `..`, a capital, a space, an empty string, 33 characters) is refused with 400
   before anything else happens. An id the provisioner has no record of is 404 for every verb but
   create. A second create of the same id is 409.

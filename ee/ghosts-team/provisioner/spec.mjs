@@ -1,0 +1,123 @@
+// ee/ghosts-team/provisioner/spec.mjs: what the provisioner asks the container runtime to do,
+// as argv arrays and nothing else. Under the ghostfleet Team License (ee/LICENSE).
+//
+// EVERY FLAG OF A PERSON'S CONTAINER IS WRITTEN HERE, AND NONE COMES FROM A REQUEST. A request
+// to the provisioner names one id; the id is checked against ID_RE before it reaches this file,
+// the uid and the gate token come from the provisioner's own state, and the image and limits
+// from its root-owned config. There is no field anywhere that could add a mount, a capability,
+// a device or a different image, because the only inputs are those four values and the shapes
+// are checked again here, so a caller that skipped the server's checks still cannot widen it.
+//
+// docs/ghosts-team.md "1. The provisioner" is the table of why each flag is there.
+
+export const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+export const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}@sha256:[a-f0-9]{64}$/;
+export const TOKEN_RE = /^[a-f0-9]{64}$/;
+// Each person has a uid of their own, handed out once from UID_MIN up and never reused. The
+// space image has a passwd entry for each (space/Dockerfile), because its root cannot be
+// written at run time and some tools ask who they are.
+export const UID_MIN = 20001, UID_MAX = 21000;
+export const LABEL = 'ghostfleet.team=1';
+export const GATE_PORT = 8790;
+
+export const DEFAULT_LIMITS = Object.freeze({ pids: 512, memory: '2g', cpus: '1', tmp: '512m' });
+
+const fail = (what) => { throw new Error(`spec: refusing ${what}`); };
+export function checkId(id) { if (typeof id !== 'string' || !ID_RE.test(id)) fail('an id that is not an id'); return id; }
+export function checkUid(uid) { if (!Number.isInteger(uid) || uid < UID_MIN || uid > UID_MAX) fail('a uid outside the range'); return uid; }
+export function checkImage(image) { if (typeof image !== 'string' || !IMAGE_RE.test(image)) fail('an image not pinned by digest'); return image; }
+export function checkToken(token) { if (typeof token !== 'string' || !TOKEN_RE.test(token)) fail('a malformed gate token'); return token; }
+
+// Limits come from the config file, which root writes, and are still bounded: a typo of
+// `memory: "200g"` or `pids: 0` (which Docker reads as "no limit") is refused at start, not
+// discovered when a fork bomb meets no wall.
+export function checkLimits(raw = {}) {
+  const l = { ...DEFAULT_LIMITS, ...(raw && typeof raw === 'object' ? raw : {}) };
+  const out = {};
+  const pids = Number(l.pids);
+  if (!Number.isInteger(pids) || pids < 64 || pids > 4096) fail('a pids limit outside 64..4096 (0 or -1 would mean none)');
+  out.pids = pids;
+  const mem = /^(\d+)([mg])$/.exec(String(l.memory));
+  if (!mem) fail('a memory limit that is not <n>m or <n>g');
+  const mb = Number(mem[1]) * (mem[2] === 'g' ? 1024 : 1);
+  if (mb < 256 || mb > 65536) fail('a memory limit outside 256m..64g');
+  out.memory = `${mem[1]}${mem[2]}`;
+  const cpus = Number(l.cpus);
+  if (!Number.isFinite(cpus) || cpus < 0.25 || cpus > 32) fail('a cpu limit outside 0.25..32');
+  out.cpus = String(cpus);
+  const tmp = /^(\d+)m$/.exec(String(l.tmp));
+  if (!tmp || Number(tmp[1]) < 16 || Number(tmp[1]) > 8192) fail('a /tmp size outside 16m..8192m');
+  out.tmp = `${tmp[1]}m`;
+  return out;
+}
+
+// The names of what one person's space is made of. The bridge's interface name is what the
+// firewall matches (net/ghostfleet-team.nft, `gft*`), so it is derived from the uid, which is
+// short and unique, rather than from the id, which could be 32 characters (Linux allows 15).
+export const names = (id, uid) => ({
+  container: `gfc-${checkId(id)}`,
+  network: `gft-${id}`,
+  bridge: `gft${checkUid(uid)}`,
+  volume: `gfv-${id}`,
+});
+
+const labels = (id) => ['--label', LABEL, '--label', `ghostfleet.space=${id}`];
+
+export function networkCreate(id, uid) {
+  const n = names(id, uid);
+  return ['network', 'create', '--driver', 'bridge',
+    '--opt', `com.docker.network.bridge.name=${n.bridge}`,
+    ...labels(id), n.network];
+}
+export const volumeCreate = (id, uid) => ['volume', 'create', ...labels(id), names(id, uid).volume];
+
+// The volume's root belongs to the person's uid and nobody else may open it. A one-shot
+// container does it, as the container's root (an unprivileged host uid under userns-remap)
+// with CHOWN alone, on no network: chmod first, while root still owns it, then chown.
+export function volumeInit(id, uid, image) {
+  const n = names(id, uid);
+  return ['run', '--rm', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'CHOWN',
+    '--security-opt', 'no-new-privileges:true', '--read-only', ...labels(id),
+    '--mount', `type=volume,src=${n.volume},dst=/v`,
+    '--entrypoint', '/bin/sh', checkImage(image), '-c', `chmod 0700 /v && chown ${uid}:${uid} /v`];
+}
+
+export function containerRun(id, uid, image, token, rawLimits) {
+  const n = names(id, uid);
+  const l = checkLimits(rawLimits);
+  return ['run', '--detach', '--name', n.container, '--hostname', 'ghost',
+    '--user', `${uid}:${uid}`,
+    '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges:true',
+    '--read-only',
+    '--tmpfs', `/tmp:rw,nosuid,nodev,size=${l.tmp}`,
+    '--tmpfs', '/run:rw,nosuid,nodev,noexec,size=16m',
+    '--mount', `type=volume,src=${n.volume},dst=/home/ghost`,
+    '--pids-limit', String(l.pids),
+    '--memory', l.memory, '--memory-swap', l.memory,
+    '--cpus', l.cpus,
+    '--network', n.network,
+    '--ipc', 'private',
+    '--init',
+    '--restart', 'unless-stopped',
+    ...labels(id),
+    '--env', 'HOME=/home/ghost',
+    '--env', `GHOST_GATE_TOKEN=${checkToken(token)}`,
+    checkImage(image)];
+}
+
+export const containerStart = (id, uid) => ['start', names(id, uid).container];
+export const containerStop = (id, uid) => ['stop', '--time', '10', names(id, uid).container];
+export const containerRemove = (id, uid) => ['rm', '--force', names(id, uid).container];
+export const networkRemove = (id, uid) => ['network', 'rm', names(id, uid).network];
+export const volumeRemove = (id, uid) => ['volume', 'rm', '--force', names(id, uid).volume];
+export function containerAddress(id, uid) {
+  const n = names(id, uid);
+  return ['inspect', '--format', `{{.State.Running}} {{with index .NetworkSettings.Networks "${n.network}"}}{{.IPAddress}}{{end}}`, n.container];
+}
+
+// What a `docker run` line must never carry, whatever else changes in this file: the suite
+// reads containerRun's output against this list, so an edit that adds one goes red.
+export const FORBIDDEN = [/^--privileged/, /^--cap-add/, /docker\.sock/, /^--device/, /^--pid$/, /^--net(work)?=host$/,
+  /^-v$/, /^--volume/, /seccomp=unconfined/, /apparmor=unconfined/, /^--userns=host$/, /^--security-opt=?label=disable/,
+  /^--sysctl/, /^--group-add/, /^--uts$/, /^--ipc=host$/];

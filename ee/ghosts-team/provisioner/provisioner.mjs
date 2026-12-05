@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// ee/ghosts-team/provisioner/provisioner.mjs: the only thing on the VM that talks to the
+// container runtime. Under the ghostfleet Team License (ee/LICENSE).
+//
+//   node provisioner.mjs --config /etc/ghostfleet/provisioner.json
+//
+// It listens on ONE unix socket and nothing else. The socket's directory and mode are the
+// wall: only its own user and the Team server's group can connect, so another local user gets
+// EACCES from the kernel before a byte is read. A token is the second lock, so a mistake in one
+// does not open the door. docs/ghosts-team.md "1. The provisioner" is the contract.
+//
+// What a request can say is an id and a verb. The body must be empty (or `{}`), because a
+// caller that believes it can pass an image, a path or a flag should find out at once rather
+// than have it silently dropped. Every call, refused ones included, writes exactly one audit
+// line BEFORE the answer goes out, so a crash between the two leaves the line, not the answer.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import * as S from './spec.mjs';
+
+const VERBS = new Set(['create', 'start', 'stop', 'archive', 'delete']);
+const MAX_URL = 200, MAX_BODY = 64;
+
+const fail = (status, why) => Object.assign(new Error(why), { status });
+
+export function loadConfig(file) {
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error(`provisioner: cannot read the config ${file}: ${e.message}`); }
+  const abs = (k) => { const v = raw[k]; if (typeof v !== 'string' || !path.isAbsolute(v)) throw new Error(`provisioner: config '${k}' must be an absolute path`); return v; };
+  const c = {
+    socket: abs('socket'), tokenFile: abs('tokenFile'), stateDir: abs('stateDir'),
+    docker: raw.docker === undefined ? '/usr/bin/docker' : abs('docker'),
+    image: S.checkImage(raw.image),
+    limits: S.checkLimits(raw.limits),
+  };
+  return c;
+}
+
+// The token is read once, at start. A file that is not 64 hex characters stops the provisioner
+// rather than letting it run with a short or empty token that a guess would match.
+export function loadToken(file) {
+  const t = fs.readFileSync(file, 'utf8').trim();
+  if (!S.TOKEN_RE.test(t)) throw new Error(`provisioner: ${file} does not hold a 64-hex-character token`);
+  return Buffer.from(t);
+}
+
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime } = {}) {
+  const stateFile = path.join(cfg.stateDir, 'spaces.json');
+  const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
+  fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
+
+  let state;
+  try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { state = null; }
+  if (!state || typeof state !== 'object' || !state.spaces) state = { nextUid: S.UID_MIN, spaces: {} };
+  const save = () => {
+    const tmp = `${stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, stateFile);
+  };
+
+  const audit = (row) => fs.appendFileSync(auditFile, JSON.stringify({ ts: new Date(clock()).toISOString(), ...row }) + '\n', { mode: 0o600 });
+
+  // argv in, stdout out; never a shell. A runtime that fails says so in the error, which goes to
+  // the audit line's `why` cut short, and never to the caller beyond "the runtime refused".
+  const docker = runtime || ((args) => new Promise((resolve, reject) => {
+    execFile(cfg.docker, args, { timeout: 120000, maxBuffer: 1 << 20, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }, (err, out, errOut) => {
+      if (err) return reject(Object.assign(new Error(String(errOut || err.message).trim().slice(0, 300)), { runtime: true }));
+      resolve(String(out).trim());
+    });
+  }));
+
+  // One verb at a time: two creates for the same id racing each other must not both pass the
+  // "does it exist" check, and docker itself is not the place to find that out.
+  let chain = Promise.resolve();
+  const serial = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+
+  const record = (id) => (Object.hasOwn(state.spaces, id) ? state.spaces[id] : null);
+  async function address(id, rec) {
+    try {
+      const [running, ip] = (await docker(S.containerAddress(id, rec.uid))).split(' ');
+      return running === 'true' && /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? `${ip}:${S.GATE_PORT}` : null;
+    } catch { return null; }
+  }
+
+  // Undo what one create made, newest first, ignoring what was never made.
+  async function undo(steps) { for (const s of steps.reverse()) { try { await docker(s); } catch {} } }
+
+  async function runContainer(id, rec) {
+    await docker(S.networkCreate(id, rec.uid));
+    try { await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits)); }
+    catch (e) { await undo([S.networkRemove(id, rec.uid)]); throw e; }
+  }
+
+  const verbs = {
+    async create(id) {
+      if (record(id)) throw fail(409, 'that space already exists');
+      if (state.nextUid > S.UID_MAX) throw fail(507, 'no uids left');
+      const uid = state.nextUid;
+      const rec = { uid, token: crypto.randomBytes(32).toString('hex'), state: 'creating', created: clock(), archivedAt: null };
+      // The uid is spent before anything runs, so a create that fails halfway can never hand
+      // the same uid, and so the same host uid under userns-remap, to someone else.
+      state.nextUid = uid + 1; save();
+      const made = [];
+      try {
+        await docker(S.networkCreate(id, uid)); made.push(S.networkRemove(id, uid));
+        await docker(S.volumeCreate(id, uid)); made.push(S.volumeRemove(id, uid));
+        await docker(S.volumeInit(id, uid, cfg.image));
+        await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits)); made.push(S.containerRemove(id, uid));
+      } catch (e) { await undo(made); throw e; }
+      rec.state = 'running'; state.spaces[id] = rec; save();
+      return { status: 201, json: { id, state: 'running', uid, address: await address(id, rec), gateToken: rec.token } };
+    },
+    async start(id) {
+      const rec = record(id);
+      if (!rec) throw fail(404, 'no such space');
+      if (rec.state === 'archived') await runContainer(id, rec);
+      else await docker(S.containerStart(id, rec.uid));
+      rec.state = 'running'; rec.archivedAt = null; save();
+      return { status: 200, json: { id, state: 'running', address: await address(id, rec) } };
+    },
+    async stop(id) {
+      const rec = record(id);
+      if (!rec) throw fail(404, 'no such space');
+      if (rec.state === 'archived') return { status: 200, json: { id, state: 'archived', archivedAt: rec.archivedAt } };
+      await docker(S.containerStop(id, rec.uid));
+      rec.state = 'stopped'; save();
+      return { status: 200, json: { id, state: 'stopped' } };
+    },
+    async archive(id) {
+      const rec = record(id);
+      if (!rec) throw fail(404, 'no such space');
+      if (rec.state !== 'archived') {
+        await docker(S.containerRemove(id, rec.uid));
+        try { await docker(S.networkRemove(id, rec.uid)); } catch {}
+        rec.state = 'archived'; rec.archivedAt = clock(); save();
+      }
+      return { status: 200, json: { id, state: 'archived', archivedAt: rec.archivedAt } };
+    },
+    async delete(id) {
+      const rec = record(id);
+      if (!rec) throw fail(404, 'no such space');
+      try { await docker(S.containerRemove(id, rec.uid)); } catch {}
+      try { await docker(S.networkRemove(id, rec.uid)); } catch {}
+      await docker(S.volumeRemove(id, rec.uid));
+      delete state.spaces[id]; save();
+      return { status: 200, json: { id, state: 'absent' } };
+    },
+    async status(id) {
+      const rec = record(id);
+      if (!rec) throw fail(404, 'no such space');
+      return { status: 200, json: { id, state: rec.state, uid: rec.uid, address: rec.state === 'running' ? await address(id, rec) : null,
+                                    gateToken: rec.token, archivedAt: rec.archivedAt } };
+    },
+    async list() {
+      return { status: 200, json: { spaces: Object.entries(state.spaces).map(([id, r]) => ({ id, state: r.state, archivedAt: r.archivedAt })) } };
+    },
+  };
+
+  // Printable ASCII only and short, so a refused id cannot write a second line into the audit
+  // log or fill it.
+  const shown = (s) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, 40);
+
+  async function handle(req, res) {
+    const t0 = clock();
+    let verb = '?', id = '';
+    const answer = (status, json, why) => {
+      audit({ verb, id: shown(id), status, ms: clock() - t0, ...(why ? { why: String(why).slice(0, 300) } : {}) });
+      const body = JSON.stringify(json);
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), Connection: 'close' });
+      res.end(body);
+    };
+    try {
+      const url = String(req.url || '');
+      if (url.length > MAX_URL) { id = url; throw fail(414, 'url too long'); }
+      const m = /^\/v1\/spaces(?:\/([^/?#]*)(?:\/([a-z]+))?)?$/.exec(url);
+      if (!m) { id = url; throw fail(404, 'no such route'); }
+      verb = m[2] || (m[1] !== undefined ? 'status' : 'list');
+      id = m[1] === undefined ? '' : m[1];
+      // Before anything else that could vary by caller: the token. A wrong one costs the same
+      // time as a right one, and is answered before the id or the body are even looked at.
+      const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, ''));
+      if (got.length !== token.length || !crypto.timingSafeEqual(got, token)) throw fail(401, 'no valid token');
+      if (verb !== 'list' && !S.ID_RE.test(id)) throw fail(400, 'not an id');
+      const isRead = verb === 'status' || verb === 'list';
+      if (isRead ? req.method !== 'GET' : req.method !== 'POST') throw fail(405, `${verb} is ${isRead ? 'GET' : 'POST'}`);
+      if (!isRead && !VERBS.has(verb)) throw fail(404, 'no such verb');
+      const body = await new Promise((resolve, reject) => {
+        let n = 0; const chunks = [];
+        req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { reject(fail(400, 'a body is not accepted')); req.destroy(); } else chunks.push(c); });
+        req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8').trim()));
+        req.on('error', reject);
+      });
+      if (body !== '' && body !== '{}') throw fail(400, 'a body is not accepted: a request names an id and a verb, nothing else');
+      const r = await serial(() => verbs[verb](id));
+      return answer(r.status, r.json);
+    } catch (e) {
+      const status = e.status || 500;
+      const text = e.runtime ? 'the container runtime refused' : status === 500 ? 'internal error' : e.message;
+      return answer(status, { ok: false, text }, e.message);
+    }
+  }
+  return { handle, state: () => state, verbs };
+}
+
+// Listen on the socket. A stale socket from a previous run is removed; anything else at that
+// path (a file, a link) is refused rather than unlinked, since a provisioner told to listen on
+// /etc/passwd should not delete it. The umask covers the moment between bind and chmod.
+export async function listen(cfg, prov) {
+  try {
+    const st = fs.lstatSync(cfg.socket);
+    if (!st.isSocket()) throw new Error(`provisioner: ${cfg.socket} exists and is not a socket; refusing to replace it`);
+    fs.unlinkSync(cfg.socket);
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const server = http.createServer((req, res) => { prov.handle(req, res); });
+  server.headersTimeout = 10000; server.requestTimeout = 180000;
+  const old = process.umask(0o117);
+  try { await new Promise((resolve, reject) => { server.once('error', reject); server.listen(cfg.socket, resolve); }); }
+  finally { process.umask(old); }
+  fs.chmodSync(cfg.socket, 0o660);
+  return server;
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/provisioner.mjs')) {
+  const i = process.argv.indexOf('--config');
+  if (i < 0 || !process.argv[i + 1]) { console.error('usage: provisioner.mjs --config <file>'); process.exit(2); }
+  try {
+    const cfg = loadConfig(process.argv[i + 1]);
+    const prov = createProvisioner(cfg, { token: loadToken(cfg.tokenFile) });
+    const server = await listen(cfg, prov);
+    console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}`);
+    for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
+  } catch (e) { console.error(e.message); process.exit(1); }
+}
