@@ -519,7 +519,11 @@ and stays a need-you.
    None of them carries the callback.
 6. **Not the fleet-wide setting.** This is the owner's standing answer to one question, for one
    connection. It does not read, set or rely on "agents can approve tool calls", and
-   `fleet-answer` still refuses to approve a permission dialog for an agent, as before.
+   `fleet-answer` still refuses to approve a permission dialog for an agent, as before. For this
+   dialog it refuses every key to everyone (an agent, `--human-approved`, the phone): the general
+   reader knows it as a sign-in prompt (`lib/permission-dialog.mjs`, exit 13), and its refusal, the
+   phone's card and the inbox's line all say it is answered at the desk or by this switch. Only the
+   dispatcher's own three steps below send it a key.
 
 **Never blind.** The keys go the way `fleet-answer` sends them, to the session's own pane, and
 only after reading it:
