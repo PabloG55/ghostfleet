@@ -13825,7 +13825,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
   # stderr IS a terminal, and the worker's pane shows a ready composer so the send happens.
   FS="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$FS/home/.config/ghostfleet" "$FS/stub" "$FS/fleet"
   printf '#!/usr/bin/env bash\nprintf "❯ \\n"; sleep 120\n' > "$FS/stub/agent-here"
-  printf '#!/usr/bin/env bash\necho "fleet-send: → $3 (not delivered: the mod could not submit it — no command named /x)" >&2\nexit 1\n' > "$FS/stub/fleet-send"
+  printf '#!/usr/bin/env bash\necho "fleet-send: → ${@: -2:1} (not delivered: the mod could not submit it — no command named /x)" >&2\nexit 1\n' > "$FS/stub/fleet-send"
   chmod +x "$FS/stub/agent-here" "$FS/stub/fleet-send"
   git init -q -b main "$FS/repo" 2>/dev/null
   git -C "$FS/repo" config user.email t@t; git -C "$FS/repo" config user.name t
@@ -14095,10 +14095,10 @@ STUB
      "$(grep -cE '	w-upd	need-you	its initial prompt is waiting on a prompt in its pane.* — menu: Update available · 0\.166\.0 → 0\.167\.0' <<< "$ib" || true)"
   is "...and then that it was not delivered, and why" "1" \
      "$(grep -cE '	w-upd	failed	its initial prompt was not delivered — its pane is still on a prompt, and typing into it would answer it: menu: Update available' <<< "$ib" || true)"
-  is "a ready codex gets its brief, as before"       "1" "$(grep -c '^-s cfcuw w-ok brief for w-ok' <<< "$sent" || true)"
+  is "a ready codex gets its brief, as before"       "1" "$(grep -c '^-s cfcuw -- w-ok brief for w-ok' <<< "$sent" || true)"
   is "...and no row about it"                         "0" "$(grep -c 'w-ok' <<< "$ib" || true)"
   is "a prompt that clears: reported, then the brief goes" "1|1" \
-     "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw w-clear brief for w-clear' <<< "$sent" || true)")"
+     "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- w-clear brief for w-clear' <<< "$sent" || true)")"
   is "...and no failure for it"                       "0" "$(grep -c '	w-clear	failed' <<< "$ib" || true)"
   tmux -L cfcuw kill-server 2>/dev/null; rm -rf "${CU:?}"
 else
@@ -25655,10 +25655,105 @@ exec sleep 120
   is "the phone's toast gives the reason it did not arrive, not the why warning" \
      "did not reach w1: the pane never showed it|did not reach w1: the pane never showed it" \
      "$(wtoast "$(printf "fleet-send: no --why — 'w1' is told what to do.\nfleet-send: → w1 (not delivered: the pane never showed it)")")|$(wtoast 'fleet-send: → w1 (not delivered: the pane never showed it)')"
+
+  # ── FLAGS AFTER THE SESSION ────────────────────────────────────────────────
+  # The loop stopped at the session, so `<session> --why "<reason>" "<prompt>"` typed all three
+  # into the pane, with an empty Why line and exit 0. What was delivered is read off the pane
+  # itself: a composer that echoes nothing and appends each byte it is handed to a file.
+  printf '#!/bin/sh
+printf "────────────\n❯ \n────────────\n"
+stty -echo -icanon
+exec cat >> "%s"
+' "$WY/typed" > "$WY/recorder"
+  chmod +x "$WY/recorder"
+  tmux -u -L cfwhy new-session -d -s w3 -c "$WY/w1" "$WY/recorder" 2>/dev/null
+  sleep 0.4
+  # What the pane was handed by one send, newlines shown as `/`, paste brackets stripped.
+  wtyped() { sleep 0.3; tr '\r\n' '//' < "$WY/typed" | sed $'s/\033\\[20[01]~//g; s,/*$,,'; : > "$WY/typed"; }
+  : > "$WY/typed"
+  WS w3 --why 'the forecast must work' 'Try it now.' >/dev/null
+  is "--why after the session rides under the prompt" "Try it now.//Why: the forecast must work" "$(wtyped)"
+  WS --why 'the forecast must work' w3 'Try it now.' >/dev/null
+  is "...as it does ahead of it"                "Try it now.//Why: the forecast must work" "$(wtyped)"
+  WS w3 -- --why >/dev/null
+  is "after --, a flag word is the prompt"      "--why" "$(wtyped)"
+  WS w3 '--now is late' >/dev/null
+  is "a prompt that only starts with a flag word is a prompt" "--now is late" "$(wtyped)"
+  # The MCP door hands the prompt over behind its own `--`.
+  env -u TMUX HOME="$WY/home" CLAUDE_FLEET_DIR="$WY/fleet" CLAUDE_FLEET_SUBMIT_DELAY=0.1 node --input-type=module -e "
+    const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+    const p = m.plan('fleet_send', { session: 'w3', prompt: '--now' });
+    const { spawnSync } = await import('node:child_process');
+    spawnSync('$ROOT/bin/fleet-send', ['-s', 'cfwhy', ...p.args], { stdio: 'ignore' });" 2>/dev/null
+  is "an MCP fleet_send of exactly --now arrives verbatim" "--now" "$(wtyped)"
+  # The queue's drain re-runs fleet-send with the stored words, and unqueue is handed them too.
+  printf '1\x1f\x1f\x1f\x1f%s\n' "$(printf '%s' '--now' | base64)" > "$WY/fleet/cfwhy.w3.queue"
+  WS --dequeue w3 >/dev/null
+  is "...and so does one the queue's drain delivers" "--now" "$(wtyped)"
+  is "...and so does fleet_unqueue"             "--unqueue -- w3 --now" "$(wplan fleet_unqueue '{"session":"w3","prompt":"--now"}')"
+  # A value flag with no value used to be unreachable after the session; `shift 2` on one
+  # word shifts nothing, so it must not loop. Bounded, so a loop reads as a red and not a hang.
+  env -u TMUX HOME="$WY/home" CLAUDE_FLEET_DIR="$WY/fleet" "$ROOT/bin/fleet-send" -s cfwhy w3 --why >/dev/null 2>&1 & WHP=$!
+  i=0; while kill -0 "$WHP" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done
+  is "a flag with its value missing ends, it does not loop" "ended" \
+     "$(kill -0 "$WHP" 2>/dev/null && { kill "$WHP" 2>/dev/null; echo looping; } || echo ended)"
+  wait "$WHP" 2>/dev/null
+  is "the nag shows where --why goes"           "1" \
+     "$(grep -c 'fleet-send --why "<reason>" <session> "<prompt>"' <<< "$(WS w2 'Re-read the 81 renewals.')" || true)"
   tmux -L cfwhy kill-server 2>/dev/null
   rm -rf "${WY:?}"
 else
   skip "fleet-send --why" "tmux, git or node missing"
+fi
+
+group "fleet-send: one ghost's request to another says which ghost sent it, whatever its flags"
+# Live, a principal made a helper and asked it for a test with `fleet-send <helper> --why … "…"`:
+# no --reply-to, so no preamble, and the helper's chat drew the request, the flags in it and all,
+# as the OWNER's own message. A transcript keeps no sender, so the sender travels in the text, and
+# fleet-send knows it from $TMUX. Every row runs the real fleet-send from a session it believes
+# it is in ($TMUX built from the scratch server), into a pane that echoes what was pasted. And the
+# other direction holds as hard: a session on any other fleet, or one that is not a ghost, sends
+# exactly what it sent before.
+if command -v tmux >/dev/null 2>&1 && GS="$(mktemp -d "$TEST_RUNS.$$.gsend.XXXXXX")" && [ -d "$GS" ]; then
+  mkdir -p "$GS/fleet" "$GS/home/ghost" "$GS/home/today-reader" "$GS/plain"
+  echo '{}' > "$GS/home/ghost/.ghost.json"; echo '{}' > "$GS/home/today-reader/.ghost.json"
+  printf '#!/bin/sh\nprintf "────────────\\n❯ \\n────────────\\n"\nexec sleep 120\n' > "$GS/composer"; chmod +x "$GS/composer"
+  GSG=cf-gsend-ghosts; GSA=cf-gsend-acme
+  tmux -L $GSG kill-server 2>/dev/null; tmux -L $GSA kill-server 2>/dev/null
+  tmux -u -L $GSG new-session -d -x 400 -y 50 -s ghost -c "$GS/home/ghost" "$GS/composer" 2>/dev/null
+  tmux -u -L $GSG new-session -d -x 400 -y 50 -s w1 -c "$GS/plain" "$GS/composer" 2>/dev/null
+  tmux -u -L $GSA new-session -d -x 400 -y 50 -s ghost -c "$GS/home/ghost" "$GS/composer" 2>/dev/null
+  # A fresh target per row, so a pane holds one send: its own echo is all a row reads.
+  gfresh() { tmux -L $GSG kill-session -t "=$1" 2>/dev/null
+             tmux -u -L $GSG new-session -d -x 400 -y 50 -s "$1" -c "$2" "${3:-$GS/composer}" 2>/dev/null; sleep 0.3; }
+  gtmux() { local x; x="$(tmux -u -L "$1" display-message -p -t "=$2:" '#{socket_path},#{pid},#{session_id}' 2>/dev/null)"; printf '%s' "${x/\$/}"; }
+  GFS() { local sock="$1" from="$2"; shift 2
+          TMUX="$(gtmux "$sock" "$from")" CLAUDE_FLEET_DIR="$GS/fleet" CLAUDE_FLEET_SUBMIT_DELAY=0.1 "$ROOT/bin/fleet-send" "$@" >/dev/null 2>&1; }
+  gmarks() { grep -c 'comes from another agent (gsend-ghosts/ghost)' <<< "$(tmux -L $GSG capture-pane -p -J -t "=$1:" 2>/dev/null)" || true; }
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSG ghost today-reader --why "check the Today service" "Read the Today service once now"
+  g_after="$(gmarks today-reader)"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSG ghost --why "check the Today service" today-reader "Read the Today service once now"
+  g_first="$(gmarks today-reader)"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSG ghost --reply-to me today-reader "Read the Today service once now"
+  g_reply="$(gmarks today-reader)"
+  is "a ghost's request to another is marked as that ghost's: flags after the session, flags first, and --reply-to (once)" \
+     "1 1 1" "$g_after $g_first $g_reply"
+  # Queued behind a running turn: the queue keeps the body, so it keeps the mark too.
+  gfresh today-reader "$GS/home/today-reader" "printf 'esc to interrupt\n'; sleep 30"; GFS $GSG ghost today-reader "Read the Today service once now"
+  is "...and a request queued behind its turn keeps the mark" "1" \
+     "$(grep -c 'comes from another agent (gsend-ghosts/ghost)' <<< "$(cut -d$'\x1f' -f5 "$GS/fleet/$GSG.today-reader.queue" 2>/dev/null | base64 -d 2>/dev/null)" || true)"
+  # ...and taken back out, or the next send to today-reader delivers it first.
+  rm -f "$GS/fleet/$GSG.today-reader.queue"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSG w1 today-reader "Read the Today service once now"; g_plain="$(gmarks today-reader)"
+  gfresh master "$GS/plain"; GFS $GSG ghost master "Read the Today service once now"; g_tolead="$(gmarks master)"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSA ghost -s $GSG today-reader "Read the Today service once now"; g_away="$(gmarks today-reader)"
+  g_delivered="$(grep -c 'Read the Today service once now' <<< "$(tmux -L $GSG capture-pane -p -J -t =today-reader: 2>/dev/null)" || true)"
+  is "...never from a session that is no ghost, to one, or from another fleet, each delivered as before" \
+     "0 0 0 1" "$g_plain $g_tolead $g_away $g_delivered"
+  tmux -L $GSG kill-server 2>/dev/null; tmux -L $GSA kill-server 2>/dev/null
+  rm -rf "${GS:?}"
+else
+  skip "fleet-send between ghosts" "tmux missing"
 fi
 
 # ── 5z2. the acknowledgement handshake: what the worker heard ────────────────
@@ -36891,7 +36986,12 @@ fi
 #   confirmed its exact form, and refuses what keeps it safe; Allow once runs one call, Always
 #   lets that exact call through until it is taken back, Don't tells the ghost no; a ghost from
 #   before is guarded, every switch on, at the first read after a restart; a skill it wrote is
-#   listed by name, said in its chat, and removed with its folder.
+#   listed by name, said in its chat, and removed with its folder; a look at a teammate on this
+#   fleet runs, and one at another fleet or a session that is no ghost is held; a send to the
+#   team is read as fleet-send reads its flags, over fleet-send's own flag list;
+#   a ghost hands the one it makes a copy of what the owner allowed it, and nothing else: only
+#   to a ghost it made, in its first half hour, exactly what it holds, one audit line each, and
+#   the chat's set-up line and Edit say so.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"

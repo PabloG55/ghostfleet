@@ -1586,6 +1586,7 @@ var en_default = {
 	"ghosts.allow.empty": "Nothing yet. When {name} asks and you answer Always, it shows here.",
 	"ghosts.allow.host": "Reach {host}",
 	"ghosts.allow.call": "This one command ({what})",
+	"ghosts.allow.from": "from {name}",
 	"ghosts.allow.dropDone": "It asks again next time",
 	"ghosts.skills.title": "Skills",
 	"ghosts.skills.empty": "None yet. Say “learn this” in the chat and {name} keeps the steps as a skill.",
@@ -1628,6 +1629,7 @@ var en_default = {
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
 	"ghosts.event.setUp": "{from} set up {to}",
+	"ghosts.event.setUpWith": "{from} set up {to} · with access to {what}",
 	"ghosts.event.answered": "{from} answered {to}",
 	"ghosts.event.routine": "Routine activated · {when}",
 	"ghosts.event.routineBare": "Routine activated",
@@ -2823,6 +2825,7 @@ var es_default = {
 	"ghosts.allow.empty": "Nada todavía. Cuando {name} pregunte y respondas Siempre, aparece aquí.",
 	"ghosts.allow.host": "Entrar a {host}",
 	"ghosts.allow.call": "Este comando ({what})",
+	"ghosts.allow.from": "de {name}",
 	"ghosts.allow.dropDone": "La próxima vez vuelve a preguntar",
 	"ghosts.skills.title": "Habilidades",
 	"ghosts.skills.empty": "Ninguna todavía. Dile “aprende esto” en el chat y {name} guarda los pasos como una habilidad.",
@@ -2865,6 +2868,7 @@ var es_default = {
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
 	"ghosts.event.setUp": "{from} configuró a {to}",
+	"ghosts.event.setUpWith": "{from} configuró a {to} · con acceso a {what}",
 	"ghosts.event.answered": "{from} le respondió a {to}",
 	"ghosts.event.routine": "Rutina activada · {when}",
 	"ghosts.event.routineBare": "Rutina activada",
@@ -15673,7 +15677,7 @@ var PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 var RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 var ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
 var WHY = /\n\nWhy: ([^\n]+)\s*$/;
-var SETUP_WINDOW = 1800;
+var accessName = (x) => x.label || (x.kind === "http" ? x.host : x.kind === "program" ? x.program : toolWords(x.tool).app);
 function eventOf(m, next, { g, team }) {
 	const text = String(m.text || "");
 	if (m.role === "assistant") return isHeartbeatOk(text) ? null : void 0;
@@ -15693,10 +15697,17 @@ function eventOf(m, next, { g, team }) {
 	let p = RELAY.exec(text);
 	if (p) {
 		const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf("/") + 1);
-		if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) return t("ghosts.event.setUp", {
-			from,
-			to: g.name
-		});
+		if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < 1800) {
+			const got = [...new Set((g.guard?.allows || []).filter((x) => x.from === g.madeBy).map(accessName))];
+			return got.length ? t("ghosts.event.setUpWith", {
+				from,
+				to: g.name,
+				what: got.join(", ")
+			}) : t("ghosts.event.setUp", {
+				from,
+				to: g.name
+			});
+		}
 		const why = (WHY.exec(text)?.[1] || "").trim().replace(/[.!]+$/, "").slice(0, 90);
 		const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
 		return what ? t("ghosts.event.asked", {
@@ -16007,6 +16018,7 @@ function Ghosts({ id }) {
 			ghost: form.ghost,
 			current: ghosts.find((x) => x.slug === form.ghost.slug),
 			project: data?.project,
+			team: ghosts,
 			working: ghosts.find((x) => x.slug === form.ghost.slug)?.status === "working",
 			onClose: () => setForm(null),
 			onDone: done,
@@ -16774,7 +16786,7 @@ var TABS = [
 	"guard",
 	"routines"
 ];
-function GhostForm({ ghost, current, project, working = false, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, onClose, onDone, onChanged }) {
 	const fleet = useFleet();
 	const g = current || ghost;
 	const [name, setName] = d(ghost.name);
@@ -17269,9 +17281,13 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 											class: "ghost-routines",
 											children: allows.map((x) => {
 												const line = allowWords(x);
+												const by = x.from ? team.find((a) => a.slug === x.from)?.name || x.from : null;
 												return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
 													class: "ghost-routine-line",
-													children: line
+													children: [line, by ? /* @__PURE__ */ u("span", {
+														class: "muted",
+														children: [" · ", t("ghosts.allow.from", { name: by })]
+													}) : null]
 												}), /* @__PURE__ */ u(Btn, {
 													kind: "ghost-drop",
 													"aria-label": t("ghosts.routines.dropOne", { line }),

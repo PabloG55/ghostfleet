@@ -539,6 +539,85 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [own.map(() => 'runs'), notOwn.map(() => 'held'), 'held'], [own, notOwn, answers]);
   }
   {
+    // READING THE TEAM. Live, a principal asked a helper it had just made for a test and read the
+    // answer with `fleet-read <helper> 2>&1 | tail -30`, and the owner got a box asking whether one
+    // of their ghosts could look at another. A look at a ghost of this home, on this fleet, runs;
+    // another fleet, a session that is no ghost, a word read as it runs, and anything fleet-read
+    // itself would refuse stay held. The same for the fleet's MCP tools, by their arguments.
+    await switchesTo(SW4);
+    const one = async ([t, i]) => { const r = call(AM, t, i); await sayNo(AM); return r; };
+    const team = [];
+    for (const c of [
+      ['Bash', { command: 'fleet-read steady-heron 2>&1 | tail -30' }],
+      ['Bash', { command: 'fleet-read --json steady-heron --limit 5' }], ['Bash', { command: 'fleet-read steady-heron 3' }],
+      ['Bash', { command: `fleet-read ${AM}` }], ['Bash', { command: 'fleet-list' }], ['Bash', { command: 'fleet-list | grep heron' }],
+      ['mcp__ghostfleet__fleet_read', { session: 'steady-heron', n: 2 }], ['mcp__ghostfleet__fleet_history', { session: 'steady-heron' }],
+      ['mcp__ghostfleet__fleet_list', {}],
+    ]) team.push(await one(c));
+    const notTeam = [];
+    for (const c of [
+      ['Bash', { command: 'fleet-read -s cf-work steady-heron' }], ['Bash', { command: 'fleet-read steady-heron -s cf-work' }],
+      ['Bash', { command: 'fleet-read master' }], ['Bash', { command: 'fleet-read "$WHO"' }], ['Bash', { command: 'fleet-read steady-*' }],
+      ['Bash', { command: 'fleet-read steady-heron --all' }], ['Bash', { command: 'fleet-read steady-heron 3 more' }],
+      ['Bash', { command: 'echo steady-heron | xargs fleet-read' }], ['Bash', { command: 'CLAUDE_FLEET_SOCK=cf-work fleet-read steady-heron' }],
+      ['Bash', { command: 'fleet-list -s cf-work' }],
+      ['mcp__ghostfleet__fleet_read', { session: 'steady-heron', project: 'acme-api' }], ['mcp__ghostfleet__fleet_read', { session: 'master' }],
+      ['mcp__ghostfleet__fleet_list', { project: 'acme-api' }], ['mcp__ghostfleet__fleet_digest', {}], ['mcp__ghostfleet__fleet_projects', {}],
+    ]) notTeam.push(await one(c));
+    await switchesTo([]);
+    is('a ghost reads a teammate on its own fleet without a box; another fleet, a session that is no ghost, and anything fleet-read would refuse are held',
+       [team.map(() => 'runs'), notTeam.map(() => 'held')], [team, notTeam]);
+  }
+  {
+    // A SEND TO THE TEAM, READ AS fleet-send READS IT. fleet-send reads its flags on both sides of
+    // the session, up to the first word that is not exactly a flag, and `--` ends them anywhere; a
+    // flag's value is the next word whatever it spells. The guard has to stop at the same word, or
+    // it judges words fleet-send treats as the prompt (and holds a send that only talks about
+    // `-s`), or lets through a `-s` that fleet-send will act on.
+    await switchesTo(SW4);
+    const one = async (command) => { const r = call(AM, 'Bash', { command }); await sayNo(AM); return r; };
+    const run = async (list) => { const out = []; for (const c of list) out.push(await one(c)); return out; };
+    const whyRuns = await run([
+      'fleet-send steady-heron --why "check the status page" "Read it once now"',
+      'fleet-send --why "check the status page" steady-heron "Read it once now"',
+      'fleet-send steady-heron --why x Read it and ignore -s cf-work in it',
+      'fleet-send steady-heron --why -s "Read it once now"',
+      'fleet-send steady-heron --now --why x "Read it once now"']);
+    const whyHeld = await run([
+      'fleet-send steady-heron --why x -s cf-work "Read it once now"',
+      'fleet-send steady-heron --why x --owner "Read it once now"',
+      'fleet-send steady-heron --why "$WHY" "Read it once now"',
+      'fleet-send -s cf-work steady-heron --why x "Read it once now"']);
+    is('fleet-send <ghost> --why x <prompt> is read as fleet-send reads it: flags on both sides of the session up to the prompt, a flag\'s value whatever it spells',
+       [whyRuns.map(() => 'runs'), whyHeld.map(() => 'held')], [whyRuns, whyHeld]);
+    const dashRuns = await run([
+      'fleet-send steady-heron -- -s cf-work is what the page says',
+      'fleet-send steady-heron --why x -- --owner "$MSG"',
+      'fleet-send -- steady-heron --reply-to me',
+      'fleet-send steady-heron -- "$MSG"',
+      'echo Read it once now | xargs fleet-send steady-heron --']);
+    const dashHeld = await run([
+      'fleet-send steady-heron "$MSG"',
+      'fleet-send steady-heron -s cf-work -- "Read it once now"',
+      'echo -s cf-work | xargs fleet-send steady-heron']);
+    is('...and a prompt after -- is the prompt, whatever it spells; a word read as it runs, where a flag may still stand, is held',
+       [dashRuns.map(() => 'runs'), dashHeld.map(() => 'held')], [dashRuns, dashHeld]);
+    await switchesTo([]);
+    // The flags it walks are fleet-send's own, read out of the loop itself: a flag added to one
+    // and not the other is a word the guard reads as the session or the prompt.
+    const GG = await import(pathToFileURL(path.join(RT, 'lib/ghost-guard.mjs')).href);
+    // The source's, not the runtime's: this runtime's fleet-send is the stub that writes sends down.
+    const loop = (read(path.join(root, 'bin/fleet-send')) || '').split('\n');
+    const from = loop.findIndex(l => /^SESSION=""; HAVE_SESSION=0/.test(l)), to = loop.findIndex((l, i) => i > from && /^done$/.test(l));
+    const labels = { value: [], bare: [] };
+    for (const l of loop.slice(from, to)) {
+      const m = /^\s+(-[-a-z]+)\)\s.*?(shift 2 \|\| shift|shift)\s*;;\s*$/.exec(l);
+      if (m) labels[m[2] === 'shift' ? 'bare' : 'value'].push(m[1]);
+    }
+    is('...over the same flags bin/fleet-send\'s loop has, each taking a value or not as it does',
+       [[...labels.value].sort(), [...labels.bare].sort()], [[...GG.SEND_FLAGS.value].sort(), [...GG.SEND_FLAGS.bare].sort()]);
+  }
+  {
     // A rule in the owner's words: the ghost is asked to make it exact, proposes that form, and it
     // holds nothing until the owner confirms it. Every switch is off, so only the rule can hold.
     const n0 = notesTo(AM).length;
@@ -625,6 +704,74 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...Remove deletes its folder and nothing else, and the ghost is told not to make it again',
        [404, 200, false, true, [], true], [bad.status, rm.status, fs.existsSync(SK), fs.existsSync(path.join(GH, AM, '.claude/skills')), g2?.skills ?? null,
         notesTo(AM).slice(n0).some(l => /removed your skill "Today service"/.test(l))]);
+  }
+  {
+    // HANDING ACCESS TO A GHOST IT MAKES. Live, a principal the owner let read their Today service
+    // made a helper to read it every night, and the helper's first call put a new box in front of
+    // the owner for a service they had already approved. The maker hands the helper a copy of what
+    // the owner allowed IT, and nothing else: only to a ghost it made, only in its first half hour,
+    // only exactly what it holds. The server decides from who asks (fleet-ghost's session), the
+    // copy is the helper's own, marked from its maker, and the owner takes it back in Edit.
+    await switchesTo(SW4);
+    const TODAY = ['WebFetch', { url: 'http://127.0.0.1:8899/today', prompt: 'What is due today?' }];
+    call(AM, ...TODAY);
+    await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: openHolds(AM).at(-1)?.id, answer: 'always' });
+    const aid = (meta(AM)?.guard?.allows || []).find(x => x.kind === 'http' && x.path === '/today')?.id ?? null;
+    // The maker's skill that uses it is what the owner knows it by.
+    const SK = path.join(GH, AM, '.claude/skills/today-service');
+    fs.mkdirSync(SK, { recursive: true });
+    fs.writeFileSync(path.join(SK, 'SKILL.md'), '---\nname: today-service\ndescription: Reads what is due from the Today service.\n---\n\nGET http://127.0.0.1:8899/today with the key.\n');
+    const handRows = () => (read(path.join(tmp, 'audit.jsonl')) || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } })
+      .filter(a => a.verb === 'ghost_hand' && a.result === 'ran');
+    const h0 = handRows().length;
+    const listed = ghostCli(['allows'], AM), listedTool = await ghostTool({ action: 'allows' }, AM);
+    const TR = 'today-reader';
+    const made = ghostCli(['new', '--name', 'Today Reader', '--about', 'Reads the Today service every night',
+      '--role', 'Each night read GET http://127.0.0.1:8899/today and tell the owner what is due.', '--hand', aid], AM);
+    const copy = (meta(TR)?.guard?.allows || []).find(x => x.from === AM) || null;
+    // ...and the screen reads it with its mark, which is what draws "from Amber Otter" in Edit and
+    // "with access to Today service" in the chat.
+    const shown = (((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === TR)?.guard?.allows || []).map(x => [x.from ?? null, x.label ?? null]);
+    is('a ghost hands the one it makes a copy of what the owner allowed it: listed with its id, marked from its maker, named by its skill, and the call runs with no box',
+       [true, true, 0, true, { kind: 'http', method: 'GET', host: '127.0.0.1:8899', path: '/today', from: AM, label: 'Today service' }, true, [[AM, 'Today service']], 'runs'],
+       [listed.out.includes(aid), listedTool.includes(aid), made.code, /handed Today Reader: GET 127\.0\.0\.1:8899\/today/.test(made.out),
+        copy && (({ id, at, ...x }) => x)(copy), !!copy && copy.id !== aid, shown, call(TR, ...TODAY)]);
+    await sayNo(TR);
+    const lacks = ghostCli(['hand', TR, 'abcdef1234'], AM);
+    const lacksForm = ghostCli(['hand', TR, '--method', 'POST', '--host', '127.0.0.1:8899', '--path', '/orders'], AM);
+    const fromShell = ghostCli(['hand', TR, aid]);
+    is('...what the owner never allowed the maker is refused, and so is a hand-over nobody\'s session asked for',
+       [[true, true], [true, true], [true, true], 1],
+       [[lacks.code !== 0, /not something the owner allowed/.test(lacks.err)], [lacksForm.code !== 0, /never allowed .* exactly that/.test(lacksForm.err)],
+        [fromShell.code !== 0, /only a ghost hands over/.test(fromShell.err)], (meta(TR)?.guard?.allows || []).length]);
+    const wider = [['--method', 'GET', '--host', '127.0.0.1:8899', '--path', '/*'], ['--method', '*', '--host', '127.0.0.1:8899', '--path', '/today'],
+      ['--method', 'GET', '--host', '127.0.0.1', '--path', '/today']].map(f => ghostCli(['hand', TR, ...f], AM));
+    is('...a broader rule than the one it holds is refused', [[true, true], [true, true], [true, true], 1],
+       [...wider.map(r => [r.code !== 0, /never allowed .* exactly that/.test(r.err)]), (meta(TR)?.guard?.allows || []).length]);
+    const notMine = ghostCli(['hand', 'quiet-tern', aid], AM), notMineTool = await ghostTool({ action: 'hand', ghost: 'steady-heron', id: aid }, AM);
+    const backwards = ghostCli(['hand', AM, copy?.id ?? 'x'], TR);
+    is('...a hand-over to a ghost it did not make is refused, through the command and the tool alike',
+       [[true, true], true, [true, true], 0, 0],
+       [[notMine.code !== 0, /did not make Quiet Tern/.test(notMine.err)], /did not make Steady Heron/.test(notMineTool),
+        [backwards.code !== 0, /did not make Amber Otter/.test(backwards.err)],
+        (meta('quiet-tern')?.guard?.allows || []).filter(x => x.from).length, (meta('steady-heron')?.guard?.allows || []).filter(x => x.from).length]);
+    const inTime = ghostCli(['hand', TR, aid], AM);
+    fs.writeFileSync(path.join(GH, TR, '.ghost.json'), JSON.stringify({ ...meta(TR), created: Math.floor(Date.now() / 1000) - 31 * 60 }));
+    const late = ghostCli(['hand', TR, aid], AM);
+    is('...in its first half hour it may (a second copy is not made), and after it, not at all',
+       [0, true, [true, true], 1], [inTime.code, /already has it/.test(inTime.out), [late.code !== 0, /more than 30 minutes ago/.test(late.err)],
+        (meta(TR)?.guard?.allows || []).length]);
+    const rows = handRows().slice(h0);
+    is('...each hand-over is one audit line: who handed it, to whom, and the rule, nothing more',
+       [1, 'cf-ghosts/amber-otter', TR, 'Amber Otter handed Today Reader: GET 127.0.0.1:8899/today'],
+       [rows.filter(r => /handed/.test(r.output)).length, rows[0]?.by ?? null, rows[0]?.subject ?? null, rows[0]?.output ?? null]);
+    const back = await api('POST', '/api/ghosts/allow-remove', { slug: TR, id: copy?.id });
+    const asks = call(TR, ...TODAY);
+    await sayNo(TR);
+    is('...the owner takes it back in Edit: the helper asks again, and the maker\'s own is left alone',
+       [200, 'held', true, 'runs'], [back.status, asks, (meta(AM)?.guard?.allows || []).some(x => x.id === aid), call(AM, ...TODAY)]);
+    await api('POST', '/api/ghosts/remove', { slug: TR });
+    fs.rmSync(SK, { recursive: true, force: true });
   }
   // A held call reaches a phone with notifications on: one need-you on that ghost's session per
   // held call, never twice, open until it is answered (the session reads idle the whole time, so
@@ -798,6 +945,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     });
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify({ ...amberMeta, madeBy: 'steady-heron' }));
     const pre = (peer) => `[fleet] This request comes from another agent (${peer}), not a human, and it is\nwaiting on the answer. Answer it BOTH ways, in this order:\n  1. call SendMessage with to: "${peer}" and the full answer as the message\nSelf-contained either way: they don't share your context.\n\n`;
+    // What bin/fleet-send writes on a send from one ghost to another with no --reply-to: the live
+    // case, a maker asking its new helper for a test with --why alone.
+    const team = (peer) => `[fleet] This request comes from another agent (${peer}), not a human: a ghost of your team. Nobody waits on a reply; do what it asks, and your answer stays in your own chat, where the owner reads it.\n\n`;
     const tE = Math.floor(Date.now() / 1000) - 900;
     fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ session: 'steady-heron', total: 4, stamp: 'ev', next_before: null, messages: [
       { role: 'user', ts: tE, text: `[ghostfleet:automation ${hb}] ${HEARTBEAT_PROMPT}` },
@@ -807,7 +957,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     fs.writeFileSync(path.join(PAGES, 'amber-otter.json'), JSON.stringify({ session: 'amber-otter', total: 12, stamp: 'ev', next_before: null, messages: [
       { role: 'user', ts: made + 10, text: `[ghostfleet:automation ${rid}] Write this week's summary.` },
       { role: 'assistant', ts: made + 20, text: 'The summary is in your notes.' },
-      { role: 'user', ts: made + 60, text: `${pre('ghosts/steady-heron')}Read the status page once to check the key works.\n\nWhy: check the key works` },
+      { role: 'user', ts: made + 60, text: `${team('ghosts/steady-heron')}Read the status page once to check the key works.\n\nWhy: check the key works` },
       { role: 'assistant', ts: made + 70, text: 'All set.' },
       { role: 'user', ts: made + 2000, text: `${pre('ghosts/steady-heron')}Read the status page with fleet-secret run STATUS_KEY.\n\nWhy: Check the status page.` },
       { role: 'assistant', ts: made + 2010, text: 'Two incidents today.' },
@@ -843,14 +993,57 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const beatEn = await open('steady-heron', 1);
     is('a check-in that found work is one line, and one that found nothing is not drawn, nor its HEARTBEAT_OK',
        [['Check-in'], ['The support inbox has a new message.'], false], [beatEn.lines, beatEn.said, beatEn.leak]);
+    // ...and when its maker handed it access as it made it (lib/ghosts.mjs handOver), the set-up line
+    // says what came with it, by the name the owner knows: the maker's skill's, or else the host.
+    // Edit lists that allow under Always allowed, marked as its maker's, where it is taken back.
+    const handed = (label) => ({ id: 'a1b2c3d4e5', at: made + 30, kind: 'http', method: 'GET', host: '127.0.0.1:8899', path: '/today',
+      from: 'steady-heron', ...(label ? { label } : {}) });
+    const withAllows = async (allows) => {
+      fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify({ ...amberMeta, madeBy: 'steady-heron', guard: { ...(amberMeta.guard || {}), allows } }));
+      await browser.evaluate(() => location.reload());
+      await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+      return open('amber-otter', 5);
+    };
+    const setUpLine = (e) => e.lines.find(l => /set up|configuró/.test(l)) ?? null;
+    const byHost = setUpLine(await withAllows([handed(null)]));
+    const bySkill = setUpLine(await withAllows([handed('Today service')]));
+    const editAllows = async () => {
+      await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+      await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-pane-guard .ghost-routine-line')), 8000);
+      return browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-routine-line')].map(x => x.textContent.replace(/\s+/g, ' ').trim()));
+    };
+    const closeAll = async () => { for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
+      await browser.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))); await sleep(300); } };
+    // The pictures of both, at a phone's width and a desk's: GHOSTS_SHOTS only.
+    const both = async (name, show) => {
+      if (!process.env.GHOSTS_SHOTS) return;
+      for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
+        await sleep(500); await show(); await atRest(); await shot(`${tag}-${name}`);
+      }
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+    };
+    await both('set-up-with-access', () => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .chat p.event')]
+      .find(p => /with access/.test(p.textContent))?.scrollIntoView({ block: 'center' })));
+    const editEn = await editAllows();
+    await both('edit-handed-allow', async () => {});
+    await closeAll();
+    is('a set-up line says the access its maker handed it, by the skill\'s name or else the host, and Edit marks it as its maker\'s',
+       ['Steady Heron set up Amber Otter · with access to 127.0.0.1:8899', 'Steady Heron set up Amber Otter · with access to Today service',
+        ['Open 127.0.0.1:8899/today · from Steady Heron']], [byHost, bySkill, editEn]);
     const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
     await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
     const beatEs = await open('steady-heron', 1);
     const amberEs = await open('amber-otter', 5);
-    is('...and in Spanish', [['Chequeo'], `Rutina activada · ${at}`, 'Steady Heron configuró a Amber Otter', 'Steady Heron le pidió a Amber Otter check the status page',
-                              'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter'],
-       [beatEs.lines, ...amberEs.lines.map(l => l.replace(/^Rutina activada · .*?(\d\d:\d\d)$/, 'Rutina activada · $1'))]);
+    const editEs = await editAllows();
+    await closeAll();
+    is('...and in Spanish', [['Chequeo'], `Rutina activada · ${at}`, 'Steady Heron configuró a Amber Otter · con acceso a Today service', 'Steady Heron le pidió a Amber Otter check the status page',
+                              'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter', ['Abrir 127.0.0.1:8899/today · de Steady Heron']],
+       [beatEs.lines, ...amberEs.lines.map(l => l.replace(/^Rutina activada · .*?(\d\d:\d\d)$/, 'Rutina activada · $1')), editEs]);
     await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify(amberMeta));

@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 78caf1ee6913
+// CLIENT-HASH: 7619d43a8d1d
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -588,9 +588,13 @@
 // reply, with the old gaps on a busy machine; the machine answers its requests as before.
 // v148 is staging's v136 on top of v147: the unbroken read-aloud from staging, Ghosts and its
 // motion from here. A phone on either runs the half it has until it is relaunched.
+// v149: a helper's chat says which ghost set it up and the access that came with it ("Ghost set
+// up Today Reader · with access to Today service"), and Edit marks an allow its maker handed it. A
+// phone on v148 draws that set-up line without the access until it is relaunched.
 // v148 (Ghosts for companies' branch): a server that offers Ghosts only names it (fixedMode) and keeps an admin's pages (extra.keep).
-// v149 is both v148s: the unbroken read-aloud from staging, and a server that offers Ghosts only.
-const VERSION = 'ghostfleet-v149';
+// v149 (Ghosts for companies' branch) is both v148s: the unbroken read-aloud from staging, and a server that offers Ghosts only.
+// v150 is both v149s: a helper's set-up line and its handed access, and a server that offers Ghosts only.
+const VERSION = 'ghostfleet-v150';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
