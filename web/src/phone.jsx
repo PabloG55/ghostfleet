@@ -18,6 +18,7 @@ import { unbind } from '../ui/agent.js';
 import { t } from '../ui/i18n.js';
 import { phoneAdapter } from './adapter.js';
 import { Lock } from './lock.jsx';
+import * as lc from './listcache.js';
 // The same stylesheets as the team app, in its order (ee/team/web/src/main.jsx), less its own.
 // brand/ is not in the npm package, so its tokens are bundled into phone.css rather than linked.
 // The fonts are vendored (web/fonts/fonts.css, linked from index.html), and so is xterm's CSS.
@@ -84,15 +85,34 @@ function PushOffer() {
   );
 }
 
+// LAST TIME'S LIST, UNTIL THIS TIME'S LANDS (listcache.js). The first read after an unlock is the
+// slowest the app makes, so the page paints the list this phone saw last, opened with a key only a
+// live session is given, and says in the top bar how old it is. The top bar's height is the menu
+// button's, so the line comes and goes without moving the list under a thumb. Every fresh list is
+// sealed for next time; the key is forgotten when the app locks.
+function AsOfLast({ at }) {
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  return <span class="muted small as-of" role="status" data-refreshing>{s < 60 ? t('skel.asOfNow') : t('skel.asOf', { n: Math.round(s / 60) })}</span>;
+}
+
 function Phone() {
   const fleet = useFleet();
-  const { data, error } = usePoll(() => fleet.projects(), 5000, []);
+  const { data, error } = usePoll(async () => {
+    const d = await fleet.projects();
+    lc.seal(d).catch(() => {});
+    return d;
+  }, 5000, []);
+  const [last, setLast] = useState(null);
+  useEffect(() => { let live = true; lc.open().then((x) => { if (live && x) setLast(x); }, () => {}); return () => { live = false; }; }, []);
   const okAt = useRef(0);
   useEffect(() => { if (data) okAt.current = Date.now(); }, [data]);
   useEffect(() => { push.sync(); }, []);
+  const shown = data || last?.data;
+  const old = !data && last ? last.at : 0;
   return (
-    <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={data?.projects} hosts={data?.hosts}
-              frame={{ banner: <><Bar error={error} okAt={okAt.current} /><PushOffer /></> }} />
+    <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
+              frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
+                       topEnd: old ? () => <AsOfLast at={old} /> : undefined }} />
   );
 }
 
@@ -102,6 +122,7 @@ function Root() {
   const [ver, setVer] = useState(0);          // a new session is a new app: nothing kept from the last one
   const lock = () => {
     api.clearToken();
+    lc.drop();
     unbind();
     setLocked(true);
   };
