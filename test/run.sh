@@ -7822,7 +7822,12 @@ if command -v node >/dev/null 2>&1; then
   # each capture's own, read from it by signinDialog above.
   #   BOTH LOCALES: a glyph in a C-locale regex is three bytes (CLAUDE.md), and "❯", "—", "╌" and
   # "│" are what this prompt is read by. The list rows name the captures that disagree.
-  sg_caps="claude-permission-mcp-signin-56col.txt claude-permission-mcp-signin-connector.txt claude-permission-mcp-signin-grown-100x33-yes.txt claude-permission-mcp-signin-grown-100x33.txt claude-permission-mcp-signin-grown-100x36.txt claude-permission-mcp-signin-grown-100x44.txt claude-permission-mcp-signin-grown-220x30.txt claude-permission-mcp-signin-other.txt claude-permission-mcp-signin-yes.txt claude-permission-mcp-signin.txt"
+  #   AND CUT OFF BY THE PANE, which is how a detached session (80×24 until a client attaches) shows
+  # it. The cut captures used to read as no dialog at all, so fleet-answer sent Down and Enter, the
+  # keys that approve it. They are a sign-in too now, one with no server, tool or callback, since
+  # those are out of sight: nothing in any copy that leaves the detector comes from the pane, which
+  # may still show part of the callback (at 80 and 220 columns, and all of it at 30x50).
+  sg_caps="claude-permission-mcp-signin-56col.txt claude-permission-mcp-signin-connector.txt claude-permission-mcp-signin-cut-220x24.txt claude-permission-mcp-signin-cut-30x24.txt claude-permission-mcp-signin-cut-56x24.txt claude-permission-mcp-signin-cut-80x24.txt claude-permission-mcp-signin-grown-100x33-yes.txt claude-permission-mcp-signin-grown-100x33.txt claude-permission-mcp-signin-grown-100x36.txt claude-permission-mcp-signin-grown-100x44.txt claude-permission-mcp-signin-grown-220x30.txt claude-permission-mcp-signin-other.txt claude-permission-mcp-signin-short-30x50.txt claude-permission-mcp-signin-yes.txt claude-permission-mcp-signin.txt"
   sgj() { LC_ALL="$1" node "$PD" --fingerprint < "$ROOT/test/fixtures/$2" 2>/dev/null \
             | jq -r 'if . == null then "null" else [.kind, ((.signin // false) | tostring), ([.options[] | "\(.n)=\(.label)"] | join(",")), .server, .command] | join("|") end' 2>/dev/null; }
   sgu="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
@@ -7837,6 +7842,15 @@ if command -v node >/dev/null 2>&1; then
     is "...and there were captures to ask"       "1" "$([ "$sgn" -ge 100 ] && echo 1 || echo 0)"
     sgbad=''; sgleak=''
     for f in $sg_caps; do
+      case "$f" in *-cut-*|*-short-*)
+        sum="$(sgj "$loc" "$f")"; ask="$(LC_ALL="$loc" node "$PD" --ask < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+        out="$(LC_ALL="$loc" node "$PD" --text 1 < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+        case "$sum" in "permission|true|=No,=Yes||") ;; *) sgbad="$sgbad $f:summary" ;; esac
+        case "$ask" in "permission · an MCP server's sign-in, too big for the pane to show whole so its server is not read, answered only by the owner at the desk") ;; *) sgbad="$sgbad $f:ask" ;; esac
+        case "$out" in *"which server, and the callback it was given, are not read."*'Settings → Connected apps → "Approve its sign-in prompt".') ;; *) sgbad="$sgbad $f:printout" ;; esac
+        case "$sum$ask$out" in *code=*|*state=*|*callback_url*|*localhost*|*06ad2fd1*|*vNp57SqW*|*acme_stub*) sgleak="$sgleak $f" ;; esac
+        continue ;;
+      esac
       cb="$(sdk "$f" callback)"; c="$(sed -nE 's/.*[?&]code=([^&]*).*/\1/p' <<< "$cb")"; s="$(sed -nE 's/.*[?&]state=([^&]*).*/\1/p' <<< "$cb")"
       sum="$(sgj "$loc" "$f")"; ask="$(LC_ALL="$loc" node "$PD" --ask < "$ROOT/test/fixtures/$f" 2>/dev/null)"
       out="$(LC_ALL="$loc" node "$PD" --text 1 < "$ROOT/test/fixtures/$f" 2>/dev/null)"
@@ -7849,6 +7863,16 @@ if command -v node >/dev/null 2>&1; then
     is "$loc: each is a permission prompt, No and Yes with no number, its server, its redacted callback" "" "$sgbad"
     is "...and no code or state of theirs in the JSON, the ask line or the printout" "" "$sgleak"
   done
+  # The other direction of the cut rows' leak check: those panes DO carry the callback, so a reading
+  # that quoted the pane would be caught by it, and the empty list above is the reading's own doing.
+  sgv=0; for f in cut-80x24 cut-220x24 short-30x50; do
+    grep -q 'code=code_06ad' "$ROOT/test/fixtures/claude-permission-mcp-signin-$f.txt" && grep -q 'state=vNp57SqW' "$ROOT/test/fixtures/claude-permission-mcp-signin-$f.txt" && sgv=$((sgv + 1))
+  done
+  is "...and three of the cut captures do show a code and a state on the pane" "3" "$sgv"
+  # The phone drew the shortened heading's form as a menu, two number keys the prompt ignores.
+  is "30x50, the heading shortened: a sign-in to the phone, not a menu of 1=No and 2=Yes" "permission|true|=No,=Yes|true" \
+     "$(node "$PD" --fingerprint < "$ROOT/test/fixtures/claude-permission-mcp-signin-short-30x50.txt" 2>/dev/null \
+        | jq -r '[.kind, ((.signin // false) | tostring), ([.options[] | "\(.n)=\(.label)"] | join(",")), ((.cut // false) | tostring)] | join("|")' 2>/dev/null)"
   # The highlight is not a different prompt, another server is, and so is another sign-in to the same one.
   sgf() { node "$PD" --fingerprint < "$ROOT/test/fixtures/$1" 2>/dev/null | jq -r '.fingerprint' 2>/dev/null; }
   is "the phone's fingerprint: the same with Yes highlighted" "$(sgf claude-permission-mcp-signin.txt)" "$(sgf claude-permission-mcp-signin-yes.txt)"
@@ -8311,6 +8335,41 @@ SH
   # The other direction: this replay does see a key when one is sent, so the 0s above are a count.
   tmux -L cfansdlg send-keys -t s1 x
   is "...and the pane does report a key that reaches it" "1" "$(sleep 0.3; fa_keyed s1)"
+  # CUT OFF BY THE PANE, at the size it was captured at. A detached session is 80×24 until a client
+  # attaches, and the top of this prompt does not fit: the tool's name and "callback_url:" are what is
+  # dropped, so fleet-answer used to find no dialog and pass --check (rc 0) and the keys that approve.
+  # Drawn with its trailing newline dropped, so a capture as tall as the pane does not scroll its own
+  # top line away. Both locales, since the glyphs the cut form is read by are multi-byte.
+  cat > "$FA/onekeyfit.sh" <<'SH'
+#!/usr/bin/env bash
+clear; printf '%s' "$(cat "$1")"; IFS= read -rsn1 k; clear; printf 'A KEY ARRIVED\n'; sleep 600
+SH
+  chmod +x "$FA/onekeyfit.sh"
+  fau="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
+  [ -n "$fau" ] || skip "the cut sign-in prompt in a UTF-8 locale" "a UTF-8 locale is not available here"
+  fa_cut() { tmux -L cfansdlg kill-session -t "$1" 2>/dev/null
+    tmux -L cfansdlg new-session -d -s "$1" -x "$3" -y "$4" "$FA/onekeyfit.sh $ROOT/test/fixtures/$2" 2>/dev/null
+    local i=0; while [ "$i" -lt 60 ] && ! grep -q 'Esc to cancel' <<< "$(tmux -L cfansdlg capture-pane -p -t "$1" 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done; sleep 0.2; }
+  for loc in C $fau; do
+    fcrc=''; fcsent=''
+    for c in cut-80x24:80:24 cut-56x24:56:24 cut-220x24:220:24 short-30x50:30:50; do
+      IFS=: read -r cf cw chh <<< "$c"
+      fa_cut c1 "claude-permission-mcp-signin-$cf.txt" "$cw" "$chh"
+      fcrc="$fcrc $cf:$(LC_ALL="$loc" TMUX= "$ROOT/bin/fleet-answer" -s cfansdlg --check c1 --key Down >/dev/null 2>&1; echo $?)"
+      fcrc="$fcrc,$(LC_ALL="$loc" TMUX= "$ROOT/bin/fleet-answer" -s cfansdlg c1 --key Escape >/dev/null 2>&1; echo $?)"
+      sleep 0.3; [ "$(fa_keyed c1)" = 0 ] || fcsent="$fcsent $cf"
+    done
+    is "$loc: cut off by the pane, --check --key Down and --key Escape are refused (rc 3 each)" \
+       " cut-80x24:3,3 cut-56x24:3,3 cut-220x24:3,3 short-30x50:3,3" "$fcrc"
+    is "...and not one key reached those panes"  "" "$fcsent"
+  done
+  fa_cut c2 claude-permission-mcp-signin-cut-80x24.txt 80 24
+  out="$(fa c2 --key Down --key Enter)"
+  is "at 80×24, Down then Enter: refused as a sign-in prompt" "1" \
+     "$([ "$(grep -c "showing an MCP server's SIGN-IN prompt" <<< "$out" || true)" -ge 1 ] && grep -q 'rc=3' <<< "$out" && echo 1 || echo 0)"
+  is "...saying it is cut off, and quoting none of the callback the pane still shows" "1 0" \
+     "$([ "$(grep -c 'cut off by the pane, 5 lines out of sight above it' <<< "$out" || true)" -ge 1 ] && echo 1 || echo 0) $(grep -cE 'code=|state=|06ad2fd1|vNp57SqW' <<< "$out" || true)"
+  is "...and nothing reached it"               "0" "$(sleep 0.3; fa_keyed c2)"
   tmux -L cfansdlg kill-server 2>/dev/null
   rm -rf "$FA"
 else

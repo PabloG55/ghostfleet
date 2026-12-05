@@ -120,6 +120,11 @@ fi
 # itself and sends its own keys (lib/connect-approve.mjs). Not --human-approved, not "agents can
 # approve tool calls", not Jarvis, and not a decline either: refused before any of them is asked,
 # and before --check can say yes. The detector printed the prompt, redacted, and the reason last.
+#   That includes the bottom of one the pane cuts off. A detached session is 80×24 until a client
+# attaches, too short for this prompt, and the lines Claude Code drops to fit it are the top ones:
+# the tool's name and "callback_url:". Read only whole, the cut prompt was "no dialog" and the keys
+# went. The detector now reads the cut form too, as a sign-in it cannot name, and that is enough to
+# refuse on; nothing is ever approved from it.
 if [ "$drc" = 13 ]; then
   { echo "fleet-answer: REFUSED — '$SESSION' is showing an MCP server's SIGN-IN prompt, and nothing is sent to it: not '${KEYS[*]:-$TEXT}', and no other key."
     echo "  $(tail -n 1 <<< "$dialog")"
