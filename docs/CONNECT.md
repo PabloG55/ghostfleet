@@ -439,12 +439,111 @@ is then answered in words, the link included.
 in only at the desk. Nothing is held then. The turn goes on and is answered in words, as for a
 tool its scope does not reach.
 
-**Two limits, observed on Claude Code 2.1.336.** A token that expires under a running session
-does not bring `authenticate` back, so that session raises no re-auth until it is restarted. And
-`complete_authentication` shows a permission dialog at the desk that no hook or allow rule
-answers, so the step waits for a person. Details, and how to run this section live against a
-throwaway server: [test/helpers/mcp-oauth-stub.md](../test/helpers/mcp-oauth-stub.md).
+**One limit, observed on Claude Code 2.1.336.** A token that expires under a running session
+does not bring `authenticate` back, so that session raises no re-auth until it is restarted.
+Details, and how to run this section live against a throwaway server:
+[test/helpers/mcp-oauth-stub.md](../test/helpers/mcp-oauth-stub.md).
 
 `./test/run.sh "connected apps: MCP re-auth"` drives the real hooks, the guard and the handlers
 against a scripted session in a real tmux server, one expirable login of its own included. It covers each row above in both directions,
 for both spellings.
+
+### The sign-in prompt
+
+Before `mcp__<server>__complete_authentication` runs, Claude Code asks at the desk. The
+default is **No**, and no hook or allow rule answers it:
+
+```
+ Tool use
+ acme_docs — Complete Authentication Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ callback_url:
+   │ http://localhost:47123/callback?code=…&state=…
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ …
+ Do you want to proceed?
+ ❯ No
+   Yes
+ Esc to cancel · Tab to amend
+```
+
+Digits and letters do nothing in this dialog. Down, then Enter, approves it, and Escape
+declines it. Left alone it is a need-you, like every other permission dialog: Claude Code fires
+its permission Notification about six seconds in. So by default the step waits for the owner
+at the desk, and a one-tap re-auth is not one tap.
+
+**A switch per connection, off by default.** With the switch on, the server's connect
+dispatcher answers that one dialog itself. It does so only when every one of these holds,
+checked in this order on every tick while the step is out. Anything else is left on the pane
+and stays a need-you.
+
+1. **The switch is on for this connection, and only the owner turned it on.** The switch is
+   `approve_signin` on the token's own row in `tokens.json` (`lib/connect-auth.mjs`,
+   `setSigninSwitch`). A new token starts with it off, so connecting the app again turns it
+   off. It is on for **one** connection at a time: turning it on for a second one is refused,
+   naming the first. The owner turns it on in one of two ways:
+   - **Settings → Connected apps → the app's row → "Approve its sign-in prompt"**, confirmed,
+     then a passkey touched for it (`POST /api/connect/apps/approve-signin`). Local trust does
+     not stand in for the passkey here. A token on a paired host is set at that host.
+   - **`fleet-connect approve-signin <token id> on`**, which asks at its own terminal
+     (`/dev/tty`, never stdin) for the app's id to be typed. With no terminal it refuses.
+   - Turning it **off** takes neither: `fleet-connect approve-signin <token id> off`, or the
+     same switch in Settings.
+
+   The app's own bearer cannot reach the route, cannot read the switch, and gets nothing that
+   names it. The fleet guard refuses an agent's attempt to turn it on, or to write
+   `tokens.json` by hand (`hooks/fleet-guard.sh`).
+2. **It is the step's own dialog.** `lib/permission-dialog.mjs`, `signinDialog`, reads the
+   pane. It must find this dialog and no other: the kind line `Tool use`, the heading
+   `<server> — Complete Authentication Tool: (MCP)`, exactly one argument, `callback_url`, and
+   the No/Yes menu at the bottom of the pane with no input box after it. The tool it names must
+   be `mcp__<server>__complete_authentication` for the server **this step** is signing in to,
+   and the URL it shows must be the callback the app posted. That URL is the one check the
+   dialog's own warning asks a person to make. Another server's prompt is left alone, and so is
+   another callback.
+3. **The step is in flight.** The turn's step record names the sign-in, and its `auth.json`
+   agrees. The agent's mark allows exactly this one tool for this turn. Its armed line says this
+   step, this sign-in, was submitted. The step has not ended (`<turn>.authed`). The sign-in's
+   own 10-minute window has not closed.
+4. **Once per sign-in.** A claim file, `<turn>.approved-<auth id>`, is created with `O_EXCL`
+   before any key is sent. A second dialog in the same step, or a second server process, finds
+   it and leaves the dialog alone.
+5. **Logged.** Every approval is recorded in four places:
+   - a line in the turns log, naming the turn, the token, the app and the server;
+   - an audit row, `connect_signin_approve`, whose subject is `<token id>:<server>`;
+   - a `connect.approve` event in the agent's fleet memory, with the connection, app, client,
+     server, turn and time;
+   - `approve_signin.last` on the token's row, which Settings shows as "approved its sign-in
+     prompt at 15:42 (acme_docs)".
+
+   None of them carries the callback.
+6. **Not the fleet-wide setting.** This is the owner's standing answer to one question, for one
+   connection. It does not read, set or rely on "agents can approve tool calls", and
+   `fleet-answer` still refuses to approve a permission dialog for an agent, as before.
+
+**Never blind.** The keys go the way `fleet-answer` sends them, to the session's own pane, and
+only after reading it:
+1. Down.
+2. A second read, which must show the same dialog (the same fingerprint) with Yes highlighted.
+3. Enter.
+
+If the pane changed in between, no Enter is sent, and the claim is already spent: a crash costs
+the step its one answer, never a second one.
+
+The dispatcher answers within about a second, which is before Claude Code's Notification, so an
+approved prompt raises no need-you. A prompt left alone gets one line in the turns log saying
+why: `a prompt for mcp__acme_kb__complete_authentication`, `answered once`, `window closed`,
+`not this connection`.
+
+`./test/run.sh "the MCP sign-in prompt"` proves the detector against captures of the real
+dialog, at full width and at 56 columns, in both directions. `./test/run.sh "connected apps: MCP
+re-auth"` runs the dialog in the scripted session against these cases:
+- the switch off;
+- the switch on, which goes through the expirable login;
+- another server's prompt;
+- a second prompt;
+- a closed window;
+- what is logged.
+
+`./test/run.sh "connected apps: authorize and token"` covers who can turn the switch on, against
+a real `fleet-serve`.

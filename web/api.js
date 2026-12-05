@@ -1221,11 +1221,12 @@ async function postPairs(path, body) {
 // was pointed at fixtures or at another server must not take that choice to an app's sign-in,
 // so it is pinned to its own origin for this load, and nothing is stored.
 export async function pinToPage() { resolving = null; resolved = await detect(pageOrigin()); return resolved; }
-async function connectFetch(path, { method = 'GET', body } = {}) {
+async function connectFetch(path, { method = 'GET', body, assertion = null } = {}) {
   let r;
   try {
     r = await fetch(baseUrl() + path, { method, cache: 'no-store',
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                 ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
   if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
@@ -1241,6 +1242,13 @@ export const connectGrant = (body) => connectFetch('/api/connect/authorize', { m
 export async function connectApps() {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
   return fixture('connect-apps.json');
+}
+// Whether this host answers that app's MCP sign-in prompt in its re-auth step (docs/CONNECT.md
+// §11). On takes a passkey touched for it; the server refuses it without one, local trust included.
+export async function connectApproveSignin(id, on, assertion = null) {
+  if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/approve-signin', { method: 'POST', body: { id, on }, assertion });
+  record('connect_approve_signin', { id, on }, 'ok (fixture — recorded, not executed)');
+  return { ok: true };
 }
 export async function connectRevoke(id, host = '') {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/revoke', { method: 'POST', body: { id, ...(host ? { host } : {}) } });

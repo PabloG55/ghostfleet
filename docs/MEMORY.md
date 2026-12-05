@@ -80,6 +80,7 @@ its command-line face, called from:
 | `fleet-know forget` | `forget`, a tombstone naming the event it covers, and nothing of its text |
 | `fleet-know rule add` · `accept` · `close` · `share-from` | `rule`, `rule.accept`, `rule.close`, `rule.share` |
 | `fleet-know fact`, and the pairing sync when a peer's state moves | `fact` |
+| `fleet-serve`'s connect dispatcher (`lib/connect-approve.mjs`) | `connect.approve`: a connected app's MCP sign-in prompt answered under its switch, with the connection, app, client, server, turn and time ([CONNECT.md §11](CONNECT.md#the-sign-in-prompt)) |
 | every read · the briefing · `PreCompact` | `know.read`, `know.brief`, `session.compact`: notes the memory keeps about itself, never folded (see [Reads are visible](#reads-are-visible)) |
 | the inferred pass (layer 3) | `decision` marked `inferred` |
 | `fleet-know backfill` | `pr.open`, `pr.merge`, `request.open`, `request.state`, `decision`, `spawn`, `retire`, `commit`, each at the source's own time and marked `src.via: backfill` (see [Backfill](#backfill)) |

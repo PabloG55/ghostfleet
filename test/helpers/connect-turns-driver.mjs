@@ -15,6 +15,11 @@
 //   revoke <token id>
 //   seed <token id> <client> <sock> <session> <count> <minutes ago>
 //                                            answered turns that old, as the hourly limit counts them
+//   signin <token id> on|off                 the token's sign-in switch (docs/CONNECT.md §11), as the
+//                                            desk sets it; prints what setSigninSwitch answered
+//   tokens                                   the token rows as Settings lists them, as JSON
+// With GHOSTFLEET_TEST_AUDIT set, `serve` appends each audit row the turns module hands
+// fleet-serve's audit chain to that file, one JSON line each, so a row can read what it logged.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -67,6 +72,8 @@ async function answer(req, res) {
 const [cmd, ...a] = process.argv.slice(2);
 switch (cmd) {
   case 'serve': {
+    const sink = process.env.GHOSTFLEET_TEST_AUDIT;
+    if (sink) turns.setAudit((row) => fs.appendFileSync(sink, JSON.stringify(row) + '\n'));
     const srv = http.createServer((req, res) => {
       answer(req, res).catch((e) => { try { res.writeHead(500); res.end(JSON.stringify({ error: { code: 'bad_request', message: String(e.message), retryable: false } })); } catch {} });
     });
@@ -87,6 +94,12 @@ switch (cmd) {
   case 'revoke':
     auth.revokeToken(a[0]);
     break;
+  case 'signin':
+    console.log(JSON.stringify(auth.setSigninSwitch(a[0], a[1] === 'on', { by: 'test' })));
+    break;
+  case 'tokens':
+    console.log(JSON.stringify(auth.listTokens()));
+    break;
   case 'seed': {
     const [tid, client, sock, session, count, mins] = a;
     const dir = path.join(turns.turnsDir(), tid);
@@ -101,6 +114,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error('usage: connect-turns-driver.mjs serve|client|mint|revoke|seed …');
+    console.error('usage: connect-turns-driver.mjs serve|client|mint|revoke|seed|signin|tokens …');
     process.exit(2);
 }

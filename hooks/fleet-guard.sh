@@ -121,7 +121,7 @@ case "$input" in
         *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
       esac ;;
     esac
-    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*) ;; *) exit 0 ;; esac ;;
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*tokens.json*) ;; *) exit 0 ;; esac ;;
   *) [ -e "$HOLDS" ] && HOLD=1 ;;
 esac
 MERGE=0
@@ -152,6 +152,31 @@ if [ "$MERGE" = 1 ] && [ "$HOLD" = 1 ]; then
     2) exit 2 ;;
     *) echo "ghostfleet: refused — the hold check could not run (node, $_hlib), so a held PR cannot be ruled out. Tell the owner." >&2
        exit 2 ;;
+  esac
+fi
+
+# ── a connected app's sign-in switch is the owner's (docs/CONNECT.md §11) ─────
+# With it on, the server answers Claude Code's sign-in prompt in that app's re-auth step. The
+# owner turns it on: Settings with a passkey, or `fleet-connect approve-signin <id> on` typed at
+# the desk. No session does, the lead included, and least of all the agent an app talks to, which
+# is the session the switch is about: an app's words reach it as a prompt. Before the checkout
+# questions below, because that agent need not sit in a checkout at all. A seatbelt, not a wall
+# (the owner's own user can write any file he can), so it names the ways there are: the command,
+# the route, and a write into the store the switch lives in. Off is not refused; reads are not.
+if [ "$TOOL" = Bash ]; then
+  case "$input" in *approve-signin*|*tokens.json*)
+    _scmd="$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null | tr '\n\t' '  ')"
+    if grep -Eq \
+        -e '(^|[^[:alnum:]_.-])fleet-connect([.]mjs)?[[:space:]]+approve-signin[[:space:]]+[^[:space:]|;&]+[[:space:]]+on([^[:alnum:]_-]|$)' \
+        -e '/api/connect/apps/approve-signin' \
+        -e '(^|[[:space:];&|(])(rm|mv|cp|tee|touch|ln|truncate|unlink|install)[[:space:]][^|;&]*connect/tokens[.]json' \
+        -e '>[[:space:]]*[^[:space:]|;&]*connect/tokens[.]json' \
+        -e '(^|[[:space:];&|(])(sed|perl)[[:space:]][^|;&]*-[A-Za-z]*i[^|;&]*connect/tokens[.]json' <<< "$_scmd"; then
+      { echo "ghostfleet: no session turns on answering a connected app's sign-in prompt, or writes the app store by hand."
+        echo "  The owner does it: Settings → Connected apps with a passkey, or \`fleet-connect approve-signin <id> on\`"
+        echo "  typed at the desk, where it asks for the app's id. Turning it off (… off) is not refused."; } >&2
+      exit 2
+    fi ;;
   esac
 fi
 

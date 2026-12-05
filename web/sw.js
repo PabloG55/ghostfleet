@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: bd25c0dd524a
+// CLIENT-HASH: 8f59e599e183
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -530,7 +530,7 @@
 // ordinary message; speak mode is More's "Voice mode" now.
 // A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
 // as before; it loses nothing else.
-const VERSION = 'ghostfleet-v132';
+const VERSION = 'ghostfleet-v133';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

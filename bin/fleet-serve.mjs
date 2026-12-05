@@ -3201,7 +3201,9 @@ const appFail = (status, code, message, opts) => ({ status, json: connect.appErr
 let turnHandlers;
 async function connectTurnHandlers() {
   if (turnHandlers !== undefined) return turnHandlers;
-  try { turnHandlers = (await import('../lib/connect-turns.mjs')).handlers || null; }
+  // The dispatcher answers a re-auth step's sign-in prompt when the owner allowed it (§11), and
+  // each answer is a row in this host's audit chain, written by the one writer it has.
+  try { const m = await import('../lib/connect-turns.mjs'); m.setAudit?.((row) => auditAppend(row)); turnHandlers = m.handlers || null; }
   catch (e) { if (e.code !== 'ERR_MODULE_NOT_FOUND') log(`connect: lib/connect-turns.mjs failed to load: ${e.message}`); turnHandlers = null; }
   return turnHandlers;
 }
@@ -3501,7 +3503,8 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
       clients: hosts.flatMap(h => (h.reg?.clients || []).map(x => ({ id: x.id, name: x.name, host: h.label, host_key: h.key,
         ...(x.setup && base ? { setup: connect.redirectWith(x.setup, { base_url: base }) } : {}) }))),
       tokens: hosts.flatMap(h => (h.reg?.tokens || []).map(t => ({ id: t.id, client: t.client, name: t.name, session: t.agent.session, project: t.agent.project,
-        created: t.created, last_used: t.last_used, expired: t.expired, host: h.label, host_key: h.key }))),
+        created: t.created, last_used: t.last_used, expired: t.expired, host: h.label, host_key: h.key,
+        ...(t.approve_signin ? { approve_signin: t.approve_signin } : {}) }))),
       offline: hosts.filter(h => h.offline).map(h => h.label) });
   }
   if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
@@ -3518,7 +3521,49 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: id.slice(0, 40), ...(key ? { via: 'proxy', host: key } : {}), result: ok ? 'ran' : 'refused', output: ok ? 'revoked in Settings' : 'no such token' });
     return send(res, ok ? 200 : 404, ok ? { ok: true } : { ok: false, text: 'no such token' });
   }
+  // THE SIGN-IN SWITCH (docs/CONNECT.md §11): whether the dispatcher may answer Claude Code's
+  // "Do you want to proceed?" for complete_authentication in ONE connection's re-auth step. The
+  // owner's alone. An app's bearer never reaches this function (CONNECT_APP sends it to the app
+  // routes, which have no way to name the switch), and a paired host is refused above. ON takes
+  // a passkey touched for it now: not the session's unlock, and not local trust either, so a
+  // process at the desk that can reach the loopback cannot turn it on; at the desk the owner runs
+  // `fleet-connect approve-signin`, which asks at the terminal. OFF takes nothing more: switching
+  // a permission off is never the direction that needs guarding. A token on THIS host only: the
+  // switch lives beside the token, and is set where the token is.
+  //   400, not 401, for a missing passkey: web/api.js reads a 401 as a dead session and locks.
+  if (p === '/api/connect/apps/approve-signin' && req.method === 'POST') {
+    const id = String(body?.id || '');
+    if (body?.host) return send(res, 400, { ok: false, text: `that app is connected on another host: turn this on there, at its desk (fleet-connect approve-signin ${id.slice(0, 40)} on)` });
+    if (typeof body?.on !== 'boolean') return send(res, 400, { ok: false, text: 'on is true or false' });
+    if (body.on) {
+      const a = freshPasskey(req, loadConfig());
+      if (!a || a.error) {
+        auditAppend({ ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), result: 'refused', output: a?.error || 'no passkey for it' });
+        return send(res, 400, { ok: false, needs: 'passkey', text: a?.error || 'turning this on needs your passkey, touched for it now' });
+      }
+    }
+    const r = connect.setSigninSwitch(id, body.on, { by: body.on ? `passkey/${who}` : who });
+    auditAppend({ ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), ...(body.on ? { confirmed: 'passkey' } : {}),
+                  result: r.ok ? 'ran' : 'refused', output: r.ok ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'}` : r.text });
+    if (!r.ok) return send(res, r.code === 'one_app' ? 409 : 404, { ok: false, text: r.text, ...(r.other ? { other: r.other } : {}) });
+    return send(res, 200, { ok: true, approve_signin: r.approve_signin });
+  }
   return send(res, 404, { ok: false, text: `no such endpoint: ${req.method} ${p}` });
+}
+
+// A passkey touched for THIS action: X-Fleet-Assertion, verified, and never local trust in its
+// place (headerAssertion answers local trust with no header at all). Under local trust the
+// session is the loopback's, so any enrolled passkey is the owner's; otherwise it has to be the
+// session's own client, as headerAssertion asks.
+function freshPasskey(req, c) {
+  const hdr = req.headers['x-fleet-assertion'];
+  if (!hdr) return null;
+  let parsed;
+  try { parsed = JSON.parse(Array.isArray(hdr) ? hdr[0] : hdr); } catch { return { error: 'X-Fleet-Assertion is not JSON' }; }
+  const r = verifyAssertion(parsed, c, req.ls);
+  if (r.error) return { error: r.error };
+  if (!req.localTrust && r.client.id !== req.client?.id) return { error: 'that assertion belongs to another enrolled client' };
+  return { client: r.client.id, purpose: r.purpose };
 }
 
 // GET /api/connect/check: what the page asks first, before any sign-in. The same match GET
