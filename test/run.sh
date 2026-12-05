@@ -35913,6 +35913,34 @@ else
   skip "Team seat limit" "node or ee/team not present"
 fi
 
+# `npx ghostfleet-cli install | uninstall` (ee/install/) writes root-owned units, secrets and a
+# firewall hook on a company's VM, so its rows run against a fake VM rather than this machine: a
+# temp root for the files, and a fake world for useradd, systemctl, nft and Docker that records
+# every command. What they hold: the check prints the exact fix for each missing piece and stops;
+# every path of the layout has its owner and mode; a dry run writes nothing and runs nothing that
+# changes anything; a second run is a no-op and a changed answer touches only what it changes;
+# uninstall names every labelled object and leaves nothing; the npx entry still sends everything
+# else to install.sh; and the release copies exactly what `npm pack` ships. The real install on a
+# real systemd and Docker is ee/install/test/vm-rig.sh, which is too heavy for a suite run.
+#   TAP and a floor, as above: a file that loads and declares nothing also exits 0.
+#   Watched red: the userns check removed, rootless accepted, the token 0444, team.key root:root,
+# a dry run that applies, team.env different on each run, a secret made again when its mode is
+# put right, every service restarted on every run, Caddy unpinned, X-Forwarded-For not set, the
+# image written as name@id, labelled networks left behind, --keep-data dropping the Team key, the
+# firewall's remove skipped, `uninstall` not routed, and web/dist shipped in the package.
+group "the company installer: check, layout, dry run, re-run, uninstall"
+if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/install/test" ]; then
+  GFI="$(mktemp -d "$TEST_RUNS.$$.gfi.XXXXXX")"
+  TGFI="$(GFI_TMP="$GFI" node --test --test-reporter=tap "$ROOT"/ee/install/test/*.test.mjs 2>&1)"
+  is "ee/install/test/*.test.mjs pass"     "0" "$?"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 40 ] && echo yes || echo "no: $n top-level oks")"
+  is "...none of them failing"             "" "$(grep '^not ok' <<< "$TGFI" | head -3)"
+  is "...and every certificate row ran"    "" "$(grep -m1 'SKIP openssl' <<< "$TGFI")"
+  rm -rf "${GFI:?}"
+else
+  skip "the company installer" "node or ee/install not present"
+fi
+
 # ── a message a session cannot take is held, and it lands ────────────────────
 # A session Claude Code moved into its background daemon after a usage limit refused every
 # message the owner's Telegram sent it, and each was answered "Not delivered" and dropped,
