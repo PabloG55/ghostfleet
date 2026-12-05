@@ -470,6 +470,12 @@ const SCENARIOS = [
       const r = document.createRange(); r.selectNodeContents(td);
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); return null;
     });
+    // A turn that ended with no answer leaves its ship waiting where the answer would land, for up
+    // to SHIP_WAIT_MS, and then it sails off (session.jsx Chat). That is the last turn ending, not
+    // a poll, and opened inside those 4 s the count below caught it leaving: 3 changes to the
+    // ship's own row, the old client and this one alike, on a run that started soon enough.
+    // Counted from once it has gone.
+    await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 8000);
     // Every mutation in the conversation from here, so "nothing changed" is counted rather than
     // inferred. The chat, not the whole app: the session's header and the list beside it have
     // polls of their own, and what this asks is whether the MESSAGE LIST was rebuilt.

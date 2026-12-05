@@ -50,6 +50,12 @@ async function until(fn, ms = 8000) {
     await sleep(100);
   }
 }
+// A SCREEN AT REST: no change of screen under way (motion.js move() holds html[data-vt] until its
+// transition and the entrances it started are over) and nothing that ends still running. A row that
+// reads where things stand reads them here: a row read mid-entrance is where it is passing through,
+// a few px off where it lands, and a screen read mid-change can still be the one it is leaving.
+const atRest = (ms = 4000) => until(() => browser.evaluate(() => !document.documentElement.dataset.vt
+  && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming?.().iterations !== Infinity)), ms);
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const meta = (slug) => json(path.join(GH, slug, '.ghost.json'));
@@ -862,6 +868,94 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [...c.querySelectorAll('.chat p.center')].map(p => p.textContent.trim()).join(' / ')]; }));
   await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
   await until(async () => (await chatIs()).said.some(x => /Two messages/.test(x)));
+
+  // ── the motion Ghostfleet's screens have, on Ghosts' own ─────────────────────────────────
+  // "there are not open or close animations on the modals or chats", said at a desk in Ghosts-only:
+  // the chat motion was built for Ghostfleet's screens, and Ghosts has screens of its own. A ghost's
+  // answer that lands in its open chat comes in as an arrival (session.jsx Chat, ui.css ai-in); Edit
+  // opens with the dialogs' entrance and leaves through their exit (motion.js leaveFrom, ui.css
+  // leaving-box), pressed with a pointer, since anything the keyboard starts is instant by design;
+  // and under reduced motion none of it moves. What ran is recorded by the page on every frame,
+  // because a 160 ms exit falls between two reads made from here. Then Settings at a desk is the
+  // page Ghostfleet's is, an index of its sections beside them, and a phone's has none.
+  {
+    const MOTION = new Set(['ai-in', 'modal-in', 'sheet-up', 'dim-in', 'modal-out', 'sheet-down', 'fade-out']);
+    const watch = () => browser.evaluate((names) => {
+      const keep = new Set(names), seen = window.__seen = new Set();
+      const tick = () => {
+        for (const a of document.getAnimations()) if (keep.has(a.animationName)) seen.add(a.animationName + (a.effect?.pseudoElement || ''));
+        window.__raf = requestAnimationFrame(tick);
+      };
+      tick();
+      return null;
+    }, [...MOTION]);
+    const seen = () => browser.evaluate(() => { cancelAnimationFrame(window.__raf); return [...window.__seen].sort(); });
+    const pointer = async (sel) => {
+      const p = await browser.evaluate((q) => { const n = document.querySelector(q); if (!n) return null; const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, sel);
+      if (!p) return false;
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await browser.call('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
+      return true;
+    };
+    const base = JSON.parse(read(path.join(PAGES, 'steady-heron.json')));
+    let n = 0;
+    const arrival = async (text) => {
+      await watch();
+      base.messages.push({ role: 'assistant', ts: Math.floor(Date.now() / 1000), text });
+      fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...base, total: base.messages.length, stamp: `motion-${++n}` }));
+      const row = (t) => browser.evaluate((t) => { const r = [...document.querySelectorAll('.ghost-chat .chat > .msg.ai')].find(x => x.textContent.includes(t)); return r ? r.className : ''; }, t);
+      const cls = await until(() => row(text), 9000);
+      await sleep(700);
+      return { cls, ran: await seen() };
+    };
+    const dialog = async () => {
+      await watch();
+      await pointer('.ghost-chat .ghost-head .btn.ghost-edit');
+      const up = !!(await until(() => browser.evaluate(() => !!document.querySelector('.scrim .modal .ghost-form')), 6000));
+      await sleep(500);
+      const opened = await seen();
+      await watch();
+      await pointer('.scrim .modal header .x');
+      await sleep(40);
+      const at40 = await browser.evaluate(() => !!document.querySelector('.scrim:not([data-leaving])'));
+      await until(() => browser.evaluate(() => !document.querySelector('.scrim')), 3000);
+      await sleep(400);
+      return { up, opened, at40, closed: await seen(), gone: await browser.evaluate(() => !document.querySelector('.scrim')) };
+    };
+    const moved = await arrival('The venue confirmed the head count.');
+    is("Ghosts motion: a ghost's answer landing in its open chat comes in as an arrival (ai-in)",
+       [true, true], [/\benter\b/.test(moved.cls), moved.ran.includes('ai-in')]);
+    const dlg = await dialog();
+    is('Ghosts motion: Edit opens with the dialog entrance and closes through the dialog exit',
+       [true, true, true, true, true],
+       [dlg.up, dlg.opened.includes('modal-in'), dlg.opened.includes('dim-in'), dlg.closed.includes('modal-out::view-transition-old(leaving-box)'), dlg.gone]);
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const still = await arrival('The supplier sent the invoice.');
+    const still2 = await dialog();
+    // Put back as the machine has it, not forced on: the rows after these were written against that.
+    await browser.call('Emulation.setEmulatedMedia', { features: [] });
+    is('Ghosts motion, reduced: the answer, the dialog opening and its closing all change at once, nothing moving',
+       [true, [], true, [], false, [], true],
+       [!!still.cls, still.ran, still2.up, still2.opened, still2.at40, still2.closed, still2.gone]);
+    // Settings, at a desk: the index of its sections beside them, one entry for each, at 1440 (the
+    // width the owner reads it at sits above it); at 393 the page it always was, with no index.
+    await browser.viewport(1440, 900);
+    await browser.evaluate(() => { location.hash = '#/settings'; });
+    await until(() => browser.evaluate(() => document.querySelectorAll('.app.ghosts-only .settings-index button').length >= 2), 8000);
+    const desk = await browser.evaluate(() => {
+      const nav = document.querySelector('.settings-index'), body = document.querySelector('.settings-body');
+      const shown = !!nav && getComputedStyle(nav).display !== 'none' && nav.getBoundingClientRect().width > 0;
+      return [shown, nav ? nav.querySelectorAll('button').length : 0, body ? body.querySelectorAll(':scope > section.panel').length : -1,
+              !!(nav && body) && nav.getBoundingClientRect().right <= body.getBoundingClientRect().left];
+    });
+    is('Ghosts-only Settings at 1440: an index of its sections, one entry each, beside them', [true, desk[2], desk[2], true], [desk[0], desk[1], desk[2] >= 2 ? desk[2] : 'fewer than 2 sections', desk[3]]);
+    await browser.viewport(393, 852);
+    await sleep(300);
+    is('...and at 393 the phone page has no index', 'none', await browser.evaluate(() => getComputedStyle(document.querySelector('.settings-index')).display));
+    await browser.viewport(1280, 800);
+    await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+    await until(async () => (await chatIs()).said.some(x => /supplier sent the invoice/.test(x)));
+  }
+
   // A question box: one field and Skip, at the bottom of the chat; answered, it says what was given.
   await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'Which inbox should I read?' });
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-ask input')), 8000);
@@ -941,8 +1035,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     f.querySelectorAll('input[type=checkbox], select').length, /schedule|routine|check in/i.test(f.textContent),
     [...f.querySelectorAll('.ghost-rm')].map(b => b.textContent.trim())]; });
   await browser.evaluate(() => document.querySelector('.ghost-form .ghost-rm')?.click());
-  await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test(document.querySelector('.modal')?.textContent || '')));
-  const confirm = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim());
+  // The question is asked OVER the form (ui.jsx Modal `over`), so it is the top dialog, with the form under it.
+  await until(() => browser.evaluate(() => /Remove Steady Heron\?/.test([...document.querySelectorAll('.modal')].pop()?.textContent || '')));
+  const confirm = await browser.evaluate(() => [...document.querySelectorAll('.modal')].pop()?.textContent.replace(/\s+/g, ' ').trim());
   is('Edit\'s Basics: name, colour and what it does; no checkbox, no schedule (that is the Routines tab); Remove asks first',
      [['Name', 'Color', 'Model', 'What it does'], 0, false, ['Remove this ghost'], true], [...form, /Remove Steady Heron\?/.test(confirm || '')]);
   const closeModals = async () => { for (let i = 0; i < 3 && await browser.evaluate(() => !!document.querySelector('.modal')); i++) {
@@ -1055,19 +1150,21 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [ka.status, l1.includes('Monday to Friday at 08:00 · Checks the Today service'), l1.includes('Fridays at 17:30 · Weekly summary'), l1.at(-1), keys, hidden, b1]);
     // A routine removed: asked first, with its line read back, then gone from the sheet and the ghost.
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Weekly summary/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
-    await until(() => browser.evaluate(() => /Remove this routine\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);
-    const asked = await browser.evaluate(() => document.querySelector('.modal')?.textContent.replace(/\s+/g, ' ').trim() || '');
-    await browser.evaluate(() => [...document.querySelectorAll('.modal button')].find(b => b.textContent.trim() === 'Remove')?.click());
-    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
+    await until(() => browser.evaluate(() => /Remove this routine\?/.test([...document.querySelectorAll('.modal')].pop()?.textContent || '')), 5000);
+    const asked = await browser.evaluate(() => [...document.querySelectorAll('.modal')].pop()?.textContent.replace(/\s+/g, ' ').trim() || '');
+    // ...and the form it was asked from is still there under it, on the tab it was on.
+    const under = await browser.evaluate(() => document.querySelector('.ghost-form [role=tab][aria-selected=true]')?.textContent.trim() ?? null);
+    await browser.evaluate(() => [...[...document.querySelectorAll('.modal')].pop()?.querySelectorAll('button') || []].find(b => b.textContent.trim() === 'Remove')?.click());
+    await until(() => browser.evaluate(() => document.querySelectorAll('.modal').length === 1 && !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
     await sleep(300);
     const l2 = await lines();
-    is('...a routine is removed after a confirm that reads its line back, from the sheet and from the ghost',
-       [true, false, false, true], [/Fridays at 17:30 · Weekly summary/.test(asked), l2.some(x => /Weekly summary/.test(x)),
+    is('...a routine is removed after a confirm that reads its line back, asked over the sheet, from the sheet and from the ghost',
+       [true, 'Routines', false, false, true], [/Fridays at 17:30 · Weekly summary/.test(asked), under, l2.some(x => /Weekly summary/.test(x)),
         (meta('steady-heron')?.routines || []).includes(old.json?.routine?.id), automation(old.json?.routine?.id) === null]);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-routines li')].find(li => /Checks in/.test(li.textContent))?.querySelector('.ghost-drop')?.click());
-    await until(() => browser.evaluate(() => /Turn off the check-in\?/.test(document.querySelector('.modal')?.textContent || '')), 5000);
-    await browser.evaluate(() => [...document.querySelectorAll('.modal button')].find(b => b.textContent.trim() === 'Turn off')?.click());
-    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
+    await until(() => browser.evaluate(() => /Turn off the check-in\?/.test([...document.querySelectorAll('.modal')].pop()?.textContent || '')), 5000);
+    await browser.evaluate(() => [...[...document.querySelectorAll('.modal')].pop()?.querySelectorAll('button') || []].find(b => b.textContent.trim() === 'Turn off')?.click());
+    await until(() => browser.evaluate(() => document.querySelectorAll('.modal').length === 1 && !!document.querySelector('.ghost-form .ghost-tabs')), 8000);
     await sleep(300);
     is('...and the check-in is turned off the same way', [false, 0], [(await lines()).some(x => /Checks in/.test(x)), meta('steady-heron')?.heartbeat]);
     // The plain line, saved from Basics: the role stays as it was, and the ghost gets its note.
@@ -1263,6 +1360,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     [['Amber Otter', 'Ready', 'yellow'], ['Quiet Tern', 'Asleep', 'red'], ['Steady Heron', 'Working', 'teal']], ['New ghost', 'Settings'], 'Steady Heron'], drawer);
   await browser.evaluate(() => [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].find(a => /Quiet Tern/.test(a.textContent))?.click());
   await until(() => browser.evaluate(() => location.hash === '#/ghosts/quiet-tern' && !document.querySelector('.side.open')));
+  await atRest();
   is('...a ghost tapped there opens its chat and closes the drawer', ['#/ghosts/quiet-tern', false, 'Quiet Tern'],
      await browser.evaluate(() => [location.hash, !!document.querySelector('.side.open'), document.querySelector('.ghost-chat .ghost-name')?.textContent.trim()]));
   await browser.viewport(1280, 800);
@@ -1322,6 +1420,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
   await browser.evaluate(() => [...document.querySelectorAll('.ghost-roster-head .btn')].find(b => /New ghost/.test(b.textContent))?.click());
   await until(() => browser.evaluate(() => location.hash === '#/ghosts/ghost' && !!document.querySelector('.ghost-intro .ghost-choice')));
+  await atRest();
   const n0 = await introAt();
   is('New ghost: no form, "Ghost" made and its chat open on its first question, nothing started',
      ['#/ghosts/ghost', ["Hi, I'm Ghost. Want to call me something else?"], false, ['Keep Ghost'], 'Ghost', false, 'name', 0],
@@ -1331,6 +1430,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      await browser.evaluate(() => document.querySelectorAll('.ghost-intro .read-btn').length));
   await tapChoice('Keep Ghost');
   await asked(2);
+  await atRest();
   const n1 = await introAt();
   is('stepper: one tap answers the name; the next question lands below and nothing above it moves',
      [n0.tops, 'Pick my color.', 'color'], [n1.tops.slice(0, n0.tops.length), n1.asks[1], meta('ghost')?.setup?.step]);
