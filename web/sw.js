@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 86ff3fcc5fe9
+// CLIENT-HASH: 85ab02affcdb
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -576,10 +576,16 @@
 // close like the other dialogs, its tabs never jump in height, and on a phone Ghosts-only's bar
 // moves with the page it belongs to. A phone on v145 still draws them standing still until it is
 // relaunched.
-// v147: a helper's chat says which ghost set it up and the access that came with it ("Ghost set
-// up Today Reader · with access to Today service"), and Edit marks an allow its maker handed it. A phone on
-// v146 draws that set-up line without the access until it is relaunched.
-const VERSION = 'ghostfleet-v147';
+// v135 knows an MCP server's sign-in prompt: its card says who may answer it (the owner at the
+// desk, or the connected app's own switch) where the number keys were, and a digit typed at it
+// answers nothing. A phone on v134 draws the keys, which fleet-answer now refuses with a reason,
+// so it loses a tap and nothing else.
+// v147 is staging's v135 on top of v146: the sign-in prompt's card from staging, Ghosts' motion
+// from here. A phone on either runs the half it has until it is relaunched.
+// v148: a helper's chat says which ghost set it up and the access that came with it ("Ghost set
+// up Today Reader · with access to Today service"), and Edit marks an allow its maker handed it. A
+// phone on v147 draws that set-up line without the access until it is relaunched.
+const VERSION = 'ghostfleet-v148';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

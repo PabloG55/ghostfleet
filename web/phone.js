@@ -649,6 +649,7 @@ var en_default = {
 	"sess.asksPermission": "Claude asks for permission",
 	"sess.aTool": "a tool",
 	"sess.checkCmd": "Check the command before allowing it: it runs in this session's worktree, with your account.",
+	"sess.signinOwnerOnly": "This is {server}’s sign-in prompt, and it is answered only by you at your desk, or by the connected app’s own switch: Settings → Connected apps → “Approve its sign-in prompt”.",
 	"sess.asks": "Claude asks you",
 	"sess.qOf": "question {i} of {n}",
 	"sess.review": "review and send",
@@ -1887,6 +1888,7 @@ var es_default = {
 	"sess.asksPermission": "Claude pide permiso",
 	"sess.aTool": "una herramienta",
 	"sess.checkCmd": "Revisa el comando antes de permitirlo: corre en el worktree de esta sesión, con tu cuenta.",
+	"sess.signinOwnerOnly": "Es el aviso de inicio de sesión de {server}, y solo lo respondes tú en tu escritorio, o el interruptor de la propia app conectada: Ajustes → Apps conectadas → “Aprobar su aviso de inicio de sesión”.",
 	"sess.asks": "Claude te pregunta",
 	"sess.qOf": "pregunta {i} de {n}",
 	"sess.review": "revisar y enviar",
@@ -9672,6 +9674,20 @@ function optionText(label) {
 	};
 }
 function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
+	if (prompt.kind === "permission" && prompt.signin) return /* @__PURE__ */ u("div", {
+		class: "ask permission",
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "ask-head",
+				children: /* @__PURE__ */ u("b", { children: prompt.tool || t("sess.aTool") })
+			}),
+			prompt.command ? /* @__PURE__ */ u("pre", {
+				class: "ask-cmd",
+				children: prompt.command
+			}) : null,
+			/* @__PURE__ */ u("p", { children: t("sess.signinOwnerOnly", { server: prompt.server || t("sess.aTool") }) })
+		]
+	});
 	if (prompt.kind === "permission") return /* @__PURE__ */ u("div", {
 		class: "ask permission",
 		children: [
@@ -10964,7 +10980,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		requestOpenedAt.current = request.open ? performance.now() : Infinity;
 	}, [request.open, prompt?.fingerprint]);
 	_(() => {
-		if (!request.open || !canAnswer || prompt?.typing) return;
+		if (!request.open || !canAnswer || prompt?.typing || prompt?.signin) return;
 		const key = (e) => {
 			if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName) || e.target?.isContentEditable) return;
 			const now = performance.now();
