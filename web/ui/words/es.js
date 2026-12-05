@@ -217,6 +217,7 @@ export default {
   'sess.asksPermission': 'Claude pide permiso',
   'sess.aTool': 'una herramienta',
   'sess.checkCmd': 'Revisa el comando antes de permitirlo: corre en el worktree de esta sesión, con tu cuenta.',
+  'sess.signinOwnerOnly': 'Es el aviso de inicio de sesión de {server}, y solo lo respondes tú en tu escritorio, o el interruptor de la propia app conectada: Ajustes → Apps conectadas → “Aprobar su aviso de inicio de sesión”.',
   'sess.asks': 'Claude te pregunta',
   'sess.qOf': 'pregunta {i} de {n}',
   'sess.review': 'revisar y enviar',

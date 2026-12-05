@@ -45,6 +45,10 @@
 #   The fleet_answer MCP tool cannot set the flag: it passes its arguments after `--`, so
 # no text it is handed can parse as one. The one MCP path that does pass it is Jarvis's,
 # and only after its owner said yes to that exact call (mcp/fleet-dispatch.mjs).
+#   AN MCP SERVER'S SIGN-IN PROMPT ("<server> — Complete Authentication Tool", "❯ No / Yes")
+# is refused whatever the keys and whatever the flags, exit 3: it is answered only by the owner
+# at the desk, or by the connected app's own switch (Settings → Connected apps → "Approve its
+# sign-in prompt"). See the 13 below.
 #   Without node the pane cannot be read for a dialog, and that is treated as one — and
 # since a decline cannot be recognised either, EVERY key then needs --human-approved. A
 # guard that goes quiet when its dependency is missing is a guard that is off.
@@ -107,6 +111,24 @@ if [ "$EXPECT_SET" = 1 ] && { [ "$drc" = 12 ] || ! command -v node >/dev/null 2>
     echo "  ${dialog:-could not re-read the pane to compare}"
     echo "  It was answered or replaced since the pane you answered was captured; look again."; } >&2
   exit 4
+fi
+# 13: AN MCP SERVER'S SIGN-IN PROMPT, which no key sent from here may answer. Its choices have no
+# number ("❯ No" / "Yes"), so it used to read as a plain menu: a "1" was sent into a prompt that
+# ignores digits, and a Down then Enter — the very keys that approve it — went through as if to
+# any other menu. Approving it finishes a sign-in with a callback somebody else may have sent;
+# so it is the owner's, at the desk, or the connected app's own switch, which reads the prompt
+# itself and sends its own keys (lib/connect-approve.mjs). Not --human-approved, not "agents can
+# approve tool calls", not Jarvis, and not a decline either: refused before any of them is asked,
+# and before --check can say yes. The detector printed the prompt, redacted, and the reason last.
+if [ "$drc" = 13 ]; then
+  { echo "fleet-answer: REFUSED — '$SESSION' is showing an MCP server's SIGN-IN prompt, and nothing is sent to it: not '${KEYS[*]:-$TEXT}', and no other key."
+    echo "  $(tail -n 1 <<< "$dialog")"
+    echo
+    sed '$d' <<< "$dialog" | sed 's/^/    | /'
+    echo
+    echo "  --human-approved does not change this, and neither does \"agents can approve tool calls\"."
+    echo "  If you are an agent: tell the owner which session is asking, and leave the prompt alone."; } >&2
+  exit 3
 fi
 case "$drc" in
   0|10|11) ;;

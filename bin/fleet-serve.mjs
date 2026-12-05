@@ -45,6 +45,7 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { callToolAsync, projects, BIN, TOOLS } from '../mcp/fleet-dispatch.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
+import { redactCallback } from '../lib/connect-reauth.mjs';
 import { fleetDirs as scanDirs, scanStatus, masterRecords } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
@@ -342,10 +343,16 @@ function withAuditLock(fn) {
   }
   return fn();      // never lose a row to a stuck lock: an unchained row is still evidence
 }
+// A SIGN-IN CALLBACK IS NOT KEPT HERE EITHER. A message sent from the phone is a verb's argument,
+// and one that carried a pasted callback was written down whole, `code` and `state` and all, the
+// only copy left of it outside the agent's own transcript (lib/connect-reauth.mjs). Every row is
+// scrubbed as one line, before its digest is taken, so the chain is the chain of what was
+// written: the pattern stops at a quote and a backslash, so the JSON stays JSON. A row already
+// on disk is left as it is; rewriting one is what the chain exists to catch.
 function auditAppend(row) {
   fs.mkdirSync(path.dirname(AUDIT), { recursive: true });
   return withAuditLock(() => {
-    const line = JSON.stringify({ ...row, prev: auditTail() });
+    const line = redactCallback(JSON.stringify({ ...row, prev: auditTail() }));
     fs.appendFileSync(AUDIT, line + '\n', { mode: 0o600 });
     return line;
   });
@@ -959,7 +966,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
 
   const subject = args[v.subject] || args.project || t?.name || '-';
   const summary = `${tool.replace(/^fleet_/, '')} ${Object.entries(args).filter(([k]) => k !== 'project')
-    .map(([k, val]) => k === 'prompt' || k === 'text' ? `${k}=${String(val).slice(0, 60)}` : `${k}=${val}`).join(' ')}`.trim();
+    .map(([k, val]) => k === 'prompt' || k === 'text' ? `${k}=${redactCallback(String(val)).slice(0, 60)}` : `${k}=${val}`).join(' ')}`.trim();
 
   // human: THIS REQUEST IS THE OWNER, and fleet_answer is the one verb that asks. A key
   // pressed on a worker's permission dialog approves that worker's tool call, which
@@ -1049,13 +1056,15 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
                   // A PAIRED HOST ACTED: which host, and which of its clients — the host from
                   // this side's own record of the pairing, the client from its signature.
                   ...(client.pair ? { via: 'pair', origin_host: client.pair.label, origin_client: client.onBehalf || 'host' } : {}),
+                  // Scrubbed before the cut, not only after (auditAppend): a callback cut at 500
+                  // can lose the `&state=` that makes a URL on another host count as one.
                   args: Object.fromEntries(Object.entries(args).map(([k, val]) =>
-                    [k, typeof val === 'string' ? val.slice(0, 500) : val])),
+                    [k, typeof val === 'string' ? redactCallback(val).slice(0, 500) : val])),
                   // §7 again: the log says what the fingerprint was FOR, not merely that
                   // one happened. `purpose` is the client's own word for the tap.
                   confirmed: client.local ? 'local' : v.passkey ? `passkey:${assertion?.purpose || 'unnamed'}` : null,
                   result: undelivered ? 'not delivered' : decided?.refusal ? 'refused' : (unwoken || unstarted) ? 'failed' : refused ? 'refused' : 'ran',
-                  output: text.slice(0, 500) });
+                  output: redactCallback(text).slice(0, 500) });
     inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`);
   }
 

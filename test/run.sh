@@ -7758,6 +7758,50 @@ if command -v node >/dev/null 2>&1; then
   # heading that merely reads like the sign-in under some other kind is not it.
   sed 's/^ Tool use$/ Bash command/' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
   is "another kind of dialog is not the prompt" "null" "$(node --input-type=module -e "import { signinDialog } from '$PD'; import fs from 'node:fs'; process.stdout.write(String(signinDialog(fs.readFileSync(0, 'utf8'))))" < "$PQ" 2>/dev/null)"
+  # ── THE GENERAL READER, which is what fleet-answer, the grid, the inbox and the phone ask ──
+  # It did not know this prompt: claude() wants a numbered "1. Yes" first, so the prompt fell
+  # through to menu(), which numbered "No" and "Yes" itself, 1 and 2. fleet-answer then saw no
+  # dialog and sent whatever it was handed, and the phone drew two number keys the prompt ignores.
+  # Now it is a permission prompt whose two choices carry no number, marked as the sign-in; the
+  # detector's CLI says so with its own exit (13), which is what fleet-answer refuses on. And every
+  # copy that leaves the detector — the JSON the phone gets, the inbox's one line, the printout
+  # fleet-answer quotes — holds the callback with its values gone: the values asserted absent are
+  # each capture's own, read from it by signinDialog above.
+  #   BOTH LOCALES: a glyph in a C-locale regex is three bytes (CLAUDE.md), and "❯", "—", "╌" and
+  # "│" are what this prompt is read by. The list rows name the captures that disagree.
+  sg_caps="claude-permission-mcp-signin-56col.txt claude-permission-mcp-signin-connector.txt claude-permission-mcp-signin-other.txt claude-permission-mcp-signin-yes.txt claude-permission-mcp-signin.txt"
+  sgj() { LC_ALL="$1" node "$PD" --fingerprint < "$ROOT/test/fixtures/$2" 2>/dev/null \
+            | jq -r 'if . == null then "null" else [.kind, ((.signin // false) | tostring), ([.options[] | "\(.n)=\(.label)"] | join(",")), .server, .command] | join("|") end' 2>/dev/null; }
+  sgu="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
+  [ -n "$sgu" ] || skip "the sign-in prompt in a UTF-8 locale" "a UTF-8 locale is not available here"
+  for loc in C $sgu; do
+    sg13=''; sgn=0
+    for f in "$ROOT"/test/fixtures/*.txt; do
+      LC_ALL="$loc" node "$PD" --key Down < "$f" >/dev/null 2>&1
+      [ "$?" = 13 ] && sg13="${sg13:+$sg13 }${f##*/}"; sgn=$((sgn + 1))
+    done
+    is "$loc: over every capture, the sign-in prompts and nothing else are one" "$sg_caps" "$sg13"
+    is "...and there were captures to ask"       "1" "$([ "$sgn" -ge 100 ] && echo 1 || echo 0)"
+    sgbad=''; sgleak=''
+    for f in $sg_caps; do
+      cb="$(sdk "$f" callback)"; c="$(sed -nE 's/.*[?&]code=([^&]*).*/\1/p' <<< "$cb")"; s="$(sed -nE 's/.*[?&]state=([^&]*).*/\1/p' <<< "$cb")"
+      sum="$(sgj "$loc" "$f")"; ask="$(LC_ALL="$loc" node "$PD" --ask < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+      out="$(LC_ALL="$loc" node "$PD" --text 1 < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+      case "$sum" in "permission|true|=No,=Yes|$(sdk "$f" server)|${cb%%\?*}?code=<redacted>&state=<redacted>") ;; *) sgbad="$sgbad $f:summary" ;; esac
+      case "$ask" in "permission · $(sdk "$f" tool): the sign-in to $(sdk "$f" server), answered only by the owner at the desk") ;; *) sgbad="$sgbad $f:ask" ;; esac
+      case "$out" in *"callback_url: ${cb%%\?*}?code=<redacted>&state=<redacted>"*'Settings → Connected apps → "Approve its sign-in prompt".') ;; *) sgbad="$sgbad $f:printout" ;; esac
+      [ ${#c} -ge 20 ] && [ ${#s} -ge 20 ] || sgbad="$sgbad $f:values"
+      for v in "$c" "$s"; do case "$sum$ask$out" in *"$v"*) sgleak="$sgleak $f" ;; esac; done
+    done
+    is "$loc: each is a permission prompt, No and Yes with no number, its server, its redacted callback" "" "$sgbad"
+    is "...and no code or state of theirs in the JSON, the ask line or the printout" "" "$sgleak"
+  done
+  # The highlight is not a different prompt, another server is, and so is another sign-in to the same one.
+  sgf() { node "$PD" --fingerprint < "$ROOT/test/fixtures/$1" 2>/dev/null | jq -r '.fingerprint' 2>/dev/null; }
+  is "the phone's fingerprint: the same with Yes highlighted" "$(sgf claude-permission-mcp-signin.txt)" "$(sgf claude-permission-mcp-signin-yes.txt)"
+  is "...another for another server"           "no" "$([ "$(sgf claude-permission-mcp-signin.txt)" = "$(sgf claude-permission-mcp-signin-other.txt)" ] && echo yes || echo no)"
+  sed 's/code_1220a5/code_9990a5/' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
+  is "...and another for another callback to the same one" "no" "$([ "$(sgf claude-permission-mcp-signin.txt)" = "$(node "$PD" --fingerprint < "$PQ" 2>/dev/null | jq -r .fingerprint)" ] && echo yes || echo no)"
   rm -f "$PQ"
 else
   skip "MCP sign-in prompt detector" "node missing"
@@ -7908,6 +7952,46 @@ SH
   out="$(PATH="$NN" TMUX= bash "$ROOT/bin/fleet-answer" -s cfansdlg d6 1 2>&1; echo "rc=$?")"
   is "without node an approving key is refused" "1" "$(grep -c 'rc=3' <<< "$out" || true)"
   is "...and says why"                         "1" "$(grep -c 'could not check this pane' <<< "$out" || true)"
+  # AN MCP SERVER'S SIGN-IN PROMPT TAKES NO KEY FROM HERE: not the Down and Enter that approve it,
+  # not a digit, not the Escape that would decline it, and not with --human-approved or --check.
+  # It is the owner's, at the desk, or the connected app's own switch (lib/connect-approve.mjs
+  # sends its own keys); fleet-answer decides it before it reads any setting. This replay reports
+  # the FIRST byte that reaches it, so a lone Down is seen as surely as a line, in a pane wide
+  # enough that the 120-column capture is drawn as captured.
+  cat > "$FA/onekey.sh" <<'SH'
+#!/usr/bin/env bash
+clear; cat "$1"; IFS= read -rsn1 k; clear; printf 'A KEY ARRIVED\n'; sleep 600
+SH
+  chmod +x "$FA/onekey.sh"
+  fa_sign() { tmux -L cfansdlg kill-session -t "$1" 2>/dev/null
+    tmux -L cfansdlg new-session -d -s "$1" -x 130 -y 45 "$FA/onekey.sh $ROOT/test/fixtures/$2" 2>/dev/null
+    local i=0; while [ "$i" -lt 60 ] && ! grep -q 'Do you want to proceed' <<< "$(tmux -L cfansdlg capture-pane -p -t "$1" 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done; sleep 0.2; }
+  fa_keyed() { grep -c 'A KEY ARRIVED' <<< "$(tmux -L cfansdlg capture-pane -p -t "$1" 2>/dev/null)" || true; }
+  fa_sign s1 claude-permission-mcp-signin.txt
+  tmux -L cfansdlg capture-pane -p -t s1 2>/dev/null | node "$ROOT/lib/permission-dialog.mjs" --key Down >/dev/null 2>&1
+  is "the sign-in prompt, drawn on a pane, reads as one (13)" "13" "$?"
+  out="$(fa s1 --key Down --key Enter)"
+  is "Down then Enter, the keys that approve it, are refused (rc 3)" "1" "$(grep -c 'rc=3' <<< "$out" || true)"
+  is "...saying it is a sign-in prompt"       "1" "$([ "$(grep -c "showing an MCP server's SIGN-IN prompt" <<< "$out" || true)" -ge 1 ] && echo 1 || echo 0)"
+  is "...answered only by the owner at the desk, or by the app's own switch" "1" \
+     "$([ "$(grep -cF "answered only by the owner, at the desk, or by the connected app's own switch: Settings → Connected apps → \"Approve its sign-in prompt\"" <<< "$out" || true)" -ge 1 ] && echo 1 || echo 0)"
+  is "...quoting the prompt with the callback's values gone" "1" \
+     "$([ "$(grep -cF '| callback_url: http://localhost:50968/callback?code=<redacted>&state=<redacted>' <<< "$out" || true)" -ge 1 ] && echo 1 || echo 0)"
+  is "...and never the code or the state"      "0" "$(grep -cE 'code_1220a5|helTozgI9PfZ' <<< "$out" || true)"
+  sgrc=''
+  for a in "1" "y" "--key Escape" "--key Down" "--key Enter" "--human-approved --key Down --key Enter" "--check --key Enter" "--check --key Escape"; do
+    # shellcheck disable=SC2086
+    sgrc="$sgrc $(fa s1 $a 2>/dev/null | sed -n 's/^rc=//p')"
+  done
+  is "...and so is every other key and flag, a decline too (rc 3 each)" " 3 3 3 3 3 3 3 3" "$sgrc"
+  sleep 0.3
+  is "...and not one key reached the pane"     "0" "$(fa_keyed s1)"
+  is "...which is still asking"                "1" "$([ "$(tmux -L cfansdlg capture-pane -p -t s1 2>/dev/null | grep -c 'Do you want to proceed' || true)" -ge 1 ] && echo 1 || echo 0)"
+  fa_sign s2 claude-permission-mcp-signin-56col.txt
+  is "at 56 columns too (rc 3), nothing sent"  "rc=3 0" "$(fa s2 --key Down --key Enter | grep '^rc=') $(sleep 0.3; fa_keyed s2)"
+  # The other direction: this replay does see a key when one is sent, so the 0s above are a count.
+  tmux -L cfansdlg send-keys -t s1 x
+  is "...and the pane does report a key that reaches it" "1" "$(sleep 0.3; fa_keyed s1)"
   tmux -L cfansdlg kill-server 2>/dev/null
   rm -rf "$FA"
 else
@@ -21119,6 +21203,26 @@ else
     hq_rec need-you
     out="$(hq_send "$(pn_cli enroll phone-held | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')" "list the toolbox scripts")"
     is "a send to a need-you session says queued behind a question" '{"status":200,"ok":true,"queued":"question"}' "$out"
+    rm -f "$PN/home/.claude/fleet/cf-demo.held.queue"
+    # A SIGN-IN CALLBACK SENT FROM THE PHONE reaches the session whole and is written down with
+    # its values gone. The audit row took it whole: every argument, up to 500 characters each,
+    # and one such row was found on a real machine. Asked of everything this daemon wrote, its
+    # log and the target's inbox line included. The queue holds the session's copy, base64, which
+    # is delivery and is how the rows know the code was there to be found. The chain still
+    # verifies, because a row is scrubbed before its digest is taken (auditAppend).
+    PNC="c_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; PNS="s_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    out="$(hq_send "$(pn_cli enroll phone-cb | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')" "finish it: localhost:47123/callback?code=$PNC&state=$PNS")"
+    is "a callback sent from the phone is taken"         '{"status":200,"ok":true,"queued":"question"}' "$out"
+    is "...and the session's copy holds it whole"        "1" \
+       "$(node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").pop().split("\x1f");process.stdout.write(String(+Buffer.from(l[4]||"","base64").toString().includes(process.argv[2])))' \
+            "$PN/home/.claude/fleet/cf-demo.held.queue" "$PNC" 2>/dev/null)"
+    is "...but no file the daemon wrote holds its code"  "0" "$(grep -rlF -- "$PNC" "$PN" 2>/dev/null | grep -c . || true)"
+    is "...nor its state"                                "0" "$(grep -rlF -- "$PNS" "$PN" 2>/dev/null | grep -c . || true)"
+    is "...the audit row says what was sent, its values redacted" "1" \
+       "$(grep -cF 'localhost:47123/callback?code=<redacted>&state=<redacted>' "$PN/audit.jsonl" 2>/dev/null || true)"
+    is "...and so does the inbox line"                   "yes" \
+       "$([ "$(grep -cF 'prompt=finish it: localhost:47123/callback?code=<redacted>' <<< "$(cat "$PN"/home/.claude/fleet/*.inbox 2>/dev/null)" || true)" -ge 1 ] && echo yes || echo no)"
+    is "...and the audit chain still verifies"           "0" "$(pn_cli audit --verify >/dev/null 2>&1; echo $?)"
     rm -f "$PN/home/.claude/fleet/cf-demo.held.queue"
     # ...and a send that is only mid-turn is queued TOO, but not behind a question: it says
     # `turn`, so the phone draws it as a queued bubble it can take back, and does not offer
@@ -35013,6 +35117,87 @@ STUB
   rm -rf "${CT0:?}"
 else
   skip "connected apps: turns queue and reply" "tmux, jq, node or curl missing, or mktemp not available"
+fi
+
+group "connected apps: a sign-in callback is written down redacted, wherever the fleet writes it"
+# The re-auth step (lib/connect-reauth.mjs, stepPrompt) types a sign-in's callback into the agent,
+# `code` and `state` and all, and every prompt is written down: the memory took it whole through
+# the one writer every agent's hook calls, and Jarvis's ledger took it too when the step went to
+# Jarvis's master. A code in a file is a sign-in somebody else can finish, so what is written
+# must say a sign-in ran, to which server, in which turn, for which app, and hold no value of it.
+#   The real hook and the real writer, with a code this test made and so can grep for byte for
+# byte in everything the fleet wrote. The same bytes left whole in the agent's own transcript
+# (Claude Code's file, not the fleet's) are the proof the grep finds them where they are.
+if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && RX0="$(mktemp -d "$TEST_RUNS.$$.cbredact.XXXXXX")" && [ -d "$RX0" ]; then
+  RX="$(cd "$RX0" && pwd -P)"
+  XH="$RX/home"; XC="$XH/.claude-personal"; XF="$XC/fleet"; XG="$XH/.config/ghostfleet"
+  mkdir -p "$XF" "$XG" "$XH/acme-api"
+  git init -q -b main "$XH/acme-api" 2>/dev/null
+  printf 'acme-api\t%s\tpersonal\n' "$XH/acme-api" > "$XG/projects"
+  # Jarvis's master is this session, so its ledger is one of the files written.
+  printf 'name=jarvis\nprofile=personal\nsock=cf-personal-acme-api\ncfg=%s\npath=%s\n' "$XC" "$XH/acme-api" > "$XG/jarvis"
+  printf 'on\n' > "$XG/jarvis.enabled"
+  rnd() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
+  CBC="c_$(rnd)"; CBS="s_$(rnd)"; CBC2="c_$(rnd)"; CBS2="s_$(rnd)"; CBC3="c_$(rnd)"; CBS3="s_$(rnd)"
+  CB="http://localhost:47123/callback?code=$CBC&state=$CBS"
+  CB2="http://127.0.0.1:53596/oauth/cb?state=$CBS2&code=$CBC2&iss=https%3A%2F%2Fauth.acme-api.example"
+  XT='t_k3m9x2p7q0123456789abcdef'
+  STEP="$(node -e 'import(process.argv[1]).then(m => process.stdout.write(m.stepPrompt("acme-app", process.argv[2], "acme_docs", process.argv[3])))' \
+            "$ROOT/lib/connect-reauth.mjs" "$XT" "$CB")"
+  PROSE='set code=42 in the fixture, then pass state=open to the filter'
+  TRX="$RX/transcript.jsonl"
+  jq -nc --arg p "$STEP" '{type:"user",message:{role:"user",content:$p}}' > "$TRX"
+  xev() { jq -nc --arg e "$1" --arg x "${2:-}" --arg d "$XH/acme-api" --arg tr "$TRX" \
+            '{hook_event_name:$e,session_id:"rx-1",cwd:$d,transcript_path:$tr}
+             + (if $e == "UserPromptSubmit" then {prompt:$x} elif $e == "Stop" then {last_assistant_message:$x} else {} end)' \
+          | env -u TMUX -u TMUX_PANE -u XDG_CONFIG_HOME -u CLAUDE_FLEET_KNOW HOME="$XH" CLAUDE_CONFIG_DIR="$XC" CLAUDE_FLEET_DIR="$XF" \
+                CLAUDE_FLEET_SOCK=cf-personal-acme-api CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off \
+                PATH="$ROOT/bin:$PATH" bash "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+  xn() { jq -c "select($1)" "$XF/know.jsonl" 2>/dev/null | grep -c . || true; }
+  xev UserPromptSubmit "$STEP"
+  # The agent was told not to repeat it. One that does is written down like any other turn.
+  xev Stop "Signed in to acme_docs. The callback was $CB."
+  # The same shape pasted at the desk, from a browser that stopped on it: not a step, still a code.
+  xev UserPromptSubmit "the browser stopped at $CB2 so finish the sign-in"
+  xev Stop "done"
+  # And copied out of an address bar, which hides the scheme, sent from Telegram: the shape four
+  # live records were found in, past a rule that wanted `http://`.
+  xev UserPromptSubmit "[telegram] localhost:62819/callback?code=$CBC3&state=$CBS3"
+  xev UserPromptSubmit "$PROSE"
+  wait_for 15 "the memory writer to land three prompts and two turns" \
+    '[ "$(xn ".kind == \"prompt\"")" -ge 4 ] && [ "$(xn ".kind == \"turn.end\"")" -ge 2 ]' || true
+  wait_for 5 "Jarvis's ledger to take four lines" '[ "$(grep -c . "$XG/jarvis.said" 2>/dev/null || true)" -ge 4 ]' || true
+  sleep 0.5
+  xf() { grep -rlF -- "$1" "$XF" "$XG" 2>/dev/null | grep -c . || true; }
+  is "the step's code is in no file the fleet wrote"           "0" "$(xf "$CBC")"
+  is "...nor its state"                                         "0" "$(xf "$CBS")"
+  is "...nor the code of one pasted at the desk"                "0" "$(xf "$CBC2")"
+  is "...nor its state"                                         "0" "$(xf "$CBS2")"
+  is "...nor the code of one pasted with no scheme"             "0" "$(xf "$CBC3")"
+  is "...nor its state"                                         "0" "$(xf "$CBS3")"
+  # The proof the four rows above looked at something: the writers wrote, and the grep finds the
+  # very same bytes where they were left whole.
+  is "the grep finds the code where it was left (the agent's transcript)" "1" "$(grep -lF -- "$CBC" "$TRX" 2>/dev/null | grep -c . || true)"
+  is "...and the memory and the ledger were written"            "yes yes" \
+     "$([ -s "$XF/know.jsonl" ] && echo yes || echo no) $([ -s "$XG/jarvis.said" ] && echo yes || echo no)"
+  # Redacted, not dropped: the record says which app's step, which turn, which server and where.
+  is "the step is recorded: its app, its turn, its server"     "1" \
+     "$(xn ".kind == \"prompt\" and (.f.text | startswith(\"[app-auth:acme-app $XT] Finish the sign-in to acme_docs:\"))")"
+  is "...with the callback's host and path, every value gone"  "1" \
+     "$(xn ".kind == \"prompt\" and (.f.text | endswith(\"http://localhost:47123/callback?code=<redacted>&state=<redacted>\"))")"
+  is "the answer that quoted it keeps its sentence"            "1" \
+     "$(xn ".kind == \"turn.end\" and .f.said == \"Signed in to acme_docs. The callback was http://localhost:47123/callback?code=<redacted>&state=<redacted>.\"")"
+  is "the pasted one: every value, the issuer too"             "1" \
+     "$(xn ".kind == \"prompt\" and (.f.text | contains(\"http://127.0.0.1:53596/oauth/cb?state=<redacted>&code=<redacted>&iss=<redacted> so finish\"))")"
+  is "the one with no scheme: kept as written, its values gone" "1" \
+     "$(xn ".kind == \"prompt\" and .f.text == \"[telegram] localhost:62819/callback?code=<redacted>&state=<redacted>\"")"
+  is "Jarvis's ledger keeps all three, redacted the same way"  "3" "$(grep -c 'code=<redacted>' "$XG/jarvis.said" 2>/dev/null || true)"
+  # And a code= that is not a callback is somebody's words.
+  is "a prompt with code= in prose is recorded as typed"       "1" "$(xn ".kind == \"prompt\" and .f.text == \"$PROSE\"")"
+  is "...and in Jarvis's ledger"                               "1" "$(grep -cF -- "\"text\":\"$PROSE\"" "$XG/jarvis.said" 2>/dev/null || true)"
+else
+  skip "a sign-in callback is written down redacted" "jq or node is not available here"
 fi
 
 group "connected apps: MCP re-auth"

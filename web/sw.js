@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 66bf5b2d051e
+// CLIENT-HASH: de45978d805b
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -540,7 +540,11 @@
 // moves lands on what it was aimed at. A desk's Settings is a page with an index beside it.
 // A phone on v133 keeps the old composer and header and moves nothing until it is relaunched,
 // and its messages arrive with their paths listed at the end.
-const VERSION = 'ghostfleet-v134';
+// v135 knows an MCP server's sign-in prompt: its card says who may answer it (the owner at the
+// desk, or the connected app's own switch) where the number keys were, and a digit typed at it
+// answers nothing. A phone on v134 draws the keys, which fleet-answer now refuses with a reason,
+// so it loses a tap and nothing else.
+const VERSION = 'ghostfleet-v135';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

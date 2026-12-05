@@ -713,13 +713,34 @@ const KEPT_SAMPLES = {
   credential: [`pass${'word'}=${R('hunter2', 14)}`, `to${'ken'}=${R('abc123', 18)}`, `client_sec${'ret'}=${R('def456', 18)}`, `GITHUB_TO${'KEN'}="${R('ghi789', 18)}"`, `{"api_${'key'}":"${R('jkl012', 18)}"}`, `https://example.test/cb?to${'ken'}=${R('mno345', 18)}&page=2`],
 };
 
+// THE ONE SHAPE THAT KEEPS MORE THAN A NAME (lib/connect-reauth.mjs, scrubCallback): an OAuth
+// callback keeps its scheme, host and path, so the record still says a sign-in ran and where, and
+// every value of its query and fragment is replaced by `<redacted>`. Loopback with a `code`, loopback
+// with only a `state` (an error callback), and another host carrying BOTH. Each sample's values are
+// the bytes asserted absent; the host and path are asserted present.
+const CALLBACK_SAMPLES = {
+  'oauth-callback': [
+    { url: `http://localhost:53596/callback?co${'de'}=${R('c0d3', 48)}&st${'ate'}=${R('St4t', 43)}`, keep: 'http://localhost:53596/callback?', values: [R('c0d3', 48), R('St4t', 43)] },
+    { url: `http://127.0.0.1:8123/oauth/cb?st${'ate'}=${R('xY9', 32)}&co${'de'}=${R('q1w2', 40)}&iss=${R('i5s', 12)}`, keep: 'http://127.0.0.1:8123/oauth/cb?', values: [R('xY9', 32), R('q1w2', 40), R('i5s', 12)] },
+    { url: `http://localhost:9/cb?error=access_denied&error_description=${R('nope', 12)}&st${'ate'}=${R('k3j4', 30)}`, keep: 'http://localhost:9/cb?', values: ['access_denied', R('nope', 12), R('k3j4', 30)] },
+    { url: `https://app.example.test/auth/done?co${'de'}=${R('z8x7', 30)}&st${'ate'}=${R('m5n6', 30)}`, keep: 'https://app.example.test/auth/done?', values: [R('z8x7', 30), R('m5n6', 30)] },
+    { url: `http://localhost:4000/cb#access_to${'ken'}=${R('f9g8', 32)}&st${'ate'}=${R('h7j6', 20)}`, keep: 'http://localhost:4000/cb#', values: [R('f9g8', 32), R('h7j6', 20)] },
+    // Pasted from a browser's address bar, which hides the scheme: four records of one sign-in
+    // went past a rule that wanted `http://`.
+    { url: `localhost:62819/callback?co${'de'}=${R('t3l3', 43)}&st${'ate'}=${R('p4st', 24)}`, keep: 'localhost:62819/callback?', values: [R('t3l3', 43), R('p4st', 24)] },
+    { url: `127.0.0.1:8080/cb?co${'de'}=${R('n0sc', 30)}&st${'ate'}=${R('h3m3', 30)}.`, keep: '127.0.0.1:8080/cb?', values: [R('n0sc', 30), R('h3m3', 30)] },
+    // JSON-escaped text: the newline before the URL is the two characters `\n`, no word boundary.
+    { url: `\\nhttp://localhost:50968/callback?co${'de'}=${R('e5c4', 30)}&st${'ate'}=${R('p3d1', 30)}`, keep: 'http://localhost:50968/callback?', values: [R('e5c4', 30), R('p3d1', 30)] },
+  ],
+};
+
 await section('secrets', () => {
   const X = newHome('secrets');
   const t = Date.now() - 86400e3;
   let i = 0;
   const logged = (f, kind = 'prompt') => { const ev = K.record(kind, f, onApi(X, t + (i++) * 1000)); const line = text(X.log).split('\n').filter(Boolean).find(l => l.includes(`"${ev.id}"`)); return line || ''; };
   const body = (s) => s.replace(/^.*?(?:Bearer |=["']?|":")/s, '').slice(0, 24);
-  const all = { ...SECRET_SAMPLES, ...KEPT_SAMPLES };
+  const all = { ...SECRET_SAMPLES, ...KEPT_SAMPLES, ...CALLBACK_SAMPLES };
   // A kind added to the table without a sample here goes red, so the table cannot outgrow this.
   row('secrets: every kind in the table has a sample here', 'yes', yes(K.SECRET_SHAPES.every(([k]) => all[k]) && Object.keys(all).every(k => K.SECRET_SHAPES.some(([n]) => n === k))));
   for (const [kind, samples] of Object.entries(SECRET_SAMPLES)) {
@@ -734,8 +755,26 @@ await section('secrets', () => {
       row(`...${kind} (${n + 1}): the value goes, the name of it stays`, 'yes no yes', `${yes(line.includes(`[redacted:${kind}]`))} ${yes(line.includes(body(s)))} ${yes(/Bearer|password|token|secret|TOKEN|api_key/.test(line))}`);
     });
   }
+  for (const [kind, samples] of Object.entries(CALLBACK_SAMPLES)) {
+    samples.forEach((c, n) => {
+      const line = logged({ branch: 'main', text: `before ${c.url} after` });
+      row(`...${kind} (${n + 1}): every value goes, the host and path stay, the words around it kept`, 'yes no yes yes',
+        `${yes(line.includes('<redacted>'))} ${yes(c.values.some(v => line.includes(v)))} ${yes(line.includes(c.keep))} ${yes(line.includes('before ') && line.includes(' after'))}`);
+    });
+  }
+  // Redacting what is already redacted changes nothing: the readers scrub again what the writer did.
+  const once = K.redact(`x ${CALLBACK_SAMPLES['oauth-callback'][0].url} y`);
+  row('...oauth-callback: a second pass leaves the first one as it was', 'yes', yes(K.redact(once) === once && once.includes('code=<redacted>&state=<redacted>')));
   // Text a token shape must not eat. Each of these has a near miss of a shape in it.
   const keep = {
+    'code= in prose': 'set code=42 in the fixture, then the state= flag',
+    'a URL whose VALUE is code': 'https://github.com/search?q=acme-api&type=code',
+    'another host with a code and no state': 'https://mail.example.test/verify?code=884213',
+    'a loopback URL with no code or state': 'http://localhost:5173/?fixture=1&page=2',
+    'a host that only ends in localhost': `mylocalhost:3000/x?co${'de'}=${R('m1l', 20)}&st${'ate'}=${R('m2l', 20)}`,
+    'a scheme-less URL on another host': `app.example.test/x?co${'de'}=${R('o1h', 20)}&st${'ate'}=${R('o2h', 20)}`,
+    'a scheme-less loopback URL with no code or state': 'localhost:3000/api/items?page=2',
+    'a code_challenge is not a code': `https://auth.example.test/authorize?response_type=code&code_challenge=${R('Pk1', 43)}&client_id=acme-web`,
     'a short value': 'token=abc123',
     'a reference, not a value': `pass${'word'}=$DB_PASSWORD`,
     'a placeholder': `sec${'ret'}=<your-secret-here>`,

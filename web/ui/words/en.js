@@ -217,6 +217,7 @@ export default {
   'sess.asksPermission': 'Claude asks for permission',
   'sess.aTool': 'a tool',
   'sess.checkCmd': 'Check the command before allowing it: it runs in this session\'s worktree, with your account.',
+  'sess.signinOwnerOnly': 'This is {server}’s sign-in prompt, and it is answered only by you at your desk, or by the connected app’s own switch: Settings → Connected apps → “Approve its sign-in prompt”.',
   'sess.asks': 'Claude asks you',
   'sess.qOf': 'question {i} of {n}',
   'sess.review': 'review and send',
