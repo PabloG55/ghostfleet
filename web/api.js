@@ -346,9 +346,9 @@ export async function answerSecret(body) {
   if ((await ready()).mode !== 'server') throw new Error('secret answers require the local server');
   return postPairs('/api/secrets/answer', body);
 }
-export async function forgetSecret(name, host = '') {
+export async function forgetSecret(name, host = '', store = '') {
   if ((await ready()).mode !== 'server') throw new Error('secret deletion requires the local server');
-  return postPairs('/api/secrets/forget', { name, ...(host ? { host } : {}) });
+  return postPairs('/api/secrets/forget', { name, ...(host ? { host } : {}), ...(store ? { store } : {}) });
 }
 // THE DAEMON SAID WAIT, and every read from here waits with it. Its read bucket counts per
 // client and per address, not per path, so a 429 on the grid is a 429 on the transcript too —
@@ -1015,7 +1015,7 @@ export async function getAutomations() {
   return get('/api/automations');
 }
 async function autoPost(kind, path, body, assertion = null) {
-  if ((await ready()).mode !== 'server') throw new Error('automations need a real fleet-serve, not fixtures');
+  if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
   if (!haveAccess()) throw new AuthError('no live session token');
   const r = await authFetch(kind, path, {
     method: 'POST',
@@ -1023,7 +1023,7 @@ async function autoPost(kind, path, body, assertion = null) {
                ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
     body: JSON.stringify(body || {}),
   }).catch((e) => { if (e.status === 401 || e.status === 403) clearToken(); throw e; });
-  record(kind, body && (body.id || (body.automation && body.automation.name)) || '', 'ok');
+  record(kind, body && (body.id || body.slug || (body.automation && body.automation.name) || (body.ghost && body.ghost.name)) || '', 'ok');
   return r;
 }
 export const saveAutomation = (automation, assertion) => autoPost('automation_save', '/api/automations', { automation }, assertion);
@@ -1031,6 +1031,41 @@ export const deleteAutomation = (id) => autoPost('automation_delete', '/api/auto
 export const runAutomation = (id, assertion) => autoPost('automation_run', '/api/automations/run', { id }, assertion);
 export const automationsSeen = () => autoPost('automation_seen', '/api/automations/seen', {});
 export const automationDraft = (messages, draft) => autoPost('automation_draft', '/api/automations/draft', { messages, draft });
+// ── which app the owner chose: Ghostfleet or Ghosts (web/ui/app.jsx ModeChooser) ──────────────
+// The daemon keeps it (fleet-serve /api/ui-mode), so the phone and the desktop open on the same
+// one. Fixture mode has no daemon to keep it in, so it keeps it the way it keeps everything else
+// it pretends to serve: in this browser.
+const FIXTURE_UI_MODE = 'gf.fixture.uimode';
+// { mode, ask }: the app chosen at sign-in (web/ui/mode.jsx), and whether to ask for it. Only a
+// server that says `ask: true` gets the chooser; an older daemon answers 404 and opens as it did.
+// The demo's server is web/fixtures/, so the demo's choice is a fixture too (Ghostfleet, so it opens
+// on the whole app); one made in its Settings is kept in this browser.
+export async function getUiMode() {
+  if ((await ready()).mode !== 'server') {
+    let mine = null;
+    try { mine = localStorage.getItem(FIXTURE_UI_MODE); } catch {}
+    const f = await fixture('ui-mode.json').catch(() => ({}));
+    return { mode: mine || f.mode || null, ask: !mine && f.ask === true };
+  }
+  const r = await get('/api/ui-mode');
+  return { mode: (r && r.mode) || null, ask: !!(r && r.ask === true) };
+}
+export async function setUiMode(mode) {
+  if ((await ready()).mode !== 'server') { try { localStorage.setItem(FIXTURE_UI_MODE, mode); } catch {} return { ok: true, mode }; }
+  return autoPost('ui_mode', '/api/ui-mode', { mode });
+}
+// ── ghosts (lib/ghosts.mjs) ──────────────────────────────────────────────────
+// Server only, like automations: fixture mode answers the way a daemon without them would, a 404,
+// so the screen has one "not here" path. Every verb is one route of lib/ghosts.mjs, the same one
+// fleet-ghost calls. Making or removing one starts or stops a session, so those carry a fresh
+// assertion; without one the daemon answers 428 with needs:'passkey', as an automation save does.
+// The ghosts (lib/ghosts.mjs), with each one's card. Fixture mode shows a small team of them, so
+// the demo has the page too; making or changing one needs a real daemon (autoPost says so).
+export async function getGhosts() {
+  if ((await ready()).mode !== 'server') return fixture('ghosts.json');
+  return get('/api/ghosts');
+}
+export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────
 // Whether the Mac can transcribe, and whether it reads replies with Kokoro. NOT Jarvis's:

@@ -249,6 +249,11 @@ function R(u, t, i) {
 	var r, o, e, f;
 	t == document && (t = document.documentElement), l$1.__ && l$1.__(u, t), o = (r = "function" == typeof i) ? null : i && i.__k || t.__k, e = [], f = [], q$1(t, u = (!r && i || t).__k = k$1(S, null, [u]), o || d$1, d$1, t.namespaceURI, !r && i ? [i] : o ? null : t.firstChild ? n.call(t.childNodes) : null, e, !r && i ? i : o ? o.__e : t.firstChild, r, f), D$1(e, u, f), u.props.children = null;
 }
+function W(l, u, t) {
+	var i, r, o, e, f = m$1({}, l.props);
+	for (o in l.type && l.type.defaultProps && (e = l.type.defaultProps), u) "key" == o ? i = u[o] : "ref" == o ? r = u[o] : f[o] = void 0 === u[o] && null != e ? e[o] : u[o];
+	return arguments.length > 2 && (f.children = arguments.length > 3 ? n.call(arguments, 2) : t), x$1(l.type, f, i || l.key, r || l.ref, null);
+}
 function X(n) {
 	function l(n) {
 		var u, t;
@@ -482,4 +487,4 @@ function u(e, t, n, o, i, u) {
 	return l$1.vnode && l$1.vnode(l), l;
 }
 //#endregion
-export { d as a, q as c, S as d, X as f, _ as i, x as l, A as n, g as o, T as r, h as s, u as t, R as u };
+export { d as a, q as c, S as d, W as f, _ as i, x as l, A as n, g as o, X as p, T as r, h as s, u as t, R as u };

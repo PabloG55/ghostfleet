@@ -1,6 +1,7 @@
 // Names for these shared routes. Both apps can compose screenPlace with their own place().
 import { t } from './i18n.js';
 const keys = {
+  '/ghosts': 'phone.nav.ghosts',
   '/automations': 'phone.nav.automations',
   '/reviews': 'phone.reviews',
   '/stack-picker': 'phone.stackPlace',

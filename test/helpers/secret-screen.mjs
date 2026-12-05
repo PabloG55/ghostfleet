@@ -13,6 +13,10 @@ if (!findChrome()) { for (const l of labels) console.log(`#SKIP\x1f${l}\x1fno ch
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-secret-screen-'));
 const fleet = path.join(dir, '.claude-personal/fleet'); fs.mkdirSync(fleet, { recursive: true });
+// This owner already chose the whole app (web/ui/mode.jsx). A home with no choice opens on the
+// chooser after the unlock, and a page asked for by address waits behind it: "Settings did not open".
+fs.mkdirSync(path.join(dir, '.config/ghostfleet'), { recursive: true });
+fs.writeFileSync(path.join(dir, '.config/ghostfleet/ui-mode'), 'ghostfleet\n');
 const env = { ...process.env, HOME: dir, CLAUDE_FLEET_DIR: fleet, CLAUDE_CONFIG_DIR: path.dirname(fleet),
   GHOSTFLEET_SECRET_FILE_KEY: '1', CLAUDE_FLEET_AWAKE: 'off', CLAUDE_FLEET_SLOT: 'billing-svc', CLAUDE_FLEET_SOCK: 'acme-api',
   GHOSTFLEET_SERVE_CONFIG: path.join(dir, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(fleet, 'audit.jsonl') };

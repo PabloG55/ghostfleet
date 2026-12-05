@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 6540d3974102
+// CLIENT-HASH: 78058f5e1502
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -521,7 +521,32 @@
 // shows the agent it runs and a switch still waiting on its turn. One new fixture (models.json).
 // A phone on an older client has no Switch agent entry until it is relaunched; the switch itself
 // is fleet-model's, so it loses nothing else.
-// v132 puts a sent message in the chat at the tap (web/ui/outbox.js): the box clears at once, the
+// v132 is Ghosts: a card after the lock asks which app this is, Ghostfleet or Ghosts, and the
+// server keeps the answer; Ghosts-only is a roster, a chat and Settings, and any other address
+// lands on the roster. Three new fixtures (ghosts.json, the principal's conversation, ui-mode.json).
+// A phone on an older client opens Ghostfleet as before, with no chooser and no Ghosts page, until
+// it is relaunched; the server answers both clients the same.
+// v133 makes a ghost in its own chat: no form and no empty page. Opening Ghosts with none opens
+// "Ghost" with its first question, and its name, colour and role are taps in its messages; the
+// session starts with the last answer. A phone on v132 still has the old form, whose `new` the
+// server still takes, so it loses nothing until it is relaunched; a ghost it made is not asked
+// the questions, because it already has the answers.
+// v134 hides the machinery in a ghost's chat (no tool rows, Pause, More or tab row; Stop beside
+// Working), lists the ghosts in the drawer, and puts every question a ghost asks in one box with
+// Send beside it. A phone on v133 keeps the old chat until it is relaunched; the server answers both.
+// v135 draws a turn the owner did not type as one line in a ghost's chat ("Routine activated ·
+// Every day at 08:00", "Ghost asked Today Reader to check the Today service") instead of their
+// message with fleet-send's preamble in it, and shows a ghost's plain line under its name instead
+// of its instructions. A phone on v134 draws those turns as before until it is relaunched.
+// v136 draws a ghost's choices as buttons in its question box, a tap being the answer. A phone on
+// v135 shows such a question with its box only, which still answers it, until it is relaunched.
+// v137 puts a ghost's model in Edit, as Fast, Balanced and Smartest. A phone on v136 has no model
+// control in Edit until it is relaunched.
+// v138 splits Edit into Basics and Routines, and its "What it does" is the plain line, no longer
+// the instructions. A phone on v137 still edits the instructions there until it is relaunched.
+// v139 spans Edit's model control across the field, moves its "changes when it finishes" note
+// beside Save, and writes routines in full day names ("Fridays at 17:30", never "On Fri").
+// v132, on staging at the same time as the Ghosts v132 above, puts a sent message in the chat at the tap (web/ui/outbox.js): the box clears at once, the
 // server's copy takes the message's place without a redraw, and a refused one stays, said not
 // sent, with Retry. The agent at work is its ship at the foot of the chat; the box sits centred
 // in its bar with the home indicator's inset counted once; a picture in the box is its thumbnail.
@@ -530,8 +555,11 @@
 // ordinary message; speak mode is More's "Voice mode" now.
 // A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
 // as before; it loses nothing else.
-// v134: attaching puts a numbered marker where the caret was and keeps the reader's place; the
-// session gets each file's path at that spot. A tap on the conversation drops the keyboard, a
+// v140 is the two together: a ghost's chat gets the send at the tap, the thinking ship and the
+// voice note, and keeps its own rows (no tool rows, its question boxes, the one-line turns). A
+// phone on either v139 or staging's v132 runs the half it has until it is relaunched.
+// v134, on staging at the same time as the Ghosts v134 above: attaching puts a numbered marker
+// where the caret was and keeps the reader's place; the session gets each file's path at that spot. A tap on the conversation drops the keyboard, a
 // picture opens full screen over the chat, and the session header is one row, with the branch
 // and what sat beside it in the menu. Things move, and never in the way of a tap: a phone's
 // screen is pushed in from the right and back reverses it, a desk's chat settles in place,
@@ -540,15 +568,27 @@
 // moves lands on what it was aimed at. A desk's Settings is a page with an index beside it.
 // A phone on v133 keeps the old composer and header and moves nothing until it is relaunched,
 // and its messages arrive with their paths listed at the end.
+// v145 is the two together again: staging's chat polish (the numbered markers, the one-row
+// header, the picture viewer, the motion and the desk Settings page) on top of Ghosts. A phone on
+// v144 or on staging's v134 runs the half it has until it is relaunched.
+// v146 gives Ghosts' own screens that motion: a ghost's answer and its question box arrive as a
+// message does and settle in place once answered, Edit, New ghost and every confirm open and
+// close like the other dialogs, its tabs never jump in height, and on a phone Ghosts-only's bar
+// moves with the page it belongs to. A phone on v145 still draws them standing still until it is
+// relaunched.
 // v135 knows an MCP server's sign-in prompt: its card says who may answer it (the owner at the
 // desk, or the connected app's own switch) where the number keys were, and a digit typed at it
 // answers nothing. A phone on v134 draws the keys, which fleet-answer now refuses with a reason,
 // so it loses a tap and nothing else.
+// v147 is staging's v135 on top of v146: the sign-in prompt's card from staging, Ghosts' motion
+// from here. A phone on either runs the half it has until it is relaunched.
 // v136 reads a long reply aloud without stopping between sentences: the whole reply is planned
 // with the machine at the tap, as one plan, the next sentences' audio is fetched while one plays,
 // and a stop tells the machine, so it stops making the rest. A phone on v135 still reads every
 // reply, with the old gaps on a busy machine; the machine answers its requests as before.
-const VERSION = 'ghostfleet-v136';
+// v148 is staging's v136 on top of v147: the unbroken read-aloud from staging, Ghosts and its
+// motion from here. A phone on either runs the half it has until it is relaunched.
+const VERSION = 'ghostfleet-v148';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
@@ -583,6 +623,7 @@ const SHELL = [
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
   './fixtures/waiting.json',
   './fixtures/usage.json',
+  './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
   './fixtures/shots.json',
   './fixtures/connect-apps.json',

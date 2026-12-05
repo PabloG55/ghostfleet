@@ -23,6 +23,11 @@ export const api = {
   health: () => call('GET', '/api/health'),
   login: (name, password, lang) => call('POST', '/api/login', { name, password, lang }),
   setLang: (lang) => call('POST', '/api/lang', { lang }),
+  // Ghostfleet or Ghosts, kept on the account (server/index.mjs /api/ui-mode).
+  uiMode: () => call('GET', '/api/me').then(r => ({ mode: (r.user && r.user.uiMode) || null, ask: !(r.user && r.user.uiMode) })),
+  setUiMode: (mode) => call('POST', '/api/ui-mode', { mode }),
+  ghosts: () => call('GET', '/api/ghosts'),
+  ghostVerb: (verb, body) => call('POST', `/api/ghosts/${verb}`, body),
   logout: () => call('POST', '/api/logout'),
   users: () => call('GET', '/api/users'),
   password: (old, nw) => call('POST', '/api/password', { old, new: nw }),

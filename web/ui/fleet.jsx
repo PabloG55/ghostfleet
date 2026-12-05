@@ -19,12 +19,15 @@ export function Led({ state, size = 9, label, hidden, class: cls = '' }) {
 // A boat of the fleet. Working: under way, with a wake and the sea moving under it. Waiting on
 // a person: stopped, rocking, signalling with its mast lamp. Error: listing, lamp strobing.
 // Done or idle: at anchor. Asleep: a faint ghost. The lamp is the same LED, on the mast.
-export function Ship({ state, size = 46, title }) {
+// `hull` paints the hull in one of the brand's colours (skin.css .fship.hull): a ghost's own
+// colour (ghosts.jsx), which says WHO it is while the lamp and the motion go on saying what it is
+// doing. Without it the hull follows the light, as every session's boat does.
+export function Ship({ state, size = 46, title, hull }) {
   const l = asLight(state);
   const { color, motion } = LIGHTS[l];
   const h = Math.round(size * 19 / 32);
   return (
-    <span class={`fship l-${l} m-${motion} c-${color}`} style={{ '--w': `${size}px`, '--h': `${h}px` }} title={title}>
+    <span class={`fship l-${l} m-${motion} c-${color}${hull ? ` hull h-${hull}` : ''}`} style={{ '--w': `${size}px`, '--h': `${h}px` }} title={title}>
       <span class="fship-sea" aria-hidden="true" />
       {motion === 'sail' ? <span class="fship-wake" aria-hidden="true" /> : null}
       <svg class="fship-hull" viewBox="0 -3 32 19" width={size} height={h} shape-rendering="crispEdges" aria-hidden="true">

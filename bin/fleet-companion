@@ -12,12 +12,46 @@
 # Named "<base>~q", "<base>~q2", … so it's obvious which card is the companion.
 # It shares the repo with the worker: two Claudes editing the same files can
 # conflict, so keep the companion to questions/reading unless you mean otherwise.
+#
+# fleet-companion -s SOCKET --as NAME [--resume] <path>
+#
+#   A NAMED SESSION IN A PLAIN FOLDER, which is what a ghost is (lib/ghosts.mjs): its own
+#   folder, not a git worktree, and a name a person chose. Everything else is the companion's:
+#   the fleet's own profile from its socket, the launch through agent-here, a fresh
+#   conversation. fleet-spawn makes a branch and a worktree and refuses outside a repo; this
+#   makes neither. A name already running, or asleep (a wake brings that one back with its own
+#   conversation), is refused rather than numbered — a second card under a name somebody
+#   chose is not what they asked for.
+#     --resume   start on the folder's own conversation instead of a fresh one (agent-here picks
+#                it), for a ghost whose session the machine closed — a restart, a reboot.
+#   The fleet may have no server yet (a ghosts fleet has no lead), so this one can be the
+#   start of it: the fleet's tmux config goes in, as fleet-project's start_master passes it.
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
-if [ "${1:-}" = "-s" ]; then SOCK="${2:-}"; shift 2; fi
+AS=""; RESUME=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s)       SOCK="${2:-}"; shift 2 ;;
+    --as)     AS="${2:?--as needs a name}"; shift 2 ;;
+    --resume) RESUME=1; shift ;;
+    -*)       echo "fleet-companion: unknown option $1" >&2; exit 1 ;;
+    *)        break ;;
+  esac
+done
 TARGET="${1:-}"
+if [ -n "$AS" ]; then
+  # A NAME, NOT AN EXPRESSION (CLAUDE.md: a leading `+` is "the next session", `=` is exact
+  # match, `_` is a tab). A letter or digit first, and only what a slug is made of after it.
+  case "$AS" in
+    [A-Za-z0-9]*) ;;
+    *) echo "fleet-companion: bad name '$AS' (start with a letter or a digit)" >&2; exit 1 ;;
+  esac
+  case "$AS" in *[!A-Za-z0-9._-]*) echo "fleet-companion: bad name '$AS' (use A-Za-z0-9._-)" >&2; exit 1 ;; esac
+  [ "$AS" != master ] || { echo "fleet-companion: 'master' is the fleet's lead — start it with fleet-project start" >&2; exit 1; }
+  [ -n "$TARGET" ] && [ -d "$TARGET" ] || { echo "fleet-companion: --as needs the folder the session runs in" >&2; exit 1; }
+fi
 
 [ -n "$SOCK" ] || { echo "fleet-companion: no socket (run inside a fleet session, or pass -s <socket>)" >&2; exit 1; }
 command -v tmux >/dev/null 2>&1 || { echo "fleet-companion: tmux required" >&2; exit 1; }
@@ -44,12 +78,28 @@ while [ -L "$_src" ]; do _l="$(readlink "$_src")"; case "$_l" in /*) _src="$_l" 
 FLEET_ENV="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)/fleet-env.mjs"
 if command -v node >/dev/null 2>&1 && [ -f "$FLEET_ENV" ] \
    && _env="$(node "$FLEET_ENV" of "$SOCK" 2>/dev/null)" && [ -n "$_env" ]; then
-  IFS=$'\x1f' read -r _cfg _dir _ <<< "$_env"
+  IFS=$'\x1f' read -r _cfg _dir _prof _ <<< "$_env"
   [ -n "$_cfg" ] && [ -n "$_dir" ] && { CFG_DIR="$_cfg"; FDIR="$_dir"; }
 fi
-base="${DIR##*/}"
-name="$base~q"; i=2
-while tmux -L "$SOCK" has-session -t "$name" 2>/dev/null; do name="$base~q$i"; i=$((i + 1)); done
+if [ -n "$AS" ]; then
+  name="$AS"
+  # `=`: a bare target matches by prefix, so a running `swift-heron-2` would have read as this
+  # name being taken.
+  if tmux -L "$SOCK" has-session -t "=$name" 2>/dev/null; then
+    echo "fleet-companion: '$name' is already running on $SOCK" >&2; exit 1
+  fi
+  if [ -f "$FDIR/$SOCK.$name.asleep" ]; then
+    echo "fleet-companion: '$name' is asleep on $SOCK — wake it, which brings back its own conversation (fleet-hibernate -s $SOCK --wake $name)" >&2; exit 1
+  fi
+else
+  base="${DIR##*/}"
+  name="$base~q"; i=2
+  while tmux -L "$SOCK" has-session -t "$name" 2>/dev/null; do name="$base~q$i"; i=$((i + 1)); done
+fi
+FRESH=(-e "CLAUDE_FLEET_FRESH=1"); [ "$RESUME" = 1 ] && FRESH=()
+PROF_E=(); [ -n "${_prof:-}" ] && PROF_E=(-e "CLAUDE_FLEET_PROFILE=$_prof")
+CONF="$(cd "$(dirname "$_src")/../tmux" 2>/dev/null && pwd)/cf.tmux.conf"
+CONF_F=(); [ -f "$CONF" ] && CONF_F=(-f "$CONF")
 
 # CLAUDE_FLEET_FRESH=1 -> a deliberately NEW conversation in a dir that already has
 # one (the launcher would otherwise resume the worker's transcript).
@@ -57,10 +107,57 @@ while tmux -L "$SOCK" has-session -t "$name" 2>/dev/null; do name="$base~q$i"; i
 # name and therefore no agent marker, so it still resolves to claude exactly as before
 # — but going through the dispatcher means an explicit CLAUDE_FLEET_AGENT is honoured
 # instead of silently ignored, which is the whole point of having one entry point.
-env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" \
-tmux -L "$SOCK" new-session -d -s "$name" -c "$DIR" \
-  -e "CLAUDE_CONFIG_DIR=$CFG_DIR" -e "CLAUDE_FLEET_DIR=$FDIR" -e "CLAUDE_FLEET_SOCK=$SOCK" -e "CLAUDE_FLEET_FRESH=1" \
-  "exec agent-here \"$name\"" || { echo "fleet-companion: failed to start session" >&2; exit 1; }
+#   -f only counts when this starts the server; a running one has read its config already.
+sid="$(env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" ${_prof:+CLAUDE_FLEET_PROFILE="$_prof"} \
+  tmux -L "$SOCK" ${CONF_F[@]+"${CONF_F[@]}"} new-session -d -P -F '#{session_id}' -s "$name" -c "$DIR" \
+  -e "CLAUDE_CONFIG_DIR=$CFG_DIR" -e "CLAUDE_FLEET_DIR=$FDIR" ${PROF_E[@]+"${PROF_E[@]}"} -e "CLAUDE_FLEET_SOCK=$SOCK" \
+  ${FRESH[@]+"${FRESH[@]}"} "exec agent-here \"$name\"")" || { echo "fleet-companion: failed to start session" >&2; exit 1; }
+[ -f "$FLEET_ENV" ] && command -v node >/dev/null 2>&1 \
+  && node "$FLEET_ENV" heal "$SOCK" 2>/dev/null | sed 's/^/fleet-companion: /' >&2
 
+if [ -n "$AS" ]; then
+  # ── STARTED MEANS AT A PROMPT ──────────────────────────────────────────────────
+  # BY ID: a session that dies on its first line takes the session with it, and "started"
+  # printed over a session that is already gone is the silence this fleet fears most.
+  #   And up is not started. A folder claude was never asked about opens on "Is this a project
+  # you created or one you trust?" with "No, exit" selected: the session is up, its card reads
+  # idle, and the first message anyone sends is the Enter that ends it. lib/ghosts.mjs records
+  # the trust before a ghost starts, and this is the check for a folder it could not cover. So
+  # this waits for the agent's composer, as a wake does (fleet-hibernate), and a trust dialog
+  # is a FAILED start, said at once with the fix: the session is ended by its id, so trying
+  # again is not refused as "already running".
+  #   The dialog is asked about BEFORE readiness, because its menu draws a ❯ of its own. And by
+  # its menu as well as its question: in a short pane the question scrolls off the top first.
+  #   Ready is the composer: a pair of rules with the input between them (fleet-hibernate,
+  # composer_lines, which says why ten literal box characters and not a counted repeat), or
+  # a footer that only a ready agent draws.
+  START_TIMEOUT="${CLAUDE_FLEET_START_TIMEOUT:-30}"
+  case "$START_TIMEOUT" in ''|*[!0-9]*) START_TIMEOUT=30 ;; esac
+  tick=0; pane=""
+  while :; do
+    if ! grep -qxF -- "$sid" <<< "$(tmux -u -L "$SOCK" list-sessions -F '#{session_id}' 2>/dev/null)"; then
+      echo "fleet-companion: '$name' started and closed at once — its pane said nothing more" >&2; exit 1
+    fi
+    pane="$(tmux -L "$SOCK" capture-pane -p -t "$sid" 2>/dev/null)"
+    if grep -qiE 'do you trust|is this a project you|i trust this folder' <<< "$pane"; then
+      tmux -L "$SOCK" kill-session -t "$sid" 2>/dev/null
+      # What was SEEN, not why: the record may well be in $CFG_DIR/.claude.json and the claude
+      # that ran have read another one (a wrapper that re-points CLAUDE_CONFIG_DIR does that).
+      echo "fleet-companion: FAILED — '$name' stopped on the folder-trust dialog for $DIR, and was ended: the claude it ran does not trust that folder. Trust it once by hand (run claude in that folder under the same profile, $CFG_DIR, and answer Yes), then start it again." >&2
+      exit 1
+    fi
+    if printf '%s\n' "$pane" | awk '/^[ \t]*──────────/ { a = b; b = NR } END { exit !(a && b && b > a + 1) }' \
+       || grep -qE 'mode on|permissions on|esc to interrupt|for shortcuts' <<< "$pane"; then
+      break
+    fi
+    if [ "$tick" -ge $((START_TIMEOUT * 4)) ]; then
+      echo "fleet-companion: '$name' is running but showed no prompt in ${START_TIMEOUT}s. Its last line: $(printf '%s\n' "$pane" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-160)" >&2
+      exit 1
+    fi
+    sleep 0.25; tick=$((tick + 1))
+  done
+  echo "fleet-companion: started '$name' in $DIR ($([ "$RESUME" = 1 ] && echo "its folder's conversation" || echo 'a fresh conversation'))"
+  exit 0
+fi
 echo "fleet-companion: started '$name' in $DIR (same worktree, fresh conversation)"
 echo "fleet-companion: jump in from the grid, or ask it: fleet-send $name \"<question>\""

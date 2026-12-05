@@ -59,6 +59,13 @@ export function teamAdapter(ctx) {
     activity: () => api.activity().then(r => ({ ...r, rows: (r.rows || []).map(x => (x.args?.owner !== undefined
       ? { ...x, detail: ctx.usersById[x.args.owner]?.name || t('activity.nobody') } : x)) })),
     saveLang: api.setLang,
+    // Which app this person chose at their first sign-in (web/ui/app.jsx ModeChooser), on their account.
+    uiMode: api.uiMode,
+    setUiMode: api.setUiMode,
+    // Ghosts are an admin's (server/index.mjs): anyone else has no such page, and no choice of it.
+    // Ghosts run on the server's own machine, so only a real server's admin has them (the server's
+    // /api/ghosts is 404 for anyone else); without them there is no app to choose (web/ui/mode.jsx).
+    ...(ctx.admin && ctx.mode === 'real' ? { ghosts: api.ghosts, ghostVerb: api.ghostVerb } : {}),
     // The assistant (web/ui/agent.js): the dispatcher and the list of what was asked are this
     // server's (server/router.mjs, server/tasks.mjs), and so is the voice.
     route: api.route,

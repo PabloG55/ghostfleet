@@ -17,6 +17,7 @@ import { createEngine, askAI } from './automations.mjs';
 import { describeTrigger } from '../shared/automations.js';
 import { can, denial, visibleProjects, isAdmin, migrate, TOOL_ACTION, automationProjects } from './access.mjs';
 import { createUsers, dataDir, slug, hashPw, pwOk, publicUser, selfUser } from './users.mjs';
+import * as ghosts from '../../../lib/ghosts.mjs';
 import { createAdmin } from './admin.mjs';
 import { createLicense } from './license.mjs';
 import { createAiAccount, profilesOf } from './ai-account.mjs';
@@ -347,6 +348,14 @@ async function route(req, res, url) {
     audit({ user: me.id, verb: 'password', subject: me.name, result: 'ran' });
     return send(res, 200, { ok: true, user: selfUser(me) });
   }
+  // Which app this person chose at their first sign-in: kept on their account, so every device
+  // they sign in on opens the same one (web/ui/app.jsx ModeChooser).
+  if (p === '/api/ui-mode' && req.method === 'POST') {
+    const b = await body(req);
+    if (b.mode !== 'ghostfleet' && b.mode !== 'ghosts') throw httpErr(400, "mode is 'ghostfleet' or 'ghosts'");
+    me.uiMode = b.mode; store.save();
+    return send(res, 200, { ok: true, user: selfUser(me) });
+  }
   if (p === '/api/lang' && req.method === 'POST') {
     const b = await body(req);
     if (!normLang(b.lang)) throw httpErr(400, t('err.badLang'));
@@ -354,6 +363,24 @@ async function route(req, res, url) {
     return send(res, 200, { ok: true, user: selfUser(me) });
   }
   if (await admin(me, req, res, url, { body, send })) return;
+
+  // GHOSTS (lib/ghosts.mjs): the same routes fleet-serve and fleet-ghost go through. An ADMIN's
+  // only, and only against a real fleet: a ghost is a session this host starts under its owner's
+  // Claude login, which no other role is trusted with. Its schedules are company automations of
+  // this server's own engine, saved as this admin.
+  if (p === '/api/ghosts' || p.startsWith('/api/ghosts/')) {
+    if (MODE !== 'real' || !isAdmin(me)) return send(res, 404, { ok: false, text: 'ghosts are an admin\'s, on a real fleet' });
+    const tryHttp = (fn) => { try { return { status: 200, json: { automation: fn() } }; } catch (e) { return { status: e.status || 500, json: { text: e.message } }; } };
+    const r = await ghosts.route({ method: req.method, p, body: req.method === 'POST' ? await body(req) : {}, deps: {
+      auto: { on: () => true, get: (id) => autos.get(id),
+              save: (raw) => tryHttp(() => autos.upsert(me, { ...raw, scope: 'company' })),
+              remove: (id) => { try { autos.remove(me, id); } catch {} } },
+      grid: async (t) => { try { return { json: await fleet.grid(t.name) }; } catch (e) { return { error: e.message }; } },
+      assertion: () => ({ purpose: 'team-admin' }),
+      audit: (row) => audit({ user: me.id, verb: row.verb, subject: row.subject, result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 300) }),
+    } });
+    return send(res, r.status, r.json);
+  }
 
   if (p === '/api/projects') {
     const list = await mine();

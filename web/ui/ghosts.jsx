@@ -1,0 +1,1076 @@
+// web/ui/ghosts.jsx — Ghosts: named helpers a person talks to, for someone who never used Claude Code.
+//
+// A ghost is one ghostfleet session running claude in a folder of its own (lib/ghosts.mjs), so
+// nothing here is new machinery: its chat is the session's chat (session.jsx SessionView), its
+// status is the session's card, it sleeps and wakes as every session does, and its heartbeat and
+// routines are automations. This page is the roster, the chat and the Edit form; the server does
+// the rest, on the same routes `fleet-ghost` calls (bin/fleet-ghost.mjs), so a ghost made either
+// way is one.
+//
+// A GHOST IS MADE BY TALKING TO IT, not by filling in a form (GhostIntro): opening the page with
+// none makes "Ghost" and opens its chat, where it asks for a name, a colour and what it is for,
+// one tap each. Nothing about schedules is asked: a person who wants one asks the ghost, which
+// sets it up itself (lib/ghosts-model.mjs, its CLAUDE.md).
+//
+// THE LAYOUT, from the apps the owner pointed at (the PR says which took what):
+//   - the roster is the thing, not the conversations: one row per ghost, its ship in its own
+//     colour, its name, one status and when it was last active;
+//   - the chat beside it on a desk; on a phone the roster is the first page and a ghost opens on
+//     its own, with a way back named "Ghosts";
+//   - Edit is a form, a modal on a desk and a bottom sheet on a phone, with Save pinned; nothing
+//     opens by pushing the page down.
+// The hull is the ghost's colour and says WHO it is; the lamp and the motion are the session's
+// status, as on every boat in the app, and say what it is doing.
+import { useState, useEffect, useLayoutEffect, useRef, useContext } from 'preact/hooks';
+import { useFleet } from './adapter.jsx';
+import { SessionView, Said } from './session.jsx';
+import { Ship } from './fleet.jsx';
+import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, toast, ago, STATUS } from './ui.jsx';
+import { MenuOpen } from './shell.jsx';
+import { sendsOnEnter } from './keys.js';
+import { Skeleton } from './skeleton.jsx';
+import { BackLink } from './back.jsx';
+import { Icon } from './icon.jsx';
+import { useUiMode } from './mode.jsx';
+import { settleHeight } from './motion.js';
+import { t } from './i18n.js';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
+import { describeTrigger } from './automations-model.js';
+import './ghosts.css';
+
+// A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
+const introducing = (g) => !!g.setup && g.setup.step !== 'done';
+const stateOf = (g) => (introducing(g) ? 'new' : g.status);
+const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : status);
+// A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
+// or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.
+const statusWord = (status) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
+  : status === 'need-you' ? t('ghosts.waiting') : (STATUS[status] || STATUS.unknown).label);
+const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : (STATUS[status] || STATUS.unknown).color);
+const rank = (g) => (g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length);
+const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
+
+// ── what a turn the owner did not type is drawn as (session.jsx Chat eventOf) ───────────────────
+// Each kind is read from how it was delivered, never from what it says:
+//   - fleet-send's preamble for another agent's request, `[fleet] This request comes from another
+//     agent (<socket>/<session>)`, with the sender's --why as its last line;
+//   - the Stop hook's relay of an answer, `[fleet] <socket>/<session> answered your request: …`;
+//   - fleet-serve's mark on an automation's prompt, `[ghostfleet:automation <id>] …`, looked up
+//     among this ghost's routines and its heartbeat.
+// The wrapper, the prompt and the sender's tool are never drawn. A request from the ghost that made
+// this one, in its first half hour, is that ghost setting it up. Any other [fleet] line is the
+// machine talking to itself and is left out, as is a note (NOTE_MARK) and a check-in that found
+// nothing to do, with its HEARTBEAT_OK. So is a prompt a plugin submits between turns, which Claude
+// Code frames as `The <plugin> plugin sent a message: …`: live, the ledger's reminder to close an
+// item was drawn as the owner's own message, with its ids and its fleet-ledger commands.
+const PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
+const RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
+const ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
+const WHY = /\n\nWhy: ([^\n]+)\s*$/;
+const SETUP_WINDOW = 30 * 60;
+export function eventOf(m, next, { g, team }) {
+  const text = String(m.text || '');
+  if (m.role === 'assistant') return isHeartbeatOk(text) ? null : undefined;
+  if (m.role !== 'user') return undefined;
+  if (text.startsWith(NOTE_MARK) || PLUGIN_PROMPT.test(text)) return null;
+  const who = (peer) => {
+    const i = peer.lastIndexOf('/');
+    const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find(a => a.slug === peer.slice(i + 1));
+    return x ? x.name : t('ghosts.event.agent');
+  };
+  if (text.startsWith(AUTOMATION_MARK)) {
+    const id = text.slice(AUTOMATION_MARK.length).split(']')[0];
+    if (id && id === g.heartbeatId) return next && next.role === 'assistant' && isHeartbeatOk(next.text) ? null : t('ghosts.event.checkin');
+    const r = (g.routines || []).find(x => x.id === id && x.trigger);
+    return r ? t('ghosts.event.routine', { when: describeTrigger(r.trigger) }) : t('ghosts.event.routineBare');
+  }
+  let p = RELAY.exec(text);
+  if (p) {
+    const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf('/') + 1);
+    if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) return t('ghosts.event.setUp', { from, to: g.name });
+    const why = (WHY.exec(text)?.[1] || '').trim().replace(/[.!]+$/, '').slice(0, 90);
+    const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
+    return what ? t('ghosts.event.asked', { from, to: g.name, what }) : t('ghosts.event.askedPlain', { from, to: g.name });
+  }
+  p = ANSWERED.exec(text);
+  if (p) return t('ghosts.event.answered', { from: who(p[1]), to: g.name });
+  return text.startsWith('[fleet] ') ? null : undefined;
+}
+
+// Ghosts-only (app.jsx): on a desk there is no sidebar, so Settings is reached from here. Anywhere
+// else the sidebar has it, and a second gear would be a second way to the same place.
+const SettingsGear = () => (
+  <a href="#/settings" class="icon-btn ghosts-gear" title={t('nav.settings')} aria-label={t('nav.settings')}><Icon name="gear" /></a>
+);
+// ...and on a phone, Ghosts-only has no bar above the page: the drawer (Ghosts, Settings) opens from
+// the first thing in the page's own top row, where the way back used to be (ghosts.css).
+function MenuBtn() {
+  const open = useContext(MenuOpen);
+  return open ? <button type="button" class="icon-btn ghost-menu" aria-label={t('nav.menu')} title={t('nav.menu')} onClick={open}><Icon name="menu" /></button> : null;
+}
+
+// THE DRAWER IN GHOSTS-ONLY IS THE GHOSTS THEMSELVES (app.jsx nav): each one's ship, name and one
+// word of state, then New ghost, with Settings at its foot. It held one "Ghosts" row, a tap that
+// led to the list a tap would have shown anyway. A ghost tapped opens its chat and the drawer
+// closes. The list is read only while the drawer is open, and kept through its slide out.
+export function GhostsDrawer({ open, close, id }) {
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (open) { setShown(true); return undefined; }
+    const tm = setTimeout(() => setShown(false), 250);
+    return () => clearTimeout(tm);
+  }, [open]);
+  return shown ? <DrawerList close={close} id={id} /> : <div class="side-list" />;
+}
+function DrawerList({ close, id }) {
+  const fleet = useFleet();
+  // The Ghosts page's own read, kept under the same key, so the drawer opens on the list already shown.
+  const { data, error } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
+  const ghosts = data?.ghosts || [];
+  const full = ghosts.length >= (data?.max || 12);
+  const [adding, setAdding] = useState(false);
+  const openNew = async () => {
+    setAdding(true);
+    try { const r = await fleet.ghostVerb('setup', { new: true }); close(); fleet.go(route(r.ghost.slug)); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setAdding(false); }
+  };
+  return (
+    <div class="side-list ghost-drawer">
+      {error && !data ? <p class="err small">{error.message}</p> : !data ? <Skeleton shape="lines" n={3} /> : null}
+      {ghosts.map(g => (
+        <a key={g.slug} class={`nav ghost-nav${id === g.slug ? ' on' : ''}`} href={`#${route(g.slug)}`} aria-current={id === g.slug ? 'true' : undefined}
+           onClick={(e) => { e.preventDefault(); close(); fleet.go(route(g.slug)); }}>
+          <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
+          <span class="grow ellipsis ghost-nav-name">{g.name}</span>
+          <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>
+        </a>
+      ))}
+      {data ? <button type="button" class="nav ghost-nav-new" onClick={openNew} disabled={full || !!data.conflict || adding}
+                      aria-busy={adding ? 'true' : undefined}><Icon name="plus" /> {t('ghosts.new')}</button> : null}
+    </div>
+  );
+}
+
+// A desk shows the roster and the chat side by side; a phone shows one at a time.
+function useWide() {
+  const q = typeof matchMedia === 'function' ? matchMedia('(min-width: 901px)') : null;
+  const [w, setW] = useState(() => (q ? q.matches : true));
+  useEffect(() => {
+    if (!q) return undefined;
+    const f = () => setW(q.matches);
+    q.addEventListener('change', f);
+    return () => q.removeEventListener('change', f);
+  }, []);
+  return w;
+}
+
+export function Ghosts({ id }) {
+  const fleet = useFleet();
+  const wide = useWide();
+  const only = useUiMode(fleet).mode === 'ghosts';
+  const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
+  const [form, setForm] = useState(null);               // null | { ghost } (Edit)
+  const ghosts = data?.ghosts || [];
+  const principal = ghosts.find(g => g.principal);
+  // A desk always has someone open: the one asked for, else the principal (the one the owner
+  // talks to), else the first. A phone opens one only when asked.
+  const sel = ghosts.find(g => g.slug === id) || (wide ? principal || ghosts[0] : null) || null;
+  const max = data?.max || 12;
+  const full = ghosts.length >= max;
+  const done = (slug) => { setForm(null); reload(); if (slug) fleet.go(route(slug)); };
+  // NEW GHOST MAKES ONE AND OPENS ITS CHAT, where it introduces itself (GhostIntro). The server
+  // names it ("Ghost 2", …) and gives it the first colour nobody has.
+  const [adding, setAdding] = useState(false);
+  const openNew = async () => {
+    setAdding(true);
+    try { const r = await fleet.ghostVerb('setup', { new: true }); reload(); fleet.go(route(r.ghost.slug)); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setAdding(false); }
+  };
+  // NO GHOSTS IS NOT A PAGE OF ITS OWN. Opened with none, the page makes "Ghost" and goes straight
+  // to its chat: there was a screen saying there were none, with one button on it, and the button
+  // was the only thing anyone could do there. Made once per visit; a refusal is said where the
+  // roster would be, with a way to ask again, rather than asked again on every poll.
+  const [making, setMaking] = useState({ busy: false, err: '' });
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!data || ghosts.length || data.conflict || asked.current) return;
+    asked.current = true;
+    setMaking({ busy: true, err: '' });
+    fleet.ghostVerb('setup', {})
+      .then((r) => { setMaking({ busy: false, err: '' }); reload(); fleet.go(route(r.ghost.slug), { replace: true }); },
+            (e) => setMaking({ busy: false, err: e.message || String(e) }));
+  }, [data, ghosts.length]);
+  const again = () => { asked.current = false; setMaking({ busy: false, err: '' }); reload(); };
+
+  const problem = error ? <p class="err" role="alert">{error.message}</p>
+    : data?.conflict ? <p class="err" role="alert">{data.conflict}</p>
+    : making.err ? <p class="err" role="alert">{making.err} <button type="button" class="link-btn" onClick={again}>{t('phone.retry')}</button></p> : null;
+  // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
+  // already, so the roster does not flash up first and give way to the chat a moment later.
+  const opening = !ghosts.length && (making.busy || (data && !data.conflict && !making.err && !asked.current) || !!id);
+
+  return (
+    <div class={`page ghosts${sel || opening ? ' has-open' : ''}`}>
+      <div class="ghosts-split">
+        <aside class="ghost-roster" aria-label={t('phone.nav.ghosts')}>
+          <header class="ghost-roster-head">
+            {only ? <MenuBtn /> : null}
+            <h1>{t('phone.nav.ghosts')}</h1>
+            <span class="ghost-roster-acts">
+              {only ? <SettingsGear /> : null}
+              <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict || adding}
+                   aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>
+            </span>
+          </header>
+          {problem}
+          {loading && !data ? <Skeleton shape="rows" n={3} /> : (
+            <ul class="ghost-list">
+              {ghosts.map(g => (
+                <li key={g.slug}>
+                  <a class="ghost-row" href={`#${route(g.slug)}`} aria-current={sel?.slug === g.slug ? 'true' : undefined}
+                     style={{ '--hull': `var(--gf-${g.color})` }}
+                     onClick={(e) => { e.preventDefault(); fleet.go(route(g.slug)); }}>
+                    <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
+                    <span class="ghost-row-text">
+                      <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
+                      <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
+                      {/* What it is for, one line: a name says who, and this says why you would open it. */}
+                      <span class="ghost-row-role muted">{g.about}</span>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          {data ? <p class="ghost-count muted small">{full ? t('ghosts.full', { max }) : t('ghosts.count', { n: ghosts.length, max })}</p> : null}
+        </aside>
+        <section class="ghost-pane">
+          {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
+        </section>
+      </div>
+      {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project}
+                         working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
+                         onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
+    </div>
+  );
+}
+
+// One ghost: who it is above, its conversation below. A ghost being introduced has no session yet,
+// so its chat is its introduction (GhostIntro); once that is answered its session starts, and the
+// session's chat opens with the introduction still at its top, as the first thing that was said. A
+// ghost that is not running (stopped, or a start that failed) has the one thing that brings it back.
+function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
+  const fleet = useFleet();
+  const [busy, setBusy] = useState(false);
+  // AN ANSWER IS SHOWN WHEN THE SERVER HAS IT, not a poll later: the ghost the answer returned is
+  // drawn until the roster's next read has caught up with it. A colour is shown on the ship the
+  // moment it is tapped, before even that.
+  const [ahead, setAhead] = useState(null);
+  const [tapped, setTapped] = useState(null);
+  const g = ahead && rank(ahead) > rank(polled) ? { ...polled, name: ahead.name, color: ahead.color, role: ahead.role, setup: ahead.setup } : polled;
+  const color = tapped || g.color;
+  // Its session was just asked to start: the introduction stays until the session's card is in,
+  // rather than "not running" for the seconds that takes. A start that never shows gives up.
+  const [waking, setWaking] = useState(0);
+  useEffect(() => { if (g.card) setWaking(0); }, [!!g.card]);
+  const intro = introducing(g);
+  const showIntro = !g.card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
+  // Told what to help with, it is at work on it from the answer on (lib/ghosts.mjs setup sends it).
+  const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
+  const start = async () => {
+    setBusy(true);
+    try { const r = await fleet.ghostVerb('start', { slug: g.slug }); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setBusy(false); }
+  };
+  // ITS ONE CONTROL, beside its state: Stop while it works, and Reopen when its process is gone,
+  // which a message cannot wake. Nothing otherwise: the session's row of controls is not drawn for
+  // a ghost (session.jsx `simple`), and a square that only stops is the kind of control Pause was.
+  const turnAct = async (tool) => {
+    if (busy) return;
+    setBusy(true);
+    try { await fleet.act(tool, { project, session: g.slug }); onChanged(); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setBusy(false); }
+  };
+  const control = !g.card ? null
+    : status === 'working' ? ['fleet_interrupt', t('sess.stopTurn')]
+    : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
+  const answer = async (ans) => {
+    if (busy) return false;
+    setBusy(true);
+    if (ans.step === 'color') setTapped(ans.color);
+    // The last answer starts its session, which takes seconds. The answer, the closing line and
+    // its state are drawn at once, so nothing goes quiet after Send; a refusal puts the question back.
+    const last = ans.step === 'role';
+    if (last) {
+      const role = ans.skip ? '' : String(ans.role || '').trim();
+      setAhead({ ...g, role, setup: { ...g.setup, step: 'done', role, at: [...g.setup.at, Math.floor(Date.now() / 1000)] } });
+      setWaking(Date.now());
+    }
+    try {
+      const r = await fleet.ghostVerb('setup', { slug: g.slug, answer: ans });
+      setAhead(r.ghost);
+      if (r.started) setWaking(Date.now());
+      else if (r.started === false) { setWaking(0); toast(r.text, 'bad'); }
+      onChanged();
+      return true;
+    } catch (e) {
+      if (last) { setAhead(null); setWaking(0); }
+      // A 409 is another tab (or a double tap) having answered first: read where it really is.
+      toast(e.message || String(e), 'bad');
+      onChanged();
+      return false;
+    } finally { setBusy(false); setTapped(null); }
+  };
+  // ITS QUESTIONS, answered here the moment the server says so, before the roster's next read.
+  const [answers, setAnswers] = useState({});
+  const asks = (g.asks || []).map(x => (!x.answered && answers[x.id] ? answers[x.id] : x));
+  const cards = asks.map(x => ({ key: x.id, at: x.at, rev: x.answered ? x.answered.kind : '',
+    node: <AskCard key={x.id} g={g} x={x} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
+  // ITS HELD CALLS, the same way: answered here at once, the roster catching up after.
+  const [held, setHeld] = useState({});
+  for (const h of g.holds || []) {
+    const x = !h.state && held[h.id] ? held[h.id] : h;
+    cards.push({ key: `hold-${x.id}`, at: x.at, goesOn: true, rev: x.state ? `${x.state}${x.ran ? '-ran' : ''}` : '',
+                 node: <HoldCard key={x.id} g={g} h={x} onAnswered={(a) => { setHeld(m => ({ ...m, [a.id]: a })); onChanged(); }} /> });
+  }
+  // A SKILL IT LEARNED is one line where it learned it, in the place of no message: the folder's
+  // own birth (lib/ghosts.mjs noteSkills), so it sits after the turn that wrote it. An event, not
+  // a box, so what the ghost said after writing it is drawn (session.jsx Chat `quiet`).
+  for (const s of g.learned || []) {
+    const k = `skill-${s.dir}-${s.at}`;
+    cards.push({ key: k, at: s.at, event: true, node: <p data-k={k} class="start event muted center">{t('ghosts.event.learned', { name: s.title })}</p> });
+  }
+  // The owner's message that carried an answer is the answer the box already shows.
+  // So is what it was asked to help with, which is also its first message (lib/ghosts.mjs setup):
+  // the question shows it as the answer, in the minute after the introduction ended.
+  const sd = g.setup && g.setup.step === 'done' && g.setup.role ? g.setup : null;
+  const sdAt = sd ? sd.at.at(-1) || 0 : 0;
+  const hideMsg = (m) => m.role === 'user' && (asks.some(x => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || '').trim() === x.said.trim())
+    || (sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || '').trim() === sd.role.trim()));
+  const scope = `${project}/${g.slug}`;
+  return (
+    <div class="ghost-chat" style={{ '--hull': `var(--gf-${color})` }}>
+      <header class="ghost-head">
+        {only ? <MenuBtn /> : <BackLink parent="/ghosts" />}
+        <Ship state={shipState(status)} size={36} hull={color} />
+        <div class="ghost-head-text">
+          {/* No "principal" tag: it is the team's word, and the person talking to a ghost has no use for it. */}
+          <h2><span class="ghost-name">{g.name}</span></h2>
+          {/* Its state first, then what it is for: the session's own header row, which said the
+              state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
+          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status)}</span>
+            {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
+            <span class="ghost-role muted">{g.about}</span></p>
+        </div>
+        {/* Nor how often it checks in or how many routines it has: a ghost sets its own, and says so
+            in words when it matters. */}
+        {/* Its introduction IS its edit while it lasts: a form beside the questions would be two
+            places to say the same thing. */}
+        {intro ? null : <Btn kind="ghost-edit" icon="gear" onClick={onEdit}><span class="ghost-edit-word">{t('ghosts.edit')}</span></Btn>}
+      </header>
+      {g.card ? (
+        <SessionView project={project} name={g.slug} speaker={g.name} simple card={g.card} embedded keepName onChanged={onChanged} onGone={onChanged}
+                     prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
+                     eventOf={(m, next) => eventOf(m, next, { g, team })} />
+      ) : showIntro ? (
+        <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
+      ) : (
+        <div class="ghost-stopped">
+          <Ship state="idle" size={64} hull={color} />
+          <p>{t('ghosts.notRunning', { name: g.name })}</p>
+          <Btn kind="primary" icon="play" onClick={start} disabled={busy} aria-busy={busy ? 'true' : undefined}>{busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── A GHOST INTRODUCES ITSELF ────────────────────────────────────────────────────────────────
+// Three questions it asks in its own chat, as its own messages, and the line that ends them: a
+// name (one tap keeps the one it has, or type another in the box), a colour (one tap on a ship),
+// and what it is for (type it, or one tap skips it). For somebody who has never used anything like
+// this, so there is no word here they would have to look up.
+//   THE CHAT ONLY EVER GROWS AT ITS END. Each question appears below the last answer; a question
+// answered keeps its choices where they were, the one picked marked and the rest set back, so no
+// line above moves when it is answered. A typed answer is the person's own message, below it.
+//   All of it is drawn from what the server keeps with the ghost (lib/ghosts.mjs setup), so a
+// reload, another device or the next day opens it where it was left, and the session's chat
+// shows these same rows at its top once it has started (session.jsx Said, Chat prelude).
+function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAnswer = null }) {
+  const s = g.setup;
+  const step = SETUP_STEPS.indexOf(s.step);
+  const at = (i) => s.at[i] || s.at[s.at.length - 1] || g.created;
+  const named = s.name || s.from;
+  // A QUESTION THAT COMES NEXT ARRIVES as the ghost's answer to the last one would (session.jsx
+  // Chat): the rows there when the introduction was opened stand still, and each one after comes in
+  // once. Live only: the session's chat draws these same rows at its top, already said.
+  const shown = 1 + (step >= 1) + (step >= 2) + (step > 2);
+  const first = useRef(null), born = useRef(new Map());
+  if (live && first.current == null) first.current = shown;
+  const now = Date.now();
+  const enter = (i) => {
+    if (!live || i < first.current) return null;
+    if (!born.current.has(i)) born.current.set(i, now);
+    return now - born.current.get(i) < 600 ? 0 : null;
+  };
+  // AN ANSWERED QUESTION SETTLES where it stands, as the ghost's own do (AskCard useSettle): its
+  // box and the way out give way to the answer, and the message eases to its new height rather
+  // than snapping shut over the question that arrives under it. One for each that is typed into.
+  const settles = [useSettle(step > 0 ? 'said' : 'asking'), null, useSettle(step > 2 ? 'said' : 'asking')];
+  // No read-aloud beside the name, as in the rest of a ghost's chat (SessionView `simple`).
+  const said = (i, who, text, choices = null) => (
+    <Said key={`intro-${i}`} k={`intro-${i}`} who={who} ts={at(i)} text={text} enter={enter(i)} box={settles[i] || null}>
+      <Markdown text={text} />
+      {choices}
+    </Said>
+  );
+  // One choice: pressable while its question waits; afterwards marked if it was the answer, and
+  // set back if it was not. Never removed, so the message keeps its height.
+  const choice = (key, open, on, label, onClick, extra = {}) => (
+    <button key={key} type="button" class={`btn ghost-choice${on ? ' on' : ''}${extra.cls ? ` ${extra.cls}` : ''}`} aria-pressed={on ? 'true' : 'false'}
+            aria-disabled={open ? undefined : 'true'} aria-busy={open && busy && on ? 'true' : undefined} style={extra.style} aria-label={extra.label}
+            onClick={() => { if (open && !busy && live) onClick(); }}>{label}</button>
+  );
+  const rows = [];
+  const keep = t('ghosts.intro.keep', { name: s.from });
+  // A question typed into is answered in its own box, as the ghost's own questions are (AskCard):
+  // the box, Send beside it, and the way out under it. Answered, the box gives way to the answer.
+  rows.push(said(0, s.from, t('ghosts.intro.hi', { name: s.from }), step > 0
+    ? <Answered text={s.name ?? keep} />
+    : <AnswerBox q={t('ghosts.intro.hi', { name: s.from })} ph={t('ghosts.intro.nameBox')} max={LIMITS.name} live={live} busy={busy}
+                 onSend={(name) => onAnswer({ step: 'name', name })} out={keep} onOut={() => onAnswer({ step: 'name', keep: true })} />));
+  if (step >= 1) {
+    const picked = step > 1 ? s.color : tapped;
+    rows.push(said(1, named, t('ghosts.intro.color'), (
+      <div class="ghost-choices ghost-swatches" role="group" aria-label={t('ghosts.form.color')}>
+        {GHOST_COLORS.map(c => choice(c, step === 1, picked === c, <Ship state="done" size={30} hull={c} />, () => onAnswer({ step: 'color', color: c }),
+          { cls: 'ghost-swatch', style: { '--hull': `var(--gf-${c})` }, label: t(`ghosts.color.${c}`) }))}
+      </div>
+    )));
+  }
+  if (step >= 2) {
+    rows.push(said(2, named, t('ghosts.intro.role'), step > 2
+      ? (s.role ? <Answered text={s.role} /> : <Answered skipped />)
+      : <AnswerBox q={t('ghosts.intro.role')} ph={t('ghosts.ask.ph')} max={LIMITS.role} live={live} busy={busy}
+                   onSend={(role) => onAnswer({ step: 'role', role })} out={t('ghosts.intro.skip')} onOut={() => onAnswer({ step: 'role', skip: true })} />));
+  }
+  // What it was asked to help with is also its first message, so it is already at work on it.
+  if (step > 2) rows.push(said(3, named, t(s.role ? 'ghosts.intro.doneTask' : 'ghosts.intro.done')));
+  return <>{rows}</>;
+}
+
+// The introduction before its session exists: the chat's own box, tab row and composer, so the
+// session's chat replaces it without a line moving (session.jsx SessionView, ghosts.css). The box
+// answers the question waiting: a name or what it is for. Attaching and speaking wait for the
+// session, which is what they talk to.
+function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
+  const s = g.setup;
+  const [draft, setDraft] = useState('');
+  const box = useRef(null);
+  const input = useRef(null);
+  const typing = s.step === 'name' || s.step === 'role';
+  // At its end, as every chat is, each time something is said.
+  useLayoutEffect(() => { const n = box.current; if (n) n.scrollTop = n.scrollHeight; }, [s.step, s.name, s.role]);
+  // A line more for each line typed, on a phone, as the session's own box does.
+  useLayoutEffect(() => {
+    const n = input.current;
+    if (!n) return;
+    n.style.height = '';
+    if (!matchMedia('(max-width: 900px)').matches) return;
+    const cs = getComputedStyle(n);
+    const need = n.scrollHeight + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    if (need > n.offsetHeight + 0.5) n.style.height = `${need}px`;
+  }, [draft]);
+  const send = async () => {
+    const text = draft.trim();
+    if (!typing || !text || busy) return;
+    if (await onAnswer(s.step === 'name' ? { step: 'name', name: text } : { step: 'role', role: text })) setDraft('');
+  };
+  const hint = s.step === 'name' ? t('ghosts.intro.namePh') : s.step === 'color' ? t('ghosts.intro.colorPh')
+    : s.step === 'role' ? t('ghosts.intro.rolePh') : t('ghosts.intro.waking', { name: g.name });
+  return (
+    <section class="session ghost-intro">
+      <div class="chat" ref={box}>
+        <p class="start muted center">{t('chat.start')}</p>
+        <IntroLines g={g} scope={scope} live busy={busy} tapped={tapped} onAnswer={onAnswer} />
+      </div>
+      <form class="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <div class="composer-row">
+          <button type="button" class="cbtn attach-btn" disabled title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
+          <div class="composer-input">
+            <textarea ref={input} rows={1} value={draft} placeholder={hint} aria-label={hint} disabled={!typing}
+                      maxLength={s.step === 'name' ? LIMITS.name : LIMITS.role}
+                      onInput={(e) => setDraft(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.currentTarget.blur(); }
+                        else if (sendsOnEnter(e)) { e.preventDefault(); send(); }
+                      }} />
+          </div>
+          <button type="button" class="cbtn speak-btn" disabled aria-label={t('chat.speak')} title={t('chat.speak')}><Icon name="mic" size={24} /></button>
+          <SendBtn disabled={!typing || busy || !draft.trim()} />
+        </div>
+        <p class="speak-state muted small" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  );
+}
+
+// A CARD ANSWERED IN PLACE SETTLES THERE: its buttons or its box give way to the answer in the
+// same row, and the row goes from its old height to its new one with the answer fading in
+// (motion.js settleHeight), rather than every line above it jumping. `state` is what it shows: the
+// bubble's height is noted after every draw, and a change of state animates from the last one
+// noted. The BUBBLE, not the row: the row's box is invisible, and a row eased while its bubble
+// took its new size at once was a border that jumped with empty space easing under it.
+function useSettle(state) {
+  const box = useRef(null), h = useRef(0), was = useRef(state);
+  useLayoutEffect(() => {
+    const n = box.current?.querySelector(':scope > .bubble');
+    if (n && was.current !== state) settleHeight(n, h.current, n.querySelector('.ghost-ask-done, .ghost-answer, .ghost-hold-done, .ghost-choices, .ghost-ask'));
+    was.current = state;
+    if (n) h.current = n.offsetHeight;
+  });
+  return box;
+}
+
+// ── A GHOST ASKS ITS OWNER ───────────────────────────────────────────────────────────────────
+// What it needs (a link, an account, a key), one thing at a time, as the introduction asked for a
+// name and a colour: the ghost's own message, the question, and under it ONE box and Skip. It was
+// put there by the ghost itself (fleet-ghost ask, lib/ghosts.mjs ask) and the chat draws it among
+// the messages by when it was asked (session.jsx Chat cards), so a new one is the chat's last row.
+//   Answered, the box gives way to the answer, in the same place; the message that carried it to
+// the ghost is not drawn a second time (GhostChat hideMsg).
+//   A KEY'S BOX HIDES WHAT IS TYPED, and what is typed lives in the input and the one request that
+// saves it, as in secrets.jsx: never in state, storage, a toast or the chat. The ghost is told the
+// name it was saved under and uses it by that name.
+function AskCard({ g, x, onAnswered, enter = null }) {
+  const fleet = useFleet();
+  const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
+  // A TAPPED CHOICE IS THE ANSWER AT ONCE: the card settles on it before the server has it, and goes
+  // back to its buttons with the reason if the server refuses.
+  const [picked, setPicked] = useState(null);
+  const a = x.answered || (picked ? { kind: 'text', text: picked } : null);
+  const choices = x.key ? [] : x.choices || [];
+  const pick = async (c) => { if (busy || a) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
+  const answer = async (skip, v = '', why = skip ? 'skip' : 'send') => {
+    if (busy || x.answered) return false;
+    setBusy(why);
+    try {
+      const r = await fleet.ghostVerb('ask-answer', { slug: g.slug, id: x.id, ...(skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }) });
+      onAnswered(r.ask);
+      return true;
+    } catch (e) { toast(e.message || String(e), 'bad'); return false; }
+    finally { setBusy(''); }
+  };
+  const label = x.key ? x.key.label : '';
+  const box = useSettle(a ? a.kind : '');
+  return (
+    <Said k={`ask-${x.id}`} who={g.name} ts={x.at} enter={enter} box={box}>
+      <p class="plain">{x.q}</p>
+      {!a && choices.length ? (
+        <div class="ghost-choices ghost-picks" role="group" aria-label={x.q}>
+          {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} onClick={() => pick(c)}>{c}</button>)}
+        </div>
+      ) : null}
+      {!a ? (
+        <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
+                   max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
+                   out={choices.length ? null : t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
+      ) : a.kind === 'saved' ? (
+        <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
+      ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
+    </Said>
+  );
+}
+
+// ONE BOX FOR EVERY QUESTION a ghost asks in its chat, its introduction's and its own: the box,
+// Send beside it, and under it the low-weight way out (Keep its name, Skip). Enter sends.
+//   What is typed lives in the input until the one request that sends it: never in state, so a
+// key's box holds the key nowhere else (secrets.jsx). `has` is only whether it holds anything.
+function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), live = true, busy = false, onSend, out, onOut, note = null }) {
+  const input = useRef(null);
+  const [has, setHas] = useState(false);
+  const [show, setShow] = useState(false);
+  useEffect(() => { const n = input.current; return () => { if (n) n.value = ''; }; }, []);
+  const off = !live || !!busy;
+  const go = async () => {
+    const v = input.current?.value || '';
+    if (off || !v.trim()) { input.current?.focus(); return; }
+    setShow(false);
+    if (await onSend(secret ? v : v.trim()) !== false && input.current) { input.current.value = ''; setHas(false); }
+  };
+  return (
+    <form class="ghost-ask" onSubmit={(e) => { e.preventDefault(); go(); }} autoComplete="off" aria-busy={busy ? 'true' : undefined}>
+      <div class="ghost-ask-row">
+        <input ref={input} type={secret && !show ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'} autoCapitalize={secret ? 'none' : 'sentences'}
+               spellCheck={!secret} maxLength={max} disabled={off} aria-label={q} placeholder={ph}
+               onInput={(e) => setHas(!!e.currentTarget.value.trim())} />
+        {secret ? <button type="button" class="link-btn ghost-ask-show" aria-pressed={show ? 'true' : 'false'} disabled={off}
+                          onClick={() => setShow(v => !v)}>{t(show ? 'secrets.hide' : 'secrets.show')}</button> : null}
+        <Btn kind="primary" type="submit" disabled={!has || off} aria-busy={busy === 'send' ? 'true' : undefined}>{send}</Btn>
+      </div>
+      {out || note ? (
+        <div class="ghost-choices ghost-ask-acts">
+          {out ? <button type="button" class="btn ghost-choice" disabled={off} aria-busy={busy === 'skip' ? 'true' : undefined}
+                         onClick={() => { if (!off) onOut(); }}>{out}</button> : null}
+          {note ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {note}</span> : null}
+        </div>
+      ) : null}
+    </form>
+  );
+}
+
+// An answer, under its question, in the owner's own words: what they typed or the choice they
+// picked, plainly, and not a ticked row that reads like a checklist. A skip says so, quietly.
+function Answered({ text = '', skipped = false }) {
+  return skipped ? <p class="ghost-ask-done muted"><span>{t('ghosts.ask.skipped')}</span></p>
+    : <p class="ghost-answer"><span class="ghost-answer-who">{t('sess.you')}</span><span class="ghost-answer-text">{text}</span></p>;
+}
+
+// ── ASK ME FIRST, in words ───────────────────────────────────────────────────────────────────
+// What a held call would do, as the guard read it (lib/ghost-guard.mjs actOf): never the command
+// line, which is the ghost's and may hold what it should not show, but what the call does and
+// where. The same reading as lib/ghosts-model.mjs actPlain, which tells the ghost, in the screen's
+// own language.
+const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const where = (a) => `${a.host || ''}${a.path || ''}`;
+function actWords(a) {
+  if (!a) return '';
+  if (a.kind === 'http') return READS.has(a.method) ? t('ghosts.hold.open', { where: where(a) }) : t('ghosts.hold.send', { method: a.method, where: where(a) });
+  if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
+  if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
+  if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
+  return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
+}
+function reasonWords(r, rules = []) {
+  if (String(r).startsWith('rule:')) {
+    const x = rules.find(k => `rule:${k.id}` === r);
+    return x ? t('ghosts.why.rule', { words: x.words }) : t('ghosts.why.aRule');
+  }
+  return t(`ghosts.why.${r}`);
+}
+// An Always, as the Edit sheet lists it: what it lets the ghost do without asking.
+function allowWords(x) {
+  if (x.kind === 'http') return actWords(x);
+  if (x.kind === 'host') return t('ghosts.allow.host', { host: x.host });
+  if (x.kind === 'call') return t('ghosts.allow.call', { what: x.label || t('ghosts.hold.aCommand') });
+  if (x.kind === 'file') return t('ghosts.hold.change', { name: baseName(x.path) });
+  return actWords(x);
+}
+
+// A CALL THE GUARD HELD is the ghost asking, in its own chat, in the shape its questions have
+// (AskCard): its words, then what it wants to do and why it stopped to ask, then the answers.
+// THREE ANSWERS OF EQUAL WEIGHT, because none is the expected one: Allow once runs this call,
+// Always lets this exact call through from now on (Edit lists it, and takes it back), Don't tells
+// the ghost no. A tapped answer is the card's at once, where the buttons were, and goes back to
+// the buttons with the reason if the server refuses it. The hold is kept by the server
+// (lib/ghosts.mjs guardCheck), so a reload, another device or the next day finds it asking.
+const ANSWERS = ['once', 'always', 'no'];
+function HoldCard({ g, h, onAnswered, enter = null }) {
+  const fleet = useFleet();
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState(null);
+  const state = h.state || picked;
+  const rules = g.guard?.rules || [];
+  const answer = async (k) => {
+    if (busy || state) return;
+    setBusy(true); setPicked(k);
+    try {
+      const r = await fleet.ghostVerb('hold-answer', { slug: g.slug, id: h.id, answer: k });
+      if (r.warning) toast(r.warning, 'bad');
+      onAnswered(r.hold);
+    } catch (e) { setPicked(null); toast(e.message || String(e), 'bad'); }
+    finally { setBusy(false); }
+  };
+  const done = state === 'once' ? t(h.ran ? 'ghosts.hold.onceRan' : 'ghosts.hold.onceDone')
+    : state === 'always' ? t('ghosts.hold.alwaysDone') : t('ghosts.hold.noDone');
+  const box = useSettle(state || '');
+  return (
+    <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
+      <p class="plain">{t('ghosts.hold.q')}</p>
+      <ul class="ghost-hold">
+        {h.acts.map((a, i) => (
+          <li key={i}>
+            <span class="ghost-hold-what">{actWords(a)}</span>
+            {a.reasons?.length ? <span class="ghost-hold-why">{a.reasons.map(r => reasonWords(r, rules)).join(' · ')}</span> : null}
+          </li>
+        ))}
+      </ul>
+      {!state ? (
+        <div class="ghost-choices ghost-hold-answers" role="group" aria-label={t('ghosts.hold.q')} data-hick="equal">
+          {ANSWERS.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
+        </div>
+      ) : (
+        <p class={`ghost-ask-done ghost-hold-done${state === 'no' ? ' muted' : ''}`}>
+          <Icon name={state === 'no' ? 'close' : 'check'} /><span>{done}</span>
+        </p>
+      )}
+    </Said>
+  );
+}
+
+// Edit: a ghost's name, its colour and what it does, and Remove. A ghost is MADE in its own chat
+// (GhostIntro), never here, and anything on a schedule is asked of the ghost in its chat, which
+// sets it up itself (its CLAUDE.md says how). Every field is the server's to judge again
+// (lib/ghosts-model.mjs), so this only keeps a person from sending what cannot be right: no name,
+// or a role emptied that was there (one skipped in the introduction may stay empty).
+// THE MODEL, AS THREE PLAIN WORDS: the owner picks how a ghost thinks, not a model id. Each word
+// carries its model's name as a muted hint, so the word never hides what it means. What is lit is
+// what the ghost runs on now (fleet-serve sessionModels `now`), or the move already asked for.
+const TIERS = [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']];
+const tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || '').toLowerCase()) || [null])[0];
+
+// How often a check-in runs, in words: "30 minutes", "hour", "2 hours", "day".
+const everyText = (m) => (m % 1440 === 0 ? (m === 1440 ? t('ghosts.every.day') : t('ghosts.every.days', { n: m / 1440 }))
+  : m % 60 === 0 ? (m === 60 ? t('ghosts.every.hour') : t('ghosts.every.hours', { n: m / 60 })) : t('ghosts.every.min', { n: m }));
+const TABS = ['basics', 'guard', 'routines'];
+
+// EDIT, IN THREE TABS. Basics is what the owner sets: name, colour, model, the plain line of what it
+// does. Ask me first is what the ghost stops and asks about: four switches, the owner's own rules
+// and what they said Always to. Routines reads what the ghost does on its own — each schedule as a
+// sentence, its check-in, the skills it taught itself, the keys it was given by name — and lets one
+// be removed; nothing is made there, since asking the ghost in the chat is how a schedule is made.
+//   ASK ME FIRST IS A TAB OF ITS OWN, not a section of Basics: it is a different task (what the
+// ghost may do, not who it is), its two lists grow with use, and under Basics it would push Remove
+// below the fold of a phone's sheet and make the one pane that is a form scroll. As a tab it is
+// one tap from the gear, and named for what it does.
+//   The panes share one grid cell and the sheet is as tall as the tallest, so a tab switch moves
+// nothing. Everything in the second and third tabs takes effect when tapped, as a switch does
+// everywhere else in the app; Save is for Basics.
+function GhostForm({ ghost, current, project, working = false, onClose, onDone, onChanged }) {
+  const fleet = useFleet();
+  const g = current || ghost;
+  const [name, setName] = useState(ghost.name);
+  const [color, setColor] = useState(ghost.color);
+  // The plain line, never the role: the role is the ghost's instructions, with its commands and
+  // key names, and a change to the line is told to the ghost by a note (lib/ghosts.mjs edit).
+  const [about, setAbout] = useState(ghost.about || '');
+  const [tab, setTab] = useState('basics');
+  const [drop, setDrop] = useState(null);
+  const [gone, setGone] = useState([]);
+  // undefined while it is read, null when it cannot be: the control is drawn either way, disabled
+  // until it knows, so the sheet does not grow under the person's eyes.
+  const [live, setLive] = useState(undefined);
+  const [tier, setTier] = useState(null);
+  useEffect(() => {
+    let on = true;
+    if (!project) { setLive(null); return undefined; }
+    fleet.models(project, ghost.slug).then((d) => {
+      if (!on) return;
+      const now = tierOf(d?.switching?.model || d?.now || d?.model);
+      setLive(now); setTier(now);
+    }, () => { if (on) setLive(null); });
+    return () => { on = false; };
+  }, [project, ghost.slug]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [removing, setRemoving] = useState(false);
+  const ready = name.trim() && !busy;
+  const routines = (g.routines || []).filter(r => !r.missing && !gone.includes(r.id));
+  const beat = gone.includes('checkin') ? 0 : g.heartbeat;
+  const keys = [...new Set((g.asks || []).filter(x => x.key && x.answered?.kind === 'saved').map(x => x.key.label))];
+  const skills = (g.skills || []).filter(x => !gone.includes(`skill:${x.dir}`));
+
+  // ── Ask me first: each change is sent when made, shown at once, and put back if refused ──
+  const guard = g.guard || { switches: {}, rules: [], allows: [] };
+  const [sw, setSw] = useState({});
+  const [swBusy, setSwBusy] = useState('');
+  // A switch the server now agrees with is the server's again, so another device's change shows.
+  useEffect(() => { setSw(m => Object.fromEntries(Object.entries(m).filter(([k, v]) => guard.switches[k] !== v))); }, [JSON.stringify(guard.switches)]);
+  const switches = { ...guard.switches, ...sw };
+  const flip = async (k, v) => {
+    if (swBusy) return;
+    setSw(m => ({ ...m, [k]: v })); setSwBusy(k);
+    try { await fleet.ghostVerb('guard', { slug: ghost.slug, switches: { [k]: v } }); onChanged?.(); }
+    catch (x) { setSw(m => { const n = { ...m }; delete n[k]; return n; }); toast(x.message || String(x), 'bad'); }
+    finally { setSwBusy(''); }
+  };
+  const [words, setWords] = useState('');
+  const [added, setAdded] = useState([]);
+  const [ruleOn, setRuleOn] = useState([]);
+  const [ruleBusy, setRuleBusy] = useState('');
+  const rules = [...guard.rules, ...added.filter(r => !guard.rules.some(x => x.id === r.id))]
+    .filter(r => !gone.includes(`rule:${r.id}`)).map(r => (ruleOn.includes(r.id) ? { ...r, state: 'on' } : r));
+  const allows = guard.allows.filter(x => !gone.includes(`allow:${x.id}`));
+  const addRule = async () => {
+    const w = words.replace(/\s+/g, ' ').trim();
+    if (!w || ruleBusy) return;
+    setRuleBusy('add');
+    try {
+      const r = await fleet.ghostVerb('rule-add', { slug: ghost.slug, words: w });
+      if (r.warning) toast(r.warning, 'bad');
+      setAdded(x => [...x, r.rule]); setWords(''); onChanged?.();
+    } catch (x) { toast(x.message || String(x), 'bad'); }
+    finally { setRuleBusy(''); }
+  };
+  const useRule = async (r) => {
+    if (ruleBusy) return;
+    setRuleBusy(r.id); setRuleOn(x => [...x, r.id]);
+    try { await fleet.ghostVerb('rule-confirm', { slug: ghost.slug, id: r.id }); toast(t('ghosts.rule.onDone'), 'good'); onChanged?.(); }
+    catch (x) { setRuleOn(y => y.filter(i => i !== r.id)); toast(x.message || String(x), 'bad'); }
+    finally { setRuleBusy(''); }
+  };
+  // An Always taken back only makes the ghost ask again, so it goes at once, with no confirm.
+  const unallow = async (x) => {
+    setGone(y => [...y, `allow:${x.id}`]);
+    try { await fleet.ghostVerb('allow-remove', { slug: ghost.slug, id: x.id }); toast(t('ghosts.allow.dropDone'), 'good'); onChanged?.(); }
+    catch (e) { setGone(y => y.filter(i => i !== `allow:${x.id}`)); toast(e.message || String(e), 'bad'); }
+  };
+  const tabKey = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const k = TABS[(TABS.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    setTab(k); e.currentTarget.parentNode.querySelector(`#ghost-tab-${k}`)?.focus();
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true); setErr('');
+    try {
+      const slug = ghost.slug, patch = {};
+      if (name.trim() !== ghost.name) patch.name = name.trim();
+      if (color !== ghost.color) patch.color = color;
+      if (about.trim() !== (ghost.about || '')) patch.about = about.trim();
+      if (Object.keys(patch).length) await fleet.ghostVerb('edit', { slug, patch });
+      // The same fleet_model the session screen's switch and the CLI use: a ghost at work is moved
+      // when its turn ends, so nothing it is doing is cut off, and Save does not wait for that.
+      if (tier && live !== undefined && tier !== live) await fleet.act('fleet_model', { project, session: slug, model: tier });
+      toast(t('ghosts.saved'), 'good');
+      onDone(slug);
+    } catch (x) {
+      setErr(x.message || String(x));
+      setBusy(false);
+    }
+  };
+
+  // A routine or the check-in goes the way the chat's own commands take it away (routine-remove,
+  // heartbeat off), behind a confirm that reads the line back. Gone from the list at once; the
+  // screen's next read agrees.
+  // A skill goes with its folder, and a rule of the owner's is a guardrail taken away: each asks
+  // first too, saying what goes.
+  //   EACH ASKS OVER THE FORM, never in its place (Modal `over`): the form drawn in place of a
+  // confirm left the screen and came back, sliding down and up again, for a question about one
+  // line of it. Now it stays where it is under the question, on the tab it was on.
+  let ask = null;
+  if (drop) {
+    const k = drop.kind;
+    const DROP = {
+      checkin: ['ghosts.routines.offTitle', 'ghosts.routines.offYes', 'ghosts.routines.offDone', () => fleet.ghostVerb('heartbeat', { slug: ghost.slug, minutes: 0 }), 'checkin'],
+      routine: ['ghosts.routines.dropTitle', 'ghosts.routines.dropYes', 'ghosts.routines.dropDone', () => fleet.ghostVerb('routine-remove', { slug: ghost.slug, id: drop.id }), drop.id],
+      skill: ['ghosts.skills.dropTitle', 'ghosts.skills.dropYes', 'ghosts.skills.dropDone', () => fleet.ghostVerb('skill-remove', { slug: ghost.slug, dir: drop.id }), `skill:${drop.id}`],
+      rule: ['ghosts.rule.dropTitle', 'ghosts.rule.dropYes', 'ghosts.rule.dropDone', () => fleet.ghostVerb('rule-remove', { slug: ghost.slug, id: drop.id }), `rule:${drop.id}`],
+    }[k];
+    ask = (
+      <Confirm title={t(DROP[0])} action={t(DROP[1])} danger sheet
+               body={<>{<p>{drop.line}</p>}{drop.note ? <p class="muted">{drop.note}</p> : null}</>}
+               onYes={async () => {
+                 try {
+                   const r = await DROP[3]();
+                   setGone((x) => [...x, DROP[4]]);
+                   if (r?.warning) toast(r.warning, 'bad');
+                   toast(t(DROP[2]), 'good');
+                   onChanged?.();
+                 } catch (x) { toast(x.message || String(x), 'bad'); }
+               }}
+               onClose={() => setDrop(null)} />
+    );
+  }
+
+  // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
+  if (removing) {
+    ask = (
+      <Confirm title={t('ghosts.removeTitle', { name: ghost.name })} action={t('ghosts.removeYes')} danger sheet
+               body={<p>{t('ghosts.removeBody')}</p>}
+               onYes={async () => {
+                 try { await fleet.ghostVerb('remove', { slug: ghost.slug }); toast(t('ghosts.removed', { name: ghost.name }), 'good'); onDone(null); fleet.go('/ghosts', { replace: true }); }
+                 catch (x) { toast(x.message || String(x), 'bad'); }
+               }}
+               onClose={() => setRemoving(false)} />
+    );
+  }
+
+  return (
+    <Modal sheet wide title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose} over={ask}>
+      <form class="ghost-form" onSubmit={save} noValidate>
+        <div class="seg ghost-tabs" role="tablist" aria-label={t('ghosts.form.editTitle', { name: ghost.name })}>
+          {TABS.map(k => (
+            <button key={k} type="button" role="tab" id={`ghost-tab-${k}`} aria-controls={`ghost-pane-${k}`} aria-selected={tab === k}
+                    tabIndex={tab === k ? 0 : -1} class={tab === k ? 'on' : ''} onClick={() => setTab(k)} onKeyDown={tabKey}>{t(`ghosts.tab.${k}`)}</button>
+          ))}
+        </div>
+        <div class="ghost-form-body">
+         <div class="ghost-panes">
+          <div class="ghost-pane-basics" role="tabpanel" id="ghost-pane-basics" aria-labelledby="ghost-tab-basics" data-off={tab !== 'basics' || undefined} inert={tab !== 'basics' || undefined}>
+          <div class="field">
+            <label for="ghost-name"><span>{t('ghosts.form.name')}</span></label>
+            <div class="ghost-name-row">
+              <input id="ghost-name" value={name} maxLength={LIMITS.name} autoComplete="off" onInput={(e) => setName(e.currentTarget.value)} />
+            </div>
+          </div>
+
+          <fieldset class="field ghost-colors">
+            <legend><span>{t('ghosts.form.color')}</span></legend>
+            <div class="ghost-swatches" role="radiogroup" aria-label={t('ghosts.form.color')}>
+              {GHOST_COLORS.map(c => (
+                <button key={c} type="button" role="radio" aria-checked={color === c} aria-label={t(`ghosts.color.${c}`)}
+                        class={`ghost-swatch${color === c ? ' on' : ''}`} style={{ '--hull': `var(--gf-${c})` }} onClick={() => setColor(c)}>
+                  <Ship state="done" size={34} hull={c} />
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset class="field ghost-model">
+            <legend><span>{t('ghosts.form.model')}</span></legend>
+            <div class="seg ghost-tiers" role="radiogroup" aria-label={t('ghosts.form.model')}>
+              {TIERS.map(([k, hint]) => (
+                <button key={k} type="button" role="radio" aria-checked={tier === k} class={tier === k ? 'on' : ''}
+                        disabled={live === undefined || busy} onClick={() => setTier(k)}>
+                  <span>{t(`ghosts.tier.${k}`)}</span><span class="muted small">{hint}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <label class="field">
+            <span>{t('ghosts.form.role')}</span>
+            <input class="ghost-about" value={about} maxLength={LIMITS.about} autoComplete="off" placeholder={t('ghosts.form.aboutPh')} onInput={(e) => setAbout(e.currentTarget.value)} />
+          </label>
+
+          <div class="ghost-danger">
+            <Btn kind="danger ghost-rm" onClick={() => setRemoving(true)}>{t('ghosts.remove')}</Btn>
+          </div>
+          </div>
+
+          <div class="ghost-pane-guard" role="tabpanel" id="ghost-pane-guard" aria-labelledby="ghost-tab-guard" data-off={tab !== 'guard' || undefined} inert={tab !== 'guard' || undefined}>
+            <p class="muted ghost-guard-lead">{t('ghosts.guard.lead', { name: g.name })}</p>
+            <ul class="ghost-switches">
+              {GUARD_SWITCHES.map(k => (
+                <li key={k}>
+                  <label class="ghost-switch-row" for={`ghost-sw-${k}`}>
+                    <span class="ghost-switch-text"><span>{t(`ghosts.sw.${k}`)}</span><span class="muted small">{t(`ghosts.sw.${k}.hint`)}</span></span>
+                    <span class="switch"><input id={`ghost-sw-${k}`} type="checkbox" role="switch" checked={switches[k] !== false} disabled={!!swBusy}
+                                                aria-busy={swBusy === k ? 'true' : undefined} onChange={(e) => flip(k, e.currentTarget.checked)} /><i /></span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+
+            {/* THE OWNER'S OWN RULES, in their words, made exact by the ghost and on only once the
+                owner has read the exact form and said Use this rule: the machine enforces that
+                form, never the words (lib/ghost-guard.mjs). A rule in each state keeps two lines,
+                so the exact form arriving moves nothing. */}
+            <div class="ghost-rules">
+              <h3 class="ghost-sub">{t('ghosts.rule.title')}</h3>
+              {rules.length ? (
+                <ul class="ghost-routines">
+                  {rules.map(r => (
+                    <li key={r.id} class={`ghost-rule is-${r.state}`}>
+                      <span class="ghost-routine-line ghost-rule-text">
+                        <span>{t('ghosts.rule.words', { words: r.words })}</span>
+                        {r.state === 'asked' || !r.says
+                          ? <span class="muted small">{t('ghosts.rule.writing', { name: g.name })}</span>
+                          : <span class="small ghost-rule-form"><span class="muted">{t(r.state === 'on' ? 'ghosts.rule.on' : 'ghosts.rule.exact')}</span> <code>{r.says}</code></span>}
+                      </span>
+                      {r.state === 'proposed' && r.says ? (
+                        <Btn kind="ghost-use" disabled={!!ruleBusy} aria-busy={ruleBusy === r.id ? 'true' : undefined} onClick={() => useRule(r)}>{t('ghosts.rule.use')}</Btn>
+                      ) : null}
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line: r.words })}
+                           onClick={() => setDrop({ kind: 'rule', id: r.id, line: t('ghosts.rule.words', { words: r.words }), note: t('ghosts.rule.dropBody', { name: g.name }) })}>{t('ghosts.routines.drop')}</Btn>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <div class="ghost-rule-add">
+                <input value={words} maxLength={160} autoComplete="off" aria-label={t('ghosts.rule.add')} placeholder={t('ghosts.rule.ph')}
+                       disabled={ruleBusy === 'add'} onInput={(e) => setWords(e.currentTarget.value)}
+                       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addRule(); } }} />
+                <Btn disabled={!words.trim() || !!ruleBusy} aria-busy={ruleBusy === 'add' ? 'true' : undefined} onClick={addRule}>{t('ghosts.rule.add')}</Btn>
+              </div>
+            </div>
+
+            <div class="ghost-allows">
+              <h3 class="ghost-sub">{t('ghosts.allow.title')}</h3>
+              {allows.length ? (
+                <ul class="ghost-routines">
+                  {allows.map(x => {
+                    const line = allowWords(x);
+                    return (
+                      <li key={x.id}>
+                        <span class="ghost-routine-line">{line}</span>
+                        <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line })} onClick={() => unallow(x)}>{t('ghosts.routines.drop')}</Btn>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p class="muted ghost-empty">{t('ghosts.allow.empty', { name: g.name })}</p>}
+            </div>
+          </div>
+
+          <div class="ghost-pane-routines" role="tabpanel" id="ghost-pane-routines" aria-labelledby="ghost-tab-routines" data-off={tab !== 'routines' || undefined} inert={tab !== 'routines' || undefined}>
+            {routines.length || beat ? (
+              <ul class="ghost-routines">
+                {routines.map((r) => {
+                  const line = `${describeTrigger(r.trigger)} · ${routineWords(r, g.name)}`;
+                  return (
+                    <li key={r.id}>
+                      <span class="ghost-routine-line">{line}</span>
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line })} onClick={() => setDrop({ kind: 'routine', id: r.id, line })}>{t('ghosts.routines.drop')}</Btn>
+                    </li>
+                  );
+                })}
+                {beat ? (() => {
+                  const line = t('ghosts.routines.checkin', { every: everyText(beat) });
+                  return (
+                    <li key="checkin">
+                      <span class="ghost-routine-line">{line}</span>
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.offOne', { line })} onClick={() => setDrop({ kind: 'checkin', line })}>{t('ghosts.routines.off')}</Btn>
+                    </li>
+                  );
+                })() : null}
+              </ul>
+            ) : <p class="muted ghost-routines-empty">{t('ghosts.routines.empty', { name: g.name })}</p>}
+            {/* WHAT IT TAUGHT ITSELF: each skill by the name its file gives and the one line of what
+                it is for, never a path. Remove deletes its folder (lib/ghosts.mjs removeSkill). */}
+            <div class="ghost-skills">
+              <h3 class="ghost-sub">{t('ghosts.skills.title')}</h3>
+              {skills.length ? (
+                <ul class="ghost-routines">
+                  {skills.map(x => (
+                    <li key={x.dir}>
+                      <span class="ghost-routine-line ghost-skill"><span>{x.title}</span>{x.line ? <span class="muted small">{x.line}</span> : null}</span>
+                      <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line: x.title })}
+                           onClick={() => setDrop({ kind: 'skill', id: x.dir, line: x.title, note: t('ghosts.skills.dropBody', { name: g.name }) })}>{t('ghosts.routines.drop')}</Btn>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p class="muted ghost-empty">{t('ghosts.skills.empty', { name: g.name })}</p>}
+            </div>
+            {keys.length ? (
+              <div class="ghost-keys">
+                <h3 class="ghost-sub">{t('ghosts.routines.keys')}</h3>
+                <ul>{keys.map(k => <li key={k}>{k}</li>)}</ul>
+              </div>
+            ) : null}
+          </div>
+         </div>
+        </div>
+        <footer>
+          {err ? <p class="err grow" role="alert">{err}</p> : (
+            <p class="muted grow ghost-model-later" aria-live="polite">
+              {working && tier && live !== undefined && tier !== live ? t('ghosts.form.modelLater', { name: ghost.name }) : ''}
+            </p>
+          )}
+          <Btn onClick={onClose}>{t('common.cancel')}</Btn>
+          <Btn kind="primary" type="submit" disabled={!ready} aria-busy={busy ? 'true' : undefined}>
+            {busy ? t('ghosts.form.saving') : t('ghosts.form.save')}
+          </Btn>
+        </footer>
+      </form>
+    </Modal>
+  );
+}

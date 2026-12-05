@@ -59,6 +59,8 @@ try {
   }
   if (process.env.LOCAL_TRUST_SERVE_SOURCE) fs.copyFileSync(process.env.LOCAL_TRUST_SERVE_SOURCE, path.join(tmp, 'rt/bin/fleet-serve.mjs'));
   fs.writeFileSync(path.join(cfg, 'projects'), `acme-api\t${tmp}/acme-api\twork\n`);
+  // This owner already chose the whole app, so the first sign-in opens on it and not on the chooser (web/ui/mode.jsx).
+  fs.writeFileSync(path.join(cfg, 'ui-mode'), 'ghostfleet\n');
   // A personal-profile project, one asleep session in it, and two throwaway listeners in that
   // session's folder, started here: the only things a stop in this helper can reach. Twins, so
   // "exactly that pid" has a sibling to spare. The work project above never offers a stop.
