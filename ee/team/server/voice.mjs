@@ -59,14 +59,16 @@ function revoice(it, choice) {
 }
 
 const speakLog = (m) => console.log(new Date().toISOString().slice(11, 19), 'speak:', m);
-export function plan(text, more = false, choice = '') {
+export function plan(text, more = false, choice = '', { plan: id = '', total = 0 } = {}) {
   if (!speech) return { error: t('voice.noGfShort') };
   const items = speech.plan(String(text || '').slice(0, 8000)).map(it => revoice(it, choice));
   if (!items.length) return { error: t('voice.nothing') };
-  speech.prefetch(items.filter(it => !it.piper), speakLog, { append: more });
+  const made = speech.prefetch(items.filter(it => !it.piper), speakLog, { append: more, plan: id, total });
   piper.prefetch(items.filter(it => it.piper).map(it => ({ id: it.id, text: it.text, key: it.piper })), { append: more });
-  return { sentences: items.map(({ id, lang, voice, text: t }) => ({ id, lang, voice, text: t })) };
+  return { plan: made || '', sentences: items.map(({ id: sid, lang, voice, text: t }) => ({ id: sid, lang, voice, text: t })) };
 }
+// A stop from the app: Kokoro drops what that plan had left (lib/speech.mjs cancel).
+export const stop = (id) => !!(speech && speech.cancel && speech.cancel(String(id || '')));
 export async function audio(id) {
   if (!speech || !speech.validId(id)) return { status: 400, error: t('voice.badId') };
   const pending = piper.owns(id) ? piper.audio(id).then(p => ({ path: p })) : speech.audio(id, speakLog);

@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 85ab02affcdb
+// CLIENT-HASH: e24add784254
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -582,9 +582,14 @@
 // so it loses a tap and nothing else.
 // v147 is staging's v135 on top of v146: the sign-in prompt's card from staging, Ghosts' motion
 // from here. A phone on either runs the half it has until it is relaunched.
-// v148: a helper's chat says which ghost set it up and the access that came with it ("Ghost set
-// up Today Reader · with access to Today service"), and Edit marks an allow its maker handed it. A
-// phone on v147 draws that set-up line without the access until it is relaunched.
+// v136 reads a long reply aloud without stopping between sentences: the whole reply is planned
+// with the machine at the tap, as one plan, the next sentences' audio is fetched while one plays,
+// and a stop tells the machine, so it stops making the rest. A phone on v135 still reads every
+// reply, with the old gaps on a busy machine; the machine answers its requests as before.
+// v148 is staging's v136 on top of v147, and a helper's chat says which ghost set it up and the
+// access that came with it ("Ghost set up Today Reader · with access to Today service"), with Edit
+// marking an allow its maker handed it. A phone on v147 or on staging's v136 runs the half it has
+// until it is relaunched.
 const VERSION = 'ghostfleet-v148';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',

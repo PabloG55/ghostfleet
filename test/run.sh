@@ -1491,6 +1491,59 @@ else
   skip "fleet-project start" "tmux missing"
 fi
 
+# ── a start from inside another fleet's session ─────────────────────────────
+# The new master was handed the caller's CLAUDE_FLEET_RESUME, tried to resume the caller's live
+# conversation and closed at once. The real agent-here runs here; claude-here is a stub that
+# records what it was given and, like claude on a conversation that is open elsewhere, exits
+# when it is given one nobody passed to it.
+group "a new session takes no identity from whoever started it"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  T="$(cd "$(mktemp -d)" && pwd -P)"
+  mkdir -p "$T/.config/ghostfleet" "$T/acme-api" "$T/stub" "$T/.claude/fleet"
+  printf 'acme-api\t%s\twork\n' "$T/acme-api" > "$T/.config/ghostfleet/projects"
+  cat > "$T/stub/claude-here" <<'STUBEOF'
+#!/bin/sh
+for v in RESUME FRESH SLOT MODEL AGENT SCOPE SOCK; do eval "printf '%s=%s\n' $v \"\${CLAUDE_FLEET_$v:-}\""; done > "$CE_OUT/$1"
+printf 'SESSION_ID=%s\nCONFIG=%s\nKEY=%s\n' "${CLAUDE_CODE_SESSION_ID:-}" "${CLAUDE_CONFIG_DIR:-}" "${ANTHROPIC_API_KEY:-}" >> "$CE_OUT/$1"
+[ "${CLAUDE_FLEET_RESUME:-}" = made-up-caller-id ] && exit 1
+exec sleep 300
+STUBEOF
+  chmod +x "$T/stub/claude-here"
+  got() { sed -n "s/^$2=//p" "$T/$1" 2>/dev/null; }
+  ce_wait() { local i; for i in $(seq 1 80); do grep -q '^KEY=' "$T/$1" 2>/dev/null && break; sleep 0.1; done; sleep 0.3; }
+  ce_up() { tmux -L "$1" has-session -t "=$2" 2>/dev/null && echo up || echo down; }
+  # the caller: a session of another fleet, carrying everything one carries
+  env HOME="$T" PATH="$T/stub:$ROOT/bin:$PATH" CE_OUT="$T" ANTHROPIC_API_KEY=made-up-key \
+    tmux -L cf-toolbox -f /dev/null new-session -d -s master \
+    -e CLAUDE_FLEET_RESUME=made-up-caller-id -e CLAUDE_FLEET_SOCK=cf-toolbox -e CLAUDE_FLEET_SLOT=master \
+    -e CLAUDE_FLEET_FRESH=1 -e CLAUDE_FLEET_MODEL=made-up-model -e CLAUDE_FLEET_AGENT=claude \
+    -e CLAUDE_FLEET_SCOPE=toolbox -e CLAUDE_CODE_SESSION_ID=made-up-session \
+    "'$ROOT/bin/fleet-project' start acme-api > '$T/start.log' 2>&1; sleep 300"
+  ce_wait master
+  is "start from inside a session: the new master is not given the caller's conversation" "" "$(got master RESUME)"
+  is "...nor its slot, model, fresh flag or session id" "|||" "$(got master SLOT)|$(got master MODEL)|$(got master FRESH)|$(got master SESSION_ID)"
+  is "...it is on its own fleet and scope"            "cf-acme-api acme-api" "$(got master SOCK) $(got master SCOPE)"
+  is "...on the same account and credentials"         "$T/.claude made-up-key" "$(got master CONFIG) $(got master KEY)"
+  is "...and its pane is still alive"                 "up" "$(ce_up cf-acme-api master)"
+  is "...and the new server was not born with them"   "up 0" "$(ce_up cf-acme-api master) $(tmux -u -L cf-acme-api show-environment -g 2>/dev/null | grep -c made-up-caller-id)"
+  ce_new() { local n="$1"; shift; env HOME="$T" PATH="$T/stub:$ROOT/bin:$PATH" CE_OUT="$T" tmux -L cf-acme-api new-session -d -s "$n" -c "$T/acme-api" "$@"; ce_wait "$n"; }
+  # a server ALREADY carrying them (spawn, reopen, the Projects screen all start on one)
+  for kv in RESUME=made-up-caller-id MODEL=made-up-model FRESH=1; do
+    tmux -L cf-acme-api set-environment -g "CLAUDE_FLEET_${kv%%=*}" "${kv#*=}"
+  done
+  ce_new w1 "exec agent-here w1"
+  is "on a server that carries them, a new session still takes none" "cf-acme-api |||" "$(got w1 SOCK) $(got w1 RESUME)|$(got w1 MODEL)|$(got w1 FRESH)|"
+  is "...and stays up"                                "up" "$(ce_up cf-acme-api w1)"
+  ce_new w2 -e CLAUDE_FLEET_RESUME=made-up-own-id -e CLAUDE_FLEET_MODEL=made-up-model "exec agent-here w2"
+  is "an id a launch passes itself is kept, as is a model equal to the server's" "made-up-own-id made-up-model" "$(got w2 RESUME) $(got w2 MODEL)"
+  ce_new w3 -e CLAUDE_FLEET_WAKING=1 "CLAUDE_FLEET_FRESH=1 exec agent-here w3"
+  is "a wake of a never-prompted session still starts fresh over a leftover global" "1" "$(got w3 FRESH)"
+  tmux -L cf-toolbox kill-server 2>/dev/null; tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "$T"
+else
+  skip "a new session takes no identity from its starter" "tmux or node missing"
+fi
+
 # ── setting the agent AFTER the project exists ──────────────────────────────
 # "the master cant be selected as open code or codex". Everything downstream of the 4th
 # column could already READ it and nothing could write one after `add` — so every project
@@ -13772,7 +13825,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
   # stderr IS a terminal, and the worker's pane shows a ready composer so the send happens.
   FS="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$FS/home/.config/ghostfleet" "$FS/stub" "$FS/fleet"
   printf '#!/usr/bin/env bash\nprintf "❯ \\n"; sleep 120\n' > "$FS/stub/agent-here"
-  printf '#!/usr/bin/env bash\necho "fleet-send: → $3 (not delivered: the mod could not submit it — no command named /x)" >&2\nexit 1\n' > "$FS/stub/fleet-send"
+  printf '#!/usr/bin/env bash\necho "fleet-send: → ${@: -2:1} (not delivered: the mod could not submit it — no command named /x)" >&2\nexit 1\n' > "$FS/stub/fleet-send"
   chmod +x "$FS/stub/agent-here" "$FS/stub/fleet-send"
   git init -q -b main "$FS/repo" 2>/dev/null
   git -C "$FS/repo" config user.email t@t; git -C "$FS/repo" config user.name t
@@ -14042,10 +14095,10 @@ STUB
      "$(grep -cE '	w-upd	need-you	its initial prompt is waiting on a prompt in its pane.* — menu: Update available · 0\.166\.0 → 0\.167\.0' <<< "$ib" || true)"
   is "...and then that it was not delivered, and why" "1" \
      "$(grep -cE '	w-upd	failed	its initial prompt was not delivered — its pane is still on a prompt, and typing into it would answer it: menu: Update available' <<< "$ib" || true)"
-  is "a ready codex gets its brief, as before"       "1" "$(grep -c '^-s cfcuw w-ok brief for w-ok' <<< "$sent" || true)"
+  is "a ready codex gets its brief, as before"       "1" "$(grep -c '^-s cfcuw -- w-ok brief for w-ok' <<< "$sent" || true)"
   is "...and no row about it"                         "0" "$(grep -c 'w-ok' <<< "$ib" || true)"
   is "a prompt that clears: reported, then the brief goes" "1|1" \
-     "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw w-clear brief for w-clear' <<< "$sent" || true)")"
+     "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- w-clear brief for w-clear' <<< "$sent" || true)")"
   is "...and no failure for it"                       "0" "$(grep -c '	w-clear	failed' <<< "$ib" || true)"
   tmux -L cfcuw kill-server 2>/dev/null; rm -rf "${CU:?}"
 else
@@ -24835,7 +24888,10 @@ fi
 # reads land, so a section above can push the button down between the measure and the press: the
 # press lands on a heading and the row reads as a button that does nothing. Measured at the desk:
 # alone the step passed, and after the queue, photo or machine-down step it was red on all four
-# rows — the press's own log showed the mousedown landing on the section's <h2>.
+# rows — the press's own log showed the mousedown landing on the section's <h2>. Still is not
+# enough on its own: a read landing after the last measure moves the target just the same (a
+# macOS runner, Connected apps' list growing the panel 244 px), so a press also waits for no read
+# to be out, and says on stderr what it hit when the click did not reach its target.
 group "phone client: one app for every paired machine"
 PDC="$(mktemp -d "$TEST_RUNS.$$.paired.XXXXXX")"
 node "$ROOT/test/helpers/paired-check.mjs" > "$PDC/out" 2> "$PDC/err"
@@ -25599,6 +25655,51 @@ exec sleep 120
   is "the phone's toast gives the reason it did not arrive, not the why warning" \
      "did not reach w1: the pane never showed it|did not reach w1: the pane never showed it" \
      "$(wtoast "$(printf "fleet-send: no --why — 'w1' is told what to do.\nfleet-send: → w1 (not delivered: the pane never showed it)")")|$(wtoast 'fleet-send: → w1 (not delivered: the pane never showed it)')"
+
+  # ── FLAGS AFTER THE SESSION ────────────────────────────────────────────────
+  # The loop stopped at the session, so `<session> --why "<reason>" "<prompt>"` typed all three
+  # into the pane, with an empty Why line and exit 0. What was delivered is read off the pane
+  # itself: a composer that echoes nothing and appends each byte it is handed to a file.
+  printf '#!/bin/sh
+printf "────────────\n❯ \n────────────\n"
+stty -echo -icanon
+exec cat >> "%s"
+' "$WY/typed" > "$WY/recorder"
+  chmod +x "$WY/recorder"
+  tmux -u -L cfwhy new-session -d -s w3 -c "$WY/w1" "$WY/recorder" 2>/dev/null
+  sleep 0.4
+  # What the pane was handed by one send, newlines shown as `/`, paste brackets stripped.
+  wtyped() { sleep 0.3; tr '\r\n' '//' < "$WY/typed" | sed $'s/\033\\[20[01]~//g; s,/*$,,'; : > "$WY/typed"; }
+  : > "$WY/typed"
+  WS w3 --why 'the forecast must work' 'Try it now.' >/dev/null
+  is "--why after the session rides under the prompt" "Try it now.//Why: the forecast must work" "$(wtyped)"
+  WS --why 'the forecast must work' w3 'Try it now.' >/dev/null
+  is "...as it does ahead of it"                "Try it now.//Why: the forecast must work" "$(wtyped)"
+  WS w3 -- --why >/dev/null
+  is "after --, a flag word is the prompt"      "--why" "$(wtyped)"
+  WS w3 '--now is late' >/dev/null
+  is "a prompt that only starts with a flag word is a prompt" "--now is late" "$(wtyped)"
+  # The MCP door hands the prompt over behind its own `--`.
+  env -u TMUX HOME="$WY/home" CLAUDE_FLEET_DIR="$WY/fleet" CLAUDE_FLEET_SUBMIT_DELAY=0.1 node --input-type=module -e "
+    const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+    const p = m.plan('fleet_send', { session: 'w3', prompt: '--now' });
+    const { spawnSync } = await import('node:child_process');
+    spawnSync('$ROOT/bin/fleet-send', ['-s', 'cfwhy', ...p.args], { stdio: 'ignore' });" 2>/dev/null
+  is "an MCP fleet_send of exactly --now arrives verbatim" "--now" "$(wtyped)"
+  # The queue's drain re-runs fleet-send with the stored words, and unqueue is handed them too.
+  printf '1\x1f\x1f\x1f\x1f%s\n' "$(printf '%s' '--now' | base64)" > "$WY/fleet/cfwhy.w3.queue"
+  WS --dequeue w3 >/dev/null
+  is "...and so does one the queue's drain delivers" "--now" "$(wtyped)"
+  is "...and so does fleet_unqueue"             "--unqueue -- w3 --now" "$(wplan fleet_unqueue '{"session":"w3","prompt":"--now"}')"
+  # A value flag with no value used to be unreachable after the session; `shift 2` on one
+  # word shifts nothing, so it must not loop. Bounded, so a loop reads as a red and not a hang.
+  env -u TMUX HOME="$WY/home" CLAUDE_FLEET_DIR="$WY/fleet" "$ROOT/bin/fleet-send" -s cfwhy w3 --why >/dev/null 2>&1 & WHP=$!
+  i=0; while kill -0 "$WHP" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i+1)); sleep 0.1; done
+  is "a flag with its value missing ends, it does not loop" "ended" \
+     "$(kill -0 "$WHP" 2>/dev/null && { kill "$WHP" 2>/dev/null; echo looping; } || echo ended)"
+  wait "$WHP" 2>/dev/null
+  is "the nag shows where --why goes"           "1" \
+     "$(grep -c 'fleet-send --why "<reason>" <session> "<prompt>"' <<< "$(WS w2 'Re-read the 81 renewals.')" || true)"
   tmux -L cfwhy kill-server 2>/dev/null
   rm -rf "${WY:?}"
 else
@@ -25915,11 +26016,13 @@ if [ -d "$ROOT/web" ]; then
   # not-ready for a missing file or CLAUDE_FLEET_KOKORO=off. No Kokoro is needed to run it.
   # Watched going red with: langOf answering 'en' always, a tie going to Spanish, the
   # abbreviation guard off, line breaks not splitting, the long-sentence cut off, a missing
-  # file ignored, the off switch ignored, and the voice dropped from the cache key.
+  # file ignored, the off switch ignored, and the voice dropped from the cache key. And for a
+  # reply as one plan: a continuation of a replaced plan made anyway (4 rows), a stop that
+  # cancels whichever plan is current (2), and against the speech.mjs before plans had ids, 17.
   node "$ROOT/test/helpers/speech-check.mjs" > "$PW/speech" 2> "$PW/speech.err"
   is "speech-check ran"               "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PW/speech.err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/speech")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PW/speech") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/speech")" -ge 55 ] && echo yes || echo "no: $(wc -l < "$PW/speech") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PW/speech"
@@ -25940,6 +26043,25 @@ if [ -d "$ROOT/web" ]; then
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PW/voice"
+
+  # ── a reply read aloud without stopping ──────────────────────────────────────
+  # Play on a long reply read a sentence or two, went silent for 6 to 22 s, and read on: the
+  # phone planned it a chunk at a time, each chunk's plan threw away what the machine was making
+  # for the one before, and each sentence was asked for only after the last had ended — so
+  # nearly every sentence was made while the phone waited for it. speak-pipeline-check.mjs runs
+  # web/ui/voice.js against lib/speech.mjs with a stand-in Kokoro whose speed it sets, faster and
+  # slower than real time. Watched red one fix at a time: chunks planned without `more` (11 rows),
+  # no look-ahead fetch (3), no hold before the first sentence (2), a pace that believes only
+  # its average (2), stale look-ahead not let go (3), a stop the machine never hears (3), the
+  # worker given no thread count (1); against staging's speech.mjs and voice.js, 12 of 27.
+  # It plays in real time, so it takes about ten seconds.
+  node "$ROOT/test/helpers/speak-pipeline-check.mjs" > "$PW/spkpipe" 2> "$PW/spkpipe.err"
+  is "speak-pipeline-check ran"       "0" "$?"
+  is "...without complaining"         ""  "$(head -2 "$PW/spkpipe.err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/spkpipe")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PW/spkpipe") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PW/spkpipe"
 
   # "Voice isn't set up on <machine>": with no whisper.cpp where the app is served, speak mode
   # switched to the browser's dictation without a word, or turned itself off with a toast.
@@ -35596,7 +35718,7 @@ login() { local srv="$1" n="$2" url resp
 hook_login() { local srv="$1" resp="$2"
   jq -nc --arg s "$SID" --arg d "$PWD" --arg tr "$TR" --arg t "mcp__${srv}__authenticate" --argjson r "$resp" \
      '{hook_event_name:"PostToolUse",session_id:$s,cwd:$d,transcript_path:$tr,tool_name:$t,tool_input:{},tool_response:$r}' \
-    | env GHOSTFLEET_CONNECT_AUTH_TTL_MS="$(cat "$L/ttl" 2>/dev/null)" node "$CAP" >/dev/null 2>&1; }
+    | node "$CAP" >/dev/null 2>&1; }
 n=0
 while :; do
   frame idle
@@ -35617,9 +35739,12 @@ while :; do
       for t in "$tool" Bash "mcp__${srv}__list_pages"; do call "$t" "$cb"; printf '%s %s\n' "$t" "$?" >> "$L/guard.$n"; done
       ASKED=yes
       if [ -e "$L/dialog.$srv" ]; then
-        # dialog-late.<server>: seconds before it is drawn; dialog-as.<server>: another server's
-        # prompt in this step; dialog-twice.<server>: a second prompt after the first is taken.
-        sleep "$(cat "$L/dialog-late.$srv" 2>/dev/null || echo 0)"
+        # dialog-gate.<server>: not drawn until a row makes dialog-go.<server> (a minute at most,
+        # so a broken run does not hang); dialog-as.<server>: another server's prompt in this
+        # step; dialog-twice.<server>: a second prompt after the first is taken.
+        if [ -e "$L/dialog-gate.$srv" ]; then
+          for _ in $(seq 1 600); do [ -e "$L/dialog-go.$srv" ] && break; sleep 0.1; done
+        fi
         shown="$(cat "$L/dialog-as.$srv" 2>/dev/null || echo "$srv")"
         asks "$shown" "$cb"; printf '%s\n' "$ASKED" >> "$L/said.$n"
         if [ "$ASKED" = yes ] && [ -e "$L/dialog-twice.$srv" ]; then
@@ -35672,6 +35797,11 @@ AGENT
   ran() { grep -lF -- "$1" "$RA"/s/prompt.* 2>/dev/null | grep -c . || true; }
   until_ok() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done; return 1; }
   tokfile() { printf 'authorization: Bearer %s\n' "$(cat "$RA/tok.$1")" > "$RA/h.$1"; }
+
+  # A sign-in's window, closed on the clock the code reads (the turn's .auth.json says when),
+  # never by waiting one out: a short window also had to outlast the reads and the post a row
+  # makes before it is meant to close, and on a slow runner it did not.
+  lapse() { local f; for f in "$RA"/connect/turns/*/"$1".auth.json; do jq -c '.expires = 0' "$f" > "$f.new" && mv "$f.new" "$f"; done; }
 
   RAD client acme-app "Acme App" 'mcp__acme_docs__*,mcp__claude_ai_Acme_Docs__*,mcp__acme_kb__*,mcp__claude_ai_Acme_Wiki__*,mcp__acme_stub__*,mcp__acme_crm__*,mcp__acme_mail__*,mcp__acme_cal__*'
   for k in a b; do RAD mint acme-app cf-personal-acme-api master personal "$RA/tok.$k" > "$RA/id.$k"; tokfile "$k"; done
@@ -35757,10 +35887,8 @@ AGENT
   is "the third sign-in in one turn fails it: turn_failed, the login did not take" "failed|turn_failed|1" \
      "$(rbody '.turn.state + "|" + .turn.error.code')|$(grep -c 'did not take' <<< "$(rbody .turn.error.message)" || true)"
   is "...after exactly two re-auth steps"                "2" "$(ran "[app-auth:acme-app $T3]")"
-  printf 1500 > "$RA/s/ttl"
   T4="$(rturn a m-4 'needs-login:acme_kb what changed in billing-svc')"
-  rstate a "$T4" needs_auth; held; rm -f "$RA/s/ttl"
-  sleep 2
+  rstate a "$T4" needs_auth; held; lapse "$T4"
   st="$(rauth a "$AID" "$GOOD")"
   is "an expired sign-in is 409 auth_expired"            "409:auth_expired" "$st:$(rbody .error.code)"
   rstate a "$T4" failed
@@ -35890,9 +36018,15 @@ AGENT
   is "...Escape at the desk declines it, and the turn still finishes" "yes esc|answered" "$(said "$T11")|$(rbody .turn.state)"
 
   # After the sign-in's own window: no longer in the step's time, whatever the pane shows.
-  : > "$RA/s/dialog.acme_cal"; printf 5 > "$RA/s/dialog-late.acme_cal"; printf 4000 > "$RA/s/ttl"
+  # The step is out first, then its window closes, then the dispatcher has said so, and only
+  # then is the prompt drawn: nothing here is timed against anything else.
+  : > "$RA/s/dialog.acme_cal"; : > "$RA/s/dialog-gate.acme_cal"
   T12="$(rturn a m-12 'needs-login:acme_cal when is the acme-web review')"
-  rstate a "$T12" needs_auth; held; rm -f "$RA/s/ttl"; rauth a "$AID" "$GOOD" >/dev/null
+  rstate a "$T12" needs_auth; held; rauth a "$AID" "$GOOD" >/dev/null
+  until_ok 120 eval '[ "$(ran "[app-auth:acme-app $T12]")" = 1 ]'
+  lapse "$T12"
+  until_ok 120 eval '[ "$(whyleft "$T12" "window closed")" = 1 ]'
+  : > "$RA/s/dialog-go.acme_cal"
   leftalone
   is "a prompt after the sign-in's window closed is left alone" "need-you||0|0" \
      "$(needyou)|$(said "$T12")|$(claims "$T12")|$(approvals "$T12")"

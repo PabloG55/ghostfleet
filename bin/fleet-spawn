@@ -1137,7 +1137,7 @@ if [ -n "$PROMPT" ]; then
       exit 1
     fi
     sleep 1
-    out="$(fleet-send -s "$sock" "$name" "$msg" 2>&1)" && exit 0
+    out="$(fleet-send -s "$sock" -- "$name" "$msg" 2>&1)" && exit 0
     why="$(printf "%s\n" "$out" | grep -v "^[[:space:]]*$" | tail -1 | tr "\t\r" "  " | cut -c1-300)"
     row failed "its initial prompt was not delivered — ${why:-fleet-send failed without a reason}" \
         "its initial prompt was NOT delivered — ${why:-fleet-send failed without a reason}"

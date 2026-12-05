@@ -629,7 +629,7 @@ export function plan(name, a = {}) {
     case 'fleet_queue':
       return run('fleet-send', ['--list-queue', String(a.session)], t);
     case 'fleet_unqueue':
-      return run('fleet-send', ['--unqueue', String(a.session), String(a.prompt)], t);
+      return run('fleet-send', ['--unqueue', '--', String(a.session), String(a.prompt)], t);
     case 'fleet_ledger': {
       const verb = a.verb || 'list';
       if (!['list', 'explain', 'answer'].includes(verb)) return { kind: 'fail', ...fail(`fleet_ledger: verb must be list, explain or answer, not '${verb}'`) };
