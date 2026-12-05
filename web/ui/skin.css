@@ -317,11 +317,6 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .mic { border-radius: var(--r); font: 600 15px var(--sans); }
 .mic.on { animation: none; box-shadow: 0 0 0 2px var(--gf-bg), 0 0 0 3px var(--red); }
 .stop-all { border-radius: var(--r); display: inline-flex; align-items: center; gap: .5em; }
-.as-launch { border-radius: var(--r); border-color: var(--line); box-shadow: var(--gf-shadow-2); font: 600 13.5px var(--sans); }
-.as-launch:hover { border-color: var(--cyan); }
-.vb-btn, .vb-stop { border-radius: var(--r); }
-.vb-btn, .vb-stop { display: inline-flex; align-items: center; gap: .45em; }
-.as-launch.busy { border-color: var(--teal-edge, var(--gf-teal-edge)); }
 .help { background: color-mix(in srgb, var(--cyan) 4%, var(--panel)); }
 .sea { background: var(--gf-sea); border-color: var(--line); }
 .log-out { background: var(--gf-abyss); }

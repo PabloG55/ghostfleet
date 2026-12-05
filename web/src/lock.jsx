@@ -60,11 +60,14 @@ export function Lock({ onIn, connection }) {
     catch (e) { setErr(String((e && e.message) || e)); }
   };
   const dev = pk.device(), kind = devKind();
+  // The line under the name says where this app is talking to, and nothing else: whichever way
+  // that was settled (probed, set, demo data), the how of it is not the person's to read here.
+  const origin = r.base || (/^https?:$/.test(location.protocol) ? location.origin : '');
 
   return (
     <Gate name="ghostfleet" sub={t('lock.tagline')} top={<LangToggle />}>
       <div class="gate-notes">
-        <p class="muted small">{r.detail}</p>
+        {origin ? <p class="muted small gate-origin">{origin}</p> : null}
         {!probing && !pk.available() ? <p class="warn">{t('lock.unavailable', { why: pk.unavailableReason() })}</p> : null}
         {r.mode === 'fixtures' ? <p class="warn small">{t('lock.fixturesGate')}</p> : null}
       </div>

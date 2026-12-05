@@ -69,7 +69,7 @@ export async function sendScroll({ b, is, shots = '' }) {
   // ── the assistant's feed, full ─────────────────────────────────────────────
   await b.evaluate(() => { location.hash = '#/p/acme-api'; });
   await sleep(900);
-  await b.evaluate(() => document.querySelector('.as-launch')?.click());
+  await b.evaluate(() => document.querySelector('.side .as-entry')?.click());
   is(`${W} the assistant panel opens, with its box`, true, !!(await until(() => !!document.querySelector('.assistant .console input'))));
   const send = async (text) => {
     await type('.assistant .console input', text);

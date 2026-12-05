@@ -550,6 +550,7 @@ var en_default = {
 	"nav.search": "Search…",
 	"nav.searchProject": "Search project",
 	"nav.menu": "Menu",
+	"nav.menuWaiting": "Menu, requests waiting: {n}",
 	"auth.name": "Name",
 	"light.work": "Working",
 	"light.start": "Starting",
@@ -959,6 +960,7 @@ var en_default = {
 	"task.tickAria": "Mark as done: {title}",
 	"task.tick": "Done, take it off the list",
 	"task.title": "Requests",
+	"task.none": "Nothing asked yet.",
 	"task.clear": "Clear replied",
 	"task.hide": "Hide requests",
 	"task.deciding": "Working out where it goes…",
@@ -1612,6 +1614,7 @@ var es_default = {
 	"nav.search": "Buscar…",
 	"nav.searchProject": "Buscar proyecto",
 	"nav.menu": "Menú",
+	"nav.menuWaiting": "Menú, pedidos en espera: {n}",
 	"auth.name": "Nombre",
 	"light.work": "Trabajando",
 	"light.start": "Arrancando",
@@ -2021,6 +2024,7 @@ var es_default = {
 	"task.tickAria": "Marcar como lista: {title}",
 	"task.tick": "Ya está, sacarla de la lista",
 	"task.title": "Pedidos",
+	"task.none": "Todavía no hay pedidos.",
 	"task.clear": "Quitar respondidas",
 	"task.hide": "Ocultar pedidos",
 	"task.deciding": "Viendo a dónde va…",
@@ -3757,7 +3761,71 @@ var toast = (text, kind = "", icon = null) => pushToast({
 	icon,
 	id: Math.random()
 });
+var GAP$1 = 8;
+function useAboveComposers(ref) {
+	_(() => {
+		const box = ref.current, app = box?.closest(".app");
+		if (!box || !app || typeof ResizeObserver === "undefined") return void 0;
+		const watched = /* @__PURE__ */ new WeakSet();
+		let frame = 0, last = null;
+		const put = (v) => {
+			if (last === v) return;
+			last = v;
+			if (v == null) app.style.removeProperty("--toast-b");
+			else app.style.setProperty("--toast-b", v);
+		};
+		const place = () => {
+			frame = 0;
+			if (document.documentElement.dataset.vtIn) return;
+			const d = box.getBoundingClientRect();
+			const under = [];
+			for (const c of app.querySelectorAll(".composer, .composer > .speak-state")) {
+				if (!watched.has(c)) {
+					watched.add(c);
+					ro.observe(c);
+				}
+				const r = c.getBoundingClientRect();
+				if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
+			}
+			if (!under.length) {
+				put(null);
+				return;
+			}
+			const now = parseFloat(getComputedStyle(box).bottom) || 0;
+			put(`${Math.round(now + d.bottom - (Math.min(...under) - GAP$1))}px`);
+		};
+		const soon = () => {
+			if (!frame) frame = requestAnimationFrame(place);
+		};
+		const ro = new ResizeObserver(soon);
+		ro.observe(box);
+		ro.observe(app);
+		const mo = new MutationObserver(soon);
+		mo.observe(app, {
+			childList: true,
+			subtree: true
+		});
+		const vv = globalThis.visualViewport;
+		addEventListener("resize", soon);
+		addEventListener("scroll", soon, true);
+		addEventListener("screen-still", soon);
+		vv?.addEventListener?.("resize", soon);
+		place();
+		return () => {
+			cancelAnimationFrame(frame);
+			ro.disconnect();
+			mo.disconnect();
+			removeEventListener("resize", soon);
+			removeEventListener("scroll", soon, true);
+			removeEventListener("screen-still", soon);
+			vv?.removeEventListener?.("resize", soon);
+			app.style.removeProperty("--toast-b");
+		};
+	}, []);
+}
 function Toasts() {
+	const ref = A(null);
+	useAboveComposers(ref);
 	const [list, setList] = d([]);
 	pushToast = (m) => {
 		setList((l) => [...l, m]);
@@ -3765,6 +3833,7 @@ function Toasts() {
 	};
 	return /* @__PURE__ */ u("div", {
 		class: "toasts",
+		ref,
 		children: list.map((m) => /* @__PURE__ */ u("div", {
 			class: `toast ${m.kind}`,
 			children: [m.icon ? /* @__PURE__ */ u(Icon, { name: m.icon }) : null, m.text]
@@ -5802,7 +5871,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		]
 	});
 }
-function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, class: extra = "", children }) {
+function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, live, below, foot, topEnd, banner, after, settings, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
 	h(() => {
@@ -5816,14 +5885,20 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 				class: "topbar",
 				children: [
 					/* @__PURE__ */ u("button", {
-						class: "icon-btn",
-						"aria-label": t("nav.menu"),
+						class: "icon-btn menu-btn",
+						"aria-label": menuBadge ? t("nav.menuWaiting", { n: menuBadge }) : t("nav.menu"),
 						onClick: open,
-						children: /* @__PURE__ */ u(Icon, { name: "menu" })
+						children: [/* @__PURE__ */ u(Icon, { name: "menu" }), menuBadge ? /* @__PURE__ */ u("span", {
+							class: "badge bad menu-badge",
+							children: menuBadge > 9 ? "9+" : menuBadge
+						}) : null]
 					}),
 					/* @__PURE__ */ u("div", {
-						class: "brand",
-						children: [/* @__PURE__ */ u(Logo, { size: 22 }), /* @__PURE__ */ u("b", { children: name })]
+						class: "topbar-mid",
+						children: [/* @__PURE__ */ u("div", {
+							class: "brand",
+							children: [/* @__PURE__ */ u(Logo, { size: 22 }), /* @__PURE__ */ u("b", { children: name })]
+						}), live]
 					}),
 					/* @__PURE__ */ u("span", {
 						class: "topbar-end",
@@ -6002,7 +6077,7 @@ function useFollow(open, place, inside) {
 	}, [open]);
 }
 var EDGE$1 = 8;
-var GAP$1 = 4;
+var GAP = 4;
 function placeBy(anchor, box, { maxH = 320, align = "start", minWidth = 0, maxW = Infinity, prefer = "down" } = {}) {
 	const r = anchor.getBoundingClientRect();
 	const vw = document.documentElement.clientWidth, vh = innerHeight;
@@ -6011,11 +6086,11 @@ function placeBy(anchor, box, { maxH = 320, align = "start", minWidth = 0, maxW 
 	box.style.minWidth = `${Math.min(minWidth, vw - 16)}px`;
 	box.style.maxHeight = "none";
 	const full = box.offsetHeight;
-	const below = vh - r.bottom - GAP$1 - EDGE$1, above = r.top - GAP$1 - EDGE$1;
+	const below = vh - r.bottom - GAP - EDGE$1, above = r.top - GAP - EDGE$1;
 	const up = prefer === "up" ? !(full > above && below > above) : full > below && above > below;
 	const h = Math.min(full, maxH, Math.max(0, up ? above : below));
 	box.style.maxHeight = `${h}px`;
-	box.style.top = `${up ? r.top - GAP$1 - h : r.bottom + GAP$1}px`;
+	box.style.top = `${up ? r.top - GAP - h : r.bottom + GAP}px`;
 	const w = box.offsetWidth;
 	let left = align === "end" ? r.right - w : align === "center" ? r.left + (r.width - w) / 2 : r.left;
 	left = Math.max(EDGE$1, Math.min(left, vw - EDGE$1 - w));
@@ -16562,123 +16637,56 @@ function HomeAgent({ projects }) {
 		]
 	});
 }
-var GAP = 8;
-function useAboveComposers(ref) {
-	_(() => {
-		const dock = ref.current, app = dock?.closest(".app");
-		if (!dock || !app || typeof ResizeObserver === "undefined") return void 0;
-		const watched = /* @__PURE__ */ new WeakSet(), last = {};
-		const put = (k, v) => {
-			if (last[k] === v) return;
-			last[k] = v;
-			if (v == null) app.style.removeProperty(k);
-			else app.style.setProperty(k, v);
-		};
-		let frame = 0;
-		const place = () => {
-			frame = 0;
-			if (document.documentElement.dataset.vtIn) return;
-			const d = dock.getBoundingClientRect();
-			if (!d.height) return;
-			put("--launch-h", `${Math.round(d.height)}px`);
-			const under = [];
-			for (const c of app.querySelectorAll(".composer, .composer > .speak-state")) {
-				if (!watched.has(c)) {
-					watched.add(c);
-					ro.observe(c);
-				}
-				const r = c.getBoundingClientRect();
-				if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
-			}
-			if (!under.length) {
-				put("--launch-b", null);
-				return;
-			}
-			const now = parseFloat(getComputedStyle(dock).bottom) || 0;
-			put("--launch-b", `${Math.round(now + d.bottom - (Math.min(...under) - GAP))}px`);
-		};
-		const soon = () => {
-			if (!frame) frame = requestAnimationFrame(place);
-		};
-		const ro = new ResizeObserver(soon);
-		ro.observe(dock);
-		ro.observe(app);
-		const mo = new MutationObserver(soon);
-		mo.observe(app, {
-			childList: true,
-			subtree: true
-		});
-		const vv = globalThis.visualViewport;
-		addEventListener("resize", soon);
-		addEventListener("scroll", soon, true);
-		addEventListener("screen-still", soon);
-		vv?.addEventListener?.("resize", soon);
-		place();
-		return () => {
-			cancelAnimationFrame(frame);
-			ro.disconnect();
-			mo.disconnect();
-			removeEventListener("resize", soon);
-			removeEventListener("scroll", soon, true);
-			removeEventListener("screen-still", soon);
-			vv?.removeEventListener?.("resize", soon);
-			app.style.removeProperty("--launch-b");
-			app.style.removeProperty("--launch-h");
-		};
-	}, []);
-}
-function Launcher({ onOpen }) {
+var isLive = (S) => LIVE.includes(S.phase) || S.conversing;
+function AssistantLink({ open, onClick }) {
 	const S = useAgent();
-	const dock = A(null);
-	useAboveComposers(dock);
 	const state = shipStateOf(S);
-	const live = LIVE.includes(S.phase) || S.conversing;
-	const doing = working(state);
-	const word = doing ? stateWord(S, state) : S.conversing ? `${t("as.name")} · ${t("as.conversing")}` : t("as.name");
-	return /* @__PURE__ */ u("div", {
-		class: `as-dock st-${state}`,
-		ref: dock,
+	const word = working(state) ? stateWord(S, state) : S.conversing ? t("as.conversing") : "";
+	return /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `nav as-entry st-${state}${open ? " on" : ""}`,
+		onClick,
+		title: t("as.open"),
+		"aria-label": word ? `${t("as.open")} · ${word}` : t("as.open"),
 		children: [
+			/* @__PURE__ */ u(Icon, { name: "mic" }),
+			" ",
+			t("as.name"),
+			" ",
+			/* @__PURE__ */ u("span", {
+				class: "as-say ellipsis",
+				"aria-live": "polite",
+				children: word
+			})
+		]
+	});
+}
+function LiveControls() {
+	const S = useAgent();
+	if (!isLive(S)) return null;
+	return /* @__PURE__ */ u("span", {
+		class: `as-live st-${shipStateOf(S)}`,
+		children: [
+			S.phase === "listening" ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "as-live-btn done",
+				onClick: talk,
+				title: t("as.done"),
+				"aria-label": t("as.done"),
+				children: /* @__PURE__ */ u(Icon, { name: "check" })
+			}) : null,
+			/* @__PURE__ */ u("button", {
+				type: "button",
+				class: "as-live-btn stop",
+				onClick: stop,
+				title: t("as.stopAll"),
+				"aria-label": t("as.stopAll"),
+				children: /* @__PURE__ */ u(Icon, { name: "stop" })
+			}),
 			S.phase === "listening" && S.vs?.hear?.ready ? /* @__PURE__ */ u("span", {
 				class: "vb-meter",
 				children: /* @__PURE__ */ u("i", { style: { width: `${Math.round(S.level * 100)}%` } })
-			}) : null,
-			S.phase === "listening" ? /* @__PURE__ */ u("button", {
-				class: "vb-btn",
-				onClick: talk,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "check" }),
-					" ",
-					t("as.done")
-				]
-			}) : null,
-			live ? /* @__PURE__ */ u("button", {
-				class: "vb-stop",
-				onClick: stop,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "stop" }),
-					" ",
-					t("sess.stop")
-				]
-			}) : null,
-			/* @__PURE__ */ u("button", {
-				class: `as-launch${doing || live ? " busy" : ""}`,
-				onClick: onOpen,
-				title: t("as.open"),
-				"aria-label": doing || S.conversing ? `${t("as.open")} · ${word}` : t("as.open"),
-				children: [
-					/* @__PURE__ */ u(GhostShip, {
-						size: 32,
-						state: doing ? state : "idle"
-					}),
-					" ",
-					/* @__PURE__ */ u("span", {
-						class: "as-say",
-						"aria-live": "polite",
-						children: word
-					})
-				]
-			})
+			}) : null
 		]
 	});
 }
@@ -17065,38 +17073,76 @@ function TaskRail({ projects, onClose }) {
 			]
 		}), /* @__PURE__ */ u("ul", {
 			class: "tk-list",
-			children: [list.map((x) => /* @__PURE__ */ u(Task, {
-				task: x,
-				projects
-			}, x.id)), S.deciding.map((d) => /* @__PURE__ */ u("li", {
-				class: "tk c-grey deciding",
-				children: [/* @__PURE__ */ u("span", {
-					class: "tk-state",
-					children: t("task.deciding")
-				}), /* @__PURE__ */ u("p", {
-					class: "tk-said",
-					children: [
-						"“",
-						d.text,
-						"”"
-					]
-				})]
-			}, d.id))]
+			children: [
+				list.map((x) => /* @__PURE__ */ u(Task, {
+					task: x,
+					projects
+				}, x.id)),
+				!list.length && !S.deciding.length ? /* @__PURE__ */ u("li", {
+					class: "tk-none muted small",
+					children: t("task.none")
+				}) : null,
+				S.deciding.map((d) => /* @__PURE__ */ u("li", {
+					class: "tk c-grey deciding",
+					children: [/* @__PURE__ */ u("span", {
+						class: "tk-state",
+						children: t("task.deciding")
+					}), /* @__PURE__ */ u("p", {
+						class: "tk-said",
+						children: [
+							"“",
+							d.text,
+							"”"
+						]
+					})]
+				}, d.id))
+			]
 		})]
 	});
 }
-function TaskChip({ onClick, floating }) {
+var waitingOf = (list) => list.filter((x) => STATES$1[x.status].rank < 2).length;
+function useWaiting() {
+	return waitingOf(shown(useAgent()));
+}
+function TaskChip({ onClick }) {
 	const S = useAgent();
 	const list = shown(S);
-	const waiting = list.filter((x) => STATES$1[x.status].rank < 2).length;
+	const waiting = waitingOf(list);
 	return /* @__PURE__ */ u("button", {
-		class: `tk-chip${floating ? " floating" : ""}`,
+		class: "tk-chip",
 		onClick,
 		"aria-label": t("task.see", { n: list.length }),
 		children: [
 			t("task.title"),
 			" ",
 			list.length + S.deciding.length,
+			waiting ? /* @__PURE__ */ u("span", {
+				class: "badge bad",
+				children: waiting
+			}) : null
+		]
+	});
+}
+function TaskLink({ open, onClick }) {
+	const S = useAgent();
+	const list = shown(S);
+	const n = list.length + S.deciding.length;
+	const waiting = waitingOf(list);
+	return /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `nav tk-entry${open ? " on" : ""}`,
+		onClick,
+		"aria-label": t("task.see", { n }),
+		children: [
+			/* @__PURE__ */ u(Icon, { name: "chat" }),
+			" ",
+			t("task.title"),
+			" ",
+			/* @__PURE__ */ u("span", { class: "grow" }),
+			n ? /* @__PURE__ */ u("span", {
+				class: "n",
+				children: n
+			}) : null,
 			waiting ? /* @__PURE__ */ u("span", {
 				class: "badge bad",
 				children: waiting
@@ -17254,7 +17300,9 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	h(() => keep("gfw.asOpen", asOpen), [asOpen]);
 	const S = useAgent();
 	const asked = S.tasks.some((x) => !x.hidden) || S.deciding.length > 0;
-	const rail = asked && railOpen;
+	const [peek, setPeek] = d(false);
+	const rail = railOpen && (asked || peek);
+	const waiting = useWaiting();
 	const home = route.view === "home";
 	const panel = asOpen && !home;
 	h(() => {
@@ -17279,6 +17327,23 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	});
 	else if (SHARED.includes(route.view) && !offers(route.view)) main = /* @__PURE__ */ u(NotHere, { view: route.view });
 	else main = SCREENS[route.view](route, { projects });
+	const hideRail = () => {
+		setRailOpen(false);
+		setPeek(false);
+	};
+	const toggleRail = (close) => {
+		close();
+		if (rail) hideRail();
+		else {
+			setRailOpen(true);
+			setPeek(true);
+		}
+	};
+	const toAssistant = (close) => {
+		close();
+		if (home) document.querySelector(".app .main")?.scrollTo({ top: 0 });
+		else setAsOpen((o) => !o);
+	};
 	return /* @__PURE__ */ u(Frame, {
 		name,
 		sub,
@@ -17287,21 +17352,37 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		hosts,
 		settings: "/settings",
 		class: `${frame.class || ""}${panel ? " with-as" : ""}${rail ? " with-rail" : ""}`,
-		nav: (close) => /* @__PURE__ */ u(S$1, { children: [VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
-			to: `/${v.view}`,
-			active: route.view === v.view || VIEWS.find((x) => x.view === route.view)?.under === v.view,
-			onClick: close,
-			children: [
-				/* @__PURE__ */ u(Icon, { name: v.nav[0] }),
-				" ",
-				t(v.nav[1]),
-				" ",
-				badges[v.view] ? /* @__PURE__ */ u("span", {
-					class: "badge warn",
-					children: badges[v.view]
-				}) : null
-			]
-		}, v.view)), extra?.nav ? extra.nav(route, close) : null] }),
+		menuBadge: waiting,
+		live: /* @__PURE__ */ u(LiveControls, {}),
+		nav: (close) => /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("div", {
+				class: "as-row-nav",
+				children: [/* @__PURE__ */ u(AssistantLink, {
+					open: panel,
+					onClick: () => toAssistant(close)
+				}), /* @__PURE__ */ u(LiveControls, {})]
+			}),
+			/* @__PURE__ */ u(TaskLink, {
+				open: rail,
+				onClick: () => toggleRail(close)
+			}),
+			VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
+				to: `/${v.view}`,
+				active: route.view === v.view || VIEWS.find((x) => x.view === route.view)?.under === v.view,
+				onClick: close,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: v.nav[0] }),
+					" ",
+					t(v.nav[1]),
+					" ",
+					badges[v.view] ? /* @__PURE__ */ u("span", {
+						class: "badge warn",
+						children: badges[v.view]
+					}) : null
+				]
+			}, v.view)),
+			extra?.nav ? extra.nav(route, close) : null
+		] }),
 		below: frame.below,
 		foot: frame.foot || ((close) => /* @__PURE__ */ u("div", {
 			class: "side-foot",
@@ -17318,16 +17399,13 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		banner: frame.banner,
 		after: /* @__PURE__ */ u(S$1, { children: [rail ? /* @__PURE__ */ u(TaskRail, {
 			projects,
-			onClose: () => setRailOpen(false)
+			onClose: hideRail
 		}) : null, panel ? /* @__PURE__ */ u(Assistant, {
 			route,
 			projects,
 			onClose: () => setAsOpen(false),
 			chip: asked && !rail ? /* @__PURE__ */ u(TaskChip, { onClick: () => setRailOpen(true) }) : null
-		}) : /* @__PURE__ */ u(S$1, { children: [asked && !rail ? /* @__PURE__ */ u(TaskChip, {
-			floating: true,
-			onClick: () => setRailOpen(true)
-		}) : null, home ? null : /* @__PURE__ */ u(Launcher, { onOpen: () => setAsOpen(true) })] })] }),
+		}) : null] }),
 		children: main
 	});
 }
@@ -18329,6 +18407,7 @@ function Lock({ onIn, connection }) {
 		}
 	};
 	const dev = passkey.device(), kind = devKind();
+	const origin = r.base || (/^https?:$/.test(location.protocol) ? location.origin : "");
 	return /* @__PURE__ */ u(Gate, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
@@ -18337,10 +18416,10 @@ function Lock({ onIn, connection }) {
 			/* @__PURE__ */ u("div", {
 				class: "gate-notes",
 				children: [
-					/* @__PURE__ */ u("p", {
-						class: "muted small",
-						children: r.detail
-					}),
+					origin ? /* @__PURE__ */ u("p", {
+						class: "muted small gate-origin",
+						children: origin
+					}) : null,
 					!probing && !passkey.available() ? /* @__PURE__ */ u("p", {
 						class: "warn",
 						children: t("lock.unavailable", { why: passkey.unavailableReason() })

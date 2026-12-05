@@ -114,6 +114,7 @@ export default {
   'nav.search': 'Buscar…',
   'nav.searchProject': 'Buscar proyecto',
   'nav.menu': 'Menú',
+  'nav.menuWaiting': 'Menú, pedidos en espera: {n}',
   'auth.name': 'Nombre',
   // ── map ──
   'light.work': 'Trabajando',
@@ -531,6 +532,7 @@ export default {
   'task.tickAria': 'Marcar como lista: {title}',
   'task.tick': 'Ya está, sacarla de la lista',
   'task.title': 'Pedidos',
+  'task.none': 'Todavía no hay pedidos.',
   'task.clear': 'Quitar respondidas',
   'task.hide': 'Ocultar pedidos',
   'task.deciding': 'Viendo a dónde va…',

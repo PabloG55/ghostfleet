@@ -552,7 +552,10 @@
 // reads every row's sessions in the list's one read: an unbumped deploy keeps the grid-per-project start.
 // It also stops keeping /api answers in Cache Storage, and its activate is what deletes the copies
 // an older version left there.
-const VERSION = 'ghostfleet-v138';
+// v139 takes the floating Requests chip and assistant button off every page: both are rows in the
+// menu, the menu button counts what waits on the owner, and the lock shows the server's address
+// alone. A phone on v138 keeps the two over its lists and its chat; nothing it asks for changed.
+const VERSION = 'ghostfleet-v139';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
