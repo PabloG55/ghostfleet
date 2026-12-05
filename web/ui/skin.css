@@ -30,6 +30,15 @@ html, body {
   background-size: 8px 8px;
   font-feature-settings: "cv11", "ss01";
 }
+/* What leaves a screen is pictured (ui.css, "a change of screen"), and the picture of an element
+   with no ground of its own is see-through: on a phone's back, the list coming back under the
+   chat showed through the chat going. So, only while it is captured, it is painted with the
+   ground, fixed to the viewport so its grid lies on the grid under it. */
+html[data-vt-old] :is(.main, .split > .session) {
+  background-color: var(--gf-bg);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 8px 8px; background-attachment: fixed;
+}
 ::selection { background: var(--gf-teal-deep); color: var(--gf-white); }
 :focus-visible { outline: none; }
 /* the ring is the keyboard's: a pointer's press puts it away until the next key (modality.js) */

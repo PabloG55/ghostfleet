@@ -35,6 +35,7 @@ let started = false;
 let cur = null;                 // this entry's stamp, { id, from }
 let here = '#/';                // its route
 let pending = null;             // the id go() just stamped, so arrive() knows it is new
+let intent = null;              // what the last go()/back() meant, for the transition (intentOf)
 let store = new Map();          // id → { scroll: { name: { top, end } }, state: { key: value } }
 let restoring = null;
 let saveTimer = 0;
@@ -155,6 +156,7 @@ export function go(to, { replace = false } = {}) {
   if (h === (location.hash || '#/')) return;
   const now = stampOf() || cur;
   const st = { id: newId(), from: replace ? now?.from ?? null : (location.hash || '#/') };
+  intent = replace ? 'replace' : 'new';
   if (replace) location.replace(h); else location.hash = h;
   stamp(st);
   pending = st.id;
@@ -171,6 +173,19 @@ export function back(parent) {
   const from = (stampOf() || cur)?.from;
   if (from != null) history.back();
   else go(parent, { replace: true });
+  intent = 'back';
+}
+
+// WHICH WAY THE PERSON IS GOING, asked by the hash route as the address changes and before
+// arrive() takes the new entry in: 'back' (the ← of a screen, or the browser's own back to the
+// entry this one came from), 'replace' (a go that swaps the entry), or 'new' (a link, a go, a
+// forward). Read once: it is the answer for this one change.
+export function intentOf() {
+  const i = intent; intent = null;
+  if (i) return i;
+  const st = stampOf();
+  if (st && cur && st.id !== cur.id && (location.hash || '#/') === cur.from) return 'back';
+  return 'new';
 }
 
 // A screen's own state for this entry: `initial` on a new one, what it was on one gone back to.

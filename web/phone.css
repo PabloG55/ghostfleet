@@ -426,6 +426,19 @@ button.usage:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px
   /* A thumb's target: every composer's attach, voice and send buttons, and the box's least height
      (on a phone, its height at rest). */
   --tap: 46px;
+  /* ONE SET OF MOVES for the whole app (ui-design motion.md; motion.js decides when):
+       --ease-out    anything entering: a message, a dialog, a page settling
+       --ease-exit   something leaving on its own, shorter than it came in (70-80 %)
+       --ease-sheet  sheets and pages that slide: the iOS curve
+     and three lengths, all under 300 ms: what goes, what comes, what slides. Every animation
+     below names one of these, and each sits inside prefers-reduced-motion: no-preference, so a
+     person who asked for less motion gets every change at once. */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-exit: cubic-bezier(.3, 0, .8, .15);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --t-out: 160ms;
+  --t-in: 220ms;
+  --t-slide: 280ms;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -687,7 +700,7 @@ textarea { resize: vertical; }
 .split-name { font-family: var(--mono); font-size: 13px; text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* THE TITLE IS TWO LINES THAT DO NOT WRAP (session.jsx): the name, and what the card says about
    the session, its state, branch, PR, label and schedule (.sess-meta). On a desk the second runs
-   on after the first, as it always has; on a phone it is a line of its own under the name. How
+   on after the first, at every width, in the one row of the bar (below). How
    many lines the title wrapped to used to be the card's to decide, and the card lands after the
    header is drawn: a lead on `main` fitted beside its name at 390 and a branch with a PR did
    not, so the header lost or gained 28 px when the card came. Now a long name ends in an
@@ -703,49 +716,60 @@ textarea { resize: vertical; }
 .sess-meta::-webkit-scrollbar { display: none; }
 .sess-meta > *, .sess-meta > .sk-ghost-row > * { flex: none; }
 .sess-meta > .branch { flex: 0 1 auto; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* ══ ON A PHONE THE HEADER IS ONE ROW, and the same row in every state, keyboard up or down ═══
+/* ══ THE HEADER IS ONE ROW at every width, and the same row in every state, keyboard up or down ═══
    Reported from the installed iPhone app: "when opening the chat on phone the chat completely
-   disappears". The header had grown to three rows (the back link; the ship and the name over the
-   card's line; the controls with More), 145 px at 390, and with the on-screen keyboard up the app
-   is the visible area (viewport.js): 394 px on an iPhone 17e simulator, in the installed app, of
-   which the top bar, the demo bar, the header, the tabs and the composer left the conversation
-   36 px, its own padding, and not one line of text. The keyboard's pin was right; there was no room.
-     So it is a chat app's header, 44 px: ← (its aria-label says where to, "Back to Home"), the
-   ship, the name over one small line with the state and the branch, then the state's controls as
-   icons and More as ⋯, at the row's end. Not collapsed while the keyboard is up: a header that
-   changes height under a typing thumb is itself the layout moving. With it the same strip shows
-   the newest message whole (phone-check, "the keyboard up and 394 visible").
-     The controls keep their words as their names (session.jsx Act), so a screen reader, a test and
-   a search of the page still find "Interrupt". A team app's presence line, when someone else is
-   here, is the one thing that takes a row of its own under it. */
+   disappears". The header had grown to three rows, 145 px at 390, and with the on-screen keyboard
+   up the app is the visible area (viewport.js): 394 px on an iPhone 17e simulator, in the
+   installed app, of which the conversation had 36 px. And again as two lines in a 44 px row: the
+   second, the state and the branch, was cut to "fe…".
+     So it is a chat app's header: ← (its aria-label says where to, "Back to Home"), the ship, the
+   name ending in an ellipsis when long, the state, which never wraps, and at the row's end the
+   state's controls and More as ⋯. What else the card says is at the top of More (session.jsx
+   .menu-info). Not collapsed while the keyboard is up: a header that changes height under a typing
+   thumb is itself the layout moving. A team app's presence line, when someone else is here, is the
+   one thing that takes a row of its own under it. */
+.sess-head:not(.embedded) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 4px; padding: 0 8px 0 4px; }
+.sess-head:not(.embedded) > .back-link { flex: none; align-self: center; display: inline-grid; place-items: center; width: 44px; height: 44px;
+  margin: 0; padding: 0; font-size: 20px; line-height: 1; color: var(--fg); }
+.sess-head:not(.embedded) > .back-link > .back-place { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sess-head:not(.embedded) .sess-title { flex: 1 1 0; min-width: 0; height: 44px; gap: 8px; }
+.sess-head:not(.embedded) .sess-name { gap: 8px; }
+.sess-head:not(.embedded) .sess-title h1 { font-size: 16px; line-height: 20px; }
+.sess-head:not(.embedded) .sess-meta { flex: 1 0 auto; min-height: 24px; overflow: hidden; }
+.sess-head:not(.embedded) .sess-meta .pill { white-space: nowrap; }
+.sess-head:not(.embedded) .sess-tools { flex: none; align-items: center; gap: 2px; }
+/* THE CONTROLS' ROOM IS THE SAME IN EVERY STATE, two controls wide on a phone, and they stand at
+   its end, against More. Sized by its content instead, the name's room changed when the card came. */
+.sess-head:not(.embedded) .sess-acts { flex: none; flex-wrap: nowrap; gap: 2px; justify-content: flex-end; min-width: 78px; height: 40px; }
+.sess-head:not(.embedded) .more-ico { display: inline-block; }
+.sess-head:not(.embedded) .sess-tools .menu-wrap .act-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sess-head:not(.embedded) .sess-tools .more-caret { display: none; }
+.sess-head:not(.embedded) > :not(.back-link, .sess-title, .sess-tools) { flex-basis: 100%; }
+/* THE STATE IS ON THE NAME'S LINE, AND THE NAME GIVES WAY TO IT. The owner's words for the
+   header: "the back arrow, the boat icon, the name, ready and the … dots should be in one row".
+   For a while the state stood under the name on a phone, so no word of the card's could take room
+   from a name already drawn; that made the bar two lines, which is not what was asked for. So the
+   state follows the name at every width, never wraps and is never cut, and a name too long for
+   what is left ends in an ellipsis. The cost is named here so nobody fixes it back: when the
+   state's word changes width ("Ready" to "Interrupted") a cut name is cut a little more or less,
+   and the state slides along by that much. Nothing else in the bar moves, and its height never
+   changes (phone-check.mjs, "nothing else it had drawn has moved"). */
+/* The controls' room on a desk (session.jsx .acts-room): the widest set, in the controls' own cell
+   and drawn as nothing, so the cell is the same width in every state. */
+.sess-head:not(.embedded) .acts-room { display: none; }
+@media (min-width: 901px) {
+  .sess-head:not(.embedded) .sess-tools { display: grid; grid-template-columns: auto auto; column-gap: 2px; align-items: center; }
+  .sess-head:not(.embedded) .sess-tools > .acts-room { grid-area: 1 / 1; display: flex; flex-direction: column; align-self: start;
+    height: 0; overflow: clip; visibility: hidden; pointer-events: none; }
+  .sess-head:not(.embedded) .acts-room-set { display: flex; gap: 2px; }
+  .sess-head:not(.embedded) .sess-tools > .sess-acts { grid-area: 1 / 1; }
+  .sess-head:not(.embedded) .sess-tools > .menu-wrap { grid-area: 1 / 2; }
+}
 @media (max-width: 900px) {
-  .sess-head:not(.embedded) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 4px; padding: 0 8px 0 4px; }
-  .sess-head:not(.embedded) > .back-link { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px;
-    margin: 0; padding: 0; font-size: 20px; line-height: 1; color: var(--fg); }
-  .sess-head:not(.embedded) > .back-link > .back-place,
   .sess-head:not(.embedded) .sess-tools .act-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .sess-head:not(.embedded) .sess-title { flex: 1 1 0; min-width: 0; height: 44px; display: grid; grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: 20px 17px; align-content: center; column-gap: 8px; }
-  .sess-head:not(.embedded) .sess-name { display: contents; }
-  .sess-head:not(.embedded) .sess-name > .fship { grid-area: 1 / 1 / 3 / 2; align-self: center; }
-  .sess-head:not(.embedded) .sess-title h1 { grid-area: 1 / 2; min-width: 0; font-size: 16px; line-height: 20px; }
-  .sess-head:not(.embedded) .sess-meta { grid-area: 2 / 2; min-height: 0; height: 17px; gap: .6em; font-size: 11.5px; line-height: 17px; overflow: hidden; }
-  .sess-head:not(.embedded) .sess-meta :is(.pill, .branch) { border: 0; padding: 0; margin: 0; font-size: 11.5px; line-height: 17px; }
+  .sess-head:not(.embedded) .sess-meta .pill { border: 0; padding: 0; margin: 0; font-size: 12px; line-height: 17px; }
   .sess-head:not(.embedded) .sess-meta .pill:not(.sk-ghost) { background: none; }
-  .sess-head:not(.embedded) .sess-meta .branch { min-width: 0; }
-  /* ...and the line holds the state and the branch. The PR, the label and the schedule went with
-     two controls beside them: the branch was cut to "fe…". They are at the top of More instead
-     (session.jsx .menu-info), in full, and the schedule's cancel with them. */
-  .sess-head:not(.embedded) .sess-meta :is(.tag.pr, .chip-label, .chip-sched) { display: none; }
   .sess-head:not(.embedded) .sess-tools .sk .btn.sk-ghost { background: linear-gradient(var(--line), var(--line)) center / 14px 14px no-repeat; }
-  .sess-head:not(.embedded) .sess-tools { flex: none; align-items: center; gap: 2px; }
-  /* THE CONTROLS' ROOM IS THE SAME IN EVERY STATE. It is two controls wide, and they stand at its
-     end, against More: Interrupt and Pause fill it, an idle lead leaves it empty, and the one
-     shape drawn before the card stands where Pause lands. Sized by its content instead, it was
-     one shape wide while the card was out and then two controls, or none, so the row's box moved
-     40 px one way or 38 the other when the card came, and the name's room changed with it.
-     40 px tall even empty, or an idle lead's would be 0 tall and its middle 20 px lower. */
-  .sess-head:not(.embedded) .sess-acts { flex: none; flex-wrap: nowrap; gap: 2px; justify-content: flex-end; min-width: 78px; height: 40px; }
   /* The team app puts its owner picker in that row (the ownerPicker slot), drawn before the card
      as well: its avatar alone, its name kept as its label, at the end beside More, with a place
      of its own on top of the two. */
@@ -753,8 +777,6 @@ textarea { resize: vertical; }
   .sess-head:not(.embedded) .sess-acts > .select { order: 1; flex: none; width: 38px; height: 40px; padding: 0; justify-content: center; background-image: none; }
   .sess-head:not(.embedded) .sess-acts > .select > .select-v { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sess-head:not(.embedded) .sess-tools .btn { width: 38px; height: 40px; padding: 0; justify-content: center; border-color: transparent; }
-  .sess-head:not(.embedded) .sess-tools .more-caret { display: none; }
-  .sess-head:not(.embedded) > :not(.back-link, .sess-title, .sess-tools) { flex-basis: 100%; }
   /* The tabs under it lose the 10 px of air over them, which the header's own border now gives.
      `~`, not `+`: the request's sheet and the quota's are drawn between the two while they are open. */
   .sess-head:not(.embedded) ~ .tabs { padding-top: 0; }
@@ -764,13 +786,10 @@ textarea { resize: vertical; }
   .sess-head:not(.embedded) ~ .chat { padding-top: 12px; padding-bottom: 10px; }
 }
 .more-ico, .menu-info { display: none; }
-@media (max-width: 900px) {
-  .sess-head:not(.embedded) .more-ico { display: inline-block; }
-  .sess-head:not(.embedded) .menu-info { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: .55em .75em .7em;
-    margin-bottom: 4px; border-bottom: 1px solid var(--line); max-width: min(320px, calc(100vw - 32px)); }
-  .menu-info > .branch { overflow-wrap: anywhere; }
-  .menu-info > .tag.pr { margin: 0; }
-}
+.sess-head:not(.embedded) .menu-info { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: .55em .75em .7em;
+  margin-bottom: 4px; border-bottom: 1px solid var(--line); max-width: min(320px, calc(100vw - 32px)); }
+.menu-info > .branch { overflow-wrap: anywhere; }
+.menu-info > .tag { margin: 0; white-space: normal; }
 /* More at the row's end and the state's controls in the room before it (session.jsx): More's
    place is the row's width, which no state changes. The controls wrap inside their own box, so
    in a narrow stack column it is they that take a second line and not More, which stays on the
@@ -860,8 +879,17 @@ textarea { resize: vertical; }
 /* ...and it rises out of the composer as it goes in: transform and opacity only, so the rows above
    and the box below never move for it. */
 @media (prefers-reduced-motion: no-preference) {
-  .msg.me.enter { animation: msg-in .22s cubic-bezier(.23, 1, .32, 1) both; transform-origin: 100% 100%; }
+  .msg.me.enter { animation: msg-in var(--t-in) var(--ease-out) both; transform-origin: 100% 100%; }
   @keyframes msg-in { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+}
+/* AN ANSWER ARRIVES from where the ship was: the agent's side, low, as one block however long it
+   is (the row moves, never its lines). Rows that land in the same read come in one after another,
+   40 ms apart and no more than three steps, so a burst of five is still settled inside 300 ms
+   (session.jsx Chat sets --i). Transform and opacity only: the row has its full height from the
+   first frame, so the chat's end is already where it will be and nothing below it moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat > .enter:not(.me) { animation: ai-in var(--t-in) var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 3) * 40ms); transform-origin: 0 100%; }
+  @keyframes ai-in { from { opacity: 0; transform: translate(-8px, 12px) scale(.98); } }
 }
 /* THE AGENT AT WORK: its ship under way on the dotted water, at the foot of the chat where its
    answer will be. The row is always there and always this tall (the ship's own height), drawn or
@@ -871,8 +899,12 @@ textarea { resize: vertical; }
 .chat > .thinking { flex: none; height: 28px; margin-top: -4px; display: flex; align-items: flex-end; }
 .chat > .thinking .thinking-ship { display: inline-flex; padding-left: 2px; }
 @media (prefers-reduced-motion: no-preference) {
-  .chat > .thinking.on .thinking-ship { animation: think-in .24s cubic-bezier(.23, 1, .32, 1) both; }
+  .chat > .thinking.on .thinking-ship { animation: think-in var(--t-in) var(--ease-out) both; }
   @keyframes think-in { from { opacity: 0; transform: translateX(-10px); } }
+  /* ...and when the answer comes, the ship sails on out of its way: forward, fading, on the
+     leaving curve, while the answer rises in at its back (Chat holds the ship for that). */
+  .chat > .thinking.leaving .thinking-ship { animation: think-out var(--t-out) var(--ease-exit) both; }
+  @keyframes think-out { to { opacity: 0; transform: translateX(28px); } }
 }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bubble .plain { margin: 0; white-space: pre-wrap; }
@@ -1129,7 +1161,7 @@ textarea { resize: vertical; }
    ("WhatsApp Image 2026-… 212 KB"); a file that is not a picture keeps a short name, the one
    thing that tells two of them apart. Uploading dims the thumbnail; a failed one is ringed red
    with its mark on it. The words for both are still there, for a screen reader. */
-.att:has(> img) { position: relative; gap: 2px; padding: 3px; }
+.att:has(> .att-view) { gap: 2px; padding: 3px; }
 .att-name { max-width: 16ch; }
 .att-up img { opacity: .5; }
 .att-warn { position: absolute; left: 3px; top: 3px; width: 34px; height: 34px; display: grid; place-items: center; font-style: normal;
@@ -1191,10 +1223,24 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
   .modal.sheet { max-width: none; max-height: 88vh; max-height: 88dvh; border-radius: 14px 14px 0 0; border-bottom: 0;
                  padding-bottom: var(--safe-b); }
 }
-@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
-  .modal.sheet { animation: sheet-up .22s cubic-bezier(.2, .8, .2, 1); }
+/* A DIALOG COMES AND GOES. The dark fades; a dialog at a desk grows the last few percent into
+   place; a sheet at a phone's width slides up its whole height on the sheet curve, as iOS's do.
+   Going (motion.js leaveFrom, ui.css "what leaves it"), each leaves the way it came, quicker. */
+@media (prefers-reduced-motion: no-preference) {
+  .scrim, .viewer { animation: fade-in var(--t-in) var(--ease-out) both; }
+  .modal { animation: modal-in var(--t-in) var(--ease-out) both; }
+  .viewer img { animation: img-in var(--t-in) var(--ease-out) both; }
 }
-@keyframes sheet-up { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .modal.sheet { animation: sheet-up var(--t-slide) var(--ease-sheet) both; }
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes modal-in { from { opacity: 0; transform: scale(.96); } }
+@keyframes modal-out { to { opacity: 0; transform: scale(.97); } }
+@keyframes img-in { from { opacity: 0; scale: .96; } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@keyframes sheet-down { to { transform: translateY(100%); } }
 /* "VOICE ISN'T SET UP" (voicesetup.jsx): each half its own short section, its command a line to
  * copy — monospace, selectable as a whole, wrapping rather than scrolling at a phone's width. */
 .voice-setup .vs-half { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
@@ -1250,14 +1296,6 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
  * uses for "switching to …". On a phone the line is 17 px, so the tag is drawn inside it. */
 .sess-meta > .tag.agent { margin-left: 0; }
 .tag.agent.switching { color: var(--yellow); border-color: rgba(255,215,95,.35); }
-/* ...and on a phone the pending switch goes where the PR and the label went, to the top of More
- * (.menu-info), in full: beside the agent it was cut to "→ claud" at 390 px and pushed the branch
- * off the line. The agent stays, inside the 17 px line. */
-@media (max-width: 900px) {
-  .sess-head:not(.embedded) .sess-meta .tag.agent { line-height: 15px; font-size: 11px; }
-  .sess-head:not(.embedded) .sess-meta .tag.agent.switching { display: none; }
-  .menu-info > .tag.agent { margin: 0; white-space: normal; }
-}
 /* A row's Stop sits under what it stops, at the row's left edge, so it is never far from the
  * pid it names. Present only when the daemon said can_stop: the phone never draws one. */
 .details-stop { margin-top: 6px; }
@@ -1880,6 +1918,103 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
   background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14px; }
 .notify-bar .grow { flex: 1 1 18em; min-width: 0; }
 .notify-btns { display: inline-flex; gap: 6px; }
+
+/* ══ ATTACHMENTS: numbered thumbnails, and a picture opened full screen (viewer.jsx) ═══════ */
+.att { position: relative; }
+.att-view, .msg-img { position: relative; background: none; border: 0; padding: 0; cursor: pointer; display: block; line-height: 0; }
+.att-n { position: absolute; left: 2px; bottom: 2px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: var(--r); background: rgba(0,0,0,.72); color: #fff; font: 600 10.5px/15px var(--mono); text-align: center; pointer-events: none; }
+.msg-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-img img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--r); }
+.viewer { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; touch-action: none; overflow: hidden;
+  background: rgba(0,0,0,var(--fade, .92)); --fade: .92; user-select: none; -webkit-user-select: none; }
+.viewer img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; -webkit-touch-callout: none; }
+.viewer-x { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 8px); right: calc(env(safe-area-inset-right, 0px) + 8px); width: 44px; height: 44px;
+  display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; }
+
+/* ══ A CHANGE OF SCREEN, AND WHAT LEAVES IT (motion.js) ═════════════════════════════════════
+   WHAT LEAVES IS A PICTURE; WHAT COMES IS THE LIVE PAGE. A view transition's pictures take no
+   tap, and neither does anything captured under them: with the root captured, Chrome sent every
+   tap made during the motion to <html>, pointer-events or not. So the root is never captured
+   and the page stays live: the screen, pane or dialog that is going is named only while the old
+   state is captured (data-vt-old), its picture plays out on top, and the new screen is the real
+   DOM, moved by an ordinary animation (data-vt-in) and hit by a tap wherever it stands. Each
+   attribute is on <html> for exactly as long as it is needed, so nothing here is named at any
+   other time. */
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-vt-old]:is([data-vt=push], [data-vt=pop], [data-vt=page]) .main,
+  html[data-vt-old][data-vt=sess] .split > .session { view-transition-name: screen; }
+
+  /* A PHONE PUSHES A SCREEN IN FROM THE RIGHT, the one it came from set aside under it: the
+     picture moves a third of the way left, dimming, and is cut at the new screen's edge as it
+     comes, so the new one is on top though the picture is drawn over the page. Back reverses it:
+     the picture leaves to the right and the screen under it comes back from where it was set. */
+  html[data-vt=push]::view-transition-old(screen) { animation: set-aside var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=push] .main { animation: from-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt=pop]::view-transition-old(screen) { animation: to-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=pop] .main { animation: from-aside var(--t-slide) var(--ease-sheet) both; }
+  html:is([data-vt-in=push], [data-vt-in=pop]) .app { overflow: clip; }
+  @keyframes set-aside { to { transform: translateX(-30%); clip-path: inset(0 70% 0 0); opacity: .6; } }
+  @keyframes from-right { from { transform: translateX(100%); } }
+  @keyframes to-right { to { transform: translateX(100%); } }
+  @keyframes from-aside { from { transform: translateX(-30%); opacity: .6; } }
+
+  /* AT A DESK THE PAGE STAYS PUT and only what changed settles: another session's pane, or the
+     main column for any other screen. A fade THROUGH, not across: the old one goes at once, fast
+     from the start, and the new one rises a few pixels into place as the old is all but gone, so
+     two screens of words are never on top of each other. The sidebar and the list never move,
+     and the new pane takes a click from its first frame, faint or not. */
+  html:is([data-vt=sess], [data-vt=page])::view-transition-old(screen) { animation: fade-out var(--t-out) var(--ease-out) both; }
+  html[data-vt-in=sess] .split > .session, html[data-vt-in=page] .main { animation: settle var(--t-in) var(--ease-out) calc(var(--t-out) / 3) both; }
+  @keyframes settle { from { opacity: 0; transform: translateY(6px); } }
+  /* A SCREEN THAT ARRIVES WITH A DIALOG UP (a question waiting on the chat) is not moved itself:
+     a moving box is the containing block of every fixed thing in it, so the dialog's dark covered
+     that box alone, the bar above stayed lit until the move ended and lit up no more in one
+     frame, and the Assistant drew over the sheet. Its picture's going uncovers it instead. */
+  html[data-vt-in] :is(.main, .split > .session):has(.scrim, .viewer) { animation: none; }
+
+  /* A DIALOG, A SHEET OR THE PICTURE, CLOSED: put back for one frame by motion.js leaveFrom, still
+     and untouchable, and pictured going the way it came, its dark fading and its box shrinking
+     back. On the ease-out, because the person just closed it. */
+  :is(.scrim, .viewer)[data-leaving], :is(.scrim, .viewer)[data-leaving] :is(.modal, img) { animation: none; }
+  html[data-vt-old][data-vt=close] :is(.scrim, .viewer)[data-leaving] { view-transition-name: leaving-dark; }
+  html[data-vt-old][data-vt=close] .scrim[data-leaving] > .modal,
+  html[data-vt-old][data-vt=close] .viewer[data-leaving] img { view-transition-name: leaving-box; }
+  ::view-transition-old(leaving-dark) { animation: fade-out var(--t-out) var(--ease-out) both; }
+  ::view-transition-old(leaving-box) { animation: modal-out var(--t-out) var(--ease-out) both; }
+}
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  html[data-vt-old][data-vt=close] .scrim[data-leaving] > .modal.sheet { view-transition-name: leaving-sheet; }
+  ::view-transition-old(leaving-sheet) { animation: sheet-down var(--t-in) var(--ease-out) both; }
+}
+
+/* ══ SETTINGS AT A DESK (views.jsx Settings) ═══════════════════════════════════════════════
+   It was a 760 px column against the sidebar with the rest of a wide screen empty. Now the page
+   is centred in the main area: its heading over two columns, an index of the sections on the
+   left that stays in view as the page scrolls, and the panels as they were — the same panels,
+   headers and colours as everywhere else. Under 1200 px there is no room for the index beside a
+   readable column, so it is the column alone, centred; a phone's page is unchanged. */
+.page.settings { max-width: 760px; }
+.settings-index { display: none; }
+.settings-body > .panel { scroll-margin-top: 20px; }
+@media (min-width: 901px) {
+  .page.settings { margin-inline: auto; }
+  /* A choice of one word is as wide as its choices, as Connection's is beside its address: the
+     panel's full width was 700 px of field for "English". */
+  .settings-body > .panel > .field { align-items: flex-start; }
+  .settings-body > .panel > .field > .select { width: auto; min-width: 16rem; max-width: 100%; }
+}
+@media (min-width: 1200px) {
+  .page.settings { max-width: 1040px; }
+  .settings-grid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 0 40px; align-items: start; }
+  .settings-index { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 26px; padding-top: 2px; }
+  .settings-index button { background: none; border: 0; border-left: 2px solid transparent; padding: 7px 12px; text-align: left; font: inherit; font-size: 13.5px;
+    color: var(--dim); cursor: pointer; border-radius: 0; transition: color .15s ease, border-color .15s ease; }
+  .settings-index button:hover { color: var(--fg); }
+  .settings-index button.on { color: var(--white); border-left-color: var(--cyan); }
+  .settings-index button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+}
 /* web/ui/skin.css — the terminal skin, over ui.css.
  *
  * The brand manual's look (the repo's brand/manual.html, "terminal skin") carried into a tool people
@@ -1911,6 +2046,15 @@ html, body {
   background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
   background-size: 8px 8px;
   font-feature-settings: "cv11", "ss01";
+}
+/* What leaves a screen is pictured (ui.css, "a change of screen"), and the picture of an element
+   with no ground of its own is see-through: on a phone's back, the list coming back under the
+   chat showed through the chat going. So, only while it is captured, it is painted with the
+   ground, fixed to the viewport so its grid lies on the grid under it. */
+html[data-vt-old] :is(.main, .split > .session) {
+  background-color: var(--gf-bg);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 8px 8px; background-attachment: fixed;
 }
 ::selection { background: var(--gf-teal-deep); color: var(--gf-white); }
 :focus-visible { outline: none; }

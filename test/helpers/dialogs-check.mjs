@@ -221,7 +221,7 @@ try {
   }
   // Where the dialogs live.
   const toProject = (p) => async () => { await goTo(`/p/${p}`); await until(() => centreOf('.page button', 'New session'), 8000); };
-  const toSession = async () => { await goTo('/p/acme-api/s/api-fix'); await until(() => b.evaluate(() => !!document.querySelector('.session .request-return') && !!document.querySelector('.sess-title .branch')), 8000); await tap('.modal .x'); };
+  const toSession = async () => { await goTo('/p/acme-api/s/api-fix'); await until(() => b.evaluate(() => !!document.querySelector('.session .request-return') && !!document.querySelector('.sess-meta .pill') && !document.querySelector('.sess-head .sk-ghost')), 8000); await tap('.modal .x'); };
   // No menu, no item: the second tap would only wait out its own 4 s and replace why with "no item".
   const fromMenu = (item) => async () => { if (await tap('.sess-tools button', 'More')) await tap('.menu button', item); };
   const toQueue = async () => { await goTo('/queue'); await until(() => centreOf('.extra-card button', 'Reply'), 8000); };

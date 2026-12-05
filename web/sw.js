@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 8f59e599e183
+// CLIENT-HASH: 66bf5b2d051e
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -530,7 +530,17 @@
 // ordinary message; speak mode is More's "Voice mode" now.
 // A phone on v131 waits for the server before it shows a send, and its mic is still speak mode,
 // as before; it loses nothing else.
-const VERSION = 'ghostfleet-v133';
+// v134: attaching puts a numbered marker where the caret was and keeps the reader's place; the
+// session gets each file's path at that spot. A tap on the conversation drops the keyboard, a
+// picture opens full screen over the chat, and the session header is one row, with the branch
+// and what sat beside it in the menu. Things move, and never in the way of a tap: a phone's
+// screen is pushed in from the right and back reverses it, a desk's chat settles in place,
+// dialogs, sheets and the picture leave the way they came, and an answer takes over from the
+// ship without the chat jumping. Only what leaves is pictured, so a tap made while anything
+// moves lands on what it was aimed at. A desk's Settings is a page with an index beside it.
+// A phone on v133 keeps the old composer and header and moves nothing until it is relaunched,
+// and its messages arrive with their paths listed at the end.
+const VERSION = 'ghostfleet-v134';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

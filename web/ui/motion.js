@@ -1,0 +1,106 @@
+// ONE WAY THINGS MOVE. The timings and curves are ui.css's `--ease-*` / `--t-*`; this file only
+// decides WHEN a change of screen or a closing dialog is drawn as a transition, and of which kind.
+//
+// INPUT FIRST, MOTION AFTER, and that decides how it is built. A view transition draws pictures
+// over the page, and a picture takes no tap: whatever lies under a captured element cannot be
+// hit, and the tap goes to <html>. `::view-transition { pointer-events: none }` does not change
+// that. Measured in Chrome: with the root captured (the browser's default), every tap made while a
+// change of screen moved landed on <html>, so a swipe on a picture opened over a closing one did
+// nothing and a click on Settings' index never scrolled. So:
+//   - the root is never captured (ui.css `:root { view-transition-name: none }`), and the page
+//     is live and takes taps the whole time;
+//   - only what LEAVES is pictured: it is named while the old state is captured and nowhere in
+//     the new one, so its picture plays out over a page whose every element can already be hit;
+//   - what ARRIVES is the live DOM, moved by an ordinary CSS animation (data-vt-in), so a tap on
+//     it while it moves reaches it.
+// A tap during any of it acts at once, on the new screen.
+//
+// Not at all, with the change made at once: without the API, under prefers-reduced-motion, and
+// for a change started from the keyboard (ui-design motion.md: what the keyboard starts is never
+// animated; Esc closing a dialog and the desk's keys moving between chats are instant).
+const reducedQ = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+export const reduced = () => !!reducedQ?.matches;
+export const narrow = () => typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches;
+
+// The last hand on the controls. A key that is only a modifier is not a hand yet.
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'OS']);
+let byKey = false;
+if (typeof document !== 'undefined') {
+  addEventListener('pointerdown', () => { byKey = false; }, true);
+  addEventListener('keydown', (e) => { if (!MODIFIERS.has(e.key)) byKey = true; }, true);
+}
+const canMove = () => typeof document !== 'undefined' && typeof document.startViewTransition === 'function' && !reduced() && !byKey;
+
+// The live animations a change of screen starts (ui.css). Its kind stays on <html> until they end
+// as well as the pictures, since a desk's old pane goes quicker than the new one comes.
+const ENTERS = new Set(['from-right', 'from-aside', 'settle']);
+let seq = 0, busy = 0;
+
+// Run `update` (a state change Preact will draw) as a transition of `kind`. Three attributes on
+// <html> drive ui.css: data-vt is the kind, for as long as anything moves; data-vt-old is there
+// only while the old state is captured, which is what names the leaving element; data-vt-in
+// starts the live page's entrance as the new state is drawn. A second change started on top of a
+// running one ends the first where it stands (the browser's rule); the token keeps the first's
+// cleanup from clearing the second's attributes. Returns whether it moved.
+export function move(kind, update) {
+  if (!kind || !canMove()) { update(); return false; }
+  const root = document.documentElement, tok = ++seq;
+  root.dataset.vt = kind; root.dataset.vtOld = ''; delete root.dataset.vtIn;
+  busy = tok;
+  // `screen-still` on window when it is over: what measures the page (the Assistant's button, over
+  // the composer) does not measure a screen that is still being moved into place.
+  const done = () => { if (seq !== tok) return; busy = 0; delete root.dataset.vt; delete root.dataset.vtOld; delete root.dataset.vtIn; dispatchEvent(new Event('screen-still')); };
+  let vt;
+  try {
+    vt = document.startViewTransition(() => {
+      delete root.dataset.vtOld;
+      if (seq === tok) root.dataset.vtIn = kind;
+      update();
+      // Preact draws a state change on the next microtask; the timeout after it is the first
+      // moment the new screen is in the DOM.
+      return new Promise(r => setTimeout(r, 0));
+    });
+  } catch { done(); update(); return false; }
+  vt.ready.catch(() => {});
+  vt.finished.catch(() => {})
+    .then(() => Promise.all(document.getAnimations().filter(a => ENTERS.has(a.animationName)).map(a => a.finished.catch(() => {}))))
+    .finally(done);
+  return true;
+}
+
+// A DIALOG THAT IS GOING, SEEN GOING, whoever closed it: its ✕, a tap beside it, Cancel, a Save,
+// or the screen that drew it. Called from the dialog's own cleanup, while its node is still in
+// the page. Preact takes the node out right after; on the next microtask it is put back exactly
+// where it was, inert and marked to leave, for the one frame a transition needs to picture it, and
+// the transition's update takes it out again. Nothing can tap it, focus it or read it in that
+// frame, and the page under it is live from the first.
+//   Only the dialog's own box comes back, or the wrappers that held nothing but it: a dialog that
+// went with its whole screen went with a change of screen, which has a transition of its own.
+export function leaveFrom(node) {
+  if (!node?.isConnected || !canMove() || busy) return;
+  const chain = [];
+  for (let el = node; el && el.parentNode && el !== document.body; el = el.parentElement) chain.push([el, el.parentNode, el.nextSibling]);
+  queueMicrotask(() => {
+    if (node.isConnected || busy || !canMove()) return;
+    const at = chain.findIndex(([el, parent]) => !el.isConnected && parent.isConnected);
+    if (at < 0 || chain.slice(1, at + 1).some(([el]) => el.childElementCount !== 1)) return;
+    const [top, parent, next] = chain[at];
+    node.dataset.leaving = '';
+    top.inert = true; top.setAttribute('aria-hidden', 'true'); top.style.pointerEvents = 'none';
+    parent.insertBefore(top, next && next.parentNode === parent ? next : null);
+    if (!move('close', () => top.remove())) top.remove();
+  });
+}
+
+// THE KIND OF A CHANGE OF SCREEN. A screen is its view, project, session and item; a Terminal tab or
+// a search's words change the address without changing the screen, and move nothing.
+//   phone: a chat (or any screen) opened is PUSHED in from the right, and back reverses it, which
+//          is the order the person walked; a replace (the swipe to the next session) is a swap.
+//   desk:  the whole page never slides. Another session of the same project settles its own pane
+//          (`sess`); any other screen settles the main column (`page`).
+const screenOf = (r) => r ? [r.view, r.project || '', r.session || '', r.id || ''].join('\u001f') : '';
+export function navKind(from, to, intent) {
+  if (!from || screenOf(from) === screenOf(to) || intent === 'replace') return null;
+  if (narrow()) return intent === 'back' ? 'pop' : 'push';
+  return from.session && to.session && from.project === to.project ? 'sess' : 'page';
+}

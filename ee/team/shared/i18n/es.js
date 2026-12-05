@@ -344,8 +344,6 @@ export default {
   'project.me': 'yo',
   // ── session ──
   'sess.actions.one': '1 acción',
-  'sess.attaching.one': 'Te adjunto este archivo.',
-  'sess.attached.one': 'Archivo adjunto (ábrelo desde esta ruta)',
   'sess.ownerOf': 'Responsable de esta sesión',
   'sess.othersTyping': 'están escribiendo en esta sesión…',
   'sess.othersTyping.one': 'está escribiendo en esta sesión…',
