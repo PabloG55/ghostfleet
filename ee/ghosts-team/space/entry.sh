@@ -26,6 +26,10 @@ elif [ "$(cat "$H/.ghostfleet-space")" != "$(stamp)" ]; then
   echo "space: runtime updated"
 fi
 
+# cp -a copies the image home's own mode (0755) onto the volume's root along with its contents;
+# the root is the person's alone, on every start, whatever an older image left there.
+chmod 0700 "$H"
+
 # The gate's token is the gate's alone: out of the environment of everything else started here.
 GATE_TOKEN="${GHOST_GATE_TOKEN:-}"
 unset GHOST_GATE_TOKEN
