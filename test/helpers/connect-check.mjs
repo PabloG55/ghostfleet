@@ -213,6 +213,67 @@ try {
        true, turnsHere ? tr[1] !== 'not_implemented' : tr[0] === 501 && tr[1] === 'not_implemented');
     is('...and without a token it is 401 auth_revoked first', [401, 'auth_revoked'], err(await request(h.base, 'POST', '/api/connect/turns', { body: { text: 'status' } })));
 
+    // ── the sign-in switch (docs/CONNECT.md §11): the owner's, never the app's ──
+    // Whether Claude Code's sign-in prompt is answered in this connection's re-auth steps. The
+    // app holds a bearer for one agent and nothing else: it can neither turn the switch on nor
+    // read it, and holding the owner's assertion does not help it. The owner's session needs a
+    // passkey touched for it now, and at the desk the CLI asks at its own terminal. Its own block:
+    // the names below are this section's, not the rest of the run's.
+    {
+    const tfS = path.join(h.store, 'tokens.json'), SW = '/api/connect/apps/approve-signin';
+    const idA = json(tfS).tokens.find(t => t.sha256 === sha(tokA))?.id;
+    const switchOf = (id) => JSON.stringify(json(tfS)?.tokens.find(t => t.id === id)?.approve_signin ?? null);
+    const touch = async () => JSON.stringify(await phone.fresh(h.base, 'approve-signin'));
+    const was = switchOf(idA);
+    is('a new connection\'s switch is off: no switch is stored', 'null', was);
+    is('the app\'s own token cannot turn its switch on: 401', 401, (await request(h.base, 'POST', SW, { body: { id: idA, on: true }, ...bearer(tokA) })).status);
+    is('...not even holding a passkey assertion', 401,
+       (await request(h.base, 'POST', SW, { body: { id: idA, on: true }, headers: { authorization: `Bearer ${tokA}`, 'x-fleet-assertion': await touch() } })).status);
+    is('...nor read it: Settings\' list is not the app\'s', 401, (await request(h.base, 'GET', '/api/connect/apps', bearer(tokA))).status);
+    is('...and nothing the app reads names it', [false, false], [/approve_signin/.test((await agentOf(h.base, tokA)).text), /approve_signin/.test(good.text)]);
+    is('...and the stored switch is unchanged', was, switchOf(idA));
+    const bare = await phone.api(h.base, 'POST', SW, { id: idA, on: true });
+    is('the owner\'s session alone is refused: 400, needs passkey', [400, 'passkey', was], [bare.status, bare.json?.needs, switchOf(idA)]);
+    const forged = await phone.api(h.base, 'POST', SW, { id: idA, on: true }, { headers: { 'x-fleet-assertion': JSON.stringify({ ...JSON.parse(await touch()), signature: b64u(crypto.randomBytes(64)) }) } });
+    is('...so is a tampered assertion', [400, was], [forged.status, switchOf(idA)]);
+    is('...and a token on a paired host is set at that host', [400, true],
+       (r => [r.status, /at its desk/.test(r.json?.text || '')])(await phone.api(h.base, 'POST', SW, { id: idA, on: true, host: 'peer' }, { headers: { 'x-fleet-assertion': await touch() } })));
+    const on = await phone.api(h.base, 'POST', SW, { id: idA, on: true }, { headers: { 'x-fleet-assertion': await touch() } });
+    is('with a passkey touched for it the owner turns it on', [200, true, true], [on.status, on.json?.approve_signin?.on, json(tfS).tokens.find(t => t.id === idA)?.approve_signin?.on]);
+    is('...and Settings shows it on', true, (await phone.api(h.base, 'GET', '/api/connect/apps')).json?.tokens?.find(t => t.id === idA)?.approve_signin?.on);
+    const tokE = (await connected(phone, h.base, { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;
+    const idE = json(tfS).tokens.find(t => t.sha256 === sha(tokE))?.id;
+    const second = await phone.api(h.base, 'POST', SW, { id: idE, on: true }, { headers: { 'x-fleet-assertion': await touch() } });
+    is('it is on for one connection: a second is 409, naming the first', [409, true, 'null'], [second.status, (second.json?.text || '').includes(idA), switchOf(idE)]);
+    const off = await phone.api(h.base, 'POST', SW, { id: idA, on: false });
+    is('off takes no passkey', [200, false], [off.status, json(tfS).tokens.find(t => t.id === idA)?.approve_signin?.on]);
+    const sw = read(h.env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }).filter(r => r.verb === 'connect_signin_switch');
+    is('the audit chain has each refusal and each change', [true, true, true], [sw.some(r => r.result === 'refused'), sw.some(r => r.result === 'ran' && r.confirmed === 'passkey'), sw.some(r => r.result === 'ran' && !r.confirmed)]);
+    // At the desk: fleet-connect asks at the terminal it runs in. Without one (an agent's tool
+    // call, a pipe) it refuses; a person types the app's id. Detached, so it has no terminal to
+    // find even when this suite is run from one.
+    const bare2 = await new Promise((r) => { const k = spawn(path.join(RT, 'bin', 'fleet-connect'), ['approve-signin', idE, 'on'], { env: h.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      let o = ''; k.stdout.on('data', d => { o += d; }); k.stderr.on('data', d => { o += d; }); k.on('close', c => r({ c, o })); });
+    is('fleet-connect with no terminal will not turn it on', [true, true, 'null'], [bare2.c !== 0, /asks you at the terminal/.test(bare2.o), switchOf(idE)]);
+    const desk = async (n, typed) => {
+      const done = path.join(T, `desk.${n}`);
+      execFileSync('tmux', ['-L', 'cf-desk', 'new-session', '-d', '-x', '120', '-y', '30', '-s', `desk-${n}`,
+        `${path.join(RT, 'bin', 'fleet-connect')} approve-signin ${idE} on; echo "rc=$?" > ${done}; sleep 60`], { env: h.env, stdio: 'ignore' });
+      if (!socks.includes('cf-desk')) socks.push('cf-desk');
+      const asked = await until(() => /Type the app's id \(toolbox\)/.test(execFileSync('tmux', ['-L', 'cf-desk', 'capture-pane', '-p', '-t', `desk-${n}`], { env: h.env, encoding: 'utf8' })));
+      execFileSync('tmux', ['-L', 'cf-desk', 'send-keys', '-t', `desk-${n}`, '-l', typed], { env: h.env });
+      execFileSync('tmux', ['-L', 'cf-desk', 'send-keys', '-t', `desk-${n}`, 'Enter'], { env: h.env });
+      await until(() => fs.existsSync(done) && read(done).trim() !== '');
+      return { asked, rc: read(done).trim() };
+    };
+    const wrong = await desk(1, 'billing-svc');
+    is('at a terminal it asks for the app\'s id, and another word is a refusal', [true, 'rc=1', 'null'], [wrong.asked, wrong.rc, switchOf(idE)]);
+    const right = await desk(2, 'toolbox');
+    is('...and the app\'s id turns it on, by the desk', ['rc=0', true, 'desk'], [right.rc, json(tfS).tokens.find(t => t.id === idE)?.approve_signin?.on, json(tfS).tokens.find(t => t.id === idE)?.approve_signin?.by]);
+    cli('fleet-connect', ['approve-signin', idE, 'off'], h.env);
+    is('...and off from the terminal asks nothing', false, json(tfS).tokens.find(t => t.id === idE)?.approve_signin?.on);
+    }
+
     // ── revoked four ways, and idle for ninety days: each is 401 auth_revoked at once ──
     const tokB = (await connected(phone, h.base, { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;
     const tokC = (await connected(phone, h.base, { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;

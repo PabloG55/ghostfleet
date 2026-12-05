@@ -472,6 +472,15 @@ var en_default = {
 	"connect.failed": "Could not read connected apps.",
 	"connect.revokeFailed": "Could not revoke it. It is still connected.",
 	"connect.offline": "{hosts} did not answer, so its apps are not listed.",
+	"connect.signin": "Approve its sign-in prompt",
+	"connect.signinHint": "When a server {name} uses needs a new sign-in, Claude Code asks at your desk before finishing it. On: that one prompt is answered, once per sign-in.",
+	"connect.signinLast": "approved its sign-in prompt at {time} ({server})",
+	"connect.signinOnTitle": "Approve {name}’s sign-in prompt?",
+	"connect.signinOnBody": "Only in {name}’s own re-auth step, only for the server it is signing in to, with the callback it sent, and once each time. Every approval is logged. Your passkey turns it on.",
+	"connect.signinTurnOn": "Turn on",
+	"connect.signinOn": "On for {name}",
+	"connect.signinOff": "Off for {name}",
+	"connect.signinFailed": "Could not change it: {why}",
 	"connect.page.title": "Connect {name}",
 	"connect.page.sub": "{name} wants to talk to one of your sessions.",
 	"connect.page.signIn": "Sign in with your passkey to choose which one.",
@@ -676,10 +685,12 @@ var en_default = {
 	"sess.changed": "The request changed while you were looking at it; nothing was sent. Check again.",
 	"sess.maxFiles": "Up to {n} files per message.",
 	"sess.pasted": "pasted image",
-	"sess.attaching": "Here are some files for you.",
+	"sess.markImage": "Image {num}",
+	"sess.markFile": "File {num}",
+	"img.view": "View image {num}",
+	"img.close": "Close the image",
 	"sess.filesLost": "{n} files attached to this draft did not survive the reload. Attach them again.",
 	"sess.filesLost.one": "A file attached to this draft did not survive the reload. Attach it again.",
-	"sess.attached": "Attached files (open them from these paths)",
 	"sess.stopRmTitle": "Stop and delete the worktree",
 	"sess.stopTitle": "Stop the session",
 	"sess.stopRm": "Stop and delete",
@@ -927,6 +938,7 @@ var en_default = {
 	"activity.sub": "Everything done from the web, with name and time.",
 	"activity.empty": "No activity yet.",
 	"settings.title": "Settings",
+	"settings.sections": "Sections",
 	"settings.languageHint": "The app and the assistant speak to you in this language, on every device.",
 	"settings.you": "you",
 	"settings.connection": "Connection",
@@ -1687,6 +1699,15 @@ var es_default = {
 	"connect.noClients": "No hay ninguna app registrada. En la máquina donde corre su sesión: fleet-connect client add",
 	"connect.connectApp": "Conectar {name}",
 	"connect.lastUsed": "último uso {when}",
+	"connect.signin": "Aprobar su aviso de inicio de sesión",
+	"connect.signinHint": "Cuando un servidor que usa {name} necesita iniciar sesión de nuevo, Claude Code pregunta en tu escritorio antes de terminar. Activado: ese único aviso se responde, una vez por inicio de sesión.",
+	"connect.signinLast": "aprobó su aviso de inicio de sesión a las {time} ({server})",
+	"connect.signinOnTitle": "¿Aprobar el aviso de inicio de sesión de {name}?",
+	"connect.signinOnBody": "Solo en el paso de reautenticación de {name}, solo para el servidor en el que está iniciando sesión, con el callback que envió, y una vez cada vez. Cada aprobación queda registrada. Tu passkey lo activa.",
+	"connect.signinTurnOn": "Activar",
+	"connect.signinOn": "Activado para {name}",
+	"connect.signinOff": "Desactivado para {name}",
+	"connect.signinFailed": "No se pudo cambiar: {why}",
 	"connect.neverUsed": "sin usar todavía",
 	"connect.expired": "vencido: 90 días sin uso",
 	"connect.revoke": "Revocar",
@@ -1900,10 +1921,12 @@ var es_default = {
 	"sess.changed": "El pedido cambió mientras lo mirabas; no se envió nada. Revisa de nuevo.",
 	"sess.maxFiles": "Hasta {n} archivos por mensaje.",
 	"sess.pasted": "imagen pegada",
-	"sess.attaching": "Te adjunto estos archivos.",
+	"sess.markImage": "Imagen {num}",
+	"sess.markFile": "Archivo {num}",
+	"img.view": "Ver la imagen {num}",
+	"img.close": "Cerrar la imagen",
 	"sess.filesLost": "{n} archivos de este borrador no sobrevivieron a la recarga. Vuelve a adjuntarlos.",
 	"sess.filesLost.one": "Un archivo de este borrador no sobrevivió a la recarga. Vuelve a adjuntarlo.",
-	"sess.attached": "Archivos adjuntos (ábrelos desde estas rutas)",
 	"sess.stopRmTitle": "Detener y borrar el worktree",
 	"sess.stopTitle": "Detener la sesión",
 	"sess.stopRm": "Detener y borrar",
@@ -2151,6 +2174,7 @@ var es_default = {
 	"activity.sub": "Todo lo que se hizo desde la web, con nombre y hora.",
 	"activity.empty": "Todavía no hay actividad.",
 	"settings.title": "Ajustes",
+	"settings.sections": "Secciones",
 	"settings.languageHint": "La app y el asistente te hablan en este idioma, en cualquier dispositivo.",
 	"settings.you": "tú",
 	"settings.connection": "Conexión",
@@ -3804,6 +3828,108 @@ function Icon({ name, size = 12, label, class: cls }) {
 	});
 }
 //#endregion
+//#region web/ui/motion.js
+var reducedQ = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+var reduced = () => !!reducedQ?.matches;
+var narrow = () => typeof matchMedia === "function" && matchMedia("(max-width: 900px)").matches;
+var MODIFIERS$1 = /* @__PURE__ */ new Set([
+	"Shift",
+	"Control",
+	"Alt",
+	"AltGraph",
+	"Meta",
+	"CapsLock",
+	"Fn",
+	"FnLock",
+	"Hyper",
+	"Super",
+	"OS"
+]);
+var byKey = false;
+if (typeof document !== "undefined") {
+	addEventListener("pointerdown", () => {
+		byKey = false;
+	}, true);
+	addEventListener("keydown", (e) => {
+		if (!MODIFIERS$1.has(e.key)) byKey = true;
+	}, true);
+}
+var canMove = () => typeof document !== "undefined" && typeof document.startViewTransition === "function" && !reduced() && !byKey;
+var ENTERS = /* @__PURE__ */ new Set([
+	"from-right",
+	"from-aside",
+	"settle"
+]);
+var seq = 0;
+var busy$1 = 0;
+function move(kind, update) {
+	if (!kind || !canMove()) {
+		update();
+		return false;
+	}
+	const root = document.documentElement, tok = ++seq;
+	root.dataset.vt = kind;
+	root.dataset.vtOld = "";
+	delete root.dataset.vtIn;
+	busy$1 = tok;
+	const done = () => {
+		if (seq !== tok) return;
+		busy$1 = 0;
+		delete root.dataset.vt;
+		delete root.dataset.vtOld;
+		delete root.dataset.vtIn;
+		dispatchEvent(new Event("screen-still"));
+	};
+	let vt;
+	try {
+		vt = document.startViewTransition(() => {
+			delete root.dataset.vtOld;
+			if (seq === tok) root.dataset.vtIn = kind;
+			update();
+			return new Promise((r) => setTimeout(r, 0));
+		});
+	} catch {
+		done();
+		update();
+		return false;
+	}
+	vt.ready.catch(() => {});
+	vt.finished.catch(() => {}).then(() => Promise.all(document.getAnimations().filter((a) => ENTERS.has(a.animationName)).map((a) => a.finished.catch(() => {})))).finally(done);
+	return true;
+}
+function leaveFrom(node) {
+	if (!node?.isConnected || !canMove() || busy$1) return;
+	const chain = [];
+	for (let el = node; el && el.parentNode && el !== document.body; el = el.parentElement) chain.push([
+		el,
+		el.parentNode,
+		el.nextSibling
+	]);
+	queueMicrotask(() => {
+		if (node.isConnected || busy$1 || !canMove()) return;
+		const at = chain.findIndex(([el, parent]) => !el.isConnected && parent.isConnected);
+		if (at < 0 || chain.slice(1, at + 1).some(([el]) => el.childElementCount !== 1)) return;
+		const [top, parent, next] = chain[at];
+		node.dataset.leaving = "";
+		top.inert = true;
+		top.setAttribute("aria-hidden", "true");
+		top.style.pointerEvents = "none";
+		parent.insertBefore(top, next && next.parentNode === parent ? next : null);
+		if (!move("close", () => top.remove())) top.remove();
+	});
+}
+var screenOf = (r) => r ? [
+	r.view,
+	r.project || "",
+	r.session || "",
+	r.id || ""
+].join("") : "";
+function navKind(from, to, intent) {
+	if (!from || screenOf(from) === screenOf(to) || intent === "replace") return null;
+	if (narrow()) return intent === "back" ? "pop" : "push";
+	return from.session && to.session && from.project === to.project ? "sess" : "page";
+}
+//#endregion
 //#region web/ui/ui.jsx
 var STATUS = {
 	"need-you": { glyph: "●" },
@@ -3897,7 +4023,7 @@ function ago(sec) {
 	return t("ago.d", { n: Math.round(h / 24) });
 }
 var sinceTs = (ts) => ts ? ago(Date.now() / 1e3 - ts) : "";
-var clock = (ts) => (/* @__PURE__ */ new Date(ts * 1e3)).toLocaleString(locale(), {
+var clock$1 = (ts) => (/* @__PURE__ */ new Date(ts * 1e3)).toLocaleString(locale(), {
 	day: "2-digit",
 	month: "short",
 	hour: "2-digit",
@@ -4073,6 +4199,11 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 			if (back?.isConnected && back.getClientRects().length && getComputedStyle(back).visibility !== "hidden") back.focus({ preventScroll: true });
 		};
 	}, [sheet]);
+	const scrim = A(null);
+	_(() => {
+		const node = scrim.current;
+		return () => leaveFrom(node);
+	}, []);
 	h(() => {
 		const k = (e) => {
 			if (e.key === "Escape") onClose();
@@ -4081,6 +4212,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 		return () => removeEventListener("keydown", k);
 	}, [onClose]);
 	return /* @__PURE__ */ u("div", {
+		ref: scrim,
 		class: `scrim${sheet ? " sheet-scrim" : ""}`,
 		onMouseDown: (e) => {
 			if (e.target === e.currentTarget) onClose();
@@ -5541,13 +5673,14 @@ function focusComposer() {
 //#endregion
 //#region web/ui/history.js
 var KEY$2 = "gf.history";
-var MAX = 80;
+var MAX$1 = 80;
 var SETTLE = 400;
 var GIVE_UP = 2e3;
 var started = false;
 var cur$3 = null;
 var here = "#/";
 var pending = null;
+var intent = null;
 var store$1 = /* @__PURE__ */ new Map();
 var restoring = null;
 var saveTimer = 0;
@@ -5578,7 +5711,7 @@ function rec(id) {
 			state: {}
 		};
 		store$1.set(id, r);
-		while (store$1.size > MAX) store$1.delete(store$1.keys().next().value);
+		while (store$1.size > MAX$1) store$1.delete(store$1.keys().next().value);
 	}
 	return r;
 }
@@ -5708,6 +5841,7 @@ function go$1(to, { replace = false } = {}) {
 		id: newId(),
 		from: replace ? now?.from ?? null : location.hash || "#/"
 	};
+	intent = replace ? "replace" : "new";
 	if (replace) location.replace(h);
 	else location.hash = h;
 	stamp(st);
@@ -5721,6 +5855,15 @@ function back(parent) {
 	startHistory();
 	if ((stampOf() || cur$3)?.from != null) history.back();
 	else go$1(parent, { replace: true });
+	intent = "back";
+}
+function intentOf() {
+	const i = intent;
+	intent = null;
+	if (i) return i;
+	const st = stampOf();
+	if (st && cur$3 && st.id !== cur$3.id && (location.hash || "#/") === cur$3.from) return "back";
+	return "new";
 }
 function kept$2(key, initial) {
 	const v = cur$3 ? store$1.get(cur$3.id)?.state?.[key] : void 0;
@@ -5761,11 +5904,15 @@ function useHashRoute(parse, canonical = (h) => h) {
 	};
 	const [r, setR] = d(read);
 	const [first] = d(() => location.hash);
+	const at = A(r);
 	h(() => {
 		const f = () => {
-			const v = read();
-			arrive();
-			setR(v);
+			const v = read(), kind = navKind(at.current, v, intentOf());
+			at.current = v;
+			move(kind, () => {
+				arrive();
+				setR(v);
+			});
 		};
 		addEventListener("hashchange", f);
 		if (location.hash !== first) f();
@@ -6417,7 +6564,7 @@ var HOVER_MS = 150;
 var PRESS_MS = 500;
 var SWAP_MS = 300;
 var CROSS_MS = 150;
-var SLOP = 10;
+var SLOP$1 = 10;
 var KEEP_MS = 1e4;
 var grids = /* @__PURE__ */ new Map();
 function gridOf(fleet, project) {
@@ -6596,7 +6743,7 @@ function useShipTips() {
 				}, PRESS_MS);
 			},
 			onPointerMove: (e) => {
-				if (s.press && Math.hypot(e.clientX - s.press.x, e.clientY - s.press.y) > SLOP) {
+				if (s.press && Math.hypot(e.clientX - s.press.x, e.clientY - s.press.y) > SLOP$1) {
 					clearTimeout(s.timer);
 					s.press = null;
 				}
@@ -9198,6 +9345,270 @@ function SwitchAgent({ project, name, onClose, onDone }) {
 	});
 }
 //#endregion
+//#region web/ui/marks.js
+var WORD$1 = "(?:Image|Imagen|File|Archivo)";
+var REF = new RegExp(`\\[(${WORD$1}) (\\d+): ([^\\]\\n]+)\\]`, "g");
+var MARK = new RegExp(`\\[${WORD$1} (\\d+)\\] ?`, "g");
+var OLD = /\n*(?:Attached files? \(open (?:them|it) from (?:these paths|this path)\)|Archivos? adjuntos? \((?:ábrelos desde estas rutas|ábrelo desde esta ruta)\)):\n((?:- [^\n]+(?:\n|$))+)/;
+var markFor = (n, image) => `[${t(image ? "sess.markImage" : "sess.markFile", { num: n })}]`;
+var numberOf = (mark) => Number(/(\d+)\]$/.exec(mark || "")?.[1] || 0);
+function nextNumber(text, files) {
+	const used = [...String(text).matchAll(MARK)].map((m) => Number(m[1])).concat(files.map((f) => numberOf(f.mark)));
+	return Math.max(0, ...used) + 1;
+}
+function insertMark(text, start, end, mark) {
+	const a = text.slice(0, start), z = text.slice(end);
+	const left = a && !/\s$/.test(a) ? " " : "", right = /^\s/.test(z) ? "" : " ";
+	return {
+		text: a + left + mark + right + z,
+		caret: a.length + left.length + mark.length + 1
+	};
+}
+function removeMark(text, mark) {
+	const i = mark ? text.indexOf(mark) : -1;
+	if (i < 0) return {
+		text,
+		at: -1,
+		len: 0
+	};
+	const after = text[i + mark.length] === " " ? 1 : 0;
+	const before = !after && text[i - 1] === " " ? 1 : 0;
+	return {
+		text: text.slice(0, i - before) + text.slice(i + mark.length + after),
+		at: i - before,
+		len: mark.length + after + before
+	};
+}
+var stripMarks = (text) => String(text).replace(MARK, "").replace(/ +$/, "");
+function compose(text, files) {
+	let out = String(text);
+	const rest = [];
+	const spots = [];
+	for (const f of files) {
+		const i = f.mark ? out.indexOf(f.mark) : -1;
+		if (f.state !== "ok") {
+			if (i >= 0) out = removeMark(out, f.mark).text;
+			continue;
+		}
+		const ref = `${f.mark.slice(0, -1)}: ${f.path}]`;
+		if (i < 0) rest.push(ref);
+		else spots.push([f.mark, ref]);
+	}
+	for (const [mark, ref] of spots) out = out.replace(mark, () => ref);
+	return [out.trim(), ...rest].filter(Boolean).join(" ");
+}
+function shownText(text) {
+	return String(text || "").replace(REF, (_, w, n) => `[${w} ${n}]`).replace(OLD, (_, list) => {
+		const n = list.trim().split("\n").length;
+		return " " + Array.from({ length: n }, (_x, i) => markFor(i + 1, true)).join(" ");
+	}).trim();
+}
+var refsIn = (text) => [...String(text || "").matchAll(REF)].map((m) => ({
+	num: Number(m[2]),
+	path: m[3]
+}));
+var previews = /* @__PURE__ */ new Map();
+var KEEP = 40;
+function keepPreview(path, url) {
+	previews.set(path, url);
+	while (previews.size > KEEP) {
+		const [old, u] = previews.entries().next().value;
+		previews.delete(old);
+		URL.revokeObjectURL(u);
+	}
+}
+var previewOf = (path) => previews.get(path) || null;
+//#endregion
+//#region web/ui/viewer.jsx
+var MAX = 4;
+var DOUBLE_MS = 300;
+var SLOP = 10;
+var CLOSE_PX = 90;
+function ImageViewer({ src, alt, onClose }) {
+	const root = A(null), img = A(null), shut = A(null);
+	const z = A({
+		s: 1,
+		x: 0,
+		y: 0
+	});
+	const g = A({
+		pts: /* @__PURE__ */ new Map(),
+		start: null,
+		tapAt: 0,
+		moved: false,
+		swiped: false
+	});
+	const leave = () => onClose();
+	_(() => {
+		const node = root.current;
+		return () => leaveFrom(node);
+	}, []);
+	const shutNow = A(leave);
+	shutNow.current = leave;
+	h(() => {
+		const esc = (e) => {
+			if (e.key !== "Escape" || e.isComposing) return;
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			shutNow.current();
+		};
+		addEventListener("keydown", esc, true);
+		return () => removeEventListener("keydown", esc, true);
+	}, []);
+	h(() => {
+		const was = document.activeElement;
+		was?.blur?.();
+		shut.current?.focus({ preventScroll: true });
+		return () => {
+			if (finePointer() && was?.isConnected) was.focus({ preventScroll: true });
+		};
+	}, []);
+	const paint = (drag = 0) => {
+		const { s, x, y } = z.current;
+		if (img.current) img.current.style.transform = `translate(${x}px, ${y + drag}px) scale(${s})`;
+		if (root.current) root.current.style.setProperty("--fade", String(Math.max(.35, 1 - Math.abs(drag) / 400)));
+	};
+	const two = () => {
+		const [a, b] = [...g.current.pts.values()];
+		return {
+			d: Math.hypot(a.x - b.x, a.y - b.y),
+			cx: (a.x + b.x) / 2,
+			cy: (a.y + b.y) / 2
+		};
+	};
+	const begin = () => {
+		const s = g.current;
+		s.start = s.pts.size === 2 ? {
+			...two(),
+			...z.current
+		} : s.pts.size === 1 ? {
+			...[...s.pts.values()][0],
+			z: { ...z.current }
+		} : null;
+	};
+	const down = (e) => {
+		if (e.target.closest("button")) return;
+		const s = g.current;
+		if (!s.pts.size) {
+			s.moved = false;
+			s.swiped = false;
+		}
+		s.pts.set(e.pointerId, {
+			x: e.clientX,
+			y: e.clientY
+		});
+		try {
+			root.current.setPointerCapture(e.pointerId);
+		} catch {}
+		begin();
+	};
+	const move = (e) => {
+		const s = g.current;
+		if (!s.pts.has(e.pointerId) || !s.start) return;
+		s.pts.set(e.pointerId, {
+			x: e.clientX,
+			y: e.clientY
+		});
+		if (s.pts.size === 2) {
+			const now = two();
+			const scale = Math.min(MAX, Math.max(1, s.start.s * now.d / (s.start.d || 1)));
+			z.current = {
+				s: scale,
+				x: scale === 1 ? 0 : s.start.x + now.cx - s.start.cx,
+				y: scale === 1 ? 0 : s.start.y + now.cy - s.start.cy
+			};
+			s.moved = true;
+			paint();
+			return;
+		}
+		const dx = e.clientX - s.start.x, dy = e.clientY - s.start.y;
+		if (Math.hypot(dx, dy) > SLOP) s.moved = true;
+		if (!s.moved) return;
+		if (z.current.s > 1) {
+			z.current = {
+				s: z.current.s,
+				x: s.start.z.x + dx,
+				y: s.start.z.y + dy
+			};
+			paint();
+		} else paint(Math.max(0, dy));
+	};
+	const up = (e) => {
+		const s = g.current;
+		if (!s.pts.has(e.pointerId)) return;
+		const from = s.start;
+		s.pts.delete(e.pointerId);
+		if (s.pts.size) {
+			begin();
+			return;
+		}
+		s.start = null;
+		if (e.type === "pointercancel") {
+			paint();
+			return;
+		}
+		if (s.moved) {
+			s.swiped = true;
+			if (z.current.s === 1 && from?.z && e.clientY - from.y > CLOSE_PX) leave();
+			else paint();
+			return;
+		}
+		const r = img.current?.getBoundingClientRect();
+		if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+		s.swiped = true;
+		if (Date.now() - s.tapAt < DOUBLE_MS) {
+			z.current = z.current.s > 1 ? {
+				s: 1,
+				x: 0,
+				y: 0
+			} : {
+				s: 2.5,
+				x: 0,
+				y: 0
+			};
+			s.tapAt = 0;
+			paint();
+		} else s.tapAt = Date.now();
+	};
+	const click = (e) => {
+		if (e.target.closest("button") || g.current.swiped) {
+			g.current.swiped = false;
+			return;
+		}
+		const r = img.current?.getBoundingClientRect();
+		if (r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return;
+		leave();
+	};
+	return /* @__PURE__ */ u("div", {
+		class: "viewer",
+		ref: root,
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": alt,
+		onPointerDown: down,
+		onPointerMove: move,
+		onPointerUp: up,
+		onPointerCancel: up,
+		onClick: click,
+		children: [/* @__PURE__ */ u("img", {
+			ref: img,
+			src,
+			alt,
+			draggable: false
+		}), /* @__PURE__ */ u("button", {
+			type: "button",
+			class: "viewer-x",
+			ref: shut,
+			"aria-label": t("img.close"),
+			onClick: leave,
+			children: /* @__PURE__ */ u(Icon, {
+				name: "close",
+				size: 24
+			})
+		})]
+	});
+}
+//#endregion
 //#region web/ui/session.jsx
 function optionText(label) {
 	const l = String(label || "");
@@ -9363,6 +9774,35 @@ function Terminal({ pane }) {
 		})
 	});
 }
+function ownWords(text, cls, onView) {
+	const pics = refsIn(text).map((r) => ({
+		...r,
+		src: previewOf(r.path)
+	})).filter((r) => r.src);
+	return [/* @__PURE__ */ u("p", {
+		class: cls,
+		children: shownText(text)
+	}, "words"), pics.length ? /* @__PURE__ */ u("div", {
+		class: "msg-imgs",
+		children: pics.map((p) => /* @__PURE__ */ u("button", {
+			type: "button",
+			class: "msg-img",
+			"aria-label": t("img.view", { num: p.num }),
+			onClick: () => onView({
+				src: p.src,
+				num: p.num
+			}),
+			children: [/* @__PURE__ */ u("img", {
+				src: p.src,
+				alt: ""
+			}), /* @__PURE__ */ u("span", {
+				class: "att-n",
+				"aria-hidden": "true",
+				children: p.num
+			})]
+		}, p.path))
+	}, "pics") : null];
+}
 function keyed(msgs) {
 	const seen = /* @__PURE__ */ new Map();
 	return msgs.map((m) => {
@@ -9381,7 +9821,7 @@ var noteMark = () => /* @__PURE__ */ u("span", {
 		label: t("chat.voiceNote")
 	})
 });
-function mine(item, who, onRetry, hold = true) {
+function mine(item, who, onRetry, onView, hold = true) {
 	const failed = item.state === "failed";
 	const unheard = item.voice && !item.message;
 	return /* @__PURE__ */ u("div", {
@@ -9421,34 +9861,50 @@ function mine(item, who, onRetry, hold = true) {
 					" · ",
 					mmss((item.secs || 0) * 1e3)
 				]
-			}, "wait") : /* @__PURE__ */ u("p", {
-				class: `plain${item.voice ? " note-words" : ""}`,
-				children: item.message
-			}, "words")
+			}, "wait") : ownWords(item.message, `plain${item.voice ? " note-words" : ""}`, onView)
 		})]
 	}, item.id);
 }
-function Thinking({ on }) {
+function Thinking({ ship, onGone }) {
+	const drawn = ship !== "off", el = A(null);
+	h(() => {
+		if (ship !== "leaving") return;
+		let live = true;
+		const id = requestAnimationFrame(() => {
+			const going = el.current?.getAnimations?.().filter((a) => a.animationName === "think-out") || [];
+			Promise.all(going.map((a) => a.finished)).catch(() => {}).then(() => {
+				if (live) onGone();
+			});
+		});
+		return () => {
+			live = false;
+			cancelAnimationFrame(id);
+		};
+	}, [ship]);
 	return /* @__PURE__ */ u("div", {
-		class: `thinking${on ? " on" : ""}`,
+		class: `thinking${ship === "on" || ship === "wait" ? " on" : ""}${ship === "leaving" ? " leaving" : ""}`,
 		role: "status",
-		children: on ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("span", {
+		children: [drawn ? /* @__PURE__ */ u("span", {
 			class: "thinking-ship",
+			ref: el,
 			"aria-hidden": "true",
 			children: /* @__PURE__ */ u(Ship, {
 				state: "working",
 				size: 40
 			})
-		}), /* @__PURE__ */ u("span", {
+		}) : null, ship === "on" ? /* @__PURE__ */ u("span", {
 			class: "sr",
 			children: t("sess.thinking")
-		})] }) : null
+		}) : null]
 	});
 }
+var SHIP_WAIT_MS = 4e3;
+var SHIP_EARLY_MS = 2500;
 function ChatLoading({ load }) {
 	return /* @__PURE__ */ u("div", {
 		class: "chat sk-late",
 		"aria-busy": "true",
+		onClick: dropKeyboard,
 		children: [load.tries ? /* @__PURE__ */ u("p", {
 			class: "loading err center",
 			role: "status",
@@ -9467,7 +9923,13 @@ function ChatLoading({ load }) {
 var OLDER_NEAR_PX = 240;
 var SWIPE_NEXT = 60;
 var EDGE = 24;
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
+var CONTROLS = "a, button, input, textarea, select, summary, label, [role=button], [contenteditable]";
+function dropKeyboard(e) {
+	if (e.target.closest?.(CONTROLS) || String(getSelection() || "")) return;
+	const f = document.activeElement;
+	if (f?.matches?.("textarea, input")) f.blur();
+}
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
 	const author = useSlot("author");
 	const reading = useReading();
 	const ref = A(null);
@@ -9510,6 +9972,71 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	};
 	const who = author({ role: "user" }) || (speaker ? t("sess.you") : t("sess.instruction"));
 	const rows = all.filter(([k, m]) => !(simple && m.role === "tools") && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
+	const pend = hideMsg ? queued.filter((q) => !hideMsg({
+		role: "user",
+		text: q.text,
+		ts: Date.now() / 1e3
+	})) : queued;
+	const seen = A(null), arrived = A(/* @__PURE__ */ new Map()), answered = A(0);
+	const now = Date.now();
+	if (!loading) {
+		const keys = rows.map(([k]) => k);
+		if (!seen.current) seen.current = new Set(keys);
+		else {
+			let below = -1;
+			keys.forEach((k, i) => {
+				if (seen.current.has(k)) below = i;
+			});
+			let n = 0;
+			keys.forEach((k, i) => {
+				if (seen.current.has(k)) return;
+				seen.current.add(k);
+				if (i <= below || alias.has(k)) return;
+				arrived.current.set(k, {
+					at: now,
+					i: n++
+				});
+				if (rows[i][1].role !== "user") answered.current = now;
+			});
+		}
+	}
+	const arrival = (k) => {
+		const a = arrived.current.get(k);
+		if (a && now - a.at > ENTER_MS) {
+			arrived.current.delete(k);
+			return null;
+		}
+		return a || null;
+	};
+	const lastRole = rows.length ? rows[rows.length - 1][1].role : "";
+	const answerLast = lastRole && lastRole !== "user" && !waiting.length && !pend.length;
+	const [ship, setShip] = d(thinking ? "on" : "off");
+	const endedAt = A(0);
+	h(() => {
+		if (thinking) {
+			endedAt.current = 0;
+			setShip("on");
+			return;
+		}
+		if (ship === "off" || ship === "leaving") return;
+		if (reduced()) {
+			setShip("off");
+			return;
+		}
+		if (!endedAt.current) endedAt.current = Date.now();
+		if (answerLast && answered.current >= endedAt.current - SHIP_EARLY_MS) {
+			setShip("leaving");
+			return;
+		}
+		if (ship === "on") setShip("wait");
+		const id = setTimeout(() => setShip("leaving"), Math.max(0, endedAt.current + SHIP_WAIT_MS - Date.now()));
+		return () => clearTimeout(id);
+	}, [
+		thinking,
+		answerLast,
+		answered.current,
+		ship
+	]);
 	const anchors = A(/* @__PURE__ */ new Map());
 	const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : "";
 	const after = /* @__PURE__ */ new Map(), atEnd = [];
@@ -9532,11 +10059,6 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	while (ci < extra.length) items.push({ card: extra[ci++] });
 	const lastItem = items[items.length - 1];
 	const last = !lastItem ? "" : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ""}` : lastItem.k;
-	const pend = hideMsg ? queued.filter((q) => !hideMsg({
-		role: "user",
-		text: q.text,
-		ts: Date.now() / 1e3
-	})) : queued;
 	const toEnd = (n) => {
 		n.scrollTop = n.scrollHeight;
 		ours.current = n.scrollTop;
@@ -9645,6 +10167,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		class: "chat",
 		ref,
 		"data-keep-scroll": "chat",
+		onClick: dropKeyboard,
 		onPointerDown: down,
 		onPointerUp: up,
 		onPointerCancel: () => {
@@ -9699,7 +10222,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						const names = [...new Set(tools.map((x) => x.name))];
 						return /* @__PURE__ */ u("details", {
 							"data-k": k,
-							class: "tools",
+							class: `tools${arrival(k) ? " enter" : ""}`,
+							style: arrival(k) ? { "--i": arrival(k).i } : void 0,
 							children: [/* @__PURE__ */ u("summary", { children: [
 								/* @__PURE__ */ u(Icon, { name: "gear" }),
 								" ",
@@ -9720,7 +10244,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					}
 					const row = /* @__PURE__ */ u("div", {
 						"data-k": keyOf(k),
-						class: `msg ${m.role === "user" ? "me" : "ai"}${enterOf(k)}`,
+						class: `msg ${m.role === "user" ? "me" : "ai"}${enterOf(k) || (arrival(k) ? " enter" : "")}`,
+						style: arrival(k) ? { "--i": arrival(k).i } : void 0,
 						children: [/* @__PURE__ */ u("div", {
 							class: "who",
 							children: [
@@ -9731,19 +10256,16 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 								}),
 								simple ? null : /* @__PURE__ */ u(ReadBtn, {
 									on: reading === `${scope}:${k}`,
-									onClick: () => toggleRead(`${scope}:${k}`, m.text)
+									onClick: () => toggleRead(`${scope}:${k}`, m.role === "user" ? shownText(m.text) : m.text)
 								})
 							]
 						}), /* @__PURE__ */ u("div", {
 							class: "bubble",
-							children: m.role === "user" ? /* @__PURE__ */ u("p", {
-								class: `plain${wasNote(keyOf(k)) ? " note-words" : ""}`,
-								children: m.text
-							}, "words") : /* @__PURE__ */ u(Markdown, { text: m.text })
+							children: m.role === "user" ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? " note-words" : ""}`, onView) : /* @__PURE__ */ u(Markdown, { text: m.text })
 						})]
 					}, keyOf(k));
 					const own = after.get(keyOf(k));
-					return own ? [row, ...own.map((it) => mine(it, who, onRetry, !simple))] : [row];
+					return own ? [row, ...own.map((it) => mine(it, who, onRetry, onView, !simple))] : [row];
 				}).flat(),
 				...pend.map((q, i) => {
 					const k = `q:${q.at}:${String(q.text || "").replace(/\s+/g, " ").trim()}`;
@@ -9758,16 +10280,16 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 							})]
 						}), /* @__PURE__ */ u("div", {
 							class: "bubble",
-							children: /* @__PURE__ */ u("p", {
-								class: "plain",
-								children: q.text
-							})
+							children: ownWords(q.text, "plain", onView)
 						})]
 					}, alias.get(k) || `q${i}`);
 				}),
-				...atEnd.map((it) => mine(it, who, onRetry, !simple))
+				...atEnd.map((it) => mine(it, who, onRetry, onView, !simple))
 			],
-			/* @__PURE__ */ u(Thinking, { on: thinking })
+			/* @__PURE__ */ u(Thinking, {
+				ship,
+				onGone: () => setShip((v) => v === "leaving" ? "off" : v)
+			})
 		]
 	});
 }
@@ -10143,7 +10665,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		else if (tool) fleet.go(`/p/${encodeURIComponent(project)}/s/${encodeURIComponent(name)}`);
 	};
 	const dkey = draftKey(project, name);
-	const [draft, setDraftState] = d(() => draftText(dkey));
+	const [draft, setDraftState] = d(() => lostFiles(dkey) ? stripMarks(draftText(dkey)) : draftText(dkey));
 	const setDraft = (v) => {
 		setDraftState(v);
 		keepDraft(dkey, v);
@@ -10179,6 +10701,30 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	const composer = A(null);
 	const who = { name: speaker || name };
 	const hint = useFitted(composer, embedded || !finePointer() ? [t("sess.writeToShort", who), t("sess.writeMin")] : [t("sess.writeTo", who)]);
+	const sel = A(null);
+	const attachFrom = A(null);
+	const putCaret = A(null);
+	const [viewing, setViewing] = d(null);
+	const noteSel = () => {
+		const n = composer.current;
+		if (n) sel.current = [n.selectionStart, n.selectionEnd];
+	};
+	const caretNow = () => {
+		const n = composer.current;
+		const focused = !!n && document.activeElement === n;
+		return {
+			at: focused || sel.current ? focused ? [n.selectionStart, n.selectionEnd] : sel.current : null,
+			focused
+		};
+	};
+	_(() => {
+		const p = putCaret.current, n = composer.current;
+		if (!p || !n) return;
+		putCaret.current = null;
+		if (!p.focus) return;
+		n.focus({ preventScroll: true });
+		n.setSelectionRange(p.at, p.at);
+	}, [draft]);
 	_(() => {
 		const n = composer.current;
 		const fit = () => {
@@ -10209,9 +10755,10 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	const [, outboxTick] = d(0);
 	h(() => onOutbox(() => outboxTick((n) => n + 1)), []);
 	const statusNow = A("unknown");
+	const turnOver = A(0);
 	const quietRef = A(quiet);
 	quietRef.current = quiet;
-	const tr = useTranscript(fleet, project, name, () => !quietRef.current && (statusNow.current === "working" || statusNow.current === "starting" || Date.now() - sentAt.current < 12e4));
+	const tr = useTranscript(fleet, project, name, () => !quietRef.current && (statusNow.current === "working" || statusNow.current === "starting" || Date.now() - sentAt.current < 12e4 || Date.now() - turnOver.current < SHIP_WAIT_MS));
 	const lastPane = A({
 		at: 0,
 		data: null
@@ -10234,6 +10781,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		return () => clearInterval(iv);
 	}, [project, name]);
 	const st = card ? statusOf(card) : tr.page?.status || "unknown";
+	const inTurn = (x) => x === "working" || x === "starting";
+	if (inTurn(statusNow.current) && !inTurn(st)) turnOver.current = Date.now();
 	statusNow.current = st;
 	const shaped = waiting && !card;
 	const owner = card?.owner || tr.page?.owner || null;
@@ -10403,35 +10952,70 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 		onVoiceOff: speakMode.toggle
 	});
 	h(() => () => stopRead(scope), [scope]);
-	const addFiles = (list) => {
+	const addFiles = (list, from = caretNow()) => {
 		const picked = [...list || []].slice(0, Math.max(0, fleet.attachPerMessage - files.length));
 		if (list?.length > picked.length) toast(t("sess.maxFiles", { n: fleet.attachPerMessage }), "");
+		if (!picked.length) return;
+		let text = draftText(dkey);
+		let [start, end] = from.at || [text.length, text.length];
+		start = Math.min(start, text.length);
+		end = Math.min(Math.max(end, start), text.length);
+		let num = nextNumber(text, draftFiles(dkey));
 		for (const f of picked) {
 			const id = Math.random().toString(36).slice(2);
-			const preview = f.type.startsWith("image/") ? URL.createObjectURL(f) : null;
+			const image = f.type.startsWith("image/");
+			const preview = image ? URL.createObjectURL(f) : null;
+			const mark = markFor(num++, image);
+			const put = insertMark(text, start, end, mark);
+			text = put.text;
+			start = end = put.caret;
 			setFiles((x) => [...x, {
 				id,
 				name: f.name || t("sess.pasted"),
 				size: f.size,
 				state: "up",
-				preview
+				preview,
+				mark
 			}]);
-			fleet.attach(project, name, f).then((r) => setFiles((x) => x.map((y) => y.id === id ? {
-				...y,
-				state: "ok",
-				path: r.path
-			} : y))).catch((e) => setFiles((x) => x.map((y) => y.id === id ? {
+			fleet.attach(project, name, f).then((r) => {
+				if (preview) keepPreview(r.path, preview);
+				setFiles((x) => x.map((y) => y.id === id ? {
+					...y,
+					state: "ok",
+					path: r.path
+				} : y));
+			}).catch((e) => setFiles((x) => x.map((y) => y.id === id ? {
 				...y,
 				state: "err",
 				why: e.message
 			} : y)));
 		}
+		sel.current = [start, end];
+		putCaret.current = {
+			at: start,
+			focus: from.focused
+		};
+		typing.current = true;
+		setDraft(text);
 	};
-	const dropFile = (id) => setFiles((x) => {
-		const f = x.find((y) => y.id === id);
-		if (f?.preview) URL.revokeObjectURL(f.preview);
-		return x.filter((y) => y.id !== id);
-	});
+	const dropFile = (id) => {
+		const f = draftFiles(dkey).find((y) => y.id === id);
+		if (!f) return;
+		if (f.preview && f.state !== "ok") URL.revokeObjectURL(f.preview);
+		setFiles((x) => x.filter((y) => y.id !== id));
+		const cut = removeMark(draftText(dkey), f.mark);
+		if (cut.at < 0) return;
+		const from = caretNow();
+		if (from.at) {
+			const move = (p) => p <= cut.at ? p : Math.max(cut.at, p - cut.len);
+			sel.current = [move(from.at[0]), move(from.at[1])];
+			putCaret.current = {
+				at: sel.current[1],
+				focus: from.focused
+			};
+		}
+		setDraft(cut.text);
+	};
 	const uploading = files.some((f) => f.state === "up");
 	const ready = files.filter((f) => f.state === "ok");
 	const sendOff = !!prompt && !held || st === "limit" || busy || uploading || !draft.trim() && !ready.length;
@@ -10453,13 +11037,13 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 			return;
 		}
 		if (st === "limit") return;
-		const text = draft.trim();
-		if (!text && !ready.length || uploading) return;
-		const list = ready.map((f) => `- ${f.path}`).join("\n");
-		const message = !ready.length ? text : `${text || t("sess.attaching", { n: ready.length })}\n\n${t("sess.attached", { n: ready.length })}:\n${list}`;
+		if (uploading) return;
+		const message = compose(draft, files);
+		if (!message) return;
 		typing.current = false;
 		deliver(message, after);
-		for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
+		for (const f of files) if (f.preview && f.state !== "ok") URL.revokeObjectURL(f.preview);
+		sel.current = null;
 		sentDraft(dkey);
 		setDraftState("");
 		setLost(0);
@@ -10508,33 +11092,35 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 							class: "sess-name",
 							children: [/* @__PURE__ */ u(Ship, {
 								state: shaped ? "idle" : st,
-								size: 32
-							}), /* @__PURE__ */ u("h1", { children: name })]
+								size: 24
+							}), /* @__PURE__ */ u("h1", {
+								title: name,
+								children: name
+							})]
 						}), /* @__PURE__ */ u("span", {
 							class: "sess-meta",
-							children: [
-								shaped ? /* @__PURE__ */ u("span", {
-									class: "sk sk-ghost-row",
-									role: "status",
-									"aria-label": t("common.loading"),
-									children: [
-										/* @__PURE__ */ u("span", {
-											class: "pill sk-ghost",
-											"aria-hidden": "true",
-											children: "Working"
-										}),
-										/* @__PURE__ */ u("span", {
-											class: "branch sk-ghost",
-											"aria-hidden": "true",
-											children: [/* @__PURE__ */ u(Icon, { name: "branch" }), " feat/a-branch-name"]
-										}),
-										/* @__PURE__ */ u("span", {
-											class: "tag pr sk-ghost",
-											"aria-hidden": "true",
-											children: "PR 0000"
-										})
-									]
-								}) : /* @__PURE__ */ u(StatusPill, { status: st }),
+							children: [shaped ? /* @__PURE__ */ u("span", {
+								class: "sk sk-ghost-row",
+								role: "status",
+								"aria-label": t("common.loading"),
+								children: [
+									/* @__PURE__ */ u("span", {
+										class: "pill sk-ghost",
+										"aria-hidden": "true",
+										children: "Working"
+									}),
+									embedded ? /* @__PURE__ */ u("span", {
+										class: "branch sk-ghost",
+										"aria-hidden": "true",
+										children: [/* @__PURE__ */ u(Icon, { name: "branch" }), " feat/a-branch-name"]
+									}) : null,
+									embedded ? /* @__PURE__ */ u("span", {
+										class: "tag pr sk-ghost",
+										"aria-hidden": "true",
+										children: "PR 0000"
+									}) : null
+								]
+							}) : /* @__PURE__ */ u(StatusPill, { status: st }), embedded ? /* @__PURE__ */ u(S$1, { children: [
 								card?.agent && card.agent !== "claude" ? /* @__PURE__ */ u("span", {
 									class: "tag agent",
 									children: card.agent
@@ -10595,232 +11181,268 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 										}) : null
 									]
 								}) : null
-							]
+							] }) : null]
 						})]
 					}),
 					/* @__PURE__ */ u("div", {
 						class: "sess-tools",
-						children: [/* @__PURE__ */ u("div", {
-							class: "sess-acts",
-							children: [
-								ownerPicker({
-									project,
-									name,
-									owner,
-									onChanged: () => {
-										onChanged();
-										tr.reload();
-									}
-								}),
-								shaped ? /* @__PURE__ */ u("span", {
-									class: "sk",
-									"aria-hidden": "true",
-									children: /* @__PURE__ */ u(Act, {
-										kind: "sk-ghost",
-										disabled: true,
-										tabIndex: -1,
-										icon: "pause",
-										word: t("sess.pause")
+						children: [
+							embedded ? null : /* @__PURE__ */ u("span", {
+								class: "sk acts-room",
+								"aria-hidden": "true",
+								children: [/* @__PURE__ */ u("span", {
+									class: "acts-room-set",
+									children: [/* @__PURE__ */ u("span", {
+										class: "btn ghost sm act",
+										children: [/* @__PURE__ */ u(Icon, { name: "hand" }), /* @__PURE__ */ u("span", {
+											class: "act-word",
+											children: t("sess.interrupt")
+										})]
+									}), /* @__PURE__ */ u("span", {
+										class: "btn ghost sm act",
+										children: [/* @__PURE__ */ u(Icon, { name: "pause" }), /* @__PURE__ */ u("span", {
+											class: "act-word",
+											children: t("sess.pause")
+										})]
+									})]
+								}), /* @__PURE__ */ u("span", {
+									class: "acts-room-set",
+									children: /* @__PURE__ */ u("span", {
+										class: "btn ghost sm act",
+										children: [/* @__PURE__ */ u(Icon, { name: "play" }), /* @__PURE__ */ u("span", {
+											class: "act-word",
+											children: t("project.leadStart")
+										})]
 									})
-								}) : null,
-								st === "working" && !shaped ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: () => act("fleet_interrupt"),
-									title: t("sess.interruptHint"),
-									icon: "hand",
-									word: t("sess.interrupt")
-								}) : null,
-								st === "asleep" && !shaped ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: () => act("fleet_wake"),
-									icon: "sun",
-									word: t("sess.wake")
-								}) : null,
-								st === "lost" && !shaped ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: () => act("fleet_reopen"),
-									icon: "refresh",
-									word: t("sess.reopen")
-								}) : null,
-								card && !card.lead && !["asleep", "lost"].includes(st) ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: () => act(parked ? "fleet_resume" : "fleet_pause"),
-									icon: parked ? "play" : "pause",
-									word: parked ? t("sess.resume") : t("sess.pause")
-								}) : null,
-								card?.lead && parked ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: () => act("fleet_resume"),
-									icon: "play",
-									word: t("sess.resume")
-								}) : null,
-								!card && startLead ? /* @__PURE__ */ u(Act, {
-									disabled: busy,
-									onClick: startLead,
-									icon: "play",
-									word: t("project.leadStart")
-								}) : null
-							]
-						}), /* @__PURE__ */ u("div", {
-							class: "menu-wrap",
-							ref: menuWrap,
-							children: [/* @__PURE__ */ u(Btn, {
-								kind: "ghost sm more-btn",
-								onClick: () => setMenu((m) => !m),
-								"aria-haspopup": "true",
-								"aria-expanded": menu,
-								title: t("sess.more"),
+								})]
+							}),
+							/* @__PURE__ */ u("div", {
+								class: "sess-acts",
 								children: [
-									/* @__PURE__ */ u(Icon, {
-										name: "more",
-										class: "more-ico"
+									ownerPicker({
+										project,
+										name,
+										owner,
+										onChanged: () => {
+											onChanged();
+											tr.reload();
+										}
 									}),
-									/* @__PURE__ */ u("span", {
-										class: "act-word",
-										children: t("sess.more")
-									}),
-									/* @__PURE__ */ u("span", {
-										class: "more-caret",
+									shaped ? /* @__PURE__ */ u("span", {
+										class: "sk",
 										"aria-hidden": "true",
-										children: " ▾"
-									})
-								]
-							}), menu ? /* @__PURE__ */ u("div", {
-								class: "menu",
-								children: [
-									card && (card.branch || card.pr || card.label || card.sched || card.switching) ? /* @__PURE__ */ u("div", {
-										class: "menu-info",
-										children: [
-											card.branch ? /* @__PURE__ */ u("span", {
-												class: "branch",
-												children: [
-													/* @__PURE__ */ u(Icon, { name: "branch" }),
-													" ",
-													card.branch
-												]
-											}) : null,
-											card.pr ? /* @__PURE__ */ u("span", {
-												class: "tag pr",
-												children: ["PR ", card.pr]
-											}) : null,
-											card.label ? /* @__PURE__ */ u("span", {
-												class: "chip-label",
-												children: [
-													/* @__PURE__ */ u(Icon, { name: "tag" }),
-													" ",
-													card.label
-												]
-											}) : null,
-											card.sched ? /* @__PURE__ */ u("span", {
-												class: "chip-sched",
-												children: [
-													/* @__PURE__ */ u(Icon, { name: "clock" }),
-													" ",
-													hhmm$1(card.sched.at),
-													" · “",
-													String(card.sched.msg || "").slice(0, 60),
-													"”"
-												]
-											}) : null,
-											card.switching ? /* @__PURE__ */ u("span", {
-												class: "tag agent switching",
-												children: t("sess.switchingTo", { to: card.switching })
-											}) : null
-										]
+										children: /* @__PURE__ */ u(Act, {
+											kind: "sk-ghost",
+											disabled: true,
+											tabIndex: -1,
+											icon: "pause",
+											word: t("sess.pause")
+										})
 									}) : null,
-									card && fleet.ports ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											setDetailsOpen(true);
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "list" }),
-											" ",
-											t("sess.details")
-										]
+									st === "working" && !shaped ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: () => act("fleet_interrupt"),
+										title: t("sess.interruptHint"),
+										icon: "hand",
+										word: t("sess.interrupt")
 									}) : null,
-									card && fleet.models && can("fleet_model") && !card.exited && !["asleep", "lost"].includes(st) ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											setSwitchOpen(true);
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "swap" }),
-											" ",
-											t("sess.switchAgent")
-										]
+									st === "asleep" && !shaped ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: () => act("fleet_wake"),
+										icon: "sun",
+										word: t("sess.wake")
 									}) : null,
-									/* @__PURE__ */ u("button", {
-										class: "voice-mode",
-										"aria-pressed": speakMode.on,
-										onClick: () => {
-											setMenu(false);
-											speakMode.toggle();
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "mic" }),
-											" ",
-											speakMode.on ? t("chat.speakOff") : t("chat.speak")
-										]
-									}),
-									can("gfw_label") ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											setLabelEdit(card?.label || "");
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "tag" }),
-											" ",
-											t("sess.setLabel")
-										]
+									st === "lost" && !shaped ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: () => act("fleet_reopen"),
+										icon: "refresh",
+										word: t("sess.reopen")
 									}) : null,
-									can("gfw_schedule") ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											setSchedOpen(true);
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "clock" }),
-											" ",
-											t("sess.schedule")
-										]
+									card && !card.lead && !["asleep", "lost"].includes(st) ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: () => act(parked ? "fleet_resume" : "fleet_pause"),
+										icon: parked ? "play" : "pause",
+										word: parked ? t("sess.resume") : t("sess.pause")
 									}) : null,
-									card?.sched && can("gfw_unschedule") ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											act("gfw_unschedule");
-										},
-										children: [
-											/* @__PURE__ */ u(Icon, { name: "close" }),
-											" ",
-											t("sess.unsched")
-										]
+									card?.lead && parked ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: () => act("fleet_resume"),
+										icon: "play",
+										word: t("sess.resume")
 									}) : null,
-									card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											setRename(name);
-										},
-										children: t("sess.renameMenu")
-									}) : null,
-									card && !card.lead ? /* @__PURE__ */ u("button", {
-										onClick: () => {
-											setMenu(false);
-											stop(false);
-										},
-										children: t("sess.stopMenu")
-									}) : null,
-									card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
-										class: "danger",
-										onClick: () => {
-											setMenu(false);
-											stop(true);
-										},
-										children: t("sess.stopRmMenu")
+									!card && startLead ? /* @__PURE__ */ u(Act, {
+										disabled: busy,
+										onClick: startLead,
+										icon: "play",
+										word: t("project.leadStart")
 									}) : null
 								]
-							}) : null]
-						})]
+							}),
+							/* @__PURE__ */ u("div", {
+								class: "menu-wrap",
+								ref: menuWrap,
+								children: [/* @__PURE__ */ u(Btn, {
+									kind: "ghost sm more-btn",
+									onClick: () => setMenu((m) => !m),
+									"aria-haspopup": "true",
+									"aria-expanded": menu,
+									title: t("sess.more"),
+									children: [
+										/* @__PURE__ */ u(Icon, {
+											name: "more",
+											class: "more-ico"
+										}),
+										/* @__PURE__ */ u("span", {
+											class: "act-word",
+											children: t("sess.more")
+										}),
+										/* @__PURE__ */ u("span", {
+											class: "more-caret",
+											"aria-hidden": "true",
+											children: " ▾"
+										})
+									]
+								}), menu ? /* @__PURE__ */ u("div", {
+									class: "menu",
+									children: [
+										card && !embedded && (card.branch || card.pr || card.label || card.sched || card.switching || card.agent && card.agent !== "claude") ? /* @__PURE__ */ u("div", {
+											class: "menu-info",
+											children: [
+												card.agent && card.agent !== "claude" ? /* @__PURE__ */ u("span", {
+													class: "tag agent",
+													children: card.agent
+												}) : null,
+												card.branch ? /* @__PURE__ */ u("span", {
+													class: "branch",
+													children: [
+														/* @__PURE__ */ u(Icon, { name: "branch" }),
+														" ",
+														card.branch
+													]
+												}) : null,
+												card.pr ? /* @__PURE__ */ u("span", {
+													class: "tag pr",
+													children: ["PR ", card.pr]
+												}) : null,
+												card.label ? /* @__PURE__ */ u("span", {
+													class: "chip-label",
+													children: [
+														/* @__PURE__ */ u(Icon, { name: "tag" }),
+														" ",
+														card.label
+													]
+												}) : null,
+												card.sched ? /* @__PURE__ */ u("span", {
+													class: "chip-sched",
+													children: [
+														/* @__PURE__ */ u(Icon, { name: "clock" }),
+														" ",
+														hhmm$1(card.sched.at),
+														" · “",
+														String(card.sched.msg || "").slice(0, 60),
+														"”"
+													]
+												}) : null,
+												card.switching ? /* @__PURE__ */ u("span", {
+													class: "tag agent switching",
+													children: t("sess.switchingTo", { to: card.switching })
+												}) : null
+											]
+										}) : null,
+										card && fleet.ports ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												setDetailsOpen(true);
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "list" }),
+												" ",
+												t("sess.details")
+											]
+										}) : null,
+										card && fleet.models && can("fleet_model") && !card.exited && !["asleep", "lost"].includes(st) ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												setSwitchOpen(true);
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "swap" }),
+												" ",
+												t("sess.switchAgent")
+											]
+										}) : null,
+										/* @__PURE__ */ u("button", {
+											class: "voice-mode",
+											"aria-pressed": speakMode.on,
+											onClick: () => {
+												setMenu(false);
+												speakMode.toggle();
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "mic" }),
+												" ",
+												speakMode.on ? t("chat.speakOff") : t("chat.speak")
+											]
+										}),
+										can("gfw_label") ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												setLabelEdit(card?.label || "");
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "tag" }),
+												" ",
+												t("sess.setLabel")
+											]
+										}) : null,
+										can("gfw_schedule") ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												setSchedOpen(true);
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "clock" }),
+												" ",
+												t("sess.schedule")
+											]
+										}) : null,
+										card?.sched && can("gfw_unschedule") ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												act("gfw_unschedule");
+											},
+											children: [
+												/* @__PURE__ */ u(Icon, { name: "close" }),
+												" ",
+												t("sess.unsched")
+											]
+										}) : null,
+										card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												setRename(name);
+											},
+											children: t("sess.renameMenu")
+										}) : null,
+										card && !card.lead ? /* @__PURE__ */ u("button", {
+											onClick: () => {
+												setMenu(false);
+												stop(false);
+											},
+											children: t("sess.stopMenu")
+										}) : null,
+										card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
+											class: "danger",
+											onClick: () => {
+												setMenu(false);
+												stop(true);
+											},
+											children: t("sess.stopRmMenu")
+										}) : null
+									]
+								}) : null]
+							})
+						]
 					}),
 					presence(pane.data?.here || [])
 				]
@@ -10931,6 +11553,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				box: dkey,
 				thinking,
 				onRetry: resend,
+				onView: setViewing,
 				speaker,
 				prelude,
 				simple,
@@ -10982,9 +11605,18 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 							class: `att att-${f.state}`,
 							title: f.why || f.path || f.name,
 							children: [
-								f.preview ? /* @__PURE__ */ u("img", {
-									src: f.preview,
-									alt: ""
+								f.preview ? /* @__PURE__ */ u("button", {
+									type: "button",
+									class: "att-view",
+									"aria-label": t("img.view", { num: numberOf(f.mark) }),
+									onClick: () => setViewing({
+										src: f.preview,
+										num: numberOf(f.mark)
+									}),
+									children: /* @__PURE__ */ u("img", {
+										src: f.preview,
+										alt: ""
+									})
 								}) : /* @__PURE__ */ u("i", {
 									class: "att-ico",
 									children: /* @__PURE__ */ u(Icon, {
@@ -10992,6 +11624,11 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 										size: 24
 									})
 								}),
+								numberOf(f.mark) ? /* @__PURE__ */ u("span", {
+									class: "att-n",
+									"aria-hidden": "true",
+									children: numberOf(f.mark)
+								}) : null,
 								f.preview ? null : /* @__PURE__ */ u("span", {
 									class: "att-name",
 									children: f.name
@@ -11022,6 +11659,10 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 							/* @__PURE__ */ u("button", {
 								type: "button",
 								class: "cbtn attach-btn",
+								onPointerDown: () => {
+									attachFrom.current = caretNow();
+								},
+								onMouseDown: (e) => e.preventDefault(),
 								onClick: () => picker.current?.click(),
 								title: t("sess.attach"),
 								"aria-label": t("sess.attach"),
@@ -11036,7 +11677,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 								multiple: true,
 								hidden: true,
 								onChange: (e) => {
-									addFiles(e.currentTarget.files);
+									addFiles(e.currentTarget.files, attachFrom.current || caretNow());
+									attachFrom.current = null;
 									e.currentTarget.value = "";
 								}
 							}),
@@ -11048,7 +11690,11 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 									value: draft,
 									placeholder: drag ? t("sess.drop") : hint,
 									onFocus: () => setComposerFocused(true),
-									onBlur: () => setComposerFocused(false),
+									onBlur: () => {
+										noteSel();
+										setComposerFocused(false);
+									},
+									onSelect: noteSel,
 									onInput: (e) => {
 										setDraft(e.currentTarget.value);
 										typing.current = !!e.currentTarget.value;
@@ -11147,6 +11793,11 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 					}) : null
 				]
 			}),
+			viewing ? /* @__PURE__ */ u(ImageViewer, {
+				src: viewing.src,
+				alt: t("img.view", { num: viewing.num }),
+				onClose: () => setViewing(null)
+			}) : null,
 			confirm ? /* @__PURE__ */ u(Confirm, {
 				...confirm,
 				onClose: () => setConfirm(null)
@@ -12336,10 +12987,45 @@ var since = (iso) => {
 	const at = Date.parse(iso || "");
 	return at ? ago((Date.now() - at) / 1e3) : "";
 };
+var clock = (iso) => {
+	const d = new Date(Date.parse(iso || ""));
+	if (Number.isNaN(+d)) return "";
+	const hm = d.toLocaleTimeString([], {
+		hour: "2-digit",
+		minute: "2-digit"
+	});
+	return d.toDateString() === (/* @__PURE__ */ new Date()).toDateString() ? hm : `${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	})} ${hm}`;
+};
 var used = (tk) => tk.expired ? t("connect.expired") : tk.last_used ? t("connect.lastUsed", { when: since(tk.last_used) }) : t("connect.neverUsed");
 function ConnectSettings({ part }) {
 	const { data, error, reload } = usePoll(() => part.list(), 15e3, [part]);
 	const [asking, setAsking] = d(null);
+	const [turning, setTurning] = d(null);
+	const [want, setWant] = d({});
+	const [busy, setBusy] = d("");
+	const flip = async (tk, on) => {
+		setBusy(tk.id);
+		setWant((w) => ({
+			...w,
+			[tk.id]: on
+		}));
+		try {
+			await part.approveSignin(tk.id, on);
+			toast(t(on ? "connect.signinOn" : "connect.signinOff", { name: tk.name }), "good");
+		} catch (e) {
+			toast(t("connect.signinFailed", { why: e.message }), "bad");
+		}
+		setBusy("");
+		await reload();
+		setWant((w) => {
+			const n = { ...w };
+			delete n[tk.id];
+			return n;
+		});
+	};
 	const clients = data?.clients || [], tokens = data?.tokens || [];
 	const setups = clients.filter((c) => c.setup);
 	return /* @__PURE__ */ u("section", {
@@ -12384,27 +13070,69 @@ function ConnectSettings({ part }) {
 				class: "rows",
 				children: tokens.map((tk) => /* @__PURE__ */ u("div", {
 					class: "row-item static connect-app-row",
-					children: [/* @__PURE__ */ u("span", {
-						class: "grow",
-						children: [/* @__PURE__ */ u("b", { children: [
-							tk.name,
-							" · ",
-							tk.session
-						] }), /* @__PURE__ */ u("small", {
-							class: "muted",
-							children: [
-								tk.project,
-								tk.host_key ? ` · ${tk.host}` : "",
+					children: [/* @__PURE__ */ u("div", {
+						class: "connect-app-head",
+						children: [/* @__PURE__ */ u("span", {
+							class: "grow",
+							children: [/* @__PURE__ */ u("b", { children: [
+								tk.name,
 								" · ",
-								used(tk)
-							]
+								tk.session
+							] }), /* @__PURE__ */ u("small", {
+								class: "muted",
+								children: [
+									tk.project,
+									tk.host_key ? ` · ${tk.host}` : "",
+									" · ",
+									used(tk)
+								]
+							})]
+						}), /* @__PURE__ */ u(Btn, {
+							kind: "danger sm",
+							onClick: () => setAsking(tk),
+							children: t("connect.revoke")
 						})]
-					}), /* @__PURE__ */ u(Btn, {
-						kind: "danger sm",
-						onClick: () => setAsking(tk),
-						children: t("connect.revoke")
-					})]
+					}), !tk.host_key && !tk.expired ? /* @__PURE__ */ u("label", {
+						class: "set-row connect-signin",
+						children: [/* @__PURE__ */ u("span", {
+							class: "grow",
+							children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
+								class: "muted",
+								children: tk.approve_signin?.last ? t("connect.signinLast", {
+									time: clock(tk.approve_signin.last.at),
+									server: tk.approve_signin.last.server
+								}) : t("connect.signinHint", { name: tk.name })
+							})]
+						}), /* @__PURE__ */ u("span", {
+							class: "switch",
+							children: [/* @__PURE__ */ u("input", {
+								type: "checkbox",
+								checked: !!(want[tk.id] ?? tk.approve_signin?.on),
+								disabled: busy === tk.id,
+								onChange: (e) => {
+									if (e.currentTarget.checked) {
+										e.currentTarget.checked = false;
+										setTurning(tk);
+									} else flip(tk, false);
+								}
+							}), /* @__PURE__ */ u("i", {})]
+						})]
+					}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
+						class: "muted",
+						children: t("connect.signinLast", {
+							time: clock(tk.approve_signin.last.at),
+							server: tk.approve_signin.last.server
+						})
+					}) : null]
 				}, `${tk.host_key}/${tk.id}`))
+			}) : null,
+			turning ? /* @__PURE__ */ u(Confirm, {
+				sheet: true,
+				title: t("connect.signinOnTitle", { name: turning.name }),
+				action: t("connect.signinTurnOn"),
+				body: t("connect.signinOnBody", { name: turning.name }),
+				onClose: () => setTurning(null),
+				onYes: () => flip(turning, true)
 			}) : null,
 			asking ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
@@ -12752,7 +13480,7 @@ function Activity() {
 							/* @__PURE__ */ u("summary", { children: [
 								/* @__PURE__ */ u("span", {
 									class: "when",
-									children: clock(r.ts)
+									children: clock$1(r.ts)
 								}),
 								face(r),
 								/* @__PURE__ */ u("span", {
@@ -13092,61 +13820,182 @@ function AppMode({ fleet }) {
 		]
 	});
 }
+var editable = (n) => !!n?.closest?.("input, textarea, select, [contenteditable]");
+function SettingsIndex({ body }) {
+	const [secs, setSecs] = d([]);
+	const [on, setOn] = d(0);
+	const pick = A(null);
+	const aim = A(null);
+	const panels = () => [...body.current?.querySelectorAll(":scope > section.panel") || []];
+	const go = (i) => {
+		const p = panels()[i];
+		if (!p) return;
+		pick.current = aim.current = p;
+		setOn(i);
+		p.scrollIntoView({
+			block: "start",
+			behavior: reduced() ? "auto" : "smooth"
+		});
+	};
+	_(() => {
+		const box = body.current;
+		if (!box) return void 0;
+		const main = box.closest(".main");
+		const spy = () => {
+			const ps = panels();
+			if (pick.current?.isConnected) {
+				setOn(Math.max(0, ps.indexOf(pick.current)));
+				return;
+			}
+			const top = (main?.getBoundingClientRect().top || 0) + 80;
+			let i = 0;
+			ps.forEach((p, j) => {
+				if (p.getBoundingClientRect().top <= top) i = j;
+			});
+			const max = main ? main.scrollHeight - main.clientHeight : 0;
+			if (max > 2 && main.scrollTop >= max - 2) i = ps.length - 1;
+			setOn(i);
+		};
+		const read = () => {
+			const got = panels().map((p) => (p.querySelector(":scope > h2, :scope > .row:first-child h2")?.textContent || "").trim());
+			setSecs((was) => was.length === got.length && was.every((x, i) => x === got[i]) ? was : got);
+			spy();
+		};
+		read();
+		const mo = new MutationObserver(read);
+		mo.observe(box, {
+			childList: true,
+			subtree: true,
+			characterData: true
+		});
+		const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+			if (aim.current?.isConnected) aim.current.scrollIntoView({
+				block: "start",
+				behavior: reduced() ? "auto" : "smooth"
+			});
+		});
+		ro?.observe(box);
+		const act = (e) => {
+			aim.current = null;
+			if ((e.type === "wheel" || e.type === "touchmove" || e.type === "pointerdown" && e.target === main || e.type === "keydown" && !editable(e.target)) && pick.current) {
+				pick.current = null;
+				spy();
+			}
+		};
+		const ls = [
+			[
+				"scroll",
+				spy,
+				main
+			],
+			[
+				"wheel",
+				act,
+				main
+			],
+			[
+				"touchmove",
+				act,
+				main
+			],
+			[
+				"pointerdown",
+				act,
+				main
+			],
+			[
+				"keydown",
+				act,
+				window
+			]
+		];
+		for (const [t, f, at] of ls) at?.addEventListener(t, f, { passive: true });
+		return () => {
+			mo.disconnect();
+			ro?.disconnect();
+			for (const [t, f, at] of ls) at?.removeEventListener(t, f, { passive: true });
+		};
+	}, []);
+	if (secs.length < 2) return /* @__PURE__ */ u("nav", {
+		class: "settings-index",
+		"aria-label": t("settings.sections")
+	});
+	return /* @__PURE__ */ u("nav", {
+		class: "settings-index",
+		"aria-label": t("settings.sections"),
+		children: secs.map((x, i) => /* @__PURE__ */ u("button", {
+			type: "button",
+			class: i === on ? "on" : "",
+			"aria-current": i === on ? "true" : void 0,
+			onClick: () => go(i),
+			children: x
+		}, i))
+	});
+}
 function Settings() {
 	const fleet = useFleet();
 	const s = fleet.settings || {};
 	const people = useSlot("settingsPeople");
 	const only = useUiMode(fleet).mode === "ghosts";
-	const machine = only ? null : /* @__PURE__ */ u(S$1, { children: [
-		s.hosts ? /* @__PURE__ */ u(Hosts, { part: s.hosts }) : null,
-		s.device ? /* @__PURE__ */ u(Device, { part: s.device }) : null,
-		s.connection ? /* @__PURE__ */ u(Connection, { part: s.connection }) : null
-	] });
+	const body = A(null);
 	return /* @__PURE__ */ u("div", {
-		class: "page narrow",
+		class: "page settings",
 		children: [
 			only ? /* @__PURE__ */ u(BackLink, { parent: "/ghosts" }) : null,
 			/* @__PURE__ */ u("header", {
 				class: "page-head",
 				children: /* @__PURE__ */ u("div", { children: /* @__PURE__ */ u("h1", { children: t("settings.title") }) })
 			}),
-			/* @__PURE__ */ u("section", {
-				class: "panel",
-				children: [/* @__PURE__ */ u("h2", { children: t("settings.language") }), /* @__PURE__ */ u(Select, {
-					label: t("settings.languageHint"),
-					labelClass: "muted",
-					value: lang(),
-					options: LANGS.map((l) => ({
-						value: l,
-						label: LANG_NAMES[l]
-					})),
-					onChange: (l) => {
-						setLang(l);
-						fleet.saveLang?.(l)?.catch?.((x) => toast(x.message, "bad"));
-					}
+			/* @__PURE__ */ u("div", {
+				class: "settings-grid",
+				children: [/* @__PURE__ */ u(SettingsIndex, { body }), /* @__PURE__ */ u("div", {
+					class: "settings-body",
+					ref: body,
+					children: [
+						/* @__PURE__ */ u("section", {
+							class: "panel",
+							children: [/* @__PURE__ */ u("h2", { children: t("settings.language") }), /* @__PURE__ */ u(Select, {
+								label: t("settings.languageHint"),
+								labelClass: "muted",
+								value: lang(),
+								options: LANGS.map((l) => ({
+									value: l,
+									label: LANG_NAMES[l]
+								})),
+								onChange: (l) => {
+									setLang(l);
+									fleet.saveLang?.(l)?.catch?.((x) => toast(x.message, "bad"));
+								}
+							})]
+						}),
+						offersMode(fleet) ? /* @__PURE__ */ u(AppMode, { fleet }) : null,
+						people(),
+						fleet.secrets ? /* @__PURE__ */ u(SecretSettings, {
+							part: fleet.secrets,
+							plain: only
+						}) : null,
+						fleet.connect && !only ? /* @__PURE__ */ u(ConnectSettings, { part: fleet.connect }) : null,
+						s.push ? /* @__PURE__ */ u(SwitchSection, {
+							title: t("settings.push"),
+							label: t(only ? "settings.pushGhosts" : "settings.pushLabel"),
+							icon: "bell",
+							part: s.push
+						}) : null,
+						only ? null : /* @__PURE__ */ u(S$1, { children: [
+							s.hosts ? /* @__PURE__ */ u(Hosts, { part: s.hosts }) : null,
+							s.device ? /* @__PURE__ */ u(Device, { part: s.device }) : null,
+							s.connection ? /* @__PURE__ */ u(Connection, { part: s.connection }) : null,
+							s.about ? /* @__PURE__ */ u("section", {
+								class: "panel",
+								children: [/* @__PURE__ */ u("h2", { children: t("settings.about") }), /* @__PURE__ */ u("p", {
+									class: "muted small",
+									children: s.about()
+								})]
+							}) : null
+						] })
+					]
 				})]
-			}),
-			offersMode(fleet) ? /* @__PURE__ */ u(AppMode, { fleet }) : null,
-			people(),
-			fleet.secrets ? /* @__PURE__ */ u(SecretSettings, {
-				part: fleet.secrets,
-				plain: only
-			}) : null,
-			fleet.connect && !only ? /* @__PURE__ */ u(ConnectSettings, { part: fleet.connect }) : null,
-			s.push ? /* @__PURE__ */ u(SwitchSection, {
-				title: t("settings.push"),
-				label: t(only ? "settings.pushGhosts" : "settings.pushLabel"),
-				icon: "bell",
-				part: s.push
-			}) : null,
-			machine,
-			s.about && !only ? /* @__PURE__ */ u("section", {
-				class: "panel",
-				children: [/* @__PURE__ */ u("h2", { children: t("settings.about") }), /* @__PURE__ */ u("p", {
-					class: "muted small",
-					children: s.about()
-				})]
-			}) : null
+			})
 		]
 	});
 }
@@ -13582,7 +14431,7 @@ function Automations({ ctx, projects, id }) {
 					children: [
 						/* @__PURE__ */ u("span", {
 							class: "when",
-							children: clock(n.at)
+							children: clock$1(n.at)
 						}),
 						" ",
 						n.text
@@ -13681,7 +14530,7 @@ function Automations({ ctx, projects, id }) {
 						}),
 						/* @__PURE__ */ u("span", {
 							class: "when",
-							children: clock(r.at)
+							children: clock$1(r.at)
 						}),
 						/* @__PURE__ */ u("b", {
 							class: "ellipsis",
@@ -18184,6 +19033,7 @@ function useAboveComposers(ref) {
 		let frame = 0;
 		const place = () => {
 			frame = 0;
+			if (document.documentElement.dataset.vtIn) return;
 			const d = dock.getBoundingClientRect();
 			if (!d.height) return;
 			put("--launch-h", `${Math.round(d.height)}px`);
@@ -18217,6 +19067,7 @@ function useAboveComposers(ref) {
 		const vv = globalThis.visualViewport;
 		addEventListener("resize", soon);
 		addEventListener("scroll", soon, true);
+		addEventListener("screen-still", soon);
 		vv?.addEventListener?.("resize", soon);
 		place();
 		return () => {
@@ -18225,6 +19076,7 @@ function useAboveComposers(ref) {
 			mo.disconnect();
 			removeEventListener("resize", soon);
 			removeEventListener("scroll", soon, true);
+			removeEventListener("screen-still", soon);
 			vv?.removeEventListener?.("resize", soon);
 			app.style.removeProperty("--launch-b");
 			app.style.removeProperty("--launch-h");
@@ -19480,6 +20332,11 @@ function assertFor(purpose) {
 	}
 	return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
 }
+function passkeyFor(purpose) {
+	if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
+	if (api$1.localTrusted() || passkey.bypassAllowed()) return Promise.resolve(null);
+	return Promise.reject(new Error(t("lock.noPasskey", { why: passkey.unavailableReason() || t("lock.enrolHint") })));
+}
 var fromCards = (cards) => {
 	const at = Math.floor(Date.now() / 1e3);
 	return (cards || []).map((c) => ({
@@ -19644,7 +20501,8 @@ function phoneAdapter({ lock, go, place }) {
 		},
 		connect: {
 			list: () => guard(api$1.connectApps()),
-			revoke: (id, host) => guard(api$1.connectRevoke(id, host))
+			revoke: (id, host) => guard(api$1.connectRevoke(id, host)),
+			approveSignin: async (id, on) => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" || k === "ghosts" ? noted(k) : (e) => {
 			throw e;

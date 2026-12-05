@@ -5,6 +5,7 @@
 // to: the redirect it is sent back to is matched exactly, and the scope it is given — the MCP
 // tools it may call, the folders it may read, its skills — is this machine's config. A token is
 // shown once, to the app, at sign-in; nothing here prints one, and the store keeps only its hash.
+import fs from 'node:fs';
 import * as C from '../lib/connect-auth.mjs';
 
 const usage = `fleet-connect client add <id> --name <display> --redirect <uri> [--setup <uri>]
@@ -13,6 +14,9 @@ fleet-connect client list
 fleet-connect client remove <id>          (also signs out every app holding one of its tokens)
 fleet-connect tokens                      (client, session, last use — never a token)
 fleet-connect revoke <token id>
+fleet-connect approve-signin <token id> on|off
+                                          (answer that app's MCP sign-in prompt in its re-auth
+                                           step; on asks you to type the app's id at this terminal)
 
 A redirect is matched exactly. A --read path is stored resolved (realpath) and must exist.
 The store is ${C.connectDir()}.`;
@@ -84,14 +88,48 @@ try {
   if (cmd === 'tokens' && sub === undefined) {
     const all = C.listTokens();
     if (!all.length) { console.log('no app holds a token'); process.exit(0); }
-    table([['ID', 'CLIENT', 'SESSION', 'PROFILE', 'LAST USE', 'CREATED', ''],
-      ...all.map(t => [t.id, t.client, `${t.agent.sock}/${t.agent.session}`, t.agent.profile || '-', ago(t.last_used), ago(t.created), t.expired ? 'expired (90 days unused)' : ''])]);
+    const signin = (s) => (s?.on ? `on${s.last ? `, approved ${ago(s.last.at)} (${s.last.server})` : ''}` : s?.last ? `off, last approved ${ago(s.last.at)}` : 'off');
+    table([['ID', 'CLIENT', 'SESSION', 'PROFILE', 'LAST USE', 'CREATED', 'SIGN-IN PROMPT', ''],
+      ...all.map(t => [t.id, t.client, `${t.agent.sock}/${t.agent.session}`, t.agent.profile || '-', ago(t.last_used), ago(t.created),
+                       signin(t.approve_signin), t.expired ? 'expired (90 days unused)' : ''])]);
     process.exit(0);
   }
   if (cmd === 'revoke') {
     if (!sub || rest.length) die(`revoke takes one token id (fleet-connect tokens lists them)\n\n${usage}`);
     if (!C.revokeToken(sub)) die(`no token '${sub}'`, 1);
     console.log(`revoked ${sub} — the app is signed out on its next request`);
+    process.exit(0);
+  }
+  if (cmd === 'approve-signin') {
+    // AT THE DESK, by a person (docs/CONNECT.md §11). ON asks at the terminal itself, /dev/tty,
+    // never stdin: a pipe or an agent's tool call has no terminal to ask, so it gets a refusal
+    // rather than a yes it typed for itself. OFF needs nobody: switching it off is always safe.
+    const on = rest[0] === 'on' ? true : rest[0] === 'off' ? false : null;
+    if (!sub || on === null || rest.length !== 1) die(`approve-signin takes a token id and on or off (fleet-connect tokens lists them)\n\n${usage}`);
+    const row = C.listTokens().find(t => t.id === sub);
+    if (!row) die(`no token '${sub}'`, 1);
+    if (on) {
+      let fd;
+      try { fd = fs.openSync('/dev/tty', 'r+'); }
+      catch { die('turning this on asks you at the terminal, and this process has none: run it yourself at the desk, or use Settings → Connected apps with your passkey', 1); }
+      fs.writeSync(fd, `${row.name} (${row.client}, ${row.agent.sock}/${row.agent.session}) will have Claude Code's sign-in prompt\n` +
+        `answered for it, once per re-auth step, for the server that step is signing in to.\n` +
+        `Type the app's id (${row.client}) to turn this on: `);
+      let line = '';
+      const b = Buffer.alloc(1);
+      while (line.length < 200) {
+        let n = 0;
+        try { n = fs.readSync(fd, b, 0, 1, null); } catch { break; }
+        if (!n || b[0] === 10 || b[0] === 13) break;
+        line += String.fromCharCode(b[0]);
+      }
+      fs.closeSync(fd);
+      if (line.trim() !== row.client) die('not turned on: that is not the app\'s id', 1);
+    }
+    const r = C.setSigninSwitch(sub, on, { by: 'desk' });
+    if (!r.ok) die(r.text, 1);
+    console.log(on ? `on: ${row.name}'s sign-in prompt is answered in its own re-auth steps (fleet-connect approve-signin ${sub} off to stop)`
+                   : `off: ${row.name}'s sign-in prompt waits for you at the desk again`);
     process.exit(0);
   }
   die(`unknown command\n\n${usage}`);

@@ -272,17 +272,32 @@ fi
 # rather than a borrowed one. A bg process is recognised by $CLAUDE_JOB_DIR, which only
 # those carry, with no $TMUX; the session-kind variable is visible in the process's
 # environment but is not passed to its hooks.
-FROM=""
+#   THE SAME CONVERSATION, MOVED, KEEPS ITS OWN NAME. Claude Code also moves a conversation
+# into the daemon WITHOUT a new id: one waiting out a usage limit is moved there with its
+# transcript and its id unchanged (the transcript says "this session moved to the
+# background", and its later entries carry sessionKind "bg"). There is no predecessor to find
+# then, so the search below found none, and every event of that conversation wrote a record
+# naming no socket and no slot: the reply relay, the Telegram mark and the ledger all route on
+# those, so the owner's question was answered into nothing. But this conversation's own record
+# is there, under this id, written by its own process from its own pane before the move, and
+# it says exactly who it is. Only a record with no `continued_from`, a socket and a slot, and
+# no `nested_under` counts: a fresh spare or `claude --bg` from a shell has no record under its
+# id, so it still borrows nothing, and the inherited socket and slot are still never read.
+FROM=""; _OWN=""
 if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -z "${TMUX:-}" ]; then
   _env="${SOCK:-}/${SLOT:-}"
   SOCK=""; SLOT=""; PANE=""
   if [ -f "$FLEET_DIR/$SESSION.json" ]; then
-    IFS=$'\x1f' read -r FROM SOCK SLOT PANE < <(jq -r \
-      '[(.continued_from // ""), (.sock // ""), (.slot // ""), (.pane // "")] | join("\u001f")' \
+    IFS=$'\x1f' read -r FROM SOCK SLOT PANE _nest < <(jq -r \
+      '[(.continued_from // ""), (.sock // ""), (.slot // ""), (.pane // ""), (.nested_under // "" | tostring)] | join("\u001f")' \
       "$FLEET_DIR/$SESSION.json" 2>/dev/null)
-    [ -n "$FROM" ] || { SOCK=""; SLOT=""; PANE=""; }
+    if [ -z "$FROM" ] && [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -z "$_nest" ]; then
+      _OWN=1
+      _dbg "bg $EVENT $SESSION: moved under its own id, keeps $SOCK/$SLOT from its own record (env said $_env)"
+    elif [ -z "$FROM" ]; then SOCK=""; SLOT=""; PANE=""
+    fi
   fi
-  if [ -z "$FROM" ] && [ -n "$CWD" ]; then
+  if [ -z "$FROM" ] && [ -z "$_OWN" ] && [ -n "$CWD" ]; then
     # Candidates are the records for this checkout only; each one's transcript is asked
     # whether it was continued in THIS id. The tail, not the file: transcripts here run to
     # 100MB+, and the line is written at the hand-off with only bookkeeping lines after it.

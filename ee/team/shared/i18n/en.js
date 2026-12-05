@@ -344,8 +344,6 @@ export default {
   'project.me': 'me',
   // ── session ──
   'sess.actions.one': '1 action',
-  'sess.attaching.one': 'Here is a file for you.',
-  'sess.attached.one': 'Attached file (open it from this path)',
   'sess.ownerOf': 'Owner of this session',
   'sess.othersTyping': 'are typing in this session…',
   'sess.othersTyping.one': 'is typing in this session…',

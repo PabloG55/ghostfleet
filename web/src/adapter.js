@@ -51,6 +51,14 @@ function assertFor(purpose) {
   return pk.freshReady() ? pk.freshNow(purpose) : pk.fresh(purpose);
 }
 
+// A passkey for an action the server will not take on local trust alone. With none enrolled here
+// there is nothing to touch, and the server's refusal says where the action can be done instead.
+function passkeyFor(purpose) {
+  if (pk.available() && pk.registered()) return pk.freshReady() ? pk.freshNow(purpose) : pk.fresh(purpose);
+  if (api.localTrusted() || pk.bypassAllowed()) return Promise.resolve(null);
+  return Promise.reject(new Error(t('lock.noPasskey', { why: pk.unavailableReason() || t('lock.enrolHint') })));
+}
+
 // Sessions as the shared Board and map draw them: name, status, the time of its last activity,
 // and whether it is the lead.
 //   ASLEEP AND LOST ARE FLAGS on a card, beside a status that is only what the session last was
@@ -202,6 +210,9 @@ export function phoneAdapter({ lock, go, place }) {
     connect: {
       list: () => guard(api.connectApps()),
       revoke: (id, host) => guard(api.connectRevoke(id, host)),
+      // ON asks for the passkey first, inside the tap that confirmed it (WebKit, assertFor); the
+      // server takes nothing less, so here even local trust touches one when one is enrolled.
+      approveSignin: async (id, on) => guard(api.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null)),
     },
     // The queue, held items, screen reviews, sign-ins, stacks, search and automations: web/ui's
     // members over the same api.js and passkey.js (adapter-extras.js; hasPeople: false keeps the

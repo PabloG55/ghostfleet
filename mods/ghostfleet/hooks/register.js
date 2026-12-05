@@ -65,7 +65,7 @@ import {
 import { PEEK_WINDOW } from './peek-window.js'
 import {
   spoolOf, entryId, waiting, staleReceipts, replyOf, replyMarker, armedMarker, isTurnOf,
-  commandOf, failureOf, headOf,
+  commandOf, failureOf, headOf, hostRefusal,
 } from './handoff.js'
 
 // ── the record ──────────────────────────────────────────────────────────────
@@ -446,8 +446,28 @@ async function onInbox($) { return runFleet($, 'fleet-inbox') }
 //
 // Fails open like the rest: a section that never claims costs the sender its window,
 // then the paste it would have made anyway.
+//
+// A PROCESS WITH NO SESSION TO SUBMIT INTO NEVER SAYS IT DELIVERS. Claude Code moves a session
+// that waits out a usage limit into its background daemon, and this mod then loads in that
+// daemon's host (a `bg-spare`): it writes the record and its heartbeat like any other, so
+// fleet-send took it for a target and handed it the fleet's wake, a lead's dispatch, the
+// phone's words and Telegram's — and every `$.prompt.submit` was refused by the host, because
+// no session is bound in that process. The refusal went into a receipt, fleet-send reported
+// "not delivered", and the Telegram daemon dropped the owner's message. Typing into the pane
+// still reached the conversation all along. So the host is asked at the start whether it has
+// a session bound (sessionUnbound: the plugin API offers nothing that says "background", and
+// `$.session.info()` names no host or mode), and a process that has none writes no `.ready`
+// and no `.drafts`: the senders paste, as for a session with no mod. One that only finds out
+// at a submit takes both back, receipts the prompt `submitted: false`, and refuses whatever
+// else is already waiting the same way, so each sender pastes at once instead of waiting out
+// its window; nothing was submitted, so nothing can arrive twice. The host is asked again now
+// and then (REPROBE_MS), so a process that only lacked a session at its start begins
+// delivering once it has one.
 
 const POLL_MS = 500
+// How often a process with no session bound asks again whether it has one.
+const REPROBE_MS = 10_000
+const UNBOUND_WHY = 'this process has no session to submit into (Claude Code hosts the conversation in the background); type into its pane instead'
 // How long a claimed prompt may take to reach its turn.start before it is written off: the
 // engine runs it "once idle", and a person's own turn can put that off.
 const START_MS = 120_000
@@ -468,9 +488,56 @@ let claiming = false
 let poll = null
 let spool = ''
 let deliverSid = ''
+let unbound = false                        // the host has no session to submit into (see above)
+let probedAt = 0
 
 const runBounded = ($, argv, ms = IO_MS) =>
   bounded($, $.process.run(argv, { timeoutMs: ms }), ms + 500, null)
+
+// Whether this process has no session bound, as the host's own gate answers it: `$.command.list`
+// is refused by exactly the check that refuses `$.prompt.submit`, and takes nothing and changes
+// nothing. Only a HooksError counts; an answer, another error, or no answer within the bound is
+// "a session is bound", which is what this section assumed before it asked.
+//   TWO PROCESSES FAIL IT, AND IT IS THE SAME CHECK IN BOTH. A conversation moved to the
+// background leaves two mods for one slot: the background host's, and the one in the REPL that
+// handed it off, whose pane is now only the screen for that host. That REPL still has a UI, so
+// it could look as if a command list would answer there. It does not. Read in the shipped
+// 2.1.336: both ops go through one gate, which asks the process for its bound session and
+// nothing else. `$.command.list` is that gate followed by the bound session's own commands,
+// never the screen's. The REPL drops its binding when its screen gives the conversation away
+// (seen live: its submit refused in the gate's own words, behind a `.ready` weeks older than
+// the hand-off), and no hook says so (no session.end: its record goes on beating). So a submit
+// refused for want of a session there is confirmed here too. A bound session whose submit
+// failed for another reason passes the gate, and keeps its `.ready`.
+async function sessionUnbound($) {
+  const asked = Promise.resolve().then(() => $.command.list()).then(() => false, err => hostRefusal(err))
+  return (await bounded($, asked, IO_MS, false)) === true
+}
+
+// Takes back `.ready` and `.drafts`, each only while it still names this process: a file another
+// process of this conversation wrote is that one's to withdraw.
+async function withdraw($, dir) {
+  if (!dir) return
+  for (const name of ['.ready', '.drafts']) {
+    const who = await bounded($, $.fs.read(`${dir}/${name}`), IO_MS, null)
+    if (typeof who === 'string' && Number(who.trim()) === pid) await runBounded($, ['rm', '-f', `${dir}/${name}`])
+  }
+}
+
+async function advertise($, dir) {
+  await writeSpool($, dir, '.ready', `${pid}\n`)
+  await writeSpool($, dir, '.drafts', `${pid}\n`)
+}
+
+// Asked again while unbound, at most every REPROBE_MS: bound now, it delivers from here on.
+async function reprobe($) {
+  const nowMs = await $.clock.now()
+  if (nowMs - probedAt < REPROBE_MS) return
+  probedAt = nowMs
+  if (await sessionUnbound($)) return
+  unbound = false
+  await advertise($, spool)
+}
 
 async function writeSpool($, dir, name, text) {
   const tmp = `${dir}/.${name}.tmp`
@@ -514,6 +581,7 @@ async function deliverTick($) {
   if (claiming || pending || turnRunning || !spool) return
   claiming = true
   try {
+    if (unbound) await reprobe($)
     const entries = await bounded($, $.fs.list(spool), IO_MS, null)
     if (!entries) return
     await answerDrafts($, entries)
@@ -527,6 +595,12 @@ async function deliverTick($) {
     const entry = await readRecord($, `${spool}/${id}.taken`)
     if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) {
       await receipt($, id, { error: 'unreadable entry' })
+      return
+    }
+    // Handed over before `.ready` was taken back: claimed only to be handed straight back,
+    // so its sender pastes it now rather than after its claim window.
+    if (unbound) {
+      await receipt($, id, { error: UNBOUND_WHY, submitted: false, head: headOf(entry.text) })
       return
     }
     const cmd = commandOf(entry.text)
@@ -582,7 +656,18 @@ async function deliverTick($) {
         if (d && pending?.id === id) { await lost(); pending = null; await receipt($, id, { ...d, head: headOf(entry.text) }) }
         else if (cmd && pending?.id === id) await ranAlone()
       },
-      async err => { if (pending?.id === id) { await lost(); pending = null; await receipt($, id, { error: String(err?.message || err), head: headOf(entry.text) }) } })
+      async err => {
+        if (pending?.id !== id) return
+        // The host refused it at its gate because no session is bound here: the advertisement
+        // goes before the receipt does, so the sender that reads this receipt and pastes, and
+        // the next one, already find no `.ready`. `pending` is held until then, so no tick
+        // claims another prompt into the same refusal meanwhile.
+        const none = hostRefusal(err) && (await sessionUnbound($))
+        if (pending?.id !== id) return
+        if (none) { unbound = true; probedAt = await $.clock.now(); await withdraw($, spool) }
+        await lost(); pending = null
+        await receipt($, id, { error: String(err?.message || err), ...(none ? { submitted: false } : {}), head: headOf(entry.text) })
+      })
   } finally {
     claiming = false
   }
@@ -707,8 +792,16 @@ async function deliveryStart($) {
     pending = null
     turnRunning = false
     if (sent.length) await resumeSent($, dir, sent)
-    await writeSpool($, dir, '.ready', `${pid}\n`)
-    await writeSpool($, dir, '.drafts', `${pid}\n`)
+    // Asked before anything is advertised: a process the host gave no session (a background
+    // host) would otherwise be handed every prompt only to refuse it. One that has none AND
+    // finds its own pid in `.ready` takes it back: that is a process whose hooks started again
+    // after it handed its conversation off (a reload in the REPL that is now only the screen
+    // for the background host), and the `.ready` its first start wrote would go on drawing
+    // every send into a claim it can only hand back.
+    unbound = await sessionUnbound($)
+    probedAt = await $.clock.now()
+    if (!unbound) await advertise($, dir)
+    else await withdraw($, dir)
     if (poll) poll.cancel()
     poll = $.clock.every(POLL_MS, () => { void deliverTick($) })
   })(), IO_MS * 6, null)
@@ -738,12 +831,15 @@ const clampCursor = (c, text) => {
   return Number.isInteger(n) && n >= 0 && n <= text.length ? n : text.length
 }
 
+// A process with no session bound has no box to read or fill (`$.prompt.read` is not refused
+// there, so it would answer for a box that is not the conversation's): a request that reached
+// it before `.drafts` was taken back is answered with why, never with an empty box.
 async function answerDraftRead($, id) {
-  const box = await bounded($, $.prompt.read(), IO_MS, null)
+  const box = unbound ? null : await bounded($, $.prompt.read(), IO_MS, null)
   await runBounded($, ['rm', '-f', `${spool}/${id}.draftq`])
   const out = box && typeof box.text === 'string'
     ? { text: box.text, cursor: clampCursor(box.cursor, box.text) }
-    : { error: 'the prompt box could not be read' }
+    : { error: unbound ? UNBOUND_WHY : 'the prompt box could not be read' }
   await writeSpool($, spool, `${id}.draft`, JSON.stringify(out))
 }
 
@@ -752,6 +848,7 @@ async function answerDraftFill($, id) {
   await runBounded($, ['rm', '-f', `${spool}/${id}.fillq`])
   const answer = out => writeSpool($, spool, `${id}.filled`, JSON.stringify(out))
   if (!req || typeof req.text !== 'string' || !req.text) return answer({ isFilled: false, why: 'unreadable request' })
+  if (unbound) return answer({ isFilled: false, why: UNBOUND_WHY })
   const before = await bounded($, $.prompt.read(), IO_MS, null)
   if (!before || typeof before.text !== 'string') return answer({ isFilled: false, why: 'the prompt box could not be read' })
   // Asked twice (a retried wake), the second finds its own words there: that is a success.

@@ -80,6 +80,7 @@ its command-line face, called from:
 | `fleet-know forget` | `forget`, a tombstone naming the event it covers, and nothing of its text |
 | `fleet-know rule add` · `accept` · `close` · `share-from` | `rule`, `rule.accept`, `rule.close`, `rule.share` |
 | `fleet-know fact`, and the pairing sync when a peer's state moves | `fact` |
+| `fleet-serve`'s connect dispatcher (`lib/connect-approve.mjs`) | `connect.approve`: a connected app's MCP sign-in prompt answered under its switch, with the connection, app, client, server, turn and time ([CONNECT.md §11](CONNECT.md#the-sign-in-prompt)) |
 | every read · the briefing · `PreCompact` | `know.read`, `know.brief`, `session.compact`: notes the memory keeps about itself, never folded (see [Reads are visible](#reads-are-visible)) |
 | the inferred pass (layer 3) | `decision` marked `inferred` |
 | `fleet-know backfill` | `pr.open`, `pr.merge`, `request.open`, `request.state`, `decision`, `spawn`, `retire`, `commit`, each at the source's own time and marked `src.via: backfill` (see [Backfill](#backfill)) |
@@ -166,7 +167,8 @@ most 600 tokens per finished turn while on.
 | `fleet-know <project>` | the one-page brief above: what it is; where it stands (live sessions, open branches and PRs, the last deploy); what is open (ledger items, PRs waiting on review); recent decisions with their source. `<project>` may be `name`, `name@machine` or `name/profile` |
 | `fleet-know waiting` | everything waiting on the owner, every project and machine |
 | `fleet-know touched <path>` | the sessions that touched a file, on which branch, and the PRs that work went into |
-| `fleet-know find <text…>` | searches the **raw events**, not only the graph |
+| `fleet-know find <text…>` | searches the **raw events**, not only the graph; when the words are thin, by meaning too (see [Searching by meaning](#searching-by-meaning)) |
+| `fleet-know find --semantic <text…>` · `fleet-know index` | by meaning only, ranked; embed everything not embedded yet |
 | `fleet-know rule list [<project>]` | the rules that apply there, most specific first, and the proposals nobody has accepted (see [Rules](#rules)) |
 | `fleet-know fact <project> <key>` | one keyed fact, or `not recorded` (see [Closing a fact](#closing-a-fact)) |
 | `fleet-know history <project> [--since <date>] [--until <date>]` | what happened to it, one line each, newest last, grouped by day (see [History](#history)) |
@@ -175,7 +177,7 @@ most 600 tokens per finished turn while on.
 | `--at <time>` · `--known-at <time>` · `--json` · `--no-sync` | an instant (ISO, epoch or `3d ago`); data instead of text; skip asking paired machines |
 | `--trusted` | a project page narrowed to what the owner or a lead said (see [Who said it](#who-said-it)) |
 
-The MCP tool **`fleet_know`** is the same reader (`about`, `waiting`, `touched`, `find`, `rules`,
+The MCP tool **`fleet_know`** is the same reader (`about`, `waiting`, `touched`, `find`, `semantic`, `rules`,
 `fact`, `history`, `since`, `until`, `at`, `trusted`, `json`), so a lead restricted to MCP, or a bot answering the owner's messages, asks it the
 same way. Its project argument is `about`, not `project`: everywhere else `project` names the
 fleet to act in, and the memory answers about every fleet and paired machine at once.
@@ -208,6 +210,81 @@ fleet-know decide acme-api "Export stays local" --words "local for now, I want t
 fleet-know fact acme-api deploy.target vercel-production
 fleet-know rule add "Every change lands through a PR, reviewed" --scope profile
 ```
+
+## Searching by meaning
+
+`find` matches words, so a question asked in other words finds nothing even when the answer is
+there: a question in Spanish about a note written in English, or "the payments service" about
+`billing-svc`, whose events say "invoices" and "charges". `find` therefore also searches by meaning,
+with a multilingual embedding model that runs on this machine.
+
+| | |
+|---|---|
+| `fleet-know find <text…>` | words first, as always. When they are **thin** (fewer than 3 events hold every word), the nearest events by meaning follow under `by meaning`, each with its score |
+| `fleet-know find --semantic <text…> [--top <n>]` | meaning only, ranked: the rows `find` returns, plus `score` |
+| `fleet-know index` | embeds every event that has no vector yet; the first run embeds everything already recorded |
+| `fleet-find <folder> <query…> [--top <n>] [--json]` | any folder of markdown, cut at its headings: `path`, `heading`, `line`, `snippet`, `score` |
+| `fleet-find --install` | installs the optional runtime and fetches the model once |
+
+Over MCP it is `fleet_know` with `find` and `semantic: true`. Without `semantic`, `find` falls back
+to meaning the same way the CLI does.
+
+**Local, and optional.**
+- The model is EmbeddingGemma: 300M parameters, the q4 ONNX build, 768 dimensions.
+  - It runs through transformers.js on the CPU, at three threads at most.
+  - The weights are pinned to one revision.
+- Nothing you search is sent anywhere. The network is used once: to fetch the runtime from npm
+  and the weights from Hugging Face.
+- ghostfleet installs and runs exactly as before without it.
+  - Plain `find` answers as it always did.
+  - `--semantic`, `index` and `fleet-find` say in one line how to install it, and exit 3.
+- `fleet-find --install` puts the runtime in `~/.local/share/ghostfleet/semantic`
+  (`CLAUDE_FLEET_SEMANTIC_HOME`).
+- The weights and every index live in `~/.cache/ghostfleet/semantic`
+  (`CLAUDE_FLEET_SEMANTIC_CACHE`; both follow the XDG variables).
+- Neither folder is in any repo. Deleting both is a complete uninstall.
+
+**Thin** means fewer than 3 events hold every word of the question.
+- One or two hits on a several-word question are as likely to be an accident as an answer.
+- Three or more are an answer, and the word matches keep the page to themselves.
+- A fallback row needs a score of at least 0.4. When nothing is that near, the answer is what it
+  always was.
+  - Measured on a memory of ~19.5k texts: questions it holds no answer to scored at most 0.34, and
+    questions it does answer scored 0.51 and above.
+- The fallback embeds at most 256 new texts per query, and says how many it left, so a word
+  search never turns into an index build.
+- `--semantic` has no floor and no limit: it was asked for a ranking.
+
+**Incremental.**
+- Every vector is keyed by a hash of the text it was made from, and a query embeds whatever has
+  no vector yet.
+- Nothing is embedded when an event is written: a hook would have to load a 200 MB model to do it.
+- `fleet-find` re-reads a file when its mtime or size changes, and embeds again only the sections
+  whose text changed. A removed file is dropped.
+- Vectors nothing points at any more are compacted away.
+
+**Which memory** is a switch, not a code change.
+- Set `profiles` in `~/.config/ghostfleet/semantic.json`, e.g. `{"profiles": ["personal"]}`.
+- Or set `CLAUDE_FLEET_SEMANTIC_PROFILES=personal,class`, which overrides the file.
+- With neither set, only the personal profile is searched.
+
+A **work** fleet is never indexed, whatever the switch says. Work events can arrive three ways, so
+three checks keep them out:
+- The work profile's log is never opened.
+- An event whose own profile is work is dropped. This one matters because a paired machine's work
+  fleet is cached inside the personal profile's folder.
+- A paired machine whose label says work is never read.
+
+Naming `work` in the switch is refused, and the answer says so.
+
+**Never read.** `fleet-find` refuses `.mail-work-digest.json` and `.chat-work-digest.json` by name,
+whatever folder it is given. It checks both the file's own name and the name of the file a link
+points at.
+
+**`[private]` stays `[private]`.**
+- A memory row keeps its privacy mode exactly as `find`'s rows do.
+- A markdown section that says `[private]` comes back with `private: true`, and with the mark in
+  the text answer, even when the mark is past the end of the snippet.
 
 ## Who said it
 

@@ -8,6 +8,7 @@ import { Icon } from './icon.jsx';
 import { t, locale, worded } from './i18n.js';
 import { typingIn } from './keys.js';
 import { useKeptReads } from './adapter.jsx';
+import { leaveFrom } from './motion.js';
 
 // The nine statuses, with the TUI's own glyphs (bin/fleet-grid.mjs's STATUS table) and words a
 // person reads without a legend. Plus the two the cards carry as flags. The colour is the
@@ -211,13 +212,18 @@ export function Modal({ title, onClose, children, wide, sheet = false }) {
       if (back?.isConnected && back.getClientRects().length && getComputedStyle(back).visibility !== 'hidden') back.focus({ preventScroll: true });
     };
   }, [sheet]);
+  // HOWEVER IT IS CLOSED, IT LEAVES THE WAY IT CAME (motion.js leaveFrom): its ✕, a tap beside it,
+  // a Cancel or a Save inside it, or the screen that drew it. It is gone from the page at the close,
+  // so the next tap reaches what was under it; only its picture is still going.
+  const scrim = useRef(null);
+  useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape') onClose(); };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [onClose]);
   return (
-    <div class={`scrim${sheet ? ' sheet-scrim' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div ref={scrim} class={`scrim${sheet ? ' sheet-scrim' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} class={`modal${wide ? ' wide' : ''}${sheet ? ' sheet' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={sheet ? -1 : undefined}>
         <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} onClick={onClose}><Icon name="close" /></button></header>
         {children}

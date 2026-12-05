@@ -5,7 +5,7 @@
 // is missing draws nothing, so an app without push notifications has no push section rather than
 // a disabled one. The people in either page (who did it, the team, a password) are the app's
 // slots: the phone has no people, so its slots draw nothing.
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
 import { ConnectSettings } from './connect.jsx';
 import { useKept, BackLink } from './back.jsx';
@@ -18,6 +18,7 @@ import { Icon } from './icon.jsx';
 import { Led } from './fleet.jsx';
 import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
 import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
+import { reduced } from './motion.js';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
@@ -213,6 +214,84 @@ function AppMode({ fleet }) {
   );
 }
 
+// SETTINGS IS A PAGE, at a desk as on a phone (ui-design edit-surfaces: many sections, linked by
+// #/settings and the `,` key, a place people come back to; and it opens dialogs of its own — an
+// app to connect, a revoke to confirm — which a Settings dialog would stack on top of itself).
+// At a desk it is a composed page rather than a column against the sidebar: centred in the
+// main area, and wide enough (ui.css .settings-grid) to hold an index of its sections beside them.
+//   The index is read from the panels as drawn, since an app adds sections of its own (the
+// `settingsPeople` slot, and more later) and a section shows only where the backend has it. A
+// tap scrolls the page to that section; the one being read is marked as the page scrolls.
+//   A TAP MARKS WHAT WAS TAPPED, and the scroll does not get a say until the person scrolls.
+// The page is shorter than its index at a desk: five of the eight sections cannot be brought to
+// the top, so a tap on one of them ends at the foot of the page, where "the end marks the last
+// section" said About to a tap on Notifications. And the scroll a tap starts is the page's, so
+// the marking by position also ran under it, row after row, and stopped wherever the scroll
+// did. Where that is was not even the tap's to decide: the Connected apps panel above grows by
+// a sixth of the page when its read lands, which on a slow machine is while the page is still
+// moving, and the scroll then stops at the old foot with Connected apps marked (seen on a CI
+// runner). So the tapped section is held until the person moves the page themselves (a wheel,
+// a finger, the scrollbar, a key), and until they do anything at all, a page that changes height
+// is taken back to it. Then the scroll decides again, and the very end marks the last section.
+const editable = (n) => !!n?.closest?.('input, textarea, select, [contenteditable]');
+function SettingsIndex({ body }) {
+  const [secs, setSecs] = useState([]);
+  const [on, setOn] = useState(0);
+  const pick = useRef(null);
+  const aim = useRef(null);
+  const panels = () => [...(body.current?.querySelectorAll(':scope > section.panel') || [])];
+  const go = (i) => {
+    const p = panels()[i];
+    if (!p) return;
+    pick.current = aim.current = p;
+    setOn(i);
+    p.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+  };
+  useLayoutEffect(() => {
+    const box = body.current;
+    if (!box) return undefined;
+    const main = box.closest('.main');
+    const spy = () => {
+      const ps = panels();
+      if (pick.current?.isConnected) { setOn(Math.max(0, ps.indexOf(pick.current))); return; }
+      const top = (main?.getBoundingClientRect().top || 0) + 80;
+      let i = 0;
+      ps.forEach((p, j) => { if (p.getBoundingClientRect().top <= top) i = j; });
+      const max = main ? main.scrollHeight - main.clientHeight : 0;
+      if (max > 2 && main.scrollTop >= max - 2) i = ps.length - 1;
+      setOn(i);
+    };
+    const read = () => {
+      const got = panels().map(p => (p.querySelector(':scope > h2, :scope > .row:first-child h2')?.textContent || '').trim());
+      setSecs(was => (was.length === got.length && was.every((x, i) => x === got[i]) ? was : got));
+      spy();
+    };
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(box, { childList: true, subtree: true, characterData: true });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (aim.current?.isConnected) aim.current.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+    });
+    ro?.observe(box);
+    // anything the person does ends the aim; only moving the page themselves ends the pick
+    const act = (e) => {
+      aim.current = null;
+      const moves = e.type === 'wheel' || e.type === 'touchmove' || (e.type === 'pointerdown' && e.target === main)
+        || (e.type === 'keydown' && !editable(e.target));
+      if (moves && pick.current) { pick.current = null; spy(); }
+    };
+    const ls = [['scroll', spy, main], ['wheel', act, main], ['touchmove', act, main], ['pointerdown', act, main], ['keydown', act, window]];
+    for (const [t, f, at] of ls) at?.addEventListener(t, f, { passive: true });
+    return () => { mo.disconnect(); ro?.disconnect(); for (const [t, f, at] of ls) at?.removeEventListener(t, f, { passive: true }); };
+  }, []);
+  if (secs.length < 2) return <nav class="settings-index" aria-label={t('settings.sections')} />;
+  return (
+    <nav class="settings-index" aria-label={t('settings.sections')}>
+      {secs.map((x, i) => <button key={i} type="button" class={i === on ? 'on' : ''} aria-current={i === on ? 'true' : undefined} onClick={() => go(i)}>{x}</button>)}
+    </nav>
+  );
+}
+
 export function Settings() {
   const fleet = useFleet();
   const s = fleet.settings || {};
@@ -223,29 +302,34 @@ export function Settings() {
   // and a mode), and the secrets are "Keys", said without sessions or profiles. Switching back to
   // Ghostfleet, above, brings all of it back.
   const only = useUiMode(fleet).mode === 'ghosts';
-  const machine = only ? null : <>
-    {s.hosts ? <Hosts part={s.hosts} /> : null}
-    {s.device ? <Device part={s.device} /> : null}
-    {s.connection ? <Connection part={s.connection} /> : null}
-  </>;
+  const body = useRef(null);
   return (
-    <div class="page narrow">
+    <div class="page settings">
       {/* Ghosts-only has no sidebar on a desk (app.jsx), so the way back is here. */}
       {only ? <BackLink parent="/ghosts" /> : null}
       <header class="page-head"><div><h1>{t('settings.title')}</h1></div></header>
-      <section class="panel">
-        <h2>{t('settings.language')}</h2>
-        <Select label={t('settings.languageHint')} labelClass="muted" value={lang()}
-                options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
-                onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
-      </section>
-      {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
-      {people()}
-      {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
-      {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
-      {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
-      {machine}
-      {s.about && !only ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+      <div class="settings-grid">
+        <SettingsIndex body={body} />
+        <div class="settings-body" ref={body}>
+          <section class="panel">
+            <h2>{t('settings.language')}</h2>
+            <Select label={t('settings.languageHint')} labelClass="muted" value={lang()}
+                    options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
+                    onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
+          </section>
+          {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
+          {people()}
+          {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+          {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
+          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
+          {only ? null : <>
+            {s.hosts ? <Hosts part={s.hosts} /> : null}
+            {s.device ? <Device part={s.device} /> : null}
+            {s.connection ? <Connection part={s.connection} /> : null}
+            {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+          </>}
+        </div>
+      </div>
     </div>
   );
 }

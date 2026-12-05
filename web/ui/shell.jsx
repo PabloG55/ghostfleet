@@ -14,7 +14,7 @@
 // `close` shuts the phone's drawer (a link inside it has been followed); `open` opens it.
 // The frame also mounts the keyboard (keyboard.jsx), so every page has the desk's keys.
 import { Fragment, createContext } from 'preact';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { Logo, Toasts } from './ui.jsx';
 import { VoiceSetup } from './voicesetup.jsx';
 import { SecretRequests } from './secrets.jsx';
@@ -24,7 +24,8 @@ import { topLight } from './lights.js';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import { DeskKeys } from './keyboard.jsx';
-import { startHistory, arrive, go } from './history.js';
+import { startHistory, arrive, go, intentOf } from './history.js';
+import { move, navKind } from './motion.js';
 
 // The routes the shared screens link to. An app adds its own views beside them. `tool` is a
 // project's Terminal or Editor tab (terminal.jsx), after the project's or a session's address.
@@ -55,8 +56,16 @@ export function useHashRoute(parse, canonical = (h) => h) {
   // to nobody, and the page went on drawing what was read first while the address said otherwise.
   // Whatever the address is by now is read once more.
   const [first] = useState(() => location.hash);
+  // A CHANGE OF SCREEN IS DRAWN AS ONE (motion.js): pushed or popped at a phone's width, the pane
+  // settling at a desk's. The route is read and the history told at once; only the drawing is
+  // handed to the transition, which draws it on the next frame.
+  const at = useRef(r);
   useEffect(() => {
-    const f = () => { const v = read(); arrive(); setR(v); };
+    const f = () => {
+      const v = read(), kind = navKind(at.current, v, intentOf());
+      at.current = v;
+      move(kind, () => { arrive(); setR(v); });
+    };
     addEventListener('hashchange', f);
     if (location.hash !== first) f();
     return () => removeEventListener('hashchange', f);

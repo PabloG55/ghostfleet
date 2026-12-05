@@ -558,12 +558,15 @@ function turnTarget() {
 // video NOTE (`note`) never folds either, into any turn, the owner's own Telegram turn included:
 // it waits for the running one to end, and the owner is told what it waits behind, the same
 // notice as a message to a desk turn.
-async function submitTurn(t, body, address, isVoice = false, note = false) {
+// `since`: when a message the session could not take at first (HELD, below) was sent, so the
+// turn it starts reads it as words from then, not as something just said.
+async function submitTurn(t, body, address, isVoice = false, note = false, since = 0) {
   const probe = (await run('fleet-send', ['-s', t.sock, '--would-queue', t.session], envFor(t), 15000)).out.trim().split('\n').pop();
   const rt = (() => { try { return fs.readFileSync(path.join(t.fleetDir, `${t.sock}.${t.session}.reply-to`), 'utf8').split('\x1f')[1]; } catch { return ''; } })();
-  const fold = !isVoice && !note && !voice.isVoice(rt) && probe === 'working' && fs.existsSync(path.join(t.fleetDir, `${t.sock}.${t.session}.telegram`));
+  const fold = !since && !isVoice && !note && !voice.isVoice(rt) && probe === 'working' && fs.existsSync(path.join(t.fleetDir, `${t.sock}.${t.session}.telegram`));
   const behind = !fold && ['working', 'need-you', 'backlog'].includes(probe);
-  const prompt = redact(`[telegram] ${behind ? '(sent while an earlier turn was running, and held until it ended)\n' : ''}${body}`);
+  const held = since ? `(sent at ${clock(since)}, and held until this session could take it)\n` : '';
+  const prompt = redact(`[telegram] ${held}${behind ? '(sent while an earlier turn was running, and held until it ended)\n' : ''}${body}`);
   // Check again after the asynchronous probe, immediately before handing off.
   const w = wiring(t);
   if (!w.ok) throw new Refused(`${w.why}. At the desk: ${w.fix}`);
@@ -664,25 +667,139 @@ async function deliver(msgs, sec) {
   // when a turn is interrupted and never answers. A batch is answered as a reply to its last
   // message, and spoken if any message in it was a voice note.
   const reply = ackFor(sec, id);
-  let result;
-  try { result = await submitTurn(t, body, `${spoken ? 'v' : 'm'}${id}`, false, note); }
-  catch (e) { return reply(`Not delivered — ${e.message}.`); }
-  const { r, probe, prompt, fold, behind } = result;
-  if (r.code !== 0) {
-    log(`not delivered to ${t.session}: exit ${r.code}`);
-    return reply(`Not delivered to ${t.session} — ${r.out.split('\n').map((l) => l.replace(/^fleet-send:\s*/, '')).filter(Boolean).slice(0, 2).join(' — ') || `fleet-send exited ${r.code}`}`);
+  const h = { to: { project: t.sock, session: t.session }, body, address: `${spoken ? 'v' : 'm'}${id}`, note, id, n: parts.length, since: Date.now(), tries: 0, next: 0 };
+  // Never ahead of one held for the same session: it goes after them, in the order sent.
+  const ahead = heldList().filter((x) => sameTo(x, h)).length;
+  if (ahead) {
+    h.held = true;
+    state.held = [...heldList(), h];
+    saveState();
+    log(`held behind ${ahead} for ${t.name}/${t.session}`);
+    return reply(`Held: ${ahead === 1 ? 'an earlier message' : `${ahead} earlier messages`} to ${t.session} could not be delivered yet. This goes after ${ahead === 1 ? 'it' : 'them'}, in order, and you will hear when it lands.`);
   }
+  const res = await attempt(h, t, sec);
+  if (res.done) return;
+  h.held = true; h.tries = 1; h.next = Date.now() + stepAfter(1); h.why = res.why;
+  state.held = [...heldList(), h];
+  saveState();
+  log(`held for ${t.name}/${t.session}: ${res.why}`);
+  reply(`Held: not delivered to ${t.session} yet — ${res.why}. I will keep trying for up to ${hours(HOLD_CAP_S)} and tell you when it lands.`);
+}
+
+// ── HELD: a message the session could not take yet ───────────────────────────────────────────
+// A session Claude Code moved to its background daemon after a usage limit refused every
+// message from here, and each was answered "Not delivered" and dropped: the owner's words,
+// gone, over a session that took them a few minutes later by hand. A refusal is not the end of
+// a message any more. It is kept in the state file — the only copy, Telegram has forgotten it —
+// and tried again 30 s later, then 2 min, then every 10 min, for up to six hours: past a
+// five-hour usage window, and short of a day-old instruction landing as if it were new (a
+// message that lands says when it was sent, all the same). The owner is told once that it is
+// held, and again when it lands or is given up.
+//   ONLY WHAT CAN PASS IS HELD. A fleet the projects list no longer has, or a session that is
+// neither running nor asleep (a send wakes a sleeping one), cannot take it however long it
+// waits, so it is answered with why at once. That is decided from the fleet's state — the
+// projects list, tmux, the asleep marker — and never from fleet-send's words. A refusal by the
+// tool guard's wiring is still answered as before: it is the owner's to fix at the desk.
+//   IN ORDER. One held for a session holds everything after it for that session, so a later
+// message never lands ahead of an earlier one; only the oldest is tried, and when it lands the
+// next one goes at once. A fleet-send killed by its own timeout counts as a failure that can
+// pass, so in that one case a message can arrive twice; one lost is the failure this exists to
+// stop. GHOSTFLEET_TELEGRAM_HOLD_STEPS (seconds, comma-separated) and _HOLD_CAP are for tests.
+const HOLD_STEPS_S = (() => {
+  const v = String(process.env.GHOSTFLEET_TELEGRAM_HOLD_STEPS || '').split(',').map(Number).filter((n) => n > 0);
+  return v.length ? v : [30, 120, 600];
+})();
+const HOLD_CAP_S = Number(process.env.GHOSTFLEET_TELEGRAM_HOLD_CAP) > 0 ? Number(process.env.GHOSTFLEET_TELEGRAM_HOLD_CAP) : 6 * 3600;
+const stepAfter = (tries) => HOLD_STEPS_S[Math.min(Math.max(1, tries), HOLD_STEPS_S.length) - 1] * 1000;
+const hours = (s) => (s >= 3600 ? `${Math.round(s / 360) / 10} h` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const heldList = () => (Array.isArray(state.held) ? state.held : []);
+const sameTo = (a, b) => a.to.project === b.to.project && a.to.session === b.to.session;
+const drop = (h) => { state.held = heldList().filter((x) => !(x.id === h.id && x.since === h.since && sameTo(x, h))); saveState(); };
+// When the next held message is due: the oldest for each session, as only that one is tried.
+function heldDue() {
+  let due = Infinity;
+  const seen = [];
+  for (const h of heldList()) {
+    if (seen.some((x) => sameTo(x, h))) continue;
+    seen.push(h);
+    due = Math.min(due, Number(h.next) || 0);
+  }
+  return due;
+}
+// Why it cannot pass, or '' when it can. Only what the fleet itself says: no tmux to ask is not
+// an answer, and a session asleep is woken by the send that reaches it.
+function gone(t) {
+  const r = spawnSync('tmux', ['-L', t.sock, 'has-session', '-t', `=${t.session}`], { env: envFor(t), stdio: 'ignore', timeout: 5000 });
+  if (r.error || r.status === 0) return '';
+  if (fs.existsSync(path.join(t.fleetDir, `${t.sock}.${t.session}.asleep`))) return '';
+  return `there is no session '${t.session}' in ${t.name}`;
+}
+// One try. { done: true } when it landed, or was refused in a way no wait can change (said
+// already); { done: false, why } when it can pass later.
+async function attempt(h, t, sec) {
+  const reply = ackFor(sec, h.id);
+  let result;
+  try { result = await submitTurn(t, h.body, h.address, false, h.note, h.held ? h.since : 0); }
+  catch (e) { reply(`Not delivered — ${e.message}.`); return { done: true }; }
+  const { r } = result;
+  if (r.code === 0) { landed(t, h, result, sec); return { done: true }; }
+  // fleet-send's own words, less its arrow: "→ master (not delivered: <why>)" reads as <why>.
+  const why = r.out.split('\n').map((l) => l.replace(/^fleet-send:\s*/, '').replace(/^→ \S+ \(not delivered: (.*)\)$/, '$1'))
+    .filter(Boolean).slice(0, 2).join(' — ') || `fleet-send exited ${r.code}`;
+  log(`not delivered to ${t.session}: exit ${r.code}`);
+  const no = gone(t);
+  if (no) { reply(`Not delivered to ${t.session} — ${no}.`); return { done: true }; }
+  return { done: false, why };
+}
+function landed(t, h, { r, probe, prompt, fold, behind }, sec) {
+  const reply = ackFor(sec, h.id);
   state.delivered = (state.delivered || 0) + 1;
   const queued = /queued #\d+/.test(r.out);
   const into = /\(into the running turn/.test(r.out);
-  log(`delivered ${prompt.length} chars from ${parts.length} message${parts.length === 1 ? '' : 's'} to ${t.name}/${t.session}${fold ? ' to join its Telegram turn' : behind ? ' with --after-turn' : ''}${into ? ' (into the running turn)' : queued ? ' (queued)' : ''}`);
+  log(`delivered ${prompt.length} chars from ${h.n} message${h.n === 1 ? '' : 's'} to ${t.name}/${t.session}${fold ? ' to join its Telegram turn' : behind ? ' with --after-turn' : ''}${into ? ' (into the running turn)' : queued ? ' (queued)' : ''}${h.tries ? ` after ${h.tries} tr${h.tries === 1 ? 'y' : 'ies'}` : ''}`);
+  const was = h.held ? `Delivered to ${t.session} now (held since ${clock(h.since)}).` : '';
   if (queued) {
     const task = /queued #\d+ behind a question/.test(r.out) || probe === 'need-you' ? '' : redact(taskInHand(t));
-    reply(/queued #\d+ behind a question/.test(r.out) || probe === 'need-you'
+    reply([was, /queued #\d+ behind a question/.test(r.out) || probe === 'need-you'
       ? `${t.session} is stopped on a question at the desk; this runs once that is answered and its turn ends.`
       : task ? `Queued: ${t.session} is finishing "${task}". This runs right after it, and the answer comes then.`
-        : `Queued: ${t.session} is working on something else. This runs right after it, and the answer comes then.`);
-  } else typing(sec);
+        : `Queued: ${t.session} is working on something else. This runs right after it, and the answer comes then.`].filter(Boolean).join(' '));
+  } else if (was) reply(was);
+  else typing(sec);
+}
+// The oldest held message of each session that is due, then the next of that session at once
+// when it lands, until one does not or none is left.
+async function retryHeld(sec) {
+  const tos = [];
+  for (const h of heldList()) if (!tos.some((x) => sameTo({ to: x }, h))) tos.push(h.to);
+  for (const to of tos) {
+    for (;;) {
+      if (stopping) return;
+      const h = heldList().find((x) => sameTo(x, { to }));
+      if (!h || (Number(h.next) || 0) > Date.now()) break;
+      let t;
+      try { t = resolveLink(h.to); }
+      catch (e) {                  // no such fleet: every one held for it is answered, none kept
+        for (const x of heldList().filter((y) => sameTo(y, { to }))) { ackFor(sec, x.id)(`Not delivered — ${e.message}.`); drop(x); }
+        break;
+      }
+      let res;
+      try { res = await attempt(h, t, sec); }
+      catch (e) { res = { done: false, why: e.message }; }
+      if (res.done) { drop(h); continue; }
+      h.tries = (Number(h.tries) || 0) + 1; h.why = res.why;
+      if (Date.now() - (Number(h.since) || 0) >= HOLD_CAP_S * 1000) {
+        log(`gave up on a message held for ${t.name}/${t.session} after ${h.tries} tries`);
+        ackFor(sec, h.id)(`Not delivered to ${t.session} — held since ${clock(h.since)} and still refused after ${hours(HOLD_CAP_S)}: ${res.why}. Send it again once it can take it.`);
+        drop(h);
+        continue;
+      }
+      h.next = Date.now() + stepAfter(h.tries);
+      saveState();
+      break;
+    }
+  }
 }
 
 // A voice note in, its words out. By the owner's own command when one is set (`config
@@ -935,6 +1052,12 @@ async function daemon() {
     state.pending = { first: Number(state.pending.first) || 0, last: Date.now(), updates: kept };
     log(`kept from the last run: ${kept.length} message${kept.length === 1 ? '' : 's'} not handed over yet`);
   } else delete state.pending;
+  // What was held for a session that could not take it (HELD, above): kept, in order, with its
+  // next try where it was.
+  const held = heldList().filter((h) => h && typeof h.body === 'string' && h.to && typeof h.to.project === 'string'
+    && typeof h.to.session === 'string' && Number.isFinite(Number(h.id)));
+  if (held.length) { state.held = held; log(`kept from the last run: ${held.length} message${held.length === 1 ? '' : 's'} held for a session that could not take ${held.length === 1 ? 'it' : 'them'}`); }
+  else delete state.held;
   saveState();
   const bye = () => { if (stopping) return; stopping = true; inflight.abort(); };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);
@@ -950,10 +1073,12 @@ async function daemon() {
     let sec;
     try { sec = secrets(); } catch (e) { setError(e.message); await nap(30000); continue; }
     if (Date.now() >= dueAt()) { await flush(sec); continue; }
+    if (Date.now() >= heldDue()) { await retryHeld(sec).catch((e) => log(`held: ${e.message}`)); continue; }
     try {
       // While a batch is open the poll is only as long as the batch may still wait, so it goes
       // out on time and a message that lands meanwhile still joins it; then the long poll again.
-      const due = dueAt();
+      // A held message waits the same way for its next try.
+      const due = Math.min(dueAt(), heldDue());
       const wait = due === Infinity ? POLL : Math.max(0, Math.min(POLL, Math.ceil((due - Date.now()) / 1000)));
       const ups = await api(sec.token, 'getUpdates', { offset: pollFrom || state.offset || 0, timeout: wait, allowed_updates: ['message'] },
                             { timeout: (wait + 15) * 1000, signal: inflight.signal });
@@ -1160,6 +1285,8 @@ async function status() {
   say(`outbox:      ${waiting} waiting`);
   const held = Array.isArray(st.pending?.updates) ? st.pending.updates.length : 0;
   if (held) say(`held:        ${held} message${held === 1 ? '' : 's'} waiting to go to the session as one`);
+  const kept = Array.isArray(st.held) ? st.held : [];
+  if (kept.length) say(`refused:     ${kept.length} message${kept.length === 1 ? '' : 's'} held for a session that could not take ${kept.length === 1 ? 'it' : 'them'}, tried again until ${hours(HOLD_CAP_S)} after each was sent${kept[0].why ? ` (last: ${redact(String(kept[0].why)).slice(0, 120)})` : ''}`);
   const ears = c.transcribe_cmd ? null : J.voiceStatus();
   say(`transcribe:  ${c.transcribe_cmd ? 'set' : ears.ready ? `whisper.cpp on this machine (${ears.model}${J.vadModel() ? ', with VAD' : ', no VAD model: fleet-jarvis voice --install'})` : 'not set, and no whisper.cpp here (fleet-jarvis voice --install) — voice notes arrive as audio files'}`);
   say(`speak:       ${c.speak_cmd ? 'set' : 'not set — a voice note gets a text answer only'}`);

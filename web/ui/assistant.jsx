@@ -277,6 +277,13 @@ function useAboveComposers(ref) {
     let frame = 0;
     const place = () => {
       frame = 0;
+      // NOT WHILE A SCREEN IS STILL COMING IN (motion.js, html[data-vt-in]): it is moved by a
+      // transform, and its composer with it. Measured then, the button sat 6 px low for good on a
+      // desk, from the composer's place at the start of its settle (2 px above it once it had
+      // risen, not 8), and on a phone it lost the composer altogether while that slid in from the
+      // right. Where it stands already is right for where the composer will stand; it is placed
+      // again as the motion ends.
+      if (document.documentElement.dataset.vtIn) return;
       const d = dock.getBoundingClientRect();
       if (!d.height) return;
       put('--launch-h', `${Math.round(d.height)}px`);
@@ -302,11 +309,12 @@ function useAboveComposers(ref) {
     const vv = globalThis.visualViewport;
     addEventListener('resize', soon);
     addEventListener('scroll', soon, true);
+    addEventListener('screen-still', soon);
     vv?.addEventListener?.('resize', soon);
     place();
     return () => {
       cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect();
-      removeEventListener('resize', soon); removeEventListener('scroll', soon, true);
+      removeEventListener('resize', soon); removeEventListener('scroll', soon, true); removeEventListener('screen-still', soon);
       vv?.removeEventListener?.('resize', soon);
       app.style.removeProperty('--launch-b'); app.style.removeProperty('--launch-h');
     };

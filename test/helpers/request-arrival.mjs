@@ -15,7 +15,14 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
   const count = () => b.evaluate(async a => a === 'phone'
     ? (await import(location.origin + '/api.js')).auditLog().filter(r => r.tool === 'fleet_answer').length
     : window.__answers.length, app);
+  // A press is aimed where the thing STANDS. A sheet rises its own height as it opens (ui.css
+  // sheet-up), so a point read while it rises is below the option by the time the press lands a
+  // round trip later, and the press found nothing. A finger aims at what it sees, in the frame it
+  // touches; this waits for what it aims at to arrive, then reads it.
   const click = async (sel) => {
+    await b.evaluate(s => { const anims = []; for (let n = document.querySelector(s); n; n = n.parentElement)
+      anims.push(...n.getAnimations().filter(a => a.effect?.target === n && a.playState === 'running' && a.effect.getComputedTiming().iterations !== Infinity));
+      return Promise.all(anims.map(a => a.finished.catch(() => {}))).then(() => true); }, sel);
     const p = await b.evaluate(s => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, sel);
     if (!p) return;
     await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...p });

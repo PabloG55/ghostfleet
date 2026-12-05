@@ -8,11 +8,16 @@
 //   <id>.sent     submitted, its turn not seen to start: a restart waits for it, never
 //                 submits it again (register.js, DELIVERY, says why the two are apart)
 //   <id>.done     the receipt: { id, turnId } once its turn started, { id, ran } for a slash
-//                 command that ran without starting one, or { dropped | error }
+//                 command that ran without starting one, or { dropped | error }; an error
+//                 the host raised BEFORE anything was submitted, because this process has no
+//                 session to submit into, also carries `submitted: false` (hostRefusal), and
+//                 fleet-send pastes that prompt at once
 //   <id>.failed   a { dropped | error } receipt nobody read within the hour, kept for
 //                 fleet-inbox to report (lib/handoff-sweep.mjs) rather than cleared
 //   <id>.revoked  fleet-send took it back unclaimed and pasted it instead
-//   .ready        the pid of the mod process that delivers from here
+//   .ready        the pid of the mod process that delivers from here: never written by one
+//                 whose host has no session to submit into, and taken back by one that finds
+//                 out it has none (hostRefusal)
 //
 // THE DRAFT, beside the prompts and never mistaken for one (`waiting` takes only .json), for
 // bin/fleet-hibernate through lib/draft-relay.mjs: a session put to sleep with something typed
@@ -97,6 +102,21 @@ export function isTurnOf(pending, text) {
   const args = tag(text, 'command-args')
   return args === null || args.trim() === String(c.args).trim()
 }
+
+// A HOST THAT HAS NO SESSION TO SUBMIT INTO. Claude Code can move a conversation into its
+// background daemon (it does so on its own to a session that waits out a usage limit), and the
+// mod then loads in a host process where the plugin API's session-bound ops are refused before
+// they do anything: `$.prompt.submit`, `$.command.run`, `$.command.list`, `$.command.register`
+// and others all throw the host's HooksError ("... is not available in this mode: no session is
+// bound in this process"). Measured on 2.1.336: the error carries no code, and across the
+// plugin boundary only its name and message survive, so the NAME is the shape there is to read.
+// The message is the host's own sentence and never holds the prompt, but a name alone is
+// shared by every HooksError (a bad argument, a held turn), so register.js asks the host a
+// second time, through `$.command.list()`, which takes nothing and changes nothing: refused
+// with the same name there too, there is no session in this process, whatever was submitted.
+//   Nothing was submitted (the host's gate comes first), so the prompt is whole and the sender
+// may paste it: the receipt says so as a field, never in words a prompt could carry.
+export const hostRefusal = err => Boolean(err && typeof err === 'object' && err.name === 'HooksError')
 
 // A receipt that says the prompt went nowhere: its words, or null for one that delivered.
 export function failureOf(r) {

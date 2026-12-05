@@ -33,6 +33,7 @@ which is what keeps a long-running or restarted lead from getting lost:
 | record what you heard (as a worker) | `fleet-ack "<one line>" --from "<decisions>"` |
 | **where a project stands**, what it is, what was decided — any profile, any paired machine | `fleet-know <project>` (MCP `fleet_know`) — read it before reading files; `fleet-know waiting` for everything on the owner |
 | **standing rules**, and closing what stopped being true | `fleet-know rule add\|list\|close\|accept`, `fleet-know decide … --supersedes <id>`, `fleet-know fact <project> <key> <value>` (MCP `fleet_know`: `rules`, `fact`) — a worker's rule is a proposal until a lead accepts it |
+| **something said in other words**: the memory, or a folder of notes, by meaning | `fleet-know find <words>` falls back to meaning when the words are thin; `fleet-know find --semantic <words>` (MCP `fleet_know`: `find`, `semantic: true`); `fleet-find <folder> <query>` for markdown. Local and optional: `fleet-find --install` |
 | **what happened to a project**, in order, with who said what | `fleet-know history <project> [--since <date>] [--until <date>]` (MCP `fleet_know`: `history`, `since`, `until`) |
 | live sessions + status | `fleet-list` |
 | who needs you / what **finished** (drains since last look) | `fleet-inbox` — also names finished workers to `fleet-stop --reclaim` |
