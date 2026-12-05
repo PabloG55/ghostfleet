@@ -2,7 +2,7 @@
 // suite's "connected apps: turns queue and reply" group, and the few store writes its rows need.
 //
 // The server is the dispatcher bin/fleet-serve.mjs puts in front of these handlers, cut down to
-// what the turn routes use: the bearer checked by the real lib/connect-auth.mjs (no token, 401
+// what the turn routes use, plus the photo route a turn's attachments come from (lib/connect-media.mjs): the bearer checked by the real lib/connect-auth.mjs (no token, 401
 // auth_revoked), the route matched, the body read, and a request that goes away aborting its
 // long-poll. Everything after that is the module's own code, unchanged. It runs under the
 // suite's scratch HOME and GHOSTFLEET_CONNECT_DIR, so the projects it resolves and the tokens
@@ -29,12 +29,14 @@ import { fileURLToPath } from 'node:url';
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'lib');
 const auth = await import(path.join(LIB, 'connect-auth.mjs'));
 const turns = await import(path.join(LIB, 'connect-turns.mjs'));
+const media = await import(path.join(LIB, 'connect-media.mjs'));
 
 const ROUTES = [
   ['POST', /^\/api\/connect\/turns$/, 'POST /api/connect/turns'],
   ['GET', /^\/api\/connect\/turns$/, 'GET /api/connect/turns'],
   ['GET', /^\/api\/connect\/turns\/([A-Za-z0-9_-]{1,64})$/, 'GET /api/connect/turns/:id'],
   ['POST', /^\/api\/connect\/mcp-auth$/, 'POST /api/connect/mcp-auth'],
+  ['POST', /^\/api\/connect\/attachments$/, 'attachments'],
 ];
 const fail = (status, code, message) => ({ status, json: { error: { code, message, retryable: false } } });
 
@@ -60,7 +62,8 @@ async function answer(req, res) {
       const ac = new AbortController();
       res.on('close', () => { if (!res.writableEnded) ac.abort(); });
       const id = route[1].exec(url.pathname)?.[1];
-      r = await turns.handlers[route[2]]({ method: req.method, path: url.pathname, params: id ? { id } : {},
+      if (route[2] === 'attachments') r = media.postAttachment({ body, token });
+      else r = await turns.handlers[route[2]]({ method: req.method, path: url.pathname, params: id ? { id } : {},
         query: Object.fromEntries(url.searchParams), body, token, signal: ac.signal });
     }
   }

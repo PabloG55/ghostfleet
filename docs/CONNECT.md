@@ -149,6 +149,63 @@ The turn routes (`POST /api/connect/turns`, `GET /api/connect/turns`,
 `GET /api/connect/turns/<id>`) and `POST /api/connect/mcp-auth` check the bearer the same
 way. They answer `501 not_implemented` until their handlers are installed.
 
+### Photos and voice notes
+
+A photo goes up on its own first, and the turn names it by id. A voice note is heard on the
+agent's machine and comes back as words. The app shows the words for the owner to send or
+change, so a note is never a turn by itself.
+
+**`POST /api/connect/attachments`** stores one photo:
+
+```json
+POST <base_url>/api/connect/attachments
+{ "kind": "photo", "mime": "image/jpeg", "data": "<base64, with no data: prefix>" }
+→ 201 { "id": "att_…", "bytes": 286, "expires_at": "2026-12-06T09:00:00.000Z" }
+```
+
+- `mime` is `image/jpeg`, `image/png`, `image/heic` or `image/webp`. The bytes are sniffed,
+  and they must be what `mime` says.
+- A photo is at most 6 MB decoded, in a body of at most 9 MB.
+- It is stored the way a photo from the phone's own chat is, by `lib/attach.mjs`: in the
+  session's attachment folder, under a name the server makes up, with a HEIC converted, and
+  counted against the session's quota, which deletes the oldest first. `bytes` is the size
+  as stored, after any conversion.
+- The id belongs to this token, and it is good for 24 hours. The file is deleted at expiry,
+  when the token is revoked, when the app signs out, or when the quota drops it.
+- The app is never told the path, and no route serves the bytes back.
+
+**`POST /api/connect/turns`** takes up to four of those ids in `attachments`:
+
+```json
+{ "client_msg_id": "m-41", "text": "what is in this photo", "attachments": ["att_…"] }
+```
+
+- `text` may be empty when there is at least one attachment. The body is still at most 32 KB.
+- Every id must belong to this token and still be alive. One that is not is
+  `410 attachment_expired`, and nothing is queued.
+- The agent gets the words and then each photo's path, the way the phone's chat writes them:
+  `what is in this photo [Image 1: /…/attach/<socket>.<session>/<id>.png]`.
+- That turn, and only that turn, may read exactly those files (§9).
+- A photo deleted after the turn was taken, and before the turn is handed to the session,
+  fails the turn with `turn_failed`, not retryable.
+
+**`POST /api/connect/hear`** turns a voice note into words:
+
+```
+POST <base_url>/api/connect/hear
+Content-Type: audio/wav
+<RIFF/WAVE: 16 kHz, mono, 16-bit PCM, at most 60 s>
+→ 200 { "text": "…" }
+```
+
+- `text` is `""` when nothing was heard.
+- It is the phone's own `/api/voice/hear`, behind the app's token: the same function, the
+  same queue and the same whisper.cpp call. A note waits behind one the phone is having heard.
+- Nothing is kept: not the audio and not the words. The log line has sizes only.
+- One note at a time per token. A second note while the first is being heard is
+  `429 rate_limited`.
+- A machine with no whisper.cpp, or no model, answers `503 no_transcriber`, not retryable.
+
 ## 5. Signing out and revoking
 
 | who            | how                                                   | effect                        |
@@ -185,6 +242,15 @@ runs decides**. The box carries requests and decides nothing.
   a `/host/…` inside it is refused, never forwarded again. A request that reaches the box
   with a pairing or on-behalf header of its own is refused. A token exchange under `/host/`
   is refused. The hop's timeout is 40 seconds, longer than a turn's 25-second long-poll.
+- **A photo or a voice note is checked for size at the box.** A photo over 6 MB decoded or a
+  body over 9 MB, and a note over 60 seconds or a body over a minute of WAV, are `413` at the
+  box and never forwarded. The type is checked on the agent's machine, and its `415` comes back
+  through the box unchanged. A note crosses the hop as base64 inside the JSON.
+- **The hop is sized for them.** A signed request is otherwise held to 1 MB. A hop from a
+  pairing the machine holds may carry up to 9 MB, and the route's own cap still applies to the
+  body inside it, so a turn that arrives by hop is still held to 32 KB. A photo's hop waits as
+  long as the phone's own forwarded photo does: 30 seconds plus one per 256 KB of base64. A
+  note's hop waits that long for its transfer, plus the time its hearing is given.
 - **A machine that does not answer** is `503 agent_offline`, which is retryable: the token
   stays good. A machine no longer paired is `410 agent_gone`.
 
@@ -201,19 +267,26 @@ prose:
 { "error": { "code": "agent_offline", "message": "billing-svc did not answer …", "retryable": true, "retry_after_ms": 5000 } }
 ```
 
-`retry_after_ms` is also sent as `Retry-After` (in seconds).
+`retry_after_ms` is also sent as `Retry-After` (in seconds). A `too_large` also carries
+`limit_bytes`, the cap it hit, and its `message` names that cap.
 
 | status | code              | meaning                                             | the app should                       |
 |--------|-------------------|-----------------------------------------------------|--------------------------------------|
 | 400    | `invalid_grant`   | the code is wrong, used, expired or bound elsewhere | start the sign-in again              |
-| 400    | `bad_request`     | the request is malformed                            | fix the request                      |
+| 400    | `bad_request`     | the request is malformed; more than 4 attachment ids; a `kind` other than `photo` | fix the request |
 | 401    | `auth_revoked`    | no token, or one that was revoked or idle 90 days   | drop the token and offer to connect  |
 | 403    | `bad_request`     | an identity header, or a hop that is not one hop    | nothing: this is never a normal call |
 | 410    | `agent_gone`      | the session, project or pairing no longer exists    | connect again and pick another       |
-| 413    | `too_large`       | a body over 32 KB                                   | send less                            |
+| 410    | `attachment_expired` | an attachment id that is unknown, another token's, past its 24 hours, or deleted | upload the photo again |
+| 413    | `too_large`       | a body over its route's cap: 32 KB; a photo of 6 MB decoded or a 9 MB body; a note of 60 s | send less; `limit_bytes` is the cap |
+| 415    | `bad_type`        | a photo that is not a JPEG, PNG, HEIC or WebP, or not what `mime` says; a note that is not 16 kHz mono 16-bit PCM WAV | send another encoding |
 | 429    | `rate_limited`    | too many requests or refused exchanges              | wait `retry_after_ms`                |
 | 501    | `not_implemented` | the route's handlers are not installed here         | say so; do not retry                 |
 | 503    | `agent_offline`   | the agent's machine or fleet cannot be reached now  | retry after `retry_after_ms`         |
+| 503    | `no_transcriber`  | the agent's machine has no whisper.cpp or no model  | say so and let the owner type; do not retry |
+
+A whisper.cpp run that fails on a machine that has one is `503 agent_offline`, retryable: it
+is a failure of that run, not of the note.
 
 A turn that was accepted and then failed carries the same `code`, `message` and `retryable` in
 its `error`, with `code` `turn_failed`. `retryable` is `false` when sending the message again
@@ -259,6 +332,12 @@ the prefix `[app:<client> <turn id>] `. The prompt hook sees that and writes a m
 
 The turn's `Stop` removes the mark. The next turn that is not the app's also removes it, because
 an Esc ends a turn without a `Stop`.
+
+**A photo widens `read` for one turn.** A turn that carries photos (§4) has each photo's
+absolute path added to the `read` in its mark. A root that is a file covers that file alone, so
+the turn may read its own photos and nothing else in the attachment folder, and may not search
+the folder. The next turn's mark is written from the token's scope again, so a photo cannot be
+read by a turn that did not carry it. The token's stored scope never changes.
 
 **The guard.** `hooks/fleet-telegram-guard.sh` is the PreToolUse hook that already holds a
 Telegram turn to its allowlist. It runs on every tool call in every session and looks for a
@@ -372,6 +451,13 @@ blocks a call when the guard exits 2. Three things differ:
 with a fake home each, and checks every row above in both directions:
 `test/helpers/connect-check.mjs authorize` covers one machine, and `pair` covers a box and the
 machine the agent runs on.
+
+`./test/run.sh "connected apps: photos and voice notes"` runs
+`test/helpers/connect-media-check.mjs` the same way, `local` and then `pair`, over every route
+and error code in §4 and §7. Its whisper-cli is a stub that writes a marker word, so the rows can
+search every file afterwards for the word and for the audio's bytes. The per-turn `read` is
+checked in `"connected apps: turns queue and reply"`, which runs the real guard hook against the
+mark a photo turn writes.
 
 ## 11. When an MCP server needs a sign-in
 

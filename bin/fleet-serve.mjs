@@ -63,6 +63,7 @@ import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
+import * as media from '../lib/connect-media.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
@@ -2604,20 +2605,27 @@ let hearChain = Promise.resolve();
 // told is exactly what the owner saw they said.
 async function hear(req, res, body) {
   if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
-  if (!Buffer.isBuffer(body) || !body.length) return send(res, 400, { ok: false, text: 'no audio in the body — POST the WAV bytes themselves (audio/wav)' });
-  if (!jarvis.isWav(body)) return send(res, 415, { ok: false, text: 'that is not a WAV file — the body is read for RIFF/WAVE, not trusted from its content-type' });
+  const r = await heard(body);
+  return send(res, r.status, r.json);
+}
+// THE ONE PLACE THIS MACHINE HEARS, for the phone's route above and a connected app's
+// (/api/connect/hear, CONNECTED APPS below): the same checks, the same queue, the same whisper
+// call. Returns { status, json } in the phone's shape; the app's route puts it in its own.
+async function heard(body) {
+  if (!Buffer.isBuffer(body) || !body.length) return { status: 400, json: { ok: false, text: 'no audio in the body — POST the WAV bytes themselves (audio/wav)' } };
+  if (!jarvis.isWav(body)) return { status: 415, json: { ok: false, text: 'that is not a WAV file — the body is read for RIFF/WAVE, not trusted from its content-type' } };
   const v = jarvis.voiceStatus();
-  if (!v.ready) return send(res, 503, { ok: false, text: v.why, needs: 'voice' });
+  if (!v.ready) return { status: 503, json: { ok: false, text: v.why, needs: 'voice' } };
   const t0 = Date.now();
   // One at a time: whisper uses every core it is given, and two at once would each take
   // twice as long while the owner waits on both.
   const run = () => jarvis.transcribeAsync(body, { prompt: vocabulary(), log: (line) => log(`voice: ${line}`) });
   const r = await (hearChain = hearChain.then(run, run));
   const ms = Date.now() - t0;
-  if (r.error) return send(res, 502, { ok: false, text: r.error });
+  if (r.error) return { status: 502, json: { ok: false, text: r.error } };
   // The size and the time, never the words: a log file is a surface too.
   log(`voice: heard ${Math.round(body.length / 1024)} KB in ${ms}ms -> ${r.text.length} chars`);
-  return send(res, 200, { ok: true, text: r.text, ms });
+  return { status: 200, json: { ok: true, text: r.text, ms } };
 }
 // One line per sentence spoken, saying which voice read it and whether it was made or
 // replayed — the record that proves a mixed reply really did switch voices.
@@ -2928,7 +2936,10 @@ async function pairAuth(req, res, p, url, ip) {
   // have to be read before it can be checked — but only a pairing id this host actually
   // holds gets the photo-sized cap; anybody else is held to the 1 MB every other POST is.
   const pid = String(req.headers['x-fleet-pair'] || '');
-  const cap = p === '/api/attach' && pid && peers().peers.some(x => x.id === pid) ? ATTACH_BODY_CAP : undefined;
+  const known = pid && peers().peers.some(x => x.id === pid);
+  // ...and a connected app's photo or voice note, carried in the one signed hop (§6). The hop
+  // handler holds each app route to its own cap again once the signature is good.
+  const cap = !known ? undefined : p === '/api/attach' ? ATTACH_BODY_CAP : p === '/api/connect/hop' ? CONNECT_HOP_BODY_CAP : undefined;
   try { raw = req.method === 'POST' ? await readBody(req, cap, { raw: true }) : Buffer.alloc(0); }
   catch (e) { send(res, e.tooBig ? 413 : 400, { ok: false, text: e.message }); try { req.resume(); } catch {} return null; }
   const v = peers();
@@ -3189,13 +3200,40 @@ async function voiceRequest(req, res, url, ip, bearer) {
 // Only the junction, and only before the app's own routes and its sign-in page: every other
 // path on this server is served as written.
 const CONNECT_SLASHES = /^(\/host\/[a-z0-9][a-z0-9-]{0,23})?\/{2,}(api\/connect\/|connect(?=[?#]|$))/;
-const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth)$/;
+const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth|attachments|hear)$/;
 const CONNECT_VIA = /^\/host\/([a-z0-9][a-z0-9-]{0,23})(\/api\/connect\/.*)$/;
 const CONNECT_BODY_CAP = 32 * 1024;            // 4000 chars of text and 8 KB of context, with room
 // The forwarded hop outlasts the longest call the app makes: a 25 s long-poll on a turn, plus
 // the turn host's own work before it starts waiting.
 const CONNECT_HOP_TIMEOUT = 40000;
 const CONNECT_ON_BEHALF = 'connect';
+// A PHOTO AND A VOICE NOTE ARE THE TWO BIG APP BODIES (§4): a photo is JSON under the cap
+// /api/attach has always had, a voice note is the WAV itself under a minute of 16 kHz mono. Every
+// other app route keeps the 32 KB above. Read by route, on the agent's machine and on a box
+// alike, and a box checks the photo's decoded size and the note's length too before it forwards
+// anything (lib/connect-media.mjs, the one set of checks for both).
+const CONNECT_PHOTO_PATH = '/api/connect/attachments';
+const CONNECT_HEAR_PATH = '/api/connect/hear';
+// The signed hop that carries one: the photo's JSON or the note's base64, and the envelope.
+const CONNECT_HOP_BODY_CAP = ATTACH_BODY_CAP + 64 * 1024;
+function connectReadBody(req, p) {
+  if (p === CONNECT_HEAR_PATH) return readBody(req, media.HEAR_BODY_CAP, { raw: true });
+  return readBody(req, p === CONNECT_PHOTO_PATH ? ATTACH_BODY_CAP : CONNECT_BODY_CAP);
+}
+// THE TIME A BOX GIVES THE HOP. A turn's is the 40 s above. A photo's grows with it as
+// /api/attach's does, and never drops below the 40 s; a voice note's is its transfer plus the
+// time whisper is given for it (lib/jarvis.mjs hearTimeout), so a minute's note is not cut off
+// at 40 s while the agent's machine is still hearing it.
+export function connectForwardTimeout(pathname, body) {
+  if (pathname === CONNECT_PHOTO_PATH) return Math.max(CONNECT_HOP_TIMEOUT, attachForwardTimeout(String(body?.data || '').length));
+  if (pathname === CONNECT_HEAR_PATH && Buffer.isBuffer(body)) return attachForwardTimeout(Math.ceil(body.length / 3) * 4) + jarvis.hearTimeout(body);
+  return CONNECT_HOP_TIMEOUT;
+}
+// The refusal for a body over its route's cap: the cap, in words and in limit_bytes.
+function connectTooBig(p, e) {
+  if (p === CONNECT_HEAR_PATH) return appFail(413, 'too_large', `a voice note is at most ${media.HEAR_MAX_S} s of 16 kHz mono 16-bit PCM (${e.cap} bytes of WAV)`, { limit_bytes: e.cap });
+  return appFail(413, 'too_large', `the body is over ${e.cap} bytes (${e.cap >= 1048576 ? `${Math.round(e.cap / 1048576)} MB` : `${Math.round(e.cap / 1024)} KB`})`, { limit_bytes: e.cap });
+}
 
 const appSend = (res, r) => {
   if (r.status === 204) { res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return; }
@@ -3360,6 +3398,10 @@ const TURN_ROUTES = [
   ['GET', /^\/api\/connect\/turns\/([A-Za-z0-9_-]{1,64})$/, 'GET /api/connect/turns/:id'],
   ['POST', /^\/api\/connect\/mcp-auth$/, 'POST /api/connect/mcp-auth'],
 ];
+const MEDIA_ROUTES = [
+  ['POST', /^\/api\/connect\/attachments$/, 'attachments'],
+  ['POST', /^\/api\/connect\/hear$/, 'hear'],
+];
 async function connectLocal({ method, path: p, query, body, bearer, signal, scope = null, origin = '', ip, who }) {
   if (p === '/api/connect/token') {
     if (method === 'POST') return connectExchange(body, { origin, ip });
@@ -3371,7 +3413,7 @@ async function connectLocal({ method, path: p, query, body, bearer, signal, scop
   }
   // By method AND path: /api/connect/turns is two routes, and a match on the path alone found
   // the POST and answered every GET of the list with 405.
-  const routes = p === '/api/connect/agent' ? [['GET', /^/, 'agent']] : TURN_ROUTES.filter(([, re]) => re.test(p));
+  const routes = p === '/api/connect/agent' ? [['GET', /^/, 'agent']] : [...MEDIA_ROUTES, ...TURN_ROUTES].filter(([, re]) => re.test(p));
   if (!routes.length) return appFail(404, 'bad_request', `no route ${p}`);
   const route = routes.find(([m]) => m === method);
   if (!route) return appFail(405, 'bad_request', `${p} takes ${routes.map(([m]) => m).join(' or ')}`);
@@ -3381,10 +3423,54 @@ async function connectLocal({ method, path: p, query, body, bearer, signal, scop
   if (!t || connect.isWorkProfile(t.profile) || (scope && !scope.sees(t)))
     return appFail(410, 'agent_gone', 'the agent this token talks to is not reachable here any more; connect again');
   if (route[2] === 'agent') return connectAgent(token, t);
+  if (route[2] === 'attachments') return connectAttach(token, t, body, { ip, who });
+  if (route[2] === 'hear') return connectHear(token, body);
   const fn = (await connectTurnHandlers())?.[route[2]];
   if (typeof fn !== 'function') return appFail(501, 'not_implemented', `${route[2]} is not available on this host yet`);
   const id = route[1].exec(p)?.[1];
   return fn({ method, path: p, params: id ? { id } : {}, query: Object.fromEntries(query), body, token, signal });
+}
+
+// POST /api/connect/attachments, after the bearer: lib/attach.mjs's store, into the attachment
+// dir of the session this token talks to, exactly as /api/attach stores the phone's (§4). The
+// app gets an id bound to its token, never the path.
+function connectAttach(token, t, body, { ip, who }) {
+  const r = media.postAttachment({ body, token, fleetDir: defaultFleetDir() });
+  if (r.stored) {
+    const { path: out, bytes, from, dropped } = r.stored;
+    log(`connect: ${token.agent.session} <- ${Math.round(bytes / 1024)} KB ${path.extname(out).slice(1)} from ${token.client}${dropped ? ` (${dropped} older dropped)` : ''}`);
+    // Audited like /api/attach, because it is the same mutation: bytes on the fleet's disk.
+    try {
+      auditAppend({ ts: now(), client: who || `connect/${token.client}`, ip, verb: 'connect_attach', project: t.name, subject: token.agent.session,
+        result: 'ran', output: `${path.basename(out)} ${bytes} bytes from ${from} for ${token.id}${dropped ? `, ${dropped} older dropped` : ''}` });
+    } catch {}
+  }
+  return { status: r.status, json: r.json };
+}
+
+// POST /api/connect/hear, after the bearer: heard(), the function behind /api/voice/hear, with
+// its queue and its one whisper call. What is the app's alone is the contract around it: the
+// format and the minute, one note at a time per token, and the §7 shape. Nothing is kept: the
+// WAV is the request body, whisper's temp dir is removed by lib/transcribe.mjs, and the line
+// heard() logs has the sizes and the time, never the words. No audit row: it writes nothing.
+const connectHearing = new Set();      // token ids with a note being heard
+async function connectHear(token, wav) {
+  if (!Buffer.isBuffer(wav) || !wav.length) return appFail(400, 'bad_request', 'POST the WAV bytes themselves, Content-Type: audio/wav');
+  const bad = media.wavProblem(wav);
+  if (bad) return bad;
+  if (connectHearing.has(token.id))
+    return appFail(429, 'rate_limited', 'one voice note at a time: the last one is still being heard', { retryable: true, retry_after_ms: 2000 });
+  connectHearing.add(token.id);
+  try {
+    const r = await heard(wav);
+    if (r.status === 200) return { status: 200, json: { text: r.json.text } };
+    if (r.status === 503) return appFail(503, 'no_transcriber', `this machine cannot transcribe: ${r.json.text}`);
+    if (r.status === 415) return appFail(415, 'bad_type', r.json.text);
+    if (r.status === 400) return appFail(400, 'bad_request', r.json.text);
+    // whisper ran and failed (a crash, its timeout). The contract names no code for it; the
+    // note was fine and a second try can work, so it reads as the machine being unable to now.
+    return appFail(503, 'agent_offline', 'the transcriber on this machine failed on that note; send it again', { retryable: true, retry_after_ms: 5000 });
+  } finally { connectHearing.delete(token.id); }
 }
 
 // An app's request that reached this host directly: no pairing headers, the bearer its own.
@@ -3402,8 +3488,14 @@ async function connectDirect(req, res, url, ip, bearer) {
   }
   let body = {};
   if (req.method === 'POST') {
-    try { body = await readBody(req, CONNECT_BODY_CAP); }
-    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? appFail(413, 'too_large', `the body is over ${CONNECT_BODY_CAP} bytes`) : appFail(400, 'bad_request', 'the body is not JSON')); }
+    // A photo or a note is megabytes: a request with no live token is refused before they are read.
+    const big = url.pathname === CONNECT_PHOTO_PATH || url.pathname === CONNECT_HEAR_PATH;
+    if (big && !connect.checkAppToken(bearer)) {
+      try { req.resume(); } catch {}
+      return appSend(res, appFail(401, 'auth_revoked', 'this token was revoked, has gone unused for 90 days, or was never issued here'));
+    }
+    try { body = await connectReadBody(req, url.pathname); }
+    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? connectTooBig(url.pathname, e) : appFail(400, 'bad_request', 'the body is not JSON')); }
   }
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
@@ -3433,10 +3525,22 @@ async function connectVia(req, res, url, ip, key, pathname) {
   if (!peer) return appSend(res, appFail(410, 'agent_gone', 'the machine this app was connected to is no longer paired here; connect again'));
   let body;
   if (req.method === 'POST') {
-    try { body = await readBody(req, CONNECT_BODY_CAP); }
-    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? appFail(413, 'too_large', `the body is over ${CONNECT_BODY_CAP} bytes`) : appFail(400, 'bad_request', 'the body is not JSON')); }
+    try { body = await connectReadBody(req, pathname); }
+    catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? connectTooBig(pathname, e) : appFail(400, 'bad_request', 'the body is not JSON')); }
   }
-  const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/hop', onBehalf: CONNECT_ON_BEHALF, timeout: CONNECT_HOP_TIMEOUT,
+  // THE CAPS ARE THE BOX'S TOO: a photo over 6 MB decoded or a note over a minute is refused
+  // here, before a byte of it crosses to the agent's machine. Its type is that machine's call.
+  const timeout = req.method === 'POST' ? connectForwardTimeout(pathname, body) : CONNECT_HOP_TIMEOUT;
+  if (req.method === 'POST' && pathname === CONNECT_PHOTO_PATH) {
+    const big = media.photoSizeProblem(body);
+    if (big) return appSend(res, big);
+  } else if (req.method === 'POST' && pathname === CONNECT_HEAR_PATH) {
+    const long = media.wavProblem(body, { sizeOnly: true });
+    if (long) return appSend(res, long);
+    // Carried as base64 inside the signed JSON.
+    body = { wav: body.toString('base64') };
+  }
+  const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/hop', onBehalf: CONNECT_ON_BEHALF, timeout,
                                    body: { method: req.method, path: pathname, query: url.search.slice(0, 2048), ...(body !== undefined ? { body } : {}), bearer } });
   if (res.writableEnded || res.destroyed) return;
   if (!r.status) return appSend(res, appFail(503, 'agent_offline', `${peer.label} did not answer (${r.error})`, { retryable: true, retry_after_ms: 5000 }));
@@ -3470,9 +3574,20 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (!['GET', 'POST', 'DELETE'].includes(e.method) || typeof e.path !== 'string' || !CONNECT_APP.test(e.path))
       return appSend(res, appFail(403, 'bad_request', 'a forwarded request names one app route on this host, and is never forwarded again'));
     let q; try { q = new URLSearchParams(typeof e.query === 'string' ? e.query.replace(/^\?/, '') : ''); } catch { q = new URLSearchParams(); }
+    // The signed body may be photo-sized (pairAuth); each route's own cap still holds here.
+    let inner = e.body ?? {};
+    if (e.path === CONNECT_HEAR_PATH && e.method === 'POST') {
+      const b64 = typeof inner?.wav === 'string' ? inner.wav : '';
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) return appSend(res, appFail(400, 'bad_request', 'a forwarded voice note is base64'));
+      if (media.decodedLength(b64) > media.HEAR_BODY_CAP) return appSend(res, connectTooBig(e.path, { cap: media.HEAR_BODY_CAP }));
+      inner = Buffer.from(b64, 'base64');
+    } else {
+      const cap = e.path === CONNECT_PHOTO_PATH ? ATTACH_BODY_CAP : CONNECT_BODY_CAP;
+      if (Buffer.byteLength(JSON.stringify(inner)) > cap) return appSend(res, connectTooBig(e.path, { cap }));
+    }
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
-    const r = await connectLocal({ method: e.method, path: e.path, query: q, body: e.body ?? {}, bearer: String(e.bearer || ''), signal: ac.signal,
+    const r = await connectLocal({ method: e.method, path: e.path, query: q, body: inner, bearer: String(e.bearer || ''), signal: ac.signal,
                                    scope: peerScope(req), origin: (c.origins || [])[0] || '', ip, who });
     if (!res.writableEnded && !res.destroyed) appSend(res, r);
     return;
@@ -5129,6 +5244,8 @@ async function serve(argv) {
     if (ls.kept || ls.dropped) log(`  sessions: ${ls.kept} restored from ${SESSIONS}${ls.dropped ? `, ${ls.dropped} expired or revoked dropped` : ''}`);
   }
   setInterval(sweep, 30000).unref();
+  // A connected app's photo goes at its 24 hours even if nothing asks for it again (§4).
+  setInterval(() => { try { media.sweepAttachments(); } catch (e) { log(`connect: attachment sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   armPushWatch();
   automations.start();
   if (ledgerWhy) log(`  waiting on you: OFF — ${ledgerWhy}`);
