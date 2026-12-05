@@ -1,7 +1,8 @@
 // Voice, both ways. Local first (whisper.cpp to hear, Kokoro to speak, on the machine running
 // the server), the browser's own as the fallback. The rest of the app only sees listen()/speak().
 //   WHICH SERVER is the adapter's business (web/ui/adapter.jsx): `voice()`, `hear(wav)`,
-// `speak(text, voice)` and `speakAudio(id)`, plus `vad()` when the app ships the speech detector.
+// `speak(text, voice, { more, plan, total })` (answering { plan, sentences }), `speakAudio(id, plan)`
+// and `speakStop(plan)`, plus `vad()` when the app ships the speech detector.
 // agent.js hands the adapter over in bind(); until then every call answers "not ready" and the
 // browser's own voice does the work, so nothing here assumes which app it is running in.
 import { t, lang, worded } from './i18n.js';
@@ -369,7 +370,14 @@ let playing = null, unlockOnly = false;
 // too closely, and every speak here starts with this — so an idle cancel was a way to lose the
 // first chunk of a reply. And the unlock below was always followed by one: speak mode's tap said
 // the silent word and cancelled it in the same breath, before it could unlock anything.
+//   A stop also tells the machine, which has the whole reply planned (speak, below): without it a
+// long reply went on being made for nobody. A new read does not need to, its own plan supersedes.
 export function stopSpeaking() {
+  const j = playing;
+  halt();
+  if (j?.plan) B.speakStop?.(j.plan);
+}
+function halt() {
   const s = typeof window !== 'undefined' ? window.speechSynthesis : null;
   if (s && !unlockOnly && (s.speaking || s.pending)) s.cancel();
   if (playing) { const j = playing; playing = null; j.cancelled = true; try { j.audio?.pause(); } catch {} j.stop?.(); }
@@ -463,48 +471,98 @@ export function playSample(url, onEnd) {
   job.audio.play().catch(done);
 }
 // What a reply sounds like is speakable.js's business: addresses named rather than spelled, and the
-// whole reply read, a chunk per request — the next chunk is planned while this one plays, so there
-// is no gap between them and the Mac never synthesises minutes that a stop throws away.
+// whole reply read, in chunks of one request each.
 const sayWords = () => Object.fromEntries(Object.keys(SAY_EN).map(k => [k, t(`say.${k}`)]));
 export async function speak(md, onEnd, voice = '') {
-  stopSpeaking();
+  halt();
   const chunks = speechChunks(speakable(md, sayWords()));
   if (!chunks.length) { onEnd?.(); return; }
-  const job = { cancelled: false, audio: null };
+  const job = { cancelled: false, audio: null, plan: '' };
   playing = job;
   const st = await voiceNow();
   if (job.cancelled) return;
-  let i = 0, rest = [];
-  if (st.speak?.ready) {
-    try {
-      let next = B.speak(chunks[0], voice);
-      chunk: for (; i < chunks.length; i++) {
-        const r = await next;
-        if (job.cancelled) return;
-        next = i + 1 < chunks.length ? B.speak(chunks[i + 1], voice) : null;
-        next?.catch(() => {});                 // a failure is read where it is awaited
-        for (let k = 0; k < r.sentences.length; k++) {
-          if (job.cancelled) return;
-          // A URL the page can play: the team's is the route itself (its cookie rides along), the
-          // phone's is the sentence fetched with its bearer token and handed back as a blob URL.
-          const url = await B.speakAudio(r.sentences[k].id);
-          if (job.cancelled) return;
-          // THE DEVICE WOULD NOT PLAY IT, so the device's voice reads it — from this sentence
-          // on, never the machine's again for this reply: a refusal is the device's answer about
-          // the element, and asking it again per sentence is a silent reply in instalments.
-          if (await playOnce(url, job) === 'refused') {
-            if (job.cancelled) return;
-            rest = r.sentences.slice(k).map(x => x.text).filter(Boolean);
-            if (!rest.length) rest = [chunks[i]];   // a server that sends no text: the chunk, whole
-            i++;
-            break chunk;
-          }
-        }
-      }
-    } catch { /* the rest goes to the device's own voice, from the chunk that failed */ }
-  }
+  const left = st.speak?.ready ? await readByMachine(chunks, job, voice) : chunks;
   if (job.cancelled) return;
-  const left = [...rest, ...chunks.slice(i)];
   if (left.length) await speakBrowser(left, job);
   if (!job.cancelled) { playing = null; onEnd?.(); }
+}
+
+// THE WHOLE REPLY IS ASKED FOR AT THE TAP, AND EACH SENTENCE'S AUDIO WHILE THE ONE BEFORE IT PLAYS.
+// The reply used to be planned one chunk ahead of what was playing, and each sentence's audio was
+// fetched only once the sentence before it had ended. Seen on a phone two hops from the machine:
+// a silence before nearly every sentence, of the synthesis that had not been started yet plus the
+// round trip plus the download of the whole sentence, the reply "converting the text bit by bit".
+//   So every chunk is planned now, in order: the first starts a plan on the machine, each next one
+// is appended to it by the plan's id, and the machine makes the reply from start to end without
+// waiting to be asked. And AHEAD sentences past the one playing are always on their way. Returns
+// what the device's own voice still has to read: nothing, unless the machine's could not finish.
+const AHEAD = 2;
+async function readByMachine(chunks, job, voice) {
+  const total = chunks.reduce((n, c) => n + c.length + 1, 0);
+  const plans = [B.speak(chunks[0], voice, { total })];
+  for (let i = 1; i < chunks.length; i++) {
+    plans[i] = plans[i - 1].then(() => plans[0]).then((r0) => {
+      if (job.cancelled) throw new Error('stopped');
+      return B.speak(chunks[i], voice, { more: true, plan: r0?.plan || '' });
+    });
+  }
+  for (const p of plans) p.catch(() => {});
+  // A stop that came before the plan had an id: the machine is told as soon as it has one.
+  plans[0].then((r) => { if (job.cancelled && r?.plan) B.speakStop?.(r.plan); }, () => {});
+  const list = [];             // the reply's sentences in order, { id, text, ci } — ci: its chunk
+  let planned = 0;             // chunks whose sentences are in `list`
+  const absorbed = [];
+  const absorb = (i) => (absorbed[i] ||= (i ? absorb(i - 1) : Promise.resolve()).then(() => plans[i]).then((r) => {
+    if (i === 0) job.plan = r?.plan || '';
+    for (const x of r?.sentences || []) list.push({ ...x, ci: i });
+    planned = i + 1;
+  }));
+  const at = async (n) => {
+    while (list.length <= n && planned < chunks.length) await absorb(planned);
+    return list[n] || null;
+  };
+  // A URL the page can play: the team's is the route itself (its cookie rides along), the phone's
+  // is the sentence fetched with its bearer token and handed back as a blob URL.
+  const got = new Map();
+  const audioOf = (n) => {
+    if (!got.has(n)) {
+      const p = Promise.resolve().then(() => B.speakAudio(list[n].id, job.plan));
+      p.catch(() => {});
+      got.set(n, p);
+    }
+    return got.get(n);
+  };
+  const ahead = (n) => {
+    for (let k = n + 1; k <= n + AHEAD; k++) at(k).then((x) => { if (x && !job.cancelled) audioOf(k); }, () => {});
+  };
+  // From sentence n on, as the device's voice reads it: each sentence's words, the chunk itself
+  // for a server that sends none, and the chunks not planned yet.
+  const restFrom = (n) => {
+    const out = [], whole = new Set();
+    for (const x of list.slice(n)) {
+      if (x.text) out.push(x.text);
+      else if (!whole.has(x.ci)) { whole.add(x.ci); out.push(chunks[x.ci]); }
+    }
+    return out.concat(chunks.slice(planned));
+  };
+  // The machine's voice ends here for this reply: what it has left to make is for nobody.
+  const handOver = (n) => { if (job.plan) B.speakStop?.(job.plan); return restFrom(n); };
+  let n = 0;
+  try {
+    for (;; n++) {
+      const x = await at(n);
+      if (job.cancelled || !x) return [];
+      const url = audioOf(n);
+      ahead(n);
+      const u = await url;
+      if (job.cancelled) return [];
+      // THE DEVICE WOULD NOT PLAY IT, so the device's voice reads it — from this sentence on, never
+      // the machine's again for this reply: a refusal is the device's answer about the element,
+      // and asking it again per sentence is a silent reply in instalments.
+      if (await playOnce(u, job) === 'refused') return job.cancelled ? [] : handOver(n);
+    }
+  } catch {
+    // the rest goes to the device's own voice, from the sentence (or the chunk) that failed
+    return job.cancelled ? [] : handOver(n);
+  }
 }

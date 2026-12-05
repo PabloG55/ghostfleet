@@ -75,6 +75,26 @@ try {
     const arm = () => { t0 = Date.now(); document.documentElement.appendChild(cv); };
     addEventListener('DOMContentLoaded', arm); addEventListener('hashchange', arm);
     setInterval(() => { if (Date.now() - t0 > ${+process.env.GF_COVER_MS}) cv.remove(); }, 50);` });
+  // DIALOGS_LATE_FRAME=1: from the delete step's way to its page, the app's animation frames are
+  // held until a tap has measured its target, then run, as a frame that comes late on a slow
+  // runner does between the measure and the press.
+  const lateFrame = !!process.env.DIALOGS_LATE_FRAME;
+  if (lateFrame) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const raf = window.requestAnimationFrame.bind(window); window.__held = null;
+    window.requestAnimationFrame = (f) => window.__held ? window.__held.push(f) : raf(f);` });
+  // DIALOGS_SLOW_APP=<ms>: the app's script is that slow to arrive on the first load at a desk,
+  // as a page is on a loaded runner.
+  const slowApp = { ms: +process.env.DIALOGS_SLOW_APP || 0, armed: false };
+  if (slowApp.ms) {
+    // Off the cache, or the script is asked for once in the whole run.
+    await b.call('Network.enable'); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
+    await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/phone.js' }] });
+    b.onEvent((m, p) => {
+      if (m !== 'Fetch.requestPaused') return;
+      const wait = slowApp.armed ? slowApp.ms : 0; slowApp.armed = false;
+      setTimeout(() => b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}), wait);
+    });
+  }
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') console.error('page threw:', ((p.exceptionDetails && (p.exceptionDetails.exception?.description || p.exceptionDetails.text)) || '').split('\n')[0]);
   });
@@ -118,6 +138,12 @@ try {
   const centreOf = (sel, text = '') => b.evaluate((s, tx) => {
     const n = [...document.querySelectorAll(s)].find(x => !tx || x.textContent.trim().startsWith(tx));
     if (!n) return null;
+    // A SCROLL IS A HAND'S, and says so first. A page just entered has its scroll held where the
+    // app put it for a moment (history.js restore), until a wheel, a touch or a press; a script's
+    // scrollIntoView is none of those, so a late frame put the page back between the last measure
+    // and the press, which landed on the row above the target and opened that session
+    // (DIALOGS_LATE_FRAME=1).
+    dispatchEvent(new Event('wheel'));
     n.scrollIntoView({ block: 'nearest' });
     const r = n.getBoundingClientRect();
     if (!r.width || !r.height) return null;
@@ -157,6 +183,7 @@ try {
       if (now.x === p.x && now.y === p.y) break;
       p = now;
     }
+    if (lateFrame) await b.evaluate(() => { const h = window.__held; window.__held = null; (h || []).forEach(f => f(performance.now())); return null; });
     await press(p.x, p.y);
     return true;
   }
@@ -198,6 +225,7 @@ try {
   // pressed, else that it pressed and nothing answered, and on which screen.
   const came = async (cond, ms) => !!(await until(cond, ms)) || missed || `pressed, and nothing opened (${(await hash()) || '#/'})`;
 
+  let deskLoads = 0;
   async function fresh(size, store = {}) {
     touch = size.touch;
     await b.call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: size.touch });
@@ -205,13 +233,18 @@ try {
     await b.call('Page.navigate', { url: base + '/index.html' });
     await sleep(400);
     await b.evaluate((st) => { try { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); } catch {} return null; }, store);
+    if (!size.touch && !deskLoads++) slowApp.armed = true;
     await b.call('Page.navigate', { url: base + '/index.html' });
-    // The fixture backend's lock, passed the way it offers.
-    await until(() => b.evaluate(() => {
+    // The fixture backend's lock, passed the way it offers. NOTHING GOES ON UNTIL THE APP IS UP:
+    // a wait that ran out here went on silently, to a screen still locked, and the rows after it
+    // said "the app never came up" about a tap (DIALOGS_SLOW_APP=40000). The minute is only
+    // there so a broken page cannot hang the run.
+    const up = await until(() => b.evaluate(() => {
       const e = [...document.querySelectorAll('button')].find(x => /^continue without a passkey/i.test(x.textContent.trim()));
       if (e) e.click();
       return !!document.querySelector('.app .main');
-    }), 10000);
+    }), 60000);
+    if (!up) throw new Error('the app never came up in a minute');
     await sleep(300);
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await tap('.modal .x');
@@ -329,6 +362,7 @@ try {
     });
     await step(`${at} · delete-worktree confirm`, async () => {
       await fresh(size);
+      if (lateFrame) await b.evaluate(() => { window.__held = []; return null; });
       await toProject('toolbox')();
       await tap('.free-row button', 'Delete');
       const q = () => b.evaluate(() => /^Delete free worktree/.test(((document.querySelector('.modal header h2') || {}).textContent || '').trim()));

@@ -49,6 +49,9 @@ async function host(name, key = '') {
     CLAUDE_FLEET_SLOT: 'billing-svc', CLAUDE_FLEET_SOCK: 'acme-api', CLAUDE_FLEET_AWAKE: 'off',
     GHOSTFLEET_SERVE_CONFIG: config, GHOSTFLEET_SERVE_AUDIT: path.join(fleet, 'audit.jsonl'), GHOSTFLEET_SECRET_FILE_KEY: '1' };
   delete env.GHOSTFLEET_SECRET_KEYCHAIN; delete env.CLAUDE_FLEET_SESSION;
+  // SECRET_TICKING_CLOCK=1: every read of the clock, in these processes, is 5 ms after the last,
+  // as two reads either side of a millisecond (or of a pause on a loaded runner) are.
+  if (process.env.SECRET_TICKING_CLOCK) env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --import=data:text/javascript,${encodeURIComponent('const now = Date.now; let k = 0; Date.now = () => now() + (k += 5);')}`;
   if (key) { delete env.GHOSTFLEET_SECRET_FILE_KEY; env.GHOSTFLEET_SECRET_KEYCHAIN = key; }
   fs.writeFileSync(config, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 100 } }));
   const log = fs.openSync(path.join(fleet, 'server.log'), 'w');
@@ -77,7 +80,9 @@ try {
     if (!first) throw new Error('ask did not appear');
     a.p.kill('SIGTERM'); await a.done;
     const after = (await h.api('GET', '/api/secrets')).json?.pending || [];
-    out.set(labels[0], after.some(r => r.id === first.id) && first.expires - first.at === 3600000);
+    // The ask's own hour, not the waiter's 5 s. Not to the millisecond: `at` and `expires` are two
+    // reads of the clock, and a tick between them made this read 3600001 (SECRET_TICKING_CLOCK=1).
+    out.set(labels[0], after.some(r => r.id === first.id) && Math.abs(first.expires - first.at - 3600000) < 1000);
     const wait = h.waiter('wait', 'ACME_API_KEY', '--timeout', '3');
     await pause(100);
     await h.api('POST', '/api/secrets/answer', { id: first.id, value });

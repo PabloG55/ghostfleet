@@ -43,6 +43,10 @@ process.on('uncaughtException', (e) => { console.log(rows.join('\n')); console.e
 
 const fx = (f) => JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', f), 'utf8'));
 const PROJECT = 'acme-api', SESSION = 'api-fix', OTHER = 'docs-pass';
+// The poll's two paces, read from the client's own source so a bound here moves with them.
+const PACES = /export const LIVE_MS = (\d+), IDLE_MS = (\d+)/.exec(fs.readFileSync(path.join(WEB, 'ui', 'transcript.js'), 'utf8'));
+if (!PACES) throw new Error('web/ui/transcript.js no longer declares LIVE_MS and IDLE_MS where this check reads them');
+const LIVE_MS = Number(PACES[1]), IDLE_MS = Number(PACES[2]);
 const REPLY = 'The backoff column is gone and the suite is green on both legs.';
 // (The fixture conversation already holds a small table, which md.js FITS to its bubble
 // rather than scrolling, so every lookup below takes the last scrolling one.)
@@ -244,6 +248,8 @@ async function scenario(name, run, { desktop = false, wide = false, open = null,
     b = desktop ? await launch({ width: 1280, height: 800, scale: 1 })
                 : await launch({ width: 390, height: 844, scale: 2, mobile: true });
     if (!desktop) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    // CHAT_LANDS_CPU=4: the page runs that many times slower, as it does on a busy runner.
+    if (+process.env.CHAT_LANDS_CPU > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: +process.env.CHAT_LANDS_CPU });
     // THE MOTION PREFERENCE IS SET BOTH WAYS, NEVER INHERITED. A macOS runner's Chrome reports
     // reduced motion, so a scenario that left it alone ran there as `arrives-reduced` does: the
     // answer simply there and the ship gone with the turn, which is right for a reader who asked
@@ -479,17 +485,32 @@ const SCENARIOS = [
     // Every mutation in the conversation from here, so "nothing changed" is counted rather than
     // inferred. The chat, not the whole app: the session's header and the list beside it have
     // polls of their own, and what this asks is whether the MESSAGE LIST was rebuilt.
+    // Each one is written down as WHAT changed, not counted: a red that said "1" twice on one
+    // runner said nothing about which node it was, and the fix depends on whether it is the list
+    // being rebuilt or something of the chat's own that moves on a clock.
     await b.evaluate(() => {
-      window.__muts = 0;
-      new MutationObserver((l) => { window.__muts += l.length; })
-        .observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, characterData: true });
+      window.__muts = [];
+      const at = (n) => {
+        const e = n && n.nodeType === 1 ? n : n?.parentElement;
+        if (!e) return '?';
+        const k = e.closest('[data-k]')?.getAttribute('data-k');
+        return `${e.tagName.toLowerCase()}${e.classList.length ? '.' + [...e.classList].join('.') : ''}${k ? ` in [data-k=${k}]` : ''}`;
+      };
+      const cut = (v) => v == null ? 'null' : JSON.stringify(String(v).slice(0, 80));
+      new MutationObserver((l) => { for (const m of l) {
+        if (window.__muts.length >= 8) return;
+        window.__muts.push(m.type === 'attributes' ? `${m.attributeName} of ${at(m.target)}: ${cut(m.oldValue)} -> ${cut(m.target.getAttribute(m.attributeName))}`
+          : m.type === 'characterData' ? `text of ${at(m.target)}: ${cut(m.oldValue)} -> ${cut(m.target.data)}`
+          : `children of ${at(m.target)}: +${[...m.addedNodes].map(at).join(',') || 0} -${[...m.removedNodes].map(at).join(',') || 0}`);
+      } }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, characterData: true,
+                                                    attributeOldValue: true, characterDataOldValue: true });
       return null;
     });
     const t0 = Date.now();
     await sleep(6500);                         // past the 5 s poll AND the chat's own
     const asked = st.log.filter(r => r.path === '/api/session' && r.at >= t0).length;
     is(`${n}: the chat polled while nothing changed`, true, asked >= 1);
-    is(`${n}: ...and a poll that brought nothing changed no DOM in the chat at all`, 0, await b.evaluate(() => window.__muts));
+    is(`${n}: ...and a poll that brought nothing changed no DOM in the chat at all`, [], await b.evaluate(() => window.__muts));
     const where1 = await b.evaluate(() => ({ t: ([...document.querySelectorAll('.chat .md-table:not(.fit)')].pop() || {}).scrollLeft,
       c: ([...document.querySelectorAll('.chat .md-code')].pop() || {}).scrollLeft }));
     is(`${n}: ...the table is where it was scrolled to`, wide.table, where1.t);
@@ -751,24 +772,44 @@ const SCENARIOS = [
   }],
   // ...and while it waits, the chat is read at the live pace. It fell to the idle one (5 s) the moment
   // the turn was read as over, so a ship that waits 4 s was waiting on a read due after it had gone:
-  // with the answer said a little late, it came in at +7 s and the ship had left at +4.2 s. Counted on
-  // the page's own clock from the turn being drawn as over: two reads in the 4 s at the live pace,
-  // one at the idle. No answer is ever said here, so the wait runs out, and the ship has to go.
+  // with the answer said a little late, it came in at +7 s and the ship had left at +4.2 s. No answer
+  // is ever said here, so the wait runs out, and the ship has to go.
+  //
+  // THE PACE IS THE GAP BETWEEN THE FIRST TWO READS AFTER THE TURN IS DRAWN AS OVER. Not the first
+  // read: its beat was armed while the agent still worked, so it is on time on the broken client too.
+  // The one after it is armed with the turn already over, and is the first to show which pace the
+  // client chose. And not a count in a window: two reads in 4 s put the second beat near +3.96 s, and
+  // a runner a few ms slow read once, at +1960 ms. The bound is half a live beat short of the idle one.
   ['waits-live', async ({ b, st }) => {
     st.answered = true;
     is('waits-live: the agent at work is its ship', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
-    await b.evaluate(() => { const t = window.__turn = { end: 0 };
+    // CHAT_LANDS_LATE_BEAT=1: that runner. The first read after the turn is held to +1960 ms and the
+    // second to +4100 ms, so the pace is still the live one and the second misses a 4 s window.
+    await b.evaluate((late) => { const t = window.__turn = { end: 0 };
       new MutationObserver(() => { if (!t.end && !document.querySelector('.chat .thinking .sr')) { t.end = performance.now(); performance.clearResourceTimings(); } })
-        .observe(document.querySelector('.chat'), { subtree: true, childList: true }); });
+        .observe(document.querySelector('.chat'), { subtree: true, childList: true });
+      if (!late) return;
+      const real = window.fetch.bind(window), notBefore = [1960, 4100];
+      let n = 0;
+      window.fetch = async (url, opt) => {
+        if (t.end && /\/api\/session\b/.test(String(url && url.url || url))) {
+          const wait = t.end + (notBefore[n++] || 0) - performance.now();
+          if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        }
+        return real(url, opt);
+      };
+    }, !!process.env.CHAT_LANDS_LATE_BEAT);
     st.cardStatus = 'ready';
     const ended = await until(() => b.evaluate(() => !!window.__turn.end), 8000);
-    await sleep(4300);
-    const reads = await b.evaluate(() => { const e = window.__turn.end;
-      return performance.getEntriesByType('resource').filter(x => /\/api\/session\b/.test(x.name)).map(x => Math.round(x.startTime - e)).filter(t => t >= 0 && t < 4000); });
+    const readsNow = () => b.evaluate(() => { const e = window.__turn.end;
+      return performance.getEntriesByType('resource').filter(x => /\/api\/session\b/.test(x.name)).map(x => Math.round(x.startTime - e)).filter(t => t >= 0); });
+    // waited for, not slept for: long enough that an idle-paced second read is seen and named
+    let reads = [];
+    await until(async () => (reads = await readsNow()).length >= 2, LIVE_MS + 2 * IDLE_MS);
     is('waits-live: while the ship waits for its answer, the chat is read at the live pace', true,
-      !!ended && reads.length >= 2 ? true : `${reads.length} read(s) in the 4 s, at +${reads.join(', +')} ms`);
+      !!ended && reads.length >= 2 && reads[1] - reads[0] < IDLE_MS - LIVE_MS / 2 ? true : `${reads.length} read(s) after the turn, at +${reads.slice(0, 2).join(', +')} ms`);
     is('waits-live: ...and with no answer by the end of the wait, the ship goes', true,
-      !!(await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 3000)));
+      !!(await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 7000)));
   }],
   // ...and to a person who asked for less motion it is simply there, the ship gone with the turn.
   ['arrives-reduced', async ({ b, st, has, say }) => {

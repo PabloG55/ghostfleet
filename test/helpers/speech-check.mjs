@@ -114,8 +114,63 @@ is('...and the next chunk, appended, keeps them ahead of its own',
 const other = S.plan('A different message entirely.');
 S.prefetch(other, null);
 is('a plan that is not appended supersedes what was queued', other.map(x => x.id).join(','), queued());
+
+// ── 5. a reply is ONE plan, by id, and a stop names it ─────────────────────
+// The phone plans every chunk of a reply at the first tap, each continuation naming the first
+// chunk's plan. A continuation still on its way when another reply was tapped (or the reply was
+// stopped) must not queue the dead reply behind the live one; and a stop that crosses the next
+// reply's plan on the way must not cancel that one.
+const ids = (p) => p.map(x => x.id).join(',');
+// Asked of a speech.mjs from before plans had ids, these say what is missing, not crash.
+const N = Object.fromEntries(['cancel', 'behindMs', 'workerThreads'].map(f => [f, typeof S[f] === 'function' ? S[f] : () => `no ${f}() in lib/speech.mjs`]));
+const pA = S.prefetch(chunkA, null);
+is('a plan has an id', true, /^[0-9a-f]{12}$/.test(String(pA)));
+const pA2 = S.prefetch(chunkB, null, { append: true, plan: pA });
+is('...a continuation naming it is appended to it', ids(chunkA.concat(chunkB)), queued());
+is('...and answers the same plan', pA, pA2);
+const replyB = S.plan('Another reply, tapped while the first was still being planned.');
+const pB = S.prefetch(replyB, null);
+const late = S.plan('The rest of the first reply, arriving late.');
+is('a continuation of a plan another reply replaced answers no plan', '', S.prefetch(late, null, { append: true, plan: pA }));
+is('...and queues nothing ahead of, or behind, the live reply', ids(replyB), queued());
+is('a stop naming the replaced plan cancels nothing', false, N.cancel(pA));
+is('...and the live reply keeps its queue', ids(replyB), queued());
+is('a stop naming the live plan cancels it', true, N.cancel(pB));
+is('...and nothing is left to make', '', queued());
+is('...and a continuation of it after the stop is not made ahead', '', (S.prefetch(late, null, { append: true, plan: pB }), queued()));
+const fetched = S.audio(late[0].id);
+if (fetched) fetched.catch(() => {});     // the stub worker exits without making it
+is('...but its sentences can still be fetched by id', true, !!fetched);
 await new Promise(r => setTimeout(r, 800));
 delete process.env.CLAUDE_FLEET_KOKORO_PYTHON;
+
+
+// ── 6. when the first sentence may start: never before the rest can keep up ──
+// behindMs answers how far synthesis would fall behind a playback that started now, in ms; the
+// first sentence is held until it is 0 or less. Asked here about machines of known speed, with
+// sentences of known length: `rtf` seconds to make a second of audio, `cps` characters a second.
+const item = (n, i) => ({ id: `s${i}`, text: 'x'.repeat(n) });
+const planOf = (lens, extra = 0) => { const items = lens.map(item); const chars = items.reduce((a, x) => a + x.text.length + 1, 0); return { items, chars, total: chars + extra }; };
+const none = () => false;
+const even = planOf([100, 100, 100, 100, 100, 100]);                 // six 10 s sentences at cps 10
+is('a machine four times faster than the reply: no wait', true, N.behindMs(even, { rtf: 0.25, cps: 10 }, 0, none, null) <= 0);
+// at rtf 1.5 (×1.15 margin = 1.725): the last sentence is the worst, 5 × 17.25 s to make against 50 s played
+is('a machine slower than the reply: the wait that keeps the last sentence ahead', 36250, Math.round(N.behindMs(even, { rtf: 1.5, cps: 10 }, 0, none, null)));
+is('...and none once every sentence is made (a reply played again)', true, N.behindMs(even, { rtf: 1.5, cps: 10 }, 0, () => true, null) <= 0);
+// "Done." then a long sentence: half a second of audio cannot cover 10 s of it made at 0.5.
+const shortFirst = planOf([5, 100]);
+is('a short first sentence before a long one waits even on a fast machine', 5250, Math.round(N.behindMs(shortFirst, { rtf: 0.5, cps: 10 }, 0, none, null)));
+is('...for the part of the one being made that is not done yet', 3250, Math.round(N.behindMs(shortFirst, { rtf: 0.5, cps: 10 }, 2000, none, { id: 's1', started: 0 })));
+is('chunks not planned yet count against the start', true, N.behindMs(planOf([100, 100], 600), { rtf: 1.2, cps: 10 }, 0, none, null) > N.behindMs(planOf([100, 100]), { rtf: 1.2, cps: 10 }, 0, none, null));
+is('a machine never measured does not hold', 0, N.behindMs(even, { rtf: 0, cps: 0 }, 0, none, null));
+
+// ── 7. the worker's threads ────────────────────────────────────────────────
+const cores = (os.availableParallelism ? os.availableParallelism() : os.cpus().length) || 4;
+delete process.env.CLAUDE_FLEET_KOKORO_THREADS;
+is('the worker gets half the cores, between 2 and 8', Math.max(2, Math.min(8, Math.floor(cores / 2))), N.workerThreads());
+process.env.CLAUDE_FLEET_KOKORO_THREADS = '3';
+is('...unless CLAUDE_FLEET_KOKORO_THREADS says', 3, N.workerThreads());
+delete process.env.CLAUDE_FLEET_KOKORO_THREADS;
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(rows.join('\n'));

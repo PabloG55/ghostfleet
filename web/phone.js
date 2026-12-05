@@ -4941,6 +4941,11 @@ function savedRate() {
 var playing = null;
 var unlockOnly = false;
 function stopSpeaking() {
+	const j = playing;
+	halt();
+	if (j?.plan) B.speakStop?.(j.plan);
+}
+function halt() {
 	const s = typeof window !== "undefined" ? window.speechSynthesis : null;
 	if (s && !unlockOnly && (s.speaking || s.pending)) s.cancel();
 	if (playing) {
@@ -5056,7 +5061,7 @@ function playSample(url, onEnd) {
 }
 var sayWords = () => Object.fromEntries(Object.keys(EN).map((k) => [k, t(`say.${k}`)]));
 async function speak(md, onEnd, voice = "") {
-	stopSpeaking();
+	halt();
 	const chunks = speechChunks(speakable(md, sayWords()));
 	if (!chunks.length) {
 		onEnd?.();
@@ -5064,39 +5069,90 @@ async function speak(md, onEnd, voice = "") {
 	}
 	const job = {
 		cancelled: false,
-		audio: null
+		audio: null,
+		plan: ""
 	};
 	playing = job;
 	const st = await voiceNow();
 	if (job.cancelled) return;
-	let i = 0, rest = [];
-	if (st.speak?.ready) try {
-		let next = B.speak(chunks[0], voice);
-		chunk: for (; i < chunks.length; i++) {
-			const r = await next;
-			if (job.cancelled) return;
-			next = i + 1 < chunks.length ? B.speak(chunks[i + 1], voice) : null;
-			next?.catch(() => {});
-			for (let k = 0; k < r.sentences.length; k++) {
-				if (job.cancelled) return;
-				const url = await B.speakAudio(r.sentences[k].id);
-				if (job.cancelled) return;
-				if (await playOnce(url, job) === "refused") {
-					if (job.cancelled) return;
-					rest = r.sentences.slice(k).map((x) => x.text).filter(Boolean);
-					if (!rest.length) rest = [chunks[i]];
-					i++;
-					break chunk;
-				}
-			}
-		}
-	} catch {}
+	const left = st.speak?.ready ? await readByMachine(chunks, job, voice) : chunks;
 	if (job.cancelled) return;
-	const left = [...rest, ...chunks.slice(i)];
 	if (left.length) await speakBrowser(left, job);
 	if (!job.cancelled) {
 		playing = null;
 		onEnd?.();
+	}
+}
+var AHEAD = 2;
+async function readByMachine(chunks, job, voice) {
+	const total = chunks.reduce((n, c) => n + c.length + 1, 0);
+	const plans = [B.speak(chunks[0], voice, { total })];
+	for (let i = 1; i < chunks.length; i++) plans[i] = plans[i - 1].then(() => plans[0]).then((r0) => {
+		if (job.cancelled) throw new Error("stopped");
+		return B.speak(chunks[i], voice, {
+			more: true,
+			plan: r0?.plan || ""
+		});
+	});
+	for (const p of plans) p.catch(() => {});
+	plans[0].then((r) => {
+		if (job.cancelled && r?.plan) B.speakStop?.(r.plan);
+	}, () => {});
+	const list = [];
+	let planned = 0;
+	const absorbed = [];
+	const absorb = (i) => absorbed[i] ||= (i ? absorb(i - 1) : Promise.resolve()).then(() => plans[i]).then((r) => {
+		if (i === 0) job.plan = r?.plan || "";
+		for (const x of r?.sentences || []) list.push({
+			...x,
+			ci: i
+		});
+		planned = i + 1;
+	});
+	const at = async (n) => {
+		while (list.length <= n && planned < chunks.length) await absorb(planned);
+		return list[n] || null;
+	};
+	const got = /* @__PURE__ */ new Map();
+	const audioOf = (n) => {
+		if (!got.has(n)) {
+			const p = Promise.resolve().then(() => B.speakAudio(list[n].id, job.plan));
+			p.catch(() => {});
+			got.set(n, p);
+		}
+		return got.get(n);
+	};
+	const ahead = (n) => {
+		for (let k = n + 1; k <= n + AHEAD; k++) at(k).then((x) => {
+			if (x && !job.cancelled) audioOf(k);
+		}, () => {});
+	};
+	const restFrom = (n) => {
+		const out = [], whole = /* @__PURE__ */ new Set();
+		for (const x of list.slice(n)) if (x.text) out.push(x.text);
+		else if (!whole.has(x.ci)) {
+			whole.add(x.ci);
+			out.push(chunks[x.ci]);
+		}
+		return out.concat(chunks.slice(planned));
+	};
+	const handOver = (n) => {
+		if (job.plan) B.speakStop?.(job.plan);
+		return restFrom(n);
+	};
+	let n = 0;
+	try {
+		for (;; n++) {
+			const x = await at(n);
+			if (job.cancelled || !x) return [];
+			const url = audioOf(n);
+			ahead(n);
+			const u = await url;
+			if (job.cancelled) return [];
+			if (await playOnce(u, job) === "refused") return job.cancelled ? [] : handOver(n);
+		}
+	} catch {
+		return job.cancelled ? [] : handOver(n);
 	}
 }
 //#endregion
@@ -20581,8 +20637,8 @@ function phoneAdapter({ lock, go, place }) {
 		grid: (project) => api$1.getGrid(project)
 	}, t);
 	const urls = [];
-	async function speakAudio(id) {
-		const buf = await guard(api$1.speakAudio(id));
+	async function speakAudio(id, plan = "") {
+		const buf = await guard(api$1.speakAudio(id, plan));
 		const url = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 		urls.push(url);
 		while (urls.length > 8) try {
@@ -20672,8 +20728,9 @@ function phoneAdapter({ lock, go, place }) {
 			};
 		},
 		hear: (wav) => guard(api$1.hear(wav)),
-		speak: async (text) => ({ sentences: await guard(api$1.speakPlan(text)) }),
+		speak: (text, voice, opts) => guard(api$1.speakPlan(text, opts)),
 		speakAudio,
+		speakStop: (plan) => api$1.speakStop(plan),
 		settings: {
 			push: {
 				state: () => state(t),
