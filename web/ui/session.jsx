@@ -33,6 +33,21 @@ function optionText(label) {
 }
 
 function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
+  // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
+  // number key was what this card drew: two buttons that sent "1" and "2" into a prompt that
+  // ignores digits. No key is offered instead of the right one, because none may be sent from
+  // here at all (bin/fleet-answer refuses every key to it): the owner answers it at the desk, or
+  // the connected app's own switch does. The callback it shows is the server's (lib/permission-
+  // dialog.mjs), its code and state already replaced.
+  if (prompt.kind === 'permission' && prompt.signin) {
+    return (
+      <div class="ask permission">
+        <div class="ask-head"><b>{prompt.tool || t('sess.aTool')}</b></div>
+        {prompt.command ? <pre class="ask-cmd">{prompt.command}</pre> : null}
+        <p>{t('sess.signinOwnerOnly', { server: prompt.server || t('sess.aTool') })}</p>
+      </div>
+    );
+  }
   if (prompt.kind === 'permission') {
     return (
       <div class="ask permission">
@@ -853,7 +868,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     requestOpenedAt.current = request.open ? performance.now() : Infinity;
   }, [request.open, prompt?.fingerprint]);
   useLayoutEffect(() => {
-    if (!request.open || !canAnswer || prompt?.typing) return;
+    if (!request.open || !canAnswer || prompt?.typing || prompt?.signin) return;
     const key = (e) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName) || e.target?.isContentEditable) return;
       // Focus may have just left a sentence containing a number. Neither typed-through keys

@@ -632,6 +632,16 @@ suite goes red until the row has a sample, which also proves it matches. A value
 reference (`$DB_PASSWORD`, `<token>`) or short (`token=abc123`) stays, because a shape that eats
 prose would cost more than it saves.
 
+One row is not a token but a URL: an OAuth **sign-in callback**, the redirect that carries a
+one-time `code` and a `state` (`lib/connect-reauth.mjs`, `scrubCallback`). It reaches the log three
+ways: in the prompt of a connected app's re-auth step, pasted at the desk for a server signed in
+to by hand, and quoted back in a turn's answer. It counts when its query or fragment names `code`
+or `state` on this machine's loopback address, or names both on any host. Every value of its query
+and fragment becomes `<redacted>`, while the host and path stay, so the record still says a sign-in
+to which server happened. A `code=` in prose, `…/search?type=code` and a code with no state on
+another host are left as written. Jarvis's said-ledger and fleet-serve's audit log (each row, and
+the inbox line beside it) are written with the same function.
+
 The table does not reach back. A line written before it existed stays as it was on this
 machine, until `fleet-know find` shows it and `forget --purge` removes it. It is scrubbed again on
 its way across a pairing, in both directions, so a line from before the table never crosses as
