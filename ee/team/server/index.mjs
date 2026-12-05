@@ -327,6 +327,10 @@ async function route(req, res, url) {
   asUser(me);
   if (me.mustChange && !['/api/me', '/api/password', '/api/logout'].includes(p))
     throw httpErr(403, t('err.mustChange'));
+  // Spaces mode: the Ghosts paths go to the signed-in person's own space and to nobody else's
+  // (spaces.mjs route()), and every route of the shared fleet below answers 404, since there is
+  // no shared fleet. Here, after sign-in and before /api/me, whose answer it extends.
+  if (SPACES && spaces?.route && await spaces.route(req, res, url, me, { body, rawBody, send, audit, selfUser })) return;
   if (p === '/api/me' && req.method === 'GET') return send(res, 200, { ok: true, user: selfUser(me) });
   // Every project-named route below asks here first; 404 when it does not exist for `me`.
   const guard = (project, action) => { const no = denial(me, project, action); if (no) throw httpErr(no.status, no.text); };

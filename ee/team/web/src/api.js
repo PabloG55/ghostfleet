@@ -27,6 +27,8 @@ export const api = {
   uiMode: () => call('GET', '/api/me').then(r => ({ mode: (r.user && r.user.uiMode) || null, ask: !(r.user && r.user.uiMode) })),
   setUiMode: (mode) => call('POST', '/api/ui-mode', { mode }),
   ghosts: () => call('GET', '/api/ghosts'),
+  // What a ghost can be switched to (fleet-serve /api/models), read when its sheet opens.
+  models: (project, session) => call('GET', `/api/models?${qs({ project, session })}`),
   ghostVerb: (verb, body) => call('POST', `/api/ghosts/${verb}`, body),
   logout: () => call('POST', '/api/logout'),
   users: () => call('GET', '/api/users'),

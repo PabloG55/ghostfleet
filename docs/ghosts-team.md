@@ -221,8 +221,8 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   ```
 
   The browser calls the **same paths as the one-person app**: `GET /api/ghosts`,
-  `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/attach`, and
-  `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
+  `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/models`,
+  `/api/attach`, and `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
   routes spaces mode adds are its own: `GET /api/space/state` answers
   `{state: running|stopped|archived|absent, archivedAt, ready}`, where `ready` means the space's
   gate answered its health check (on a first start that comes a few seconds after `running`,

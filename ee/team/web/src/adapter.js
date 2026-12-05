@@ -48,9 +48,8 @@ export function spacesAdapter(ctx) {
     attachPerMessage: ATTACH_PER_MESSAGE,
     // A space is one person's: whoever is signed in may answer in it.
     canAnswer: () => true,
-    // The model a ghost runs on is read from fleet-serve's /api/models, which the relay does not
-    // carry. Refused, the ghost's sheet draws the control disabled rather than throwing.
-    models: () => Promise.reject(new Error(t('agent.noServer'))),
+    // What a ghost can be switched to: the space's own fleet-serve /api/models, through the relay.
+    models: api.models,
     signIn: ctx.signIn,
     go: ctx.go,
     place,

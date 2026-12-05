@@ -17,7 +17,7 @@ const fail = (status, text) => Object.assign(new Error(text), { status });
 
 // Paths of the single-person Ghosts API that go through as they are, to the person's own
 // fleet-serve (the gate allowlists the same set again on the other side).
-const PASS_GET = new Set(['/api/ghosts', '/api/session', '/api/pane', '/api/grid']);
+const PASS_GET = new Set(['/api/ghosts', '/api/session', '/api/pane', '/api/grid', '/api/models']);
 const PASS_POST = new Set(['/api/attach']);
 const GHOST_VERB = /^\/api\/ghosts\/[a-z][a-z-]{0,30}$/;
 // What stays the Team server's own in spaces mode: the account, the language, administration,

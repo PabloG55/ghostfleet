@@ -35990,13 +35990,15 @@ fi
 # passing a container's headers back, answering an app route, and auditing a login code; the
 # firewall file losing the metadata range, the space-to-space drop, its flush, or the input
 # chain's "only replies" — and the create's rollback queuing the container's removal after the
-# run instead of before it.
+# run instead of before it. End to end (relay-e2e): the real Team server, signed in by passkey,
+# with its relay hook removed, and with one that took the space from the query.
 group "Ghosts for teams: provisioner, gate and relay"
-if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ]; then
+if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d "$ROOT/ee/team/server" ]; then
   GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
-    "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" 2>&1)"
+    "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" \
+    "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 35 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 39 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
 else
   skip "Ghosts for teams" "node or ee/ghosts-team not present"

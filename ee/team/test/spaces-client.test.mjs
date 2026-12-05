@@ -85,7 +85,7 @@ test('the spaces adapter offers the Ghosts app and nothing of Ghostfleet', () =>
     assert.ok(!(k in a), `${k} is Ghostfleet's, and spaces mode does not offer it`);
   }
   assert.equal(a.hasPeople, false);
-  // A ghost's sheet asks for the models; the relay carries no /api/models, so it is refused, not missing.
+  // A ghost's sheet asks for the models: the space's own fleet-serve answers, through the relay.
   assert.equal(typeof a.models, 'function');
   // And teamAdapter hands every spaces-mode person to it before anything else is decided.
   assert.match(lift(file, 'teamAdapter'), /^function teamAdapter\(ctx\) \{\n {2}if \(ctx\.spaces\) return spacesAdapter\(ctx\);/);

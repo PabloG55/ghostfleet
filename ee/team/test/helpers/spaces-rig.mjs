@@ -17,7 +17,9 @@ const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-export async function spacesServer(t, { origin = 'https://ghosts.acme.example', env = {}, root: given = null } = {}) {
+// `preload: false` runs the REAL spaces.mjs, which then talks to whatever provisioner socket `env`
+// names (GFW_PROVISIONER_SOCKET, GFW_PROVISIONER_TOKEN_FILE): the relay's own end-to-end rows.
+export async function spacesServer(t, { origin = 'https://ghosts.acme.example', env = {}, root: given = null, preload = true } = {}) {
   const root = given || fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-spaces-'));
   const data = path.join(root, 'data'), home = path.join(root, 'home');
   fs.mkdirSync(home, { recursive: true });
@@ -27,7 +29,7 @@ export async function spacesServer(t, { origin = 'https://ghosts.acme.example', 
   const baseEnv = { ...process.env, HOME: home, GHOSTFLEET_HOME: here('../../../..'), GFW_DATA: data, GFW_MODE: '', GFW_BIND: '', GFW_HOSTS: '',
     GFW_SPACES: '1', GFW_PUBLIC_ORIGIN: origin, GFW_TRUST_PROXY: '', GFW_SECRET_KEY_FILE: '', GFW_RETENTION_DAYS: '',
     TEST_SPACES_LOG: spacesLog, TEST_CLOCK: clock, ...env };
-  const child = spawn(process.execPath, ['--import', here('./spaces-preload.mjs'), here('../../server/index.mjs'), '--port', String(port)],
+  const child = spawn(process.execPath, [...(preload ? ['--import', here('./spaces-preload.mjs')] : []), here('../../server/index.mjs'), '--port', String(port)],
     { env: baseEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });
   t.after(async () => {
