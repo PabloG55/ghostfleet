@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { readMarker, isJarvisSelf, mcpConfirmSpec, gate } from '../lib/jarvis.mjs';
 import { permissionDialog, approves, SIGNIN_OWNER_ONLY } from '../lib/permission-dialog.mjs';
 import { projects } from '../lib/projects.mjs';
+import { addressOf, remotePlan, runRemote, mergedProjects, hasPeers } from './fleet-remote.mjs';
 
 export const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
 export const HOME = os.homedir();
@@ -195,13 +196,13 @@ function execPlanAsync(p, { timeout = 0, maxBuffer = 1024 * 1024, status = false
 
 export const TOOLS = [
   { name: 'fleet_list', description: "List the Claude sessions in a fleet (parallel worktrees) with their status. Call this first to see which siblings exist and whether they are free. ASLEEP sessions (hibernated: no process, only a card on the grid and the phone) are listed too, with how long they have slept — wake one with fleet_wake, or clear it for good with fleet_stop. Pass `project` to list ANOTHER project's fleet.",
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" } }, additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); a paired machine's is <name>@<machine>, as fleet_projects lists it (a bare name is always this machine); omit for your own fleet" } }, additionalProperties: false } },
   { name: 'fleet_send', description: 'Send a prompt to a sibling fleet session and submit it (it runs there). The prompt must be self-contained — the sibling does not share your context. A NEW task goes to a NEW session (fleet_spawn), never to a worker that already finished one: a send to a worker whose task shipped is refused unless anyway:true. Set reply_to:true when you are ASKING something rather than dispatching work: without it a send is one-way and the answer never comes back to you. To a session that is mid-turn the prompt goes INTO the running turn, read at its next step as queued work after the task in hand (a prompt that says stop, instead or first do still switches); after_turn:true holds it until that turn ends instead, as a turn of its own.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string', description: 'target session name (see fleet_list)' }, prompt: { type: 'string', description: 'the full, self-contained prompt to run there' }, why: { type: 'string', description: "one line on what the work is FOR (e.g. 'the billing report needs per-account values'). Appended under the prompt, and kept with the worker's task in the fleet's memory, where your briefing shows it beside the task. A brief to a worker without one draws a one-line warning, never a refusal" }, reply_to: { type: 'boolean', description: "ask for an answer back: that session is told to answer YOU directly, so its reply usually arrives in this conversation as a message from it (even while you are mid-turn) — no polling, and nothing to drain. If it can't reach you (not a Claude session, or its turn dies first) the answer falls back to an ANSWERED row in your fleet_inbox, so check there if nothing arrives" }, anyway: { type: 'boolean', description: "send even though the target already FINISHED a task that shipped (its PR merged, or it is clean and even with the integration branch after a done). Without it such a send is REFUSED: a new task is a new session — fleet_stop reclaim:true, then fleet_spawn. Only for a follow-up on that same work; an open PR's follow-ups (a red CI row, a review note) are never refused and need no flag" }, after_turn: { type: 'boolean', description: "hold the prompt until the target's running turn ends, and run it as a turn of its own (see it with fleet_queue, take it back with fleet_unqueue). Without it a prompt to a working session goes into that turn, at its next step" } }, required: ['session', 'prompt'], additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); a paired machine's is <name>@<machine>, as fleet_projects lists it (a bare name is always this machine); omit for your own fleet" }, session: { type: 'string', description: 'target session name (see fleet_list)' }, prompt: { type: 'string', description: 'the full, self-contained prompt to run there' }, why: { type: 'string', description: "one line on what the work is FOR (e.g. 'the billing report needs per-account values'). Appended under the prompt, and kept with the worker's task in the fleet's memory, where your briefing shows it beside the task. A brief to a worker without one draws a one-line warning, never a refusal" }, reply_to: { type: 'boolean', description: "ask for an answer back: that session is told to answer YOU directly, so its reply usually arrives in this conversation as a message from it (even while you are mid-turn) — no polling, and nothing to drain. If it can't reach you (not a Claude session, or its turn dies first) the answer falls back to an ANSWERED row in your fleet_inbox, so check there if nothing arrives" }, anyway: { type: 'boolean', description: "send even though the target already FINISHED a task that shipped (its PR merged, or it is clean and even with the integration branch after a done). Without it such a send is REFUSED: a new task is a new session — fleet_stop reclaim:true, then fleet_spawn. Only for a follow-up on that same work; an open PR's follow-ups (a red CI row, a review note) are never refused and need no flag" }, after_turn: { type: 'boolean', description: "hold the prompt until the target's running turn ends, and run it as a turn of its own (see it with fleet_queue, take it back with fleet_unqueue). Without it a prompt to a working session goes into that turn, at its next step" } }, required: ['session', 'prompt'], additionalProperties: false } },
   { name: 'fleet_read', description: 'Read the last N assistant messages from a sibling session, to check its progress/output.',
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' }, n: { type: 'number', description: 'how many recent assistant messages (default 1)' }, json: { type: 'boolean', description: "return the messages as DATA — {ts, role, text} per message plus a next_before cursor — instead of as text. For a machine consumer (bin/fleet-serve's /api/session); a reader wanting the output should leave it off and use n" }, limit: { type: 'number', description: 'with json: how many messages in this page (default 20)' }, before: { type: 'string', description: "with json: page backwards from this message's ts (the previous page's next_before)" }, unless: { type: 'string', description: "with json: the `stamp` of a previous answer for the same page; if nothing it is made of has changed since, the answer is {unchanged:true} instead of the page. For a poller, so an unchanged transcript costs a stat rather than a parse" } }, required: ['session'], additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); a paired machine's is <name>@<machine>, as fleet_projects lists it (a bare name is always this machine); omit for your own fleet" }, session: { type: 'string' }, n: { type: 'number', description: 'how many recent assistant messages (default 1)' }, json: { type: 'boolean', description: "return the messages as DATA — {ts, role, text} per message plus a next_before cursor — instead of as text. For a machine consumer (bin/fleet-serve's /api/session); a reader wanting the output should leave it off and use n" }, limit: { type: 'number', description: 'with json: how many messages in this page (default 20)' }, before: { type: 'string', description: "with json: page backwards from this message's ts (the previous page's next_before)" }, unless: { type: 'string', description: "with json: the `stamp` of a previous answer for the same page; if nothing it is made of has changed since, the answer is {unchanged:true} instead of the page. For a poller, so an unchanged transcript costs a stat rather than a parse" } }, required: ['session'], additionalProperties: false } },
   { name: 'fleet_spawn', description: "Create a new git worktree and start a fresh parallel session in it (in the background), optionally with an initial task prompt. On your own fleet a non-master session's workers are its children and report done and need-you to its fleet_inbox. A linked-worktree parent's branch supplies the default base and PR target. For a parent sharing the main checkout, use the ordinary base and integration PR target. Children cannot spawn on their own fleet. Defaults to YOUR OWN repo. Pass `project` to spawn a top-level worker into another project's fleet (name from fleet_projects), using that project's checkout and default agent. Call fleet_worktrees FIRST (same `project`): if free worktrees exist, spawn refuses unless you reuse one (reuse) or force a new one (force_new).",
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, name: { type: 'string', description: 'session + worktree name' }, branch: { type: 'string', description: 'branch to use/create (default: name)' }, from: { type: 'string', description: 'base ref for a new branch; bases on your LOCAL ref (use "HEAD" for current), falls back to the remote tip only if local is behind' }, prompt: { type: 'string', description: 'initial task to send once it boots' }, why: { type: 'string', description: "one line on what the work is FOR (e.g. 'the billing report needs per-account values'). The worker reads it under the brief, and your briefing prints it beside the task, so the reason survives a compaction. A prompted spawn without one draws a one-line warning, never a refusal" }, model: { type: 'string', description: 'model for the worker (e.g. opus); default = account default. Wins over kind' }, kind: { type: 'string', enum: ['verify', 'ci', 'docs', 'video', 'build'], description: "what kind of task this is; picks the model from the project's map (model-<kind>), and with no entry the account default, as without it. verify / ci / docs / video are the cheap kinds" }, reuse: { type: 'string', description: 'start in this EXISTING free worktree (name or path); combine with branch+from to clean & rebranch it in one step' }, force_new: { type: 'boolean', description: 'create a new worktree even if free ones exist' } }, required: ['name'], additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); a paired machine's is <name>@<machine>, as fleet_projects lists it (a bare name is always this machine); omit for your own fleet" }, name: { type: 'string', description: 'session + worktree name' }, branch: { type: 'string', description: 'branch to use/create (default: name)' }, from: { type: 'string', description: 'base ref for a new branch; bases on your LOCAL ref (use "HEAD" for current), falls back to the remote tip only if local is behind' }, prompt: { type: 'string', description: 'initial task to send once it boots' }, why: { type: 'string', description: "one line on what the work is FOR (e.g. 'the billing report needs per-account values'). The worker reads it under the brief, and your briefing prints it beside the task, so the reason survives a compaction. A prompted spawn without one draws a one-line warning, never a refusal" }, model: { type: 'string', description: 'model for the worker (e.g. opus); default = account default. Wins over kind' }, kind: { type: 'string', enum: ['verify', 'ci', 'docs', 'video', 'build'], description: "what kind of task this is; picks the model from the project's map (model-<kind>), and with no entry the account default, as without it. verify / ci / docs / video are the cheap kinds" }, reuse: { type: 'string', description: 'start in this EXISTING free worktree (name or path); combine with branch+from to clean & rebranch it in one step' }, force_new: { type: 'boolean', description: 'create a new worktree even if free ones exist' } }, required: ['name'], additionalProperties: false } },
   // A SECOND SESSION IN THE SAME WORKTREE, which had a CLI and no tool. fleet-companion
   // is the answer to "give me another session here" and an agent restricted to MCP could
   // not reach it — an asymmetry that got worse when #89 gave codex and opencode the
@@ -215,13 +216,13 @@ export const TOOLS = [
   { name: 'fleet_worktrees', description: "Inventory every git worktree of a repo — branch, whether a session is live on it, git state, and which are FREE to reuse. Call this BEFORE fleet_spawn so you reuse an idle worktree instead of proliferating new ones. Defaults to your own repo; pass `project` to inventory ANOTHER project's.",
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" } }, additionalProperties: false } },
   { name: 'fleet_inbox', description: "Drain the lead's attention feed: worker 'need-you' events (permission / usage-limit / real questions), governor park/resume, and answers relayed back from sessions you asked with fleet_send reply_to that could not message you directly (the usual case now is a direct message in the conversation, so a missing ANSWERED row is not a missing answer). One call replaces polling every sibling — shows only what is new since last call. Pass `project` to drain ANOTHER project's feed instead of your own.",
-    inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'show the whole inbox instead of only new entries' }, project: { type: 'string', description: "another project's fleet to read (name from fleet_projects); omit for your own — your relayed answers arrive in YOUR OWN inbox, so omit it for those" } }, additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean', description: 'show the whole inbox instead of only new entries' }, project: { type: 'string', description: "another project's fleet to read (name from fleet_projects); a paired machine's is <name>@<machine>, and reading it there leaves its items unseen for its own lead; omit for your own — your relayed answers arrive in YOUR OWN inbox, so omit it for those" } }, additionalProperties: false } },
   { name: 'fleet_answer', description: 'Send raw keystrokes to a worker BLOCKED on a prompt — a "reached usage limit — retry?", a trust prompt, any menu (e.g. text "2"). A claude question picker (AskUserQuestion, with its tab bar) takes one option number per call and NO Enter — the digit selects and moves to the next tab, so an Enter would answer that one too; fleet-answer drops the Enter itself. Use this to unblock a worker; use fleet_send for normal task prompts. A PERMISSION dialog (the worker asking to run a tool) is the exception: this tool may DECLINE one — send the number of its "No" option — but any approving key is REFUSED, because an agent does not approve another agent\'s tool call — unless the project (or your own session) has the setting "agents can approve tool calls" on, which the refusal names. The refusal quotes the dialog, the tool and the exact command: show that to the human and let them approve it (fleet-answer --human-approved in their own terminal, or the phone). An MCP server\'s SIGN-IN prompt (No / Yes on complete_authentication) takes no key from this tool at all, a decline included: tell the owner which session is asking.',
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' }, text: { type: 'string', description: 'literal keys to send (e.g. "2" or "yes"); Enter is pressed after unless no_enter is true' }, expect: { type: 'string', description: 'optional: the fingerprint of the prompt you are answering (served by /api/pane as prompt.fingerprint). When given, the keys are sent only if that same prompt is still on screen; otherwise it is refused as "the prompt changed"' }, no_enter: { type: 'boolean' } }, required: ['session', 'text'], additionalProperties: false } },
   { name: 'fleet_pause', description: "Park a worker: reliably interrupt it and mark it OFF (zero budget). Use to shed idle or expensive workers on the shared account. Un-park with fleet_resume or by sending it work. Can't park 'master': it is the fleet's lead, and a fleet whose lead is off dispatches nothing (the governor excludes it for the same reason).",
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
   { name: 'fleet_interrupt', description: "End a session's CURRENT TURN — the Escape the desk presses, retried until the spinner stops (one Escape is often swallowed mid tool-call). Nothing else: the session is not parked, not stopped and keeps taking work, so unlike fleet_pause this works on 'master' too. A prompt queued behind the turn stays queued (an interrupt fires no Stop) and the next send delivers it first.",
-    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { project: { type: 'string', description: "another project's fleet to act on (name from fleet_projects); a paired machine's is <name>@<machine>, as fleet_projects lists it (a bare name is always this machine); omit for your own fleet" }, session: { type: 'string' } }, required: ['session'], additionalProperties: false } },
   { name: 'fleet_telegram_send', description: "Send the OWNER a message on Telegram, in the chat bin/fleet-telegram connects to this machine's fleet — for something the owner should see on their phone now (a result, a question, a finished PR), not for a reply to a message they sent from there: a Telegram turn's final message already goes back on its own. Markdown is converted to what Telegram shows (bold, italics, code, links) and long text is split. `file` sends a file as well (a JPEG or PNG as a photo, anything else as a document), with `text` as its caption. Fails, saying why, when the channel is not set up (fleet-telegram status).",
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'the message (markdown)' }, file: { type: 'string', description: 'absolute path of a file to send with it' } }, required: ['text'], additionalProperties: false } },
   { name: 'fleet_queue', description: "List the prompts still WAITING in a session's queue — held until its turn ends (fleet_send after_turn:true, or a send the fleet held and said why) and not delivered yet. One line per prompt: queued-at (epoch seconds), the prompt base64-encoded, and kind ('nudge' for the fleet's own wakes, else empty), tab-separated. Empty output is an empty queue.",
@@ -267,7 +268,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { project: { type: 'string', description: "the project whose worktree this is (name from fleet_projects); omit for your own fleet" }, path: { type: 'string', description: 'absolute path of the worktree to remove' }, force: { type: 'boolean', description: 'remove it past those gates — destroys uncommitted work; the deliberate second step after a plain removal was declined' } }, required: ['path'], additionalProperties: false } },
   { name: 'fleet_project_remove', description: "Unregister a project — drop its entry from the projects list. Its sessions, worktrees and history are untouched; this is the `x` on the Projects screen, not a delete.",
     inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'project name (from fleet_projects)' } }, required: ['name'], additionalProperties: false } },
-  { name: 'fleet_projects', description: "List every ghostfleet project: name, profile, path, fleet socket and how many sessions are live. These names are what the `project` argument accepts, so a lead in one repo can list/send/read/answer/pause/stop a session in ANOTHER project's fleet.",
+  { name: 'fleet_projects', description: "List every ghostfleet project: name, profile, path, fleet socket and how many sessions are live. These names are what the `project` argument accepts, so a lead in one repo can list/send/read/answer/pause/stop a session in ANOTHER project's fleet. When this machine is paired with another (fleet-serve pairs), that machine's shared projects are listed too, as <name>@<machine> with a MACHINE column: list, read, inbox, send, interrupt and spawn take that address and run THERE (send, interrupt and spawn only while that machine allows it: fleet-serve pair --agents on, run on it).",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   // ONE LOOK AT EVERYTHING, FROM FILES. fleet_list is one fleet and fleet_inbox is one
   // fleet's feed; a master of masters that called them per project would spend a turn per
@@ -366,16 +367,30 @@ export function argError(name, a) {
 // Every project's live session count, for fleet_projects. Kept synchronous in both
 // executors on purpose: it is one `tmux list-sessions` per project against a local
 // socket, and the measured cost of all 14 is well under the 0.39s the grid itself takes.
-function projectTable() {
-  const rows = projects().map(p => {
+function projectRows() {
+  return projects().map(p => {
     let n = '0';
     try { n = String(execFileSync('tmux', ['-u', '-L', p.sock, 'list-sessions', '-F', '#{session_name}'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean).length); } catch {}
-    return `${p.name.padEnd(18)} ${p.profile.padEnd(9)} ${p.sock.padEnd(26)} ${n.padEnd(8)} ${p.path}`;
+    return { name: p.name, profile: p.profile, sock: p.sock, live: n, path: p.path };
   });
+}
+function projectTable(rows = projectRows()) {
   return rows.length
-    ? `${'PROJECT'.padEnd(18)} ${'PROFILE'.padEnd(9)} ${'FLEET'.padEnd(26)} ${'SESSIONS'.padEnd(8)} PATH\n${rows.join('\n')}`
+    ? `${'PROJECT'.padEnd(18)} ${'PROFILE'.padEnd(9)} ${'FLEET'.padEnd(26)} ${'SESSIONS'.padEnd(8)} PATH\n${rows.map(r =>
+        `${r.name.padEnd(18)} ${r.profile.padEnd(9)} ${r.sock.padEnd(26)} ${r.live.padEnd(8)} ${r.path}`).join('\n')}`
     : '(no projects configured)';
+}
+// ...and with a paired machine: the same columns and a MACHINE beside each name, every row's
+// project spelled the way the tools take it (acme-api, or acme-api@vm). A machine that did not
+// answer gets a line saying so, never a silent gap: an empty section and an unreachable machine
+// must not read the same.
+function mergedTable({ rows, notes }) {
+  const w = Math.max(18, ...rows.map(r => r.name.length));
+  const m = Math.max(8, ...rows.map(r => r.machine.length));
+  const head = `${'PROJECT'.padEnd(w)} ${'MACHINE'.padEnd(m)} ${'PROFILE'.padEnd(9)} ${'FLEET'.padEnd(26)} ${'SESSIONS'.padEnd(8)} PATH`;
+  const body = rows.map(r => `${r.name.padEnd(w)} ${r.machine.padEnd(m)} ${r.profile.padEnd(9)} ${r.sock.padEnd(26)} ${r.live.padEnd(8)} ${r.path}`);
+  return [rows.length ? head : '(no projects configured)', ...body, ...notes].join('\n');
 }
 
 // The single decision point: validate, resolve the project, and say what should run.
@@ -383,6 +398,13 @@ function projectTable() {
 export function plan(name, a = {}) {
   const bad = argError(name, a);
   if (bad) return { kind: 'fail', ...fail(bad) };   // before anything runs, or resolves
+  // ANOTHER MACHINE'S PROJECT (mcp/fleet-remote.mjs): `acme-api@vm`. Decided here, before
+  // target(), which knows only this machine's projects and would answer "unknown project" for a
+  // name that is perfectly real somewhere else. A bare name never reaches this branch, so every
+  // call that worked before means what it meant.
+  const addr = addressOf(a.project);
+  if (addr) return remotePlan(name, a, addr);
+  if (name === 'fleet_projects' && hasPeers()) return { kind: 'remote-projects' };
   let t;
   try { t = target(a.project); } catch (e) { return { kind: 'fail', ...fail(e.message) }; }
   switch (name) {
@@ -515,7 +537,9 @@ export function plan(name, a = {}) {
       return run('fleet-handoff', args, t);
     }
     case 'fleet_worktrees': return run('fleet-worktrees', [], t, { cwd: t ? checkoutOf(t) : undefined });
-    case 'fleet_inbox': return run('fleet-inbox', a.all ? ['--all'] : [], t);
+    // peek: set only by fleet-serve, for a session on a paired machine reading this one's inbox
+    // (runVerb) — it shows what is new without marking it seen for this fleet's own lead.
+    case 'fleet_inbox': return run('fleet-inbox', a.all ? ['--all'] : a.peek === true ? ['--peek'] : [], t);
     // `--` BEFORE THE POSITIONALS, always. fleet-answer takes --human-approved, and a text
     // or session of "--human-approved" handed over bare would parse as it — the one flag
     // this tool must never be able to set. See withHuman() for the one path that sets it.
@@ -736,12 +760,18 @@ function asOwner(p) {
 
 // The MCP server's entry point. Same signature and same return shape it always had: a
 // string for a call that RAN, fail()'s {isError,text} for one we refused to run.
+// A call that crosses to a paired machine returns a PROMISE of that same shape: it is a signed
+// HTTP request, and fleet-mcp.mjs awaits whatever it is handed.
 export function callTool(name, a = {}) {
   const p = plan(name, a);
   if (p.kind === 'fail') return { isError: true, text: p.text };
   if (p.kind === 'text') return p.text;
+  if (p.kind === 'remote-projects') return mergedProjects(projectRows(), self()).then(mergedTable);
   const j = jarvisCheck(name, a, p);
   if (j.fail) return j.fail;
+  // The other machine decides with its own checks (its switch, its sharing, its allowlist), and
+  // never takes this side's Jarvis grant as the owner's yes: nothing there is marked as the owner.
+  if (p.kind === 'remote') return runRemote(p, self());
   return execPlan(j.granted ? withHuman(p) : p);
 }
 
@@ -751,6 +781,12 @@ export async function callToolAsync(name, a = {}, opts = {}) {
   const p = plan(name, a);
   if (p.kind === 'fail') return { isError: true, text: p.text };
   if (p.kind === 'text') return p.text;
+  // fleet-serve's own list is this machine's: the phone gets the paired machines' rows from
+  // /api/projects, merged there, and a daemon that called its peers from here would be a second
+  // hop for a request that already crossed one.
+  if (p.kind === 'remote-projects') return projectTable();
+  // An address reaches the daemon only by a route that forgot proxyRemote; it is never run here.
+  if (p.kind === 'remote') return { isError: true, text: `error: ${name}: '${a.project}' is another machine's project — fleet-serve forwards it through the pairing (proxyRemote), never from here` };
   const j = jarvisCheck(name, a, p);
   if (j.fail) return j.fail;
   const q = j.granted || opts.human === true ? withHuman(p) : p;

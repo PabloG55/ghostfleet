@@ -8523,8 +8523,10 @@ if command -v node >/dev/null 2>&1; then
   is "the handoff carries owner and nudge, nothing else" "owner nudge - -" \
      "$(for i in 1-a 1-b 1-c 1-d; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
   # the phone's daemon is the door that passes it, for every verb it runs; an automation goes
-  # through the same function with nobody there, and it is the one caller that does not pass it
-  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation" "yes" "$(grep -qF 'callToolAsync(tool, args, { timeout: 15 * 60 * 1000, human: !client.automation,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
+  # through the same function with nobody there, and so does a lead session on a paired machine
+  # (client.agent): neither is the owner typing, so those two are the callers that do not pass it
+  # (pair-tools-check shows the mark absent from a send that crossed)
+  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation or another machine's session" "yes" "$(grep -qF 'callToolAsync(tool, args, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
   rm -rf "${MO:?}"
 else
   skip "fleet_send owner mark" "node missing"
@@ -24933,6 +24935,32 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$PRC"
 else
   skip "two paired machines" "node missing"
+fi
+
+# A SESSION'S TOOLS ACROSS THE PAIRING (mcp/fleet-remote.mjs): the real stdio MCP server, run as
+# a lead on the laptop, addresses `toolbox@vm` and the vm's daemon decides. A read crosses with no
+# switch; a send, a spawn and an interrupt are refused, naming `fleet-serve pair --agents on`, until
+# the vm turns it on, and then land in the vm's pane and fleet, never marked as the owner speaking.
+# A hidden project answers as one that never was. A forged, replayed or re-labelled signature is a
+# 401; the phone's proxy gains no spawn. A bare name stays on this machine though the vm has the
+# same project. Both chains audit and verify. Watched red: 45 of its rows against staging's tree,
+# and each of 25 deliberate breaks (switch check gone, no peek, owner mark kept, nonce table
+# dropped, on-behalf unsigned, the MCP server exiting before its answer is written, ...) turns at
+# least one row red for its own reason.
+group "fleet tools: a session works the paired machine — read, send, spawn, switched, scoped, audited on both"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  PTC="$(mktemp -d "$TEST_RUNS.$$.pairtools.XXXXXX")"
+  node "$ROOT/test/helpers/pair-tools-check.mjs" > "$PTC/out" 2> "$PTC/err"
+  ptcrc=$?
+  is "pair-tools-check ran"           "0" "$ptcrc"
+  is "...without complaining"         ""  "$(head -2 "$PTC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PTC/out"
+  rm -rf "$PTC"
+else
+  skip "a session's tools on the paired machine" "node or tmux missing"
 fi
 
 # REVIEWS ACROSS THE PAIRING (lib/shots.mjs "PAIRED HOSTS"): the laptop's list carries the
