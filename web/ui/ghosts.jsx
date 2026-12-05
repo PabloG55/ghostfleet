@@ -32,6 +32,7 @@ import { Skeleton } from './skeleton.jsx';
 import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
+import { settleHeight } from './motion.js';
 import { t } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
@@ -404,9 +405,25 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
   const step = SETUP_STEPS.indexOf(s.step);
   const at = (i) => s.at[i] || s.at[s.at.length - 1] || g.created;
   const named = s.name || s.from;
+  // A QUESTION THAT COMES NEXT ARRIVES as the ghost's answer to the last one would (session.jsx
+  // Chat): the rows there when the introduction was opened stand still, and each one after comes in
+  // once. Live only: the session's chat draws these same rows at its top, already said.
+  const shown = 1 + (step >= 1) + (step >= 2) + (step > 2);
+  const first = useRef(null), born = useRef(new Map());
+  if (live && first.current == null) first.current = shown;
+  const now = Date.now();
+  const enter = (i) => {
+    if (!live || i < first.current) return null;
+    if (!born.current.has(i)) born.current.set(i, now);
+    return now - born.current.get(i) < 600 ? 0 : null;
+  };
+  // AN ANSWERED QUESTION SETTLES where it stands, as the ghost's own do (AskCard useSettle): its
+  // box and the way out give way to the answer, and the message eases to its new height rather
+  // than snapping shut over the question that arrives under it. One for each that is typed into.
+  const settles = [useSettle(step > 0 ? 'said' : 'asking'), null, useSettle(step > 2 ? 'said' : 'asking')];
   // No read-aloud beside the name, as in the rest of a ghost's chat (SessionView `simple`).
   const said = (i, who, text, choices = null) => (
-    <Said key={`intro-${i}`} k={`intro-${i}`} who={who} ts={at(i)} text={text}>
+    <Said key={`intro-${i}`} k={`intro-${i}`} who={who} ts={at(i)} text={text} enter={enter(i)} box={settles[i] || null}>
       <Markdown text={text} />
       {choices}
     </Said>
@@ -502,6 +519,23 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
   );
 }
 
+// A CARD ANSWERED IN PLACE SETTLES THERE: its buttons or its box give way to the answer in the
+// same row, and the row goes from its old height to its new one with the answer fading in
+// (motion.js settleHeight), rather than every line above it jumping. `state` is what it shows: the
+// bubble's height is noted after every draw, and a change of state animates from the last one
+// noted. The BUBBLE, not the row: the row's box is invisible, and a row eased while its bubble
+// took its new size at once was a border that jumped with empty space easing under it.
+function useSettle(state) {
+  const box = useRef(null), h = useRef(0), was = useRef(state);
+  useLayoutEffect(() => {
+    const n = box.current?.querySelector(':scope > .bubble');
+    if (n && was.current !== state) settleHeight(n, h.current, n.querySelector('.ghost-ask-done, .ghost-answer, .ghost-hold-done, .ghost-choices, .ghost-ask'));
+    was.current = state;
+    if (n) h.current = n.offsetHeight;
+  });
+  return box;
+}
+
 // ── A GHOST ASKS ITS OWNER ───────────────────────────────────────────────────────────────────
 // What it needs (a link, an account, a key), one thing at a time, as the introduction asked for a
 // name and a colour: the ghost's own message, the question, and under it ONE box and Skip. It was
@@ -512,7 +546,7 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 //   A KEY'S BOX HIDES WHAT IS TYPED, and what is typed lives in the input and the one request that
 // saves it, as in secrets.jsx: never in state, storage, a toast or the chat. The ghost is told the
 // name it was saved under and uses it by that name.
-function AskCard({ g, x, onAnswered }) {
+function AskCard({ g, x, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
   // A TAPPED CHOICE IS THE ANSWER AT ONCE: the card settles on it before the server has it, and goes
@@ -532,8 +566,9 @@ function AskCard({ g, x, onAnswered }) {
     finally { setBusy(''); }
   };
   const label = x.key ? x.key.label : '';
+  const box = useSettle(a ? a.kind : '');
   return (
-    <Said k={`ask-${x.id}`} who={g.name} ts={x.at}>
+    <Said k={`ask-${x.id}`} who={g.name} ts={x.at} enter={enter} box={box}>
       <p class="plain">{x.q}</p>
       {!a && choices.length ? (
         <div class="ghost-choices ghost-picks" role="group" aria-label={x.q}>
@@ -634,7 +669,7 @@ function allowWords(x) {
 // the buttons with the reason if the server refuses it. The hold is kept by the server
 // (lib/ghosts.mjs guardCheck), so a reload, another device or the next day finds it asking.
 const ANSWERS = ['once', 'always', 'no'];
-function HoldCard({ g, h, onAnswered }) {
+function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(null);
@@ -652,8 +687,9 @@ function HoldCard({ g, h, onAnswered }) {
   };
   const done = state === 'once' ? t(h.ran ? 'ghosts.hold.onceRan' : 'ghosts.hold.onceDone')
     : state === 'always' ? t('ghosts.hold.alwaysDone') : t('ghosts.hold.noDone');
+  const box = useSettle(state || '');
   return (
-    <Said k={`hold-${h.id}`} who={g.name} ts={h.at}>
+    <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
       <p class="plain">{t('ghosts.hold.q')}</p>
       <ul class="ghost-hold">
         {h.acts.map((a, i) => (
@@ -816,6 +852,10 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
   // screen's next read agrees.
   // A skill goes with its folder, and a rule of the owner's is a guardrail taken away: each asks
   // first too, saying what goes.
+  //   EACH ASKS OVER THE FORM, never in its place (Modal `over`): the form drawn in place of a
+  // confirm left the screen and came back, sliding down and up again, for a question about one
+  // line of it. Now it stays where it is under the question, on the tab it was on.
+  let ask = null;
   if (drop) {
     const k = drop.kind;
     const DROP = {
@@ -824,8 +864,8 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
       skill: ['ghosts.skills.dropTitle', 'ghosts.skills.dropYes', 'ghosts.skills.dropDone', () => fleet.ghostVerb('skill-remove', { slug: ghost.slug, dir: drop.id }), `skill:${drop.id}`],
       rule: ['ghosts.rule.dropTitle', 'ghosts.rule.dropYes', 'ghosts.rule.dropDone', () => fleet.ghostVerb('rule-remove', { slug: ghost.slug, id: drop.id }), `rule:${drop.id}`],
     }[k];
-    return (
-      <Confirm title={t(DROP[0])} action={t(DROP[1])} danger
+    ask = (
+      <Confirm title={t(DROP[0])} action={t(DROP[1])} danger sheet
                body={<>{<p>{drop.line}</p>}{drop.note ? <p class="muted">{drop.note}</p> : null}</>}
                onYes={async () => {
                  try {
@@ -842,8 +882,8 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 
   // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
   if (removing) {
-    return (
-      <Confirm title={t('ghosts.removeTitle', { name: ghost.name })} action={t('ghosts.removeYes')} danger
+    ask = (
+      <Confirm title={t('ghosts.removeTitle', { name: ghost.name })} action={t('ghosts.removeYes')} danger sheet
                body={<p>{t('ghosts.removeBody')}</p>}
                onYes={async () => {
                  try { await fleet.ghostVerb('remove', { slug: ghost.slug }); toast(t('ghosts.removed', { name: ghost.name }), 'good'); onDone(null); fleet.go('/ghosts', { replace: true }); }
@@ -854,7 +894,7 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
   }
 
   return (
-    <Modal sheet wide title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose}>
+    <Modal sheet wide title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose} over={ask}>
       <form class="ghost-form" onSubmit={save} noValidate>
         <div class="seg ghost-tabs" role="tablist" aria-label={t('ghosts.form.editTitle', { name: ghost.name })}>
           {TABS.map(k => (

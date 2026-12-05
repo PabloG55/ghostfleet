@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: ebcc894f0275
+// CLIENT-HASH: 754cd2266534
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -571,7 +571,12 @@
 // v145 is the two together again: staging's chat polish (the numbered markers, the one-row
 // header, the picture viewer, the motion and the desk Settings page) on top of Ghosts. A phone on
 // v144 or on staging's v134 runs the half it has until it is relaunched.
-const VERSION = 'ghostfleet-v145';
+// v146 gives Ghosts' own screens that motion: a ghost's answer and its question box arrive as a
+// message does and settle in place once answered, Edit, New ghost and every confirm open and
+// close like the other dialogs, its tabs never jump in height, and on a phone Ghosts-only's bar
+// moves with the page it belongs to. A phone on v145 still draws them standing still until it is
+// relaunched.
+const VERSION = 'ghostfleet-v146';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

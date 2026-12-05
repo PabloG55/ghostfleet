@@ -1,4 +1,4 @@
-import { a as d, c as q, d as S$1, f as X, i as _, l as x, n as A, o as g, r as T, s as h, t as u, u as R } from "./preact.js";
+import { a as d, c as q, d as S$1, f as W, i as _, l as x, n as A, o as g, p as X, r as T, s as h, t as u, u as R } from "./preact.js";
 import * as api$1 from "./api.js";
 import * as passkey from "./passkey.js";
 import { render } from "./md.js";
@@ -3924,10 +3924,38 @@ var screenOf = (r) => r ? [
 	r.session || "",
 	r.id || ""
 ].join("") : "";
+var paneOf = (r) => r.view === "ghosts" ? "ghosts" : r.session ? `s\u001f${r.project || ""}` : "";
 function navKind(from, to, intent) {
 	if (!from || screenOf(from) === screenOf(to) || intent === "replace") return null;
 	if (narrow()) return intent === "back" ? "pop" : "push";
-	return from.session && to.session && from.project === to.project ? "sess" : "page";
+	return paneOf(from) && paneOf(from) === paneOf(to) ? "sess" : "page";
+}
+var ms = (v, d) => {
+	const x = parseFloat(v);
+	return Number.isFinite(x) ? /ms\s*$/.test(v) ? x : x * 1e3 : d;
+};
+var token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function settleHeight(node, from, fresh = null) {
+	if (!node?.isConnected || !(from > 0) || typeof node.animate !== "function" || reduced() || byKey) return false;
+	const to = node.offsetHeight;
+	const dur = ms(token("--t-in"), 220), ease = token("--ease-out") || "ease-out";
+	if (Math.abs(to - from) >= 1) {
+		const was = node.style.overflow;
+		node.style.overflow = "clip";
+		node.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+			duration: dur,
+			easing: ease
+		}).finished.catch(() => {}).finally(() => {
+			node.style.overflow = was;
+		});
+	}
+	if (fresh) fresh.animate([{ opacity: 0 }, { opacity: 1 }], {
+		duration: dur,
+		easing: ease,
+		delay: ms(token("--t-out"), 160) / 3,
+		fill: "backwards"
+	});
+	return true;
 }
 //#endregion
 //#region web/ui/ui.jsx
@@ -4169,7 +4197,7 @@ function useRequest(scope, key, active = true) {
 		show: () => setOpened(key)
 	};
 }
-function Modal({ title, onClose, children, wide, sheet = false }) {
+function Modal({ title, onClose, children, wide, sheet = false, over = null }) {
 	const box = A(null);
 	_(() => {
 		if (!sheet) return;
@@ -4206,7 +4234,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 	}, []);
 	h(() => {
 		const k = (e) => {
-			if (e.key === "Escape") onClose();
+			if (e.key === "Escape" && !scrim.current?.querySelector(".scrim")) onClose();
 		};
 		addEventListener("keydown", k);
 		return () => removeEventListener("keydown", k);
@@ -4217,7 +4245,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 		onMouseDown: (e) => {
 			if (e.target === e.currentTarget) onClose();
 		},
-		children: /* @__PURE__ */ u("div", {
+		children: [/* @__PURE__ */ u("div", {
 			ref: box,
 			class: `modal${wide ? " wide" : ""}${sheet ? " sheet" : ""}`,
 			role: "dialog",
@@ -4230,7 +4258,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 				onClick: onClose,
 				children: /* @__PURE__ */ u(Icon, { name: "close" })
 			})] }), children]
-		})
+		}), over]
 	});
 }
 function Confirm({ title, body, action, danger, typed, sheet, onYes, onClose }) {
@@ -6157,10 +6185,11 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 					})
 				]
 			}),
-			menu ? /* @__PURE__ */ u("div", {
-				class: "side-scrim",
-				onClick: close
-			}) : null,
+			/* @__PURE__ */ u("div", {
+				class: `side-scrim${menu ? " open" : ""}`,
+				onClick: close,
+				"aria-hidden": "true"
+			}),
 			/* @__PURE__ */ u(Sidebar, {
 				name,
 				sub,
@@ -9726,11 +9755,13 @@ function ReadBtn({ on, onClick }) {
 		children: /* @__PURE__ */ u(Icon, { name: on ? "stop" : "play" })
 	});
 }
-function Said({ k, mine = false, who, ts, readKey = null, text = "", children }) {
+function Said({ k, mine = false, who, ts, readKey = null, text = "", enter = null, box = null, children }) {
 	const reading = useReading();
 	return /* @__PURE__ */ u("div", {
+		ref: box,
 		"data-k": k,
-		class: `msg ${mine ? "me" : "ai"}`,
+		class: `msg ${mine ? "me" : "ai"}${enter != null ? " enter" : ""}`,
+		style: enter != null ? { "--i": enter } : void 0,
 		children: [/* @__PURE__ */ u("div", {
 			class: "who",
 			children: [
@@ -9977,10 +10008,22 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		text: q.text,
 		ts: Date.now() / 1e3
 	})) : queued;
+	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+	const items = [];
+	let ci = 0;
+	for (const [k, m] of rows) {
+		while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+		items.push({
+			k,
+			m
+		});
+	}
+	while (ci < extra.length) items.push({ card: extra[ci++] });
 	const seen = A(null), arrived = A(/* @__PURE__ */ new Map()), answered = A(0);
 	const now = Date.now();
+	const itemKey = (it) => it.card ? `card:${it.card.key}` : it.k;
 	if (!loading) {
-		const keys = rows.map(([k]) => k);
+		const keys = items.map(itemKey);
 		if (!seen.current) seen.current = new Set(keys);
 		else {
 			let below = -1;
@@ -9996,7 +10039,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					at: now,
 					i: n++
 				});
-				if (rows[i][1].role !== "user") answered.current = now;
+				if (items[i].card || items[i].m.role !== "user") answered.current = now;
 			});
 		}
 	}
@@ -10008,7 +10051,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		}
 		return a || null;
 	};
-	const lastRole = rows.length ? rows[rows.length - 1][1].role : "";
+	const lastOne = items[items.length - 1];
+	const lastRole = !lastOne ? "" : lastOne.card ? "card" : lastOne.m.role;
 	const answerLast = lastRole && lastRole !== "user" && !waiting.length && !pend.length;
 	const [ship, setShip] = d(thinking ? "on" : "off");
 	const endedAt = A(0);
@@ -10046,17 +10090,6 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...after.get(a) || [], it]);
 		else atEnd.push(it);
 	}
-	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
-	const items = [];
-	let ci = 0;
-	for (const [k, m] of rows) {
-		while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
-		items.push({
-			k,
-			m
-		});
-	}
-	while (ci < extra.length) items.push({ card: extra[ci++] });
 	const lastItem = items[items.length - 1];
 	const last = !lastItem ? "" : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ""}` : lastItem.k;
 	const toEnd = (n) => {
@@ -10211,10 +10244,18 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 			}) : null,
 			[
 				...items.map(({ k, m, card }) => {
-					if (card) return [/* @__PURE__ */ u(S$1, { children: card.node }, `card:${card.key}`)];
+					if (card) {
+						const a = arrival(`card:${card.key}`), n = card.node;
+						const node = !a ? n : typeof n.type === "string" ? W(n, {
+							class: `${n.props.class || ""} enter`,
+							style: { "--i": a.i }
+						}) : W(n, { enter: a.i });
+						return [/* @__PURE__ */ u(S$1, { children: node }, `card:${card.key}`)];
+					}
 					if (events.has(k)) return [/* @__PURE__ */ u("p", {
 						"data-k": k,
-						class: "start event muted center",
+						class: `start event muted center${arrival(k) ? " enter" : ""}`,
+						style: arrival(k) ? { "--i": arrival(k).i } : void 0,
 						children: events.get(k)
 					}, k)];
 					if (m.role === "tools") {
@@ -16146,11 +16187,27 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
 	const step = SETUP_STEPS.indexOf(s.step);
 	const at = (i) => s.at[i] || s.at[s.at.length - 1] || g.created;
 	const named = s.name || s.from;
+	const shown = 1 + (step >= 1) + (step >= 2) + (step > 2);
+	const first = A(null), born = A(/* @__PURE__ */ new Map());
+	if (live && first.current == null) first.current = shown;
+	const now = Date.now();
+	const enter = (i) => {
+		if (!live || i < first.current) return null;
+		if (!born.current.has(i)) born.current.set(i, now);
+		return now - born.current.get(i) < 600 ? 0 : null;
+	};
+	const settles = [
+		useSettle(step > 0 ? "said" : "asking"),
+		null,
+		useSettle(step > 2 ? "said" : "asking")
+	];
 	const said = (i, who, text, choices = null) => /* @__PURE__ */ u(Said, {
 		k: `intro-${i}`,
 		who,
 		ts: at(i),
 		text,
+		enter: enter(i),
+		box: settles[i] || null,
 		children: [/* @__PURE__ */ u(Markdown, { text }), choices]
 	}, `intro-${i}`);
 	const choice = (key, open, on, label, onClick, extra = {}) => /* @__PURE__ */ u("button", {
@@ -16337,7 +16394,17 @@ function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
 		})]
 	});
 }
-function AskCard({ g, x, onAnswered }) {
+function useSettle(state) {
+	const box = A(null), h = A(0), was = A(state);
+	_(() => {
+		const n = box.current?.querySelector(":scope > .bubble");
+		if (n && was.current !== state) settleHeight(n, h.current, n.querySelector(".ghost-ask-done, .ghost-answer, .ghost-hold-done, .ghost-choices, .ghost-ask"));
+		was.current = state;
+		if (n) h.current = n.offsetHeight;
+	});
+	return box;
+}
+function AskCard({ g, x, onAnswered, enter = null }) {
 	const fleet = useFleet();
 	const [busy, setBusy] = d("");
 	const [picked, setPicked] = d(null);
@@ -16369,10 +16436,13 @@ function AskCard({ g, x, onAnswered }) {
 		}
 	};
 	const label = x.key ? x.key.label : "";
+	const box = useSettle(a ? a.kind : "");
 	return /* @__PURE__ */ u(Said, {
 		k: `ask-${x.id}`,
 		who: g.name,
 		ts: x.at,
+		enter,
+		box,
 		children: [
 			/* @__PURE__ */ u("p", {
 				class: "plain",
@@ -16549,7 +16619,7 @@ var ANSWERS = [
 	"always",
 	"no"
 ];
-function HoldCard({ g, h, onAnswered }) {
+function HoldCard({ g, h, onAnswered, enter = null }) {
 	const fleet = useFleet();
 	const [busy, setBusy] = d(false);
 	const [picked, setPicked] = d(null);
@@ -16575,10 +16645,13 @@ function HoldCard({ g, h, onAnswered }) {
 		}
 	};
 	const done = state === "once" ? t(h.ran ? "ghosts.hold.onceRan" : "ghosts.hold.onceDone") : state === "always" ? t("ghosts.hold.alwaysDone") : t("ghosts.hold.noDone");
+	const box = useSettle(state || "");
 	return /* @__PURE__ */ u(Said, {
 		k: `hold-${h.id}`,
 		who: g.name,
 		ts: h.at,
+		enter,
+		box,
 		children: [
 			/* @__PURE__ */ u("p", {
 				class: "plain",
@@ -16793,6 +16866,7 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 			setBusy(false);
 		}
 	};
+	let ask = null;
 	if (drop) {
 		const k = drop.kind;
 		const DROP = {
@@ -16837,10 +16911,11 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 				`rule:${drop.id}`
 			]
 		}[k];
-		return /* @__PURE__ */ u(Confirm, {
+		ask = /* @__PURE__ */ u(Confirm, {
 			title: t(DROP[0]),
 			action: t(DROP[1]),
 			danger: true,
+			sheet: true,
 			body: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: drop.line }), drop.note ? /* @__PURE__ */ u("p", {
 				class: "muted",
 				children: drop.note
@@ -16859,10 +16934,11 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 			onClose: () => setDrop(null)
 		});
 	}
-	if (removing) return /* @__PURE__ */ u(Confirm, {
+	if (removing) ask = /* @__PURE__ */ u(Confirm, {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
 		danger: true,
+		sheet: true,
 		body: /* @__PURE__ */ u("p", { children: t("ghosts.removeBody") }),
 		onYes: async () => {
 			try {
@@ -16881,6 +16957,7 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
 		wide: true,
 		title: t("ghosts.form.editTitle", { name: ghost.name }),
 		onClose,
+		over: ask,
 		children: /* @__PURE__ */ u("form", {
 			class: "ghost-form",
 			onSubmit: save,

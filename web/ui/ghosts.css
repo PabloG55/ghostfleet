@@ -116,6 +116,19 @@
   .ghosts-only .ghosts .ghost-head { padding-top: var(--safe-t); min-height: calc(56px + var(--safe-t)); }
   .ghosts-only .ghosts .ghost-head > .ghost-menu { margin: 0; }
 }
+/* …SO THE BAR BELONGS TO THE SCREEN THAT HAS IT, and moves with it (ui.css, a change of screen).
+   Only the main column is pushed and popped, which is right where every screen has the bar; here
+   Settings has it and Ghosts does not, so going back took the bar away in the first frame and the
+   roster's own top row showed through above a page still sliding out, and going in put it up in
+   place over a page still arriving. Its picture leaves with the page it was on; a new one comes
+   in with its page. */
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  html[data-vt-old]:is([data-vt=push], [data-vt=pop]) .app.ghosts-only > .topbar { view-transition-name: bar; }
+  html[data-vt=push]::view-transition-old(bar) { animation: set-aside var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt=pop]::view-transition-old(bar) { animation: to-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=push] .app.ghosts-only > .topbar { animation: from-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=pop] .app.ghosts-only > .topbar { animation: from-aside var(--t-slide) var(--ease-sheet) both; }
+}
 
 /* ── the form: New and Edit (a modal on a desk, a bottom sheet on a phone); Save stays pinned ── */
 /* Name, colour, what it does and Remove: the box is as tall as that, and its body scrolls on a

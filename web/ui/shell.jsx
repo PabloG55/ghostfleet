@@ -209,7 +209,8 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
         <div class="brand"><Logo size={22} /><b>{name}</b></div>
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
-      {menu ? <div class="side-scrim" onClick={close} /> : null}
+      {/* Always there, so its dark can fade out as the drawer slides away as well as in (ui.css). */}
+      <div class={`side-scrim${menu ? ' open' : ''}`} onClick={close} aria-hidden="true" />
       <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} lean={lean} />
       <main class="main">
         {banner}

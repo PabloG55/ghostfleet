@@ -189,7 +189,11 @@ export function useRequest(scope, key, active = true) {
   return { open: !!key && opened === key && active, close: () => setOpened(null), show: () => setOpened(key) };
 }
 
-export function Modal({ title, onClose, children, wide, sheet = false }) {
+// `over` is a dialog asked from inside this one (a Confirm over a form): drawn in this one's dark,
+// above its box, so the form stays where it is under it, comes back as it was when it is answered,
+// and leaves with it when both go at once (motion.js leaveFrom pictures the outer one, the inner
+// with it). Esc closes the top one only.
+export function Modal({ title, onClose, children, wide, sheet = false, over = null }) {
   const box = useRef(null);
   useLayoutEffect(() => {
     if (!sheet) return;
@@ -218,7 +222,7 @@ export function Modal({ title, onClose, children, wide, sheet = false }) {
   const scrim = useRef(null);
   useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    const k = (e) => { if (e.key === 'Escape' && !scrim.current?.querySelector('.scrim')) onClose(); };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [onClose]);
@@ -228,6 +232,7 @@ export function Modal({ title, onClose, children, wide, sheet = false }) {
         <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} onClick={onClose}><Icon name="close" /></button></header>
         {children}
       </div>
+      {over}
     </div>
   );
 }

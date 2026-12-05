@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
-import { Fragment } from 'preact';
+import { Fragment, cloneElement } from 'preact';
 import { Ship } from './fleet.jsx';
 import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
@@ -91,10 +91,12 @@ function ReadBtn({ on, onClick }) {
 // ghost's introduction (ghosts.jsx GhostIntro) is said in this same chat before its session exists,
 // and its lines must be these rows and not a lookalike, so nothing moves when the session's own
 // chat takes over from it. `readKey` is the read-aloud button's (chatvoice.js), when it has one.
-export function Said({ k, mine = false, who, ts, readKey = null, text = '', children }) {
+// `enter` is its place in a burst of rows arriving together (Chat `arrival`), when it is one; `box`
+// is a ref to its row, for a card that settles in place when it is answered (motion.js settleHeight).
+export function Said({ k, mine = false, who, ts, readKey = null, text = '', enter = null, box = null, children }) {
   const reading = useReading();
   return (
-    <div data-k={k} class={`msg ${mine ? 'me' : 'ai'}`}>
+    <div ref={box} data-k={k} class={`msg ${mine ? 'me' : 'ai'}${enter != null ? ' enter' : ''}`} style={enter != null ? { '--i': enter } : undefined}>
       <div class="who">
         {who}
         <span class="when">{sinceTs(ts)}</span>
@@ -302,16 +304,33 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const who = author({ role: 'user' }) || (speaker ? t('sess.you') : t('sess.instruction'));
   const rows = all.filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
   const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
+  // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
+  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+  const items = [];
+  let ci = 0;
+  for (const [k, m] of rows) {
+    // Both clocks are whole seconds, so a card and the message the ghost wrote just before asking
+    // can share one. The message goes first on a tie: an ask ends the ghost's turn, so what shares
+    // its second was said before it, and a card drawn above the words that led to it reads backwards.
+    while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+    items.push({ k, m });
+  }
+  while (ci < extra.length) items.push({ card: extra[ci++] });
   // WHAT ARRIVES, AND ONLY THAT, COMES IN WITH MOTION. The rows on screen when the chat first
   // draws are what was already there and stand still; so do older ones paged in above. A row is
   // arriving when it is new AND below every row already drawn, which is the agent answering (or
   // a message from another place, Telegram or the terminal). One of the owner's own is already
   // on screen under its own key (`alias`) and is not drawn twice. Rows that land together are
   // numbered in their order, for the stagger (ui.css .enter, --i).
+  //   A CARD IS A ROW HERE TOO (a ghost's question, a call it was stopped at, a skill it learned):
+  // it is how that ghost's turn ended, so it comes in the way an answer does and the ship hands
+  // over to it. Its key is the card's own and not its state, so a card answered in place stays
+  // where it stood and is not drawn arriving a second time.
   const seen = useRef(null), arrived = useRef(new Map()), answered = useRef(0);
   const now = Date.now();
+  const itemKey = (it) => (it.card ? `card:${it.card.key}` : it.k);
   if (!loading) {
-    const keys = rows.map(([k]) => k);
+    const keys = items.map(itemKey);
     if (!seen.current) seen.current = new Set(keys);
     else {
       let below = -1;
@@ -322,7 +341,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
         seen.current.add(k);
         if (i <= below || alias.has(k)) return;
         arrived.current.set(k, { at: now, i: n++ });
-        if (rows[i][1].role !== 'user') answered.current = now;
+        if (items[i].card || items[i].m.role !== 'user') answered.current = now;
       });
     }
   }
@@ -331,7 +350,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     if (a && now - a.at > ENTER_MS) { arrived.current.delete(k); return null; }
     return a || null;
   };
-  const lastRole = rows.length ? rows[rows.length - 1][1].role : '';
+  const lastOne = items[items.length - 1];
+  const lastRole = !lastOne ? '' : lastOne.card ? 'card' : lastOne.m.role;
   const answerLast = lastRole && lastRole !== 'user' && !waiting.length && !pend.length;
   const [ship, setShip] = useState(thinking ? 'on' : 'off');
   const endedAt = useRef(0);
@@ -358,18 +378,6 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...(after.get(a) || []), it]);
     else atEnd.push(it);
   }
-  // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
-  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
-  const items = [];
-  let ci = 0;
-  for (const [k, m] of rows) {
-    // Both clocks are whole seconds, so a card and the message the ghost wrote just before asking
-    // can share one. The message goes first on a tie: an ask ends the ghost's turn, so what shares
-    // its second was said before it, and a card drawn above the words that led to it reads backwards.
-    while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
-    items.push({ k, m });
-  }
-  while (ci < extra.length) items.push({ card: extra[ci++] });
   const lastItem = items[items.length - 1];
   const last = !lastItem ? '' : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ''}` : lastItem.k;
   const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; };
@@ -476,8 +484,16 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           the server's copy of a message comes in among the rows while the message it replaces
           stood at the end. Three arrays would redraw it. */}
       {[...items.map(({ k, m, card }) => {
-        if (card) return [<Fragment key={`card:${card.key}`}>{card.node}</Fragment>];
-        if (events.has(k)) return [<p key={k} data-k={k} class="start event muted center">{events.get(k)}</p>];
+        if (card) {
+          // A card arriving carries the arrival to its own row (Said `enter`); a line of the chat's
+          // own (a skill learned) takes the class as an event does.
+          const a = arrival(`card:${card.key}`), n = card.node;
+          const node = !a ? n : typeof n.type === 'string'
+            ? cloneElement(n, { class: `${n.props.class || ''} enter`, style: { '--i': a.i } })
+            : cloneElement(n, { enter: a.i });
+          return [<Fragment key={`card:${card.key}`}>{node}</Fragment>];
+        }
+        if (events.has(k)) return [<p key={k} data-k={k} class={`start event muted center${arrival(k) ? ' enter' : ''}`} style={arrival(k) ? { '--i': arrival(k).i } : undefined}>{events.get(k)}</p>];
         if (m.role === 'tools') {
           const tools = m.tools || [];
           const names = [...new Set(tools.map(x => x.name))];
