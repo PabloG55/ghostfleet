@@ -49,12 +49,24 @@ try {
   }
   await b.call('Network.enable');
   await b.call('Network.setBypassServiceWorker', { bypass: true });
-  // These navigation scenarios start with no assistant approval covering the controls.
+  // These navigation scenarios start with no assistant approval covering the controls. The
+  // wrapper also counts the reads that are out (window.__out), which a press waits on (below).
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     const real = window.fetch.bind(window);
-    window.fetch = (u, o) => String(u).includes('fixtures/jarvis.json')
+    window.__out = 0;
+    const counted = (p) => { window.__out++; const back = () => { window.__out--; }; p.then(back, back); return p; };
+    window.fetch = (u, o) => counted(String(u).includes('fixtures/jarvis.json')
       ? real(u, o).then(async r => new Response(JSON.stringify({ ...await r.json(), pending: [] }), { status: 200 }))
-      : real(u, o);` });
+      : real(u, o));` });
+  // PAIRED_LATE_READ=1: Connected apps' read is held until a press has measured its target, then
+  // lets go and lands in the 150 ms before the press, as on a runner whose round trips are that
+  // slow (or after 1 s, for a press that waits for it). Settings' rows go red without the wait.
+  const late = { on: !!process.env.PAIRED_LATE_READ, held: [] };
+  const letGo = async () => { for (const id of late.held.splice(0)) await b.call('Fetch.continueRequest', { requestId: id }).catch(() => {}); };
+  if (late.on) {
+    await b.call('Fetch.enable', { patterns: [{ urlPattern: '*connect-apps*' }] });
+    b.onEvent((m, ev) => { if (m !== 'Fetch.requestPaused') return; late.held.push(ev.requestId); setTimeout(letGo, 1000); });
+  }
   const base = srv.base;
   const goto = async (u) => { await b.call('Page.navigate', { url: u }); await sleep(600); };
   async function until(cond, ms = 8000) {
@@ -102,22 +114,37 @@ try {
       // Measured once it has stopped moving: settings draws its sections as their reads land, so
       // a section above can push this one down between the measure and the press — which then
       // lands on a heading, and the row reads as a button that does nothing.
+      // ...and NOTHING IT ASKED FOR IS STILL OUT. Still alone left the press's own round trips (the
+      // last measure, then the mouse's events) as a window, and a read landing in it moved the
+      // target all the same: on a macOS runner Connected apps' list came in there, the panel grew
+      // 244 px, and the press meant for Unpair… landed on Connected apps (PAIRED_LATE_READ=1).
       const at = () => b.evaluate(() => {
         const n = document.querySelector('[data-pp]'); if (!n) return null;
         const r = n.getBoundingClientRect();
-        return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2, out: window.__out || 0 } : null;
       });
       let was = await at(), now = was;
       for (let i = 0; i < 20; i++) {
         await sleep(120); now = await at();
-        if (now && was && now.x === was.x && now.y === was.y) break;
+        if (now && was && now.x === was.x && now.y === was.y && !now.out && !was.out) break;
         await b.evaluate(() => { document.querySelector('[data-pp]')?.scrollIntoView({ block: 'center', behavior: 'instant' }); return null; });
         was = await at();
       }
-      await b.evaluate(() => { document.querySelector('[data-pp]')?.removeAttribute('data-pp'); return null; });
       return now;
     })();
     if (!p) return false;
+    if (late.on && late.held.length) { await letGo(); await sleep(150); }
+    // Where the press went, kept for after it: a miss is said on stderr, which the suite shows as
+    // "...without complaining", so the rows that fail after it are not left to explain it.
+    await b.evaluate(() => {
+      window.__hit = null;
+      addEventListener('click', (e) => {
+        const n = document.querySelector('[data-pp]'), x = e.target;
+        const sec = x.closest && x.closest('section, .panel, header, nav, aside');
+        window.__hit = n && n.contains(x) ? '' : `${x.tagName.toLowerCase()} "${(x.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)}"${sec && sec.querySelector('h2') ? ` in ${sec.querySelector('h2').textContent.trim()}` : ''}`;
+      }, { capture: true, once: true });
+      return null;
+    });
     if (touch) {
       await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
       await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -127,6 +154,8 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
     }
     await sleep(300);
+    const hit = await b.evaluate(() => { document.querySelector('[data-pp]')?.removeAttribute('data-pp'); return window.__hit; });
+    if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
     return true;
   };
   // A project in the list, by machine: on a phone the drawer is opened first, as a thumb would.
