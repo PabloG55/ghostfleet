@@ -604,6 +604,25 @@ machine's signature stops working here at once. `fleet-serve pairs` lists the pa
 machines and when each was last heard from. `fleet-serve relabel <host|self> <label>`
 renames how a machine is shown here. Its address does not change.
 
+**A lead's tools cross too, on the same hop.** A lead session's MCP tools take the same
+addresses: `fleet_projects` lists both machines with a `MACHINE` column, and `fleet_list`,
+`fleet_read`, `fleet_inbox`, `fleet_send`, `fleet_interrupt` and `fleet_spawn` take
+`project: "toolbox@vm"`. They sign the same way the proxy does, with the calling session
+(`agent:<socket>/<session>`) inside the signature, so both audit logs say which session on which
+machine did it. Reads cross as soon as the machines are paired. Sends, interrupts and spawns are
+off until the machine being acted on allows them, per pairing:
+
+```
+vm$ fleet-serve pair --agents on laptop     # the laptop's sessions may now act on this vm
+vm$ fleet-serve pairs                       # AGENTS: act / read
+```
+
+Project sharing applies unchanged: a hidden project does not exist for these tools either. What
+the phone may not do across, a lead may not do either: adding a project, choosing a folder and any
+passkey verb stay on their own machine. Stopping, the queue and wake stay there too. The worked
+example, and what a session started before the update sees, are in
+[ORCHESTRATION.md](ORCHESTRATION.md#the-other-machine--projectmachine).
+
 ## 6. Client: a PWA, and the reason is the repo
 
 The client is a **Progressive Web App**, served by `fleet-serve`, installed to the home

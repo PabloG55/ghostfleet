@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A lead works the paired machine too.** With two machines paired, a lead session's tools take
+`project: "toolbox@vm"`: `fleet_projects` lists both machines, and list, read and inbox reach the
+other one straight away. Send, interrupt and spawn are off until the machine being acted on runs
+`fleet-serve pair --agents on <machine>`. A refusal says so, naming the command. Both machines
+audit every call with the session that made it. A session started before the update keeps the old
+tools until it is restarted (docs/ORCHESTRATION.md, "The other machine").
+
 **Nothing floats over the phone's screens.** The Requests chip and the assistant's button sat on
 the project list and on a chat's last message. Both are rows in the menu now (the sidebar on a
 desk), the menu button counts the requests waiting on you, and a live talk's Done and Stop take
