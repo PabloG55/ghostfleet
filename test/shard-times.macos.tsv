@@ -395,6 +395,7 @@
 0	tracked paths have no case collisions
 1	offline Team seats
 4	Team seat limit on account additions
+3	the company installer: check, layout, dry run, re-run, uninstall
 167	messages sent together from Telegram are one turn
 1	voice Shortcut: 401 for absent, wrong and revoked tokens
 3	voice Shortcut: revocation takes effect immediately

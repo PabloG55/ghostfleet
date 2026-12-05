@@ -207,6 +207,30 @@
   .admin-split { grid-template-columns: 1fr; }
 }
 
+/* Spaces mode (auth.jsx SettingUp, connect-claude.jsx, admin/people.jsx). A wait with no number to
+   show is a bar that moves, not a percentage that would be invented; with reduced motion it is a
+   still bar, the wait itself said in the words under it. */
+.space-up { height: 4px; border-radius: 2px; background: var(--panel2); overflow: hidden; }
+.space-up i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--cyan); animation: space-up 1.6s ease-in-out infinite; }
+@keyframes space-up { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .space-up i { animation: none; width: 100%; opacity: .45; } }
+.cc-steps { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 18px; }
+.cc-steps li > * { margin: 0; }
+.cc-steps li > * + * { margin-top: 8px; }
+.cc-steps small { display: block; }
+/* A link drawn as a button, as connect.css does for its own: the global link underline is not a button's. */
+.cc-steps a.btn { text-decoration: none; }
+.cc-steps input { flex: 1 1 12em; min-width: 0; }
+.invite-link { font-size: 14px; letter-spacing: 0; }
+.people-nums .people-last { font-size: 15px; line-height: 1.5; }
+/* A phone draws a tile as one line (usage.css); the cap's note is longer than that line has room
+   for and squeezed the month's number onto two. It takes a line of its own under the number. */
+@media (max-width: 700px) {
+  .people-nums .uadm-tile { flex-wrap: wrap; }
+  .people-nums .uadm-tile b { white-space: nowrap; }
+  .people-nums .uadm-tile small { flex-basis: 100%; }
+}
+
 /* Read and copied from, as the shared screens' messages are (web/ui/ui.css): what the assistant
    and the person said (not a row that opens its session on a press), a task opened in the rail,
    an automation's chat and its runs, the activity log's detail, a temporary password. The rest

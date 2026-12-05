@@ -7,19 +7,36 @@
 // symlinks, hook/MCP wiring) — this is a thin shim so `npx ghostfleet` reaches it
 // without requiring a manual git clone first. After install.sh finishes, the real
 // `ghostfleet` command is on $PATH (~/.local/bin), independent of npm/npx.
+//
+// Two first words are not install.sh's: `install` and `uninstall` are the company install
+// of Ghosts on a Linux VM (ee/install/, docs/ghosts-team.md). Everything else, no argument
+// included, goes to install.sh exactly as before.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(here, '..');
 const installSh = path.join(repoRoot, 'install.sh');
+const argv = process.argv.slice(2);
+
+if (argv[0] === 'install' || argv[0] === 'uninstall') {
+  const cli = path.join(repoRoot, 'ee', 'install', 'cli.mjs');
+  if (!fs.existsSync(cli)) {
+    console.error(`ghostfleet ${argv[0]}: this build of ghostfleet-cli has no company installer (ee/install/ is not in it).`);
+    console.error('`npx ghostfleet-cli` with no argument is the one-person install.');
+    process.exit(2);
+  }
+  const { main } = await import(pathToFileURL(cli).href);
+  process.exit(await main(argv));
+}
 
 // The reader's own working directory, NOT the package's. install.sh finds itself from its
 // own path, and the one thing it reads the cwd for is the closing re-run line: with
 // cwd = the package dir it decided the reader was standing next to an install.sh, and told
 // them to run `./install.sh --verbose` from a directory that has none.
-const res = spawnSync('bash', [installSh, ...process.argv.slice(2)], {
+const res = spawnSync('bash', [installSh, ...argv], {
   stdio: 'inherit',
 });
 

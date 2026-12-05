@@ -27,6 +27,8 @@ export const api = {
   uiMode: () => call('GET', '/api/me').then(r => ({ mode: (r.user && r.user.uiMode) || null, ask: !(r.user && r.user.uiMode) })),
   setUiMode: (mode) => call('POST', '/api/ui-mode', { mode }),
   ghosts: () => call('GET', '/api/ghosts'),
+  // What a ghost can be switched to (fleet-serve /api/models), read when its sheet opens.
+  models: (project, session) => call('GET', `/api/models?${qs({ project, session })}`),
   ghostVerb: (verb, body) => call('POST', `/api/ghosts/${verb}`, body),
   logout: () => call('POST', '/api/logout'),
   users: () => call('GET', '/api/users'),
@@ -71,8 +73,30 @@ export const api = {
   voices: () => call('GET', '/api/voices'),
   installVoice: (key) => call('POST', '/api/voices/install', { key }),
   deleteVoice: (key) => call('POST', '/api/voices/delete', { key }),
+  // Spaces mode (GFW_SPACES=1, server/people.mjs): an invite used, a passkey, the person's space.
+  joinLook: (token) => call('POST', '/api/join/look', { token }),
+  joinOptions: (token, name) => call('POST', '/api/join/options', { token, name }),
+  joinFinish: (token, name, credential) => call('POST', '/api/join/finish', { token, name, credential }),
+  passkeyOptions: () => call('POST', '/api/passkey/options'),
+  passkeySignIn: (credential) => call('POST', '/api/passkey/signin', { credential }),
+  // What the person's space is, by the Team server's account (and it starts a stopped one), and
+  // whether it answers yet, by the relay (spaces.mjs): the setting-up screen asks the second.
+  mySpace: () => call('GET', '/api/me/space'),
+  spaceState: () => call('GET', '/api/space/state'),
+  // Connect Claude. The code goes up once, in a body, and is never kept on this side.
+  claudeStart: () => call('POST', '/api/space/login/start'),
+  claudeCode: (code) => call('POST', '/api/space/login/code', { code }),
+  claudeStatus: () => call('GET', '/api/space/login/status'),
   // Administration; the server answers all of it with 404 to anyone who is not an admin.
   admin: {
+    people: () => call('GET', '/api/admin/people'),
+    invite: (name, role) => call('POST', '/api/admin/invites', { name, role }),
+    revokeInvite: (id) => call('POST', '/api/admin/invites/revoke', { id }),
+    deactivate: (id) => call('POST', '/api/admin/people/deactivate', { id }),
+    reactivate: (id) => call('POST', '/api/admin/people/reactivate', { id }),
+    deletePerson: (id, name) => call('POST', '/api/admin/people/delete', { id, name }),
+    companyKey: () => call('GET', '/api/admin/company-key'),
+    companyKeyAct: (b) => call('POST', '/api/admin/company-key', b),
     users: () => call('GET', '/api/admin/users'),
     addUser: (b) => call('POST', '/api/admin/users', b),
     updateUser: (b) => call('POST', '/api/admin/users/update', b),
