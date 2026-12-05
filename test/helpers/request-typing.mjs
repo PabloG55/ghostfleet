@@ -165,7 +165,8 @@ export async function requestTyping({ b, is, shots = '' }) {
     // miss the only click, then pass the absence checks against an empty Home.
     const pending = await b.evaluate(() => window.__typingApprovalReady);
     if (!pending.length) throw new Error('the assistant approval fixture is empty');
-    if (!await until(() => !!document.querySelector('.home-agent .proposal-return'))) {
+    // On the first page, beside the sea (home.jsx), where the home card used to draw it.
+    if (!await until(() => !!document.querySelector('.sea-page > .proposal-slot .proposal-return'))) {
       throw new Error('the delivered assistant approval did not render');
     }
     // Preact's effects run after paint. Read dismissal only after the new Home
