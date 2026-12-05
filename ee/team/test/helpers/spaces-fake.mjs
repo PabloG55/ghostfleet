@@ -18,7 +18,11 @@ import path from 'node:path';
 
 export const JUNK = { ghost: 'Steady Heron', message: 'JUNK-MESSAGE-the-quarterly-numbers', key: 'sk-ant-JUNKJUNKJUNKJUNKJUNKJUNK' };
 
-export function createSpacesFake({ clock = () => Date.now(), log = null, loginFor = null, fail = new Set() } = {}) {
+// yieldMs: every call waits that long on a timer before it answers, as a real provisioner does while
+// Docker works. Without it each call resolves in the same tick, so two requests to the server can
+// never interleave inside one and a check-then-write race cannot show (TEST_SPACES_YIELD_MS).
+export function createSpacesFake({ clock = () => Date.now(), log = null, loginFor = null, fail = new Set(), yieldMs = 0 } = {}) {
+  const pause = () => (yieldMs > 0 ? new Promise((r) => setTimeout(r, yieldMs)) : null);
   const sec = () => { const v = clock(); return Math.floor((v instanceof Date ? v.getTime() : Number(v)) / 1000); };
   const all = new Map();
   const calls = [];
@@ -37,13 +41,13 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
 
   return {
     calls, all,
-    async create(id, ...rest) { note('create', id, more(rest)); maybeFail('create'); if (all.has(id)) throw Object.assign(new Error('exists'), { status: 409 }); const s = { state: 'running', archivedAt: null }; all.set(id, s); return out(s); },
-    async start(id, ...rest) { note('start', id, more(rest)); maybeFail('start'); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
-    async stop(id, ...rest) { note('stop', id, more(rest)); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
-    async archive(id, ...rest) { note('archive', id, more(rest)); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
-    async remove(id, ...rest) { note('remove', id, more(rest)); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
-    async status(id) { return out(all.get(id)); },
-    async list() { return [...all].map(([id, s]) => ({ id, ...out(s) })); },
+    async create(id, ...rest) { await pause(); note('create', id, more(rest)); maybeFail('create'); if (all.has(id)) throw Object.assign(new Error('exists'), { status: 409 }); const s = { state: 'running', archivedAt: null }; all.set(id, s); return out(s); },
+    async start(id, ...rest) { await pause(); note('start', id, more(rest)); maybeFail('start'); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
+    async stop(id, ...rest) { await pause(); note('stop', id, more(rest)); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
+    async archive(id, ...rest) { await pause(); note('archive', id, more(rest)); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
+    async remove(id, ...rest) { await pause(); note('remove', id, more(rest)); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
+    async status(id) { await pause(); return out(all.get(id)); },
+    async list() { await pause(); return [...all].map(([id, s]) => ({ id, ...out(s) })); },
     async gate(id, p, { method = 'GET', body } = {}) {
       note('gate', id, { path: p, ...(body && Object.keys(body).length && p !== '/gate/login/code' ? { body } : {}) });
       const s = all.get(id);
@@ -78,5 +82,5 @@ export function createSpaces({ clock } = {}) {
     return createLogin({ home, claude: stub, tmux: process.env.TEST_LOGIN_TMUX || 'tmux', pollMs: 100, startWaitMs: 5000, clearAfterMs: 200,
       env: { PATH: process.env.PATH, TMUX_TMPDIR: process.env.TEST_TMUX_TMPDIR, LANG: 'C.UTF-8', ...Object.fromEntries(pass.map(k => [k, process.env[k]])) } });
   } : null;
-  return createSpacesFake({ clock, log: process.env.TEST_SPACES_LOG || null, loginFor });
+  return createSpacesFake({ clock, log: process.env.TEST_SPACES_LOG || null, loginFor, yieldMs: Number(process.env.TEST_SPACES_YIELD_MS) || 0 });
 }

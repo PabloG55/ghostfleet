@@ -231,8 +231,16 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     if (!u.disabled) return;
     if ((u.deactivatedAt || 0) + WINDOW <= now()) throw err(410, 'people.err.pastWindow');
     license.assertCanAdd();
-    try { await spaces.start(u.id); } catch { throw err(502, 'people.err.space'); }
+    // The seat is taken before the await, not after: with the start awaited between the seat check
+    // and this write, two reactivations racing for the one free seat both passed it. If the space
+    // does not start, the seat is given back, and any login made in the meantime goes with it.
+    const was = u.deactivatedAt;
     u.disabled = false; delete u.deactivatedAt; store.save();
+    try { await spaces.start(u.id); }
+    catch {
+      u.disabled = true; u.deactivatedAt = was; store.save(); dropLogins(u.id);
+      throw err(502, 'people.err.space');
+    }
     audited({ user: me.id, verb: 'reactivate', subject: u.name, result: 'ran' });
   }
   function forget(id) {
@@ -364,19 +372,24 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       if (!name) throw err(400, 'err.emptyName');
       const v = keys.verifyRegistration(b.credential, `join:${f.i.id}`);
       if (v.error) { audited({ user: '?', verb: 'join', subject: f.i.name, ip, result: 'refused', output: v.error }); throw httpErr(400, v.error); }
+      // The provisioner's ids, asked FIRST: it is the one await this route needs before the account
+      // exists, and it must not sit between a check below and the write it guards.
+      let listed = [];
+      try { listed = (await spaces.list()) || []; } catch {}
+      // ── from here to store.save(), no await ──
+      // The server takes requests concurrently. With the space list awaited between the checks and
+      // the writes, two finishes on one invite (two tabs, two passkeys) both passed and made two
+      // accounts, and two invites racing for the one free seat both passed the seat check. With no
+      // await in between, whichever request runs second finds the invite marked and the seat taken.
       const creds = readPasskeys(dir);
       if (creds[v.cred.id]) throw err(409, 'people.err.passkeyTaken');
+      // Single use, re-read from disk: an invite another request has just used says so.
+      const all = invites(), i = all.find(x => x.id === f.i.id);
+      if (!i || i.used || i.revoked) throw err(404, 'people.join.used');
       // The seat check again, at the moment the seat is taken: invites are not seats, and two
       // made while one seat was free cannot both be used.
       license.assertCanAdd();
-      // Single use: marked before anything else is written, re-read so a second tab racing this
-      // one finds it used.
-      const all = invites(), i = all.find(x => x.id === f.i.id);
-      if (!i || i.used || i.revoked) throw err(404, 'people.join.used');
-      let taken;
-      try { taken = new Set([...store.list.map(u => u.id), ...((await spaces.list()) || []).map(s => s.id)]); }
-      catch { taken = new Set(store.list.map(u => u.id)); }
-      const id = spaceId(name, taken);
+      const id = spaceId(name, new Set([...store.list.map(u => u.id), ...listed.map(s => s.id)]));
       i.used = { at: now(), user: id }; writeInvites(dir, all);
       // A password nobody knows: the account has the same shape as every other, and the password
       // route could not let anyone in with it even if spaces mode were switched off.

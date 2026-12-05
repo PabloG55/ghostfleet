@@ -131,6 +131,62 @@ test('the seat check runs when the invite is made AND when it is used', async (t
   assert.equal(JSON.parse(fs.readFileSync(path.join(s.dir, 'invites.json'), 'utf8')).invites.find(i => i.name === 'toolbox').used, null, 'the refused invite stays unused');
 });
 
+// ── races: the server takes requests concurrently, so a check and the write it guards must have no
+// await between them. The fake provisioner gives way to the event loop on every call here, as a real
+// one does while Docker works; without that, the two requests below could never interleave.
+const RACE = { env: { TEST_SPACES_YIELD_MS: '150' } };
+const finishOf = async (s, token, name) => {
+  const o = await s.call('POST', '/api/join/options', { token, name });
+  assert.equal(o.status, 200, o.text);
+  return { token, name, credential: authenticator().create(o.body.options, { origin: ORIGIN }) };
+};
+const peopleOf = async (s, admin) => (await s.call('GET', '/api/admin/people', undefined, admin)).body.people;
+
+test('two sign-ups racing on one invite make one account, and the other is told it was used', async (t) => {
+  const s = await spacesServer(t, RACE);
+  const admin = (await s.firstAdmin()).login;                       // 1 of the free 2
+  const inv = await s.invite(admin, 'Sam Rivera');
+  // Two tabs, two passkeys, each from its own challenge, finishing at once.
+  const tabs = [await finishOf(s, inv.token, 'Sam Rivera'), await finishOf(s, inv.token, 'Sam Rivera')];
+  const rs = await Promise.all(tabs.map((b) => s.call('POST', '/api/join/finish', b)));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 404], rs.map((r) => `${r.status} ${r.text}`).join(' | '));
+  assert.match(rs.find((r) => r.status === 404).body.text, /already used/);
+  const people = await peopleOf(s, admin);
+  assert.equal(people.length, 2, `one invite made ${people.length - 1} accounts: ${people.map((p) => p.id).join(', ')}`);
+  assert.equal(s.spaces().filter((c) => c.op === 'create').length, 2, 'a space for the admin and one for the invite');
+});
+
+test('two invites racing for the one free seat make one account', async (t) => {
+  const s = await spacesServer(t, RACE);
+  const admin = (await s.firstAdmin()).login;                       // 1 of the free 2
+  const a = await s.invite(admin, 'Sam Rivera'), b = await s.invite(admin, 'toolbox');
+  const both = [await finishOf(s, a.token, 'Sam Rivera'), await finishOf(s, b.token, 'toolbox')];
+  const rs = await Promise.all(both.map((x) => s.call('POST', '/api/join/finish', x)));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 403], rs.map((r) => `${r.status} ${r.text}`).join(' | '));
+  assert.equal((await peopleOf(s, admin)).length, 2, 'two accounts on one free seat');
+  // The two racing invites only: the first admin came in through the console's invite.
+  const used = JSON.parse(fs.readFileSync(path.join(s.dir, 'invites.json'), 'utf8')).invites
+    .filter((i) => ['Sam Rivera', 'toolbox'].includes(i.name) && i.used);
+  assert.equal(used.length, 1, 'the refused invite stays unused');
+});
+
+test('two reactivations racing for the one free seat bring back one person', async (t) => {
+  const s = await spacesServer(t, RACE);
+  const admin = (await s.firstAdmin()).login;                       // 1 of the free 2
+  const ids = [];
+  for (const name of ['Sam Rivera', 'toolbox']) {                   // each joins (2 of 2), then leaves (1 of 2)
+    const inv = await s.invite(admin, name);
+    const j = await s.join(inv.token, name);
+    assert.equal(j.status, 200, j.text);
+    ids.push(j.body.user.id);
+    assert.equal((await s.call('POST', '/api/admin/people/deactivate', { id: j.body.user.id }, admin)).status, 200);
+  }
+  const rs = await Promise.all(ids.map((id) => s.call('POST', '/api/admin/people/reactivate', { id }, admin)));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 403], rs.map((r) => `${r.status} ${r.text}`).join(' | '));
+  const active = (await peopleOf(s, admin)).filter((p) => p.state === 'active');
+  assert.equal(active.length, 2, `${active.length} active on 2 seats: ${active.map((p) => p.id).join(', ')}`);
+});
+
 test('sign-in by passkey: another origin, another rp id, a reused challenge and a backwards counter are refused', async (t) => {
   const s = await spacesServer(t);
   const first = await s.firstAdmin();
