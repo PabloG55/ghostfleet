@@ -80,9 +80,12 @@ Paths below are on the VM. `ROOT` is the installed release, `/opt/ghostfleet/cur
 container also takes `--userns=host`, so Caddy cannot be remapped like a space. It runs pinned by
 digest with `--network host --userns host`, `--cap-drop ALL --cap-add NET_BIND_SERVICE`,
 `no-new-privileges`, a read-only root, its Caddyfile and certificate mounted read-only, its data in
-a labelled volume, and no Docker socket. It stays uid 0 because `no-new-privileges` keeps the
-image's file capability on `/usr/bin/caddy` from applying and Docker grants a non-root user no
-ambient capability, so a non-root Caddy could not bind 443. The alternative, for the owner to
+a labelled volume bound to `/var/lib/ghostfleet/caddy` (root:root 0700), and no Docker socket. It
+stays uid 0 because a non-root Caddy cannot bind below 1024 here: the installer's rig measured
+uid 65534 refused on :444 with `no-new-privileges` on AND off, so the image's file capability on
+`/usr/bin/caddy` does not take effect under `--userns host` on a remapped daemon, and Docker grants
+a non-root user no ambient capability. As uid 0 without `DAC_OVERRIDE` it writes only what root
+owns, which is why its data directory is root's and 0700. The alternative, for the owner to
 choose: Caddy's release binary pinned by checksum, run by systemd with `DynamicUser=yes` and
 `AmbientCapabilities=CAP_NET_BIND_SERVICE`, which drops the uid 0.
 
