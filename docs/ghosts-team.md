@@ -28,7 +28,7 @@ metadata address. Deleting a person deletes their container and their volume.
                               ▼
  ┌──────────────────────── the company's Linux VM ───────────────────────────────────────┐
  │                                                                                        │
- │   Caddy (container, pinned by digest, host network)                                    │
+ │   Caddy (container, pinned by digest, host network + host userns, NET_BIND only)       │
  │     :443 TLS: automatic certificate, or the company's own private-CA certificate       │
  │        │                                                                               │
  │        ▼ 127.0.0.1:8790                                                                │
@@ -74,6 +74,17 @@ Paths below are on the VM. `ROOT` is the installed release, `/opt/ghostfleet/cur
 | Team server: people (invites, passkeys, leave, usage) | `ee/team/server/people.mjs`, `passkey.mjs` | `ghostfleet` | worker `gt-people` |
 | Connect Claude | `ee/ghosts-team/space/login.mjs`, its Team route and sheet | both | worker `gt-people` |
 | Installer | `ee/install/`, reached from `bin/npx-install.mjs` | root, once | worker `gt-install` |
+| Caddy (HTTPS) | written by the installer | uid 0 holding only `NET_BIND_SERVICE` | worker `gt-install` |
+
+**Caddy and user namespaces.** With `userns-remap` on, Docker refuses `--network host` unless the
+container also takes `--userns=host`, so Caddy cannot be remapped like a space. It runs pinned by
+digest with `--network host --userns host`, `--cap-drop ALL --cap-add NET_BIND_SERVICE`,
+`no-new-privileges`, a read-only root, its Caddyfile and certificate mounted read-only, its data in
+a labelled volume, and no Docker socket. It stays uid 0 because `no-new-privileges` keeps the
+image's file capability on `/usr/bin/caddy` from applying and Docker grants a non-root user no
+ambient capability, so a non-root Caddy could not bind 443. The alternative, for the owner to
+choose: Caddy's release binary pinned by checksum, run by systemd with `DynamicUser=yes` and
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, which drops the uid 0.
 
 ### 1. The provisioner
 
