@@ -10,6 +10,7 @@ import { useState } from 'preact/hooks';
 import { Avatar } from './avatar.jsx';
 import { t } from './i18n.js';
 import { PASSWORD_MIN } from '../../shared/password.js';
+import { ClaudeAccount } from './connect-claude.jsx';
 
 // Settings' people (web/ui/views.jsx `settingsPeople`): the team, and this account's password.
 // A component of its own because the password form keeps what is typed.
@@ -35,6 +36,22 @@ function People({ ctx }) {
           <Btn kind="ghost" type="submit" disabled={!old || nw.length < PASSWORD_MIN}>{t('settings.change')}</Btn>
         </form>
       </section>
+    </>
+  );
+}
+
+// Settings in spaces mode: no password (there is none, a passkey signs in), no team list (a space
+// is one person's), and the person's Claude account. An admin is pointed at Administration.
+function SpacesPeople({ ctx }) {
+  return (
+    <>
+      <ClaudeAccount />
+      {ctx.me.role === 'admin' ? (
+        <section class="panel">
+          <h2>{t('settings.team')}</h2>
+          <p class="muted">{t('spaces.settings.adminWhere')} <a href="#/admin/users">{t('nav.admin')} → {t('admin.users')}</a>.</p>
+        </section>
+      ) : null}
     </>
   );
 }
@@ -117,6 +134,6 @@ export function teamSlots(ctx) {
     ),
     activityFace: (r) => <Avatar user={user(r.user)} size={20} />,
     activityWho: (r) => <b>{user(r.user)?.name || r.user}</b>,
-    settingsPeople: () => <People ctx={ctx} />,
+    settingsPeople: () => (ctx.spaces ? <SpacesPeople ctx={ctx} /> : <People ctx={ctx} />),
   };
 }

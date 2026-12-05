@@ -13287,7 +13287,7 @@ function Gate({ name, sub, top, children }) {
 //#endregion
 //#region web/ui/mode.jsx
 var MODES = ["ghostfleet", "ghosts"];
-var offersMode = (fleet) => typeof fleet.uiMode === "function" && typeof fleet.setUiMode === "function" && typeof fleet.ghosts === "function";
+var offersMode = (fleet) => !fleet.fixedMode && typeof fleet.uiMode === "function" && typeof fleet.setUiMode === "function" && typeof fleet.ghosts === "function";
 var cur = {
 	state: "idle",
 	mode: null
@@ -13301,6 +13301,10 @@ async function load$1(fleet) {
 	emit({
 		state: "loading",
 		mode: null
+	});
+	if (MODES.includes(fleet.fixedMode)) return emit({
+		state: "ready",
+		mode: fleet.fixedMode
 	});
 	if (!offersMode(fleet)) return emit({
 		state: "ready",
@@ -19788,7 +19792,7 @@ var SCREENS = {
 	settings: () => /* @__PURE__ */ u(Settings, {})
 };
 var GHOSTS_ONLY = ["ghosts", "settings"];
-var ghostsOnlyRoute = (route) => GHOSTS_ONLY.includes(route.view) ? route : {
+var ghostsOnlyRoute = (route, keep = []) => GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : {
 	view: "ghosts",
 	id: null,
 	rest: [],
@@ -19813,7 +19817,8 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	const ui = useUiMode(fleet);
 	h(() => () => resetUiMode(), []);
 	const only = ui.mode === "ghosts";
-	const route = only ? ghostsOnlyRoute(asked) : asked;
+	const ownKept = extra?.keep || [];
+	const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
 	h(() => {
 		if (only && route !== asked) go$1("/ghosts", { replace: true });
 	}, [only, asked.view]);
@@ -19853,7 +19858,7 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		sub,
 		fleet
 	});
-	const own = only ? null : extra?.screens?.[route.view];
+	const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
 	let main;
 	if (own) main = own(route);
 	else if (home) main = /* @__PURE__ */ u(Home, {
