@@ -96,6 +96,13 @@ set -uo pipefail
 # another profile's dir, where neither the grid nor the phone of that fleet looked, and a
 # session lost to a shutdown never got its card. $TMUX is the server this pane is on, and it
 # cannot be stale.
+# WHO LAUNCHED THE SERVER IS NOT WHO THIS SESSION IS (lib/caller-env.sh). First, before anything
+# below reads one of these. Every launch path ends here, so none of them has to remember it.
+_ah="${BASH_SOURCE[0]}"
+while [ -L "$_ah" ]; do _l="$(readlink "$_ah")"; case "$_l" in /*) _ah="$_l" ;; *) _ah="$(dirname "$_ah")/$_l" ;; esac; done
+_ce="$(cd "$(dirname "$_ah")/../lib" 2>/dev/null && pwd)/caller-env.sh"
+if [ -f "$_ce" ]; then . "$_ce"; scrub_inherited_env; fi
+
 _ah_t="${TMUX:-}"
 case "${_ah_t##*/}" in cf-*) _ah_s="${_ah_t%%,*}"; export CLAUDE_FLEET_SOCK="${_ah_s##*/}" ;; esac
 if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && command -v node >/dev/null 2>&1; then

@@ -1491,6 +1491,59 @@ else
   skip "fleet-project start" "tmux missing"
 fi
 
+# ── a start from inside another fleet's session ─────────────────────────────
+# The new master was handed the caller's CLAUDE_FLEET_RESUME, tried to resume the caller's live
+# conversation and closed at once. The real agent-here runs here; claude-here is a stub that
+# records what it was given and, like claude on a conversation that is open elsewhere, exits
+# when it is given one nobody passed to it.
+group "a new session takes no identity from whoever started it"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  T="$(cd "$(mktemp -d)" && pwd -P)"
+  mkdir -p "$T/.config/ghostfleet" "$T/acme-api" "$T/stub" "$T/.claude/fleet"
+  printf 'acme-api\t%s\twork\n' "$T/acme-api" > "$T/.config/ghostfleet/projects"
+  cat > "$T/stub/claude-here" <<'STUBEOF'
+#!/bin/sh
+for v in RESUME FRESH SLOT MODEL AGENT SCOPE SOCK; do eval "printf '%s=%s\n' $v \"\${CLAUDE_FLEET_$v:-}\""; done > "$CE_OUT/$1"
+printf 'SESSION_ID=%s\nCONFIG=%s\nKEY=%s\n' "${CLAUDE_CODE_SESSION_ID:-}" "${CLAUDE_CONFIG_DIR:-}" "${ANTHROPIC_API_KEY:-}" >> "$CE_OUT/$1"
+[ "${CLAUDE_FLEET_RESUME:-}" = made-up-caller-id ] && exit 1
+exec sleep 300
+STUBEOF
+  chmod +x "$T/stub/claude-here"
+  got() { sed -n "s/^$2=//p" "$T/$1" 2>/dev/null; }
+  ce_wait() { local i; for i in $(seq 1 80); do grep -q '^KEY=' "$T/$1" 2>/dev/null && break; sleep 0.1; done; sleep 0.3; }
+  ce_up() { tmux -L "$1" has-session -t "=$2" 2>/dev/null && echo up || echo down; }
+  # the caller: a session of another fleet, carrying everything one carries
+  env HOME="$T" PATH="$T/stub:$ROOT/bin:$PATH" CE_OUT="$T" ANTHROPIC_API_KEY=made-up-key \
+    tmux -L cf-toolbox -f /dev/null new-session -d -s master \
+    -e CLAUDE_FLEET_RESUME=made-up-caller-id -e CLAUDE_FLEET_SOCK=cf-toolbox -e CLAUDE_FLEET_SLOT=master \
+    -e CLAUDE_FLEET_FRESH=1 -e CLAUDE_FLEET_MODEL=made-up-model -e CLAUDE_FLEET_AGENT=claude \
+    -e CLAUDE_FLEET_SCOPE=toolbox -e CLAUDE_CODE_SESSION_ID=made-up-session \
+    "'$ROOT/bin/fleet-project' start acme-api > '$T/start.log' 2>&1; sleep 300"
+  ce_wait master
+  is "start from inside a session: the new master is not given the caller's conversation" "" "$(got master RESUME)"
+  is "...nor its slot, model, fresh flag or session id" "|||" "$(got master SLOT)|$(got master MODEL)|$(got master FRESH)|$(got master SESSION_ID)"
+  is "...it is on its own fleet and scope"            "cf-acme-api acme-api" "$(got master SOCK) $(got master SCOPE)"
+  is "...on the same account and credentials"         "$T/.claude made-up-key" "$(got master CONFIG) $(got master KEY)"
+  is "...and its pane is still alive"                 "up" "$(ce_up cf-acme-api master)"
+  is "...and the new server was not born with them"   "up 0" "$(ce_up cf-acme-api master) $(tmux -u -L cf-acme-api show-environment -g 2>/dev/null | grep -c made-up-caller-id)"
+  ce_new() { local n="$1"; shift; env HOME="$T" PATH="$T/stub:$ROOT/bin:$PATH" CE_OUT="$T" tmux -L cf-acme-api new-session -d -s "$n" -c "$T/acme-api" "$@"; ce_wait "$n"; }
+  # a server ALREADY carrying them (spawn, reopen, the Projects screen all start on one)
+  for kv in RESUME=made-up-caller-id MODEL=made-up-model FRESH=1; do
+    tmux -L cf-acme-api set-environment -g "CLAUDE_FLEET_${kv%%=*}" "${kv#*=}"
+  done
+  ce_new w1 "exec agent-here w1"
+  is "on a server that carries them, a new session still takes none" "cf-acme-api |||" "$(got w1 SOCK) $(got w1 RESUME)|$(got w1 MODEL)|$(got w1 FRESH)|"
+  is "...and stays up"                                "up" "$(ce_up cf-acme-api w1)"
+  ce_new w2 -e CLAUDE_FLEET_RESUME=made-up-own-id -e CLAUDE_FLEET_MODEL=made-up-model "exec agent-here w2"
+  is "an id a launch passes itself is kept, as is a model equal to the server's" "made-up-own-id made-up-model" "$(got w2 RESUME) $(got w2 MODEL)"
+  ce_new w3 -e CLAUDE_FLEET_WAKING=1 "CLAUDE_FLEET_FRESH=1 exec agent-here w3"
+  is "a wake of a never-prompted session still starts fresh over a leftover global" "1" "$(got w3 FRESH)"
+  tmux -L cf-toolbox kill-server 2>/dev/null; tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "$T"
+else
+  skip "a new session takes no identity from its starter" "tmux or node missing"
+fi
+
 # ── setting the agent AFTER the project exists ──────────────────────────────
 # "the master cant be selected as open code or codex". Everything downstream of the 4th
 # column could already READ it and nothing could write one after `add` — so every project
