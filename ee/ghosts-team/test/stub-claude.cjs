@@ -1,5 +1,5 @@
 // stub-claude.cjs: stands in for `claude` in the Connect Claude rows, so they run with no account and
-// no network. It answers the two commands space/login.mjs runs:
+// no network. It answers the two commands space/login.mjs runs, and a session's first screen:
 //
 //   auth login --claudeai   prints the screen Claude Code 2.1.336 prints (measured, with the
 //                           sign-in id made up), reads the code from the terminal, and signs in
@@ -33,6 +33,20 @@ if (cmd === 'auth' && sub === 'status') {
   process.stdout.write(JSON.stringify(a ? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }
     : { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }, null, 2) + '\n');
   process.exit(0);
+}
+// A session (`claude` with no command, as fleet-companion starts one): Claude Code's first-run theme
+// picker while the config has no hasCompletedOnboarding, logged in or not, and its prompt after.
+// The picker's last line is the one a space's screen showed when a ghost's session never started.
+// STUB_CLAUDE_ONCE=1 prints the screen and exits, for a row that reads it without a pane.
+if (cmd === undefined) {
+  let j = {};
+  try { j = JSON.parse(fs.readFileSync(accountFile, 'utf8')); } catch {}
+  process.stdout.write(j.hasCompletedOnboarding === true
+    ? '╭───────────────────────────────╮\r\n│ ✻ Welcome to Claude Code!     │\r\n╰───────────────────────────────╯\r\n\r\n❯ \r\n'
+    : "Let's get started.\r\n\r\nChoose the text style that looks best with your terminal\r\nTo change this later, run /theme\r\n\r\n❯ 1. Dark mode ✔\r\n  2. Light mode\r\n\r\nSyntax theme: Monokai Extended (ctrl+t to disable)\r\n");
+  if (env.STUB_CLAUDE_ONCE === '1') process.exit(0);
+  process.stdin.resume();
+  return;
 }
 if (!(cmd === 'auth' && sub === 'login')) { process.stderr.write(`stub-claude: not stubbed: ${process.argv.slice(2).join(' ')}\n`); process.exit(2); }
 

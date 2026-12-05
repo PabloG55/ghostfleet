@@ -83,7 +83,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: b277fe172560
+// CLIENT-HASH: ee383150d22f
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -599,7 +599,9 @@
 // v149 (Ghosts for companies' branch) is both v148s: the unbroken read-aloud from staging, and a server that offers Ghosts only.
 // v150 (Ghosts for companies' branch) is both v149s: a helper's set-up line and its handed access, and a server that offers Ghosts only.
 // v151 is both v150s: the picker's search, photos and voice notes from staging, and a server that offers Ghosts only.
-const VERSION = 'ghostfleet-v151';
+// v156 (Ghosts for companies' branch; v153-v155 are held for another): New ghost waits on what the app says comes first (ghostGate),
+// drawn blocked with why and opening where that is done, and a refusal the app already said is not toasted again. Solo has no gate.
+const VERSION = 'ghostfleet-v156';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

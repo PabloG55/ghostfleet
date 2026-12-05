@@ -30,6 +30,13 @@ fi
 # the root is the person's alone, on every start, whatever an older image left there.
 chmod 0700 "$H"
 
+# Claude Code's first run, completed in the config the sessions read (claude-first-run.mjs): with
+# no hasCompletedOnboarding, every `claude` here stops at the theme picker, logged in or not, and a
+# ghost never reaches its prompt. On every start, so a space an older image made gets it too. It
+# keeps every key already there, the login first of all; a failure is said and the space goes on.
+node /opt/ghostfleet/ee/ghosts-team/space/claude-first-run.mjs "${CLAUDE_CONFIG_DIR:-$H/.claude}/.claude.json" \
+  || echo "space: Claude's first run was not completed; a session may stop at its theme picker" >&2
+
 # The gate's token is the gate's alone: out of the environment of everything else started here.
 GATE_TOKEN="${GHOST_GATE_TOKEN:-}"
 unset GHOST_GATE_TOKEN

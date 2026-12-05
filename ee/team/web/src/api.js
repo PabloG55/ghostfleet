@@ -87,6 +87,8 @@ export const api = {
   claudeStart: () => call('POST', '/api/space/login/start'),
   claudeCode: (code) => call('POST', '/api/space/login/code', { code }),
   claudeStatus: () => call('GET', '/api/space/login/status'),
+  // The first-run stepper's last step, handed over (first-run.jsx): refused while Claude is not connected.
+  onboarded: () => call('POST', '/api/me/onboarded', {}),
   // Administration; the server answers all of it with 404 to anyone who is not an admin.
   admin: {
     people: () => call('GET', '/api/admin/people'),

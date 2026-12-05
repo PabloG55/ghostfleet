@@ -10,6 +10,7 @@ import { UsageMeter, UsageChips, seesUsage } from './usage.jsx';
 import { unbind } from '../../../../web/ui/agent.js';
 import { noticesSeen } from '../../../../web/ui/automations.jsx';
 import { teamAdapter } from './adapter.js';
+import { firstRun, useFirstRun, FirstRunScreen, FirstRunSheet } from './first-run.jsx';
 // The one app, from the MIT core (web/ui/app.jsx): every page, the sidebar and the assistant.
 // What is here is only what the team app has and ghostfleet itself does not — signing in, the
 // people, administration and the account's usage (test/one-base.test.mjs holds it to that).
@@ -96,6 +97,11 @@ function Shell({ me, mode, spaces, onLogout, onAccount }) {
   };
   const fleet = useMemo(() => teamAdapter(ctx), [users]);
   const projects = pj?.projects ?? null;
+  // Spaces mode's first run (first-run.jsx): read before this was drawn (App, below), except when an
+  // admin went on to Administration without waiting for the space; opened by itself, it is the screen.
+  const fr = useFirstRun();
+  useEffect(() => { if (spaces && !fr.loaded) firstRun.load(); }, []);
+  if (spaces && fr.open?.full) return <FirstRunScreen admin={admin} onLogout={ctx.logout} />;
 
   return (
     <FleetProvider adapter={fleet}>
@@ -124,6 +130,7 @@ function Shell({ me, mode, spaces, onLogout, onAccount }) {
                   banner: mode === 'demo' ? <div class="demo-bar">{t('nav.demoBar')}</div>
                     : licNote ? <a class="license-bar" href="#/admin/license" role="status">{licNote}</a> : null,
                 }} />
+      {spaces ? <FirstRunSheet /> : null}
     </FleetProvider>
   );
 }
@@ -146,8 +153,10 @@ function App() {
     if (h.setup) return <><SpacesSetup mode={h.mode} onRetry={check} /><Toasts /></>;
     if (!h.user) return <><SpacesSignIn mode={h.mode} onDone={in_} /><Toasts /></>;
     const out = async () => { unbind(); try { await api.logout(); } catch {} setUp(false); setH({ ...h, user: null }); };
-    if (!up) return <><SettingUp mode={h.mode} admin={h.user.role === 'admin'} onReady={() => setUp(true)} onLogout={out}
-                                 onAdmin={() => { go('/admin/users', { replace: true }); setUp(true); }} /><Toasts /></>;
+    // Ready: the first run is read before the app is drawn, so its stepper is the first thing seen
+    // rather than a Ghosts page that would make a ghost the server then refuses.
+    if (!up) return <><SettingUp mode={h.mode} admin={h.user.role === 'admin'} onReady={() => { firstRun.load({ fresh: true }).finally(() => setUp(true)); }} onLogout={out}
+                                 onAdmin={() => { firstRun.close(); go('/admin/users', { replace: true }); setUp(true); }} /><Toasts /></>;
     return <Shell key={l} me={h.user} mode={h.mode} spaces onLogout={() => { setUp(false); setH({ ...h, user: null }); }} onAccount={(user) => setH({ ...h, user })} />;
   }
   if (h.setup) return <><Setup mode={h.mode} onRetry={check} /><Toasts /></>;

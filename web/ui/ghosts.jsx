@@ -119,6 +119,21 @@ function MenuBtn() {
 // word of state, then New ghost, with Settings at its foot. It held one "Ghosts" row, a tap that
 // led to the list a tap would have shown anyway. A ghost tapped opens its chat and the drawer
 // closes. The list is read only while the drawer is open, and kept through its slide out.
+// WHAT NEW GHOST WAITS FOR, when the app has a say (fleet.ghostGate): in the Team's spaces, the
+// person's own Claude (ee/team/web/src/first-run.jsx). `blocked`: the control says so in the gate's
+// words, looks disabled, and opens the gate where it is due instead of asking the server, which
+// would refuse it. `held`: the page makes no first "Ghost" by itself, while the gate is open or not
+// yet read. With no gate (the phone, ghostfleet's own server) nothing waits.
+const NO_GATE = { blocked: false, held: false };
+function useGhostGate(fleet) {
+  const g = fleet.ghostGate;
+  const [, bump] = useState(0);
+  useEffect(() => (g ? g.subscribe(() => bump(n => n + 1)) : undefined), [g]);
+  return g ? { ...g.get(), open: g.open, label: g.label(), hint: g.hint() } : NO_GATE;
+}
+// A failure the app has already shown (the gate, opened by the server's refusal) is not toasted too.
+const said = (e) => { if (!e?.shown) toast(e?.message || String(e), 'bad'); };
+
 export function GhostsDrawer({ open, close, id }) {
   const [shown, setShown] = useState(open);
   useEffect(() => {
@@ -135,10 +150,11 @@ function DrawerList({ close, id }) {
   const ghosts = data?.ghosts || [];
   const full = ghosts.length >= (data?.max || 12);
   const [adding, setAdding] = useState(false);
+  const gate = useGhostGate(fleet);
   const openNew = async () => {
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); close(); fleet.go(route(r.ghost.slug)); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { said(e); }
     finally { setAdding(false); }
   };
   return (
@@ -152,8 +168,10 @@ function DrawerList({ close, id }) {
           <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g))}</span>
         </a>
       ))}
-      {data ? <button type="button" class="nav ghost-nav-new" onClick={openNew} disabled={full || !!data.conflict || adding}
-                      aria-busy={adding ? 'true' : undefined}><Icon name="plus" /> {t('ghosts.new')}</button> : null}
+      {data && gate.blocked ? <button type="button" class="nav ghost-nav-new is-blocked" aria-disabled="true"
+                                      onClick={() => { close(); gate.open(ghosts.length ? 'new' : 'first', ghosts.length ? openNew : null); }}><Icon name="lock" /> {gate.label}</button>
+        : data ? <button type="button" class="nav ghost-nav-new" onClick={openNew} disabled={full || !!data.conflict || adding}
+                         aria-busy={adding ? 'true' : undefined}><Icon name="plus" /> {t('ghosts.new')}</button> : null}
     </div>
   );
 }
@@ -188,26 +206,32 @@ export function Ghosts({ id }) {
   // NEW GHOST MAKES ONE AND OPENS ITS CHAT, where it introduces itself (GhostIntro). The server
   // names it ("Ghost 2", …) and gives it the first colour nobody has.
   const [adding, setAdding] = useState(false);
+  const gate = useGhostGate(fleet);
   const openNew = async () => {
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); reload(); fleet.go(route(r.ghost.slug)); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { said(e); }
     finally { setAdding(false); }
   };
+  // Blocked, New ghost opens the gate; once through it, a new ghost is made as if pressed again,
+  // and the first one by the page itself (below), so it is never made twice.
+  const newBlocked = () => gate.open(ghosts.length ? 'new' : 'first', ghosts.length ? openNew : null);
   // NO GHOSTS IS NOT A PAGE OF ITS OWN. Opened with none, the page makes "Ghost" and goes straight
   // to its chat: there was a screen saying there were none, with one button on it, and the button
   // was the only thing anyone could do there. Made once per visit; a refusal is said where the
   // roster would be, with a way to ask again, rather than asked again on every poll.
   const [making, setMaking] = useState({ busy: false, err: '' });
   const asked = useRef(false);
+  // Not while the gate holds it; a refusal the gate took (the server said Claude first) is asked
+  // again once the gate lets it through, rather than left as an error with a retry.
   useEffect(() => {
-    if (!data || ghosts.length || data.conflict || asked.current) return;
+    if (!data || ghosts.length || data.conflict || asked.current || gate.blocked || gate.held) return;
     asked.current = true;
     setMaking({ busy: true, err: '' });
     fleet.ghostVerb('setup', {})
       .then((r) => { setMaking({ busy: false, err: '' }); reload(); fleet.go(route(r.ghost.slug), { replace: true }); },
-            (e) => setMaking({ busy: false, err: e.message || String(e) }));
-  }, [data, ghosts.length]);
+            (e) => { if (e?.shown) asked.current = false; setMaking({ busy: false, err: e?.shown ? '' : e.message || String(e) }); });
+  }, [data, ghosts.length, gate.blocked, gate.held]);
   const again = () => { asked.current = false; setMaking({ busy: false, err: '' }); reload(); };
 
   const problem = error ? <p class="err" role="alert">{error.message}</p>
@@ -215,22 +239,25 @@ export function Ghosts({ id }) {
     : making.err ? <p class="err" role="alert">{making.err} <button type="button" class="link-btn" onClick={again}>{t('phone.retry')}</button></p> : null;
   // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
   // already, so the roster does not flash up first and give way to the chat a moment later.
-  const opening = !ghosts.length && (making.busy || (data && !data.conflict && !making.err && !asked.current) || !!id);
+  const opening = !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !gate.held) || !!id);
 
   return (
     <div class={`page ghosts${sel || opening ? ' has-open' : ''}`}>
       <div class="ghosts-split">
         <aside class="ghost-roster" aria-label={t('phone.nav.ghosts')}>
-          <header class="ghost-roster-head">
+          <header class={`ghost-roster-head${gate.blocked ? ' is-gated' : ''}`}>
             {only ? <MenuBtn /> : null}
             <h1>{t('phone.nav.ghosts')}</h1>
             <span class="ghost-roster-acts">
               {only ? <SettingsGear /> : null}
-              <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict || adding}
-                   aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>
+              {gate.blocked
+                ? <Btn kind="is-blocked" icon="lock" aria-disabled="true" onClick={newBlocked}>{gate.label}</Btn>
+                : <Btn kind={sel ? '' : 'primary'} icon="plus" onClick={openNew} disabled={!data || full || !!data.conflict || adding}
+                       aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>}
             </span>
           </header>
           {problem}
+          {data && gate.blocked && !ghosts.length ? <p class="ghost-gate muted">{gate.hint}</p> : null}
           {loading && !data ? <Skeleton shape="rows" n={3} /> : (
             <ul class="ghost-list">
               {ghosts.map(g => (
@@ -288,7 +315,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const start = async () => {
     setBusy(true);
     try { const r = await fleet.ghostVerb('start', { slug: g.slug }); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { said(e); }
     finally { setBusy(false); }
   };
   // ITS ONE CONTROL, beside its state: Stop while it works, and Reopen when its process is gone,
@@ -298,7 +325,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     if (busy) return;
     setBusy(true);
     try { await fleet.act(tool, { project, session: g.slug }); onChanged(); }
-    catch (e) { toast(e.message || String(e), 'bad'); }
+    catch (e) { said(e); }
     finally { setBusy(false); }
   };
   const control = !g.card ? null
@@ -326,7 +353,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     } catch (e) {
       if (last) { setAhead(null); setWaking(0); }
       // A 409 is another tab (or a double tap) having answered first: read where it really is.
-      toast(e.message || String(e), 'bad');
+      said(e);
       onChanged();
       return false;
     } finally { setBusy(false); setTapped(null); }

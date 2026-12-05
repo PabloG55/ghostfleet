@@ -486,6 +486,18 @@
   color: var(--dim); text-align: left; cursor: pointer; }
 .ghost-drawer .ghost-nav-new:hover:not(:disabled) { color: var(--fg); }
 .ghost-drawer .ghost-nav-new:disabled { opacity: .5; cursor: default; }
+/* New ghost while the app's gate holds it (ghosts.jsx useGhostGate): drawn as a disabled control,
+   and still pressed, since pressing it opens the gate where it is due. Its line, where the roster
+   would be, says what comes once it is through. */
+.ghosts .btn.is-blocked, .ghost-drawer .ghost-nav-new.is-blocked { opacity: .6; }
+.ghosts .ghost-gate { margin: 0; padding: 14px; font-size: 13.5px; }
+/* Its words are longer than New ghost's, and the roster column beside a chat is narrower than a
+   phone: there the title gave way and the settings gear sat on its last letter. So the head may
+   wrap while the gate holds, and the control goes to its own line, still on the right; where it
+   fits, as on a phone, nothing moves. */
+.ghosts .ghost-roster-head.is-gated { flex-wrap: wrap; row-gap: 10px; }
+.ghosts .ghost-roster-head.is-gated .ghost-roster-acts { display: contents; }
+.ghosts .ghost-roster-head.is-gated .btn.is-blocked { margin-left: auto; }
 .ghosts-only .side-foot > .nav { flex: 1 1 auto; min-height: 44px; }
 /* The Claude accounts line (accounts.jsx). All colours are the brand's tokens. */
 .usage { display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 0 0 16px; padding: 10px 14px; text-align: left;

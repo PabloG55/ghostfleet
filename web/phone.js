@@ -15750,6 +15750,24 @@ function MenuBtn() {
 		children: /* @__PURE__ */ u(Icon, { name: "menu" })
 	}) : null;
 }
+var NO_GATE = {
+	blocked: false,
+	held: false
+};
+function useGhostGate(fleet) {
+	const g = fleet.ghostGate;
+	const [, bump] = d(0);
+	h(() => g ? g.subscribe(() => bump((n) => n + 1)) : void 0, [g]);
+	return g ? {
+		...g.get(),
+		open: g.open,
+		label: g.label(),
+		hint: g.hint()
+	} : NO_GATE;
+}
+var said = (e) => {
+	if (!e?.shown) toast(e?.message || String(e), "bad");
+};
 function GhostsDrawer({ open, close, id }) {
 	const [shown, setShown] = d(open);
 	h(() => {
@@ -15771,6 +15789,7 @@ function DrawerList({ close, id }) {
 	const ghosts = data?.ghosts || [];
 	const full = ghosts.length >= (data?.max || 12);
 	const [adding, setAdding] = d(false);
+	const gate = useGhostGate(fleet);
 	const openNew = async () => {
 		setAdding(true);
 		try {
@@ -15778,7 +15797,7 @@ function DrawerList({ close, id }) {
 			close();
 			fleet.go(route(r.ghost.slug));
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			said(e);
 		} finally {
 			setAdding(false);
 		}
@@ -15818,7 +15837,20 @@ function DrawerList({ close, id }) {
 					})
 				]
 			}, g.slug)),
-			data ? /* @__PURE__ */ u("button", {
+			data && gate.blocked ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "nav ghost-nav-new is-blocked",
+				"aria-disabled": "true",
+				onClick: () => {
+					close();
+					gate.open(ghosts.length ? "new" : "first", ghosts.length ? openNew : null);
+				},
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "lock" }),
+					" ",
+					gate.label
+				]
+			}) : data ? /* @__PURE__ */ u("button", {
 				type: "button",
 				class: "nav ghost-nav-new",
 				onClick: openNew,
@@ -15861,6 +15893,7 @@ function Ghosts({ id }) {
 		if (slug) fleet.go(route(slug));
 	};
 	const [adding, setAdding] = d(false);
+	const gate = useGhostGate(fleet);
 	const openNew = async () => {
 		setAdding(true);
 		try {
@@ -15868,18 +15901,19 @@ function Ghosts({ id }) {
 			reload();
 			fleet.go(route(r.ghost.slug));
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			said(e);
 		} finally {
 			setAdding(false);
 		}
 	};
+	const newBlocked = () => gate.open(ghosts.length ? "new" : "first", ghosts.length ? openNew : null);
 	const [making, setMaking] = d({
 		busy: false,
 		err: ""
 	});
 	const asked = A(false);
 	h(() => {
-		if (!data || ghosts.length || data.conflict || asked.current) return;
+		if (!data || ghosts.length || data.conflict || asked.current || gate.blocked || gate.held) return;
 		asked.current = true;
 		setMaking({
 			busy: true,
@@ -15892,11 +15926,19 @@ function Ghosts({ id }) {
 			});
 			reload();
 			fleet.go(route(r.ghost.slug), { replace: true });
-		}, (e) => setMaking({
-			busy: false,
-			err: e.message || String(e)
-		}));
-	}, [data, ghosts.length]);
+		}, (e) => {
+			if (e?.shown) asked.current = false;
+			setMaking({
+				busy: false,
+				err: e?.shown ? "" : e.message || String(e)
+			});
+		});
+	}, [
+		data,
+		ghosts.length,
+		gate.blocked,
+		gate.held
+	]);
 	const again = () => {
 		asked.current = false;
 		setMaking({
@@ -15927,7 +15969,7 @@ function Ghosts({ id }) {
 			})
 		]
 	}) : null;
-	const opening = !ghosts.length && (making.busy || data && !data.conflict && !making.err && !asked.current || !!id);
+	const opening = !ghosts.length && !gate.blocked && (making.busy || data && !data.conflict && !making.err && !asked.current && !gate.held || !!id);
 	return /* @__PURE__ */ u("div", {
 		class: `page ghosts${sel || opening ? " has-open" : ""}`,
 		children: [/* @__PURE__ */ u("div", {
@@ -15937,13 +15979,19 @@ function Ghosts({ id }) {
 				"aria-label": t("phone.nav.ghosts"),
 				children: [
 					/* @__PURE__ */ u("header", {
-						class: "ghost-roster-head",
+						class: `ghost-roster-head${gate.blocked ? " is-gated" : ""}`,
 						children: [
 							only ? /* @__PURE__ */ u(MenuBtn, {}) : null,
 							/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }),
 							/* @__PURE__ */ u("span", {
 								class: "ghost-roster-acts",
-								children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, /* @__PURE__ */ u(Btn, {
+								children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, gate.blocked ? /* @__PURE__ */ u(Btn, {
+									kind: "is-blocked",
+									icon: "lock",
+									"aria-disabled": "true",
+									onClick: newBlocked,
+									children: gate.label
+								}) : /* @__PURE__ */ u(Btn, {
 									kind: sel ? "" : "primary",
 									icon: "plus",
 									onClick: openNew,
@@ -15955,6 +16003,10 @@ function Ghosts({ id }) {
 						]
 					}),
 					problem,
+					data && gate.blocked && !ghosts.length ? /* @__PURE__ */ u("p", {
+						class: "ghost-gate muted",
+						children: gate.hint
+					}) : null,
 					loading && !data ? /* @__PURE__ */ u(Skeleton, {
 						shape: "rows",
 						n: 3
@@ -16058,7 +16110,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			toast((await fleet.ghostVerb("start", { slug: g.slug })).text || t("ghosts.started", { name: g.name }), "good");
 			onChanged();
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			said(e);
 		} finally {
 			setBusy(false);
 		}
@@ -16073,7 +16125,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			});
 			onChanged();
 		} catch (e) {
-			toast(e.message || String(e), "bad");
+			said(e);
 		} finally {
 			setBusy(false);
 		}
@@ -16116,7 +16168,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 				setAhead(null);
 				setWaking(0);
 			}
-			toast(e.message || String(e), "bad");
+			said(e);
 			onChanged();
 			return false;
 		} finally {
