@@ -229,6 +229,12 @@ await call('Page.addScriptToEvaluateOnNewDocument', { source: `
   };
   new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true });
 ` });
+// Stills, for a person to look at: written only when STARTUP_SHOTS names a directory.
+const shot = async (name) => {
+  if (!process.env.STARTUP_SHOTS) return;
+  const r = await call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(process.env.STARTUP_SHOTS, name), Buffer.from(r.data, 'base64'));
+};
 const st = () => evaluate(() => window.__st || {});
 const sessionLinks = () => evaluate(() => new Set([...document.querySelectorAll('.app a[href*="/s/"]')].map(a => a.getAttribute('href'))).size);
 const gridsBefore = (t) => evaluate((t) => performance.getEntriesByType('resource').filter(e => /\/api\/grid\b/.test(e.name) && e.startTime < t).length, t);
@@ -289,13 +295,61 @@ const s2 = await until(async () => { const s = await st(); return s.list ? s : f
 const t2 = s2 ? Math.round(s2.list - s2.unlocked) : null;
 is(`startup: with the list's read held ${HOLD_MS} ms, a cold relaunch paints last time's list within ${CACHED_MS} ms of the unlock`, true,
    t2 !== null && t2 <= CACHED_MS ? true : `took ${t2 === null ? 'forever' : t2 + ' ms'}`);
+if (process.env.STARTUP_SHOTS) { await call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true }); await sleep(300); }
+await shot('phone-393-asof.png');
+// How the line is set, so the desk's can be held to the phone's.
+const setIn = (q) => evaluate((q) => { const m = document.querySelector(q); if (!m) return 'no line'; const c = getComputedStyle(m); return [c.color, c.fontFamily, c.fontSize, c.fontWeight, c.textTransform, c.letterSpacing].join(' '); }, q);
+const phoneSet = await setIn('.topbar [data-refreshing]');
 const shown = await sessionLinks();
 is('...the list it kept, not a new one', firstCount, shown);
 is('...said to be last time\'s, in the top bar', true, await evaluate(() => {
   const m = document.querySelector('[data-refreshing]');
   return !!m && !!m.closest('.topbar') && /as of/.test(m.textContent);
 }));
+is('...and the menu\'s copy, which is the desk\'s, is not drawn at phone width', 'none',
+   await evaluate(() => { const m = document.querySelector('.app > .side [data-refreshing]'); return !m ? 'no copy in the menu' : m.getClientRects().length ? 'drawn' : 'none'; }));
 hold.projects = 0;
 const fresh = await until(async () => (await sessionLinks()) === firstCount + 1 && !(await evaluate(() => !!document.querySelector('[data-refreshing]'))), HOLD_MS + 10000);
 is('startup: the fresh list replaces it, with the session it never saw, and the marker goes', true, !!fresh);
+await shot('phone-393-fresh.png');
+
+// THE DESK HAS NO TOP BAR (it is display:none past 900px), so the line that dates last time's list
+// went unseen there and an old list read as the live one. Launch 3: the same cold relaunch at 1440,
+// with the fleet unchanged, so anything that moves when the fresh list lands moved because of the
+// line and not because of the data.
+await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await sleep(1000);
+await verified(false);                   // or the lock lets itself in, and the held read lands unwatched
+hold.projects = HOLD_MS;
+await evaluate(() => { sessionStorage.clear(); });
+await call('Page.reload', { ignoreCache: false });
+await until(() => evaluate(() => [...document.querySelectorAll('.auth-card button')].some(b => /^Unlock with/.test(b.textContent.trim()))), 15000);
+await verified(true);
+await evaluate(() => { window.__st = {}; [...document.querySelectorAll('.auth-card button')].find(b => /^Unlock with/.test(b.textContent.trim()))?.click(); });
+await until(async () => (await st()).list, HOLD_MS + 15000);
+// The lines a person can see: laid out, inside the window, and the thing on top at its own middle.
+const seen = () => evaluate(() => [...document.querySelectorAll('[data-refreshing]')].filter((m) => {
+  const r = m.getBoundingClientRect();
+  if (!r.width || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return false;
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return !!top && (m === top || m.contains(top));
+}).map(m => m.textContent.trim()).join(' | '));
+const places = () => evaluate(() => {
+  const at = (q) => { const e = document.querySelector(q); if (!e) return `no ${q}`; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(','); };
+  return `row ${at('.main a[href*="/s/"]')} · sidebar ${at('.app > .side')} · first project ${at('.side-list a.nav')} · main ${at('.app > .main')} · page ${at('.main > .page')}`;
+});
+await sleep(2000);                       // the rest of the page has landed; the list's read is still out
+const during = await places();
+const said = await seen();
+is('startup, 1440: while the read is out the desk says the list is last time\'s', true, /^as of [^|]*$/.test(said) ? true : `saw "${said}"`);
+is('...set as the phone sets it, not as the heading beside it', phoneSet, await setIn('.app > .side [data-refreshing]'));
+await shot('desk-1440-asof.png');
+hold.projects = 0;
+const gone = await until(async () => !(await evaluate(() => !!document.querySelector('[data-refreshing]'))), HOLD_MS + 10000);
+is('...until the fresh list lands, when the line goes', true, !!gone);
+await sleep(500);
+const after = await places();
+await shot('desk-1440-fresh.png');
+is('...and nothing moved when it left', during, after);
+if (process.env.STARTUP_SHOTS) fs.writeFileSync(path.join(process.env.STARTUP_SHOTS, 'desk-places.txt'), `during ${during}\nafter  ${after}\n`);
 await finish(0);

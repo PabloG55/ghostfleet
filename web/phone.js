@@ -5783,7 +5783,7 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
 		]
 	});
 }
-function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot }) {
+function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote }) {
 	const [q, setQ] = d("");
 	const [folds, toggle] = useFolds();
 	const list = (projects || []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.counts.need_you - a.counts.need_you || b.counts.total - a.counts.total || a.name.localeCompare(b.name));
@@ -5826,27 +5826,34 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 			nav ? nav(onClose) : null,
 			/* @__PURE__ */ u("div", {
 				class: "side-sec",
-				children: [/* @__PURE__ */ u("span", { children: t("nav.projects") }), /* @__PURE__ */ u("input", {
-					class: "search",
-					placeholder: t("nav.search"),
-					value: q,
-					onInput: (e) => setQ(e.currentTarget.value),
-					"aria-label": t("nav.searchProject"),
-					onKeyDown: (e) => {
-						if (e.isComposing || e.keyCode === 229) return;
-						if (e.key === "Escape") {
-							e.preventDefault();
-							setQ("");
-							e.currentTarget.blur();
-							if (open) onClose();
-						} else if (e.key === "Enter" && list[0]) {
-							e.preventDefault();
-							go$1(`/p/${encodeURIComponent(list[0].name)}`);
-							e.currentTarget.blur();
-							if (open) onClose();
+				children: [
+					/* @__PURE__ */ u("span", { children: t("nav.projects") }),
+					listNote ? /* @__PURE__ */ u("div", {
+						class: "side-note",
+						children: listNote()
+					}) : null,
+					/* @__PURE__ */ u("input", {
+						class: "search",
+						placeholder: t("nav.search"),
+						value: q,
+						onInput: (e) => setQ(e.currentTarget.value),
+						"aria-label": t("nav.searchProject"),
+						onKeyDown: (e) => {
+							if (e.isComposing || e.keyCode === 229) return;
+							if (e.key === "Escape") {
+								e.preventDefault();
+								setQ("");
+								e.currentTarget.blur();
+								if (open) onClose();
+							} else if (e.key === "Enter" && list[0]) {
+								e.preventDefault();
+								go$1(`/p/${encodeURIComponent(list[0].name)}`);
+								e.currentTarget.blur();
+								if (open) onClose();
+							}
 						}
-					}
-				})]
+					})
+				]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "side-list",
@@ -5897,7 +5904,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		]
 	});
 }
-function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, class: extra = "", children }) {
+function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
 	h(() => {
@@ -5957,7 +5964,8 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge
 				onClose: close,
 				nav,
 				below,
-				foot
+				foot,
+				listNote
 			}),
 			/* @__PURE__ */ u("main", {
 				class: "main",
@@ -18523,6 +18531,7 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 			})]
 		})),
 		topEnd: frame.topEnd,
+		listNote: frame.listNote,
 		banner: frame.banner,
 		after: /* @__PURE__ */ u(S$1, { children: [rail ? /* @__PURE__ */ u(TaskRail, {
 			projects,
@@ -19791,6 +19800,7 @@ function Phone() {
 	}, []);
 	const shown = data || last?.data;
 	const old = !data && last ? last.at : 0;
+	const asOf = old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0;
 	return /* @__PURE__ */ u(FleetApp, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
@@ -19801,7 +19811,8 @@ function Phone() {
 				error,
 				okAt: okAt.current || old
 			}), /* @__PURE__ */ u(PushOffer, {})] }),
-			topEnd: old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0
+			topEnd: asOf,
+			listNote: asOf
 		}
 	});
 }

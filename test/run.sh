@@ -24957,7 +24957,8 @@ fi
 # reads held 6 s the list paints within 3 s of the unlock, and no grid read precedes it; three list
 # reads run fleet-agent four times, not twelve; a cold relaunch with the list's own read held 6 s
 # paints last time's list within 1.5 s, says how old it is in the top bar, and gives way to the fresh
-# one. And the lock: the kept list is ciphertext under a per-client key that no request without a
+# one. At 1440, where there is no top bar, the line is seen once, in the sidebar, and nothing has
+# moved when it leaves (it was in the page and nowhere on screen, so an old list read as live). And the lock: the kept list is ciphertext under a per-client key that no request without a
 # session gets and a revoke drops; before the passkey no fleet name is in the page or in either
 # storage, and no answer from the daemon is in Cache Storage, which on staging held the list, the
 # grids and the secrets. Watched red against staging (13 of 24 rows: every timing, the one read,

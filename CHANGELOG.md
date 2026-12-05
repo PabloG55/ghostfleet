@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**The desk says when its list is last time's.** Right after an unlock the client shows the list
+it saw last while the fresh read is out. A phone dated it in the top bar; a desk, which has no top
+bar, showed it as if it were live. It now says "as of ..." beside the sidebar's Projects heading
+until the fresh list lands, and nothing moves when it goes.
+
 **A lead works the paired machine too.** With two machines paired, a lead session's tools take
 `project: "toolbox@vm"`: `fleet_projects` lists both machines, and list, read and inbox reach the
 other one straight away. Send, interrupt and spawn are off until the machine being acted on runs

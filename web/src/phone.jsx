@@ -87,9 +87,10 @@ function PushOffer() {
 
 // LAST TIME'S LIST, UNTIL THIS TIME'S LANDS (listcache.js). The first read after an unlock is the
 // slowest the app makes, so the page paints the list this phone saw last, opened with a key only a
-// live session is given, and says in the top bar how old it is. The top bar's height is the menu
-// button's, so the line comes and goes without moving the list under a thumb. Every fresh list is
-// sealed for next time; the key is forgotten when the app locks.
+// live session is given, and says how old it is: in the top bar on a phone, and beside the
+// sidebar's "Projects" heading on a desk, which has no top bar (ui.css shows one of the two). Both
+// are out of the flow, so the line comes and goes without moving the list under a thumb or a
+// pointer. Every fresh list is sealed for next time; the key is forgotten when the app locks.
 function AsOfLast({ at }) {
   const s = Math.max(0, (Date.now() - at) / 1000);
   return <span class="muted small as-of" role="status" data-refreshing>{s < 60 ? t('skel.asOfNow') : t('skel.asOf', { n: Math.round(s / 60) })}</span>;
@@ -109,10 +110,11 @@ function Phone() {
   useEffect(() => { push.sync(); }, []);
   const shown = data || last?.data;
   const old = !data && last ? last.at : 0;
+  const asOf = old ? () => <AsOfLast at={old} /> : undefined;
   return (
     <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
               frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
-                       topEnd: old ? () => <AsOfLast at={old} /> : undefined }} />
+                       topEnd: asOf, listNote: asOf }} />
   );
 }
 

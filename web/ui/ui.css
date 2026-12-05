@@ -1061,6 +1061,15 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
    (half the bar, less the logo's half and the slot's 28px, the padding and two gaps). */
 .topbar-end .as-of { position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); margin: 0;
   width: max-content; max-width: calc(50vw - 100px); text-align: right; line-height: 1.15; }
+/* The same line on a desk, where the top bar above is not drawn at all and an old list read as the
+   live one: at the end of the sidebar's "Projects" heading, over the list it dates, and out of the
+   flow there too. Below 901px the sidebar is the phone's menu and the top bar says it. */
+.side-sec { position: relative; }
+.side-note { position: absolute; right: 8px; top: 14px; }
+/* A box of its own so the line is .muted.small and nothing more: as a bare span here it took the
+   heading's rule (`.side-sec > span`) and was set in the pixel face, all capitals. */
+.side-note .as-of { display: block; margin: 0; line-height: 1.15; white-space: nowrap; }
+@media (max-width: 900px) { .side-note { display: none; } }
 /* The menu button's count sits on its corner, out of the bar's flow: the bar keeps its size. An
    account's "!" takes the same place while no count is there (shell.jsx menuAlert). */
 .menu-btn { position: relative; }

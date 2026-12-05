@@ -7,6 +7,7 @@
 //   nav(close)    links after Home and Map, drawn with <NavLink>
 //   below, foot(close)  under the project list, and the sidebar's last row
 //   topEnd(open)  the right end of the phone's top bar, before the needs-you badge
+//   listNote()    beside the desk sidebar's "Projects" heading, out of the flow: the desk has no top bar
 //   banner        above the page, inside .main
 //   after         after .main: the panels beside the page
 //   menuBadge     a count on the menu button: what waits on the owner behind it
@@ -139,7 +140,7 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
   );
 }
 
-export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot }) {
+export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote }) {
   const [q, setQ] = useState('');
   const [folds, toggle] = useFolds();
   const list = (projects || [])
@@ -156,6 +157,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
       {nav ? nav(onClose) : null}
       <div class="side-sec">
         <span>{t('nav.projects')}</span>
+        {listNote ? <div class="side-note">{listNote()}</div> : null}
         <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
                onKeyDown={(e) => {
                  if (e.isComposing || e.keyCode === 229) return;
@@ -194,7 +196,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   );
 }
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, class: extra = '', children }) {
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -210,7 +212,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, me
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
       {menu ? <div class="side-scrim" onClick={close} /> : null}
-      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} />
+      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} listNote={listNote} />
       <main class="main">
         {banner}
         {children}
