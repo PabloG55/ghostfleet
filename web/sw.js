@@ -548,7 +548,10 @@
 // with the machine at the tap, as one plan, the next sentences' audio is fetched while one plays,
 // and a stop tells the machine, so it stops making the rest. A phone on v135 still reads every
 // reply, with the old gaps on a busy machine; the machine answers its requests as before.
-const VERSION = 'ghostfleet-v136';
+// v137 takes the floating Requests chip and assistant button off every page: both are rows in the
+// menu, the menu button counts what waits on the owner, and the lock shows the server's address
+// alone. A phone on v136 keeps the two over its lists and its chat; nothing it asks for changed.
+const VERSION = 'ghostfleet-v137';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

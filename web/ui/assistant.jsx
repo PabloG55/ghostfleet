@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'preact/hooks';
+import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
 import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useRequest } from './ui.jsx';
 import { useRoom } from './skeleton.jsx';
 import { Select, Popover } from './select.jsx';
@@ -52,7 +52,7 @@ export function Console({ projects, big, foot }) {
   const [typed, setTyped] = useState('');
   const listening = S.phase === 'listening' || S.phase === 'hearing';
   // Stop while anything is under way, routing too: on the home page the card is the only place
-  // left to stop it from, now that the bar that also had a Stop is gone (Launcher).
+  // left to stop it from, now that the bar that also had a Stop is gone (LiveControls).
   const active = busy() || listening || LIVE.includes(S.phase);
   const local = !!S.vs?.hear?.ready;
   return (
@@ -225,8 +225,8 @@ export function Proposals() {
 }
 
 // The first thing on the home page: talk or type, right away. On the home page this card is the
-// assistant, with the panel's controls (who it talks to, Voice options), and the floating button
-// is not there: the two read as two assistants (main.jsx).
+// assistant, with the panel's controls (who it talks to, Voice options), and the panel is not
+// opened over it: the two read as two assistants (app.jsx).
 export function HomeAgent({ projects }) {
   const S = useAgent();
   const state = shipStateOf(S);
@@ -236,7 +236,7 @@ export function HomeAgent({ projects }) {
         <Ship size={64} state={state} />
         <div>
           <h2>{t('as.today')}</h2>
-          {/* what the floating button says everywhere else, said here: the bar that said it went */}
+          {/* what the menu's row says everywhere else, said here */}
           <p class="home-say" aria-live="polite">{working(state) ? stateWord(S, state) : ''}</p>
         </div>
       </div>
@@ -247,98 +247,39 @@ export function HomeAgent({ projects }) {
   );
 }
 
-// Away from the home page the assistant is one floating button, and it says what the assistant is
-// doing ("Working out where it goes…", "Speaking", the ship moving with it), so a request is seen
-// to go on without opening the panel. A conversation in progress can be finished and stopped from
-// beside it wherever the person is: one started on the home page used to go on listening after
-// the page moved to a project, with no Stop on screen. That used to be a bar of its own in the
-// middle of the page, with its own Open; with the button beside it, it read as a second assistant.
-// THE BUTTON FLOATS ABOVE A COMPOSER, NEVER ON IT. Its height over a composer was a number in
-// ui.css, a guess at the composer's height: the taller box a touch screen gets (16px, so iOS does
-// not zoom on the focus) put the button over the box's top-right corner, on the words being typed,
-// and at a desk over a stack column's mic; a keyboard moved the composer up and left the button
-// where it was. So the button measures. Its bottom edge goes GAP px above the top of the highest
-// composer under it, whatever that composer's height, keyboard up or down. `bottom` counts from
-// the foot of the box a fixed element is placed in, and that foot is read back from where the dock
-// IS rather than taken to be the window's: while the keyboard is up #app is pinned to the visible
-// area (viewport.js) and the window is not. --launch-b moves the toasts and the task chip with
-// the button; --launch-h is the room the chat leaves under its newest message (ui.css).
-const GAP = 8;
-function useAboveComposers(ref) {
-  useLayoutEffect(() => {
-    const dock = ref.current, app = dock?.closest('.app');
-    if (!dock || !app || typeof ResizeObserver === 'undefined') return undefined;
-    const watched = new WeakSet(), last = {};
-    const put = (k, v) => {
-      if (last[k] === v) return;
-      last[k] = v;
-      if (v == null) app.style.removeProperty(k); else app.style.setProperty(k, v);
-    };
-    let frame = 0;
-    const place = () => {
-      frame = 0;
-      // NOT WHILE A SCREEN IS STILL COMING IN (motion.js, html[data-vt-in]): it is moved by a
-      // transform, and its composer with it. Measured then, the button sat 6 px low for good on a
-      // desk, from the composer's place at the start of its settle (2 px above it once it had
-      // risen, not 8), and on a phone it lost the composer altogether while that slid in from the
-      // right. Where it stands already is right for where the composer will stand; it is placed
-      // again as the motion ends.
-      if (document.documentElement.dataset.vtIn) return;
-      const d = dock.getBoundingClientRect();
-      if (!d.height) return;
-      put('--launch-h', `${Math.round(d.height)}px`);
-      const under = [];
-      // Voice mode's pill floats over its composer, out of the box's flow: it is measured too, or
-      // the button lies across its Stop.
-      for (const c of app.querySelectorAll('.composer, .composer > .speak-state')) {
-        if (!watched.has(c)) { watched.add(c); ro.observe(c); }
-        const r = c.getBoundingClientRect();
-        if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
-      }
-      if (!under.length) { put('--launch-b', null); return; }
-      const now = parseFloat(getComputedStyle(dock).bottom) || 0;
-      put('--launch-b', `${Math.round(now + d.bottom - (Math.min(...under) - GAP))}px`);
-    };
-    const soon = () => { if (!frame) frame = requestAnimationFrame(place); };
-    const ro = new ResizeObserver(soon);
-    ro.observe(dock); ro.observe(app);
-    // A composer comes and goes with the route and the tab, and a stack's columns scroll sideways
-    // under the button; a keyboard resizes the app (viewport.js), which the observer above sees.
-    const mo = new MutationObserver(soon);
-    mo.observe(app, { childList: true, subtree: true });
-    const vv = globalThis.visualViewport;
-    addEventListener('resize', soon);
-    addEventListener('scroll', soon, true);
-    addEventListener('screen-still', soon);
-    vv?.addEventListener?.('resize', soon);
-    place();
-    return () => {
-      cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect();
-      removeEventListener('resize', soon); removeEventListener('scroll', soon, true); removeEventListener('screen-still', soon);
-      vv?.removeEventListener?.('resize', soon);
-      app.style.removeProperty('--launch-b'); app.style.removeProperty('--launch-h');
-    };
-  }, []);
+// ON EVERY PAGE THE ASSISTANT IS A ROW IN THE MENU (the phone's ☰ drawer, the desk's sidebar), and
+// nothing of it floats over the page. It was a button in the bottom corner, measured to sit above
+// whatever composer was there: it still covered the project list and the chat's last message on a
+// phone, where there is no corner that is not somebody's content. The row says what the assistant
+// is doing ("Working out where it goes…", "Speaking"), so a request is seen to go on without
+// opening the panel.
+const isLive = (S) => LIVE.includes(S.phase) || S.conversing;
+
+export function AssistantLink({ open, onClick }) {
+  const S = useAgent();
+  const state = shipStateOf(S);
+  const doing = working(state);
+  const word = doing ? stateWord(S, state) : S.conversing ? t('as.conversing') : '';
+  return (
+    <button type="button" class={`nav as-entry st-${state}${open ? ' on' : ''}`} onClick={onClick} title={t('as.open')}
+            aria-label={word ? `${t('as.open')} · ${word}` : t('as.open')}>
+      <Icon name="mic" /> {t('as.name')} <span class="as-say ellipsis" aria-live="polite">{word}</span>
+    </button>
+  );
 }
 
-export function Launcher({ onOpen }) {
+// Done and Stop for a conversation that is live, so one started on the home page can be finished
+// and stopped from any page. They are drawn into a place that is the same size without them: the
+// phone's top bar, over the wordmark (shell.jsx), and the end of the sidebar's Assistant row.
+export function LiveControls() {
   const S = useAgent();
-  const dock = useRef(null);
-  useAboveComposers(dock);
-  const state = shipStateOf(S);
-  const live = LIVE.includes(S.phase) || S.conversing;
-  const doing = working(state);
-  const word = doing ? stateWord(S, state)
-    : S.conversing ? `${t('as.name')} · ${t('as.conversing')}` : t('as.name');
+  if (!isLive(S)) return null;
   return (
-    <div class={`as-dock st-${state}`} ref={dock}>
+    <span class={`as-live st-${shipStateOf(S)}`}>
+      {S.phase === 'listening'
+        ? <button type="button" class="as-live-btn done" onClick={talk} title={t('as.done')} aria-label={t('as.done')}><Icon name="check" /></button> : null}
+      <button type="button" class="as-live-btn stop" onClick={stop} title={t('as.stopAll')} aria-label={t('as.stopAll')}><Icon name="stop" /></button>
       {S.phase === 'listening' && S.vs?.hear?.ready ? <span class="vb-meter"><i style={{ width: `${Math.round(S.level * 100)}%` }} /></span> : null}
-      {S.phase === 'listening' ? <button class="vb-btn" onClick={talk}><Icon name="check" /> {t('as.done')}</button> : null}
-      {live ? <button class="vb-stop" onClick={stop}><Icon name="stop" /> {t('sess.stop')}</button> : null}
-      <button class={`as-launch${doing || live ? ' busy' : ''}`} onClick={onOpen} title={t('as.open')}
-              aria-label={doing || S.conversing ? `${t('as.open')} · ${word}` : t('as.open')}>
-        <Ship size={32} state={doing ? state : 'idle'} /> <span class="as-say" aria-live="polite">{word}</span>
-      </button>
-    </div>
+    </span>
   );
 }
