@@ -1120,15 +1120,18 @@ export async function hear(wav) {
 // "no Kokoro here" — the caller falls back to the device's own speechSynthesis — and is a
 // different thing from a failure, which is worth a toast. Fixtures have no Mac to speak.
 export class SpeechOff extends Error {}
-// `more`: this text continues the one planned before it (the next chunk of one reply), so
-// the Mac keeps synthesising what is still to be played instead of superseding it.
-export async function speakPlan(text, more = false) {
+// `more`: this text continues the one planned before it (the next chunk of one reply), and `plan`
+// is the id the first chunk's answer gave, so the Mac keeps making what is still to be played
+// instead of superseding it. `total` is the whole reply's length, sent with the first chunk.
+// Answers { sentences, plan }.
+export async function speakPlan(text, { more = false, plan = '', total = 0 } = {}) {
   if ((await ready()).mode !== 'server') throw new SpeechOff('fixtures have no Kokoro');
   if (!haveAccess()) throw new AuthError('no live session token');
   let r;
   try {
     r = await fetch(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(more ? { text, more: true } : { text }) });
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(more ? { text, more: true, plan } : total ? { text, total } : { text }) });
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
   if (r.status === 401) { clearToken(); throw new AuthError('the server rejected the session token'); }
   slid(r);
@@ -1136,11 +1139,20 @@ export async function speakPlan(text, more = false) {
   // 404 too: a daemon from before /api/speak existed is a machine without Kokoro.
   if (r.status === 503 || r.status === 404) throw new SpeechOff(j.text || 'no Kokoro on the Mac');
   if (!j.ok) throw new Error(j.text || `speech failed (HTTP ${r.status})`);
-  return j.sentences || [];
+  return { sentences: j.sentences || [], plan: j.plan || '' };
 }
-export async function speakAudio(id) {
+// The phone's stop, so the Mac stops making the rest of that reply. Nobody waits on the answer.
+export async function speakStop(plan) {
+  if (!plan || (await ready()).mode !== 'server' || !haveAccess()) return;
+  try {
+    await fetch(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ stop: true, plan }) });
+  } catch {}
+}
+export async function speakAudio(id, plan = '') {
   let r;
-  try { r = await fetch(baseUrl() + '/api/speak/' + encodeURIComponent(id), { headers: { Authorization: `Bearer ${token}` } }); }
+  const q = plan ? `?plan=${encodeURIComponent(plan)}` : '';
+  try { r = await fetch(baseUrl() + '/api/speak/' + encodeURIComponent(id) + q, { headers: { Authorization: `Bearer ${token}` } }); }
   catch (e) { throw new OfflineError(String((e && e.message) || e)); }
   if (r.status === 401) { clearToken(); throw new AuthError('the server rejected the session token'); }
   slid(r);

@@ -4493,23 +4493,37 @@ function agentCatalogue() {
   // made. A 503 is the phone's cue to fall back to its own speechSynthesis.
   //   The words never reach the log: a sentence is logged by its id, its voice and its
   // length, which is what says which voice read it without saying what was read.
+  //   A long reply is planned whole at the first tap: the first chunk's answer carries a `plan` id,
+  // and each later chunk comes `more: true` with that id, so the Mac makes the reply in order from
+  // the start. `{ stop: true, plan }` is the phone's stop, and cancels what that plan has left.
   if (p === '/api/speak' && req.method === 'POST') {
+    const plan = typeof body.plan === 'string' ? body.plan.slice(0, 40) : '';
+    if (body.stop === true) {
+      const stopped = speech.cancel(plan);
+      if (stopped) log(`speak: plan ${plan} stopped`);
+      return send(res, 200, { ok: true, stopped });
+    }
     const v = speech.status();
     if (!v.ready) return send(res, 503, { ok: false, text: v.why, needs: 'kokoro' });
     const text = typeof body.text === 'string' ? body.text.slice(0, 8000) : '';
     const items = speech.plan(text);
     if (!items.length) return send(res, 400, { ok: false, text: 'nothing speakable in that text' });
-    speech.prefetch(items, speakLog, { append: body.more === true });
-    log(`speak: ${items.length} sentence(s) planned${body.more === true ? ' (more)' : ''} — ${items.map(i => `${i.id.slice(0, 8)}=${i.voice}`).join(' ')}`);
-    return send(res, 200, { ok: true, sentences: items.map(({ id, lang, voice, text }) => ({ id, lang, voice, text })) });
+    const id = speech.prefetch(items, speakLog, { append: body.more === true, plan, total: Number(body.total) || 0 });
+    log(`speak: ${items.length} sentence(s) planned${body.more === true ? ` (more${id ? '' : ', for a plan already replaced'})` : ''} — ${items.map(i => `${i.id.slice(0, 8)}=${i.voice}`).join(' ')}`);
+    return send(res, 200, { ok: true, plan: id, sentences: items.map(({ id, lang, voice, text }) => ({ id, lang, voice, text })) });
   }
   if (p.startsWith('/api/speak/') && req.method === 'GET') {
     const id = p.slice('/api/speak/'.length);
     if (!speech.validId(id)) return send(res, 400, { ok: false, text: 'not a sentence id' });
-    const pending = speech.audio(id, speakLog);
+    const pending = speech.audio(id, speakLog, { plan: (url.searchParams.get('plan') || '').slice(0, 40) });
     if (!pending) return send(res, 404, { ok: false, text: 'unknown sentence — POST /api/speak first' });
     let r;
-    try { r = await pending; } catch (e) { return send(res, 503, { ok: false, text: String((e && e.message) || e), needs: 'kokoro' }); }
+    // A sentence asked for ahead, as part of a reply that has since been stopped or replaced, is a
+    // 409: nobody is waiting for it, and it is not Kokoro failing.
+    try { r = await pending; } catch (e) {
+      if (e && e.superseded) return send(res, 409, { ok: false, text: e.message });
+      return send(res, 503, { ok: false, text: String((e && e.message) || e), needs: 'kokoro' });
+    }
     let wav;
     try { wav = fs.readFileSync(r.path); } catch { return send(res, 410, { ok: false, text: 'that audio was pruned — POST /api/speak again' }); }
     // Private and long-lived: the id is a hash of the words and the voice, so the bytes

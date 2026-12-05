@@ -37,6 +37,7 @@ globalThis.Audio = class {
   constructor(src = '') { dev.made++; this.src = src; }
   play() {
     dev.plays.push(this.src);
+    if (dev.refuseFrom && this.src !== dev.silent && dev.plays.filter(p => p !== dev.silent).length >= dev.refuseFrom) dev.mode = 'refuse';
     if (dev.mode === 'refuse' && this.src !== dev.silent) {
       return Promise.reject(Object.assign(new Error('play() can only be initiated by a user gesture'), { name: 'NotAllowedError' }));
     }
@@ -53,7 +54,7 @@ const realCreate = URL.createObjectURL;
 URL.createObjectURL = (b) => { const u = realCreate ? realCreate.call(URL, b) : 'blob:silent'; dev.silent = u; return u; };
 
 const V = await import(new URL('../../web/ui/voice.js', import.meta.url).href);
-const reset = (mode) => { Object.assign(dev, { mode, plays: [], said: [], cancels: 0, speaking: false }); };
+const reset = (mode) => { Object.assign(dev, { mode, plays: [], said: [], cancels: 0, speaking: false, refuseFrom: 0 }); };
 const machine = (over = {}) => ({
   voice: async () => ({ hear: { ready: true }, speak: { ready: true } }),
   speak: async (text) => ({ sentences: text.split(/(?<=\.)\s+/).map((x, i) => ({ id: `s${i}`, text: x })) }),
@@ -90,10 +91,13 @@ V.voiceBackend(machine());
 await speakAll(REPLY);
 is('an element that errors before a sound is read by the device instead', ['The build passed.', 'Two tests were slow.'], dev.said.filter(x => x.trim()));
 
-// 4. a refusal partway: what played is not read twice
+// 4. a refusal partway: what played is not read twice. The device refuses the SECOND sentence it
+// is asked to PLAY — counted by plays, not by fetches, because the next sentence's audio is fetched
+// while the one before it plays (speak-pipeline-check.mjs), so the second fetch comes before the
+// first play has ended.
 reset('ok');
-let n = 0;
-V.voiceBackend(machine({ speakAudio: async (id) => { n++; if (n === 2) dev.mode = 'refuse'; return `blob:sentence-${id}`; } }));
+dev.refuseFrom = 2;
+V.voiceBackend(machine());
 await speakAll(REPLY);
 is('a refusal partway reads aloud only what had not played', ['Two tests were slow.'], dev.said.filter(x => x.trim()));
 

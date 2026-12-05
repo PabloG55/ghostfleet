@@ -43,6 +43,10 @@ process.on('uncaughtException', (e) => { console.log(rows.join('\n')); console.e
 
 const fx = (f) => JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', f), 'utf8'));
 const PROJECT = 'acme-api', SESSION = 'api-fix', OTHER = 'docs-pass';
+// The poll's two paces, read from the client's own source so a bound here moves with them.
+const PACES = /export const LIVE_MS = (\d+), IDLE_MS = (\d+)/.exec(fs.readFileSync(path.join(WEB, 'ui', 'transcript.js'), 'utf8'));
+if (!PACES) throw new Error('web/ui/transcript.js no longer declares LIVE_MS and IDLE_MS where this check reads them');
+const LIVE_MS = Number(PACES[1]), IDLE_MS = Number(PACES[2]);
 const REPLY = 'The backoff column is gone and the suite is green on both legs.';
 // (The fixture conversation already holds a small table, which md.js FITS to its bubble
 // rather than scrolling, so every lookup below takes the last scrolling one.)
@@ -751,24 +755,44 @@ const SCENARIOS = [
   }],
   // ...and while it waits, the chat is read at the live pace. It fell to the idle one (5 s) the moment
   // the turn was read as over, so a ship that waits 4 s was waiting on a read due after it had gone:
-  // with the answer said a little late, it came in at +7 s and the ship had left at +4.2 s. Counted on
-  // the page's own clock from the turn being drawn as over: two reads in the 4 s at the live pace,
-  // one at the idle. No answer is ever said here, so the wait runs out, and the ship has to go.
+  // with the answer said a little late, it came in at +7 s and the ship had left at +4.2 s. No answer
+  // is ever said here, so the wait runs out, and the ship has to go.
+  //
+  // THE PACE IS THE GAP BETWEEN THE FIRST TWO READS AFTER THE TURN IS DRAWN AS OVER. Not the first
+  // read: its beat was armed while the agent still worked, so it is on time on the broken client too.
+  // The one after it is armed with the turn already over, and is the first to show which pace the
+  // client chose. And not a count in a window: two reads in 4 s put the second beat near +3.96 s, and
+  // a runner a few ms slow read once, at +1960 ms. The bound is half a live beat short of the idle one.
   ['waits-live', async ({ b, st }) => {
     st.answered = true;
     is('waits-live: the agent at work is its ship', true, !!(await until(() => b.evaluate(() => !!document.querySelector('.chat .thinking-ship')), 8000)));
-    await b.evaluate(() => { const t = window.__turn = { end: 0 };
+    // CHAT_LANDS_LATE_BEAT=1: that runner. The first read after the turn is held to +1960 ms and the
+    // second to +4100 ms, so the pace is still the live one and the second misses a 4 s window.
+    await b.evaluate((late) => { const t = window.__turn = { end: 0 };
       new MutationObserver(() => { if (!t.end && !document.querySelector('.chat .thinking .sr')) { t.end = performance.now(); performance.clearResourceTimings(); } })
-        .observe(document.querySelector('.chat'), { subtree: true, childList: true }); });
+        .observe(document.querySelector('.chat'), { subtree: true, childList: true });
+      if (!late) return;
+      const real = window.fetch.bind(window), notBefore = [1960, 4100];
+      let n = 0;
+      window.fetch = async (url, opt) => {
+        if (t.end && /\/api\/session\b/.test(String(url && url.url || url))) {
+          const wait = t.end + (notBefore[n++] || 0) - performance.now();
+          if (wait > 0) await new Promise(r => setTimeout(r, wait));
+        }
+        return real(url, opt);
+      };
+    }, !!process.env.CHAT_LANDS_LATE_BEAT);
     st.cardStatus = 'ready';
     const ended = await until(() => b.evaluate(() => !!window.__turn.end), 8000);
-    await sleep(4300);
-    const reads = await b.evaluate(() => { const e = window.__turn.end;
-      return performance.getEntriesByType('resource').filter(x => /\/api\/session\b/.test(x.name)).map(x => Math.round(x.startTime - e)).filter(t => t >= 0 && t < 4000); });
+    const readsNow = () => b.evaluate(() => { const e = window.__turn.end;
+      return performance.getEntriesByType('resource').filter(x => /\/api\/session\b/.test(x.name)).map(x => Math.round(x.startTime - e)).filter(t => t >= 0); });
+    // waited for, not slept for: long enough that an idle-paced second read is seen and named
+    let reads = [];
+    await until(async () => (reads = await readsNow()).length >= 2, LIVE_MS + 2 * IDLE_MS);
     is('waits-live: while the ship waits for its answer, the chat is read at the live pace', true,
-      !!ended && reads.length >= 2 ? true : `${reads.length} read(s) in the 4 s, at +${reads.join(', +')} ms`);
+      !!ended && reads.length >= 2 && reads[1] - reads[0] < IDLE_MS - LIVE_MS / 2 ? true : `${reads.length} read(s) after the turn, at +${reads.slice(0, 2).join(', +')} ms`);
     is('waits-live: ...and with no answer by the end of the wait, the ship goes', true,
-      !!(await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 3000)));
+      !!(await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 7000)));
   }],
   // ...and to a person who asked for less motion it is simply there, the ship gone with the turn.
   ['arrives-reduced', async ({ b, st, has, say }) => {

@@ -1113,11 +1113,19 @@ it instead, and the phone plays the audio:
 1. the phone POSTs the cleaned text to `/api/speak`; the daemon splits it into sentences and
    picks **English (`af_heart`) or Spanish (`ef_dora`) per sentence**, from accents and
    function words, a fragment with no vote keeping the language before it;
-2. synthesis of every sentence starts at once, in order, in one long-lived Kokoro worker
-   (`lib/kokoro-worker.py`) — loading the model costs more than a short sentence, so it is
-   loaded once and kept for ten idle minutes;
-3. the phone GETs `/api/speak/<id>` for sentence 1, plays it, and fetches sentence 2 while 1
-   plays. The wait before the voice starts is one sentence, not the whole reply;
+2. the whole reply is one **plan**: a reply longer than one request is sent as its first chunk
+   (with `total`, the reply's length) and then the rest, each naming the first chunk's `plan`
+   id with `more: true`, all at the tap. Synthesis of every sentence starts at once, in order,
+   in one long-lived Kokoro worker (`lib/kokoro-worker.py`) — loading the model costs more than
+   a short sentence, so it is loaded once and kept for ten idle minutes. The worker gets half
+   the cores, 2 to 8 (`CLAUDE_FLEET_KOKORO_THREADS` overrides), not onnxruntime's default of
+   one spinning thread per core, which is slower on a busy Mac and makes it busier;
+3. the phone GETs `/api/speak/<id>?plan=<plan>` for sentence 1, and the next two while each one
+   plays. The first sentence is answered once playback could run to the end without catching
+   up with synthesis — at once when the Mac is faster than the reply, otherwise after the one
+   wait that covers the difference (at most 20 s) — so a slow Mac costs a pause before the
+   first word instead of silences between sentences. Another reply, or a stop (`{stop: true,
+   plan}`), drops what the old plan had left to make, and a look-ahead GET for it answers 409;
 4. audio is cached on the Mac by a hash of the words and the voice
    (`~/.cache/ghostfleet/speech`, newest 500 kept) and decoded buffers on the phone, so a
    replay is instant.
