@@ -577,7 +577,7 @@ async function submitTurn(t, body, address, isVoice = false, note = false, since
   // A fold is a PLAIN send: fleet-send takes it into the running turn with the queued-work
   // label, which --now would have stripped. A message held behind a turn says so explicitly
   // (--after-turn), so the hold is this daemon's decision and not the gate's guess.
-  const r = await run('fleet-send', ['-s', t.sock, '--owner', ...(behind ? ['--after-turn'] : []), '--reply-to', `telegram/${address}`, '--reply-dir', DIR, t.session, prompt], envFor(t), wakeMs);
+  const r = await run('fleet-send', ['-s', t.sock, '--owner', ...(behind ? ['--after-turn'] : []), '--reply-to', `telegram/${address}`, '--reply-dir', DIR, '--', t.session, prompt], envFor(t), wakeMs);
   return { r, probe, prompt, fold, behind };
 }
 
