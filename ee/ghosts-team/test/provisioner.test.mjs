@@ -1,0 +1,258 @@
+// The provisioner's rows: what it refuses, what it writes down, and the one `docker run` it
+// will ever build. Runs against a recording fake docker (fake-docker.mjs), through the real
+// socket, the real token check and the real execFile path.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { createProvisioner, listen, loadConfig, loadToken } from '../provisioner/provisioner.mjs';
+import { createClient } from '../provisioner/client.mjs';
+import * as S from '../provisioner/spec.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const IMAGE = `ghostfleet-space@sha256:${'ab'.repeat(32)}`;
+const TOKEN = 'c0ffee'.repeat(10) + 'beef';
+let dir, cfg, server, client, prov;
+
+const dockerLog = () => { try { return fs.readFileSync(path.join(dir, 'bin', 'docker.log'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+const clearDocker = () => fs.rmSync(path.join(dir, 'bin', 'docker.log'), { force: true });
+const audit = () => fs.readFileSync(path.join(dir, 'state', 'audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+// A raw request, for the shapes the client refuses to send.
+function raw(method, p, { token = TOKEN, body, authorization } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = authorization ? { Authorization: authorization } : token === null ? {} : { Authorization: `Bearer ${token}` };
+    const req = http.request({ socketPath: cfg.socket, path: p, method, headers }, (res) => {
+      let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(b || 'null') }));
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+before(async () => {
+  // Short: a unix socket path has a ~104-byte limit on macOS.
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gfp-'));
+  fs.mkdirSync(path.join(dir, 'bin'));
+  // The provisioner runs docker with PATH=/usr/bin:/bin and nothing else, so the fake is a
+  // sh shim that names node by its absolute path.
+  fs.copyFileSync(path.join(HERE, 'fake-docker.mjs'), path.join(dir, 'bin', 'fake-docker.mjs'));
+  fs.writeFileSync(path.join(dir, 'bin', 'docker'), `#!/bin/sh\nexec '${process.execPath}' '${path.join(dir, 'bin', 'fake-docker.mjs')}' "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'token'), TOKEN + '\n', { mode: 0o440 });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    socket: path.join(dir, 'p.sock'), tokenFile: path.join(dir, 'token'), stateDir: path.join(dir, 'state'),
+    docker: path.join(dir, 'bin', 'docker'), image: IMAGE,
+  }));
+  cfg = loadConfig(path.join(dir, 'config.json'));
+  prov = createProvisioner(cfg, { token: loadToken(cfg.tokenFile) });
+  server = await listen(cfg, prov);
+  client = createClient({ socket: cfg.socket, tokenFile: cfg.tokenFile });
+});
+after(() => { server?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+test('the fake docker runs under the scrubbed PATH (or every row below proves nothing)', async () => {
+  clearDocker();
+  const r = await client.call('create', 'probe');
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.ok(dockerLog().length >= 4, 'the fake recorded the create');
+  await client.call('delete', 'probe');
+});
+
+test('it listens on its socket alone, mode 0660, and on no TCP port', () => {
+  assert.equal(typeof server.address(), 'string');
+  assert.equal(fs.statSync(cfg.socket).mode & 0o777, 0o660);
+});
+
+test('an unknown id is refused for every verb but create, and docker is never called', async () => {
+  clearDocker();
+  for (const verb of ['start', 'stop', 'archive', 'delete', 'status']) {
+    const r = await client.call(verb, 'nobody');
+    assert.equal(r.status, 404, `${verb}: ${JSON.stringify(r.json)}`);
+  }
+  assert.deepEqual(dockerLog(), []);
+});
+
+test('an id with path characters, capitals, spaces or too many characters is refused before docker', async () => {
+  clearDocker();
+  const n0 = audit().length;
+  const bad = ['..', '..%2F..%2Fetc', 'a%2Fb', 'Ana', 'a.b', 'a_b', '-a', 'a-', '%20a', 'a'.repeat(33), 'a%00b', '%2e%2e'];
+  for (const id of bad) {
+    const r = await raw('POST', `/v1/spaces/${id}/create`);
+    assert.ok(r.status === 400 || r.status === 404, `${id} answered ${r.status}`);
+    assert.equal(r.json.ok, false);
+  }
+  for (const p of ['/v1/spaces/a/b/create', '/v1/spaces/../../x/create', '/v1/spaces/a/create?image=evil']) {
+    const r = await raw('POST', p);
+    assert.ok(r.status >= 400 && r.status < 500, `${p} answered ${r.status}`);
+  }
+  // The client refuses them on its own side too.
+  await assert.rejects(client.call('create', '../x'), /not a space id/);
+  assert.deepEqual(dockerLog(), [], 'docker was never reached');
+  assert.equal(audit().length - n0, bad.length + 3, 'one audit line per refused call');
+});
+
+test('a second create for the same id is refused with 409, without touching docker', async () => {
+  assert.equal((await client.call('create', 'ana')).status, 201);
+  clearDocker();
+  const r = await client.call('create', 'ana');
+  assert.equal(r.status, 409);
+  assert.deepEqual(dockerLog(), []);
+});
+
+test('no token, a wrong token or a token of the wrong length is refused with 401', async () => {
+  clearDocker();
+  for (const token of [null, '', 'x', TOKEN.slice(0, -1) + '0', TOKEN + '0']) {
+    const r = await raw('POST', '/v1/spaces/ben/create', { token });
+    assert.equal(r.status, 401, `token ${token === null ? 'absent' : token.length}`);
+  }
+  // The right token without the scheme, or under another one, is not a token.
+  for (const authorization of [TOKEN, `Basic ${TOKEN}`, `bearer ${TOKEN}`, `Bearer  ${TOKEN}`])
+    assert.equal((await raw('POST', '/v1/spaces/ben/create', { authorization })).status, 401, authorization.slice(0, 8));
+  const r = await raw('GET', '/v1/spaces/ana', { token: null });
+  assert.equal(r.status, 401);
+  assert.equal(r.json.gateToken, undefined, 'a refused status leaks nothing');
+  assert.deepEqual(dockerLog(), []);
+});
+
+test('a body of any kind is refused: a request names an id and a verb, nothing else', async () => {
+  clearDocker();
+  for (const body of ['{"image":"evil:latest"}', '{"args":["--privileged"]}', 'x', '{"mount":"/:/host"}']) {
+    const r = await raw('POST', '/v1/spaces/ben/create', { body });
+    assert.equal(r.status, 400, body);
+  }
+  assert.deepEqual(dockerLog(), []);
+  assert.equal((await raw('POST', '/v1/spaces/ben/create', { body: '{}' })).status, 201);
+});
+
+test('the wrong method for a verb is refused', async () => {
+  assert.equal((await raw('GET', '/v1/spaces/ana/delete')).status, 405);
+  assert.equal((await raw('POST', '/v1/spaces/ana')).status, 405);
+  assert.equal((await raw('DELETE', '/v1/spaces/ana')).status, 405);
+});
+
+test('every call leaves exactly one audit line, and no line carries a token', async () => {
+  const n0 = audit().length;
+  const calls = [['status', 'ana'], ['stop', 'ana'], ['start', 'ana'], ['list'], ['status', 'zed']];
+  for (const [v, id] of calls) await client.call(v, id);
+  await raw('POST', '/v1/spaces/ana/create', { token: 'nope' });
+  const rows = audit();
+  assert.equal(rows.length - n0, calls.length + 1);
+  const text = fs.readFileSync(path.join(dir, 'state', 'audit.jsonl'), 'utf8');
+  assert.ok(!text.includes(TOKEN), 'the provisioner token is in no audit line');
+  for (const rec of Object.values(prov.state().spaces)) assert.ok(!text.includes(rec.token), 'no gate token in the audit log');
+  for (const row of rows) assert.deepEqual(Object.keys(row).filter(k => !['ts', 'verb', 'id', 'status', 'ms', 'why'].includes(k)), []);
+});
+
+test('a refused id cannot write a second line into the audit log', async () => {
+  const n0 = audit().length;
+  await raw('POST', '/v1/spaces/a%0A%7B%22verb%22%3A%22create%22%7D/create');
+  assert.equal(audit().length - n0, 1);
+});
+
+test('the docker run it builds carries every hardening flag, the pinned image, and nothing forbidden', async () => {
+  clearDocker();
+  assert.equal((await client.call('create', 'cara')).status, 201);
+  const run = dockerLog().find(a => a[0] === 'run' && a.includes('--detach'));
+  assert.ok(run, 'a detached run was issued');
+  const has = (...seq) => run.some((_, i) => seq.every((s, j) => run[i + j] === s));
+  const uid = prov.state().spaces.cara.uid;
+  assert.ok(uid >= S.UID_MIN && uid <= S.UID_MAX);
+  for (const seq of [['--user', `${uid}:${uid}`], ['--cap-drop', 'ALL'], ['--security-opt', 'no-new-privileges:true'],
+    ['--read-only'], ['--pids-limit', '512'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
+    ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
+    ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1']])
+    assert.ok(has(...seq), `missing ${seq.join(' ')}`);
+  assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');
+  for (const a of run) for (const f of S.FORBIDDEN) assert.ok(!f.test(a), `forbidden ${a}`);
+  assert.equal(run.filter(a => a === '--mount').length, 1, 'the volume is its only mount');
+  assert.equal(run.filter(a => a === '--tmpfs').length, 2);
+  // The bridge is named for the firewall's match.
+  const net = dockerLog().find(a => a[0] === 'network' && a[1] === 'create');
+  assert.ok(net.includes(`com.docker.network.bridge.name=gft${uid}`));
+  // Each person their own uid.
+  assert.notEqual(prov.state().spaces.ana.uid, uid);
+});
+
+test('the config refuses an image that is not pinned by digest, and limits that mean none', () => {
+  const f = path.join(dir, 'bad.json');
+  const base = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  for (const image of ['ghostfleet-space:latest', 'ghostfleet-space', `ghostfleet-space@sha256:${'a'.repeat(63)}`, 'x@sha256:' + 'G'.repeat(64),
+    'sha256:' + 'a'.repeat(63), 'sha256:' + 'a'.repeat(64) + ' --privileged', '--privileged sha256:' + 'a'.repeat(64), 'sha512:' + 'a'.repeat(64)]) {
+    fs.writeFileSync(f, JSON.stringify({ ...base, image }));
+    assert.throws(() => loadConfig(f), /digest/, image);
+  }
+  // The bare image id is what build.sh prints and the installer writes.
+  fs.writeFileSync(f, JSON.stringify({ ...base, image: 'sha256:' + 'a'.repeat(64) }));
+  assert.equal(loadConfig(f).image, 'sha256:' + 'a'.repeat(64));
+  for (const limits of [{ pids: 0 }, { pids: -1 }, { memory: '0' }, { memory: '200g' }, { cpus: 0 }]) {
+    fs.writeFileSync(f, JSON.stringify({ ...base, limits }));
+    assert.throws(() => loadConfig(f), /refusing/, JSON.stringify(limits));
+  }
+  for (const k of ['socket', 'tokenFile', 'stateDir']) {
+    fs.writeFileSync(f, JSON.stringify({ ...base, [k]: 'relative/path' }));
+    assert.throws(() => loadConfig(f), /absolute/);
+  }
+});
+
+test('a short token file stops it rather than letting a guess match', () => {
+  const f = path.join(dir, 'short');
+  fs.writeFileSync(f, 'abc');
+  assert.throws(() => loadToken(f), /64-hex/);
+});
+
+test('a create that fails halfway undoes what it made, records nothing, and never reuses the uid', async () => {
+  const next = prov.state().nextUid;
+  fs.writeFileSync(path.join(dir, 'bin', 'fail-on'), 'run --detach');
+  clearDocker();
+  const r = await client.call('create', 'dora');
+  fs.rmSync(path.join(dir, 'bin', 'fail-on'));
+  assert.equal(r.status, 500);
+  assert.equal(r.json.text, 'the container runtime refused', 'the runtime\'s own words stay out of the answer');
+  const log = dockerLog().map(a => a.join(' '));
+  // A failed run can still leave its container created, holding the volume: it goes first.
+  const rm = log.indexOf('rm --force gfc-dora');
+  assert.ok(rm >= 0, 'the container a failed run may have created is removed');
+  assert.ok(rm < log.indexOf('volume rm --force gfv-dora'), 'before the volume it holds');
+  assert.ok(log.includes('volume rm --force gfv-dora'), 'the volume it made is removed');
+  assert.ok(log.includes('network rm gft-dora'), 'the network it made is removed');
+  assert.equal(prov.state().spaces.dora, undefined);
+  assert.equal((await client.call('create', 'dora')).status, 201);
+  assert.equal(prov.state().spaces.dora.uid, next + 1, 'the failed create\'s uid was spent');
+});
+
+test('stop, archive, start and delete do what they say, in docker and in the state', async () => {
+  clearDocker();
+  assert.equal((await client.call('stop', 'dora')).json.state, 'stopped');
+  const a = await client.call('archive', 'dora');
+  assert.equal(a.json.state, 'archived');
+  assert.ok(a.json.archivedAt > 0);
+  const st = await client.call('status', 'dora');
+  assert.equal(st.json.address, null, 'an archived space has no address');
+  assert.equal((await client.call('start', 'dora')).json.state, 'running');
+  const log = dockerLog().map(a => a.join(' '));
+  assert.ok(log.some(l => l.startsWith('stop --time 10 gfc-dora')));
+  assert.ok(log.some(l => l.startsWith('rm --force gfc-dora')));
+  assert.ok(log.filter(l => l.startsWith('run --detach --name gfc-dora')).length === 1, 'start recreated the archived container');
+  assert.ok(!log.some(l => l.startsWith('volume rm')), 'the volume was kept through archive and start');
+  clearDocker();
+  assert.equal((await client.call('delete', 'dora')).json.state, 'absent');
+  assert.ok(dockerLog().map(a => a.join(' ')).includes('volume rm --force gfv-dora'));
+  assert.equal((await client.call('status', 'dora')).status, 404);
+});
+
+test('list carries no token', async () => {
+  const r = await client.call('list');
+  assert.equal(r.status, 200);
+  assert.ok(r.json.spaces.length >= 2);
+  assert.ok(!JSON.stringify(r.json).includes('Token') && !JSON.stringify(r.json).includes('token'));
+});
+
+test('a file where the socket should be is refused, not deleted', async () => {
+  const f = path.join(dir, 'not-a-socket');
+  fs.writeFileSync(f, 'keep me');
+  await assert.rejects(listen({ ...cfg, socket: f }, prov), /not a socket/);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'keep me');
+});

@@ -28,7 +28,7 @@ metadata address. Deleting a person deletes their container and their volume.
                               ▼
  ┌──────────────────────── the company's Linux VM ───────────────────────────────────────┐
  │                                                                                        │
- │   Caddy (container, pinned by digest, host network)                                    │
+ │   Caddy (container, pinned by digest, host network + host userns, NET_BIND only)       │
  │     :443 TLS: automatic certificate, or the company's own private-CA certificate       │
  │        │                                                                               │
  │        ▼ 127.0.0.1:8790                                                                │
@@ -74,6 +74,17 @@ Paths below are on the VM. `ROOT` is the installed release, `/opt/ghostfleet/cur
 | Team server: people (invites, passkeys, leave, usage) | `ee/team/server/people.mjs`, `passkey.mjs` | `ghostfleet` | worker `gt-people` |
 | Connect Claude | `ee/ghosts-team/space/login.mjs`, its Team route and sheet | both | worker `gt-people` |
 | Installer | `ee/install/`, reached from `bin/npx-install.mjs` | root, once | worker `gt-install` |
+| Caddy (HTTPS) | written by the installer | uid 0 holding only `NET_BIND_SERVICE` | worker `gt-install` |
+
+**Caddy and user namespaces.** With `userns-remap` on, Docker refuses `--network host` unless the
+container also takes `--userns=host`, so Caddy cannot be remapped like a space. It runs pinned by
+digest with `--network host --userns host`, `--cap-drop ALL --cap-add NET_BIND_SERVICE`,
+`no-new-privileges`, a read-only root, its Caddyfile and certificate mounted read-only, its data in
+a labelled volume, and no Docker socket. It stays uid 0 because `no-new-privileges` keeps the
+image's file capability on `/usr/bin/caddy` from applying and Docker grants a non-root user no
+ambient capability, so a non-root Caddy could not bind 443. The alternative, for the owner to
+choose: Caddy's release binary pinned by checksum, run by systemd with `DynamicUser=yes` and
+`AmbientCapabilities=CAP_NET_BIND_SERVICE`, which drops the uid 0.
 
 ### 1. The provisioner
 
@@ -89,7 +100,7 @@ port, ever.
   request without it is refused with 401 and audited. The socket mode is the wall; the token is
   the second lock, so a mistake in one does not open the door.
 - **Config:** `/etc/ghostfleet/provisioner.json`, root-owned, read at start. It names the image
-  **by digest** (`ghostfleet-space@sha256:…`), the limits, and the state and audit paths. Nothing
+  **by content** (the bare image id `sha256:…` that `build.sh` prints, or `name@sha256:<digest>`), the limits, and the state and audit paths. Nothing
   in a request can change any of it.
 
 The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing else:
@@ -104,7 +115,7 @@ The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing el
 | status | `GET /v1/spaces/<id>` | `200 {id, state, uid, address, gateToken, archivedAt}` |
 | list | `GET /v1/spaces` | `200 {spaces:[{id, state, archivedAt}]}` (no tokens) |
 
-- **An id** is `^[a-z][a-z0-9-]{0,30}[a-z0-9]$` and is the Team server's user id. Anything else
+- **An id** is `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$` (1 to 32 characters) and is the Team server's user id. Anything else
   (a slash, a dot, `..`, a capital, a space, an empty string, 33 characters) is refused with 400
   before anything else happens. An id the provisioner has no record of is 404 for every verb but
   create. A second create of the same id is 409.
@@ -133,12 +144,12 @@ What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
    | `--cap-drop ALL`, `--security-opt no-new-privileges:true` | no capabilities, and a setuid file cannot raise them |
    | default seccomp and AppArmor | never `unconfined` |
    | `--read-only`, `--tmpfs /tmp:size=512m,nosuid,nodev`, `--tmpfs /run:size=16m,nosuid,nodev,noexec` | the root filesystem cannot be written; the volume and two bounded tmpfs can |
-   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost` | the only mount: no host path, no Docker socket |
+   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost,volume-nocopy` | the only mount: no host path, no Docker socket; `nocopy` so the image's `/home/ghost` cannot reset the volume's owner and mode |
    | `--pids-limit 512`, `--memory 2g --memory-swap 2g`, `--cpus 1` | a fork bomb or a leak stops at its own walls |
    | `--network gft-<id>`, `--hostname ghost` | its own bridge, which the firewall reduces to "the internet" |
    | `--init`, `--restart unless-stopped` | zombies are reaped; a stopped person stays stopped across reboots |
    | `--label ghostfleet.team=1 --label ghostfleet.space=<id>` | everything we make can be found and removed by label |
-   | `ghostfleet-space@sha256:<digest>` | only the image in the config, by digest |
+   | `sha256:<image id>` | only the image in the config, pinned by content |
 
 ### 2. The firewall table
 
@@ -205,8 +216,18 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   spaces.status(userId)  → {state, archivedAt} | {state:'absent'}
   spaces.list()          → [{id, state, archivedAt}]
   spaces.gate(userId, path, {method, body})  → {status, json}   // /gate/login/*, /gate/usage
-  spaces.relay(req, res, me, subpath)        // /api/space/<subpath> → the gate, for `me` only
+  spaces.relay(req, res, me, path, opts)     // a browser request → `me`'s gate, for `me` only
+  spaces.route(req, res, url, me, deps)      // spaces mode's routes, after sign-in
   ```
+
+  The browser calls the **same paths as the one-person app**: `GET /api/ghosts`,
+  `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/attach`, and
+  `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
+  routes spaces mode adds are its own: `GET /api/space/state` answers
+  `{state: running|stopped|archived|absent, archivedAt, ready}`, where `ready` means the space's
+  gate answered its health check (on a first start that comes a few seconds after `running`,
+  and it is what "Setting up your space…" waits on), and `/api/space/login/{start,code,status}`
+  is Connect Claude. Neither carries the space's address or gate token.
 
   The relay takes the container from the **signed-in person**, never from the request: there is
   no parameter that names whose space. A deactivated person has no login, so no relay.
@@ -269,7 +290,8 @@ sheet:
 is stored encrypted (AES-256-GCM, with a key in `/etc/ghostfleet/team.key`, `0400`, which the
 backup of `GFW_DATA` does not contain). **It never enters a container.** Containers get a
 per-person token for the key gateway instead, which holds the real key, counts each person's
-tokens from the responses, and refuses a person over their cap. A key handed to a container
+tokens from the responses, and refuses a person over their cap (the account's `tokenCap.monthly`,
+which the admin sets in Users and AI account). A key handed to a container
 could be read by the ghost and used anywhere with no cap at all; that is why the plan does not
 do it, even though "give the key to the containers" was the first idea. The gateway is the one
 service every space can reach, so it is the one place outside a space that a hostile ghost can

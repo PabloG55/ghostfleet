@@ -35941,6 +35941,57 @@ else
   skip "the company installer" "node or ee/install not present"
 fi
 
+# Ghosts for teams (docs/ghosts-team.md): the provisioner, the space's gate and the Team
+# server's relay, against fakes — a docker that records its argv, two gates that say whose they
+# are. The isolation itself needs a real engine and a privileged container, so it is
+# ee/ghosts-team/test/isolation-rig.sh, run by hand; these are the rows a CI runner can hold.
+#   TAP and a floor: a file that loads and declares no tests also exits 0.
+#   Watched red, one guard at a time: the provisioner's token check, its id check, its 409, its
+# body refusal, its audit line, its rollback, --read-only and an added --privileged in the
+# docker run; the gate's scheme check, its allowlist, its verb list, a forwarded cookie and a
+# transcript word in its usage; the relay taking a target from the query, forwarding a cookie,
+# passing a container's headers back, answering an app route, and auditing a login code; the
+# firewall file losing the metadata range, the space-to-space drop, its flush, or the input
+# chain's "only replies" — and the create's rollback queuing the container's removal after the
+# run instead of before it.
+group "Ghosts for teams: provisioner, gate and relay"
+if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ]; then
+  GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
+    "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" 2>&1)"
+  is "ee/ghosts-team/test passes"  "0" "$?"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 35 ] && echo yes || echo "no: $n top-level oks")"
+  is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
+else
+  skip "Ghosts for teams" "node or ee/ghosts-team not present"
+fi
+
+# The owner's single-person Ghosts must not need Team. cf-sync stages bin lib tmux hooks mcp
+# skill layouts web mods, and ee/ is not among them, so a core file that reached into ee/ would
+# work in every clone and break every install — the way it would break for anyone who has the
+# core and not the Team tier. Two halves. Nothing in the staged dirs names a module under ee/
+# (the npx entry may hand `install`/`uninstall` to ee/install, by a dynamic import only, so it
+# still loads without it). And the real entry points load their whole module graph from a copy
+# of exactly those dirs, with a HOME of their own that they must leave untouched.
+#   Watched red: a static `import '../ee/team/server/spaces.mjs'` added to lib/ghosts.mjs fails
+# both halves.
+group "solo Ghosts loads with no ee/ beside it"
+if command -v node >/dev/null 2>&1; then
+  SOLO_REFS="$(cd "$ROOT" && grep -rEn "(from[[:space:]]*['\"]|require\(['\"]|import[[:space:]]*['\"])[^'\"]*\bee/" \
+      bin lib hooks mcp skill tmux layouts mods web --include='*.mjs' --include='*.js' --include='*.jsx' --include='*.cjs' 2>/dev/null \
+    | grep -v '/node_modules/' | head -5)"
+  is "no staged file imports a module under ee/" "" "$SOLO_REFS"
+  SOLO="$(mktemp -d "$TEST_RUNS.$$.solo.XXXXXX")"
+  for d in bin lib hooks mcp skill tmux layouts mods; do cp -R "$ROOT/$d" "$SOLO/"; done
+  mkdir -p "$SOLO/home"
+  SOLO_LOAD="$(cd "$SOLO" && for m in lib/ghosts.mjs bin/fleet-serve.mjs bin/fleet-grid.mjs mcp/fleet-mcp.mjs; do
+      HOME="$SOLO/home" node --input-type=module -e "await import('./$m'); process.exit(0)" </dev/null >/dev/null 2>&1 || echo "$m"; done)"
+  is "lib/ghosts, fleet-serve, the grid and the MCP server load without ee/" "" "$SOLO_LOAD"
+  is "...and wrote nothing into the HOME they were given" "" "$(ls -A "$SOLO/home")"
+  rm -rf "$SOLO"
+else
+  skip "solo Ghosts loads with no ee/ beside it" "node missing"
+fi
+
 # ── a message a session cannot take is held, and it lands ────────────────────
 # A session Claude Code moved into its background daemon after a usage limit refused every
 # message the owner's Telegram sent it, and each was answered "Not delivered" and dropped,
