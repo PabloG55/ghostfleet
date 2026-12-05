@@ -162,7 +162,7 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   assert.ok(uid >= S.UID_MIN && uid <= S.UID_MAX);
   for (const seq of [['--user', `${uid}:${uid}`], ['--cap-drop', 'ALL'], ['--security-opt', 'no-new-privileges:true'],
     ['--read-only'], ['--pids-limit', '512'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
-    ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost'], ['--init'], ['--ipc', 'private'],
+    ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
     ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1']])
     assert.ok(has(...seq), `missing ${seq.join(' ')}`);
   assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');

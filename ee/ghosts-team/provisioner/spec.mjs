@@ -82,7 +82,7 @@ export function volumeInit(id, uid, image) {
   const n = names(id, uid);
   return ['run', '--rm', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'CHOWN',
     '--security-opt', 'no-new-privileges:true', '--read-only', ...labels(id),
-    '--mount', `type=volume,src=${n.volume},dst=/v`,
+    '--mount', `type=volume,src=${n.volume},dst=/v,volume-nocopy`,
     '--entrypoint', '/bin/sh', checkImage(image), '-c', `chmod 0700 /v && chown ${uid}:${uid} /v`];
 }
 
@@ -96,7 +96,11 @@ export function containerRun(id, uid, image, token, rawLimits) {
     '--read-only',
     '--tmpfs', `/tmp:rw,nosuid,nodev,size=${l.tmp}`,
     '--tmpfs', '/run:rw,nosuid,nodev,noexec,size=16m',
-    '--mount', `type=volume,src=${n.volume},dst=/home/ghost`,
+    // volume-nocopy: on a volume's first mount over a directory the image has, Docker copies
+    // that directory in, and with it its owner and mode, onto the volume's root. Measured in
+    // the rig: the image's /home/ghost (root, 0755) undid volumeInit's chown and 0700, and the
+    // space could not write its own home and restarted forever.
+    '--mount', `type=volume,src=${n.volume},dst=/home/ghost,volume-nocopy`,
     '--pids-limit', String(l.pids),
     '--memory', l.memory, '--memory-swap', l.memory,
     '--cpus', l.cpus,

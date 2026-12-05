@@ -144,7 +144,7 @@ What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
    | `--cap-drop ALL`, `--security-opt no-new-privileges:true` | no capabilities, and a setuid file cannot raise them |
    | default seccomp and AppArmor | never `unconfined` |
    | `--read-only`, `--tmpfs /tmp:size=512m,nosuid,nodev`, `--tmpfs /run:size=16m,nosuid,nodev,noexec` | the root filesystem cannot be written; the volume and two bounded tmpfs can |
-   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost` | the only mount: no host path, no Docker socket |
+   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost,volume-nocopy` | the only mount: no host path, no Docker socket; `nocopy` so the image's `/home/ghost` cannot reset the volume's owner and mode |
    | `--pids-limit 512`, `--memory 2g --memory-swap 2g`, `--cpus 1` | a fork bomb or a leak stops at its own walls |
    | `--network gft-<id>`, `--hostname ghost` | its own bridge, which the firewall reduces to "the internet" |
    | `--init`, `--restart unless-stopped` | zombies are reaped; a stopped person stays stopped across reboots |
