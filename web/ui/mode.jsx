@@ -10,14 +10,16 @@
 // sign-out), so the next person to sign in on this page is asked about their own.
 //
 // Only where Ghosts exist at all: an adapter without `ghosts` (a team member who is not an admin,
-// a server older than the feature) has no choice to make, and is Ghostfleet.
+// a server older than the feature) has no choice to make, and is Ghostfleet. An adapter whose
+// server has only one app to offer says which in `fixedMode` (a team server in spaces mode is
+// Ghosts and nothing else): that is the app, with nothing to ask and nothing to switch.
 import { useState, useEffect } from 'preact/hooks';
 import { Gate, LangToggle } from './gate.jsx';
 import { Ship } from './fleet.jsx';
 import { t } from './i18n.js';
 
 export const MODES = ['ghostfleet', 'ghosts'];
-export const offersMode = (fleet) => typeof fleet.uiMode === 'function' && typeof fleet.setUiMode === 'function' && typeof fleet.ghosts === 'function';
+export const offersMode = (fleet) => !fleet.fixedMode && typeof fleet.uiMode === 'function' && typeof fleet.setUiMode === 'function' && typeof fleet.ghosts === 'function';
 
 // state: 'idle' (not read yet) | 'loading' | 'ready'. mode: null until chosen.
 let cur = { state: 'idle', mode: null };
@@ -26,6 +28,7 @@ const emit = (next) => { cur = next; for (const f of subs) f(cur); };
 
 async function load(fleet) {
   emit({ state: 'loading', mode: null });
+  if (MODES.includes(fleet.fixedMode)) return emit({ state: 'ready', mode: fleet.fixedMode });
   if (!offersMode(fleet)) return emit({ state: 'ready', mode: 'ghostfleet' });
   try {
     // { mode, ask }: a stored choice wins; with none, only a server that asks gets the chooser, and
