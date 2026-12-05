@@ -153,9 +153,15 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', clickCount: 1 });
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
     }
+    // The click is the event to wait for, not 300 ms. A tap becomes its click on Chrome's own time,
+    // after the touch events above have returned; on a loaded Linux runner the click to Unpair…
+    // came after the read that followed, a click not yet arrived is no miss so nothing said so, and
+    // the next press, found by its text, hit Unpair… again: four rows red with the app fine.
+    const came = await until(() => b.evaluate(() => window.__hit !== null), 3000);
     await sleep(300);
     const hit = await b.evaluate(() => { document.querySelector('[data-pp]')?.removeAttribute('data-pp'); return window.__hit; });
-    if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
+    if (!came) console.error(`press "${text}" sent its press and no click arrived in 3 s`);
+    else if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
     return true;
   };
   // A project in the list, by machine: on a phone the drawer is opened first, as a thumb would.
