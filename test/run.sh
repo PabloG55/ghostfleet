@@ -25657,11 +25657,13 @@ if [ -d "$ROOT/web" ]; then
   # not-ready for a missing file or CLAUDE_FLEET_KOKORO=off. No Kokoro is needed to run it.
   # Watched going red with: langOf answering 'en' always, a tie going to Spanish, the
   # abbreviation guard off, line breaks not splitting, the long-sentence cut off, a missing
-  # file ignored, the off switch ignored, and the voice dropped from the cache key.
+  # file ignored, the off switch ignored, and the voice dropped from the cache key. And for a
+  # reply as one plan: a continuation of a replaced plan made anyway (4 rows), a stop that
+  # cancels whichever plan is current (2), and against the speech.mjs before plans had ids, 17.
   node "$ROOT/test/helpers/speech-check.mjs" > "$PW/speech" 2> "$PW/speech.err"
   is "speech-check ran"               "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PW/speech.err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/speech")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PW/speech") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/speech")" -ge 55 ] && echo yes || echo "no: $(wc -l < "$PW/speech") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PW/speech"
@@ -25682,6 +25684,25 @@ if [ -d "$ROOT/web" ]; then
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PW/voice"
+
+  # ── a reply read aloud without stopping ──────────────────────────────────────
+  # Play on a long reply read a sentence or two, went silent for 6 to 22 s, and read on: the
+  # phone planned it a chunk at a time, each chunk's plan threw away what the machine was making
+  # for the one before, and each sentence was asked for only after the last had ended — so
+  # nearly every sentence was made while the phone waited for it. speak-pipeline-check.mjs runs
+  # web/ui/voice.js against lib/speech.mjs with a stand-in Kokoro whose speed it sets, faster and
+  # slower than real time. Watched red one fix at a time: chunks planned without `more` (11 rows),
+  # no look-ahead fetch (3), no hold before the first sentence (2), a pace that believes only
+  # its average (2), stale look-ahead not let go (3), a stop the machine never hears (3), the
+  # worker given no thread count (1); against staging's speech.mjs and voice.js, 12 of 27.
+  # It plays in real time, so it takes about ten seconds.
+  node "$ROOT/test/helpers/speak-pipeline-check.mjs" > "$PW/spkpipe" 2> "$PW/spkpipe.err"
+  is "speak-pipeline-check ran"       "0" "$?"
+  is "...without complaining"         ""  "$(head -2 "$PW/spkpipe.err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/spkpipe")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PW/spkpipe") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PW/spkpipe"
 
   # "Voice isn't set up on <machine>": with no whisper.cpp where the app is served, speak mode
   # switched to the browser's dictation without a word, or turned itself off with a toast.
