@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Nothing floats over the phone's screens.** The Requests chip and the assistant's button sat on
+the project list and on a chat's last message. Both are rows in the menu now (the sidebar on a
+desk), the menu button counts the requests waiting on you, and a live talk's Done and Stop take
+the wordmark's place in the top bar. The lock screen shows the server's address and nothing else.
+
 **Search on the sign-in picker.** When a connected app asks which session it may talk to, there
 is now a field above the list that filters by session or project name, project leads included.
 

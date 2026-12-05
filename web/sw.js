@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 52267dbe22e8
+// CLIENT-HASH: 7ce23755ff62
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -552,7 +552,10 @@
 // reads every row's sessions in the list's one read: an unbumped deploy keeps the grid-per-project start.
 // It also stops keeping /api answers in Cache Storage, and its activate is what deletes the copies
 // an older version left there.
-const VERSION = 'ghostfleet-v138';
+// v139 takes the floating Requests chip and assistant button off every page: both are rows in the
+// menu, the menu button counts what waits on the owner, and the lock shows the server's address
+// alone. A phone on v138 keeps the two over its lists and its chat; nothing it asks for changed.
+const VERSION = 'ghostfleet-v139';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

@@ -448,19 +448,17 @@ test('a phone: the key row, the keyboard button, no zoom and no sideways page', 
   });
 
   await t.test('nothing floats over the key row, and the open tab is in its bar', async () => {
-    // The assistant's button is fixed to the corner, and the panel runs to the column's foot.
+    // A control fixed to the corner sat on the key row: the panel runs to the column's foot.
     for (const route of [`${SESSION}/term`, `${PROJECT}/edit`, `${SESSION}/edit`]) {
       await p.open(route);
       await opened(p, route.slice(-4));
       const hit = await p.evaluate(() => {
-        const box = (s) => document.querySelector(s)?.getBoundingClientRect();
-        const k = box('.tool-keys'), h = box('.tool-host'), a = box('.as-launch');
-        const over = (x) => !!a && !!x && x.left < a.right && a.left < x.right && x.top < a.bottom && a.top < x.bottom;
-        const tab = box('.tool-tab.on'), bar = document.querySelector('.tool-tab.on')?.parentElement.getBoundingClientRect();
-        return { launcher: !!a, keys: over(k), host: over(h), inBar: !!tab && tab.left >= bar.left - 1 && tab.right <= bar.right + 1 };
+        const tab = document.querySelector('.tool-tab.on')?.getBoundingClientRect();
+        const bar = document.querySelector('.tool-tab.on')?.parentElement.getBoundingClientRect();
+        return { floating: !!document.querySelector('.as-launch, .as-dock, .tk-chip.floating'),
+                 inBar: !!tab && tab.left >= bar.left - 1 && tab.right <= bar.right + 1 };
       });
-      assert.ok(hit.launcher, 'no launcher to clear: the check proves nothing');
-      assert.deepEqual(hit, { launcher: true, keys: false, host: false, inBar: true }, route);
+      assert.deepEqual(hit, { floating: false, inBar: true }, route);
     }
   });
 

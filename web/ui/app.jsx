@@ -31,9 +31,9 @@ import { Queue } from './queue.jsx';
 import { Held } from './held.jsx';
 import { SignIns } from './sign-ins.jsx';
 import { Search } from './search.jsx';
-import { Assistant, HomeAgent, Launcher } from './assistant.jsx';
+import { Assistant, AssistantLink, HomeAgent, LiveControls } from './assistant.jsx';
 import { AccountsLine } from './accounts.jsx';
-import { TaskRail, TaskChip } from './tasks.jsx';
+import { TaskRail, TaskChip, TaskLink, useWaiting } from './tasks.jsx';
 import { bind, unbind, useAgent } from './agent.js';
 import { go } from './history.js';
 import { Icon } from './icon.jsx';
@@ -130,8 +130,12 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   useEffect(() => keep('gfw.asOpen', asOpen), [asOpen]);
   const S = useAgent();
   const asked = S.tasks.some(x => !x.hidden) || S.deciding.length > 0;
-  const rail = asked && railOpen;
-  // On the home page the card is the assistant, so neither the panel nor its button is there:
+  // Opened from the menu with nothing asked, the rail is there and says so; on its own it opens
+  // only once something is asked.
+  const [peek, setPeek] = useState(false);
+  const rail = railOpen && (asked || peek);
+  const waiting = useWaiting();
+  // On the home page the card is the assistant, so the panel is not opened over it:
   // a card that talks and a button that opens a second place to talk read as two assistants.
   // Going home closes the panel, and the card goes on with the same conversation (agent.js).
   // The panel is not a page: opening and closing it never adds a history entry.
@@ -150,10 +154,22 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
   else main = SCREENS[route.view](route, { projects });
 
+  const hideRail = () => { setRailOpen(false); setPeek(false); };
+  const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };
+  // At home the card is at the top of the page: the row goes there.
+  const toAssistant = (close) => {
+    close();
+    if (home) document.querySelector('.app .main')?.scrollTo({ top: 0 });
+    else setAsOpen(o => !o);
+  };
+
   return (
     <Frame name={name} sub={sub} route={route} projects={projects} hosts={hosts} settings="/settings"
            class={`${frame.class || ''}${panel ? ' with-as' : ''}${rail ? ' with-rail' : ''}`}
+           menuBadge={waiting} live={<LiveControls />}
            nav={(close) => <>
+             <div class="as-row-nav"><AssistantLink open={panel} onClick={() => toAssistant(close)} /><LiveControls /></div>
+             <TaskLink open={rail} onClick={() => toggleRail(close)} />
              {VIEWS.filter(v => v.nav && offers(v.view)).map(v => (
                <NavLink key={v.view} to={`/${v.view}`} active={route.view === v.view || VIEWS.find(x => x.view === route.view)?.under === v.view} onClick={close}>
                  <Icon name={v.nav[0]} /> {t(v.nav[1])} {badges[v.view] ? <span class="badge warn">{badges[v.view]}</span> : null}
@@ -171,11 +187,10 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            topEnd={frame.topEnd}
            banner={frame.banner}
            after={<>
-             {rail ? <TaskRail projects={projects} onClose={() => setRailOpen(false)} /> : null}
+             {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
                ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={asked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />
-               : <>{asked && !rail ? <TaskChip floating onClick={() => setRailOpen(true)} /> : null}
-                   {home ? null : <Launcher onOpen={() => setAsOpen(true)} />}</>}
+               : null}
            </>}>
       {main}
     </Frame>

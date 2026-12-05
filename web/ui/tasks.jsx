@@ -3,6 +3,7 @@ import { useAgent, place, tickOff } from './agent.js';
 import { plainText } from './voice.js';
 import { go } from './history.js';
 import { t, locale } from './i18n.js';
+import { Icon } from './icon.jsx';
 import { worded } from './i18n.js';
 
 // Everything asked of the assistant and where it stands. It is beside whatever page is open, so
@@ -73,19 +74,40 @@ export function TaskRail({ projects, onClose }) {
       </header>
       <ul class="tk-list">
         {list.map(x => <Task key={x.id} task={x} projects={projects} />)}
+        {!list.length && !S.deciding.length ? <li class="tk-none muted small">{t('task.none')}</li> : null}
         {S.deciding.map(d => <li key={d.id} class="tk c-grey deciding"><span class="tk-state">{t('task.deciding')}</span><p class="tk-said">“{d.text}”</p></li>)}
       </ul>
     </aside>
   );
 }
 
-export function TaskChip({ onClick, floating }) {
+const waitingOf = (list) => list.filter(x => STATES[x.status].rank < 2).length;
+// How many requests wait on the owner: what the menu button carries (shell.jsx).
+export function useWaiting() { return waitingOf(shown(useAgent())); }
+
+// In the assistant panel's header, where it takes a place of its own.
+export function TaskChip({ onClick }) {
   const S = useAgent();
   const list = shown(S);
-  const waiting = list.filter(x => STATES[x.status].rank < 2).length;
+  const waiting = waitingOf(list);
   return (
-    <button class={`tk-chip${floating ? ' floating' : ''}`} onClick={onClick} aria-label={t('task.see', { n: list.length })}>
+    <button class="tk-chip" onClick={onClick} aria-label={t('task.see', { n: list.length })}>
       {t('task.title')} {list.length + S.deciding.length}{waiting ? <span class="badge bad">{waiting}</span> : null}
+    </button>
+  );
+}
+
+// The menu's row. It is there with nothing asked too: a row that arrived with the first request
+// pushed the sidebar's project list down under whoever was reading it.
+export function TaskLink({ open, onClick }) {
+  const S = useAgent();
+  const list = shown(S);
+  const n = list.length + S.deciding.length;
+  const waiting = waitingOf(list);
+  return (
+    <button type="button" class={`nav tk-entry${open ? ' on' : ''}`} onClick={onClick} aria-label={t('task.see', { n })}>
+      <Icon name="chat" /> {t('task.title')} <span class="grow" />
+      {n ? <span class="n">{n}</span> : null}{waiting ? <span class="badge bad">{waiting}</span> : null}
     </button>
   );
 }

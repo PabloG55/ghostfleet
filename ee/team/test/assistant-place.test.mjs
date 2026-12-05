@@ -1,10 +1,8 @@
 // One assistant, one place per screen. The home page's card ("What are we doing today?") and the
-// floating Assistant button are one assistant: one conversation, one voice, the same options
-// (agent.js). On the home page both were on screen, and they read as two assistants. Away from it,
-// a request in flight showed in a bar of its own in the middle of the page, with its own Open,
-// beside the button that also opened it: two again. Now the card is the assistant on the home
-// page and the button is not there; everywhere else the button is, it opens the same
-// conversation, and it says what the assistant is doing. The card has the panel's controls, and
+// sidebar's Assistant row are one assistant: one conversation, one voice, the same options
+// (agent.js). Floating beside the card it read as a second assistant, and floating anywhere it
+// covered the page, so nothing floats: away from home the row opens the same conversation in a
+// panel, and it says what the assistant is doing. The card has the panel's controls, and
 // the panel is not a page: opening and closing it leaves the history as it was.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +14,7 @@ const AWAY = [['#/map', '.ocean'], ['#/p/acme-web', '.main h1'], ['#/p/acme-web/
 const ROUTING = 'Working out where it goes…';          // ship.routing, the state a held /api/route keeps
 
 for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) {
-  test(`${size} ${width}×${height}: the card is the assistant at home, the button everywhere else, one conversation in both`, { timeout: 300000 }, async (t) => {
+  test(`${size} ${width}×${height}: the card is the assistant at home, the sidebar's row everywhere else, one conversation in both`, { timeout: 300000 }, async (t) => {
     const { b, click, press, until, go } = await browse(t, { width, height });
     const problems = [];
     const want = (ok, msg) => { if (!ok) problems.push(`${size}: ${msg}`); return ok; };
@@ -45,20 +43,25 @@ for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) 
     const pick = (box) => text(`${box} .select .select-v`);
     // A phone's Requests rail covers the page; it is not what this is about
     const unrail = async () => { if (size === 'phone' && await q('.rail')) await click('.rail-head .x'); };
+    // On a phone the row is in the drawer the menu button opens
+    const entry = async () => {
+      if (size === 'phone') { await click('.menu-btn'); await sleep(300); }
+      await click('.side .as-entry');
+    };
     const shut = async () => { if (await q('.assistant')) { await click('.assistant .as-head .x'); await soon(async () => !(await q('.assistant'))); } };
     const nav = () => b.call('Page.getNavigationHistory', {});
 
     // Home: the card, its controls, and nothing floating that opens a second one
     await go('/', '.home-agent');
     await sleep(800);
-    want(!(await q('.as-launch')), 'the floating Assistant button is on the home page, beside the card');
+    want(!(await q('.as-launch')), 'a floating Assistant button is on the home page, beside the card');
     want(!(await q('.voicebar')), 'a voice bar is on the home page');
     want(await q('.home-agent .talk-to [role=combobox]'), 'the card has no "Talking to" picker');
     if (await q('.home-agent .talk-to')) want((await pick('.home-agent .talk-to')) === 'Auto', `the card talks to ${await pick('.home-agent .talk-to')}, not Auto`);
     want(await q('.home-agent .voice-opts-btn'), 'the card has no Voice options');
 
-    // Every other screen has the button
-    for (const [h, ready] of AWAY) if (await hash(h, ready)) want(await soon(() => q('.as-launch')), `${h} has no floating Assistant button`);
+    // Every other screen has the row, and nothing floating
+    for (const [h, ready] of AWAY) if (await hash(h, ready)) want(await soon(() => q('.side .as-entry')) && !(await q('.as-launch')), `${h} has no Assistant row, or a floating button`);
 
     // Said on the card, read in the panel on another screen
     await hash('#/', '.home-agent');
@@ -67,8 +70,8 @@ for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) 
     want(await has('.home-agent .as-feed', one), 'the card did not show what was typed on it');
     await unrail();
     await hash('#/map', '.ocean');
-    await click('.as-launch');
-    if (want(await soon(() => q('.assistant')), 'the button on the map opened no panel'))
+    await entry();
+    if (want(await soon(() => q('.assistant')), 'the row on the map opened no panel'))
       want(await has('.assistant .as-feed', one), 'the panel on the map does not have what was said on the card');
 
     // ...and the reverse, which also goes home with the panel open: only the card is left
@@ -108,27 +111,27 @@ for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) 
         want(page.project === 'acme-web', `the router was told the page is ${JSON.stringify(page.project)}, not the chosen acme-web`);
       }
       want(await has('.home-agent .home-say', ROUTING), `the card says ${JSON.stringify(await text('.home-agent .home-say'))} while routing`);
-      want(!(await q('.as-launch')) && !(await q('.voicebar')), 'at home a second place shows the assistant at work');
-      want(await q('.home-agent .stop-all, .vb-stop'), 'there is no Stop on screen at home while a request is in flight');
+      want(!(await q('.voicebar')), 'at home a bar of its own shows the assistant at work');
+      want(await q('.home-agent .stop-all, .as-live-btn.stop'), 'there is no Stop on screen at home while a request is in flight');
       await unrail();
       await hash('#/map', '.ocean');
-      want(await has('.as-launch', ROUTING), `away from home the button reads ${JSON.stringify(await text('.as-launch'))}, not ${JSON.stringify(ROUTING)}`);
-      const named = await b.evaluate(() => document.querySelector('.as-launch')?.getAttribute('aria-label') || '');
-      want(named.includes(ROUTING), `the button is named ${JSON.stringify(named)} while routing`);
-      want(!(await q('.voicebar')), 'a bar of its own shows the state as well as the button');
-      want(await q('.vb-stop'), 'there is no Stop on screen while a request is in flight');
+      want(await has('.side .as-entry', ROUTING), `away from home the row reads ${JSON.stringify(await text('.side .as-entry'))}, not ${JSON.stringify(ROUTING)}`);
+      const named = await b.evaluate(() => document.querySelector('.side .as-entry')?.getAttribute('aria-label') || '');
+      want(named.includes(ROUTING), `the row is named ${JSON.stringify(named)} while routing`);
+      want(!(await q('.voicebar')), 'a bar of its own shows the state as well as the row');
+      want(await q('.as-live-btn.stop'), 'there is no Stop on screen while a request is in flight');
     } finally {
       off();
       for (const p of held) await b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
       await b.call('Fetch.disable', {});
     }
-    want(await soon(async () => !((await text('.as-launch')) || '').includes(ROUTING)), 'the button still says it is routing after the router answered');
+    want(await soon(async () => !((await text('.side .as-entry')) || '').includes(ROUTING)), 'the row still says it is routing after the router answered');
 
     // The panel on the map has the lead chosen on the card, and Voice options; Auto chosen
     // there is the card's at home
     await unrail();
-    await click('.as-launch');
-    if (want(await soon(() => q('.assistant')), 'the button opened no panel')) {
+    await entry();
+    if (want(await soon(() => q('.assistant')), 'the row opened no panel')) {
       want((await pick('.assistant .as-target')) === 'acme-web lead', `the panel talks to ${JSON.stringify(await pick('.assistant .as-target'))}, not the acme-web lead chosen on the card`);
       want(await q('.assistant .voice-opts-btn'), 'the panel has no Voice options');
       await choose('.assistant .as-target', 'Auto');
@@ -142,7 +145,7 @@ for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) 
     await hash('#/map', '.ocean');
     await unrail();
     const was = await nav();
-    await click('.as-launch');
+    await entry();
     await soon(() => q('.assistant'));
     await shut();
     const now = await nav();
@@ -153,7 +156,7 @@ for (const [size, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) 
     // and the app's own back, from a session opened from the map
     await hash('#/map', '.ocean');
     await hash('#/p/acme-web/s/onboarding', '.sess-head .back-link');
-    await click('.as-launch');
+    await entry();
     await soon(() => q('.assistant'));
     await shut();
     await click('.sess-head .back-link');

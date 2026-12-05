@@ -239,9 +239,7 @@ export async function voiceNote({ b, is }) {
   await b.evaluate(() => document.querySelector('.menu .voice-mode')?.click());
   is('...on, the composer says it is on and how to stop it', true, !!(await until(() => { const s = document.querySelector('.composer .speak-state'); return s && /Voice mode/.test(s.textContent) && !!s.querySelector('.vm-stop'); }, null, 3000)));
   is('...the mic is its off switch meanwhile, and says so', 'Turn voice mode off', await b.evaluate(() => document.querySelector('.composer .mic-btn')?.getAttribute('aria-label')));
-  // The button moves on the frame after the pill appears (assistant.jsx useAboveComposers), so it
-  // is asked again until a second has passed: what is read is what settles, and a button that never
-  // moves is still red. Measured on the client before it moved: "under as-launch".
+  // Asked again until a second has passed: what is read is what settles.
   let stopTop = '';
   for (let i = 0; i < 20 && stopTop !== 'Stop'; i++) {
     if (i) await sleep(50);
