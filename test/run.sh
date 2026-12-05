@@ -37632,6 +37632,33 @@ else
   skip "Ghosts end to end" "node or tmux missing"
 fi
 
+# ── Ghosts: Use the screen, everywhere but Windows ──
+# test/helpers/ghost-screen-check.mjs: lib/ghost-guard.mjs screenDecide on a press (issue, void and
+# unknown, each switchable; the owner's --click rules; Always and Allow once), the hop to
+# powershell.exe through a stand-in on PATH in a folder with a space (the command line word for word,
+# every character of a request back as it went, nothing but ASCII on the wire), the helper's
+# protocol when it hangs or dies, and mcp/ghost-screen.mjs driving test/helpers/screen-helper-stub.mjs
+# against a stand-in server: a held press never reaches the helper, a password's text never reaches
+# the server, a person's own move pauses it until their next message. Windows itself is the
+# windows-latest job's (.github/workflows/screen-windows.yml). Watched red, one break at a time, on
+# the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the command line, a
+# server's hold being ignored, and a password's text being sent.
+group "Ghosts: Use the screen holds what issues, voids or has no name, and stops when the person moves"
+if command -v node >/dev/null 2>&1; then
+  GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-screen-check.mjs" > "$GS/rows" 2> "$GS/err"
+  is "screen helper exits cleanly" "0" "$?"
+  is "screen helper: no errors" "" "$(cat "$GS/err")"
+  is "screen helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GS/rows")" -ge 100 ] && echo yes || echo "no: $(wc -l < "$GS/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GS/rows"
+  rm -rf "$GS"
+else
+  skip "Ghosts: Use the screen" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.

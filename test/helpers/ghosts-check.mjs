@@ -214,6 +214,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [r1, j1.numStartups, j1.projects?.[GH]?.allowedTools, j1.projects?.[GH]?.hasTrustDialogAccepted,
           j1.projects?.['/srv/acme-web']?.hasTrustDialogAccepted, (fs.statSync(f).mode & 0o777).toString(8)]);
       is('trust: a second start writes nothing', 'already', G.trustHome(pc));
+      const sdir = path.join(GH, 'steady-heron');
+      is('trust: a ghost that uses the screen is recorded on its own folder as well, which its tool needs',
+         ['recorded', true, true, 'already'], [G.trustHome(pc, [sdir]), json(f)?.projects?.[sdir]?.hasTrustDialogAccepted === true,
+           json(f)?.projects?.[GH]?.hasTrustDialogAccepted === true, G.trustHome(pc, [sdir])]);
       // claude saves this file under proper-lockfile, whose lock is the directory <file>.lock
       fs.writeFileSync(f, '{"projects":{}}');
       fs.mkdirSync(`${f}.lock`);
@@ -2165,6 +2169,102 @@ try {
   is('...and with its role skipped there is nothing to work on yet: it is starting', 'starting', (v4.json.ghosts || []).find(g => g.slug === 'ghost-2')?.status);
   is('a ghost with no role is told to help with whatever is asked, and how to set up its own schedules',
      [true, true, true], [md2.includes('Nothing in particular yet'), md2.includes('fleet-ghost routine add ghost-2 --days'), md2.includes('fleet-ghost heartbeat ghost-2 ')]);
+
+  // ── USE THE SCREEN on the server: the owner's switch, what it wires, and the check every press asks ──
+  // lib/ghosts.mjs setScreen and screenCheck through route(), as fleet-serve calls them, with an
+  // audit that writes down what it is given. The ghost's tool and the helper are
+  // test/helpers/ghost-screen-check.mjs's; what is proven here is the gate they ask.
+  {
+    const GG = await import(pathToFileURL(path.join(RT, 'lib/ghost-guard.mjs')).href);
+    const audits = [];
+    const SG = 'ghost', shome = path.join(tmp, 'stepper'), sdir = path.join(shome, SG);
+    const sv = (verb, body, more = {}) => G.route({ method: 'POST', p: `/api/ghosts/${verb}`, body, deps: { ...deps, audit: (r) => audits.push(r), ...more } });
+    const sfile = () => json(path.join(shome, GG.SCREEN_FILE)) || {};
+    const mcpj = () => json(path.join(sdir, '.mcp.json')) || {};
+    const sset = () => json(path.join(sdir, '.claude/settings.json')) || {};
+    const smeta = () => json(path.join(sdir, '.ghost.json')) || {};
+    const turnHook = () => (sset().hooks?.UserPromptSubmit || []).flatMap(e => e?.hooks || []).map(h => h?.command).find(c => /ghost-turn/.test(c || '')) || null;
+    const enabled = () => (sset().enabledMcpjsonServers || []).includes('ghost-screen');
+    const ghostCaller = { sock: G.ghostsProject()?.sock, slot: SG };
+    // A server of the ghost's own beside it, which turning the screen on and off must leave alone.
+    fs.writeFileSync(path.join(sdir, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { type: 'stdio', command: 'notes-mcp' } } }));
+
+    passkey = null;
+    const bareOn = await sv('screen', { slug: SG, on: true });
+    is('Use the screen: on without a passkey is 428, and nothing is written', [428, 'passkey', false], [bareOn.status, bareOn.json.needs, SG in sfile()]);
+    passkey = { ok: true };
+    const self = await sv('screen', { slug: SG, on: true }, { caller: ghostCaller });
+    const other = await sv('screen', { slug: 'ghost-2', on: true }, { caller: ghostCaller });
+    is('Use the screen: a ghost cannot turn it on, for itself or another, passkey or not',
+       [403, 403, false, false], [self.status, other.status, SG in sfile(), 'ghost-2' in sfile()]);
+    is('Use the screen: off, a ghost has no screen tool, nothing enabled and no message marker',
+       [false, false, null], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook()]);
+    const on = await sv('screen', { slug: SG, on: true });
+    const srv = mcpj().mcpServers?.['ghost-screen'];
+    is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, the person\'s messages marked',
+       [200, true, smeta().created, true, ['--dir', sdir], true, true, true],
+       [on.status, /has its screen tools from its next start, and they work once Use this computer is on too$/.test(on.json.text || ''), sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), !!turnHook()]);
+    is('Use the screen: its CLAUDE.md says how to use the screen, and the guard hook stays',
+       [true, true], [(read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen'), JSON.stringify(sset().hooks?.PreToolUse || []).includes('fleet-ghost-guard')]);
+    // The real start (fleet-companion is this check's stand-in), under a profile of its own.
+    const pcS = path.join(tmp, 'screen-cfg'); fs.mkdirSync(pcS);
+    const tS = { ...G.ghostsProject(), cfg: pcS };
+    const started = [await G.startSession(tS, SG), await G.startSession(tS, 'ghost-2')];
+    const trusted = json(path.join(pcS, '.claude.json'))?.projects || {};
+    is('Use the screen: its start records its own folder as trusted, which its tool needs to load; a ghost without the screen gets the home only',
+       [[true, true], true, true, false], [started.map(r => r.ok), trusted[sdir]?.hasTrustDialogAccepted === true,
+         trusted[shome]?.hasTrustDialogAccepted === true, path.join(shome, 'ghost-2') in trusted]);
+    const listed = ((await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.ghosts || []).find(g => g.slug === SG);
+    is('Use the screen: the list says so, with its three switches on', [true, { issue: true, void: true, unknown: true }], [listed?.guard?.usesScreen, listed?.guard?.screen]);
+
+    const W = { title: 'Stand-in invoices', process: 'powershell' };
+    const press = (name) => ({ dir: sdir, action: 'click', target: { name, type: 'Button' }, window: W });
+    const chk = (body, more) => sv('screen-check', body, more);
+    const noComp = await chk(press('Guardar'));
+    is('screen-check: with Use this computer off every call is refused, saying which switch, and audited',
+       ['deny', true, true], [noComp.json.verdict, /use this computer/.test(noComp.json.reason || ''), /Use this computer is off: Click "Guardar"/.test(audits.at(-1)?.output || '')]);
+    fs.writeFileSync(path.join(shome, GG.COMPUTER_FILE), JSON.stringify({ [SG]: { created: smeta().created, at: 1, by: 'local' } }));
+    const g1 = await chk(press('Guardar'));
+    const e1 = await chk(press('Emitir'));
+    const h1 = (smeta().holds || []).find(h => h.id === e1.json.hold);
+    is('screen-check: with both on, Guardar runs and Emitir is held, kept as a press on the screen',
+       ['allow', 'hold', 'mcp__ghost-screen__click', [{ kind: 'screen', action: 'click', name: 'Emitir', reasons: ['issue'] }]],
+       [g1.json.verdict, e1.json.verdict, h1?.tool, (h1?.acts || []).map(a => ({ kind: a.kind, action: a.action, name: a.name, reasons: a.reasons }))]);
+    is('screen-check: the same press again is the same hold, not a second', [e1.json.hold, 1],
+       [(await chk(press('Emitir'))).json.hold, (smeta().holds || []).filter(h => !h.state).length]);
+    const ans = await sv('hold-answer', { slug: SG, id: e1.json.hold, answer: 'once' });
+    is('screen-check: allowed once, it runs once, and is held again after',
+       [200, 'allow', 'hold'], [ans.status, (await chk(press('Emitir'))).json.verdict, (await chk(press('Emitir'))).json.verdict]);
+    for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+    is('screen-check: a ghost asks about its own screen only, and a folder that is no ghost\'s is refused',
+       [403, 404], [(await chk(press('Guardar'), { caller: { ...ghostCaller, slot: 'ghost-2' } })).status, (await chk({ ...press('Guardar'), dir: path.join(tmp, 'stepper') })).status]);
+    // Sent with its text, which the ghost's tool never does: the server keeps none of it either way.
+    await chk({ dir: sdir, action: 'type', target: { name: 'Clave', type: 'Edit', editable: true, password: true }, window: W, keys: ['enter'], text: 's3cr3t!' });
+    const pwRow = audits.at(-1)?.output || '';
+    await chk({ dir: sdir, action: 'type', target: { name: 'Cliente', type: 'Edit', editable: true }, window: W, text: 'Acme Norte', keys: [], length: 10 });
+    is('screen-check: typing is audited, who and where and how long, and what went into a password field is never kept',
+       [true, false, true, true], [/Press Enter in "Clave" in "Stand-in invoices".*7 characters into a password field \(not kept\)/.test(pwRow),
+         JSON.stringify(audits).includes('s3cr3t') || (read(path.join(sdir, '.ghost.json')) || '').includes('s3cr3t'),
+         /Type into "Cliente" in "Stand-in invoices": 10 characters, "Acme Norte"/.test(audits.at(-1)?.output || ''), audits.at(-1)?.verb === 'ghost_screen_check']);
+    for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+    const sw = await sv('guard', { slug: SG, screen: { issue: false } });
+    is('the screen switches: with issue off, Emitir runs; they are the owner\'s alone',
+       [200, 'allow', 403], [sw.status, (await chk(press('Emitir'))).json.verdict, (await sv('guard', { slug: SG, screen: { issue: true }, by: ghostCaller }, { caller: ghostCaller })).status]);
+    await sv('guard', { slug: SG, screen: { issue: true } });
+
+    passkey = null;
+    const off = await sv('screen', { slug: SG, on: false });
+    const offCheck = await chk(press('Guardar'));
+    is('Use the screen: off needs no passkey; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
+       [200, false, false, null, true, 'deny', true, false],
+       [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
+        /has not let you use the screen/.test(offCheck.json.reason || ''), (read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen')]);
+    passkey = { ok: true };
+    fs.writeFileSync(path.join(shome, GG.SCREEN_FILE), JSON.stringify({ [SG]: { created: smeta().created - 1, at: 1, by: 'local' } }));
+    is('Use the screen: an entry for a ghost of that name made at another moment does not count', 'deny', (await chk(press('Guardar'))).json.verdict);
+    fs.rmSync(path.join(shome, GG.COMPUTER_FILE), { force: true });
+    fs.rmSync(path.join(shome, GG.SCREEN_FILE), { force: true });
+  }
 } catch (e) {
   is('ghosts in-process rows ran to completion', '', String(e.stack || e).split('\n').slice(0, 3).join(' '));
 }

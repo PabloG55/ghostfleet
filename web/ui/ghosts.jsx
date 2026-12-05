@@ -940,8 +940,20 @@ function Answered({ text = '', skipped = false }) {
 // own language.
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const where = (a) => `${a.host || ''}${a.path || ''}`;
+// A press on the screen (lib/ghost-guard.mjs screenAct), by the name the app shows for it.
+const KEY_NAMES = { enter: 'Enter', space: 'Space', delete: 'Delete', escape: 'Esc', tab: 'Tab', backspace: 'Backspace' };
+const keyName = (k) => String(k || '').split('+').map(x => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join('+');
+function screenWords(a) {
+  const n = a.name || a.help;
+  const what = n ? `“${n}”` : t('ghosts.hold.screen.noName');
+  const where = a.window || a.process || '';
+  if (a.action === 'type' && a.key && a.key !== 'typing') return t('ghosts.hold.screen.press', { key: keyName(a.key), what });
+  if (a.action === 'type') return t('ghosts.hold.screen.type', { what });
+  return where ? t('ghosts.hold.screen.click', { what, where }) : t('ghosts.hold.screen.clickHere', { what });
+}
 function actWords(a) {
   if (!a) return '';
+  if (a.kind === 'screen') return screenWords(a);
   if (a.kind === 'http') return READS.has(a.method) ? t('ghosts.hold.open', { where: where(a) }) : t('ghosts.hold.send', { method: a.method, where: where(a) });
   if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
@@ -958,6 +970,7 @@ function reasonWords(r, rules = []) {
 }
 // An Always, as the Edit sheet lists it: what it lets the ghost do without asking.
 function allowWords(x) {
+  if (x.kind === 'screen') return t('ghosts.allow.screen', { what: `“${x.name}”`, app: x.process });
   if (x.kind === 'http') return actWords(x);
   if (x.kind === 'host') return t('ghosts.allow.host', { host: x.host });
   if (x.kind === 'call') return t('ghosts.allow.call', { what: x.label || t('ghosts.hold.aCommand') });
