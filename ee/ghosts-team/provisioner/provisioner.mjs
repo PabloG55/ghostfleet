@@ -88,10 +88,13 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // Undo what one create made, newest first, ignoring what was never made.
   async function undo(steps) { for (const s of steps.reverse()) { try { await docker(s); } catch {} } }
 
+  // A `docker run` that fails can still have CREATED its container (measured: a cgroup the
+  // runtime could not enter left gfc-<id> in state Created, holding the volume, so the volume
+  // removal after it failed too). So the container's removal is queued BEFORE the run.
   async function runContainer(id, rec) {
     await docker(S.networkCreate(id, rec.uid));
     try { await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits)); }
-    catch (e) { await undo([S.networkRemove(id, rec.uid)]); throw e; }
+    catch (e) { await undo([S.networkRemove(id, rec.uid), S.containerRemove(id, rec.uid)]); throw e; }
   }
 
   const verbs = {
@@ -108,7 +111,8 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
         await docker(S.networkCreate(id, uid)); made.push(S.networkRemove(id, uid));
         await docker(S.volumeCreate(id, uid)); made.push(S.volumeRemove(id, uid));
         await docker(S.volumeInit(id, uid, cfg.image));
-        await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits)); made.push(S.containerRemove(id, uid));
+        made.push(S.containerRemove(id, uid));      // before the run: see runContainer
+        await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits));
       } catch (e) { await undo(made); throw e; }
       rec.state = 'running'; state.spaces[id] = rec; save();
       return { status: 201, json: { id, state: 'running', uid, address: await address(id, rec), gateToken: rec.token } };

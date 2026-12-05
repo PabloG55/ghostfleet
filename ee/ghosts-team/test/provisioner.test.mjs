@@ -179,10 +179,14 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
 test('the config refuses an image that is not pinned by digest, and limits that mean none', () => {
   const f = path.join(dir, 'bad.json');
   const base = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
-  for (const image of ['ghostfleet-space:latest', 'ghostfleet-space', `ghostfleet-space@sha256:${'a'.repeat(63)}`, 'x@sha256:' + 'G'.repeat(64)]) {
+  for (const image of ['ghostfleet-space:latest', 'ghostfleet-space', `ghostfleet-space@sha256:${'a'.repeat(63)}`, 'x@sha256:' + 'G'.repeat(64),
+    'sha256:' + 'a'.repeat(63), 'sha256:' + 'a'.repeat(64) + ' --privileged', '--privileged sha256:' + 'a'.repeat(64), 'sha512:' + 'a'.repeat(64)]) {
     fs.writeFileSync(f, JSON.stringify({ ...base, image }));
     assert.throws(() => loadConfig(f), /digest/, image);
   }
+  // The bare image id is what build.sh prints and the installer writes.
+  fs.writeFileSync(f, JSON.stringify({ ...base, image: 'sha256:' + 'a'.repeat(64) }));
+  assert.equal(loadConfig(f).image, 'sha256:' + 'a'.repeat(64));
   for (const limits of [{ pids: 0 }, { pids: -1 }, { memory: '0' }, { memory: '200g' }, { cpus: 0 }]) {
     fs.writeFileSync(f, JSON.stringify({ ...base, limits }));
     assert.throws(() => loadConfig(f), /refusing/, JSON.stringify(limits));
@@ -208,6 +212,10 @@ test('a create that fails halfway undoes what it made, records nothing, and neve
   assert.equal(r.status, 500);
   assert.equal(r.json.text, 'the container runtime refused', 'the runtime\'s own words stay out of the answer');
   const log = dockerLog().map(a => a.join(' '));
+  // A failed run can still leave its container created, holding the volume: it goes first.
+  const rm = log.indexOf('rm --force gfc-dora');
+  assert.ok(rm >= 0, 'the container a failed run may have created is removed');
+  assert.ok(rm < log.indexOf('volume rm --force gfv-dora'), 'before the volume it holds');
   assert.ok(log.includes('volume rm --force gfv-dora'), 'the volume it made is removed');
   assert.ok(log.includes('network rm gft-dora'), 'the network it made is removed');
   assert.equal(prov.state().spaces.dora, undefined);

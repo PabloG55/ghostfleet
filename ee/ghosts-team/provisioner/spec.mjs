@@ -11,7 +11,11 @@
 // docs/ghosts-team.md "1. The provisioner" is the table of why each flag is there.
 
 export const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
-export const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]{0,127}@sha256:[a-f0-9]{64}$/;
+// Pinned by content: `name@sha256:<digest>`, or the bare image id `sha256:<id>` that build.sh
+// prints. The bare form is the one that works on every engine: Docker's classic image store
+// (Ubuntu's docker.io) does not resolve `name@<image id>` for an image built locally, which
+// has no registry digest, while the containerd store resolves both.
+export const IMAGE_RE = /^(?:[a-z0-9][a-z0-9._/-]{0,127}@)?sha256:[a-f0-9]{64}$/;
 export const TOKEN_RE = /^[a-f0-9]{64}$/;
 // Each person has a uid of their own, handed out once from UID_MIN up and never reused. The
 // space image has a passwd entry for each (space/Dockerfile), because its root cannot be

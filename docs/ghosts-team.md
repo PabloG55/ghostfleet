@@ -89,7 +89,7 @@ port, ever.
   request without it is refused with 401 and audited. The socket mode is the wall; the token is
   the second lock, so a mistake in one does not open the door.
 - **Config:** `/etc/ghostfleet/provisioner.json`, root-owned, read at start. It names the image
-  **by digest** (`ghostfleet-space@sha256:…`), the limits, and the state and audit paths. Nothing
+  **by content** (the bare image id `sha256:…` that `build.sh` prints, or `name@sha256:<digest>`), the limits, and the state and audit paths. Nothing
   in a request can change any of it.
 
 The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing else:
@@ -138,7 +138,7 @@ What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
    | `--network gft-<id>`, `--hostname ghost` | its own bridge, which the firewall reduces to "the internet" |
    | `--init`, `--restart unless-stopped` | zombies are reaped; a stopped person stays stopped across reboots |
    | `--label ghostfleet.team=1 --label ghostfleet.space=<id>` | everything we make can be found and removed by label |
-   | `ghostfleet-space@sha256:<digest>` | only the image in the config, by digest |
+   | `sha256:<image id>` | only the image in the config, pinned by content |
 
 ### 2. The firewall table
 
