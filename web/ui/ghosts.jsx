@@ -34,7 +34,7 @@ import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { settleHeight } from './motion.js';
 import { t } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import './ghosts.css';
 
@@ -58,7 +58,8 @@ const route = (slug) => `/ghosts/${encodeURIComponent(slug)}`;
 //   - fleet-serve's mark on an automation's prompt, `[ghostfleet:automation <id>] …`, looked up
 //     among this ghost's routines and its heartbeat.
 // The wrapper, the prompt and the sender's tool are never drawn. A request from the ghost that made
-// this one, in its first half hour, is that ghost setting it up. Any other [fleet] line is the
+// this one, in its first half hour, is that ghost setting it up, and says what access it handed
+// over with it (lib/ghosts.mjs handOver), by the name the owner knows. Any other [fleet] line is the
 // machine talking to itself and is left out, as is a note (NOTE_MARK) and a check-in that found
 // nothing to do, with its HEARTBEAT_OK. So is a prompt a plugin submits between turns, which Claude
 // Code frames as `The <plugin> plugin sent a message: …`: live, the ledger's reminder to close an
@@ -67,7 +68,9 @@ const PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 const RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 const ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
 const WHY = /\n\nWhy: ([^\n]+)\s*$/;
-const SETUP_WINDOW = 30 * 60;
+// What a handed allow is called where the owner reads it: the maker's skill that uses it, or else
+// the host, the program, or the app.
+const accessName = (x) => x.label || (x.kind === 'http' ? x.host : x.kind === 'program' ? x.program : toolWords(x.tool).app);
 export function eventOf(m, next, { g, team }) {
   const text = String(m.text || '');
   if (m.role === 'assistant') return isHeartbeatOk(text) ? null : undefined;
@@ -87,7 +90,10 @@ export function eventOf(m, next, { g, team }) {
   let p = RELAY.exec(text);
   if (p) {
     const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf('/') + 1);
-    if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) return t('ghosts.event.setUp', { from, to: g.name });
+    if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < SETUP_WINDOW) {
+      const got = [...new Set((g.guard?.allows || []).filter(x => x.from === g.madeBy).map(accessName))];
+      return got.length ? t('ghosts.event.setUpWith', { from, to: g.name, what: got.join(', ') }) : t('ghosts.event.setUp', { from, to: g.name });
+    }
     const why = (WHY.exec(text)?.[1] || '').trim().replace(/[.!]+$/, '').slice(0, 90);
     const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
     return what ? t('ghosts.event.asked', { from, to: g.name, what }) : t('ghosts.event.askedPlain', { from, to: g.name });
@@ -250,7 +256,7 @@ export function Ghosts({ id }) {
           {sel ? <GhostChat key={sel.slug} g={sel} team={ghosts} project={data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} /> : null}
         </section>
       </div>
-      {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project}
+      {form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => x.slug === form.ghost.slug)} project={data?.project} team={ghosts}
                          working={ghosts.find(x => x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
     </div>
@@ -740,7 +746,7 @@ const TABS = ['basics', 'guard', 'routines'];
 //   The panes share one grid cell and the sheet is as tall as the tallest, so a tab switch moves
 // nothing. Everything in the second and third tabs takes effect when tapped, as a switch does
 // everywhere else in the app; Save is for Basics.
-function GhostForm({ ghost, current, project, working = false, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(ghost.name);
@@ -999,9 +1005,12 @@ function GhostForm({ ghost, current, project, working = false, onClose, onDone, 
                 <ul class="ghost-routines">
                   {allows.map(x => {
                     const line = allowWords(x);
+                    // Handed over by the ghost that made this one: said, so the owner knows it is
+                    // a copy, and that taking it back here leaves the maker's own alone.
+                    const by = x.from ? (team.find(a => a.slug === x.from)?.name || x.from) : null;
                     return (
                       <li key={x.id}>
-                        <span class="ghost-routine-line">{line}</span>
+                        <span class="ghost-routine-line">{line}{by ? <span class="muted"> · {t('ghosts.allow.from', { name: by })}</span> : null}</span>
                         <Btn kind="ghost-drop" aria-label={t('ghosts.routines.dropOne', { line })} onClick={() => unallow(x)}>{t('ghosts.routines.drop')}</Btn>
                       </li>
                     );
