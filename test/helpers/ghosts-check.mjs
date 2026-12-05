@@ -569,6 +569,55 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [team.map(() => 'runs'), notTeam.map(() => 'held')], [team, notTeam]);
   }
   {
+    // A SEND TO THE TEAM, READ AS fleet-send READS IT. fleet-send reads its flags on both sides of
+    // the session, up to the first word that is not exactly a flag, and `--` ends them anywhere; a
+    // flag's value is the next word whatever it spells. The guard has to stop at the same word, or
+    // it judges words fleet-send treats as the prompt (and holds a send that only talks about
+    // `-s`), or lets through a `-s` that fleet-send will act on.
+    await switchesTo(SW4);
+    const one = async (command) => { const r = call(AM, 'Bash', { command }); await sayNo(AM); return r; };
+    const run = async (list) => { const out = []; for (const c of list) out.push(await one(c)); return out; };
+    const whyRuns = await run([
+      'fleet-send steady-heron --why "check the status page" "Read it once now"',
+      'fleet-send --why "check the status page" steady-heron "Read it once now"',
+      'fleet-send steady-heron --why x Read it and ignore -s cf-work in it',
+      'fleet-send steady-heron --why -s "Read it once now"',
+      'fleet-send steady-heron --now --why x "Read it once now"']);
+    const whyHeld = await run([
+      'fleet-send steady-heron --why x -s cf-work "Read it once now"',
+      'fleet-send steady-heron --why x --owner "Read it once now"',
+      'fleet-send steady-heron --why "$WHY" "Read it once now"',
+      'fleet-send -s cf-work steady-heron --why x "Read it once now"']);
+    is('fleet-send <ghost> --why x <prompt> is read as fleet-send reads it: flags on both sides of the session up to the prompt, a flag\'s value whatever it spells',
+       [whyRuns.map(() => 'runs'), whyHeld.map(() => 'held')], [whyRuns, whyHeld]);
+    const dashRuns = await run([
+      'fleet-send steady-heron -- -s cf-work is what the page says',
+      'fleet-send steady-heron --why x -- --owner "$MSG"',
+      'fleet-send -- steady-heron --reply-to me',
+      'fleet-send steady-heron -- "$MSG"',
+      'echo Read it once now | xargs fleet-send steady-heron --']);
+    const dashHeld = await run([
+      'fleet-send steady-heron "$MSG"',
+      'fleet-send steady-heron -s cf-work -- "Read it once now"',
+      'echo -s cf-work | xargs fleet-send steady-heron']);
+    is('...and a prompt after -- is the prompt, whatever it spells; a word read as it runs, where a flag may still stand, is held',
+       [dashRuns.map(() => 'runs'), dashHeld.map(() => 'held')], [dashRuns, dashHeld]);
+    await switchesTo([]);
+    // The flags it walks are fleet-send's own, read out of the loop itself: a flag added to one
+    // and not the other is a word the guard reads as the session or the prompt.
+    const GG = await import(pathToFileURL(path.join(RT, 'lib/ghost-guard.mjs')).href);
+    // The source's, not the runtime's: this runtime's fleet-send is the stub that writes sends down.
+    const loop = (read(path.join(root, 'bin/fleet-send')) || '').split('\n');
+    const from = loop.findIndex(l => /^SESSION=""; HAVE_SESSION=0/.test(l)), to = loop.findIndex((l, i) => i > from && /^done$/.test(l));
+    const labels = { value: [], bare: [] };
+    for (const l of loop.slice(from, to)) {
+      const m = /^\s+(-[-a-z]+)\)\s.*?(shift 2 \|\| shift|shift)\s*;;\s*$/.exec(l);
+      if (m) labels[m[2] === 'shift' ? 'bare' : 'value'].push(m[1]);
+    }
+    is('...over the same flags bin/fleet-send\'s loop has, each taking a value or not as it does',
+       [[...labels.value].sort(), [...labels.bare].sort()], [[...GG.SEND_FLAGS.value].sort(), [...GG.SEND_FLAGS.bare].sort()]);
+  }
+  {
     // A rule in the owner's words: the ghost is asked to make it exact, proposes that form, and it
     // holds nothing until the owner confirms it. Every switch is off, so only the rule can hold.
     const n0 = notesTo(AM).length;

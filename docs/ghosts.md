@@ -283,6 +283,14 @@ Read as the program reads its own arguments: fleet-read takes its flags in any p
 guard does too. These MCP tools used to run quietly whatever their arguments said, `project`
 included; reading another fleet is not reading the team, so those are held now.
 
+A send to the team is read the same way: fleet-send takes its flags before the
+session and straight after it, up to the first word that is not exactly a flag, and `--` ends them
+wherever it stands, so the guard walks that same loop over the same flags (the suite reads both
+lists and goes red when they part). `-s`, `--reply-to`, `--reply-dir` and any flag other than
+`--why`, `--now` and `--after-turn` are held; `<ghost> Read it -s now` and `<ghost> -- -s …` are a
+prompt and run; a word read as it runs (`"$MSG"`), where a flag may still stand, is held, and after
+`--` it runs.
+
 **Handing access to a ghost it makes.** A principal the owner lets read a service, asked to make a
 helper that reads it every night, would otherwise put the helper's first call in front of the
 owner as a new box for a service they already approved. So the ghost that makes another may hand

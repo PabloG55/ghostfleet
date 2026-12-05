@@ -36866,7 +36866,8 @@ fi
 #   lets that exact call through until it is taken back, Don't tells the ghost no; a ghost from
 #   before is guarded, every switch on, at the first read after a restart; a skill it wrote is
 #   listed by name, said in its chat, and removed with its folder; a look at a teammate on this
-#   fleet runs, and one at another fleet or a session that is no ghost is held;
+#   fleet runs, and one at another fleet or a session that is no ghost is held; a send to the
+#   team is read as fleet-send reads its flags, over fleet-send's own flag list;
 #   a ghost hands the one it makes a copy of what the owner allowed it, and nothing else: only
 #   to a ghost it made, in its first half hour, exactly what it holds, one audit line each, and
 #   the chat's set-up line and Edit say so.
