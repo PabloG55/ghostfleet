@@ -912,9 +912,10 @@ async function authFetch(kind, path, init) {
   slid(r);
   const j = await r.json().catch(() => null);
   // The status and Retry-After travel with the sentence: the lock screen says how long a
-  // 429 lasts, and "refused" and "rate limited" are different instructions to a thumb.
+  // 429 lasts, and "refused" and "rate limited" are different instructions to a thumb. So does the
+  // rest of the body: a ghost refused for memory carries its Spanish and its figures there.
   if (!r.ok) throw Object.assign(new Error((j && (j.text || j.error)) || `${kind} → HTTP ${r.status}`),
-    { status: r.status, retryAfter: Number((r.headers && r.headers.get && r.headers.get('Retry-After')) || 0) || 0 });
+    { status: r.status, retryAfter: Number((r.headers && r.headers.get && r.headers.get('Retry-After')) || 0) || 0, json: j });
   return j;
 }
 export async function authChallenge() {

@@ -461,6 +461,7 @@ done
 UNDIM="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/undim.awk"
 FLEET_ENV="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)/fleet-env.mjs"
 ROLLOUT="${FLEET_ENV%/*}/codex-rollout.mjs"
+GHOST_WAKE="${FLEET_ENV%/*}/ghost-wake.mjs"
 DRAFT_RELAY="${FLEET_ENV%/*}/draft-relay.mjs"
 BIN_DIR="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)"
 undim() { LC_ALL=C awk -f "$UNDIM"; }
@@ -1551,6 +1552,22 @@ _wake_one() {
       return 0 ;;
     dead:*) tmux -L "$sock" kill-session -t "=$slot" 2>/dev/null ;;
   esac
+  # ── A GHOST WAKES ONLY WHILE THERE IS MEMORY FOR IT ─────────────────────────
+  # Asleep, a ghost has no process and holds no memory, so its wake is a start like any other
+  # and takes the rule every other ghost start takes (lib/ghosts.mjs wakeRoom): without it a
+  # full machine refused a new ghost and then woke a sleeping one into the memory it had just
+  # said was not there. A ghost is a session whose folder holds .ghost.json, so a wake on any
+  # other fleet asks nothing. Refused, nothing is touched: the marker stays, the draft stays,
+  # and the reason is said on stderr for fleet-send, the phone and fleet_wake to show. Node
+  # missing, or a reading that fails, is not a refusal.
+  if [ -f "$cwd/.ghost.json" ] && [ -f "$GHOST_WAKE" ] && command -v node >/dev/null 2>&1; then
+    local room room_rc
+    room="$(CLAUDE_FLEET_GHOSTS_HOME="$(dirname "$cwd")" node "$GHOST_WAKE" "$sock" 2>/dev/null)"; room_rc=$?
+    if [ "$room_rc" -eq 3 ]; then
+      echo "fleet-hibernate: FAILED — '$slot' was not woken: ${room:-memory is full}" >&2
+      return 1
+    fi
+  fi
   rm -f "${FLEET_DIR:?}/$sock.$slot.parked" 2>/dev/null
   # agent-here clears a leftover one as it starts, but the poll below can look before it has
   # — and would read last time's exit as this wake failing.
