@@ -1,0 +1,57 @@
+name: screen-windows
+
+# A ghost's screen on a real Windows desktop: the helper in lib/screen/ compiled from Windows' own
+# parts, driving a stand-in app (test/helpers/screen-standin.ps1) through the same code a ghost's
+# tool runs, with every press asked of the guard. test/run.sh covers the rest of that path off
+# Windows against a stub; this is the half a stub cannot be.
+#
+# NOT A REQUIRED CHECK. It runs only when the files it proves change, and a check that a PR does not
+# always get cannot be required without blocking every PR that skips it. Its rows are named before
+# anything runs, so one that never ran fails it (test/helpers/screen-windows-check.mjs).
+#
+# pull_request without `edited`, for the reason test.yml gives: an edit to a PR's text is not a
+# change to what this proves.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'lib/screen/**'
+      - 'lib/ghost-screen.mjs'
+      - 'lib/ghost-guard.mjs'
+      - 'mcp/ghost-screen.mjs'
+      - 'test/helpers/screen-windows-check.mjs'
+      - 'test/helpers/screen-standin.ps1'
+      - '.github/workflows/screen-windows.yml'
+  push:
+    branches: [main, staging]
+    paths:
+      - 'lib/screen/**'
+      - 'lib/ghost-screen.mjs'
+      - 'lib/ghost-guard.mjs'
+      - 'mcp/ghost-screen.mjs'
+      - 'test/helpers/screen-windows-check.mjs'
+      - 'test/helpers/screen-standin.ps1'
+      - '.github/workflows/screen-windows.yml'
+
+jobs:
+  screen-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The helper against the stand-in app, on this runner's desktop
+        env:
+          SCREEN_ARTIFACTS: ${{ runner.temp }}\screen-looks
+        run: node test/helpers/screen-windows-check.mjs
+      # What the ghost saw, for a person to look at. The banner is not in it, by design: it is
+      # excluded from every capture so it never stands in the ghost's own pictures.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-windows-looks
+          path: ${{ runner.temp }}\screen-looks
+          if-no-files-found: ignore
+          retention-days: 7

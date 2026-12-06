@@ -24,7 +24,7 @@
 //   canAnswer(project)                optional: false makes a pending request read-only
 //   activity()                        → { rows }                       what was done, newest first
 //   settings, saveLang                optional: Settings' sections (views.jsx), and where a language is kept
-//   secrets                          optional: list() metadata, answer({id,value|decline}), forget(name)
+//   secrets                          optional: list() metadata, answer({id,value|decline}), forget(name, host, store)
 //   route, tasks, taskSent, taskPlace, taskDone    the assistant's dispatcher and list (agent.js)
 //   voice, hear, speak, speakAudio, voices, vad?, installVoice?, deleteVoice?   its voice (voice.js)
 //   slots                             an app's own pieces (below)

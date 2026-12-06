@@ -16,6 +16,8 @@
 .ai-mode small { display: block; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .ai-mode em { font-style: normal; }
 .ai-on { color: var(--cyan); font-size: 12.5px; font-weight: 600; }
+/* An option this release does not have yet: a grey pill, then the one line that says what it waits for. */
+.ai-not-yet { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .ai-warn { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--r);
   border: 1px solid rgba(255,215,95,.55); background: rgba(255,215,95,.07); }
 .ai-warn > b { color: var(--yellow); }

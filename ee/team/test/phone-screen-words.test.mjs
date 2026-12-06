@@ -8,6 +8,7 @@ import es from '../../../web/ui/words/es.js';
 test('every shared extra route has a translated place, including nested routes and queries', t => {
   t.after(() => setLangSource(() => 'en'));
   const routes = {
+    '/ghosts': ['Ghosts', 'Ghosts'],
     '/automations': ['Automations', 'Automatizaciones'],
     '/reviews': ['Reviews', 'Revisiones'],
     '/stack-picker': ['Stacks', 'Grupos de sesiones'],

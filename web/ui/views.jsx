@@ -8,7 +8,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
 import { ConnectSettings } from './connect.jsx';
-import { useKept } from './back.jsx';
+import { useKept, BackLink } from './back.jsx';
 import { Btn, usePoll, clock, toast, ProjectName } from './ui.jsx';
 import { Select } from './select.jsx';
 import { useFleet, useSlot } from './adapter.jsx';
@@ -17,6 +17,7 @@ import { setLang } from './lang.js';
 import { Icon } from './icon.jsx';
 import { Led } from './fleet.jsx';
 import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
+import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
 import { reduced } from './motion.js';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
@@ -189,6 +190,30 @@ function Device({ part }) {
   );
 }
 
+// Which app this is, Ghostfleet or Ghosts (mode.jsx): the choice made at the first sign-in, kept
+// by the server, changed here. The frame follows at once.
+function AppMode({ fleet }) {
+  const ui = useUiMode(fleet);
+  const [busy, setBusy] = useState(false);
+  const pick = async (m) => {
+    if (m === ui.mode || busy) return;
+    setBusy(true);
+    try { await chooseMode(fleet, m); } catch (e) { toast(e.message || String(e), 'bad'); } finally { setBusy(false); }
+  };
+  return (
+    <section class="panel">
+      <h2>{t('settings.appMode')}</h2>
+      <p class="muted small">{t('settings.appModeHint')}</p>
+      <div class="seg" role="radiogroup" aria-label={t('settings.appMode')}>
+        {MODES.map(m => (
+          <button key={m} type="button" role="radio" aria-checked={ui.mode === m} class={ui.mode === m ? 'on' : ''} disabled={busy}
+                  onClick={() => pick(m)}>{t(`mode.${m}`)}</button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // SETTINGS IS A PAGE, at a desk as on a phone (ui-design edit-surfaces: many sections, linked by
 // #/settings and the `,` key, a place people come back to; and it opens dialogs of its own — an
 // app to connect, a revoke to confirm — which a Settings dialog would stack on top of itself).
@@ -271,9 +296,17 @@ export function Settings() {
   const fleet = useFleet();
   const s = fleet.settings || {};
   const people = useSlot('settingsPeople');
+  // GHOSTS-ONLY (app.jsx) IS PLAIN: no machine's settings, not even folded (pairing, this device and
+  // the connection are how the computer is reached, not what someone who chose "only my ghosts"
+  // came for, and "More settings" was one more thing to wonder about), no About (a shell version
+  // and a mode), and the secrets are "Keys", said without sessions or profiles. Switching back to
+  // Ghostfleet, above, brings all of it back.
+  const only = useUiMode(fleet).mode === 'ghosts';
   const body = useRef(null);
   return (
     <div class="page settings">
+      {/* Ghosts-only has no sidebar on a desk (app.jsx), so the way back is here. */}
+      {only ? <BackLink parent="/ghosts" /> : null}
       <header class="page-head"><div><h1>{t('settings.title')}</h1></div></header>
       <div class="settings-grid">
         <SettingsIndex body={body} />
@@ -284,14 +317,17 @@ export function Settings() {
                     options={LANGS.map(l => ({ value: l, label: LANG_NAMES[l] }))}
                     onChange={(l) => { setLang(l); fleet.saveLang?.(l)?.catch?.(x => toast(x.message, 'bad')); }} />
           </section>
+          {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
           {people()}
-          {fleet.secrets ? <SecretSettings part={fleet.secrets} /> : null}
-          {fleet.connect ? <ConnectSettings part={fleet.connect} /> : null}
-          {s.push ? <SwitchSection title={t('settings.push')} label={t('settings.pushLabel')} icon="bell" part={s.push} /> : null}
-          {s.hosts ? <Hosts part={s.hosts} /> : null}
-          {s.device ? <Device part={s.device} /> : null}
-          {s.connection ? <Connection part={s.connection} /> : null}
-          {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+          {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+          {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
+          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
+          {only ? null : <>
+            {s.hosts ? <Hosts part={s.hosts} /> : null}
+            {s.device ? <Device part={s.device} /> : null}
+            {s.connection ? <Connection part={s.connection} /> : null}
+            {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+          </>}
         </div>
       </div>
     </div>

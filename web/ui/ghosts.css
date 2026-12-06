@@ -1,0 +1,363 @@
+/* web/ui/ghosts.css — the Ghosts page (ghosts.jsx). Colours are the brand's tokens only; a ghost's
+ * own colour arrives as --hull (skin.css, .fship.hull), set on its row, its header and its swatch.
+ *
+ * Loaded BEFORE ui.css (the app module is imported ahead of the shared sheets), so every rule here
+ * is more specific than the ui.css rule it changes, never merely later. */
+
+/* ── the page: a window that fills the main area; only the roster and the chat scroll ── */
+.main > .page.ghosts {
+  flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  max-width: none; padding: 22px 28px 22px;
+}
+.page.ghosts .ghosts-split {
+  flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
+  border: 1px solid var(--line); background: var(--bg);
+}
+
+/* ── the roster ── */
+.ghosts .ghost-roster { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.ghosts .ghost-roster-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px; border-bottom: 1px solid var(--hair); }
+.ghosts .ghost-roster-head h1 { margin: 0; font-size: 16px; flex: 1 1 auto; min-width: 0; }
+/* ≡ (ghosts.jsx MenuBtn): the drawer, from the page's own top row, on a phone in Ghosts-only only. */
+.ghosts .ghost-menu { display: none; }
+.ghosts .ghost-roster-acts { display: flex; align-items: center; gap: 8px; }
+/* The gear (ghosts.jsx SettingsGear) is a full target, as the button beside it is. */
+.ghosts .ghosts-gear { width: 36px; height: 36px; }
+.ghosts .ghost-roster > .err { margin: 10px 14px 0; }
+.ghosts .ghost-list { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 6px 0; }
+.ghosts .ghost-roster > .sk { padding: 10px 14px; }
+.ghosts .ghost-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center;
+  min-height: 56px; padding: 8px 14px; color: var(--fg); text-decoration: none; cursor: pointer;
+}
+@media (hover: hover) { .ghosts .ghost-row:hover { background: var(--panel2); } }
+.ghosts .ghost-row[aria-current] { background: var(--panel2); box-shadow: inset 2px 0 0 var(--hull); }
+.ghosts .ghost-row .fship { justify-self: center; }
+.ghosts .ghost-row-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ghosts .ghost-row-top, .ghosts .ghost-row-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ghosts .ghost-name { font: 600 14px/1.25 var(--mono); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ghosts .ghost-row-meta { font-size: 12.5px; }
+.ghosts .ghost-st { color: var(--c); }
+.ghosts .ghost-row-role { font-size: 12.5px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* What the ghosts use and what is left (ghosts.jsx MemoryLine): one line, always there, a tap for the
+   sheet that says the rest. A line of text that is also a button, so it looks like the line and
+   answers like a control; its height is fixed, so its first read moves nothing under it. */
+.ghosts .ghost-count {
+  flex: none; display: flex; align-items: center; width: 100%; min-height: 42px; margin: 0; padding: 10px 14px 12px;
+  border: 0; border-top: 1px solid var(--hair); background: none; font: inherit; font-size: 12px; line-height: 1.4;
+  color: var(--dim); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.ghosts .ghost-count > span { min-width: 0; }
+@media (hover: hover) { .ghosts .ghost-count:hover:not(:disabled) { color: var(--fg); } }
+.ghosts .ghost-count:focus-visible { outline: 2px solid var(--gf-teal); outline-offset: -2px; }
+/* New ghost with no room (ghosts.jsx createProps): it looks disabled and still answers a tap, with the
+   sheet. aria-disabled, not disabled: a disabled button takes no tap and says nothing. */
+.ghosts .btn[aria-disabled=true], .ghost-drawer .ghost-nav-new[aria-disabled=true] { opacity: .45; }
+.ghosts .btn[aria-disabled=true]:hover { border-color: var(--line); background: var(--panel2); }
+.ghosts .btn.primary[aria-disabled=true]:hover { border-color: var(--cyan); background: var(--cyan); }
+.ghosts .btn[aria-disabled=true]:active { transform: none; }
+
+/* ── one ghost: who it is, then its conversation ── */
+.ghosts .ghost-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ghosts .ghost-chat { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.ghosts .ghost-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--hair); min-width: 0; }
+.ghosts .ghost-head > .back-link { display: none; }
+.ghosts .ghost-head-text { flex: 1 1 auto; min-width: 0; }
+.ghosts .ghost-head h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ghosts .ghost-head h2 .ghost-name { font-size: 16px; }
+/* A ghost that uses this computer, beside its name: the automations' caution chip, never wider than
+   its words, and the name gives way first. */
+.ghosts .ghost-head h2 .ghost-computer-badge { flex: none; align-self: center; font: 600 11.5px/16px var(--sans); padding: 0 .55em; border-radius: var(--r); white-space: nowrap;
+  color: var(--yellow); border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); }
+.ghosts .ghost-head-line { margin: 2px 0 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.ghosts .ghost-head-line .ghost-st { flex: none; }
+/* Stop (or Reopen) beside the state: the link style the key box's Show uses, as small as the state
+   it qualifies, and gone the moment the state is not one it applies to. */
+.ghosts .ghost-head-line .ghost-turn { flex: none; align-self: baseline; margin: 0; padding: 0 2px; font-size: 13px; }
+.ghosts .ghost-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The session (session.jsx, embedded `simple`) below it: no header row and no tab row, so the
+ * conversation starts under the ghost's own header, which carries its state and its one control. */
+.ghosts .ghost-chat > .session { flex: 1 1 0; min-height: 0; height: auto; position: relative; }
+.ghosts .ghost-stopped { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.ghosts .ghost-stopped p { margin: 0; color: var(--fg); }
+.ghosts .ghost-stopped p { max-width: 46ch; }
+/* Crashed three times: what its pane said last, as it said it, in the pane's own type. */
+.ghosts .ghost-tail {
+  margin: 0; max-width: min(100%, 72ch); max-height: 11.5em; overflow: auto; padding: 10px 12px;
+  border: 1px solid var(--hair); border-radius: 8px; background: var(--panel); color: var(--dim);
+  font: 12px/1.45 var(--mono); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* ── the memory sheet (ghosts.jsx MemorySheet) ── */
+/* .modal-body pads it as every sheet is padded; its paragraphs are spaced by the gap, not a margin. */
+.modal-body.ghost-mem { display: flex; flex-direction: column; gap: 14px; padding-bottom: 18px; }
+.modal-body.ghost-mem p { margin: 0; max-width: 60ch; line-height: 1.5; }
+.ghost-mem-rows { margin: 0; display: grid; gap: 0; border-top: 1px solid var(--hair); }
+.ghost-mem-rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--hair); }
+.ghost-mem-rows dt { color: var(--dim); }
+.ghost-mem-rows dd { margin: 0; color: var(--fg); font-variant-numeric: tabular-nums; text-align: right; }
+
+/* ── a ghost introducing itself (ghosts.jsx GhostIntro) ──
+ * Its own messages, in the chat's own rows (session.jsx Said), with the choices inside the bubble.
+ * Before its session exists the chat is .ghost-intro, a .session of its own drawn by the rules
+ * above (the same box and composer, and no row above them), so nothing moves when the session's
+ * chat takes over. */
+.ghost-chat .ghost-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: .75em; }
+/* A choice answered is never taken away, so the message keeps its height: the one picked is marked
+ * in the ghost's colour, and the rest are set back. */
+.ghost-chat .ghost-choice { min-height: 40px; }
+/* The model's three words, each over its model's name: two lines, tall enough to tap. The line under
+   them keeps its height when empty, so the note that appears while a ghost works moves nothing. */
+.ghost-form .ghost-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+.ghost-form .ghost-tiers button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px; min-width: 0; padding: 6px 8px; }
+/* Beside Save, not under the model: a line kept free under the control for a note that is rarely
+   there made the gap above What it does half again the others. */
+.ghost-form > footer .ghost-model-later { margin: 0; font-size: 12.5px; line-height: 1.3; }
+/* A ghost's choices are its words, a few each: tall enough to tap, and wrapped rather than cut. */
+.ghost-chat .ghost-picks .ghost-choice { min-height: 44px; white-space: normal; text-align: start; }
+.ghost-chat .ghost-choice.on { border-color: var(--hull); color: var(--white); background: color-mix(in srgb, var(--hull) 14%, transparent); }
+.ghost-chat .ghost-choice[aria-disabled=true] { cursor: default; }
+.ghost-chat .ghost-choice[aria-disabled=true]:not(.on) { opacity: .4; }
+.ghost-chat .ghost-choices .ghost-swatch { width: 48px; height: 44px; min-height: 0; padding: 0; justify-content: center; }
+
+/* ── ghosts on more than one machine (ghosts.jsx, fleet-serve GHOSTS) ──
+ * One heading per machine, this one first, drawn as the sidebar draws a machine (ui.css .side-host)
+ * so a machine reads the same on every screen. Its rows are the roster's own. A machine that is not
+ * answering keeps its heading and has ONE row under it, a ghost row's height, so it going down or
+ * coming back changes that row and moves nothing above it. The count is per machine, in the heading,
+ * since each machine has its own room. */
+.ghosts .ghost-hosts-list { padding-top: 0; }
+.ghosts .ghost-host-group + .ghost-host-group { margin-top: 6px; border-top: 1px solid var(--hair); }
+.ghosts .ghost-host { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; padding: 12px 14px 4px;
+  color: var(--dim); font-size: 11.5px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+.ghosts .ghost-host small { text-transform: none; letter-spacing: 0; font-size: 11px; font-weight: 400; }
+.ghosts .ghost-host .ghost-host-n { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ghosts .ghost-host.down { color: var(--fg); }
+.ghosts .ghost-host.down small { color: var(--red); }
+.ghosts .ghost-group { list-style: none; margin: 0; padding: 0; }
+.ghosts .ghost-row.ghost-offline { cursor: default; }
+@media (hover: hover) { .ghosts .ghost-row.ghost-offline:hover { background: none; } }
+/* The machine a ghost runs on, after its name in its own header: a label, not a control. */
+.ghosts .ghost-head h2 .ghost-on { flex: none; font-size: 12.5px; font-weight: 400; }
+/* New ghost's machines: each its name over what it has room for, as the model's tiers are drawn. */
+.ghost-new { display: flex; flex-direction: column; gap: 14px; }
+.ghost-new fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-new legend { padding: 0; margin-bottom: .3em; font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-new .ghost-hosts { width: 100%; }
+.ghost-new .ghost-hosts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; min-width: 0; padding: 6px 8px; }
+.ghost-new .ghost-hosts button:disabled { opacity: .45; cursor: default; }
+.ghost-new .ghost-hosts button > span { max-width: 100%; }
+.ghost-new > footer { display: flex; justify-content: flex-end; gap: 8px; }
+.ghost-elsewhere p { max-width: 60ch; }
+.ghost-elsewhere .ghost-elsewhere-do { margin-bottom: 0; color: var(--white); }
+/* The drawer's machine headings: the sidebar's own (.side-host), with no fold, since the drawer's
+   list is short. Its offline row is the drawer's row, set back. */
+.ghost-drawer .ghost-nav-host { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--dim); }
+.ghost-drawer .ghost-nav-host:first-child { padding-top: 4px; }
+.ghost-drawer .ghost-offline { margin: 0; cursor: default; }
+
+/* ── a phone: the roster is the page, and a ghost opens on its own ── */
+@media (max-width: 900px) {
+  .main > .page.ghosts { padding: 0; }
+  .page.ghosts .ghosts-split { grid-template-columns: minmax(0, 1fr); border: 0; background: transparent; }
+  .page.ghosts.has-open .ghost-roster { display: none; }
+  .page.ghosts:not(.has-open) .ghost-pane { display: none; }
+  .ghosts .ghost-roster { border-right: 0; background: transparent; }
+  .ghosts .ghost-roster-head { padding: 16px; }
+  .ghosts .ghost-row { padding: 10px 16px; min-height: 60px; }
+  /* One row, as a session's own phone header is (ui.css): back, the ship, the name over its state,
+     and Edit, each control its icon with its word kept as its name. */
+  .ghosts .ghost-head { padding: 0 8px 0 4px; gap: 6px; min-height: 56px; }
+  /* The base session's own phone back link (ui.css), which this header cannot reach: it is not a .sess-head. */
+  .ghosts .ghost-head > .back-link { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px;
+    margin: 0; padding: 0; font-size: 20px; line-height: 1; color: var(--fg); }
+  .ghosts .ghost-head > .back-link > .back-place,
+  .ghosts .ghost-head .ghost-edit-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ghosts .ghost-head .ghost-role { display: none; }
+  .ghosts .ghost-head h2 .ghost-name { font-size: 15px; }
+  .ghosts .ghost-head .btn.ghost-edit { flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-color: transparent; background: none; }
+  /* GHOSTS-ONLY HAS NO BAR ABOVE THE PAGE: a bar saying the app's name over a row saying the ghost's
+     was two headers, the first one a back arrow's worth of nothing. The page's own top row starts
+     the screen, under the status bar, and its ≡ opens the drawer the bar's button did. */
+  .app.ghosts-only:has(> .main > .page.ghosts) { grid-template-rows: minmax(0, 1fr); }
+  .app.ghosts-only:has(> .main > .page.ghosts) > .topbar { display: none; }
+  .ghosts-only .ghosts .ghost-menu { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; margin: 0 -6px 0 -10px;
+    padding: 0; font-size: 20px; color: var(--fg); }
+  .ghosts-only .ghosts .ghost-roster-head { justify-content: flex-start; gap: 8px; padding-top: calc(8px + var(--safe-t)); padding-bottom: 8px; min-height: calc(56px + var(--safe-t)); }
+  .ghosts-only .ghosts .ghost-roster-head .ghosts-gear { display: none; }
+  .ghosts-only .ghosts .ghost-head { padding-top: var(--safe-t); min-height: calc(56px + var(--safe-t)); }
+  .ghosts-only .ghosts .ghost-head > .ghost-menu { margin: 0; }
+}
+/* …SO THE BAR BELONGS TO THE SCREEN THAT HAS IT, and moves with it (ui.css, a change of screen).
+   Only the main column is pushed and popped, which is right where every screen has the bar; here
+   Settings has it and Ghosts does not, so going back took the bar away in the first frame and the
+   roster's own top row showed through above a page still sliding out, and going in put it up in
+   place over a page still arriving. Its picture leaves with the page it was on; a new one comes
+   in with its page. */
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  html[data-vt-old]:is([data-vt=push], [data-vt=pop]) .app.ghosts-only > .topbar { view-transition-name: bar; }
+  html[data-vt=push]::view-transition-old(bar) { animation: set-aside var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt=pop]::view-transition-old(bar) { animation: to-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=push] .app.ghosts-only > .topbar { animation: from-right var(--t-slide) var(--ease-sheet) both; }
+  html[data-vt-in=pop] .app.ghosts-only > .topbar { animation: from-aside var(--t-slide) var(--ease-sheet) both; }
+}
+
+/* ── the form: New and Edit (a modal on a desk, a bottom sheet on a phone); Save stays pinned ── */
+/* Name, colour, what it does and Remove: the box is as tall as that, and its body scrolls on a
+ * screen too short for it, with Save pinned. */
+.modal:has(> .ghost-form) { display: flex; flex-direction: column; overflow: hidden; }
+.modal > .ghost-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ghost-form > .ghost-form-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+.ghost-form > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--hair); }
+.ghost-form > footer .err, .ghost-form > footer .ghost-why { margin: 0; font-size: 13px; }
+.ghost-form .ghost-name-row { display: flex; gap: 8px; }
+.ghost-form .ghost-name-row input { flex: 1 1 auto; min-width: 0; font-family: var(--mono); }
+.ghost-form fieldset.ghost-colors, .ghost-form fieldset.ghost-model { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-form .ghost-colors legend, .ghost-form .ghost-model legend { padding: 0; margin-bottom: .3em; font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-form .ghost-swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+:is(.ghost-form, .ghost-chat) .ghost-swatch { display: grid; place-items: center; width: 56px; height: 44px; padding: 0; background: transparent; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+:is(.ghost-form, .ghost-chat) .ghost-swatch:not([aria-disabled=true]):hover { border-color: var(--dim); }
+:is(.ghost-form, .ghost-chat) .ghost-swatch.on { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
+.ghost-form .ghost-danger { padding-top: 6px; border-top: 1px solid var(--hair); }
+.ghost-form .ghost-danger p { margin: 0; }
+/* Edit's tabs, above the scrolling body so they never scroll away. The panes share one grid
+   cell: the body is as tall as the taller pane whichever is shown, so a switch neither resizes the
+   sheet nor moves its footer. The hidden pane keeps its space and leaves the tab order (inert).
+   The row spans the content under it: a .seg hugs its names (fit-content), which left it 37px short
+   of the content's edge on a phone and 284px short at 1440. Its thirds are then wide, so the side
+   padding only sets how narrow a third may get before a name breaks: at 8px "Ask me first" stays on
+   one line in a third of a 320 phone, where 16px broke it in two. */
+.ghost-form > .ghost-tabs { flex: none; margin: 12px 18px 0; width: auto; align-self: stretch; }
+.ghost-form > .ghost-tabs button { min-height: 36px; padding: 6px 8px; }
+.ghost-form .ghost-panes { display: grid; }
+.ghost-form .ghost-panes > [role=tabpanel] { grid-area: 1 / 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.ghost-form .ghost-panes > [data-off] { visibility: hidden; }
+.ghost-form .ghost-routines { list-style: none; margin: 0; padding: 0; }
+.ghost-form .ghost-routines li { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--hair); }
+.ghost-form .ghost-routine-line { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ghost-form .btn.ghost-drop { flex: none; background: transparent; border-color: transparent; color: var(--dim); min-height: 36px; }
+.ghost-form .btn.ghost-drop:hover { color: var(--red); }
+.ghost-form :is(.ghost-routines-empty, .ghost-empty) { margin: 4px 0 0; }
+.ghost-form .ghost-sub { margin: 0 0 .3em; font-size: 12.5px; font-weight: 500; color: var(--dim); }
+.ghost-form .ghost-keys ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* Ask me first (the guard tab): four switches, each its words over a line of what it covers, the
+   whole row its target; then the owner's own rules and what they said Always to, as the routines'
+   rows. A rule keeps two lines in every state, so its exact form arriving moves nothing. */
+.ghost-form .ghost-guard-lead { margin: 0; display: grid; }
+/* Use this computer: its own row over the four it covers, which keep their values under it, dimmed
+   and still. Its two lead lines share one cell and only one is seen, so the cell is the longer's
+   height at every width, and turning it on or off moves no row of the sheet. */
+/* Use the screen sits under it, and the two take the line that sets them apart from the four. Where
+   the screen cannot be turned on, its switch is dimmed and the row still takes a tap, which opens a
+   sheet saying why; its words stay at full strength, since they are what the tap is about. */
+.ghost-form .ghost-screen { border-bottom-color: var(--line); }
+.ghost-form .ghost-screen.is-shut .switch { opacity: .45; }
+.ghost-form .ghost-guard-lead > span { grid-area: 1 / 1; }
+.ghost-form .ghost-guard-lead > span[aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-switches.is-covered .ghost-switch-row { cursor: default; }
+.ghost-form .ghost-switches.is-covered :is(.ghost-switch-text, .switch) { opacity: .45; }
+.ghost-form .ghost-switches { list-style: none; margin: 0; padding: 0; }
+.ghost-form .ghost-switch-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
+.ghost-form .ghost-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-switch-text .small, .ghost-form .ghost-routine-line .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-form :is(.ghost-skill, .ghost-rule-text) { display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-rule-form code { display: inline-block; max-width: 100%; font: 12.5px/1.35 var(--mono); color: var(--white); overflow-wrap: anywhere; }
+/* A proposed rule: the words and the exact form take the row, and the answer sits under them, so
+   a phone does not squeeze the form into a column beside two buttons. */
+.ghost-form .ghost-rule.is-proposed { flex-wrap: wrap; row-gap: 6px; }
+.ghost-form .ghost-rule.is-proposed .ghost-rule-text { flex-basis: 100%; }
+.ghost-form .ghost-rule.is-proposed .btn.ghost-drop { margin-left: auto; }
+.ghost-form .btn.ghost-use { flex: none; min-height: 36px; }
+.ghost-form .ghost-rule-add { display: flex; gap: 8px; margin-top: 10px; }
+.ghost-form .ghost-rule-add input { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+.ghost-form .ghost-rule-add .btn { flex: none; min-height: 40px; }
+
+/* ── a ghost shared as a copy (ghosts.jsx ShareSheet, OfferSheet; Team only) ──
+ * The two sheets are the Edit form's shell (.ghost-form: body scrolls, footer pinned) and its rows
+ * (.ghost-routines), so a list of what goes reads as the lists in Edit it came from. The copy's own
+ * Edit says where it came from in one line above the name, and Share a copy sits above Remove. */
+.ghost-form .ghost-copied { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; line-height: 1.4; }
+.ghost-form .ghost-copied > svg { flex: none; margin-top: 1px; }
+.ghost-form .ghost-share-open { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ghost-form .ghost-share-open .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-share fieldset.ghost-share-to { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-share .ghost-share-to legend { padding: 0; margin-bottom: .3em; font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-share .ghost-share-person { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-height: 36px; cursor: pointer; }
+.ghost-share .ghost-share-person input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--cyan); }
+.ghost-share .ghost-share-part { display: flex; flex-direction: column; }
+.ghost-share .ghost-share-basics { margin: 0; }
+.ghost-share .ghost-share-kind { margin: 12px 0 0; font-size: 12.5px; }
+.ghost-share .ghost-share-stays { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ghost-share .ghost-routines li.ghost-share-sent { flex-wrap: wrap; row-gap: 0; }
+.ghost-share .ghost-share-given { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 14px; }
+.ghost-share .ghost-share-given li { border-bottom: 0; min-height: 40px; padding: 2px 0; }
+
+/* ── a call held for the owner (ghosts.jsx HoldCard): the question's look ──
+ * What it would do in the answered box's neutral edge, why it asked under each line, and three
+ * answers of one weight in one row. The answer takes the buttons' place at their height. */
+.ghost-chat .ghost-hold { list-style: none; margin: .75em 0 0; padding: 9px 12px; display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
+.ghost-chat .ghost-hold li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ghost-chat .ghost-hold-what { color: var(--white); overflow-wrap: anywhere; }
+.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+/* Equal thirds where each label fits one, and never narrower than its label on one line: a third
+   of a 393 phone was 94px, "Allow once" with a button's padding 99, and it broke in two beside two
+   answers that did not. At 320 no padding lets three equal thirds hold it, so there the longer
+   label takes what it needs and the other two share the rest; the three keep one height. */
+.ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+.ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; padding-inline: 8px; justify-content: center; text-align: center; white-space: nowrap; }
+.ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
+.ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }
+
+/* ── a ghost's question (ghosts.jsx AskCard): the introduction's look, with one box in it ── */
+.ghost-chat .ghost-ask { margin-top: .75em; display: flex; flex-direction: column; gap: 8px; }
+.ghost-chat .ghost-ask-row { display: flex; align-items: center; gap: 8px; }
+.ghost-chat .ghost-ask-row input { flex: 1 1 auto; min-width: 0; min-height: 44px; }
+.ghost-chat .ghost-ask-row .ghost-ask-show { flex: none; min-height: 44px; padding: 0 4px; }
+.ghost-chat .ghost-ask-row > .btn { flex: none; min-height: 44px; }
+/* An answer: the owner's own words under the question, in the colours of their own messages, so it
+   reads as what they said rather than as a ticked row in a checklist. */
+.ghost-chat .ghost-answer { margin: .75em 0 0; display: flex; flex-direction: column; gap: 2px; width: fit-content; max-width: 100%;
+  padding: 8px 12px; border: 1px solid var(--gf-teal-edge); border-radius: 12px; background: var(--gf-teal-deep); }
+.ghost-chat .ghost-answer-who { font-size: 12px; color: var(--dim); }
+.ghost-chat .ghost-answer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ghost-chat .ghost-ask-acts { margin-top: 0; align-items: center; }
+.ghost-chat .ghost-ask-acts .btn { min-height: 40px; }
+.ghost-chat .ghost-ask-note { display: inline-flex; align-items: center; gap: 6px; }
+/* Answered: what was given, where the box was, in the box's own neutral edge with a green mark.
+   Not the ghost's colour: a red ghost's answered box read as an error. */
+.ghost-chat .ghost-ask-done { margin: .75em 0 0; display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--bg);
+  color: var(--white); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ghost-chat .ghost-ask-done > svg { flex: none; margin-top: 3px; color: var(--green); }
+.ghost-chat .ghost-ask-done.muted > svg { color: var(--dim); }
+.ghost-chat .ghost-ask-done.muted { border-color: var(--line); background: none; color: var(--dim); }
+
+/* ── the drawer in Ghosts-only (ghosts.jsx GhostsDrawer): the ghosts, New ghost, Settings ──
+ * Each ghost is the sidebar's own row (ui.css .nav), its ship where a project has its light, and its
+ * state in a word at the end, in the state's colour as on the roster. New ghost is the same row,
+ * set back, after the last one; Settings is the foot's row, by its name. */
+.ghost-drawer .ghost-nav { min-height: 44px; }
+.ghost-drawer .ghost-nav .fship { flex: none; }
+.ghost-drawer .ghost-st { flex: none; color: var(--c); }
+.ghost-drawer .ghost-nav-new { width: 100%; min-height: 44px; margin-top: 4px; border: 0; background: none; font: inherit; font-size: 13.5px;
+  color: var(--dim); text-align: left; cursor: pointer; }
+.ghost-drawer .ghost-nav-new:hover:not(:disabled) { color: var(--fg); }
+.ghost-drawer .ghost-nav-new:disabled { opacity: .5; cursor: default; }
+.ghost-drawer .ghost-nav-new[aria-disabled=true]:hover { color: var(--dim); }
+/* New ghost while the app's gate holds it (ghosts.jsx useGhostGate): drawn as a disabled control,
+   and still pressed, since pressing it opens the gate where it is due. Its line, where the roster
+   would be, says what comes once it is through. It is aria-disabled too, as New ghost with no room
+   is (above), and set lighter than that one's .45 on purpose: its words are what to do next, and
+   they have to be read. */
+.ghosts .btn.is-blocked, .ghost-drawer .ghost-nav-new.is-blocked { opacity: .6; }
+.ghosts .ghost-gate { margin: 0; padding: 14px; font-size: 13.5px; }
+/* Its words are longer than New ghost's, and the roster column beside a chat is narrower than a
+   phone: there the title gave way and the settings gear sat on its last letter. So the head may
+   wrap while the gate holds, and the control goes to its own line, still on the right; where it
+   fits, as on a phone, nothing moves. */
+.ghosts .ghost-roster-head.is-gated { flex-wrap: wrap; row-gap: 10px; }
+.ghosts .ghost-roster-head.is-gated .ghost-roster-acts { display: contents; }
+.ghosts .ghost-roster-head.is-gated .btn.is-blocked { margin-left: auto; }
+.ghosts-only .side-foot > .nav { flex: 1 1 auto; min-height: 44px; }

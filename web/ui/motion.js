@@ -96,11 +96,34 @@ export function leaveFrom(node) {
 // a search's words change the address without changing the screen, and move nothing.
 //   phone: a chat (or any screen) opened is PUSHED in from the right, and back reverses it, which
 //          is the order the person walked; a replace (the swipe to the next session) is a swap.
-//   desk:  the whole page never slides. Another session of the same project settles its own pane
-//          (`sess`); any other screen settles the main column (`page`).
+//   desk:  the whole page never slides. Another chat beside the same list settles its own pane
+//          (`sess`): a session of the same project, or another ghost beside the roster (ghosts.jsx,
+//          whose pane is its chat). Any other screen settles the main column (`page`).
 const screenOf = (r) => r ? [r.view, r.project || '', r.session || '', r.id || ''].join('\u001f') : '';
+const paneOf = (r) => (r.view === 'ghosts' ? 'ghosts' : r.session ? `s\u001f${r.project || ''}` : '');
 export function navKind(from, to, intent) {
   if (!from || screenOf(from) === screenOf(to) || intent === 'replace') return null;
   if (narrow()) return intent === 'back' ? 'pop' : 'push';
-  return from.session && to.session && from.project === to.project ? 'sess' : 'page';
+  return paneOf(from) && paneOf(from) === paneOf(to) ? 'sess' : 'page';
+}
+
+// A ROW THAT CHANGES HEIGHT IN PLACE, by the person's own tap: a ghost's question answered, its box
+// giving way to the answer in the same row (ghosts.jsx AskCard, HoldCard). The row goes from the
+// height it had to the one it has, and what took the place fades in, so the rows above it glide
+// rather than jump (the chat holds its end, session.jsx Chat). `from` is its height before the
+// change, measured by the caller. Instant under reduced motion and when the keyboard answered.
+const ms = (v, d) => { const x = parseFloat(v); return Number.isFinite(x) ? (/ms\s*$/.test(v) ? x : x * 1000) : d; };
+const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+export function settleHeight(node, from, fresh = null) {
+  if (!node?.isConnected || !(from > 0) || typeof node.animate !== 'function' || reduced() || byKey) return false;
+  const to = node.offsetHeight;
+  const dur = ms(token('--t-in'), 220), ease = token('--ease-out') || 'ease-out';
+  if (Math.abs(to - from) >= 1) {
+    const was = node.style.overflow;
+    node.style.overflow = 'clip';
+    const a = node.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: dur, easing: ease });
+    a.finished.catch(() => {}).finally(() => { node.style.overflow = was; });
+  }
+  if (fresh) fresh.animate([{ opacity: 0 }, { opacity: 1 }], { duration: dur, easing: ease, delay: ms(token('--t-out'), 160) / 3, fill: 'backwards' });
+  return true;
 }

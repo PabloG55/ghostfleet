@@ -2,7 +2,7 @@
   "name": "ghostfleet-cli",
   "version": "0.7.0",
   "description": "Run a fleet of Claude Code agents in parallel, from one terminal.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/PabloG55/ghostfleet",
   "repository": {
     "type": "git",
@@ -25,8 +25,20 @@
     "mods/ghostfleet/hooks/",
     ".claude-plugin/",
     "CHANGELOG.md",
+    "ee/LICENSE",
+    "ee/install/",
+    "!ee/install/test/",
+    "ee/ghosts-team/",
+    "!ee/ghosts-team/test/",
+    "ee/team/",
+    "!ee/team/web/dist/",
+    "!ee/team/test/",
+    "ee/seats/",
+    "!ee/seats/test/",
+    "brand/tokens.css",
     "install.sh",
-    "LICENSE"
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
     "build": "vite build",

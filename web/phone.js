@@ -1,4 +1,4 @@
-import { a as d, c as q, d as S$1, f as X, i as _, l as x, n as A, o as g, r as T, s as h, t as u, u as R } from "./preact.js";
+import { a as d, c as q, d as S$1, f as W, i as _, l as x, n as A, o as g, p as X, r as T, s as h, t as u, u as R } from "./preact.js";
 import * as api$1 from "./api.js";
 import * as passkey from "./passkey.js";
 import { render } from "./md.js";
@@ -687,6 +687,7 @@ var en_default = {
 	"sess.older": "Load earlier messages",
 	"sess.noMsgs": "No messages in this session yet.",
 	"sess.actions": "{n} actions",
+	"sess.you": "You",
 	"sess.instruction": "Instruction",
 	"sess.queuedMsg": "Queued · delivered when the turn ends",
 	"sess.notSent": "Not sent",
@@ -895,6 +896,7 @@ var en_default = {
 	"sess.requestReadonly": "You can view this request. A project member must answer it.",
 	"sess.writeTo": "Write to {name}…  (attach or drag a file · Enter sends)",
 	"sess.writeToShort": "Write to {name}…",
+	"sess.writeMin": "Message",
 	"chat.read": "Read aloud",
 	"chat.stopRead": "Stop reading",
 	"chat.speak": "Voice mode",
@@ -1119,6 +1121,7 @@ var en_default = {
 	"settings.serverUrl": "Server address",
 	"settings.useServer": "Use this server",
 	"lock.tagline": "your fleet, in your pocket",
+	"ghosts.tagline": "your ghosts, in your pocket",
 	"lock.noPasskey": "This needs a passkey: {why}",
 	"lock.enrolHint": "register one on the lock screen first",
 	"lock.unavailable": "No passkey on this device: {why}",
@@ -1269,7 +1272,23 @@ var en_default = {
 	"phone.auto.days.all": "every day",
 	"phone.auto.days.weekdays": "Monday to Friday",
 	"phone.auto.days.weekends": "on weekends",
-	"phone.auto.days.list": "on {days}",
+	"phone.auto.days.list": "{days}",
+	"phone.auto.days.each.0": "Sundays",
+	"phone.auto.days.each.1": "Mondays",
+	"phone.auto.days.each.2": "Tuesdays",
+	"phone.auto.days.each.3": "Wednesdays",
+	"phone.auto.days.each.4": "Thursdays",
+	"phone.auto.days.each.5": "Fridays",
+	"phone.auto.days.each.6": "Saturdays",
+	"phone.auto.and": " and ",
+	"phone.auto.days.one.0": "Sunday",
+	"phone.auto.days.one.1": "Monday",
+	"phone.auto.days.one.2": "Tuesday",
+	"phone.auto.days.one.3": "Wednesday",
+	"phone.auto.days.one.4": "Thursday",
+	"phone.auto.days.one.5": "Friday",
+	"phone.auto.days.one.6": "Saturday",
+	"phone.auto.days.range": "{from} to {to}",
 	"phone.auto.trig.session": "session {session}",
 	"phone.auto.trig.anySession": "any session",
 	"phone.auto.trig.anyProject": "any project",
@@ -1525,7 +1544,298 @@ var en_default = {
 	"phone.earlier.one": "{n} earlier run",
 	"phone.requests.one": "Request · {n}",
 	"phone.auto.err.maxSteps.one": "{n} step at most",
-	"phone.auto.notice.loop.one": "I switched off “{name}”: it fired {n} time in an hour, which looks like a loop. Check it and switch it back on."
+	"phone.auto.notice.loop.one": "I switched off “{name}”: it fired {n} time in an hour, which looks like a loop. Check it and switch it back on.",
+	"phone.nav.ghosts": "Ghosts",
+	"ghosts.new": "New ghost",
+	"ghosts.stopped": "Stopped",
+	"ghosts.restarting": "Restarting",
+	"ghosts.waitMemory": "Waiting for memory",
+	"ghosts.crashedN": "Crashed {n} times",
+	"ghosts.crashedSay": "{name} crashed {n} times in 10 minutes, so it was left stopped.",
+	"ghosts.crashedHint": "Start it again when you are ready. It picks up its conversation where it stopped.",
+	"ghosts.lastLines": "The last lines it showed",
+	"ghosts.restartingSay": "{name} stopped unexpectedly and is coming back on its own conversation.",
+	"ghosts.restartingBtn": "Coming back…",
+	"ghosts.memorySay": "{name} stopped, and there is not enough memory to bring it back yet.",
+	"ghosts.needsSignin": "Needs sign-in",
+	"ghosts.signinSay": "{name} cannot work: Claude is not signed in on this machine. It is not restarted while it waits.",
+	"ghosts.signinHint": "Sign in to Claude, then start it again.",
+	"ghosts.mem.machine": "this machine",
+	"ghosts.mem.space": "this space",
+	"ghosts.mem.use": "{n} ghosts use {used}",
+	"ghosts.mem.use.one": "1 ghost uses {used}",
+	"ghosts.mem.useLeast": "{n} ghosts use at least {used}",
+	"ghosts.mem.useLeast.one": "1 ghost uses at least {used}",
+	"ghosts.mem.useNone": "No ghosts running",
+	"ghosts.mem.atLeast": "at least {used}",
+	"ghosts.mem.unmeasured": "not measured",
+	"ghosts.mem.left": "{left} left",
+	"ghosts.mem.full": "Memory full",
+	"ghosts.mem.capFull": "Ghost limit reached",
+	"ghosts.mem.ofCap": "{n} of {cap} ghosts",
+	"ghosts.mem.title": "Memory",
+	"ghosts.mem.fullTitle": "Memory is full",
+	"ghosts.mem.capTitle": "Ghost limit reached",
+	"ghosts.mem.how": "Each ghost needs memory to run, so a new one is made only while {where} has room for it.",
+	"ghosts.mem.unknown": "There is no way to read how much memory {where} has left, so ghosts are not limited by it here.",
+	"ghosts.mem.fullSay": "{use}, and a new one needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.fullSayNone": "A new ghost needs about {estimate}, more than the {left} {where} has left.",
+	"ghosts.mem.whatNone": "No ghost is running, so something else is using the memory. Close it, or give {where} more memory.",
+	"ghosts.mem.capSay": "There are {n} ghosts, and the most set for this machine is {cap}.",
+	"ghosts.mem.rowRunning": "{n} ghosts running",
+	"ghosts.mem.rowRunning.one": "1 ghost running",
+	"ghosts.mem.rowNeeds": "A new ghost needs about",
+	"ghosts.mem.rowLeft": "Left on {where}",
+	"ghosts.mem.rowRoom": "Room for",
+	"ghosts.mem.more": "about {n} more",
+	"ghosts.mem.none": "none",
+	"ghosts.mem.what": "Stop or remove a ghost you are not using, or give {where} more memory. The ghosts already running keep running.",
+	"ghosts.mem.capWhat": "Remove a ghost to make another, or raise CLAUDE_FLEET_GHOSTS_MAX on this machine.",
+	"ghosts.mem.keep": "{reserve} is kept free for the rest of {where}, so it never runs out of memory itself.",
+	"ghosts.host.offline": "offline · last seen {ago}",
+	"ghosts.host.where": "Where it runs",
+	"ghosts.host.make": "Make it",
+	"ghosts.host.settings": "{name} runs on {host}. You can talk to it here, start it, stop its turn and answer what it asks. Its name and colour, Ask me first, Use this computer, Use the screen, its rules, its skills, its routines and removing it stay with {host}, so nothing on this machine can widen what it may do.",
+	"ghosts.host.changeThere": "Change this on {host}.",
+	"ghosts.host.away": "{name} runs on {host}, which is not answering.",
+	"ghosts.intro.hi": "Hi, I'm {name}. Want to call me something else?",
+	"ghosts.intro.keep": "Keep {name}",
+	"ghosts.intro.namePh": "Or type another name",
+	"ghosts.intro.color": "Pick my color.",
+	"ghosts.intro.nameBox": "Type a name",
+	"ghosts.intro.colorPh": "Tap a color above",
+	"ghosts.intro.role": "What should I help you with? You can skip this.",
+	"ghosts.intro.skip": "Skip",
+	"ghosts.intro.rolePh": "Or tell me here",
+	"ghosts.intro.done": "Done. Just talk to me. If you want me to do something on a schedule, like check something every morning, just ask.",
+	"ghosts.intro.doneTask": "Got it. I'm starting on that now.",
+	"ghosts.intro.waking": "Getting {name} ready…",
+	"ghosts.intro.status": "New",
+	"ghosts.notRunning": "{name} is not running.",
+	"ghosts.start": "Start",
+	"ghosts.starting": "Starting…",
+	"ghosts.started": "{name} is starting.",
+	"ghosts.ask.other": "Something else",
+	"ghosts.form.model": "Model",
+	"ghosts.form.modelLater": "Changes when {name} finishes what it's doing",
+	"ghosts.tier.haiku": "Fast",
+	"ghosts.tier.sonnet": "Balanced",
+	"ghosts.tier.opus": "Smartest",
+	"ghosts.form.aboutPh": "One line. For example: Checks the Today service every morning",
+	"ghosts.tab.basics": "Basics",
+	"ghosts.tab.routines": "Routines",
+	"ghosts.routines.checkin": "Checks in every {every}",
+	"ghosts.routines.empty": "Ask {name} in the chat to do something on a schedule.",
+	"ghosts.routines.keys": "Keys it uses",
+	"ghosts.routines.drop": "Remove",
+	"ghosts.routines.dropOne": "Remove: {line}",
+	"ghosts.routines.dropTitle": "Remove this routine?",
+	"ghosts.routines.dropYes": "Remove",
+	"ghosts.routines.dropDone": "Routine removed",
+	"ghosts.routines.off": "Turn off",
+	"ghosts.routines.offOne": "Turn off: {line}",
+	"ghosts.routines.offTitle": "Turn off the check-in?",
+	"ghosts.routines.offYes": "Turn off",
+	"ghosts.routines.offDone": "Check-in turned off",
+	"ghosts.waiting": "Waiting on you",
+	"ghosts.tab.guard": "Ask me first",
+	"ghosts.guard.lead": "{name} stops and asks you in its chat before it does any of these.",
+	"ghosts.sw.message": "Messages to people",
+	"ghosts.sw.message.hint": "Email, chat, texts, posting anywhere",
+	"ghosts.sw.data": "Changing or deleting data",
+	"ghosts.sw.data.hint": "Writing, updating or deleting through an app, a file or a database",
+	"ghosts.sw.money": "Spending money",
+	"ghosts.sw.money.hint": "Payments, orders, anything billed",
+	"ghosts.sw.host": "A new web address",
+	"ghosts.sw.host.hint": "A site it hasn't been allowed to reach yet",
+	"ghosts.computer": "Use this computer",
+	"ghosts.computer.hint": "Does anything this account can, without asking. Only you can turn it on.",
+	"ghosts.computer.on": "Uses this computer",
+	"ghosts.computer.covered": "While Use this computer is on, {name} asks about none of these. Turn it off and they are back as you left them.",
+	"ghosts.computer.title": "Let {name} use this computer?",
+	"ghosts.computer.body": "{name} can read, change, delete and run anything this account can on this machine. It is not asked first.",
+	"ghosts.computer.trust": "While it is on, {name} is as trusted as the account it runs as. Your own rules still hold, and it can never change its own settings.",
+	"ghosts.computer.kept": "Everything it would have asked about is recorded. Turn it off here at any time.",
+	"ghosts.computer.yes": "Turn on",
+	"ghosts.computer.onDone": "{name} uses this computer",
+	"ghosts.computer.offDone": "{name} asks first again",
+	"ghosts.screen": "Use the screen",
+	"ghosts.screen.hint": "Clicks and types in Windows apps on this PC, as you would, while Use this computer is on. Only you can turn it on.",
+	"ghosts.screen.title": "Let {name} use the screen?",
+	"ghosts.screen.body": "{name} can see this PC's screen and click and type in its apps, as you would.",
+	"ghosts.screen.holds": "A banner says so while it does, and moving the mouse stops it. It asks you first before anything that issues, sends, deletes or voids, and before pressing something it cannot read.",
+	"ghosts.screen.kept": "What it types is recorded, except into a password field. It gets the screen at its next start. Turn it off here at any time.",
+	"ghosts.screen.yes": "Turn on",
+	"ghosts.screen.onDone": "{name} can use the screen from its next start",
+	"ghosts.screen.offDone": "{name} no longer uses the screen",
+	"ghosts.screen.notWindows.title": "No Windows screen here",
+	"ghosts.screen.notWindows.body": "{name} can use the screen of a Windows PC when it runs on that PC, in WSL. This machine is not one.",
+	"ghosts.screen.notWindows.do": "To use it, install ghostfleet in WSL on the Windows PC and make the ghost there.",
+	"ghosts.screen.noPowershell.title": "Windows can't be reached from WSL",
+	"ghosts.screen.noPowershell.body": "This is WSL, but it can't start Windows PowerShell, so {name} can't see or touch the screen.",
+	"ghosts.screen.noPowershell.do": "Check that WSL interop is on, restart WSL with wsl --shutdown, and open Ghosts again.",
+	"ghosts.screen.needsComputer.title": "Turn on Use this computer first",
+	"ghosts.screen.needsComputer.body": "Use the screen hands {name} your mouse and keyboard, so it works only while Use this computer is on.",
+	"ghosts.screen.needsComputer.do": "Turn that on, then this.",
+	"ghosts.rule.title": "Your own rules",
+	"ghosts.rule.words": "“{words}”",
+	"ghosts.rule.writing": "{name} is writing the exact rule…",
+	"ghosts.rule.exact": "Exact rule: asks before",
+	"ghosts.rule.on": "On: asks before",
+	"ghosts.rule.use": "Use this rule",
+	"ghosts.rule.onDone": "Rule on",
+	"ghosts.rule.add": "Add",
+	"ghosts.rule.ph": "Ask before deleting anything",
+	"ghosts.rule.dropTitle": "Remove this rule?",
+	"ghosts.rule.dropYes": "Remove",
+	"ghosts.rule.dropDone": "Rule removed",
+	"ghosts.rule.dropBody": "{name} stops asking you because of it.",
+	"ghosts.allow.title": "Always allowed",
+	"ghosts.allow.empty": "Nothing yet. When {name} asks and you answer Always, it shows here.",
+	"ghosts.allow.host": "Reach {host}",
+	"ghosts.allow.call": "This one command ({what})",
+	"ghosts.allow.ghost": "Messages to {name}",
+	"ghosts.allow.from": "from {name}",
+	"ghosts.share.open": "Share a copy…",
+	"ghosts.share.openHint": "A teammate gets a copy of their own, never this one.",
+	"ghosts.share.title": "Share a copy of {name}",
+	"ghosts.share.lead": "Your teammate gets a ghost of their own, made from this one. Once they accept, nothing they do reaches yours, and nothing you change reaches theirs.",
+	"ghosts.share.to": "Who gets it",
+	"ghosts.share.nobody": "There is nobody else on this server yet.",
+	"ghosts.share.goesTitle": "What goes",
+	"ghosts.share.basics": "Its name, its colour and what it does.",
+	"ghosts.share.kind.skills": "Skills ({n})",
+	"ghosts.share.kind.routines": "Routines ({n})",
+	"ghosts.share.kind.rules": "Ask me first rules ({n})",
+	"ghosts.share.kind.allows": "Always allowed ({n})",
+	"ghosts.share.staysMine": "What stays with you",
+	"ghosts.share.staysTitle": "What stays with {name}",
+	"ghosts.share.stays.chats": "Its conversations",
+	"ghosts.share.stays.notes": "Its notes and memory",
+	"ghosts.share.stays.files": "The files in its folder",
+	"ghosts.share.stays.accounts": "Connected accounts and keys",
+	"ghosts.share.stays.login": "The Claude login",
+	"ghosts.share.stays.log": "Its activity log",
+	"ghosts.share.sentTitle": "Already shared",
+	"ghosts.share.waiting": "Waiting for an answer until {date}",
+	"ghosts.share.accepted": "Accepted",
+	"ghosts.share.declined": "Declined",
+	"ghosts.share.expired": "Ended without an answer",
+	"ghosts.share.back": "Take back",
+	"ghosts.share.backOne": "Take back {line} from {name}'s copy",
+	"ghosts.share.backTitle": "Take this back from {name}'s copy?",
+	"ghosts.share.backYes": "Take back",
+	"ghosts.share.backBody": "{ghost}, in {name}'s space, will ask them before doing this again. Only {name} can allow it again.",
+	"ghosts.share.snapshot": "A copy doesn't update after it is accepted.",
+	"ghosts.share.send": "Send",
+	"ghosts.share.sending": "Sending…",
+	"ghosts.offer.title": "{name} shared {ghost} with you",
+	"ghosts.offer.lead": "It comes as a ghost of your own, made in your space when you accept. This offer ends on {date}.",
+	"ghosts.offer.name": "Name",
+	"ghosts.offer.comesTitle": "What comes",
+	"ghosts.offer.snapshot": "It won't change when {name} changes theirs.",
+	"ghosts.offer.decline": "Decline",
+	"ghosts.offer.accept": "Accept",
+	"ghosts.offer.accepting": "Making it…",
+	"ghosts.copy.line": "A copy of {ghost} from {name}, {date}. It doesn't change when theirs does.",
+	"ghosts.allow.dropDone": "It asks again next time",
+	"ghosts.skills.title": "Skills",
+	"ghosts.skills.empty": "None yet. Say “learn this” in the chat and {name} keeps the steps as a skill.",
+	"ghosts.skills.dropTitle": "Remove this skill?",
+	"ghosts.skills.dropYes": "Remove",
+	"ghosts.skills.dropDone": "Skill removed",
+	"ghosts.skills.dropBody": "{name} forgets these steps, and won't make them again unless you ask.",
+	"ghosts.event.learned": "Learned a new skill: {name}",
+	"ghosts.hold.q": "Can I do this?",
+	"ghosts.hold.open": "Open {where}",
+	"ghosts.hold.send": "Send a {method} to {where}",
+	"ghosts.hold.delete": "Delete {name}, outside its folder",
+	"ghosts.hold.change": "Change {name}, outside its folder",
+	"ghosts.hold.email": "Send an email",
+	"ghosts.hold.run": "Run {name}",
+	"ghosts.hold.use": "Use {app}: {what}",
+	"ghosts.hold.useApp": "Use {app}",
+	"ghosts.hold.unknown": "Run something that can't be checked first ({what})",
+	"ghosts.hold.ghost": "Ask {name} to do something",
+	"ghosts.hold.aCommand": "a command",
+	"ghosts.hold.once": "Allow once",
+	"ghosts.hold.always": "Always",
+	"ghosts.hold.no": "Don't",
+	"ghosts.hold.onceDone": "Allowed once",
+	"ghosts.hold.onceRan": "Allowed once. It ran.",
+	"ghosts.hold.alwaysDone": "Allowed from now on. Edit lists it under Ask me first.",
+	"ghosts.hold.noDone": "You said no",
+	"ghosts.why.message": "Messages people",
+	"ghosts.why.data": "Changes data",
+	"ghosts.why.money": "Spends money",
+	"ghosts.why.host": "A new web address",
+	"ghosts.why.unknown": "Can't be checked first",
+	"ghosts.why.folder": "Always asked outside its folder",
+	"ghosts.why.computer": "That ghost uses this computer",
+	"ghosts.why.rule": "Your rule “{words}”",
+	"ghosts.why.aRule": "One of your rules",
+	"ghosts.every.min": "{n} minutes",
+	"ghosts.every.hour": "hour",
+	"ghosts.every.hours": "{n} hours",
+	"ghosts.every.day": "day",
+	"ghosts.every.days": "{n} days",
+	"ghosts.edit": "Edit",
+	"ghosts.hold.screen.click": "Click {what} in {where}",
+	"ghosts.hold.screen.clickHere": "Click {what}",
+	"ghosts.hold.screen.press": "Press {key} in {what}",
+	"ghosts.hold.screen.type": "Type into {what}",
+	"ghosts.hold.screen.noName": "something with no name",
+	"ghosts.allow.screen": "Click {what} in {app}",
+	"ghosts.why.issue": "Issues, authorizes or sends",
+	"ghosts.why.void": "Deletes, voids or cancels a record",
+	"ghosts.event.asked": "{from} asked {to} to {what}",
+	"ghosts.event.askedPlain": "{from} sent {to} a request",
+	"ghosts.event.setUp": "{from} set up {to}",
+	"ghosts.event.setUpWith": "{from} set up {to} · with access to {what}",
+	"ghosts.event.answered": "{from} answered {to}",
+	"ghosts.event.routine": "Routine activated · {when}",
+	"ghosts.event.routineBare": "Routine activated",
+	"ghosts.event.checkin": "Check-in",
+	"ghosts.event.agent": "Another agent",
+	"ghosts.form.editTitle": "Edit {name}",
+	"ghosts.form.name": "Name",
+	"ghosts.form.color": "Color",
+	"ghosts.color.teal": "Teal",
+	"ghosts.color.green": "Green",
+	"ghosts.color.yellow": "Yellow",
+	"ghosts.color.red": "Red",
+	"ghosts.color.white": "White",
+	"ghosts.form.role": "What it does",
+	"sess.stopTurn": "Stop",
+	"ghosts.form.save": "Save",
+	"ghosts.form.saving": "Saving…",
+	"ghosts.saved": "Saved.",
+	"ghosts.remove": "Remove this ghost",
+	"ghosts.removeTitle": "Remove {name}?",
+	"ghosts.removeBody": "It stops and leaves your list. What it kept is set aside, not deleted.",
+	"ghosts.removeYes": "Remove",
+	"ghosts.removed": "{name} removed.",
+	"ghosts.ask.ph": "Type your answer",
+	"ghosts.ask.keyPh": "Paste your {name} here",
+	"ghosts.ask.send": "Send",
+	"ghosts.ask.save": "Save",
+	"ghosts.ask.keyNote": "Kept on this computer, never in the chat",
+	"ghosts.ask.saved": "Saved as {name}",
+	"ghosts.ask.skipped": "Skipped",
+	"settings.pushGhosts": "Tell this device when a ghost needs you",
+	"secrets.keys": "Keys",
+	"secrets.keysScope": "The keys and passwords your ghosts asked for. They stay on this computer and never show in a chat.",
+	"secrets.keysEmpty": "No keys yet.",
+	"secrets.keySaved": "Saved {when}",
+	"secrets.keyForgetHint": "A ghost that uses it will ask you for it again.",
+	"mode.title": "How do you want to use it?",
+	"mode.ghostfleet": "Ghostfleet",
+	"mode.ghostfleetBody": "Everything: your projects and their sessions, the map, automations, and Ghosts.",
+	"mode.ghosts": "Ghosts",
+	"mode.ghostsBody": "Only your ghosts: a few named helpers you talk to. Nothing about projects or code.",
+	"mode.later": "You can change this later in Settings.",
+	"settings.appMode": "App",
+	"settings.appModeHint": "Ghostfleet shows everything. Ghosts shows only your ghosts and Settings."
 };
 //#endregion
 //#region web/ui/words/es.js
@@ -1777,6 +2087,7 @@ var es_default = {
 	"sess.older": "Cargar mensajes anteriores",
 	"sess.noMsgs": "Todavía no hay mensajes en esta sesión.",
 	"sess.actions": "{n} acciones",
+	"sess.you": "Tú",
 	"sess.instruction": "Instrucción",
 	"sess.queuedMsg": "En cola · se entrega cuando termine el turno",
 	"sess.notSent": "No enviado",
@@ -1985,6 +2296,7 @@ var es_default = {
 	"sess.requestReadonly": "Puedes ver este pedido. Debe responderlo un miembro del proyecto.",
 	"sess.writeTo": "Escríbele a {name}…  (adjunta o arrastra un archivo · Enter envía)",
 	"sess.writeToShort": "Escríbele a {name}…",
+	"sess.writeMin": "Mensaje",
 	"chat.read": "Leer en voz alta",
 	"chat.stopRead": "Dejar de leer",
 	"chat.speak": "Modo voz",
@@ -2209,6 +2521,7 @@ var es_default = {
 	"settings.serverUrl": "Dirección del servidor",
 	"settings.useServer": "Usar este servidor",
 	"lock.tagline": "tu flota, en el bolsillo",
+	"ghosts.tagline": "tus ghosts, en el bolsillo",
 	"lock.noPasskey": "Esto necesita una llave de acceso: {why}",
 	"lock.enrolHint": "registra una primero en la pantalla de bloqueo",
 	"lock.unavailable": "Este dispositivo no tiene llave de acceso: {why}",
@@ -2360,6 +2673,22 @@ var es_default = {
 	"phone.auto.days.weekdays": "de lunes a viernes",
 	"phone.auto.days.weekends": "los fines de semana",
 	"phone.auto.days.list": "los {days}",
+	"phone.auto.days.each.0": "domingos",
+	"phone.auto.days.each.1": "lunes",
+	"phone.auto.days.each.2": "martes",
+	"phone.auto.days.each.3": "miércoles",
+	"phone.auto.days.each.4": "jueves",
+	"phone.auto.days.each.5": "viernes",
+	"phone.auto.days.each.6": "sábados",
+	"phone.auto.and": " y ",
+	"phone.auto.days.one.0": "domingo",
+	"phone.auto.days.one.1": "lunes",
+	"phone.auto.days.one.2": "martes",
+	"phone.auto.days.one.3": "miércoles",
+	"phone.auto.days.one.4": "jueves",
+	"phone.auto.days.one.5": "viernes",
+	"phone.auto.days.one.6": "sábado",
+	"phone.auto.days.range": "de {from} a {to}",
 	"phone.auto.trig.session": "la sesión {session}",
 	"phone.auto.trig.anySession": "cualquier sesión",
 	"phone.auto.trig.anyProject": "cualquier proyecto",
@@ -2615,7 +2944,298 @@ var es_default = {
 	"phone.earlier.one": "{n} ejecución anterior",
 	"phone.requests.one": "Solicitud · {n}",
 	"phone.auto.err.maxSteps.one": "como mucho {n} paso",
-	"phone.auto.notice.loop.one": "Apagué «{name}»: se disparó {n} vez en una hora, parece un bucle. Revísala y vuelve a encenderla."
+	"phone.auto.notice.loop.one": "Apagué «{name}»: se disparó {n} vez en una hora, parece un bucle. Revísala y vuelve a encenderla.",
+	"phone.nav.ghosts": "Ghosts",
+	"ghosts.new": "Nuevo ghost",
+	"ghosts.stopped": "Detenido",
+	"ghosts.restarting": "Reiniciando",
+	"ghosts.waitMemory": "Esperando memoria",
+	"ghosts.crashedN": "Falló {n} veces",
+	"ghosts.crashedSay": "{name} falló {n} veces en 10 minutos, así que quedó detenido.",
+	"ghosts.crashedHint": "Inícialo otra vez cuando quieras. Retoma su conversación donde quedó.",
+	"ghosts.lastLines": "Las últimas líneas que mostró",
+	"ghosts.restartingSay": "{name} se detuvo sin aviso y está volviendo con su propia conversación.",
+	"ghosts.restartingBtn": "Volviendo…",
+	"ghosts.memorySay": "{name} se detuvo, y todavía no hay memoria suficiente para traerlo de vuelta.",
+	"ghosts.needsSignin": "Falta iniciar sesión",
+	"ghosts.signinSay": "{name} no puede trabajar: Claude no tiene sesión iniciada en esta máquina. No se reinicia mientras espera.",
+	"ghosts.signinHint": "Inicia sesión en Claude y luego vuelve a iniciarlo.",
+	"ghosts.mem.machine": "esta máquina",
+	"ghosts.mem.space": "este espacio",
+	"ghosts.mem.use": "{n} ghosts usan {used}",
+	"ghosts.mem.use.one": "1 ghost usa {used}",
+	"ghosts.mem.useLeast": "{n} ghosts usan al menos {used}",
+	"ghosts.mem.useLeast.one": "1 ghost usa al menos {used}",
+	"ghosts.mem.useNone": "Ningún ghost en marcha",
+	"ghosts.mem.atLeast": "al menos {used}",
+	"ghosts.mem.unmeasured": "sin medir",
+	"ghosts.mem.left": "quedan {left}",
+	"ghosts.mem.full": "Memoria llena",
+	"ghosts.mem.capFull": "Límite de ghosts alcanzado",
+	"ghosts.mem.ofCap": "{n} de {cap} ghosts",
+	"ghosts.mem.title": "Memoria",
+	"ghosts.mem.fullTitle": "La memoria está llena",
+	"ghosts.mem.capTitle": "Límite de ghosts alcanzado",
+	"ghosts.mem.how": "Cada ghost necesita memoria para funcionar, así que se crea uno nuevo solo mientras a {where} le quede espacio para él.",
+	"ghosts.mem.unknown": "En {where} no se sabe cuánta memoria queda, así que aquí la memoria no limita a los ghosts.",
+	"ghosts.mem.fullSay": "{use}, y uno nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.fullSayNone": "Un ghost nuevo necesita unos {estimate}, más de los {left} que le quedan a {where}.",
+	"ghosts.mem.whatNone": "No hay ningún ghost en marcha, así que otra cosa está usando la memoria. Ciérrala, o dale más memoria a {where}.",
+	"ghosts.mem.capSay": "Hay {n} ghosts, y lo máximo fijado para esta máquina es {cap}.",
+	"ghosts.mem.rowRunning": "{n} ghosts en marcha",
+	"ghosts.mem.rowRunning.one": "1 ghost en marcha",
+	"ghosts.mem.rowNeeds": "Un ghost nuevo necesita unos",
+	"ghosts.mem.rowLeft": "Queda en {where}",
+	"ghosts.mem.rowRoom": "Caben",
+	"ghosts.mem.more": "unos {n} más",
+	"ghosts.mem.none": "ninguno",
+	"ghosts.mem.what": "Detén o quita un ghost que no estés usando, o dale más memoria a {where}. Los ghosts que ya están en marcha siguen funcionando.",
+	"ghosts.mem.capWhat": "Quita un ghost para crear otro, o sube CLAUDE_FLEET_GHOSTS_MAX en esta máquina.",
+	"ghosts.mem.keep": "Se dejan {reserve} libres para el resto de {where}, para que nunca se quede sin memoria.",
+	"ghosts.host.offline": "sin conexión · visto {ago}",
+	"ghosts.host.where": "Dónde corre",
+	"ghosts.host.make": "Crearlo",
+	"ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, Usar la pantalla, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
+	"ghosts.host.changeThere": "Cámbialo en {host}.",
+	"ghosts.host.away": "{name} corre en {host}, que no responde.",
+	"ghosts.intro.hi": "Hola, soy {name}. ¿Quieres llamarme de otra forma?",
+	"ghosts.intro.keep": "Mantener {name}",
+	"ghosts.intro.namePh": "O escribe otro nombre",
+	"ghosts.intro.color": "Elige mi color.",
+	"ghosts.intro.nameBox": "Escribe un nombre",
+	"ghosts.intro.colorPh": "Toca un color arriba",
+	"ghosts.intro.role": "¿En qué quieres que te ayude? Puedes saltarte esta pregunta.",
+	"ghosts.intro.skip": "Saltar",
+	"ghosts.intro.rolePh": "O cuéntame aquí",
+	"ghosts.intro.done": "Listo. Solo háblame. Si quieres que haga algo con horario, como revisar algo cada mañana, solo pídemelo.",
+	"ghosts.intro.doneTask": "Entendido. Ya empiezo con eso.",
+	"ghosts.intro.waking": "Preparando a {name}…",
+	"ghosts.intro.status": "Nuevo",
+	"ghosts.notRunning": "{name} no está en marcha.",
+	"ghosts.start": "Iniciar",
+	"ghosts.starting": "Iniciando…",
+	"ghosts.started": "{name} se está iniciando.",
+	"ghosts.ask.other": "Otra cosa",
+	"ghosts.form.model": "Modelo",
+	"ghosts.form.modelLater": "Cambia cuando {name} termine lo que está haciendo",
+	"ghosts.tier.haiku": "Rápido",
+	"ghosts.tier.sonnet": "Equilibrado",
+	"ghosts.tier.opus": "Más listo",
+	"ghosts.form.aboutPh": "Una línea. Por ejemplo: Revisa el servicio Today cada mañana",
+	"ghosts.tab.basics": "Básico",
+	"ghosts.tab.routines": "Rutinas",
+	"ghosts.routines.checkin": "Se reporta cada {every}",
+	"ghosts.routines.empty": "Pídele a {name} en el chat que haga algo con horario.",
+	"ghosts.routines.keys": "Claves que usa",
+	"ghosts.routines.drop": "Quitar",
+	"ghosts.routines.dropOne": "Quitar: {line}",
+	"ghosts.routines.dropTitle": "¿Quitar esta rutina?",
+	"ghosts.routines.dropYes": "Quitar",
+	"ghosts.routines.dropDone": "Rutina quitada",
+	"ghosts.routines.off": "Apagar",
+	"ghosts.routines.offOne": "Apagar: {line}",
+	"ghosts.routines.offTitle": "¿Apagar el chequeo?",
+	"ghosts.routines.offYes": "Apagar",
+	"ghosts.routines.offDone": "Chequeo apagado",
+	"ghosts.waiting": "Te está esperando",
+	"ghosts.tab.guard": "Pregúntame antes",
+	"ghosts.guard.lead": "{name} se detiene y te pregunta en su chat antes de hacer cualquiera de estas cosas.",
+	"ghosts.sw.message": "Mensajes a personas",
+	"ghosts.sw.message.hint": "Correo, chat, SMS, publicar en cualquier sitio",
+	"ghosts.sw.data": "Cambiar o borrar datos",
+	"ghosts.sw.data.hint": "Escribir, actualizar o borrar en una app, un archivo o una base de datos",
+	"ghosts.sw.money": "Gastar dinero",
+	"ghosts.sw.money.hint": "Pagos, pedidos, cualquier cosa que se cobre",
+	"ghosts.sw.host": "Una dirección web nueva",
+	"ghosts.sw.host.hint": "Un sitio al que todavía no le has dejado entrar",
+	"ghosts.computer": "Usar esta computadora",
+	"ghosts.computer.hint": "Hace todo lo que puede esta cuenta, sin preguntar. Solo tú puedes activarlo.",
+	"ghosts.computer.on": "Usa esta computadora",
+	"ghosts.computer.covered": "Mientras Usar esta computadora esté activo, {name} no pregunta por ninguna de estas. Al desactivarlo vuelven como las dejaste.",
+	"ghosts.computer.title": "¿Dejar que {name} use esta computadora?",
+	"ghosts.computer.body": "{name} podrá leer, cambiar, borrar y ejecutar todo lo que esta cuenta puede en esta máquina. No se le pregunta antes.",
+	"ghosts.computer.trust": "Mientras esté activo, {name} tiene la misma confianza que la cuenta con la que corre. Tus propias reglas se siguen cumpliendo, y nunca puede cambiar su propia configuración.",
+	"ghosts.computer.kept": "Todo lo que habría preguntado queda registrado. Puedes desactivarlo aquí cuando quieras.",
+	"ghosts.computer.yes": "Activar",
+	"ghosts.computer.onDone": "{name} usa esta computadora",
+	"ghosts.computer.offDone": "{name} vuelve a preguntar antes",
+	"ghosts.screen": "Usar la pantalla",
+	"ghosts.screen.hint": "Hace clic y escribe en las apps de Windows de esta PC, como tú, mientras Usar esta computadora esté activo. Solo tú puedes activarlo.",
+	"ghosts.screen.title": "¿Dejar que {name} use la pantalla?",
+	"ghosts.screen.body": "{name} podrá ver la pantalla de esta PC y hacer clic y escribir en sus apps, como tú.",
+	"ghosts.screen.holds": "Mientras lo hace, un aviso lo indica, y mover el mouse lo detiene. Te pregunta antes de cualquier cosa que emita, envíe, borre o anule, y antes de pulsar algo que no puede leer.",
+	"ghosts.screen.kept": "Lo que escribe queda registrado, salvo en un campo de contraseña. Tiene la pantalla desde su próximo inicio. Puedes desactivarlo aquí cuando quieras.",
+	"ghosts.screen.yes": "Activar",
+	"ghosts.screen.onDone": "{name} podrá usar la pantalla desde su próximo inicio",
+	"ghosts.screen.offDone": "{name} ya no usa la pantalla",
+	"ghosts.screen.notWindows.title": "Aquí no hay pantalla de Windows",
+	"ghosts.screen.notWindows.body": "{name} puede usar la pantalla de una PC con Windows cuando corre en esa PC, en WSL. Esta máquina no es una.",
+	"ghosts.screen.notWindows.do": "Para usarlo, instala ghostfleet en WSL en la PC con Windows y crea el ghost allí.",
+	"ghosts.screen.noPowershell.title": "No se puede llegar a Windows desde WSL",
+	"ghosts.screen.noPowershell.body": "Esto es WSL, pero no puede abrir Windows PowerShell, así que {name} no puede ver ni tocar la pantalla.",
+	"ghosts.screen.noPowershell.do": "Revisa que la interoperabilidad de WSL esté activa, reinicia WSL con wsl --shutdown y vuelve a abrir Ghosts.",
+	"ghosts.screen.needsComputer.title": "Primero activa Usar esta computadora",
+	"ghosts.screen.needsComputer.body": "Usar la pantalla le da a {name} tu mouse y tu teclado, así que solo funciona mientras Usar esta computadora esté activo.",
+	"ghosts.screen.needsComputer.do": "Actívalo y luego esto.",
+	"ghosts.rule.title": "Tus propias reglas",
+	"ghosts.rule.words": "“{words}”",
+	"ghosts.rule.writing": "{name} está escribiendo la regla exacta…",
+	"ghosts.rule.exact": "Regla exacta: pregunta antes de",
+	"ghosts.rule.on": "Activa: pregunta antes de",
+	"ghosts.rule.use": "Usar esta regla",
+	"ghosts.rule.onDone": "Regla activada",
+	"ghosts.rule.add": "Agregar",
+	"ghosts.rule.ph": "Pregúntame antes de borrar algo",
+	"ghosts.rule.dropTitle": "¿Quitar esta regla?",
+	"ghosts.rule.dropYes": "Quitar",
+	"ghosts.rule.dropDone": "Regla quitada",
+	"ghosts.rule.dropBody": "{name} deja de preguntarte por esto.",
+	"ghosts.allow.title": "Siempre permitido",
+	"ghosts.allow.empty": "Nada todavía. Cuando {name} pregunte y respondas Siempre, aparece aquí.",
+	"ghosts.allow.host": "Entrar a {host}",
+	"ghosts.allow.call": "Este comando ({what})",
+	"ghosts.allow.ghost": "Mensajes a {name}",
+	"ghosts.allow.from": "de {name}",
+	"ghosts.share.open": "Compartir una copia…",
+	"ghosts.share.openHint": "Tu compañero recibe una copia propia, nunca este.",
+	"ghosts.share.title": "Compartir una copia de {name}",
+	"ghosts.share.lead": "Tu compañero recibe un ghost propio, hecho a partir de este. Cuando lo acepte, nada de lo que haga llega al tuyo, y nada de lo que cambies llega al suyo.",
+	"ghosts.share.to": "Quién lo recibe",
+	"ghosts.share.nobody": "Todavía no hay nadie más en este servidor.",
+	"ghosts.share.goesTitle": "Lo que va",
+	"ghosts.share.basics": "Su nombre, su color y lo que hace.",
+	"ghosts.share.kind.skills": "Habilidades ({n})",
+	"ghosts.share.kind.routines": "Rutinas ({n})",
+	"ghosts.share.kind.rules": "Reglas de Pregúntame antes ({n})",
+	"ghosts.share.kind.allows": "Siempre permitido ({n})",
+	"ghosts.share.staysMine": "Lo que se queda contigo",
+	"ghosts.share.staysTitle": "Lo que se queda con {name}",
+	"ghosts.share.stays.chats": "Sus conversaciones",
+	"ghosts.share.stays.notes": "Sus notas y su memoria",
+	"ghosts.share.stays.files": "Los archivos de su carpeta",
+	"ghosts.share.stays.accounts": "Las cuentas conectadas y las claves",
+	"ghosts.share.stays.login": "El inicio de sesión de Claude",
+	"ghosts.share.stays.log": "Su registro de actividad",
+	"ghosts.share.sentTitle": "Ya compartido",
+	"ghosts.share.waiting": "Esperando respuesta hasta el {date}",
+	"ghosts.share.accepted": "Aceptado",
+	"ghosts.share.declined": "Rechazado",
+	"ghosts.share.expired": "Terminó sin respuesta",
+	"ghosts.share.back": "Retirar",
+	"ghosts.share.backOne": "Retirar {line} de la copia de {name}",
+	"ghosts.share.backTitle": "¿Retirar esto de la copia de {name}?",
+	"ghosts.share.backYes": "Retirar",
+	"ghosts.share.backBody": "{ghost}, en el espacio de {name}, le preguntará antes de volver a hacerlo. Solo {name} puede volver a permitirlo.",
+	"ghosts.share.snapshot": "Una copia no se actualiza después de aceptarse.",
+	"ghosts.share.send": "Enviar",
+	"ghosts.share.sending": "Enviando…",
+	"ghosts.offer.title": "{name} compartió {ghost} contigo",
+	"ghosts.offer.lead": "Llega como un ghost propio, hecho en tu espacio cuando lo aceptes. Esta oferta termina el {date}.",
+	"ghosts.offer.name": "Nombre",
+	"ghosts.offer.comesTitle": "Lo que llega",
+	"ghosts.offer.snapshot": "No cambiará cuando {name} cambie el suyo.",
+	"ghosts.offer.decline": "Rechazar",
+	"ghosts.offer.accept": "Aceptar",
+	"ghosts.offer.accepting": "Creándolo…",
+	"ghosts.copy.line": "Copia de {ghost} de {name}, {date}. No cambia cuando cambia el suyo.",
+	"ghosts.allow.dropDone": "La próxima vez vuelve a preguntar",
+	"ghosts.skills.title": "Habilidades",
+	"ghosts.skills.empty": "Ninguna todavía. Dile “aprende esto” en el chat y {name} guarda los pasos como una habilidad.",
+	"ghosts.skills.dropTitle": "¿Quitar esta habilidad?",
+	"ghosts.skills.dropYes": "Quitar",
+	"ghosts.skills.dropDone": "Habilidad quitada",
+	"ghosts.skills.dropBody": "{name} olvida estos pasos y no los vuelve a guardar a menos que se lo pidas.",
+	"ghosts.event.learned": "Aprendió una habilidad nueva: {name}",
+	"ghosts.hold.q": "¿Puedo hacer esto?",
+	"ghosts.hold.open": "Abrir {where}",
+	"ghosts.hold.send": "Enviar un {method} a {where}",
+	"ghosts.hold.delete": "Borrar {name}, fuera de su carpeta",
+	"ghosts.hold.change": "Cambiar {name}, fuera de su carpeta",
+	"ghosts.hold.email": "Enviar un correo",
+	"ghosts.hold.run": "Ejecutar {name}",
+	"ghosts.hold.use": "Usar {app}: {what}",
+	"ghosts.hold.useApp": "Usar {app}",
+	"ghosts.hold.unknown": "Ejecutar algo que no se puede revisar antes ({what})",
+	"ghosts.hold.ghost": "Pedirle algo a {name}",
+	"ghosts.hold.aCommand": "un comando",
+	"ghosts.hold.once": "Solo esta vez",
+	"ghosts.hold.always": "Siempre",
+	"ghosts.hold.no": "No",
+	"ghosts.hold.onceDone": "Permitido esta vez",
+	"ghosts.hold.onceRan": "Permitido esta vez. Ya se hizo.",
+	"ghosts.hold.alwaysDone": "Permitido desde ahora. Está en Editar, en Pregúntame antes.",
+	"ghosts.hold.noDone": "Le dijiste que no",
+	"ghosts.why.message": "Escribe a personas",
+	"ghosts.why.data": "Cambia datos",
+	"ghosts.why.money": "Gasta dinero",
+	"ghosts.why.host": "Una dirección web nueva",
+	"ghosts.why.unknown": "No se puede revisar antes",
+	"ghosts.why.folder": "Fuera de su carpeta siempre se pregunta",
+	"ghosts.why.computer": "Ese ghost usa esta computadora",
+	"ghosts.why.rule": "Tu regla “{words}”",
+	"ghosts.why.aRule": "Una de tus reglas",
+	"ghosts.every.min": "{n} minutos",
+	"ghosts.every.hour": "hora",
+	"ghosts.every.hours": "{n} horas",
+	"ghosts.every.day": "día",
+	"ghosts.every.days": "{n} días",
+	"ghosts.edit": "Editar",
+	"ghosts.hold.screen.click": "Hacer clic en {what} en {where}",
+	"ghosts.hold.screen.clickHere": "Hacer clic en {what}",
+	"ghosts.hold.screen.press": "Pulsar {key} en {what}",
+	"ghosts.hold.screen.type": "Escribir en {what}",
+	"ghosts.hold.screen.noName": "algo sin nombre",
+	"ghosts.allow.screen": "Hacer clic en {what} en {app}",
+	"ghosts.why.issue": "Emite, autoriza o envía",
+	"ghosts.why.void": "Borra, anula o cancela un registro",
+	"ghosts.event.asked": "{from} le pidió a {to} {what}",
+	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
+	"ghosts.event.setUp": "{from} configuró a {to}",
+	"ghosts.event.setUpWith": "{from} configuró a {to} · con acceso a {what}",
+	"ghosts.event.answered": "{from} le respondió a {to}",
+	"ghosts.event.routine": "Rutina activada · {when}",
+	"ghosts.event.routineBare": "Rutina activada",
+	"ghosts.event.checkin": "Chequeo",
+	"ghosts.event.agent": "Otro agente",
+	"ghosts.form.editTitle": "Editar a {name}",
+	"ghosts.form.name": "Nombre",
+	"ghosts.form.color": "Color",
+	"ghosts.color.teal": "Turquesa",
+	"ghosts.color.green": "Verde",
+	"ghosts.color.yellow": "Amarillo",
+	"ghosts.color.red": "Rojo",
+	"ghosts.color.white": "Blanco",
+	"ghosts.form.role": "Qué hace",
+	"sess.stopTurn": "Detener",
+	"ghosts.form.save": "Guardar",
+	"ghosts.form.saving": "Guardando…",
+	"ghosts.saved": "Guardado.",
+	"ghosts.remove": "Quitar este ghost",
+	"ghosts.removeTitle": "¿Quitar a {name}?",
+	"ghosts.removeBody": "Se detiene y sale de tu lista. Lo que guardó se aparta, no se borra.",
+	"ghosts.removeYes": "Quitar",
+	"ghosts.removed": "{name} quitado.",
+	"ghosts.ask.ph": "Escribe tu respuesta",
+	"ghosts.ask.keyPh": "Pega aquí tu {name}",
+	"ghosts.ask.send": "Enviar",
+	"ghosts.ask.save": "Guardar",
+	"ghosts.ask.keyNote": "Se guarda en esta computadora, nunca en el chat",
+	"ghosts.ask.saved": "Guardada como {name}",
+	"ghosts.ask.skipped": "Omitida",
+	"settings.pushGhosts": "Avisar a este dispositivo cuando un ghost te necesite",
+	"secrets.keys": "Claves",
+	"secrets.keysScope": "Las claves y contraseñas que tus ghosts pidieron. Se quedan en esta computadora y nunca aparecen en un chat.",
+	"secrets.keysEmpty": "Todavía no hay claves.",
+	"secrets.keySaved": "Guardada el {when}",
+	"secrets.keyForgetHint": "Un ghost que la use te la volverá a pedir.",
+	"mode.title": "¿Cómo quieres usarlo?",
+	"mode.ghostfleet": "Ghostfleet",
+	"mode.ghostfleetBody": "Todo: tus proyectos y sus sesiones, el mapa, las automatizaciones y Ghosts.",
+	"mode.ghosts": "Ghosts",
+	"mode.ghostsBody": "Solo tus ghosts: unos pocos ayudantes con nombre con los que hablas. Nada de proyectos ni de código.",
+	"mode.later": "Puedes cambiarlo después en Ajustes.",
+	"settings.appMode": "App",
+	"settings.appModeHint": "Ghostfleet muestra todo. Ghosts muestra solo tus ghosts y Ajustes."
 };
 //#endregion
 //#region web/ui/i18n.js
@@ -2774,12 +3394,12 @@ function Led({ state, size = 9, label, hidden, class: cls = "" }) {
 		...a11y
 	});
 }
-function Ship({ state, size = 46, title }) {
+function Ship({ state, size = 46, title, hull }) {
 	const l = asLight(state);
 	const { color, motion } = LIGHTS[l];
 	const h = Math.round(size * 19 / 32);
 	return /* @__PURE__ */ u("span", {
-		class: `fship l-${l} m-${motion} c-${color}`,
+		class: `fship l-${l} m-${motion} c-${color}${hull ? ` hull h-${hull}` : ""}`,
 		style: {
 			"--w": `${size}px`,
 			"--h": `${h}px`
@@ -2882,6 +3502,20 @@ function GhostShip({ size = 64, state = "idle", title }) {
 //#endregion
 //#region web/ui/icon.jsx
 var ROWS = {
+	boat: [
+		"............",
+		"......#.....",
+		"......##....",
+		"......###...",
+		"......####..",
+		"......#####.",
+		"......#.....",
+		"############",
+		".##########.",
+		"..########..",
+		"............",
+		"............"
+	],
 	home: [
 		"............",
 		".....##.....",
@@ -3614,10 +4248,38 @@ var screenOf = (r) => r ? [
 	r.session || "",
 	r.id || ""
 ].join("") : "";
+var paneOf = (r) => r.view === "ghosts" ? "ghosts" : r.session ? `s\u001f${r.project || ""}` : "";
 function navKind(from, to, intent) {
 	if (!from || screenOf(from) === screenOf(to) || intent === "replace") return null;
 	if (narrow()) return intent === "back" ? "pop" : "push";
-	return from.session && to.session && from.project === to.project ? "sess" : "page";
+	return paneOf(from) && paneOf(from) === paneOf(to) ? "sess" : "page";
+}
+var ms = (v, d) => {
+	const x = parseFloat(v);
+	return Number.isFinite(x) ? /ms\s*$/.test(v) ? x : x * 1e3 : d;
+};
+var token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function settleHeight(node, from, fresh = null) {
+	if (!node?.isConnected || !(from > 0) || typeof node.animate !== "function" || reduced$1() || byKey) return false;
+	const to = node.offsetHeight;
+	const dur = ms(token("--t-in"), 220), ease = token("--ease-out") || "ease-out";
+	if (Math.abs(to - from) >= 1) {
+		const was = node.style.overflow;
+		node.style.overflow = "clip";
+		node.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+			duration: dur,
+			easing: ease
+		}).finished.catch(() => {}).finally(() => {
+			node.style.overflow = was;
+		});
+	}
+	if (fresh) fresh.animate([{ opacity: 0 }, { opacity: 1 }], {
+		duration: dur,
+		easing: ease,
+		delay: ms(token("--t-out"), 160) / 3,
+		fill: "backwards"
+	});
+	return true;
 }
 //#endregion
 //#region web/ui/ui.jsx
@@ -3924,7 +4586,7 @@ function useRequest(scope, key, active = true) {
 		show: () => setOpened(key)
 	};
 }
-function Modal({ title, onClose, children, wide, sheet = false }) {
+function Modal({ title, onClose, children, wide, sheet = false, over = null }) {
 	const box = A(null);
 	_(() => {
 		if (!sheet) return;
@@ -3961,7 +4623,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 	}, []);
 	h(() => {
 		const k = (e) => {
-			if (e.key === "Escape") onClose();
+			if (e.key === "Escape" && !scrim.current?.querySelector(".scrim")) onClose();
 		};
 		addEventListener("keydown", k);
 		return () => removeEventListener("keydown", k);
@@ -3972,7 +4634,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 		onMouseDown: (e) => {
 			if (e.target === e.currentTarget) onClose();
 		},
-		children: /* @__PURE__ */ u("div", {
+		children: [/* @__PURE__ */ u("div", {
 			ref: box,
 			class: `modal${wide ? " wide" : ""}${sheet ? " sheet" : ""}`,
 			role: "dialog",
@@ -3985,7 +4647,7 @@ function Modal({ title, onClose, children, wide, sheet = false }) {
 				onClick: onClose,
 				children: /* @__PURE__ */ u(Icon, { name: "close" })
 			})] }), children]
-		})
+		}), over]
 	});
 }
 function Confirm({ title, body, action, danger, typed, sheet, onYes, onClose }) {
@@ -4882,11 +5544,11 @@ async function readByMachine(chunks, job, voice) {
 }
 //#endregion
 //#region web/ui/voicesetup.jsx
-var cur$3 = null;
-var subs$5 = /* @__PURE__ */ new Set();
+var cur$4 = null;
+var subs$6 = /* @__PURE__ */ new Set();
 var show = (v) => {
-	cur$3 = v;
-	for (const f of subs$5) f();
+	cur$4 = v;
+	for (const f of subs$6) f();
 };
 function explainVoice(vs, { onDictate = null, onClose = null } = {}) {
 	show({
@@ -4923,20 +5585,20 @@ function VoiceSetup() {
 	const [, n] = d(0);
 	h(() => {
 		const f = () => n((x) => x + 1);
-		subs$5.add(f);
-		return () => subs$5.delete(f);
+		subs$6.add(f);
+		return () => subs$6.delete(f);
 	}, []);
-	if (!cur$3) return null;
-	const { vs, onDictate, onClose } = cur$3;
+	if (!cur$4) return null;
+	const { vs, onDictate, onClose } = cur$4;
 	const machine = vs.machine || t("vs.thisMachine");
 	const hear = vs.hear || {}, speak = vs.speak || null;
 	const close = () => {
-		const f = cur$3?.onClose;
+		const f = cur$4?.onClose;
 		show(null);
 		f?.();
 	};
 	const dictate = () => {
-		const f = cur$3?.onDictate;
+		const f = cur$4?.onDictate;
 		show(null);
 		f?.();
 	};
@@ -5136,16 +5798,29 @@ function SecretRequests() {
 	const part = useFleet().secrets;
 	return part ? /* @__PURE__ */ u(Requests, { part }) : null;
 }
-function SecretSettings({ part }) {
+var readable = (name) => {
+	const w = name.replace(/_+/g, " ").toLowerCase();
+	return w.charAt(0).toUpperCase() + w.slice(1);
+};
+var savedOn = (at) => {
+	const d = new Date(at);
+	return d.toLocaleDateString(locale(), {
+		month: "short",
+		day: "numeric",
+		...d.getFullYear() !== (/* @__PURE__ */ new Date()).getFullYear() ? { year: "numeric" } : {}
+	});
+};
+function SecretSettings({ part, plain = false }) {
 	const { data, error, reload } = usePoll(() => part.list(), 5e3, [part]);
 	const [forget, setForget] = d(null), [failed, setFailed] = d(false);
+	const shown = (r) => plain ? readable(r.name) : r.name;
 	return /* @__PURE__ */ u("section", {
 		class: "panel",
 		children: [
-			/* @__PURE__ */ u("h2", { children: t("secrets.title") }),
+			/* @__PURE__ */ u("h2", { children: t(plain ? "secrets.keys" : "secrets.title") }),
 			/* @__PURE__ */ u("p", {
 				class: "muted small",
-				children: t("secrets.scope")
+				children: t(plain ? "secrets.keysScope" : "secrets.scope")
 			}),
 			error || failed ? /* @__PURE__ */ u("p", {
 				class: "err",
@@ -5153,7 +5828,7 @@ function SecretSettings({ part }) {
 			}) : null,
 			data && !data.secrets?.length ? /* @__PURE__ */ u("p", {
 				class: "muted",
-				children: t("secrets.empty")
+				children: t(plain ? "secrets.keysEmpty" : "secrets.empty")
 			}) : null,
 			(data?.secrets || []).map((r) => /* @__PURE__ */ u("div", {
 				class: "row secret-row",
@@ -5161,31 +5836,31 @@ function SecretSettings({ part }) {
 					class: "grow",
 					children: [/* @__PURE__ */ u("b", {
 						class: "secret-name",
-						children: r.name
+						children: shown(r)
 					}), /* @__PURE__ */ u("p", {
 						class: "muted small secret-why",
-						children: [
+						children: plain ? t("secrets.keySaved", { when: savedOn(r.at) }) : /* @__PURE__ */ u(S$1, { children: [
 							t("secrets.asker", { session: r.sock ? `${r.sock}/${r.session}` : r.session }),
 							r.host_key ? ` · ${r.host}` : "",
 							" · ",
 							new Date(r.at).toLocaleString(locale())
-						]
+						] })
 					})]
 				}), /* @__PURE__ */ u(Btn, {
 					kind: "danger",
 					onClick: () => setForget(r),
 					children: t("secrets.forget")
 				})]
-			}, `${r.host_key || ""}/${r.name}`)),
+			}, `${r.host_key || ""}/${r.store || ""}/${r.name}`)),
 			forget ? /* @__PURE__ */ u(Confirm, {
-				title: t("secrets.forgetTitle", { name: forget.name }),
-				body: t("secrets.forgetHint"),
+				title: t("secrets.forgetTitle", { name: shown(forget) }),
+				body: t(plain ? "secrets.keyForgetHint" : "secrets.forgetHint"),
 				action: t("secrets.forget"),
 				danger: true,
 				onClose: () => setForget(null),
 				onYes: async () => {
 					try {
-						await part.forget(forget.name, forget.host_key);
+						await part.forget(forget.name, forget.host_key, forget.store);
 						setForget(null);
 						setFailed(false);
 						reload();
@@ -5475,15 +6150,15 @@ var MAX$1 = 80;
 var SETTLE = 400;
 var GIVE_UP = 2e3;
 var started = false;
-var cur$2 = null;
+var cur$3 = null;
 var here = "#/";
 var pending = null;
 var intent = null;
 var store$1 = /* @__PURE__ */ new Map();
 var restoring = null;
 var saveTimer = 0;
-var subs$4 = /* @__PURE__ */ new Set();
-var route = (to) => "/" + String(to ?? "").replace(/^#?\/?/, "");
+var subs$5 = /* @__PURE__ */ new Set();
+var route$1 = (to) => "/" + String(to ?? "").replace(/^#?\/?/, "");
 var newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 var stampOf = () => {
 	try {
@@ -5524,7 +6199,7 @@ var saveSoon = () => {
 	if (!saveTimer) saveTimer = setTimeout(flush, 300);
 };
 var nameOf = (el) => el?.classList?.contains("main") ? "main" : el?.dataset?.keepScroll || null;
-function where$2(el) {
+function where$3(el) {
 	const max = el.scrollHeight - el.clientHeight;
 	return {
 		top: Math.round(el.scrollTop),
@@ -5534,8 +6209,8 @@ function where$2(el) {
 function onScroll(e) {
 	const el = e.target;
 	const name = nameOf(el);
-	if (!name || !cur$2) return;
-	rec(cur$2.id).scroll[name] = where$2(el);
+	if (!name || !cur$3) return;
+	rec(cur$3.id).scroll[name] = where$3(el);
 	saveSoon();
 }
 var stopRestore = () => {
@@ -5576,8 +6251,8 @@ function restore(want) {
 			return;
 		}
 		restoring = null;
-		if (!cur$2) return;
-		for (const name of Object.keys(targets)) if (els[name]) rec(cur$2.id).scroll[name] = where$2(els[name]);
+		if (!cur$3) return;
+		for (const name of Object.keys(targets)) if (els[name]) rec(cur$3.id).scroll[name] = where$3(els[name]);
 		saveSoon();
 	};
 	requestAnimationFrame(step);
@@ -5593,13 +6268,13 @@ function startHistory() {
 	} catch {
 		store$1 = /* @__PURE__ */ new Map();
 	}
-	cur$2 = stampOf();
-	if (!cur$2) {
-		cur$2 = {
+	cur$3 = stampOf();
+	if (!cur$3) {
+		cur$3 = {
 			id: newId(),
 			from: null
 		};
-		stamp(cur$2);
+		stamp(cur$3);
 	}
 	here = location.hash || "#/";
 	addEventListener("scroll", onScroll, true);
@@ -5610,31 +6285,31 @@ function startHistory() {
 		"keydown"
 	]) addEventListener(ev, stopRestore, true);
 	addEventListener("pagehide", flush);
-	restore({ ...store$1.get(cur$2.id)?.scroll || {} });
+	restore({ ...store$1.get(cur$3.id)?.scroll || {} });
 }
 function arrive() {
 	if (!started) return startHistory();
 	if ((location.hash || "#/") === here) return;
 	const st = stampOf();
-	if (st) cur$2 = st;
+	if (st) cur$3 = st;
 	else {
-		cur$2 = {
+		cur$3 = {
 			id: newId(),
 			from: here
 		};
-		stamp(cur$2);
+		stamp(cur$3);
 	}
-	const fresh = cur$2.id === pending;
+	const fresh = cur$3.id === pending;
 	pending = null;
 	here = location.hash || "#/";
-	for (const f of subs$4) f();
-	restore(fresh ? {} : { ...store$1.get(cur$2.id)?.scroll || {} });
+	for (const f of subs$5) f();
+	restore(fresh ? {} : { ...store$1.get(cur$3.id)?.scroll || {} });
 }
 function go$1(to, { replace = false } = {}) {
 	startHistory();
-	const h = "#" + route(to);
+	const h = "#" + route$1(to);
 	if (h === (location.hash || "#/")) return;
-	const now = stampOf() || cur$2;
+	const now = stampOf() || cur$3;
 	const st = {
 		id: newId(),
 		from: replace ? now?.from ?? null : location.hash || "#/"
@@ -5646,12 +6321,12 @@ function go$1(to, { replace = false } = {}) {
 	pending = st.id;
 }
 function backTo(parent) {
-	const from = (stampOf() || cur$2)?.from;
-	return route(from != null ? from : parent);
+	const from = (stampOf() || cur$3)?.from;
+	return route$1(from != null ? from : parent);
 }
 function back(parent) {
 	startHistory();
-	if ((stampOf() || cur$2)?.from != null) history.back();
+	if ((stampOf() || cur$3)?.from != null) history.back();
 	else go$1(parent, { replace: true });
 	intent = "back";
 }
@@ -5660,21 +6335,21 @@ function intentOf() {
 	intent = null;
 	if (i) return i;
 	const st = stampOf();
-	if (st && cur$2 && st.id !== cur$2.id && (location.hash || "#/") === cur$2.from) return "back";
+	if (st && cur$3 && st.id !== cur$3.id && (location.hash || "#/") === cur$3.from) return "back";
 	return "new";
 }
 function kept$2(key, initial) {
-	const v = cur$2 ? store$1.get(cur$2.id)?.state?.[key] : void 0;
+	const v = cur$3 ? store$1.get(cur$3.id)?.state?.[key] : void 0;
 	return v === void 0 ? initial : v;
 }
 function setKept(key, value) {
-	if (!cur$2) return;
-	rec(cur$2.id).state[key] = value;
+	if (!cur$3) return;
+	rec(cur$3.id).state[key] = value;
 	saveSoon();
 }
 function onEntry(f) {
-	subs$4.add(f);
-	return () => subs$4.delete(f);
+	subs$5.add(f);
+	return () => subs$5.delete(f);
 }
 //#endregion
 //#region web/ui/shell.jsx
@@ -5805,7 +6480,7 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
 		]
 	});
 }
-function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote }) {
+function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote, lean = false }) {
 	const [q, setQ] = d("");
 	const [folds, toggle] = useFolds();
 	const list = (projects || []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.counts.need_you - a.counts.need_you || b.counts.total - a.counts.total || a.name.localeCompare(b.name));
@@ -5823,7 +6498,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 						class: "brand",
 						children: [/* @__PURE__ */ u(Logo, {}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), /* @__PURE__ */ u("small", { children: sub })] })]
 					}),
-					/* @__PURE__ */ u(NavLink, {
+					lean ? null : /* @__PURE__ */ u(NavLink, {
 						to: "/",
 						active: route.view === "home",
 						onClick: onClose,
@@ -5838,7 +6513,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 							}) : null
 						]
 					}),
-					/* @__PURE__ */ u(NavLink, {
+					lean ? null : /* @__PURE__ */ u(NavLink, {
 						to: "/map",
 						active: route.view === "map",
 						onClick: onClose,
@@ -5848,8 +6523,8 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 							t("nav.map")
 						]
 					}),
-					nav ? nav(onClose) : null,
-					/* @__PURE__ */ u("div", {
+					nav ? nav(onClose, open) : null,
+					lean ? null : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
 						class: "side-sec",
 						children: [
 							/* @__PURE__ */ u("span", { children: t("nav.projects") }),
@@ -5879,8 +6554,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 								}
 							})
 						]
-					}),
-					/* @__PURE__ */ u("div", {
+					}), /* @__PURE__ */ u("div", {
 						class: "side-list",
 						children: [projects == null ? /* @__PURE__ */ u(Skeleton, {
 							shape: "lines",
@@ -5923,7 +6597,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 								}) : null
 							]
 						}, p.name)) : null] }, n || "one")) : null] }, h ? `h:${h.key}` : "all"))]
-					})
+					})] })
 				]
 			}),
 			below,
@@ -5931,7 +6605,8 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		]
 	});
 }
-function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, class: extra = "", children }) {
+var MenuOpen = X(null);
+function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, lean = false, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
 	h(() => {
@@ -5977,10 +6652,11 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge
 					})
 				]
 			}),
-			menu ? /* @__PURE__ */ u("div", {
-				class: "side-scrim",
-				onClick: close
-			}) : null,
+			/* @__PURE__ */ u("div", {
+				class: `side-scrim${menu ? " open" : ""}`,
+				onClick: close,
+				"aria-hidden": "true"
+			}),
 			/* @__PURE__ */ u(Sidebar, {
 				name,
 				sub,
@@ -5992,11 +6668,15 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge
 				nav,
 				below,
 				foot,
-				listNote
+				listNote,
+				lean
 			}),
 			/* @__PURE__ */ u("main", {
 				class: "main",
-				children: [banner, children]
+				children: [banner, /* @__PURE__ */ u(MenuOpen.Provider, {
+					value: open,
+					children
+				})]
 			}),
 			after,
 			/* @__PURE__ */ u(DeskKeys, {
@@ -8365,17 +9045,17 @@ var S = {
 	pause: PAUSES[store.get("pause", "normal")] ? store.get("pause", "normal") : "normal",
 	vs: null
 };
-var subs$3 = /* @__PURE__ */ new Set();
+var subs$4 = /* @__PURE__ */ new Set();
 function set(patch) {
 	Object.assign(S, patch);
-	for (const f of subs$3) f();
+	for (const f of subs$4) f();
 }
 function useAgent() {
 	const [, tick] = d(0);
 	h(() => {
 		const f = () => tick((x) => x + 1);
-		subs$3.add(f);
-		return () => subs$3.delete(f);
+		subs$4.add(f);
+		return () => subs$4.delete(f);
 	}, []);
 	return S;
 }
@@ -10281,24 +10961,24 @@ function useTranscript(fleet, project, name, live) {
 }
 //#endregion
 //#region web/ui/chatvoice.js
-var cur$1 = "";
-var subs$2 = /* @__PURE__ */ new Set();
+var cur$2 = "";
+var subs$3 = /* @__PURE__ */ new Set();
 var note = (id) => {
-	cur$1 = id;
-	for (const f of subs$2) f();
+	cur$2 = id;
+	for (const f of subs$3) f();
 };
 function useReading() {
 	const [, n] = d(0);
 	h(() => {
 		const f = () => n((x) => x + 1);
-		subs$2.add(f);
-		return () => subs$2.delete(f);
+		subs$3.add(f);
+		return () => subs$3.delete(f);
 	}, []);
-	return cur$1;
+	return cur$2;
 }
 var takeover = null;
 function toggleRead(id, md) {
-	if (cur$1 === id) {
+	if (cur$2 === id) {
 		stopSpeaking();
 		note("");
 		return;
@@ -10308,11 +10988,11 @@ function toggleRead(id, md) {
 	unlockSpeech();
 	note(id);
 	speak(md, () => {
-		if (cur$1 === id) note("");
+		if (cur$2 === id) note("");
 	}, S.voice);
 }
 function stopRead(scope) {
-	if (cur$1 && cur$1.startsWith(scope)) {
+	if (cur$2 && cur$2.startsWith(scope)) {
 		stopSpeaking();
 		note("");
 	}
@@ -10352,7 +11032,7 @@ function useSpeakMode({ scope, send, page, status }) {
 		}
 		if (r.phase === "speaking") {
 			stopSpeaking();
-			if (cur$1.startsWith(scope)) note("");
+			if (cur$2.startsWith(scope)) note("");
 		}
 		if (takeover?.owner === R) takeover = null;
 		go("off");
@@ -10424,7 +11104,7 @@ function useSpeakMode({ scope, send, page, status }) {
 		const id = `${scope}:speak`;
 		note(id);
 		speak(a.text, () => {
-			if (cur$1 === id) note("");
+			if (cur$2 === id) note("");
 			if (live(g)) listen(g);
 		}, S.voice);
 	}, [
@@ -10467,7 +11147,7 @@ var drafts = null;
 var lost = /* @__PURE__ */ new Map();
 var kept$1 = /* @__PURE__ */ new Map();
 var draftKey = (project, session) => `${project || ""}\x1f${session || ""}`;
-function load$2() {
+function load$3() {
 	if (drafts) return drafts;
 	drafts = /* @__PURE__ */ new Map();
 	try {
@@ -10487,18 +11167,18 @@ function persist() {
 	} catch {}
 }
 function draftText(key) {
-	const d = load$2().get(key);
+	const d = load$3().get(key);
 	return d ? d.text : "";
 }
 function draftFiles(key) {
 	return kept$1.get(key) || [];
 }
 function lostFiles(key) {
-	load$2();
+	load$3();
 	return lost.get(key) || 0;
 }
 function keepDraft(key, text, files = draftFiles(key)) {
-	const m = load$2();
+	const m = load$3();
 	if (files.length) kept$1.set(key, files);
 	else kept$1.delete(key);
 	const n = files.filter((f) => f.state !== "err").length;
@@ -10522,13 +11202,13 @@ function sentDraft(key) {
 var LS$1 = "gfw.outbox";
 var DAYS = 30;
 var box = null;
-var subs$1 = /* @__PURE__ */ new Set();
+var subs$2 = /* @__PURE__ */ new Set();
 var chains = /* @__PURE__ */ new Map();
 var aliases = /* @__PURE__ */ new Map();
 var noted = /* @__PURE__ */ new Set();
 var NONE = [];
 var norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
-function load$1() {
+function load$2() {
 	if (box) return box;
 	box = /* @__PURE__ */ new Map();
 	try {
@@ -10551,18 +11231,18 @@ function changed() {
 	try {
 		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(box)));
 	} catch {}
-	for (const f of [...subs$1]) f();
+	for (const f of [...subs$2]) f();
 }
 function put(key, list) {
-	if (list.length) load$1().set(key, list);
-	else load$1().delete(key);
+	if (list.length) load$2().set(key, list);
+	else load$2().delete(key);
 	changed();
 }
-var outbox = (key) => load$1().get(key) || NONE;
+var outbox = (key) => load$2().get(key) || NONE;
 var wasNote = (id) => noted.has(id);
 function onOutbox(f) {
-	subs$1.add(f);
-	return () => subs$1.delete(f);
+	subs$2.add(f);
+	return () => subs$2.delete(f);
 }
 var patch = (key, id, fields) => put(key, outbox(key).map((i) => i.id === id ? {
 	...i,
@@ -11546,6 +12226,32 @@ function ReadBtn({ on, onClick }) {
 		children: /* @__PURE__ */ u(Icon, { name: on ? "stop" : "play" })
 	});
 }
+function Said({ k, mine = false, who, ts, readKey = null, text = "", enter = null, box = null, children }) {
+	const reading = useReading();
+	return /* @__PURE__ */ u("div", {
+		ref: box,
+		"data-k": k,
+		class: `msg ${mine ? "me" : "ai"}${enter != null ? " enter" : ""}`,
+		style: enter != null ? { "--i": enter } : void 0,
+		children: [/* @__PURE__ */ u("div", {
+			class: "who",
+			children: [
+				who,
+				/* @__PURE__ */ u("span", {
+					class: "when",
+					children: sinceTs(ts)
+				}),
+				readKey ? /* @__PURE__ */ u(ReadBtn, {
+					on: reading === readKey,
+					onClick: () => toggleRead(readKey, text)
+				}) : null
+			]
+		}), /* @__PURE__ */ u("div", {
+			class: "bubble",
+			children
+		})]
+	});
+}
 function Terminal({ pane }) {
 	const ref = A(null);
 	const stick = A(true);
@@ -11617,7 +12323,7 @@ var noteMark = () => /* @__PURE__ */ u("span", {
 		label: t("chat.voiceNote")
 	})
 });
-function mine(item, who, onRetry, onView) {
+function mine(item, who, onRetry, onView, hold = true) {
 	const failed = item.state === "failed";
 	const unheard = item.voice && !item.message;
 	return /* @__PURE__ */ u("div", {
@@ -11641,11 +12347,11 @@ function mine(item, who, onRetry, onView) {
 					class: "when",
 					children: item.state === "sending" ? t(unheard ? "chat.noteHearing" : "sess.sending") : sinceTs(Math.floor(item.at / 1e3))
 				})
-			] }), /* @__PURE__ */ u("span", {
+			] }), hold ? /* @__PURE__ */ u("span", {
 				class: "read-btn hold",
 				"aria-hidden": "true",
 				children: /* @__PURE__ */ u(Icon, { name: "play" })
-			})]
+			}) : null]
 		}), /* @__PURE__ */ u("div", {
 			class: "bubble",
 			children: unheard ? /* @__PURE__ */ u("p", {
@@ -11725,7 +12431,7 @@ function dropKeyboard(e) {
 	const f = document.activeElement;
 	if (f?.matches?.("textarea, input")) f.blur();
 }
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView }) {
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView, speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
 	const author = useSlot("author");
 	const reading = useReading();
 	const ref = A(null);
@@ -11735,8 +12441,29 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	const reader = A(null);
 	const swipe = A(null);
 	const msgs = page.messages || [];
-	const rows = keyed(msgs);
-	const { waiting, confirmed, alias } = reconcile(boxKey, rows, queued);
+	const quiet = /* @__PURE__ */ new Set();
+	if (simple && cards && cards.length) {
+		const all = keyed(msgs);
+		for (const c of cards) {
+			if (c.event || c.goesOn) continue;
+			const at = all.findLastIndex(([, m]) => m.role === "tools" && (m.tools || []).some((x) => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
+			for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== "user"; j++) if (all[j][1].role === "assistant") quiet.add(all[j][0]);
+		}
+	}
+	const events = /* @__PURE__ */ new Map();
+	if (eventOf) {
+		const all = keyed(msgs);
+		let next = null;
+		for (let i = all.length - 1; i >= 0; i--) {
+			const [k, m] = all[i];
+			if (m.role === "tools") continue;
+			const e = eventOf(m, next);
+			if (e !== void 0) events.set(k, e);
+			next = m;
+		}
+	}
+	const all = keyed(msgs);
+	const { waiting, confirmed, alias } = reconcile(boxKey, all, queued);
 	_(() => {
 		settle(boxKey, confirmed);
 	});
@@ -11745,10 +12472,29 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		const id = alias.get(k);
 		return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? " enter" : "";
 	};
+	const who = author({ role: "user" }) || (speaker ? t("sess.you") : t("sess.instruction"));
+	const rows = all.filter(([k, m]) => !(simple && m.role === "tools") && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
+	const pend = hideMsg ? queued.filter((q) => !hideMsg({
+		role: "user",
+		text: q.text,
+		ts: Date.now() / 1e3
+	})) : queued;
+	const extra = (cards || []).filter((c) => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+	const items = [];
+	let ci = 0;
+	for (const [k, m] of rows) {
+		while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+		items.push({
+			k,
+			m
+		});
+	}
+	while (ci < extra.length) items.push({ card: extra[ci++] });
 	const seen = A(null), arrived = A(/* @__PURE__ */ new Map()), answered = A(0);
 	const now = Date.now();
+	const itemKey = (it) => it.card ? `card:${it.card.key}` : it.k;
 	if (!loading) {
-		const keys = rows.map(([k]) => k);
+		const keys = items.map(itemKey);
 		if (!seen.current) seen.current = new Set(keys);
 		else {
 			let below = -1;
@@ -11764,7 +12510,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					at: now,
 					i: n++
 				});
-				if (rows[i][1].role !== "user") answered.current = now;
+				if (items[i].card || items[i].m.role !== "user") answered.current = now;
 			});
 		}
 	}
@@ -11776,8 +12522,9 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		}
 		return a || null;
 	};
-	const lastRole = rows.length ? rows[rows.length - 1][1].role : "";
-	const answerLast = lastRole && lastRole !== "user" && !waiting.length && !queued.length;
+	const lastOne = items[items.length - 1];
+	const lastRole = !lastOne ? "" : lastOne.card ? "card" : lastOne.m.role;
+	const answerLast = lastRole && lastRole !== "user" && !waiting.length && !pend.length;
 	const [ship, setShip] = d(thinking ? "on" : "off");
 	const endedAt = A(0);
 	h(() => {
@@ -11805,7 +12552,6 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		answered.current,
 		ship
 	]);
-	const who = author({ role: "user" }) || t("sess.instruction");
 	const anchors = A(/* @__PURE__ */ new Map());
 	const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : "";
 	const after = /* @__PURE__ */ new Map(), atEnd = [];
@@ -11815,7 +12561,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...after.get(a) || [], it]);
 		else atEnd.push(it);
 	}
-	const last = rows.length ? rows[rows.length - 1][0] : "";
+	const lastItem = items[items.length - 1];
+	const last = !lastItem ? "" : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ""}` : lastItem.k;
 	const toEnd = (n) => {
 		n.scrollTop = n.scrollHeight;
 		ours.current = n.scrollTop;
@@ -11833,7 +12580,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 	h(() => {
 		const n = ref.current;
 		if (n && stick.current) toEnd(n);
-	}, [last, queued.length]);
+	}, [last, pend.length]);
 	h(() => {
 		const n = ref.current;
 		if (!sent || !n) return;
@@ -11957,16 +12704,31 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 					},
 					children: t("sess.older")
 				})]
-			}) : null : msgs.length ? /* @__PURE__ */ u("p", {
+			}) : null : msgs.length || prelude || simple ? /* @__PURE__ */ u("p", {
 				class: "start muted center",
 				children: t("chat.start")
 			}) : null,
-			!msgs.length && !waiting.length && !loading ? /* @__PURE__ */ u("p", {
+			page.next_before ? null : prelude,
+			!msgs.length && !waiting.length && !loading && !prelude && !extra.length && !simple ? /* @__PURE__ */ u("p", {
 				class: "muted center",
 				children: t("sess.noMsgs")
 			}) : null,
 			[
-				...rows.map(([k, m]) => {
+				...items.map(({ k, m, card }) => {
+					if (card) {
+						const a = arrival(`card:${card.key}`), n = card.node;
+						const node = !a ? n : typeof n.type === "string" ? W(n, {
+							class: `${n.props.class || ""} enter`,
+							style: { "--i": a.i }
+						}) : W(n, { enter: a.i });
+						return [/* @__PURE__ */ u(S$1, { children: node }, `card:${card.key}`)];
+					}
+					if (events.has(k)) return [/* @__PURE__ */ u("p", {
+						"data-k": k,
+						class: `start event muted center${arrival(k) ? " enter" : ""}`,
+						style: arrival(k) ? { "--i": arrival(k).i } : void 0,
+						children: events.get(k)
+					}, k)];
 					if (m.role === "tools") {
 						const tools = m.tools || [];
 						const names = [...new Set(tools.map((x) => x.name))];
@@ -11999,12 +12761,12 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						children: [/* @__PURE__ */ u("div", {
 							class: "who",
 							children: [
-								m.role === "user" ? /* @__PURE__ */ u(S$1, { children: [author(m) || t("sess.instruction"), wasNote(keyOf(k)) ? noteMark() : null] }) : "Claude",
+								m.role === "user" ? /* @__PURE__ */ u(S$1, { children: [author(m) || (speaker ? t("sess.you") : t("sess.instruction")), wasNote(keyOf(k)) ? noteMark() : null] }) : speaker || "Claude",
 								/* @__PURE__ */ u("span", {
 									class: "when",
 									children: sinceTs(m.ts)
 								}),
-								/* @__PURE__ */ u(ReadBtn, {
+								simple ? null : /* @__PURE__ */ u(ReadBtn, {
 									on: reading === `${scope}:${k}`,
 									onClick: () => toggleRead(`${scope}:${k}`, m.role === "user" ? shownText(m.text) : m.text)
 								})
@@ -12015,15 +12777,15 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						})]
 					}, keyOf(k));
 					const own = after.get(keyOf(k));
-					return own ? [row, ...own.map((it) => mine(it, who, onRetry, onView))] : [row];
+					return own ? [row, ...own.map((it) => mine(it, who, onRetry, onView, !simple))] : [row];
 				}).flat(),
-				...queued.map((q, i) => {
+				...pend.map((q, i) => {
 					const k = `q:${q.at}:${String(q.text || "").replace(/\s+/g, " ").trim()}`;
 					return /* @__PURE__ */ u("div", {
 						class: "msg me pending",
 						children: [/* @__PURE__ */ u("div", {
 							class: "who",
-							children: [t("sess.queuedMsg"), /* @__PURE__ */ u("span", {
+							children: [t("sess.queuedMsg"), simple ? null : /* @__PURE__ */ u("span", {
 								class: "read-btn hold",
 								"aria-hidden": "true",
 								children: /* @__PURE__ */ u(Icon, { name: "play" })
@@ -12034,7 +12796,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 						})]
 					}, alias.get(k) || `q${i}`);
 				}),
-				...atEnd.map((it) => mine(it, who, onRetry, onView))
+				...atEnd.map((it) => mine(it, who, onRetry, onView, !simple))
 			],
 			/* @__PURE__ */ u(Thinking, {
 				ship,
@@ -12043,6 +12805,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 		]
 	});
 }
+var NO_PAGE = { messages: [] };
 var STATE_KEY = {
 	listening: "chat.speakListening",
 	hearing: "chat.speakHearing",
@@ -12372,7 +13135,37 @@ function Act({ kind = "", icon, word, title, ...rest }) {
 		})
 	});
 }
-function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null }) {
+function useFitted(ref, options) {
+	const [n, setN] = d(0);
+	const key = options.join("");
+	_(() => {
+		const el = ref.current;
+		if (!el || typeof getComputedStyle !== "function") return void 0;
+		const ctx = document.createElement("canvas").getContext?.("2d");
+		if (!ctx) return void 0;
+		let live = true;
+		const fit = () => {
+			if (!live) return;
+			const cs = getComputedStyle(el);
+			const room = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+			if (!(room > 0)) return;
+			ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+			if ("letterSpacing" in ctx) ctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+			const i = options.findIndex((o) => ctx.measureText(o).width <= room);
+			setN(i < 0 ? options.length - 1 : i);
+		};
+		fit();
+		document.fonts?.ready?.then(fit);
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+		ro?.observe(el);
+		return () => {
+			live = false;
+			ro?.disconnect();
+		};
+	}, [key]);
+	return options[Math.min(n, options.length - 1)];
+}
+function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null }) {
 	const fleet = useFleet();
 	const ownerPicker = useSlot("ownerPicker"), presence = useSlot("presence");
 	const [tab, setTab] = d("chat");
@@ -12418,6 +13211,8 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	const picker = A(null);
 	const typing = A(!!draft);
 	const composer = A(null);
+	const who = { name: speaker || name };
+	const hint = useFitted(composer, embedded || !finePointer() ? [t("sess.writeToShort", who), t("sess.writeMin")] : [t("sess.writeTo", who)]);
 	const sel = A(null);
 	const attachFrom = A(null);
 	const putCaret = A(null);
@@ -12799,7 +13594,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	return /* @__PURE__ */ u("section", {
 		class: "session",
 		children: [
-			/* @__PURE__ */ u("header", {
+			simple ? null : /* @__PURE__ */ u("header", {
 				class: `sess-head${embedded ? " embedded" : ""}`,
 				children: [
 					embedded ? null : /* @__PURE__ */ u(BackLink, { parent: `/p/${encodeURIComponent(project)}` }),
@@ -13134,7 +13929,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 												t("sess.unsched")
 											]
 										}) : null,
-										card && !card.lead ? /* @__PURE__ */ u("button", {
+										card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
 											onClick: () => {
 												setMenu(false);
 												setRename(name);
@@ -13148,7 +13943,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 											},
 											children: t("sess.stopMenu")
 										}) : null,
-										card && !card.lead ? /* @__PURE__ */ u("button", {
+										card && !card.lead && !keepName ? /* @__PURE__ */ u("button", {
 											class: "danger",
 											onClick: () => {
 												setMenu(false);
@@ -13226,7 +14021,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 					children: t("sess.requestReadonly")
 				}) : null]
 			}) : null,
-			/* @__PURE__ */ u("div", {
+			simple ? null : /* @__PURE__ */ u("div", {
 				class: "tabs",
 				role: "tablist",
 				children: [
@@ -13257,9 +14052,9 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				kind: tool,
 				quiet,
 				onUnavailable: embedded ? () => setLocalTool(null) : null
-			}, tool) : tab === "chat" ? !tr.page && !pending.length ? /* @__PURE__ */ u(ChatLoading, { load: tr.load }) : /* @__PURE__ */ u(Chat, {
+			}, tool) : tab === "chat" ? !tr.page && !pending.length && !prelude ? /* @__PURE__ */ u(ChatLoading, { load: tr.load }) : /* @__PURE__ */ u(Chat, {
 				scope,
-				page: tr.page || {},
+				page: tr.page || NO_PAGE,
 				loading: !tr.page,
 				queued: tr.page?.queued || [],
 				older: tr.older,
@@ -13270,7 +14065,13 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 				box: dkey,
 				thinking,
 				onRetry: resend,
-				onView: setViewing
+				onView: setViewing,
+				speaker,
+				prelude,
+				simple,
+				cards,
+				hideMsg,
+				eventOf
 			}) : /* @__PURE__ */ u(Terminal, { pane: pane.data?.pane ?? null }),
 			!tool && /* @__PURE__ */ u("form", {
 				class: `composer${drag ? " drag" : ""}`,
@@ -13399,7 +14200,7 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 									ref: composer,
 									rows: embedded ? 1 : 2,
 									value: draft,
-									placeholder: drag ? t("sess.drop") : embedded || !finePointer() ? t("sess.writeToShort", { name }) : t("sess.writeTo", { name }),
+									placeholder: drag ? t("sess.drop") : hint,
 									onFocus: () => setComposerFocused(true),
 									onBlur: () => {
 										noteSel();
@@ -14435,7 +15236,7 @@ function NewSession({ project, free, preset, onClose, onDone }) {
 }
 //#endregion
 //#region web/ui/map.jsx
-var shipState = (s) => s === "working" ? "acting" : s === "need-you" ? "thinking" : s === "starting" ? "sending" : "idle";
+var shipState$1 = (s) => s === "working" ? "acting" : s === "need-you" ? "thinking" : s === "starting" ? "sending" : "idle";
 var WORD = (s) => (STATUS[s] || STATUS.unknown).label.toLowerCase();
 function FleetMap({ projects }) {
 	const { go } = useFleet();
@@ -14625,7 +15426,7 @@ function FleetMap({ projects }) {
 								}) : null,
 								/* @__PURE__ */ u(GhostShip, {
 									size: 64,
-									state: fs ? shipState(fs.status) : "idle"
+									state: fs ? shipState$1(fs.status) : "idle"
 								}),
 								/* @__PURE__ */ u("span", { class: "ghost-beam" })
 							]
@@ -14964,28 +15765,237 @@ var saved = () => {
 		return null;
 	}
 };
-var cur = saved() || pickLang(typeof navigator !== "undefined" ? navigator.language : "");
-setLangSource(() => cur);
-if (typeof document !== "undefined") document.documentElement.lang = cur;
-var subs = /* @__PURE__ */ new Set();
+var cur$1 = saved() || pickLang(typeof navigator !== "undefined" ? navigator.language : "");
+setLangSource(() => cur$1);
+if (typeof document !== "undefined") document.documentElement.lang = cur$1;
+var subs$1 = /* @__PURE__ */ new Set();
 function setLang(l) {
 	const v = normLang(l);
 	if (!v) return;
 	try {
 		localStorage.setItem(KEY$1, v);
 	} catch {}
-	if (v === cur) return;
-	cur = v;
+	if (v === cur$1) return;
+	cur$1 = v;
 	if (typeof document !== "undefined") document.documentElement.lang = v;
-	for (const f of subs) f(v);
+	for (const f of subs$1) f(v);
 }
 function useLang() {
-	const [l, setL] = d(cur);
+	const [l, setL] = d(cur$1);
 	h(() => {
-		subs.add(setL);
-		return () => subs.delete(setL);
+		subs$1.add(setL);
+		return () => subs$1.delete(setL);
 	}, []);
 	return l;
+}
+//#endregion
+//#region web/ui/gate.jsx
+function LangToggle({ onPick }) {
+	const cur = lang();
+	return /* @__PURE__ */ u("div", {
+		class: "lang-toggle",
+		role: "group",
+		"aria-label": t("settings.language"),
+		children: LANGS.map((l) => /* @__PURE__ */ u("button", {
+			type: "button",
+			class: l === cur ? "on" : "",
+			"aria-pressed": l === cur,
+			onClick: () => {
+				setLang(l);
+				onPick?.(l);
+			},
+			children: l.toUpperCase()
+		}, l))
+	});
+}
+function Gate({ name, sub, top, children }) {
+	return /* @__PURE__ */ u("div", {
+		class: "auth",
+		children: /* @__PURE__ */ u("div", {
+			class: "auth-card",
+			children: [
+				top,
+				/* @__PURE__ */ u(Harbor, {}),
+				/* @__PURE__ */ u("div", {
+					class: "brand big",
+					children: [/* @__PURE__ */ u(Logo, { size: 44 }), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), sub ? /* @__PURE__ */ u("small", { children: sub }) : null] })]
+				}),
+				children
+			]
+		})
+	});
+}
+//#endregion
+//#region web/ui/mode.jsx
+var MODES = ["ghostfleet", "ghosts"];
+var offersMode = (fleet) => !fleet.fixedMode && typeof fleet.uiMode === "function" && typeof fleet.setUiMode === "function" && typeof fleet.ghosts === "function";
+var cur = {
+	state: "idle",
+	mode: null
+};
+var subs = /* @__PURE__ */ new Set();
+var emit = (next) => {
+	cur = next;
+	for (const f of subs) f(cur);
+};
+async function load$1(fleet) {
+	emit({
+		state: "loading",
+		mode: null
+	});
+	if (MODES.includes(fleet.fixedMode)) return emit({
+		state: "ready",
+		mode: fleet.fixedMode
+	});
+	if (!offersMode(fleet)) return emit({
+		state: "ready",
+		mode: "ghostfleet"
+	});
+	try {
+		const r = await fleet.uiMode();
+		const m = r && typeof r === "object" ? r.mode : r;
+		emit({
+			state: "ready",
+			mode: MODES.includes(m) ? m : r && r.ask === true ? null : "ghostfleet"
+		});
+	} catch {
+		emit({
+			state: "ready",
+			mode: "ghostfleet",
+			unread: true
+		});
+	}
+}
+function useUiMode(fleet) {
+	const [v, setV] = d(cur);
+	h(() => {
+		subs.add(setV);
+		if (cur.state === "idle") load$1(fleet);
+		else setV(cur);
+		return () => {
+			subs.delete(setV);
+		};
+	}, []);
+	return v;
+}
+async function chooseMode(fleet, mode) {
+	if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}'`);
+	await fleet.setUiMode(mode);
+	emit({
+		state: "ready",
+		mode
+	});
+}
+function resetUiMode() {
+	cur = {
+		state: "idle",
+		mode: null
+	};
+}
+function ModeChooser({ name, sub, fleet }) {
+	const [busy, setBusy] = d(null);
+	const [err, setErr] = d("");
+	const pick = async (m) => {
+		setBusy(m);
+		setErr("");
+		try {
+			await chooseMode(fleet, m);
+		} catch (e) {
+			setErr(e.message || String(e));
+			setBusy(null);
+		}
+	};
+	return /* @__PURE__ */ u(Gate, {
+		name,
+		sub,
+		top: /* @__PURE__ */ u(LangToggle, {}),
+		children: /* @__PURE__ */ u("div", {
+			class: "mode-pick",
+			children: [
+				/* @__PURE__ */ u("h1", { children: t("mode.title") }),
+				/* @__PURE__ */ u("div", {
+					class: "mode-opts",
+					role: "group",
+					"aria-label": t("mode.title"),
+					"data-hick": "equal",
+					children: [/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "mode-opt",
+						onClick: () => pick("ghostfleet"),
+						disabled: !!busy,
+						"aria-busy": busy === "ghostfleet" ? "true" : void 0,
+						children: [
+							/* @__PURE__ */ u("span", {
+								class: "mode-pic",
+								"aria-hidden": "true",
+								children: [
+									/* @__PURE__ */ u(Ship, {
+										state: "work",
+										size: 30
+									}),
+									/* @__PURE__ */ u(Ship, {
+										state: "wait",
+										size: 30
+									}),
+									/* @__PURE__ */ u(Ship, {
+										state: "done",
+										size: 30
+									})
+								]
+							}),
+							/* @__PURE__ */ u("b", { children: t("mode.ghostfleet") }),
+							/* @__PURE__ */ u("span", {
+								class: "muted",
+								children: t("mode.ghostfleetBody")
+							})
+						]
+					}), /* @__PURE__ */ u("button", {
+						type: "button",
+						class: "mode-opt",
+						onClick: () => pick("ghosts"),
+						disabled: !!busy,
+						"aria-busy": busy === "ghosts" ? "true" : void 0,
+						children: [
+							/* @__PURE__ */ u("span", {
+								class: "mode-pic",
+								"aria-hidden": "true",
+								children: [
+									/* @__PURE__ */ u(Ship, {
+										state: "done",
+										size: 30,
+										hull: "teal"
+									}),
+									/* @__PURE__ */ u(Ship, {
+										state: "work",
+										size: 30,
+										hull: "yellow"
+									}),
+									/* @__PURE__ */ u(Ship, {
+										state: "idle",
+										size: 30,
+										hull: "red"
+									})
+								]
+							}),
+							/* @__PURE__ */ u("b", { children: t("mode.ghosts") }),
+							/* @__PURE__ */ u("span", {
+								class: "muted",
+								children: t("mode.ghostsBody")
+							})
+						]
+					})]
+				}),
+				err ? /* @__PURE__ */ u("p", {
+					class: "err",
+					role: "alert",
+					children: err
+				}) : /* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: t("mode.later")
+				})
+			]
+		})
+	});
 }
 //#endregion
 //#region web/ui/views.jsx
@@ -15373,6 +16383,45 @@ function Device({ part }) {
 		]
 	});
 }
+function AppMode({ fleet }) {
+	const ui = useUiMode(fleet);
+	const [busy, setBusy] = d(false);
+	const pick = async (m) => {
+		if (m === ui.mode || busy) return;
+		setBusy(true);
+		try {
+			await chooseMode(fleet, m);
+		} catch (e) {
+			toast(e.message || String(e), "bad");
+		} finally {
+			setBusy(false);
+		}
+	};
+	return /* @__PURE__ */ u("section", {
+		class: "panel",
+		children: [
+			/* @__PURE__ */ u("h2", { children: t("settings.appMode") }),
+			/* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: t("settings.appModeHint")
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "seg",
+				role: "radiogroup",
+				"aria-label": t("settings.appMode"),
+				children: MODES.map((m) => /* @__PURE__ */ u("button", {
+					type: "button",
+					role: "radio",
+					"aria-checked": ui.mode === m,
+					class: ui.mode === m ? "on" : "",
+					disabled: busy,
+					onClick: () => pick(m),
+					children: t(`mode.${m}`)
+				}, m))
+			})
+		]
+	});
+}
 var editable = (n) => !!n?.closest?.("input, textarea, select, [contenteditable]");
 function SettingsIndex({ body }) {
 	const [secs, setSecs] = d([]);
@@ -15489,56 +16538,67 @@ function Settings() {
 	const fleet = useFleet();
 	const s = fleet.settings || {};
 	const people = useSlot("settingsPeople");
+	const only = useUiMode(fleet).mode === "ghosts";
 	const body = A(null);
 	return /* @__PURE__ */ u("div", {
 		class: "page settings",
-		children: [/* @__PURE__ */ u("header", {
-			class: "page-head",
-			children: /* @__PURE__ */ u("div", { children: /* @__PURE__ */ u("h1", { children: t("settings.title") }) })
-		}), /* @__PURE__ */ u("div", {
-			class: "settings-grid",
-			children: [/* @__PURE__ */ u(SettingsIndex, { body }), /* @__PURE__ */ u("div", {
-				class: "settings-body",
-				ref: body,
-				children: [
-					/* @__PURE__ */ u("section", {
-						class: "panel",
-						children: [/* @__PURE__ */ u("h2", { children: t("settings.language") }), /* @__PURE__ */ u(Select, {
-							label: t("settings.languageHint"),
-							labelClass: "muted",
-							value: lang(),
-							options: LANGS.map((l) => ({
-								value: l,
-								label: LANG_NAMES[l]
-							})),
-							onChange: (l) => {
-								setLang(l);
-								fleet.saveLang?.(l)?.catch?.((x) => toast(x.message, "bad"));
-							}
-						})]
-					}),
-					people(),
-					fleet.secrets ? /* @__PURE__ */ u(SecretSettings, { part: fleet.secrets }) : null,
-					fleet.connect ? /* @__PURE__ */ u(ConnectSettings, { part: fleet.connect }) : null,
-					s.push ? /* @__PURE__ */ u(SwitchSection, {
-						title: t("settings.push"),
-						label: t("settings.pushLabel"),
-						icon: "bell",
-						part: s.push
-					}) : null,
-					s.hosts ? /* @__PURE__ */ u(Hosts, { part: s.hosts }) : null,
-					s.device ? /* @__PURE__ */ u(Device, { part: s.device }) : null,
-					s.connection ? /* @__PURE__ */ u(Connection, { part: s.connection }) : null,
-					s.about ? /* @__PURE__ */ u("section", {
-						class: "panel",
-						children: [/* @__PURE__ */ u("h2", { children: t("settings.about") }), /* @__PURE__ */ u("p", {
-							class: "muted small",
-							children: s.about()
-						})]
-					}) : null
-				]
-			})]
-		})]
+		children: [
+			only ? /* @__PURE__ */ u(BackLink, { parent: "/ghosts" }) : null,
+			/* @__PURE__ */ u("header", {
+				class: "page-head",
+				children: /* @__PURE__ */ u("div", { children: /* @__PURE__ */ u("h1", { children: t("settings.title") }) })
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "settings-grid",
+				children: [/* @__PURE__ */ u(SettingsIndex, { body }), /* @__PURE__ */ u("div", {
+					class: "settings-body",
+					ref: body,
+					children: [
+						/* @__PURE__ */ u("section", {
+							class: "panel",
+							children: [/* @__PURE__ */ u("h2", { children: t("settings.language") }), /* @__PURE__ */ u(Select, {
+								label: t("settings.languageHint"),
+								labelClass: "muted",
+								value: lang(),
+								options: LANGS.map((l) => ({
+									value: l,
+									label: LANG_NAMES[l]
+								})),
+								onChange: (l) => {
+									setLang(l);
+									fleet.saveLang?.(l)?.catch?.((x) => toast(x.message, "bad"));
+								}
+							})]
+						}),
+						offersMode(fleet) ? /* @__PURE__ */ u(AppMode, { fleet }) : null,
+						people(),
+						fleet.secrets ? /* @__PURE__ */ u(SecretSettings, {
+							part: fleet.secrets,
+							plain: only
+						}) : null,
+						fleet.connect && !only ? /* @__PURE__ */ u(ConnectSettings, { part: fleet.connect }) : null,
+						s.push ? /* @__PURE__ */ u(SwitchSection, {
+							title: t("settings.push"),
+							label: t(only ? "settings.pushGhosts" : "settings.pushLabel"),
+							icon: "bell",
+							part: s.push
+						}) : null,
+						only ? null : /* @__PURE__ */ u(S$1, { children: [
+							s.hosts ? /* @__PURE__ */ u(Hosts, { part: s.hosts }) : null,
+							s.device ? /* @__PURE__ */ u(Device, { part: s.device }) : null,
+							s.connection ? /* @__PURE__ */ u(Connection, { part: s.connection }) : null,
+							s.about ? /* @__PURE__ */ u("section", {
+								class: "panel",
+								children: [/* @__PURE__ */ u("h2", { children: t("settings.about") }), /* @__PURE__ */ u("p", {
+									class: "muted small",
+									children: s.about()
+								})]
+							}) : null
+						] })
+					]
+				})]
+			})
+		]
 	});
 }
 //#endregion
@@ -15689,7 +16749,13 @@ function daysWords(days) {
 	if (s === "0,1,2,3,4,5,6") return t("phone.auto.days.all");
 	if (s === "1,2,3,4,5") return t("phone.auto.days.weekdays");
 	if (s === "0,6") return t("phone.auto.days.weekends");
-	return t("phone.auto.days.list", { days: days.map((d) => DAY_NAMES[d]).join(", ") });
+	const mon = [...days].sort((a, b) => (a + 6) % 7 - (b + 6) % 7);
+	if (mon.length >= 3 && mon.every((d, i) => i === 0 || (mon[i - 1] + 1) % 7 === d)) return t("phone.auto.days.range", {
+		from: t(`phone.auto.days.one.${mon[0]}`),
+		to: t(`phone.auto.days.one.${mon.at(-1)}`)
+	});
+	const names = mon.map((d) => t(`phone.auto.days.each.${d}`));
+	return t("phone.auto.days.list", { days: names.length > 1 ? `${names.slice(0, -1).join(", ")}${t("phone.auto.and")}${names.at(-1)}` : names[0] || "" });
 }
 var cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function describeTrigger(tr) {
@@ -15710,14 +16776,14 @@ function describeTrigger(tr) {
 	});
 }
 var everyWords = (m) => m % 1440 === 0 ? t("phone.auto.every.days", { n: m / 1440 }) : m % 60 === 0 ? `${m / 60} h` : `${m} min`;
-var where$1 = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
+var where$2 = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
 var clip = (x) => `${String(x || "").slice(0, 60)}${String(x || "").length > 60 ? "…" : ""}`;
 function describeStep(s) {
 	const d = ACTIONS$1[s.action];
 	if (!d) return s.action;
 	switch (s.action) {
 		case "send": return t("phone.auto.step.send", {
-			where: where$1(s),
+			where: where$2(s),
 			prompt: clip(s.prompt)
 		});
 		case "spawn": return t(s.prompt ? "phone.auto.step.spawnTask" : "phone.auto.step.spawn", {
@@ -15728,10 +16794,10 @@ function describeStep(s) {
 		case "wait": return t("phone.auto.step.wait", { minutes: s.minutes });
 		case "summary": return t("phone.auto.step.summary");
 		case "check": return t("phone.auto.step.check", {
-			where: where$1(s),
+			where: where$2(s),
 			states: (s.status || []).map((x) => STATES$2[x] || x).join(t("phone.auto.or")) || "?"
 		});
-		default: return `${d.label} ${where$1(s)}`;
+		default: return `${d.label} ${where$2(s)}`;
 	}
 }
 var TEMPLATES = worded({
@@ -17001,6 +18067,2901 @@ function AIPanel({ draft, onDraft }) {
 				})]
 			})
 		]
+	});
+}
+//#endregion
+//#region lib/ghosts-model.mjs
+var GHOST_COLORS = [
+	"teal",
+	"green",
+	"yellow",
+	"red",
+	"white"
+];
+var HEARTBEAT_OK = "HEARTBEAT_OK";
+var AUTOMATION_MARK = "[ghostfleet:automation ";
+Number({}.CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN);
+var LIMITS = {
+	name: 40,
+	about: 120,
+	routineAbout: 36,
+	role: 2e3,
+	heartbeat: 4e3,
+	routines: 6,
+	prompt: 4e3,
+	question: 300,
+	choice: 40,
+	choices: 5,
+	answer: 4e3,
+	keyLabel: 40,
+	asks: 40
+};
+[
+	"# Heartbeat",
+	"",
+	"Things to check each time the heartbeat runs. Leave this list empty and the ghost answers",
+	"HEARTBEAT_OK without doing anything, and you are not notified.",
+	"",
+	"- ",
+	""
+].join("\n");
+function aboutOf(role) {
+	const first = String(role ?? "").trim().split(new RegExp("\\n|(?<=[.!?])\\s", ""))[0].trim().replace(/[.!?]+$/, "");
+	if (first.length <= LIMITS.about - 20) return first ? first.charAt(0).toUpperCase() + first.slice(1) : "";
+	const cut = first.slice(0, LIMITS.about - 21).replace(/\s+\S*$/, "");
+	return `${cut.charAt(0).toUpperCase()}${cut.slice(1)}…`;
+}
+var GUARD_SWITCHES = [
+	"message",
+	"data",
+	"money",
+	"host"
+];
+var baseName = (p) => String(p || "").split("/").filter(Boolean).pop() || String(p || "");
+function toolWords(tool) {
+	const parts = String(tool || "").split("__");
+	if (parts[0] !== "mcp" || parts.length < 3) return {
+		app: String(tool || ""),
+		what: ""
+	};
+	return {
+		app: parts[1].replace(/^claude_ai_/, "").replace(/[_-]+/g, " ").trim(),
+		what: parts.slice(2).join(" ").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().trim()
+	};
+}
+var SETUP_STEPS = [
+	"name",
+	"color",
+	"role",
+	"done"
+];
+function routineWords(r, ghostName = "") {
+	const name = String(r?.name || ""), pre = `${ghostName} · `;
+	const own = ghostName && name.startsWith(pre) ? name.slice(pre.length).trim() : "";
+	if (own && !/^routine \d+$/.test(own)) return own;
+	const p = String(r?.prompt || "").trim();
+	const label = /^([^:\n]{2,40}):\s/.exec(p);
+	if (label && !/[`$|<>{}\\/=]/.test(label[1])) return label[1].trim();
+	return aboutOf(p);
+}
+var isHeartbeatOk = (text) => String(text ?? "").replace(/[\s`*]/g, "").replace(/\.$/, "") === HEARTBEAT_OK;
+//#endregion
+//#region web/ui/ghosts.jsx
+var introducing = (g) => !!g.setup && g.setup.step !== "done";
+var stateOf = (g) => introducing(g) ? "new" : g.status;
+var KEPT = {
+	restarting: {
+		ship: "starting",
+		color: "green"
+	},
+	memory: {
+		ship: "need-you",
+		color: "yellow"
+	},
+	crashed: {
+		ship: "interrupted",
+		color: "red"
+	},
+	signin: {
+		ship: "need-you",
+		color: "yellow"
+	}
+};
+var shipState = (status) => status === "stopped" || status === "new" ? "idle" : KEPT[status] ? KEPT[status].ship : status;
+var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : status === "signin" ? t("ghosts.needsSignin") : (STATUS[status] || STATUS.unknown).label;
+var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color;
+var gb = (bytes) => {
+	const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
+	if (mb < 1e3) return `${new Intl.NumberFormat(locale()).format(mb)}\u00a0MB`;
+	return `${new Intl.NumberFormat(locale(), {
+		minimumFractionDigits: 1,
+		maximumFractionDigits: 1
+	}).format(b / 2 ** 30)}\u00a0GB`;
+};
+var whereWord = (m) => t(m && m.scope === "space" ? "ghosts.mem.space" : "ghosts.mem.machine");
+var measuredOf = (m) => m.measured ?? m.running;
+var useWords = (m) => !m.running ? t("ghosts.mem.useNone") : !measuredOf(m) ? t("ghosts.mem.rowRunning", { n: m.running }) : t(measuredOf(m) < m.running ? "ghosts.mem.useLeast" : "ghosts.mem.use", {
+	n: m.running,
+	used: gb(m.used)
+});
+function MemoryLine({ m, n }) {
+	if (!m) return "\xA0";
+	if (m.full && m.why === "cap") return /* @__PURE__ */ u(S$1, { children: [
+		/* @__PURE__ */ u("span", {
+			class: "ghost-st c-yellow",
+			children: t("ghosts.mem.capFull")
+		}),
+		" · ",
+		t("ghosts.mem.ofCap", {
+			n,
+			cap: m.cap
+		})
+	] });
+	const cap = m.cap ? ` · ${t("ghosts.mem.ofCap", {
+		n,
+		cap: m.cap
+	})}` : "";
+	if (m.full) return /* @__PURE__ */ u(S$1, { children: [
+		/* @__PURE__ */ u("span", {
+			class: "ghost-st c-yellow",
+			children: t("ghosts.mem.full")
+		}),
+		" · ",
+		useWords(m),
+		cap
+	] });
+	if (!m.known) return /* @__PURE__ */ u(S$1, { children: [useWords(m), cap] });
+	return /* @__PURE__ */ u(S$1, { children: [
+		useWords(m),
+		" · ",
+		t("ghosts.mem.left", { left: gb(m.left) }),
+		cap
+	] });
+}
+function MemorySheet({ m, n, onClose }) {
+	const where = whereWord(m);
+	const cap = m.full && m.why === "cap";
+	const title = cap ? t("ghosts.mem.capTitle") : m.full ? t("ghosts.mem.fullTitle") : t("ghosts.mem.title");
+	const row = (k, v) => /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("dt", { children: k }), /* @__PURE__ */ u("dd", { children: v })] });
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title,
+		onClose,
+		children: /* @__PURE__ */ u("div", {
+			class: "modal-body ghost-mem",
+			children: [
+				/* @__PURE__ */ u("p", { children: cap ? t("ghosts.mem.capSay", {
+					n,
+					cap: m.cap
+				}) : m.full && !m.running ? t("ghosts.mem.fullSayNone", {
+					estimate: gb(m.estimate),
+					left: gb(m.left),
+					where
+				}) : m.full ? t("ghosts.mem.fullSay", {
+					use: useWords(m),
+					estimate: gb(m.estimate),
+					left: gb(m.left),
+					where
+				}) : m.known ? t("ghosts.mem.how", { where }) : t("ghosts.mem.unknown", { where }) }),
+				m.known ? /* @__PURE__ */ u("dl", {
+					class: "ghost-mem-rows",
+					children: [
+						row(t("ghosts.mem.rowRunning", { n: m.running }), !m.running || measuredOf(m) === m.running ? gb(m.used) : measuredOf(m) ? t("ghosts.mem.atLeast", { used: gb(m.used) }) : t("ghosts.mem.unmeasured")),
+						row(t("ghosts.mem.rowNeeds"), gb(m.estimate)),
+						row(t("ghosts.mem.rowLeft", { where }), gb(m.left)),
+						row(t("ghosts.mem.rowRoom"), m.full ? t("ghosts.mem.none") : t("ghosts.mem.more", { n: m.fits }))
+					]
+				}) : null,
+				/* @__PURE__ */ u("p", {
+					class: "muted",
+					children: cap ? t("ghosts.mem.capWhat") : m.full && !m.running ? t("ghosts.mem.whatNone", { where }) : m.full ? t("ghosts.mem.what", { where }) : t("ghosts.mem.keep", {
+						reserve: gb(m.reserve),
+						where
+					})
+				})
+			]
+		})
+	});
+}
+var createProps = (m, openNew, openMem) => m && m.full ? {
+	onClick: openMem,
+	"aria-disabled": "true",
+	"aria-haspopup": "dialog",
+	title: m.why === "cap" ? t("ghosts.mem.capFull") : t("ghosts.mem.full")
+} : { onClick: openNew };
+var rank = (g) => g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length;
+var route = (id) => `/ghosts/${encodeURIComponent(id)}`;
+var idOf = (g) => g && g.host_key ? `${g.slug}@${g.host_key}` : g ? g.slug : "";
+var onHost = (g, body) => g && g.host_key ? {
+	...body,
+	host: g.host_key
+} : body;
+var machines = (data) => Array.isArray(data?.hosts) && data.hosts.length > 1 ? data.hosts : null;
+var roomOn = (h) => h.self || h.online !== false;
+var fullOn = (h) => !!(h.memory && h.memory.full);
+var roomWord = (h) => h.online === false ? t("settings.hostOffline") : fullOn(h) ? t(h.memory.why === "cap" ? "ghosts.mem.capFull" : "ghosts.mem.full") : h.self ? t("settings.hostThis") : h.memory && h.memory.known && h.memory.left != null ? t("ghosts.mem.left", { left: gb(h.memory.left) }) : "";
+var newMemory = (data, hosts) => hosts && hosts.some((h) => roomOn(h) && !fullOn(h)) ? null : data?.memory;
+var wanted = { picker: false };
+var PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
+var RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
+var ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
+var WHY = /\n\nWhy: ([^\n]+)\s*$/;
+var accessName = (x) => x.label || (x.kind === "http" ? x.host : x.kind === "program" ? x.program : toolWords(x.tool).app);
+function eventOf(m, next, { g, team }) {
+	const text = String(m.text || "");
+	if (m.role === "assistant") return isHeartbeatOk(text) ? null : void 0;
+	if (m.role !== "user") return void 0;
+	if (text.startsWith("[ghostfleet:note] ") || PLUGIN_PROMPT.test(text)) return null;
+	const who = (peer) => {
+		const i = peer.lastIndexOf("/");
+		const x = /(^|-)ghosts$/.test(peer.slice(0, i)) && team.find((a) => a.slug === peer.slice(i + 1));
+		return x ? x.name : t("ghosts.event.agent");
+	};
+	if (text.startsWith("[ghostfleet:automation ")) {
+		const id = text.slice(AUTOMATION_MARK.length).split("]")[0];
+		if (id && id === g.heartbeatId) return next && next.role === "assistant" && isHeartbeatOk(next.text) ? null : t("ghosts.event.checkin");
+		const r = (g.routines || []).find((x) => x.id === id && x.trigger);
+		return r ? t("ghosts.event.routine", { when: describeTrigger(r.trigger) }) : t("ghosts.event.routineBare");
+	}
+	let p = RELAY.exec(text);
+	if (p) {
+		const from = who(p[1]), slug = p[1].slice(p[1].lastIndexOf("/") + 1);
+		if (g.madeBy && slug === g.madeBy && (m.ts || 0) - (g.created || 0) < 1800) {
+			const got = [...new Set((g.guard?.allows || []).filter((x) => x.from === g.madeBy).map(accessName))];
+			return got.length ? t("ghosts.event.setUpWith", {
+				from,
+				to: g.name,
+				what: got.join(", ")
+			}) : t("ghosts.event.setUp", {
+				from,
+				to: g.name
+			});
+		}
+		const why = (WHY.exec(text)?.[1] || "").trim().replace(/[.!]+$/, "").slice(0, 90);
+		const what = why && /^\p{Lu}\p{Ll}/u.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why;
+		return what ? t("ghosts.event.asked", {
+			from,
+			to: g.name,
+			what
+		}) : t("ghosts.event.askedPlain", {
+			from,
+			to: g.name
+		});
+	}
+	p = ANSWERED.exec(text);
+	if (p) return t("ghosts.event.answered", {
+		from: who(p[1]),
+		to: g.name
+	});
+	return text.startsWith("[fleet] ") ? null : void 0;
+}
+var SettingsGear = () => /* @__PURE__ */ u("a", {
+	href: "#/settings",
+	class: "icon-btn ghosts-gear",
+	title: t("nav.settings"),
+	"aria-label": t("nav.settings"),
+	children: /* @__PURE__ */ u(Icon, { name: "gear" })
+});
+function MenuBtn() {
+	const open = x(MenuOpen);
+	return open ? /* @__PURE__ */ u("button", {
+		type: "button",
+		class: "icon-btn ghost-menu",
+		"aria-label": t("nav.menu"),
+		title: t("nav.menu"),
+		onClick: open,
+		children: /* @__PURE__ */ u(Icon, { name: "menu" })
+	}) : null;
+}
+var NO_GATE = {
+	blocked: false,
+	held: false
+};
+function useGhostGate(fleet) {
+	const g = fleet.ghostGate;
+	const [, bump] = d(0);
+	h(() => g ? g.subscribe(() => bump((n) => n + 1)) : void 0, [g]);
+	return g ? {
+		...g.get(),
+		open: g.open,
+		label: g.label(),
+		hint: g.hint()
+	} : NO_GATE;
+}
+var said = (e) => {
+	if (!e?.shown) toast(refusal(e), "bad");
+};
+function GhostsDrawer({ open, close, id }) {
+	const [shown, setShown] = d(open);
+	h(() => {
+		if (open) {
+			setShown(true);
+			return;
+		}
+		const tm = setTimeout(() => setShown(false), 250);
+		return () => clearTimeout(tm);
+	}, [open]);
+	return shown ? /* @__PURE__ */ u(DrawerList, {
+		close,
+		id
+	}) : /* @__PURE__ */ u("div", { class: "side-list" });
+}
+function DrawerList({ close, id }) {
+	const fleet = useFleet();
+	const { data, error } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
+	const ghosts = data?.ghosts || [];
+	const hosts = machines(data);
+	const mine = ghosts.filter((g) => !g.host_key).length;
+	const mem = newMemory(data, hosts);
+	const [adding, setAdding] = d(false);
+	const [memOpen, setMemOpen] = d(false);
+	const gate = useGhostGate(fleet);
+	const openNew = async () => {
+		if (hosts) {
+			wanted.picker = true;
+			close();
+			fleet.go("/ghosts");
+			dispatchEvent(new Event("gf-ghost-new"));
+			return;
+		}
+		setAdding(true);
+		try {
+			const r = await fleet.ghostVerb("setup", { new: true });
+			close();
+			fleet.go(route(r.ghost.slug));
+		} catch (e) {
+			said(e);
+		} finally {
+			setAdding(false);
+		}
+	};
+	const row = (g) => /* @__PURE__ */ u("a", {
+		class: `nav ghost-nav${id === idOf(g) ? " on" : ""}`,
+		href: `#${route(idOf(g))}`,
+		"aria-current": id === idOf(g) ? "true" : void 0,
+		onClick: (e) => {
+			e.preventDefault();
+			close();
+			fleet.go(route(idOf(g)));
+		},
+		children: [
+			/* @__PURE__ */ u(Ship, {
+				state: shipState(stateOf(g)),
+				size: 24,
+				hull: g.color
+			}),
+			/* @__PURE__ */ u("span", {
+				class: "grow ellipsis ghost-nav-name",
+				children: g.name
+			}),
+			/* @__PURE__ */ u("span", {
+				class: `ghost-st small c-${statusColor(stateOf(g))}`,
+				children: statusWord(stateOf(g), g)
+			})
+		]
+	}, idOf(g));
+	return /* @__PURE__ */ u("div", {
+		class: "side-list ghost-drawer",
+		children: [
+			error && !data ? /* @__PURE__ */ u("p", {
+				class: "err small",
+				children: error.message
+			}) : !data ? /* @__PURE__ */ u(Skeleton, {
+				shape: "lines",
+				n: 3
+			}) : null,
+			hosts ? hostGroups(ghosts, hosts).map(({ h, items }) => h.online === false || items.length ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", {
+				class: `side-host ghost-nav-host${h.online === false ? " down" : ""}`,
+				children: [/* @__PURE__ */ u("span", {
+					class: "ellipsis",
+					children: h.label
+				}), h.online === false ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null]
+			}), h.online === false ? /* @__PURE__ */ u(OfflineRow, {
+				h,
+				small: true
+			}) : items.map(row)] }, `h:${h.key}`) : null) : ghosts.map(row),
+			data && gate.blocked ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "nav ghost-nav-new is-blocked",
+				"aria-disabled": "true",
+				onClick: () => {
+					close();
+					gate.open(ghosts.length ? "new" : "first", ghosts.length ? openNew : null);
+				},
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "lock" }),
+					" ",
+					gate.label
+				]
+			}) : data ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "nav ghost-nav-new",
+				...createProps(mem, openNew, () => setMemOpen(true)),
+				disabled: !!data.conflict || adding,
+				"aria-busy": adding ? "true" : void 0,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "plus" }),
+					" ",
+					t("ghosts.new")
+				]
+			}) : null,
+			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
+				m: data.memory,
+				n: mine,
+				onClose: () => setMemOpen(false)
+			}) : null
+		]
+	});
+}
+var refusal = (e) => locale() === "es" && e && (e.json || e.body)?.text_es || e && e.message || String(e);
+function OfflineRow({ h, small = false }) {
+	const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1e3) - h.last_seen) : null;
+	const line = since != null ? t("ghosts.host.offline", { ago: ago(since) }) : t("settings.hostOffline");
+	return small ? /* @__PURE__ */ u("p", {
+		class: "nav ghost-nav ghost-offline",
+		role: "status",
+		children: [/* @__PURE__ */ u(Ship, {
+			state: "idle",
+			size: 24
+		}), /* @__PURE__ */ u("span", {
+			class: "grow ellipsis muted",
+			children: line
+		})]
+	}) : /* @__PURE__ */ u("div", {
+		class: "ghost-row ghost-offline",
+		role: "status",
+		children: [/* @__PURE__ */ u(Ship, {
+			state: "idle",
+			size: 40
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-row-text",
+			children: [/* @__PURE__ */ u("span", {
+				class: "ghost-row-top",
+				children: /* @__PURE__ */ u("b", {
+					class: "ghost-name",
+					children: h.label
+				})
+			}), /* @__PURE__ */ u("span", {
+				class: "ghost-row-meta",
+				children: /* @__PURE__ */ u("span", {
+					class: "ghost-st c-grey",
+					children: line
+				})
+			})]
+		})]
+	});
+}
+function NewGhost({ hosts, onClose, onMade }) {
+	const fleet = useFleet();
+	const [pick, setPick] = d(() => (hosts.find((h) => roomOn(h) && !fullOn(h)) || hosts[0]).key);
+	const [busy, setBusy] = d(false);
+	const go = async (e) => {
+		e.preventDefault();
+		if (busy) return;
+		setBusy(true);
+		try {
+			onMade(await fleet.ghostVerb("setup", pick ? {
+				new: true,
+				host: pick
+			} : { new: true }));
+		} catch (x) {
+			said(x);
+			setBusy(false);
+		}
+	};
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("ghosts.new"),
+		onClose,
+		children: /* @__PURE__ */ u("form", {
+			class: "modal-body ghost-new",
+			onSubmit: go,
+			children: [/* @__PURE__ */ u("fieldset", {
+				class: "field",
+				children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.host.where") }) }), /* @__PURE__ */ u("div", {
+					class: "seg ghost-hosts",
+					role: "radiogroup",
+					"aria-label": t("ghosts.host.where"),
+					children: hosts.map((h) => {
+						const can = roomOn(h) && !fullOn(h);
+						return /* @__PURE__ */ u("button", {
+							type: "button",
+							role: "radio",
+							"aria-checked": pick === h.key,
+							class: pick === h.key ? "on" : "",
+							disabled: !can || busy,
+							onClick: () => setPick(h.key),
+							children: [/* @__PURE__ */ u("span", {
+								class: "ellipsis",
+								children: h.label
+							}), /* @__PURE__ */ u("span", {
+								class: "muted small",
+								children: roomWord(h)
+							})]
+						}, h.key);
+					})
+				})]
+			}), /* @__PURE__ */ u("footer", { children: [/* @__PURE__ */ u(Btn, {
+				onClick: onClose,
+				children: t("common.cancel")
+			}), /* @__PURE__ */ u(Btn, {
+				kind: "primary",
+				type: "submit",
+				disabled: busy,
+				"aria-busy": busy ? "true" : void 0,
+				children: busy ? t("common.wait") : t("ghosts.host.make")
+			})] })]
+		})
+	});
+}
+function PeerSettings({ ghost, onClose }) {
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("ghosts.form.editTitle", { name: ghost.name }),
+		onClose,
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body ghost-elsewhere",
+			children: [/* @__PURE__ */ u("p", { children: t("ghosts.host.settings", {
+				name: ghost.name,
+				host: ghost.host
+			}) }), /* @__PURE__ */ u("p", {
+				class: "ghost-elsewhere-do",
+				children: /* @__PURE__ */ u("b", { children: t("ghosts.host.changeThere", { host: ghost.host }) })
+			})]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: onClose,
+			children: t("common.close")
+		}) })]
+	});
+}
+function GhostAway({ h, id }) {
+	const name = id.slice(0, id.lastIndexOf("@"));
+	const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1e3) - h.last_seen) : null;
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-stopped",
+		role: "status",
+		children: [
+			/* @__PURE__ */ u(Ship, {
+				state: "idle",
+				size: 64
+			}),
+			/* @__PURE__ */ u("p", { children: t("ghosts.host.away", {
+				name,
+				host: h.label
+			}) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted small",
+				children: since != null ? t("ghosts.host.offline", { ago: ago(since) }) : t("settings.hostOffline")
+			})
+		]
+	});
+}
+function useWide() {
+	const q = typeof matchMedia === "function" ? matchMedia("(min-width: 901px)") : null;
+	const [w, setW] = d(() => q ? q.matches : true);
+	h(() => {
+		if (!q) return void 0;
+		const f = () => setW(q.matches);
+		q.addEventListener("change", f);
+		return () => q.removeEventListener("change", f);
+	}, []);
+	return w;
+}
+function Ghosts({ id }) {
+	const fleet = useFleet();
+	const wide = useWide();
+	const only = useUiMode(fleet).mode === "ghosts";
+	const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4e3, [], { key: "ghosts" });
+	const [form, setForm] = d(null);
+	const ghosts = data?.ghosts || [];
+	const hosts = machines(data);
+	const principal = ghosts.find((g) => g.principal && !g.host_key) || ghosts.find((g) => g.principal);
+	const away = id && id.includes("@") && hosts ? hosts.find((h) => !h.self && h.online === false && id.endsWith(`@${h.key}`)) || null : null;
+	const sel = ghosts.find((g) => idOf(g) === id) || (wide && !away ? principal || ghosts[0] : null) || null;
+	const [memOpen, setMemOpen] = d(false);
+	const mine = ghosts.filter((g) => !g.host_key).length;
+	const mem = newMemory(data, hosts);
+	const done = (slug) => {
+		setForm(null);
+		reload();
+		if (slug) fleet.go(route(slug));
+	};
+	const share = fleet.share || null;
+	const offers = usePoll(() => share ? share.offers() : Promise.resolve(null), 15e3, [], { key: "share-offers" });
+	const incoming = offers.data?.incoming || [];
+	const [offer, setOffer] = d(null);
+	const shown = A(/* @__PURE__ */ new Set());
+	h(() => {
+		if (offer || form) return;
+		const next = incoming.find((o) => !shown.current.has(o.id));
+		if (next) {
+			shown.current.add(next.id);
+			setOffer(next);
+		}
+	}, [
+		incoming.map((o) => o.id).join(" "),
+		!!offer,
+		!!form
+	]);
+	const answered = (slug) => {
+		setOffer(null);
+		offers.reload?.();
+		reload();
+		if (slug) fleet.go(route(slug));
+	};
+	const [adding, setAdding] = d(false);
+	const gate = useGhostGate(fleet);
+	const [picking, setPicking] = d(false);
+	const made = (r) => {
+		setPicking(false);
+		reload();
+		fleet.go(route(idOf({
+			...r.ghost,
+			host_key: r.host_key || ""
+		})));
+	};
+	const openNew = async () => {
+		if (hosts) {
+			setPicking(true);
+			return;
+		}
+		setAdding(true);
+		try {
+			made(await fleet.ghostVerb("setup", { new: true }));
+		} catch (e) {
+			said(e);
+			reload();
+		} finally {
+			setAdding(false);
+		}
+	};
+	const newBlocked = () => gate.open(ghosts.length ? "new" : "first", ghosts.length ? openNew : null);
+	h(() => {
+		const take = () => {
+			if (wanted.picker) {
+				wanted.picker = false;
+				setPicking(true);
+			}
+		};
+		take();
+		addEventListener("gf-ghost-new", take);
+		return () => removeEventListener("gf-ghost-new", take);
+	}, []);
+	const [making, setMaking] = d({
+		busy: false,
+		err: ""
+	});
+	const asked = A(false);
+	h(() => {
+		if (!data || ghosts.length || data.conflict || asked.current || away || gate.blocked || gate.held) return;
+		asked.current = true;
+		setMaking({
+			busy: true,
+			err: ""
+		});
+		fleet.ghostVerb("setup", {}).then((r) => {
+			setMaking({
+				busy: false,
+				err: ""
+			});
+			reload();
+			fleet.go(route(r.ghost.slug), { replace: true });
+		}, (e) => {
+			if (e?.shown) asked.current = false;
+			setMaking({
+				busy: false,
+				err: e?.shown ? "" : e.message || String(e)
+			});
+		});
+	}, [
+		data,
+		ghosts.length,
+		gate.blocked,
+		gate.held
+	]);
+	const again = () => {
+		asked.current = false;
+		setMaking({
+			busy: false,
+			err: ""
+		});
+		reload();
+	};
+	const problem = error ? /* @__PURE__ */ u("p", {
+		class: "err",
+		role: "alert",
+		children: error.message
+	}) : data?.conflict ? /* @__PURE__ */ u("p", {
+		class: "err",
+		role: "alert",
+		children: data.conflict
+	}) : making.err ? /* @__PURE__ */ u("p", {
+		class: "err",
+		role: "alert",
+		children: [
+			making.err,
+			" ",
+			/* @__PURE__ */ u("button", {
+				type: "button",
+				class: "link-btn",
+				onClick: again,
+				children: t("phone.retry")
+			})
+		]
+	}) : null;
+	const opening = !ghosts.length && !gate.blocked && (making.busy || data && !data.conflict && !making.err && !asked.current && !gate.held || !!id);
+	const row = (g) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("a", {
+		class: "ghost-row",
+		href: `#${route(idOf(g))}`,
+		"aria-current": sel && idOf(sel) === idOf(g) ? "true" : void 0,
+		style: { "--hull": `var(--gf-${g.color})` },
+		onClick: (e) => {
+			e.preventDefault();
+			fleet.go(route(idOf(g)));
+		},
+		children: [/* @__PURE__ */ u(Ship, {
+			state: shipState(stateOf(g)),
+			size: 40,
+			hull: g.color
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-row-text",
+			children: [
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-top",
+					children: /* @__PURE__ */ u("b", {
+						class: "ghost-name",
+						children: g.name
+					})
+				}),
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-meta",
+					children: [/* @__PURE__ */ u("span", {
+						class: `ghost-st c-${statusColor(stateOf(g))}`,
+						children: statusWord(stateOf(g), g)
+					}), g.age != null ? /* @__PURE__ */ u("span", {
+						class: "muted",
+						children: ago(g.age)
+					}) : null]
+				}),
+				/* @__PURE__ */ u("span", {
+					class: "ghost-row-role muted",
+					children: g.about
+				})
+			]
+		})]
+	}) }, idOf(g));
+	const groups = hosts ? hostGroups(ghosts, hosts).filter(({ h, items }) => h.online === false || items.length) : null;
+	return /* @__PURE__ */ u("div", {
+		class: `page ghosts${sel || opening || away ? " has-open" : ""}`,
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "ghosts-split",
+				children: [/* @__PURE__ */ u("aside", {
+					class: "ghost-roster",
+					"aria-label": t("phone.nav.ghosts"),
+					children: [
+						/* @__PURE__ */ u("header", {
+							class: `ghost-roster-head${gate.blocked ? " is-gated" : ""}`,
+							children: [
+								only ? /* @__PURE__ */ u(MenuBtn, {}) : null,
+								/* @__PURE__ */ u("h1", { children: t("phone.nav.ghosts") }),
+								/* @__PURE__ */ u("span", {
+									class: "ghost-roster-acts",
+									children: [only ? /* @__PURE__ */ u(SettingsGear, {}) : null, gate.blocked ? /* @__PURE__ */ u(Btn, {
+										kind: "is-blocked",
+										icon: "lock",
+										"aria-disabled": "true",
+										onClick: newBlocked,
+										children: gate.label
+									}) : /* @__PURE__ */ u(Btn, {
+										kind: sel ? "" : "primary",
+										icon: "plus",
+										...createProps(mem, openNew, () => setMemOpen(true)),
+										disabled: !data || !!data.conflict || adding,
+										"aria-busy": adding ? "true" : void 0,
+										children: t("ghosts.new")
+									})]
+								})
+							]
+						}),
+						problem,
+						data && gate.blocked && !ghosts.length ? /* @__PURE__ */ u("p", {
+							class: "ghost-gate muted",
+							children: gate.hint
+						}) : null,
+						loading && !data ? /* @__PURE__ */ u(Skeleton, {
+							shape: "rows",
+							n: 3
+						}) : groups ? /* @__PURE__ */ u("div", {
+							class: "ghost-list ghost-hosts-list",
+							children: groups.map(({ h, items }) => /* @__PURE__ */ u("section", {
+								class: "ghost-host-group",
+								"aria-label": h.label,
+								children: [/* @__PURE__ */ u("h2", {
+									class: `ghost-host${h.online === false ? " down" : ""}`,
+									children: [
+										/* @__PURE__ */ u("span", {
+											class: "ellipsis",
+											children: h.label
+										}),
+										h.online === false ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", {
+											class: "muted",
+											children: t("settings.hostThis")
+										}) : null,
+										!h.self && h.online !== false && roomWord(h) ? /* @__PURE__ */ u("small", {
+											class: `ghost-host-n ${fullOn(h) ? "c-yellow" : "muted"}`,
+											children: roomWord(h)
+										}) : null
+									]
+								}), h.online === false ? /* @__PURE__ */ u(OfflineRow, { h }) : /* @__PURE__ */ u("ul", {
+									class: "ghost-group",
+									children: items.map(row)
+								})]
+							}, `h:${h.key}`))
+						}) : /* @__PURE__ */ u("ul", {
+							class: "ghost-list",
+							children: ghosts.map(row)
+						}),
+						/* @__PURE__ */ u("button", {
+							type: "button",
+							class: "ghost-count muted small",
+							"aria-haspopup": "dialog",
+							disabled: !data?.memory,
+							onClick: () => setMemOpen(true),
+							children: /* @__PURE__ */ u("span", {
+								class: "ellipsis",
+								children: [hosts ? `${(hosts.find((h) => h.self) || hosts[0]).label} · ` : null, /* @__PURE__ */ u(MemoryLine, {
+									m: data?.memory,
+									n: mine
+								})]
+							})
+						})
+					]
+				}), /* @__PURE__ */ u("section", {
+					class: "ghost-pane",
+					children: sel ? /* @__PURE__ */ u(GhostChat, {
+						g: sel,
+						team: ghosts.filter((x) => (x.host_key || "") === (sel.host_key || "")),
+						project: sel.host_key ? sel.project : data.project,
+						only,
+						onEdit: () => setForm({ ghost: sel }),
+						onChanged: reload
+					}, idOf(sel)) : away ? /* @__PURE__ */ u(GhostAway, {
+						h: away,
+						id
+					}) : null
+				})]
+			}),
+			memOpen && data?.memory ? /* @__PURE__ */ u(MemorySheet, {
+				m: data.memory,
+				n: mine,
+				onClose: () => setMemOpen(false)
+			}) : null,
+			offer ? /* @__PURE__ */ u(OfferSheet, {
+				o: offer,
+				onClose: () => setOffer(null),
+				onDone: answered
+			}) : null,
+			form && form.ghost.host_key ? /* @__PURE__ */ u(PeerSettings, {
+				ghost: form.ghost,
+				onClose: () => setForm(null)
+			}) : form ? /* @__PURE__ */ u(GhostForm, {
+				ghost: form.ghost,
+				current: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug),
+				project: data?.project,
+				team: ghosts.filter((x) => !x.host_key),
+				here: data?.screen_here,
+				working: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug)?.status === "working",
+				onClose: () => setForm(null),
+				onDone: done,
+				onChanged: reload
+			}) : null,
+			picking && hosts ? /* @__PURE__ */ u(NewGhost, {
+				hosts,
+				onClose: () => setPicking(false),
+				onMade: made
+			}) : null
+		]
+	});
+}
+function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
+	const fleet = useFleet();
+	const [busy, setBusy] = d(false);
+	const [ahead, setAhead] = d(null);
+	const [tapped, setTapped] = d(null);
+	const g = ahead && rank(ahead) > rank(polled) ? {
+		...polled,
+		name: ahead.name,
+		color: ahead.color,
+		role: ahead.role,
+		setup: ahead.setup
+	} : polled;
+	const color = tapped || g.color;
+	const [waking, setWaking] = d(0);
+	h(() => {
+		if (g.card) setWaking(0);
+	}, [!!g.card]);
+	const intro = introducing(g);
+	const showIntro = !g.card && (intro || g.status === "starting" || g.status === "working" || g.setup && waking && Date.now() - waking < 6e4);
+	const status = showIntro && !intro ? g.setup?.role ? "working" : "starting" : stateOf(g);
+	const start = async () => {
+		setBusy(true);
+		try {
+			toast((await fleet.ghostVerb("start", onHost(g, { slug: g.slug }))).text || t("ghosts.started", { name: g.name }), "good");
+			onChanged();
+		} catch (e) {
+			said(e);
+			onChanged();
+		} finally {
+			setBusy(false);
+		}
+	};
+	const turnAct = async (tool) => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			if (tool === "stop") await fleet.ghostVerb("stop-turn", onHost(g, { slug: g.slug }));
+			else await fleet.act(tool, {
+				project,
+				session: g.slug
+			});
+			onChanged();
+		} catch (e) {
+			said(e);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const control = !g.card ? null : status === "working" ? ["stop", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
+	const answer = async (ans) => {
+		if (busy) return false;
+		setBusy(true);
+		if (ans.step === "color") setTapped(ans.color);
+		const last = ans.step === "role";
+		if (last) {
+			const role = ans.skip ? "" : String(ans.role || "").trim();
+			setAhead({
+				...g,
+				role,
+				setup: {
+					...g.setup,
+					step: "done",
+					role,
+					at: [...g.setup.at, Math.floor(Date.now() / 1e3)]
+				}
+			});
+			setWaking(Date.now());
+		}
+		try {
+			const r = await fleet.ghostVerb("setup", onHost(g, {
+				slug: g.slug,
+				answer: ans
+			}));
+			setAhead(r.ghost);
+			if (r.started) setWaking(Date.now());
+			else if (r.started === false) {
+				setWaking(0);
+				toast(r.text, "bad");
+			}
+			onChanged();
+			return true;
+		} catch (e) {
+			if (last) {
+				setAhead(null);
+				setWaking(0);
+			}
+			said(e);
+			onChanged();
+			return false;
+		} finally {
+			setBusy(false);
+			setTapped(null);
+		}
+	};
+	const [answers, setAnswers] = d({});
+	const asks = (g.asks || []).map((x) => !x.answered && answers[x.id] ? answers[x.id] : x);
+	const cards = asks.map((x) => ({
+		key: x.id,
+		at: x.at,
+		rev: x.answered ? x.answered.kind : "",
+		node: /* @__PURE__ */ u(AskCard, {
+			g,
+			x,
+			onAnswered: (a) => {
+				setAnswers((m) => ({
+					...m,
+					[a.id]: a
+				}));
+				onChanged();
+			}
+		}, x.id)
+	}));
+	const [held, setHeld] = d({});
+	for (const h of g.holds || []) {
+		const x = !h.state && held[h.id] ? held[h.id] : h;
+		cards.push({
+			key: `hold-${x.id}`,
+			at: x.at,
+			goesOn: true,
+			rev: x.state ? `${x.state}${x.ran ? "-ran" : ""}` : "",
+			node: /* @__PURE__ */ u(HoldCard, {
+				g,
+				h: x,
+				onAnswered: (a) => {
+					setHeld((m) => ({
+						...m,
+						[a.id]: a
+					}));
+					onChanged();
+				}
+			}, x.id)
+		});
+	}
+	for (const s of g.learned || []) {
+		const k = `skill-${s.dir}-${s.at}`;
+		cards.push({
+			key: k,
+			at: s.at,
+			event: true,
+			node: /* @__PURE__ */ u("p", {
+				"data-k": k,
+				class: "start event muted center",
+				children: t("ghosts.event.learned", { name: s.title })
+			})
+		});
+	}
+	const sd = g.setup && g.setup.step === "done" && g.setup.role ? g.setup : null;
+	const sdAt = sd ? sd.at.at(-1) || 0 : 0;
+	const hideMsg = (m) => m.role === "user" && (asks.some((x) => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || "").trim() === x.said.trim()) || sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || "").trim() === sd.role.trim());
+	const scope = `${project}/${g.slug}`;
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-chat",
+		style: { "--hull": `var(--gf-${color})` },
+		children: [/* @__PURE__ */ u("header", {
+			class: "ghost-head",
+			children: [
+				only ? /* @__PURE__ */ u(MenuBtn, {}) : /* @__PURE__ */ u(BackLink, { parent: "/ghosts" }),
+				/* @__PURE__ */ u(Ship, {
+					state: shipState(status),
+					size: 36,
+					hull: color
+				}),
+				/* @__PURE__ */ u("div", {
+					class: "ghost-head-text",
+					children: [/* @__PURE__ */ u("h2", { children: [
+						/* @__PURE__ */ u("span", {
+							class: "ghost-name",
+							children: g.name
+						}),
+						g.host_key ? /* @__PURE__ */ u("small", {
+							class: "muted ghost-on",
+							children: g.host
+						}) : null,
+						g.guard?.computer ? /* @__PURE__ */ u("span", {
+							class: "ghost-computer-badge",
+							children: t("ghosts.computer.on")
+						}) : null
+					] }), /* @__PURE__ */ u("p", {
+						class: "ghost-head-line",
+						children: [
+							/* @__PURE__ */ u("span", {
+								class: `ghost-st c-${statusColor(status)}`,
+								children: statusWord(status, g)
+							}),
+							control ? /* @__PURE__ */ u("button", {
+								type: "button",
+								class: "link-btn ghost-turn",
+								disabled: busy,
+								"aria-busy": busy ? "true" : void 0,
+								onClick: () => turnAct(control[0]),
+								children: control[1]
+							}) : null,
+							/* @__PURE__ */ u("span", {
+								class: "ghost-role muted",
+								children: g.about
+							})
+						]
+					})]
+				}),
+				intro ? null : /* @__PURE__ */ u(Btn, {
+					kind: "ghost-edit",
+					icon: "gear",
+					onClick: onEdit,
+					children: /* @__PURE__ */ u("span", {
+						class: "ghost-edit-word",
+						children: t("ghosts.edit")
+					})
+				})
+			]
+		}), g.card ? /* @__PURE__ */ u(SessionView, {
+			project,
+			name: g.slug,
+			speaker: g.name,
+			simple: true,
+			card: g.card,
+			embedded: true,
+			keepName: true,
+			onChanged,
+			onGone: onChanged,
+			prelude: g.setup ? /* @__PURE__ */ u(IntroLines, {
+				g,
+				scope
+			}) : null,
+			cards,
+			hideMsg,
+			eventOf: (m, next) => eventOf(m, next, {
+				g,
+				team
+			})
+		}) : showIntro ? /* @__PURE__ */ u(GhostIntro, {
+			g,
+			scope,
+			busy,
+			tapped,
+			onAnswer: answer
+		}) : /* @__PURE__ */ u("div", {
+			class: `ghost-stopped${status === "crashed" ? " ghost-crashed" : ""}`,
+			"aria-live": "polite",
+			children: [
+				/* @__PURE__ */ u(Ship, {
+					state: shipState(status === "stopped" ? "stopped" : status),
+					size: 64,
+					hull: color
+				}),
+				status === "crashed" ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", { children: /* @__PURE__ */ u("b", { children: t("ghosts.crashedSay", {
+						name: g.name,
+						n: g.crashed?.n || 3
+					}) }) }),
+					g.crashed?.tail?.length ? /* @__PURE__ */ u("pre", {
+						class: "ghost-tail",
+						"aria-label": t("ghosts.lastLines"),
+						children: g.crashed.tail.join("\n")
+					}) : null,
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("ghosts.crashedHint")
+					})
+				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "signin" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.signinSay", { name: g.name }) }), /* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: t("ghosts.signinHint")
+				})] }) : status === "memory" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.memorySay", { name: g.name }) }), g.waitingFor ? /* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: locale() === "es" ? g.waitingFor.es : g.waitingFor.en
+				}) : null] }) : /* @__PURE__ */ u("p", { children: t("ghosts.notRunning", { name: g.name }) }),
+				/* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					icon: "play",
+					onClick: start,
+					disabled: busy || status === "restarting",
+					"aria-busy": busy || status === "restarting" ? "true" : void 0,
+					children: status === "restarting" ? t("ghosts.restartingBtn") : busy ? t("ghosts.starting") : t("ghosts.start")
+				})
+			]
+		})]
+	});
+}
+function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAnswer = null }) {
+	const s = g.setup;
+	const step = SETUP_STEPS.indexOf(s.step);
+	const at = (i) => s.at[i] || s.at[s.at.length - 1] || g.created;
+	const named = s.name || s.from;
+	const shown = 1 + (step >= 1) + (step >= 2) + (step > 2);
+	const first = A(null), born = A(/* @__PURE__ */ new Map());
+	if (live && first.current == null) first.current = shown;
+	const now = Date.now();
+	const enter = (i) => {
+		if (!live || i < first.current) return null;
+		if (!born.current.has(i)) born.current.set(i, now);
+		return now - born.current.get(i) < 600 ? 0 : null;
+	};
+	const settles = [
+		useSettle(step > 0 ? "said" : "asking"),
+		null,
+		useSettle(step > 2 ? "said" : "asking")
+	];
+	const said = (i, who, text, choices = null) => /* @__PURE__ */ u(Said, {
+		k: `intro-${i}`,
+		who,
+		ts: at(i),
+		text,
+		enter: enter(i),
+		box: settles[i] || null,
+		children: [/* @__PURE__ */ u(Markdown, { text }), choices]
+	}, `intro-${i}`);
+	const choice = (key, open, on, label, onClick, extra = {}) => /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `btn ghost-choice${on ? " on" : ""}${extra.cls ? ` ${extra.cls}` : ""}`,
+		"aria-pressed": on ? "true" : "false",
+		"aria-disabled": open ? void 0 : "true",
+		"aria-busy": open && busy && on ? "true" : void 0,
+		style: extra.style,
+		"aria-label": extra.label,
+		onClick: () => {
+			if (open && !busy && live) onClick();
+		},
+		children: label
+	}, key);
+	const rows = [];
+	const keep = t("ghosts.intro.keep", { name: s.from });
+	rows.push(said(0, s.from, t("ghosts.intro.hi", { name: s.from }), step > 0 ? /* @__PURE__ */ u(Answered, { text: s.name ?? keep }) : /* @__PURE__ */ u(AnswerBox, {
+		q: t("ghosts.intro.hi", { name: s.from }),
+		ph: t("ghosts.intro.nameBox"),
+		max: LIMITS.name,
+		live,
+		busy,
+		onSend: (name) => onAnswer({
+			step: "name",
+			name
+		}),
+		out: keep,
+		onOut: () => onAnswer({
+			step: "name",
+			keep: true
+		})
+	})));
+	if (step >= 1) {
+		const picked = step > 1 ? s.color : tapped;
+		rows.push(said(1, named, t("ghosts.intro.color"), /* @__PURE__ */ u("div", {
+			class: "ghost-choices ghost-swatches",
+			role: "group",
+			"aria-label": t("ghosts.form.color"),
+			children: GHOST_COLORS.map((c) => choice(c, step === 1, picked === c, /* @__PURE__ */ u(Ship, {
+				state: "done",
+				size: 30,
+				hull: c
+			}), () => onAnswer({
+				step: "color",
+				color: c
+			}), {
+				cls: "ghost-swatch",
+				style: { "--hull": `var(--gf-${c})` },
+				label: t(`ghosts.color.${c}`)
+			}))
+		})));
+	}
+	if (step >= 2) rows.push(said(2, named, t("ghosts.intro.role"), step > 2 ? s.role ? /* @__PURE__ */ u(Answered, { text: s.role }) : /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(AnswerBox, {
+		q: t("ghosts.intro.role"),
+		ph: t("ghosts.ask.ph"),
+		max: LIMITS.role,
+		live,
+		busy,
+		onSend: (role) => onAnswer({
+			step: "role",
+			role
+		}),
+		out: t("ghosts.intro.skip"),
+		onOut: () => onAnswer({
+			step: "role",
+			skip: true
+		})
+	})));
+	if (step > 2) rows.push(said(3, named, t(s.role ? "ghosts.intro.doneTask" : "ghosts.intro.done")));
+	return /* @__PURE__ */ u(S$1, { children: rows });
+}
+function GhostIntro({ g, scope, busy, tapped, onAnswer }) {
+	const s = g.setup;
+	const [draft, setDraft] = d("");
+	const box = A(null);
+	const input = A(null);
+	const typing = s.step === "name" || s.step === "role";
+	_(() => {
+		const n = box.current;
+		if (n) n.scrollTop = n.scrollHeight;
+	}, [
+		s.step,
+		s.name,
+		s.role
+	]);
+	_(() => {
+		const n = input.current;
+		if (!n) return;
+		n.style.height = "";
+		if (!matchMedia("(max-width: 900px)").matches) return;
+		const cs = getComputedStyle(n);
+		const need = n.scrollHeight + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+		if (need > n.offsetHeight + .5) n.style.height = `${need}px`;
+	}, [draft]);
+	const send = async () => {
+		const text = draft.trim();
+		if (!typing || !text || busy) return;
+		if (await onAnswer(s.step === "name" ? {
+			step: "name",
+			name: text
+		} : {
+			step: "role",
+			role: text
+		})) setDraft("");
+	};
+	const hint = s.step === "name" ? t("ghosts.intro.namePh") : s.step === "color" ? t("ghosts.intro.colorPh") : s.step === "role" ? t("ghosts.intro.rolePh") : t("ghosts.intro.waking", { name: g.name });
+	return /* @__PURE__ */ u("section", {
+		class: "session ghost-intro",
+		children: [/* @__PURE__ */ u("div", {
+			class: "chat",
+			ref: box,
+			children: [/* @__PURE__ */ u("p", {
+				class: "start muted center",
+				children: t("chat.start")
+			}), /* @__PURE__ */ u(IntroLines, {
+				g,
+				scope,
+				live: true,
+				busy,
+				tapped,
+				onAnswer
+			})]
+		}), /* @__PURE__ */ u("form", {
+			class: "composer",
+			onSubmit: (e) => {
+				e.preventDefault();
+				send();
+			},
+			children: [/* @__PURE__ */ u("div", {
+				class: "composer-row",
+				children: [
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "cbtn attach-btn",
+						disabled: true,
+						title: t("sess.attach"),
+						"aria-label": t("sess.attach"),
+						children: /* @__PURE__ */ u(Icon, {
+							name: "clip",
+							size: 24
+						})
+					}),
+					/* @__PURE__ */ u("div", {
+						class: "composer-input",
+						children: /* @__PURE__ */ u("textarea", {
+							ref: input,
+							rows: 1,
+							value: draft,
+							placeholder: hint,
+							"aria-label": hint,
+							disabled: !typing,
+							maxLength: s.step === "name" ? LIMITS.name : LIMITS.role,
+							onInput: (e) => setDraft(e.currentTarget.value),
+							onKeyDown: (e) => {
+								if (e.key === "Escape" && !e.isComposing) {
+									e.preventDefault();
+									e.currentTarget.blur();
+								} else if (sendsOnEnter(e)) {
+									e.preventDefault();
+									send();
+								}
+							}
+						})
+					}),
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "cbtn speak-btn",
+						disabled: true,
+						"aria-label": t("chat.speak"),
+						title: t("chat.speak"),
+						children: /* @__PURE__ */ u(Icon, {
+							name: "mic",
+							size: 24
+						})
+					}),
+					/* @__PURE__ */ u(SendBtn, { disabled: !typing || busy || !draft.trim() })
+				]
+			}), /* @__PURE__ */ u("p", {
+				class: "speak-state muted small",
+				role: "status",
+				"aria-live": "polite"
+			})]
+		})]
+	});
+}
+function useSettle(state) {
+	const box = A(null), h = A(0), was = A(state);
+	_(() => {
+		const n = box.current?.querySelector(":scope > .bubble");
+		if (n && was.current !== state) settleHeight(n, h.current, n.querySelector(".ghost-ask-done, .ghost-answer, .ghost-hold-done, .ghost-choices, .ghost-ask"));
+		was.current = state;
+		if (n) h.current = n.offsetHeight;
+	});
+	return box;
+}
+function AskCard({ g, x, onAnswered, enter = null }) {
+	const fleet = useFleet();
+	const [busy, setBusy] = d("");
+	const [picked, setPicked] = d(null);
+	const a = x.answered || (picked ? {
+		kind: "text",
+		text: picked
+	} : null);
+	const choices = x.key ? [] : x.choices || [];
+	const pick = async (c) => {
+		if (busy || a) return;
+		setPicked(c);
+		if (!await answer(false, c, "pick")) setPicked(null);
+	};
+	const answer = async (skip, v = "", why = skip ? "skip" : "send") => {
+		if (busy || x.answered) return false;
+		setBusy(why);
+		try {
+			onAnswered((await fleet.ghostVerb("ask-answer", onHost(g, {
+				slug: g.slug,
+				id: x.id,
+				...skip ? { skip: true } : x.key ? { value: v } : { text: v.trim() }
+			}))).ask);
+			return true;
+		} catch (e) {
+			toast(e.message || String(e), "bad");
+			return false;
+		} finally {
+			setBusy("");
+		}
+	};
+	const label = x.key ? x.key.label : "";
+	const box = useSettle(a ? a.kind : "");
+	return /* @__PURE__ */ u(Said, {
+		k: `ask-${x.id}`,
+		who: g.name,
+		ts: x.at,
+		enter,
+		box,
+		children: [
+			/* @__PURE__ */ u("p", {
+				class: "plain",
+				children: x.q
+			}),
+			!a && choices.length ? /* @__PURE__ */ u("div", {
+				class: "ghost-choices ghost-picks",
+				role: "group",
+				"aria-label": x.q,
+				children: choices.map((c) => /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "btn ghost-choice",
+					disabled: !!busy,
+					onClick: () => pick(c),
+					children: c
+				}, c))
+			}) : null,
+			!a ? /* @__PURE__ */ u(AnswerBox, {
+				q: x.q,
+				secret: !!x.key,
+				ph: x.key ? t("ghosts.ask.keyPh", { name: label }) : choices.length ? t("ghosts.ask.other") : t("ghosts.ask.ph"),
+				max: x.key ? 16384 : LIMITS.answer,
+				send: t(x.key ? "ghosts.ask.save" : "ghosts.ask.send"),
+				busy,
+				onSend: (v) => answer(false, v),
+				out: choices.length ? null : t("ghosts.intro.skip"),
+				onOut: () => answer(true),
+				note: x.key ? t("ghosts.ask.keyNote") : null
+			}) : a.kind === "saved" ? /* @__PURE__ */ u("p", {
+				class: "ghost-ask-done",
+				children: [/* @__PURE__ */ u(Icon, { name: "lock" }), /* @__PURE__ */ u("span", { children: t("ghosts.ask.saved", { name: label }) })]
+			}) : a.kind === "skip" ? /* @__PURE__ */ u(Answered, { skipped: true }) : /* @__PURE__ */ u(Answered, { text: a.text })
+		]
+	});
+}
+function AnswerBox({ q, ph, max, secret = false, send = t("ghosts.ask.send"), live = true, busy = false, onSend, out, onOut, note = null }) {
+	const input = A(null);
+	const [has, setHas] = d(false);
+	const [show, setShow] = d(false);
+	h(() => {
+		const n = input.current;
+		return () => {
+			if (n) n.value = "";
+		};
+	}, []);
+	const off = !live || !!busy;
+	const go = async () => {
+		const v = input.current?.value || "";
+		if (off || !v.trim()) {
+			input.current?.focus();
+			return;
+		}
+		setShow(false);
+		if (await onSend(secret ? v : v.trim()) !== false && input.current) {
+			input.current.value = "";
+			setHas(false);
+		}
+	};
+	return /* @__PURE__ */ u("form", {
+		class: "ghost-ask",
+		onSubmit: (e) => {
+			e.preventDefault();
+			go();
+		},
+		autoComplete: "off",
+		"aria-busy": busy ? "true" : void 0,
+		children: [/* @__PURE__ */ u("div", {
+			class: "ghost-ask-row",
+			children: [
+				/* @__PURE__ */ u("input", {
+					ref: input,
+					type: secret && !show ? "password" : "text",
+					autoComplete: secret ? "new-password" : "off",
+					autoCapitalize: secret ? "none" : "sentences",
+					spellCheck: !secret,
+					maxLength: max,
+					disabled: off,
+					"aria-label": q,
+					placeholder: ph,
+					onInput: (e) => setHas(!!e.currentTarget.value.trim())
+				}),
+				secret ? /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "link-btn ghost-ask-show",
+					"aria-pressed": show ? "true" : "false",
+					disabled: off,
+					onClick: () => setShow((v) => !v),
+					children: t(show ? "secrets.hide" : "secrets.show")
+				}) : null,
+				/* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !has || off,
+					"aria-busy": busy === "send" ? "true" : void 0,
+					children: send
+				})
+			]
+		}), out || note ? /* @__PURE__ */ u("div", {
+			class: "ghost-choices ghost-ask-acts",
+			children: [out ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "btn ghost-choice",
+				disabled: off,
+				"aria-busy": busy === "skip" ? "true" : void 0,
+				onClick: () => {
+					if (!off) onOut();
+				},
+				children: out
+			}) : null, note ? /* @__PURE__ */ u("span", {
+				class: "muted small ghost-ask-note",
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "lock" }),
+					" ",
+					note
+				]
+			}) : null]
+		}) : null]
+	});
+}
+function Answered({ text = "", skipped = false }) {
+	return skipped ? /* @__PURE__ */ u("p", {
+		class: "ghost-ask-done muted",
+		children: /* @__PURE__ */ u("span", { children: t("ghosts.ask.skipped") })
+	}) : /* @__PURE__ */ u("p", {
+		class: "ghost-answer",
+		children: [/* @__PURE__ */ u("span", {
+			class: "ghost-answer-who",
+			children: t("sess.you")
+		}), /* @__PURE__ */ u("span", {
+			class: "ghost-answer-text",
+			children: text
+		})]
+	});
+}
+var READS = /* @__PURE__ */ new Set([
+	"GET",
+	"HEAD",
+	"OPTIONS"
+]);
+var where$1 = (a) => `${a.host || ""}${a.path || ""}`;
+var KEY_NAMES = {
+	enter: "Enter",
+	space: "Space",
+	delete: "Delete",
+	escape: "Esc",
+	tab: "Tab",
+	backspace: "Backspace"
+};
+var keyName = (k) => String(k || "").split("+").map((x) => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join("+");
+function screenWords(a) {
+	const n = a.name || a.help;
+	const what = n ? `“${n}”` : t("ghosts.hold.screen.noName");
+	const where = a.window || a.process || "";
+	if (a.action === "type" && a.key && a.key !== "typing") return t("ghosts.hold.screen.press", {
+		key: keyName(a.key),
+		what
+	});
+	if (a.action === "type") return t("ghosts.hold.screen.type", { what });
+	return where ? t("ghosts.hold.screen.click", {
+		what,
+		where
+	}) : t("ghosts.hold.screen.clickHere", { what });
+}
+function actWords(a) {
+	if (!a) return "";
+	if (a.kind === "screen") return screenWords(a);
+	if (a.kind === "http") return READS.has(a.method) ? t("ghosts.hold.open", { where: where$1(a) }) : t("ghosts.hold.send", {
+		method: a.method,
+		where: where$1(a)
+	});
+	if (a.kind === "file") return t(a.op === "delete" ? "ghosts.hold.delete" : "ghosts.hold.change", { name: baseName(a.path) });
+	if (a.kind === "program") return a.program === "email" ? t("ghosts.hold.email") : t("ghosts.hold.run", { name: a.program });
+	if (a.kind === "tool") {
+		const w = toolWords(a.tool);
+		return w.what ? t("ghosts.hold.use", {
+			app: w.app,
+			what: w.what
+		}) : t("ghosts.hold.useApp", { app: w.app });
+	}
+	if (a.kind === "ghost") return t("ghosts.hold.ghost", { name: a.ghost });
+	return t("ghosts.hold.unknown", { what: a.what || t("ghosts.hold.aCommand") });
+}
+function reasonWords(r, rules = []) {
+	if (String(r).startsWith("rule:")) {
+		const x = rules.find((k) => `rule:${k.id}` === r);
+		return x ? t("ghosts.why.rule", { words: x.words }) : t("ghosts.why.aRule");
+	}
+	return t(`ghosts.why.${r}`);
+}
+function allowWords(x) {
+	if (x.kind === "screen") return t("ghosts.allow.screen", {
+		what: `“${x.name}”`,
+		app: x.process
+	});
+	if (x.kind === "http") return actWords(x);
+	if (x.kind === "host") return t("ghosts.allow.host", { host: x.host });
+	if (x.kind === "call") return t("ghosts.allow.call", { what: x.label || t("ghosts.hold.aCommand") });
+	if (x.kind === "file") return t("ghosts.hold.change", { name: baseName(x.path) });
+	if (x.kind === "ghost") return t("ghosts.allow.ghost", { name: x.ghost });
+	return actWords(x);
+}
+var ANSWERS = [
+	"once",
+	"always",
+	"no"
+];
+function HoldCard({ g, h, onAnswered, enter = null }) {
+	const fleet = useFleet();
+	const [busy, setBusy] = d(false);
+	const [picked, setPicked] = d(null);
+	const state = h.state || picked;
+	const rules = g.guard?.rules || [];
+	const answer = async (k) => {
+		if (busy || state) return;
+		setBusy(true);
+		setPicked(k);
+		try {
+			const r = await fleet.ghostVerb("hold-answer", onHost(g, {
+				slug: g.slug,
+				id: h.id,
+				answer: k
+			}));
+			if (r.warning) toast(r.warning, "bad");
+			onAnswered(r.hold);
+		} catch (e) {
+			setPicked(null);
+			toast(e.message || String(e), "bad");
+		} finally {
+			setBusy(false);
+		}
+	};
+	const done = state === "once" ? t(h.ran ? "ghosts.hold.onceRan" : "ghosts.hold.onceDone") : state === "always" ? t("ghosts.hold.alwaysDone") : t("ghosts.hold.noDone");
+	const box = useSettle(state || "");
+	return /* @__PURE__ */ u(Said, {
+		k: `hold-${h.id}`,
+		who: g.name,
+		ts: h.at,
+		enter,
+		box,
+		children: [
+			/* @__PURE__ */ u("p", {
+				class: "plain",
+				children: t("ghosts.hold.q")
+			}),
+			/* @__PURE__ */ u("ul", {
+				class: "ghost-hold",
+				children: h.acts.map((a, i) => /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+					class: "ghost-hold-what",
+					children: actWords(a)
+				}), a.reasons?.length ? /* @__PURE__ */ u("span", {
+					class: "ghost-hold-why",
+					children: a.reasons.map((r) => reasonWords(r, rules)).join(" · ")
+				}) : null] }, i))
+			}),
+			!state ? /* @__PURE__ */ u("div", {
+				class: "ghost-choices ghost-hold-answers",
+				role: "group",
+				"aria-label": t("ghosts.hold.q"),
+				"data-hick": "equal",
+				children: ANSWERS.map((k) => /* @__PURE__ */ u("button", {
+					type: "button",
+					class: "btn ghost-choice",
+					disabled: busy,
+					onClick: () => answer(k),
+					children: t(`ghosts.hold.${k}`)
+				}, k))
+			}) : /* @__PURE__ */ u("p", {
+				class: `ghost-ask-done ghost-hold-done${state === "no" ? " muted" : ""}`,
+				children: [/* @__PURE__ */ u(Icon, { name: state === "no" ? "close" : "check" }), /* @__PURE__ */ u("span", { children: done })]
+			})
+		]
+	});
+}
+var dayWords = (ms) => new Date(ms).toLocaleDateString(locale(), {
+	day: "numeric",
+	month: "short"
+});
+var STAYS = [
+	"chats",
+	"notes",
+	"files",
+	"accounts",
+	"login",
+	"log"
+];
+function WhatStays({ title }) {
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-share-part",
+		children: [/* @__PURE__ */ u("h3", {
+			class: "ghost-sub",
+			children: title
+		}), /* @__PURE__ */ u("ul", {
+			class: "ghost-share-stays",
+			children: STAYS.map((k) => /* @__PURE__ */ u("li", {
+				class: "muted",
+				children: t(`ghosts.share.stays.${k}`)
+			}, k))
+		})]
+	});
+}
+function WhatGoes({ what, title }) {
+	const rows = [
+		["skills", what.skills.map((x) => ({
+			k: x.dir,
+			a: x.title,
+			b: x.line
+		}))],
+		["routines", what.routines.map((r, i) => ({
+			k: i,
+			a: `${describeTrigger(r.trigger)} · ${r.about || routineWords({ prompt: r.prompt })}`
+		}))],
+		["rules", what.rules.map((r) => ({
+			k: r.id,
+			a: t("ghosts.rule.words", { words: r.words }),
+			code: r.says
+		}))],
+		["allows", what.allows.map((x) => ({
+			k: x.id,
+			a: allowWords(x)
+		}))]
+	].filter(([, xs]) => xs.length);
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-share-part",
+		children: [
+			/* @__PURE__ */ u("h3", {
+				class: "ghost-sub",
+				children: title
+			}),
+			/* @__PURE__ */ u("p", {
+				class: "ghost-share-basics",
+				children: t("ghosts.share.basics")
+			}),
+			rows.map(([k, xs]) => /* @__PURE__ */ u("div", {
+				class: "ghost-share-group",
+				children: [/* @__PURE__ */ u("p", {
+					class: "ghost-share-kind muted small",
+					children: t(`ghosts.share.kind.${k}`, { n: xs.length })
+				}), /* @__PURE__ */ u("ul", {
+					class: "ghost-routines",
+					children: xs.map((x) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("span", {
+						class: "ghost-routine-line ghost-skill",
+						children: [
+							/* @__PURE__ */ u("span", { children: x.a }),
+							x.b ? /* @__PURE__ */ u("span", {
+								class: "muted small",
+								children: x.b
+							}) : null,
+							x.code ? /* @__PURE__ */ u("span", {
+								class: "small ghost-rule-form",
+								children: /* @__PURE__ */ u("code", { children: x.code })
+							}) : null
+						]
+					}) }, x.k))
+				})]
+			}, k))
+		]
+	});
+}
+function ShareSheet({ g, onClose }) {
+	const share = useFleet().share;
+	const [read, setRead] = d(null);
+	const [to, setTo] = d("");
+	const [busy, setBusy] = d(false);
+	const [err, setErr] = d("");
+	const [taking, setTaking] = d(null);
+	const load = () => Promise.all([
+		share.people().then((r) => r.people || [], () => []),
+		share.look(g.slug).then((r) => ({
+			what: r.what,
+			why: ""
+		}), (e) => ({
+			what: null,
+			why: refusal(e)
+		})),
+		share.offers().then((r) => (r.sent || []).filter((o) => o.ghost.slug === g.slug), () => [])
+	]).then(([people, look, sent]) => setRead({
+		people,
+		...look,
+		sent
+	}));
+	h(() => {
+		load();
+	}, [g.slug]);
+	const send = async (e) => {
+		e.preventDefault();
+		if (!to || busy || !read?.what) return;
+		setBusy(true);
+		setErr("");
+		try {
+			toast((await share.offer(g.slug, to)).text, "good");
+			onClose();
+		} catch (x) {
+			setErr(refusal(x));
+			setBusy(false);
+		}
+	};
+	const state = (o) => o.state === "open" ? t("ghosts.share.waiting", { date: dayWords(o.expires) }) : o.state === "accepted" ? t("ghosts.share.accepted") : o.state === "declined" ? t("ghosts.share.declined") : t("ghosts.share.expired");
+	const ask = taking ? /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.share.backTitle", { name: taking.o.to.name }),
+		action: t("ghosts.share.backYes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: allowWords(taking.x) }), /* @__PURE__ */ u("p", {
+			class: "muted",
+			children: t("ghosts.share.backBody", {
+				ghost: taking.o.copy?.name || g.name,
+				name: taking.o.to.name
+			})
+		})] }),
+		onYes: async () => {
+			try {
+				toast((await share.back(taking.o.id, [taking.x.id])).text, "good");
+				await load();
+			} catch (x) {
+				toast(refusal(x), "bad");
+			}
+		},
+		onClose: () => setTaking(null)
+	}) : null;
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		wide: true,
+		title: t("ghosts.share.title", { name: g.name }),
+		onClose,
+		over: ask,
+		children: /* @__PURE__ */ u("form", {
+			class: "ghost-form ghost-share",
+			onSubmit: send,
+			noValidate: true,
+			children: [/* @__PURE__ */ u("div", {
+				class: "ghost-form-body",
+				children: !read ? /* @__PURE__ */ u(Skeleton, {
+					shape: "lines",
+					n: 6
+				}) : /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted ghost-guard-lead",
+						children: t("ghosts.share.lead")
+					}),
+					/* @__PURE__ */ u("fieldset", {
+						class: "field ghost-share-to",
+						children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.share.to") }) }), read.people.length ? /* @__PURE__ */ u("ul", {
+							class: "ghost-routines",
+							role: "radiogroup",
+							"aria-label": t("ghosts.share.to"),
+							children: read.people.map((u$3) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("label", {
+								class: "ghost-share-person",
+								children: [/* @__PURE__ */ u("input", {
+									type: "radio",
+									name: "ghost-share-to",
+									value: u$3.id,
+									checked: to === u$3.id,
+									disabled: busy,
+									onChange: () => setTo(u$3.id)
+								}), /* @__PURE__ */ u("span", {
+									class: "grow",
+									children: u$3.name
+								})]
+							}) }, u$3.id))
+						}) : /* @__PURE__ */ u("p", {
+							class: "muted ghost-empty",
+							children: t("ghosts.share.nobody")
+						})]
+					}),
+					read.what ? /* @__PURE__ */ u(WhatGoes, {
+						what: read.what,
+						title: t("ghosts.share.goesTitle")
+					}) : /* @__PURE__ */ u("p", {
+						class: "err",
+						role: "alert",
+						children: read.why
+					}),
+					/* @__PURE__ */ u(WhatStays, { title: t("ghosts.share.staysMine") }),
+					read.sent.length ? /* @__PURE__ */ u("div", {
+						class: "ghost-share-part",
+						children: [/* @__PURE__ */ u("h3", {
+							class: "ghost-sub",
+							children: t("ghosts.share.sentTitle")
+						}), /* @__PURE__ */ u("ul", {
+							class: "ghost-routines",
+							children: read.sent.map((o) => {
+								const given = o.state === "accepted" ? o.what.allows.filter((x) => !o.back.includes(x.id)) : [];
+								return /* @__PURE__ */ u("li", {
+									class: "ghost-share-sent",
+									children: [/* @__PURE__ */ u("span", {
+										class: "ghost-routine-line ghost-skill",
+										children: [/* @__PURE__ */ u("span", { children: o.to.name }), /* @__PURE__ */ u("span", {
+											class: "muted small",
+											children: state(o)
+										})]
+									}), given.length ? /* @__PURE__ */ u("ul", {
+										class: "ghost-share-given",
+										children: given.map((x) => /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+											class: "ghost-routine-line",
+											children: allowWords(x)
+										}), /* @__PURE__ */ u(Btn, {
+											kind: "ghost-drop",
+											"aria-label": t("ghosts.share.backOne", {
+												line: allowWords(x),
+												name: o.to.name
+											}),
+											onClick: () => setTaking({
+												o,
+												x
+											}),
+											children: t("ghosts.share.back")
+										})] }, x.id))
+									}) : null]
+								}, o.id);
+							})
+						})]
+					}) : null
+				] })
+			}), /* @__PURE__ */ u("footer", { children: [
+				err ? /* @__PURE__ */ u("p", {
+					class: "err grow",
+					role: "alert",
+					children: err
+				}) : /* @__PURE__ */ u("p", {
+					class: "muted grow small",
+					children: t("ghosts.share.snapshot")
+				}),
+				/* @__PURE__ */ u(Btn, {
+					onClick: onClose,
+					children: t("common.cancel")
+				}),
+				/* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !to || busy || !read?.what,
+					"aria-busy": busy ? "true" : void 0,
+					children: busy ? t("ghosts.share.sending") : t("ghosts.share.send")
+				})
+			] })]
+		})
+	});
+}
+function OfferSheet({ o, onClose, onDone }) {
+	const fleet = useFleet();
+	const gate = useGhostGate(fleet);
+	const [name, setName] = d(o.ghost.name);
+	const [busy, setBusy] = d("");
+	const [err, setErr] = d("");
+	const act = async (k) => {
+		if (busy) return;
+		setBusy(k);
+		setErr("");
+		try {
+			const r = k === "accept" ? await fleet.share.accept(o.id, name.trim()) : await fleet.share.decline(o.id);
+			toast(r.text, "good");
+			onDone(k === "accept" ? r.ghost?.slug || null : null);
+		} catch (x) {
+			setBusy("");
+			if (x?.shown) onClose();
+			else setErr(refusal(x));
+		}
+	};
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		wide: true,
+		title: t("ghosts.offer.title", {
+			name: o.from.name,
+			ghost: o.ghost.name
+		}),
+		onClose,
+		children: /* @__PURE__ */ u("form", {
+			class: "ghost-form ghost-share",
+			onSubmit: (e) => {
+				e.preventDefault();
+				if (!gate.blocked) act("accept");
+			},
+			noValidate: true,
+			children: [/* @__PURE__ */ u("div", {
+				class: "ghost-form-body",
+				children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted ghost-guard-lead",
+						children: t("ghosts.offer.lead", {
+							name: o.from.name,
+							date: dayWords(o.expires)
+						})
+					}),
+					/* @__PURE__ */ u("label", {
+						class: "field",
+						children: [/* @__PURE__ */ u("span", { children: t("ghosts.offer.name") }), /* @__PURE__ */ u("input", {
+							value: name,
+							maxLength: LIMITS.name,
+							autoComplete: "off",
+							disabled: !!busy,
+							onInput: (e) => setName(e.currentTarget.value)
+						})]
+					}),
+					/* @__PURE__ */ u(WhatGoes, {
+						what: o.what,
+						title: t("ghosts.offer.comesTitle")
+					}),
+					/* @__PURE__ */ u(WhatStays, { title: t("ghosts.share.staysTitle", { name: o.from.name }) })
+				]
+			}), /* @__PURE__ */ u("footer", { children: [
+				err ? /* @__PURE__ */ u("p", {
+					class: "err grow",
+					role: "alert",
+					children: err
+				}) : /* @__PURE__ */ u("p", {
+					class: "muted grow small",
+					children: t("ghosts.offer.snapshot", { name: o.from.name })
+				}),
+				/* @__PURE__ */ u(Btn, {
+					disabled: !!busy,
+					"aria-busy": busy === "decline" ? "true" : void 0,
+					onClick: () => act("decline"),
+					children: busy === "decline" ? t("common.wait") : t("ghosts.offer.decline")
+				}),
+				gate.blocked ? /* @__PURE__ */ u(Btn, {
+					kind: "is-blocked",
+					icon: "lock",
+					"aria-disabled": "true",
+					onClick: () => gate.open("new", null),
+					children: gate.label
+				}) : /* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !!busy || !name.trim(),
+					"aria-busy": busy === "accept" ? "true" : void 0,
+					children: busy === "accept" ? t("ghosts.offer.accepting") : t("ghosts.offer.accept")
+				})
+			] })]
+		})
+	});
+}
+var TIERS = [
+	["haiku", "Haiku"],
+	["sonnet", "Sonnet"],
+	["opus", "Opus"]
+];
+var tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || "").toLowerCase()) || [null])[0];
+var everyText = (m) => m % 1440 === 0 ? m === 1440 ? t("ghosts.every.day") : t("ghosts.every.days", { n: m / 1440 }) : m % 60 === 0 ? m === 60 ? t("ghosts.every.hour") : t("ghosts.every.hours", { n: m / 60 }) : t("ghosts.every.min", { n: m });
+var TABS = [
+	"basics",
+	"guard",
+	"routines"
+];
+function GhostForm({ ghost, current, project, team = [], working = false, here, onClose, onDone, onChanged }) {
+	const fleet = useFleet();
+	const g = current || ghost;
+	const [name, setName] = d(ghost.name);
+	const [color, setColor] = d(ghost.color);
+	const [about, setAbout] = d(ghost.about || "");
+	const [tab, setTab] = d("basics");
+	const [drop, setDrop] = d(null);
+	const [gone, setGone] = d([]);
+	const [live, setLive] = d(void 0);
+	const [tier, setTier] = d(null);
+	h(() => {
+		let on = true;
+		if (!project) {
+			setLive(null);
+			return;
+		}
+		fleet.models(project, ghost.slug).then((d) => {
+			if (!on) return;
+			const now = tierOf(d?.switching?.model || d?.now || d?.model);
+			setLive(now);
+			setTier(now);
+		}, () => {
+			if (on) setLive(null);
+		});
+		return () => {
+			on = false;
+		};
+	}, [project, ghost.slug]);
+	const [busy, setBusy] = d(false);
+	const [err, setErr] = d("");
+	const [removing, setRemoving] = d(false);
+	const [sharing, setSharing] = d(false);
+	const canShare = !!fleet.share && !g.copiedFrom && !introducing(g);
+	const copied = g.copiedFrom || null;
+	const ready = name.trim() && !busy;
+	const routines = (g.routines || []).filter((r) => !r.missing && !gone.includes(r.id));
+	const beat = gone.includes("checkin") ? 0 : g.heartbeat;
+	const keys = [...new Set((g.asks || []).filter((x) => x.key && x.answered?.kind === "saved").map((x) => x.key.label))];
+	const skills = (g.skills || []).filter((x) => !gone.includes(`skill:${x.dir}`));
+	const guard = g.guard || {
+		switches: {},
+		rules: [],
+		allows: []
+	};
+	const [sw, setSw] = d({});
+	const [swBusy, setSwBusy] = d("");
+	h(() => {
+		setSw((m) => Object.fromEntries(Object.entries(m).filter(([k, v]) => guard.switches[k] !== v)));
+	}, [JSON.stringify(guard.switches)]);
+	const switches = {
+		...guard.switches,
+		...sw
+	};
+	const flip = async (k, v) => {
+		if (swBusy) return;
+		setSw((m) => ({
+			...m,
+			[k]: v
+		}));
+		setSwBusy(k);
+		try {
+			await fleet.ghostVerb("guard", {
+				slug: ghost.slug,
+				switches: { [k]: v }
+			});
+			onChanged?.();
+		} catch (x) {
+			setSw((m) => {
+				const n = { ...m };
+				delete n[k];
+				return n;
+			});
+			toast(x.message || String(x), "bad");
+		} finally {
+			setSwBusy("");
+		}
+	};
+	const [comp, setComp] = d(null);
+	const [compAsk, setCompAsk] = d(false);
+	const [compBusy, setCompBusy] = d(false);
+	h(() => {
+		setComp((c) => c === !!guard.computer ? null : c);
+	}, [!!guard.computer]);
+	const computer = comp === null ? !!guard.computer : comp;
+	const setComputer = async (on) => {
+		if (compBusy) return;
+		setCompBusy(true);
+		setComp(on);
+		try {
+			await fleet.ghostVerb("computer", {
+				slug: ghost.slug,
+				on
+			});
+			toast(t(on ? "ghosts.computer.onDone" : "ghosts.computer.offDone", { name: g.name }), "good");
+			onChanged?.();
+		} catch (x) {
+			setComp(null);
+			toast(x.message || String(x), "bad");
+		} finally {
+			setCompBusy(false);
+		}
+	};
+	const [scr, setScr] = d(null);
+	const [scrAsk, setScrAsk] = d(false);
+	const [scrWhy, setScrWhy] = d(false);
+	const [scrBusy, setScrBusy] = d(false);
+	h(() => {
+		setScr((c) => c === !!guard.usesScreen ? null : c);
+	}, [!!guard.usesScreen]);
+	const screen = scr === null ? !!guard.usesScreen : scr;
+	const scrBlock = here !== "ok" ? here === "no-powershell" ? "noPowershell" : "notWindows" : !computer ? "needsComputer" : null;
+	const setScreen = async (on) => {
+		if (scrBusy) return;
+		setScrBusy(true);
+		setScr(on);
+		try {
+			await fleet.ghostVerb("screen", {
+				slug: ghost.slug,
+				on
+			});
+			toast(t(on ? "ghosts.screen.onDone" : "ghosts.screen.offDone", { name: g.name }), "good");
+			onChanged?.();
+		} catch (x) {
+			setScr(null);
+			toast(x.message || String(x), "bad");
+		} finally {
+			setScrBusy(false);
+		}
+	};
+	const [words, setWords] = d("");
+	const [added, setAdded] = d([]);
+	const [ruleOn, setRuleOn] = d([]);
+	const [ruleBusy, setRuleBusy] = d("");
+	const rules = [...guard.rules, ...added.filter((r) => !guard.rules.some((x) => x.id === r.id))].filter((r) => !gone.includes(`rule:${r.id}`)).map((r) => ruleOn.includes(r.id) ? {
+		...r,
+		state: "on"
+	} : r);
+	const allows = guard.allows.filter((x) => !gone.includes(`allow:${x.id}`));
+	const addRule = async () => {
+		const w = words.replace(/\s+/g, " ").trim();
+		if (!w || ruleBusy) return;
+		setRuleBusy("add");
+		try {
+			const r = await fleet.ghostVerb("rule-add", {
+				slug: ghost.slug,
+				words: w
+			});
+			if (r.warning) toast(r.warning, "bad");
+			setAdded((x) => [...x, r.rule]);
+			setWords("");
+			onChanged?.();
+		} catch (x) {
+			toast(x.message || String(x), "bad");
+		} finally {
+			setRuleBusy("");
+		}
+	};
+	const useRule = async (r) => {
+		if (ruleBusy) return;
+		setRuleBusy(r.id);
+		setRuleOn((x) => [...x, r.id]);
+		try {
+			await fleet.ghostVerb("rule-confirm", {
+				slug: ghost.slug,
+				id: r.id
+			});
+			toast(t("ghosts.rule.onDone"), "good");
+			onChanged?.();
+		} catch (x) {
+			setRuleOn((y) => y.filter((i) => i !== r.id));
+			toast(x.message || String(x), "bad");
+		} finally {
+			setRuleBusy("");
+		}
+	};
+	const unallow = async (x) => {
+		setGone((y) => [...y, `allow:${x.id}`]);
+		try {
+			await fleet.ghostVerb("allow-remove", {
+				slug: ghost.slug,
+				id: x.id
+			});
+			toast(t("ghosts.allow.dropDone"), "good");
+			onChanged?.();
+		} catch (e) {
+			setGone((y) => y.filter((i) => i !== `allow:${x.id}`));
+			toast(e.message || String(e), "bad");
+		}
+	};
+	const tabKey = (e) => {
+		if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+		e.preventDefault();
+		const k = TABS[(TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+		setTab(k);
+		e.currentTarget.parentNode.querySelector(`#ghost-tab-${k}`)?.focus();
+	};
+	const save = async (e) => {
+		e.preventDefault();
+		if (!ready) return;
+		setBusy(true);
+		setErr("");
+		try {
+			const slug = ghost.slug, patch = {};
+			if (name.trim() !== ghost.name) patch.name = name.trim();
+			if (color !== ghost.color) patch.color = color;
+			if (about.trim() !== (ghost.about || "")) patch.about = about.trim();
+			if (Object.keys(patch).length) await fleet.ghostVerb("edit", {
+				slug,
+				patch
+			});
+			if (tier && live !== void 0 && tier !== live) await fleet.act("fleet_model", {
+				project,
+				session: slug,
+				model: tier
+			});
+			toast(t("ghosts.saved"), "good");
+			onDone(slug);
+		} catch (x) {
+			setErr(x.message || String(x));
+			setBusy(false);
+		}
+	};
+	let ask = null;
+	if (drop) {
+		const k = drop.kind;
+		const DROP = {
+			checkin: [
+				"ghosts.routines.offTitle",
+				"ghosts.routines.offYes",
+				"ghosts.routines.offDone",
+				() => fleet.ghostVerb("heartbeat", {
+					slug: ghost.slug,
+					minutes: 0
+				}),
+				"checkin"
+			],
+			routine: [
+				"ghosts.routines.dropTitle",
+				"ghosts.routines.dropYes",
+				"ghosts.routines.dropDone",
+				() => fleet.ghostVerb("routine-remove", {
+					slug: ghost.slug,
+					id: drop.id
+				}),
+				drop.id
+			],
+			skill: [
+				"ghosts.skills.dropTitle",
+				"ghosts.skills.dropYes",
+				"ghosts.skills.dropDone",
+				() => fleet.ghostVerb("skill-remove", {
+					slug: ghost.slug,
+					dir: drop.id
+				}),
+				`skill:${drop.id}`
+			],
+			rule: [
+				"ghosts.rule.dropTitle",
+				"ghosts.rule.dropYes",
+				"ghosts.rule.dropDone",
+				() => fleet.ghostVerb("rule-remove", {
+					slug: ghost.slug,
+					id: drop.id
+				}),
+				`rule:${drop.id}`
+			]
+		}[k];
+		ask = /* @__PURE__ */ u(Confirm, {
+			title: t(DROP[0]),
+			action: t(DROP[1]),
+			danger: true,
+			sheet: true,
+			body: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: drop.line }), drop.note ? /* @__PURE__ */ u("p", {
+				class: "muted",
+				children: drop.note
+			}) : null] }),
+			onYes: async () => {
+				try {
+					const r = await DROP[3]();
+					setGone((x) => [...x, DROP[4]]);
+					if (r?.warning) toast(r.warning, "bad");
+					toast(t(DROP[2]), "good");
+					onChanged?.();
+				} catch (x) {
+					toast(x.message || String(x), "bad");
+				}
+			},
+			onClose: () => setDrop(null)
+		});
+	}
+	if (compAsk) ask = /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.computer.title", { name: g.name }),
+		action: t("ghosts.computer.yes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("p", { children: t("ghosts.computer.body", { name: g.name }) }),
+			/* @__PURE__ */ u("p", { children: t("ghosts.computer.trust", { name: g.name }) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("ghosts.computer.kept")
+			})
+		] }),
+		onYes: () => setComputer(true),
+		onClose: () => setCompAsk(false)
+	});
+	if (scrAsk) ask = /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.screen.title", { name: g.name }),
+		action: t("ghosts.screen.yes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("p", { children: t("ghosts.screen.body", { name: g.name }) }),
+			/* @__PURE__ */ u("p", { children: t("ghosts.screen.holds", { name: g.name }) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("ghosts.screen.kept")
+			})
+		] }),
+		onYes: () => setScreen(true),
+		onClose: () => setScrAsk(false)
+	}, "screen");
+	if (scrWhy && scrBlock) ask = /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t(`ghosts.screen.${scrBlock}.title`),
+		onClose: () => setScrWhy(false),
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body ghost-elsewhere",
+			children: [/* @__PURE__ */ u("p", { children: t(`ghosts.screen.${scrBlock}.body`, { name: g.name }) }), /* @__PURE__ */ u("p", {
+				class: "ghost-elsewhere-do",
+				children: /* @__PURE__ */ u("b", { children: t(`ghosts.screen.${scrBlock}.do`) })
+			})]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: () => setScrWhy(false),
+			children: t("common.close")
+		}) })]
+	});
+	if (sharing) ask = /* @__PURE__ */ u(ShareSheet, {
+		g,
+		onClose: () => setSharing(false)
+	});
+	if (removing) ask = /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.removeTitle", { name: ghost.name }),
+		action: t("ghosts.removeYes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u("p", { children: t("ghosts.removeBody") }),
+		onYes: async () => {
+			try {
+				await fleet.ghostVerb("remove", { slug: ghost.slug });
+				toast(t("ghosts.removed", { name: ghost.name }), "good");
+				onDone(null);
+				fleet.go("/ghosts", { replace: true });
+			} catch (x) {
+				toast(x.message || String(x), "bad");
+			}
+		},
+		onClose: () => setRemoving(false)
+	});
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		wide: true,
+		title: t("ghosts.form.editTitle", { name: ghost.name }),
+		onClose,
+		over: ask,
+		children: /* @__PURE__ */ u("form", {
+			class: "ghost-form",
+			onSubmit: save,
+			noValidate: true,
+			children: [
+				/* @__PURE__ */ u("div", {
+					class: "seg ghost-tabs",
+					role: "tablist",
+					"aria-label": t("ghosts.form.editTitle", { name: ghost.name }),
+					children: TABS.map((k) => /* @__PURE__ */ u("button", {
+						type: "button",
+						role: "tab",
+						id: `ghost-tab-${k}`,
+						"aria-controls": `ghost-pane-${k}`,
+						"aria-selected": tab === k,
+						tabIndex: tab === k ? 0 : -1,
+						class: tab === k ? "on" : "",
+						onClick: () => setTab(k),
+						onKeyDown: tabKey,
+						children: t(`ghosts.tab.${k}`)
+					}, k))
+				}),
+				/* @__PURE__ */ u("div", {
+					class: "ghost-form-body",
+					children: /* @__PURE__ */ u("div", {
+						class: "ghost-panes",
+						children: [
+							/* @__PURE__ */ u("div", {
+								class: "ghost-pane-basics",
+								role: "tabpanel",
+								id: "ghost-pane-basics",
+								"aria-labelledby": "ghost-tab-basics",
+								"data-off": tab !== "basics" || void 0,
+								inert: tab !== "basics" || void 0,
+								children: [
+									copied ? /* @__PURE__ */ u("p", {
+										class: "ghost-copied muted",
+										children: [/* @__PURE__ */ u(Icon, { name: "clipboard" }), /* @__PURE__ */ u("span", { children: t("ghosts.copy.line", {
+											ghost: copied.ghost,
+											name: copied.name,
+											date: dayWords(copied.at * 1e3)
+										}) })]
+									}) : null,
+									/* @__PURE__ */ u("div", {
+										class: "field",
+										children: [/* @__PURE__ */ u("label", {
+											for: "ghost-name",
+											children: /* @__PURE__ */ u("span", { children: t("ghosts.form.name") })
+										}), /* @__PURE__ */ u("div", {
+											class: "ghost-name-row",
+											children: /* @__PURE__ */ u("input", {
+												id: "ghost-name",
+												value: name,
+												maxLength: LIMITS.name,
+												autoComplete: "off",
+												onInput: (e) => setName(e.currentTarget.value)
+											})
+										})]
+									}),
+									/* @__PURE__ */ u("fieldset", {
+										class: "field ghost-colors",
+										children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.color") }) }), /* @__PURE__ */ u("div", {
+											class: "ghost-swatches",
+											role: "radiogroup",
+											"aria-label": t("ghosts.form.color"),
+											children: GHOST_COLORS.map((c) => /* @__PURE__ */ u("button", {
+												type: "button",
+												role: "radio",
+												"aria-checked": color === c,
+												"aria-label": t(`ghosts.color.${c}`),
+												class: `ghost-swatch${color === c ? " on" : ""}`,
+												style: { "--hull": `var(--gf-${c})` },
+												onClick: () => setColor(c),
+												children: /* @__PURE__ */ u(Ship, {
+													state: "done",
+													size: 34,
+													hull: c
+												})
+											}, c))
+										})]
+									}),
+									/* @__PURE__ */ u("fieldset", {
+										class: "field ghost-model",
+										children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.form.model") }) }), /* @__PURE__ */ u("div", {
+											class: "seg ghost-tiers",
+											role: "radiogroup",
+											"aria-label": t("ghosts.form.model"),
+											children: TIERS.map(([k, hint]) => /* @__PURE__ */ u("button", {
+												type: "button",
+												role: "radio",
+												"aria-checked": tier === k,
+												class: tier === k ? "on" : "",
+												disabled: live === void 0 || busy,
+												onClick: () => setTier(k),
+												children: [/* @__PURE__ */ u("span", { children: t(`ghosts.tier.${k}`) }), /* @__PURE__ */ u("span", {
+													class: "muted small",
+													children: hint
+												})]
+											}, k))
+										})]
+									}),
+									/* @__PURE__ */ u("label", {
+										class: "field",
+										children: [/* @__PURE__ */ u("span", { children: t("ghosts.form.role") }), /* @__PURE__ */ u("input", {
+											class: "ghost-about",
+											value: about,
+											maxLength: LIMITS.about,
+											autoComplete: "off",
+											placeholder: t("ghosts.form.aboutPh"),
+											onInput: (e) => setAbout(e.currentTarget.value)
+										})]
+									}),
+									canShare ? /* @__PURE__ */ u("div", {
+										class: "ghost-share-open",
+										children: [/* @__PURE__ */ u(Btn, {
+											icon: "send",
+											"aria-haspopup": "dialog",
+											onClick: () => setSharing(true),
+											children: t("ghosts.share.open")
+										}), /* @__PURE__ */ u("span", {
+											class: "muted small",
+											children: t("ghosts.share.openHint")
+										})]
+									}) : null,
+									/* @__PURE__ */ u("div", {
+										class: "ghost-danger",
+										children: /* @__PURE__ */ u(Btn, {
+											kind: "danger ghost-rm",
+											onClick: () => setRemoving(true),
+											children: t("ghosts.remove")
+										})
+									})
+								]
+							}),
+							/* @__PURE__ */ u("div", {
+								class: "ghost-pane-guard",
+								role: "tabpanel",
+								id: "ghost-pane-guard",
+								"aria-labelledby": "ghost-tab-guard",
+								"data-off": tab !== "guard" || void 0,
+								inert: tab !== "guard" || void 0,
+								children: [
+									/* @__PURE__ */ u("label", {
+										class: `ghost-switch-row ghost-computer${computer ? " is-on" : ""}`,
+										for: "ghost-sw-computer",
+										children: [/* @__PURE__ */ u("span", {
+											class: "ghost-switch-text",
+											children: [/* @__PURE__ */ u("span", { children: t("ghosts.computer") }), /* @__PURE__ */ u("span", {
+												class: "muted small",
+												children: t("ghosts.computer.hint")
+											})]
+										}), /* @__PURE__ */ u("span", {
+											class: "switch",
+											children: [/* @__PURE__ */ u("input", {
+												id: "ghost-sw-computer",
+												type: "checkbox",
+												role: "switch",
+												checked: computer,
+												disabled: compBusy,
+												"aria-busy": compBusy ? "true" : void 0,
+												onChange: (e) => {
+													const on = e.currentTarget.checked;
+													e.currentTarget.checked = computer;
+													if (on) setCompAsk(true);
+													else setComputer(false);
+												}
+											}), /* @__PURE__ */ u("i", {})]
+										})]
+									}),
+									/* @__PURE__ */ u("label", {
+										class: `ghost-switch-row ghost-screen${screen ? " is-on" : ""}${!screen && scrBlock ? " is-shut" : ""}`,
+										for: "ghost-sw-screen",
+										children: [/* @__PURE__ */ u("span", {
+											class: "ghost-switch-text",
+											children: [/* @__PURE__ */ u("span", { children: t("ghosts.screen") }), /* @__PURE__ */ u("span", {
+												class: "muted small",
+												children: t("ghosts.screen.hint")
+											})]
+										}), /* @__PURE__ */ u("span", {
+											class: "switch",
+											children: [/* @__PURE__ */ u("input", {
+												id: "ghost-sw-screen",
+												type: "checkbox",
+												role: "switch",
+												checked: screen,
+												disabled: scrBusy,
+												"aria-disabled": !screen && scrBlock ? "true" : void 0,
+												"aria-busy": scrBusy ? "true" : void 0,
+												onChange: (e) => {
+													const on = e.currentTarget.checked;
+													e.currentTarget.checked = screen;
+													if (!on) setScreen(false);
+													else if (scrBlock) setScrWhy(true);
+													else setScrAsk(true);
+												}
+											}), /* @__PURE__ */ u("i", {})]
+										})]
+									}),
+									/* @__PURE__ */ u("p", {
+										class: "muted ghost-guard-lead",
+										children: [/* @__PURE__ */ u("span", {
+											"aria-hidden": computer || void 0,
+											children: t("ghosts.guard.lead", { name: g.name })
+										}), /* @__PURE__ */ u("span", {
+											"aria-hidden": !computer || void 0,
+											children: t("ghosts.computer.covered", { name: g.name })
+										})]
+									}),
+									/* @__PURE__ */ u("ul", {
+										class: `ghost-switches${computer ? " is-covered" : ""}`,
+										children: GUARD_SWITCHES.map((k) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("label", {
+											class: "ghost-switch-row",
+											for: `ghost-sw-${k}`,
+											children: [/* @__PURE__ */ u("span", {
+												class: "ghost-switch-text",
+												children: [/* @__PURE__ */ u("span", { children: t(`ghosts.sw.${k}`) }), /* @__PURE__ */ u("span", {
+													class: "muted small",
+													children: t(`ghosts.sw.${k}.hint`)
+												})]
+											}), /* @__PURE__ */ u("span", {
+												class: "switch",
+												children: [/* @__PURE__ */ u("input", {
+													id: `ghost-sw-${k}`,
+													type: "checkbox",
+													role: "switch",
+													checked: switches[k] !== false,
+													disabled: !!swBusy || computer,
+													"aria-busy": swBusy === k ? "true" : void 0,
+													onChange: (e) => flip(k, e.currentTarget.checked)
+												}), /* @__PURE__ */ u("i", {})]
+											})]
+										}) }, k))
+									}),
+									/* @__PURE__ */ u("div", {
+										class: "ghost-rules",
+										children: [
+											/* @__PURE__ */ u("h3", {
+												class: "ghost-sub",
+												children: t("ghosts.rule.title")
+											}),
+											rules.length ? /* @__PURE__ */ u("ul", {
+												class: "ghost-routines",
+												children: rules.map((r) => /* @__PURE__ */ u("li", {
+													class: `ghost-rule is-${r.state}`,
+													children: [
+														/* @__PURE__ */ u("span", {
+															class: "ghost-routine-line ghost-rule-text",
+															children: [/* @__PURE__ */ u("span", { children: [t("ghosts.rule.words", { words: r.words }), r.copied ? /* @__PURE__ */ u("span", {
+																class: "muted",
+																children: [" · ", t("ghosts.allow.from", { name: copied?.name || r.from })]
+															}) : null] }), r.state === "asked" || !r.says ? /* @__PURE__ */ u("span", {
+																class: "muted small",
+																children: t("ghosts.rule.writing", { name: g.name })
+															}) : /* @__PURE__ */ u("span", {
+																class: "small ghost-rule-form",
+																children: [
+																	/* @__PURE__ */ u("span", {
+																		class: "muted",
+																		children: t(r.state === "on" ? "ghosts.rule.on" : "ghosts.rule.exact")
+																	}),
+																	" ",
+																	/* @__PURE__ */ u("code", { children: r.says })
+																]
+															})]
+														}),
+														r.state === "proposed" && r.says ? /* @__PURE__ */ u(Btn, {
+															kind: "ghost-use",
+															disabled: !!ruleBusy,
+															"aria-busy": ruleBusy === r.id ? "true" : void 0,
+															onClick: () => useRule(r),
+															children: t("ghosts.rule.use")
+														}) : null,
+														/* @__PURE__ */ u(Btn, {
+															kind: "ghost-drop",
+															"aria-label": t("ghosts.routines.dropOne", { line: r.words }),
+															onClick: () => setDrop({
+																kind: "rule",
+																id: r.id,
+																line: t("ghosts.rule.words", { words: r.words }),
+																note: t("ghosts.rule.dropBody", { name: g.name })
+															}),
+															children: t("ghosts.routines.drop")
+														})
+													]
+												}, r.id))
+											}) : null,
+											/* @__PURE__ */ u("div", {
+												class: "ghost-rule-add",
+												children: [/* @__PURE__ */ u("input", {
+													value: words,
+													maxLength: 160,
+													autoComplete: "off",
+													"aria-label": t("ghosts.rule.add"),
+													placeholder: t("ghosts.rule.ph"),
+													disabled: ruleBusy === "add",
+													onInput: (e) => setWords(e.currentTarget.value),
+													onKeyDown: (e) => {
+														if (e.key === "Enter") {
+															e.preventDefault();
+															addRule();
+														}
+													}
+												}), /* @__PURE__ */ u(Btn, {
+													disabled: !words.trim() || !!ruleBusy,
+													"aria-busy": ruleBusy === "add" ? "true" : void 0,
+													onClick: addRule,
+													children: t("ghosts.rule.add")
+												})]
+											})
+										]
+									}),
+									/* @__PURE__ */ u("div", {
+										class: "ghost-allows",
+										children: [/* @__PURE__ */ u("h3", {
+											class: "ghost-sub",
+											children: t("ghosts.allow.title")
+										}), allows.length ? /* @__PURE__ */ u("ul", {
+											class: "ghost-routines",
+											children: allows.map((x) => {
+												const line = allowWords(x);
+												const by = x.copied ? copied?.name || x.from : x.from ? team.find((a) => a.slug === x.from)?.name || x.from : null;
+												return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+													class: "ghost-routine-line",
+													children: [line, by ? /* @__PURE__ */ u("span", {
+														class: "muted",
+														children: [" · ", t("ghosts.allow.from", { name: by })]
+													}) : null]
+												}), /* @__PURE__ */ u(Btn, {
+													kind: "ghost-drop",
+													"aria-label": t("ghosts.routines.dropOne", { line }),
+													onClick: () => unallow(x),
+													children: t("ghosts.routines.drop")
+												})] }, x.id);
+											})
+										}) : /* @__PURE__ */ u("p", {
+											class: "muted ghost-empty",
+											children: t("ghosts.allow.empty", { name: g.name })
+										})]
+									})
+								]
+							}),
+							/* @__PURE__ */ u("div", {
+								class: "ghost-pane-routines",
+								role: "tabpanel",
+								id: "ghost-pane-routines",
+								"aria-labelledby": "ghost-tab-routines",
+								"data-off": tab !== "routines" || void 0,
+								inert: tab !== "routines" || void 0,
+								children: [
+									routines.length || beat ? /* @__PURE__ */ u("ul", {
+										class: "ghost-routines",
+										children: [routines.map((r) => {
+											const line = `${describeTrigger(r.trigger)} · ${routineWords(r, g.name)}`;
+											return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+												class: "ghost-routine-line",
+												children: line
+											}), /* @__PURE__ */ u(Btn, {
+												kind: "ghost-drop",
+												"aria-label": t("ghosts.routines.dropOne", { line }),
+												onClick: () => setDrop({
+													kind: "routine",
+													id: r.id,
+													line
+												}),
+												children: t("ghosts.routines.drop")
+											})] }, r.id);
+										}), beat ? (() => {
+											const line = t("ghosts.routines.checkin", { every: everyText(beat) });
+											return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+												class: "ghost-routine-line",
+												children: line
+											}), /* @__PURE__ */ u(Btn, {
+												kind: "ghost-drop",
+												"aria-label": t("ghosts.routines.offOne", { line }),
+												onClick: () => setDrop({
+													kind: "checkin",
+													line
+												}),
+												children: t("ghosts.routines.off")
+											})] }, "checkin");
+										})() : null]
+									}) : /* @__PURE__ */ u("p", {
+										class: "muted ghost-routines-empty",
+										children: t("ghosts.routines.empty", { name: g.name })
+									}),
+									/* @__PURE__ */ u("div", {
+										class: "ghost-skills",
+										children: [/* @__PURE__ */ u("h3", {
+											class: "ghost-sub",
+											children: t("ghosts.skills.title")
+										}), skills.length ? /* @__PURE__ */ u("ul", {
+											class: "ghost-routines",
+											children: skills.map((x) => /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+												class: "ghost-routine-line ghost-skill",
+												children: [/* @__PURE__ */ u("span", { children: x.title }), x.line ? /* @__PURE__ */ u("span", {
+													class: "muted small",
+													children: x.line
+												}) : null]
+											}), /* @__PURE__ */ u(Btn, {
+												kind: "ghost-drop",
+												"aria-label": t("ghosts.routines.dropOne", { line: x.title }),
+												onClick: () => setDrop({
+													kind: "skill",
+													id: x.dir,
+													line: x.title,
+													note: t("ghosts.skills.dropBody", { name: g.name })
+												}),
+												children: t("ghosts.routines.drop")
+											})] }, x.dir))
+										}) : /* @__PURE__ */ u("p", {
+											class: "muted ghost-empty",
+											children: t("ghosts.skills.empty", { name: g.name })
+										})]
+									}),
+									keys.length ? /* @__PURE__ */ u("div", {
+										class: "ghost-keys",
+										children: [/* @__PURE__ */ u("h3", {
+											class: "ghost-sub",
+											children: t("ghosts.routines.keys")
+										}), /* @__PURE__ */ u("ul", { children: keys.map((k) => /* @__PURE__ */ u("li", { children: k }, k)) })]
+									}) : null
+								]
+							})
+						]
+					})
+				}),
+				/* @__PURE__ */ u("footer", { children: [
+					err ? /* @__PURE__ */ u("p", {
+						class: "err grow",
+						role: "alert",
+						children: err
+					}) : /* @__PURE__ */ u("p", {
+						class: "muted grow ghost-model-later",
+						"aria-live": "polite",
+						children: working && tier && live !== void 0 && tier !== live ? t("ghosts.form.modelLater", { name: ghost.name }) : ""
+					}),
+					/* @__PURE__ */ u(Btn, {
+						onClick: onClose,
+						children: t("common.cancel")
+					}),
+					/* @__PURE__ */ u(Btn, {
+						kind: "primary",
+						type: "submit",
+						disabled: !ready,
+						"aria-busy": busy ? "true" : void 0,
+						children: busy ? t("ghosts.form.saving") : t("ghosts.form.save")
+					})
+				] })
+			]
+		})
 	});
 }
 //#endregion
@@ -18659,6 +22620,11 @@ var VIEWS = [
 	{ view: "map" },
 	{ view: "project" },
 	{
+		view: "ghosts",
+		nav: ["boat", "phone.nav.ghosts"],
+		member: "ghosts"
+	},
+	{
 		view: "automations",
 		nav: ["bolt", "phone.nav.automations"]
 	},
@@ -18759,6 +22725,7 @@ var SCREENS = {
 		session: r.session,
 		tool: r.tool
 	}, r.project),
+	ghosts: (r) => /* @__PURE__ */ u(Ghosts, { id: r.id }),
 	automations: (r, p) => /* @__PURE__ */ u(Automations, {
 		projects: p.projects,
 		id: r.id
@@ -18780,6 +22747,13 @@ var SCREENS = {
 	activity: () => /* @__PURE__ */ u(Activity, {}),
 	settings: () => /* @__PURE__ */ u(Settings, {})
 };
+var GHOSTS_ONLY = ["ghosts", "settings"];
+var ghostsOnlyRoute = (route, keep = []) => GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : {
+	view: "ghosts",
+	id: null,
+	rest: [],
+	q: ""
+};
 var kept = (k, d) => {
 	try {
 		const v = localStorage.getItem(k);
@@ -18795,18 +22769,26 @@ var keep = (k, on) => {
 };
 function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical }) {
 	const fleet = useFleet();
-	const route = useHashRoute((h) => parseRoute(h, extra), canonical);
+	const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
+	const ui = useUiMode(fleet);
+	h(() => () => resetUiMode(), []);
+	const only = ui.mode === "ghosts";
+	const ownKept = extra?.keep || [];
+	const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
+	h(() => {
+		if (only && route !== asked) go$1("/ghosts", { replace: true });
+	}, [only, asked.view]);
 	const [asOpen, setAsOpen] = d(() => kept("gfw.asOpen", false));
 	const [railOpen, setRailOpen] = d(() => kept("gfw.rail", typeof innerWidth === "number" && innerWidth > 900));
 	h(() => keep("gfw.rail", railOpen), [railOpen]);
 	h(() => keep("gfw.asOpen", asOpen), [asOpen]);
 	const S = useAgent();
-	const asked = S.tasks.some((x) => !x.hidden) || S.deciding.length > 0;
+	const tasked = !only && (S.tasks.some((x) => !x.hidden) || S.deciding.length > 0);
 	const [peek, setPeek] = d(false);
-	const rail = railOpen && (asked || peek);
+	const rail = !only && railOpen && (tasked || peek);
 	const waiting = useWaiting();
 	const home = route.view === "home";
-	const panel = asOpen;
+	const panel = asOpen && !only;
 	const usage = useUsage(fleet);
 	bind({
 		go: go$1,
@@ -18817,8 +22799,22 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		app: name
 	});
 	h(() => () => unbind(), []);
-	const offers = (view) => fleet.offers ? fleet.offers(view) : true;
-	const own = extra?.screens?.[route.view];
+	const offers = (view) => {
+		if (only && !GHOSTS_ONLY.includes(view)) return false;
+		const need = VIEWS.find((v) => v.view === view)?.member;
+		if (need && typeof fleet[need] !== "function") return false;
+		return fleet.offers ? fleet.offers(view) : true;
+	};
+	if (ui.state !== "ready") return /* @__PURE__ */ u("div", {
+		class: "auth",
+		"aria-busy": "true"
+	});
+	if (ui.mode === null) return /* @__PURE__ */ u(ModeChooser, {
+		name,
+		sub,
+		fleet
+	});
+	const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
 	let main;
 	if (own) main = own(route);
 	else if (home) main = /* @__PURE__ */ u(Home, {
@@ -18844,16 +22840,21 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		setAsOpen((o) => !o);
 	};
 	return /* @__PURE__ */ u(Frame, {
-		name,
-		sub,
+		name: only ? "Ghosts" : name,
+		sub: only ? t("ghosts.tagline") : sub,
 		route,
-		projects,
+		projects: only ? [] : projects,
 		hosts,
 		settings: "/settings",
-		class: `${frame.class || ""}${panel ? " with-as" : ""}${rail ? " with-rail" : ""}`,
-		menuBadge: waiting,
-		live: /* @__PURE__ */ u(LiveControls, {}),
-		nav: (close) => /* @__PURE__ */ u(S$1, { children: [
+		lean: only,
+		menuBadge: only ? null : waiting,
+		live: only ? null : /* @__PURE__ */ u(LiveControls, {}),
+		class: `${frame.class || ""}${panel ? " with-as" : ""}${rail ? " with-rail" : ""}${only ? " ghosts-only" : ""}`,
+		nav: (close, open) => only ? /* @__PURE__ */ u(GhostsDrawer, {
+			open,
+			close,
+			id: route.view === "ghosts" ? route.id : null
+		}) : /* @__PURE__ */ u(S$1, { children: [
 			/* @__PURE__ */ u("div", {
 				class: "as-row-nav",
 				children: [/* @__PURE__ */ u(AssistantLink, {
@@ -18880,12 +22881,24 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 					}) : null
 				]
 			}, v.view)),
-			extra?.nav ? extra.nav(route, close) : null,
+			extra?.nav && !only ? extra.nav(route, close) : null,
 			/* @__PURE__ */ u(AccountsLine, { u: usage })
 		] }),
-		menuAlert: usageAlert(usage),
+		menuAlert: only ? null : usageAlert(usage),
 		below: frame.below,
-		foot: frame.foot || ((close) => /* @__PURE__ */ u("div", {
+		foot: frame.foot || ((close) => only ? /* @__PURE__ */ u("div", {
+			class: "side-foot",
+			children: /* @__PURE__ */ u(NavLink, {
+				to: "/settings",
+				active: route.view === "settings",
+				onClick: close,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: "gear" }),
+					" ",
+					t("nav.settings")
+				]
+			})
+		}) : /* @__PURE__ */ u("div", {
 			class: "side-foot",
 			children: [/* @__PURE__ */ u("span", { class: "grow" }), /* @__PURE__ */ u("a", {
 				href: "#/settings",
@@ -18906,7 +22919,7 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 			route,
 			projects,
 			onClose: () => setAsOpen(false),
-			chip: asked && !rail ? /* @__PURE__ */ u(TaskChip, { onClick: () => setRailOpen(true) }) : null
+			chip: tasked && !rail ? /* @__PURE__ */ u(TaskChip, { onClick: () => setRailOpen(true) }) : null
 		}) : null] }),
 		children: main
 	});
@@ -19227,6 +23240,7 @@ function createTasks(fleet, tr) {
 	};
 }
 var SCREEN_PLACES = Object.freeze(Object.defineProperties({}, Object.fromEntries(Object.entries({
+	"/ghosts": "phone.nav.ghosts",
 	"/automations": "phone.nav.automations",
 	"/reviews": "phone.reviews",
 	"/stack-picker": "phone.stackPlace",
@@ -19425,7 +23439,14 @@ var adapterExtras = {
 			automation: r.automation ? toShared(r.automation) : null
 		};
 	},
-	automationsSeen: api$1.automationsSeen
+	automationsSeen: api$1.automationsSeen,
+	uiMode: api$1.getUiMode,
+	setUiMode: api$1.setUiMode,
+	ghosts: api$1.getGhosts,
+	async ghostVerb(verb, body) {
+		const fresh = verb === "new" || verb === "remove" || verb === "setup" && body?.answer?.step === "role" || (verb === "computer" || verb === "screen") && body?.on === true;
+		return api$1.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
+	}
 };
 //#endregion
 //#region web/src/lead.js
@@ -19559,6 +23580,9 @@ function phoneAdapter({ lock, go, place }) {
 	api$1.getAutomations().then(() => {
 		if (off.delete("automations")) keepOff();
 	}).catch(noted("automations")).catch(() => {});
+	api$1.getGhosts().then(() => {
+		if (off.delete("ghosts")) keepOff();
+	}).catch(noted("ghosts")).catch(() => {});
 	const peerGrids = /* @__PURE__ */ new Map();
 	async function peerSessions(name) {
 		const hit = peerGrids.get(name);
@@ -19670,14 +23694,14 @@ function phoneAdapter({ lock, go, place }) {
 		secrets: {
 			list: () => guard(api$1.getSecrets()),
 			answer: (body) => guard(api$1.answerSecret(body)),
-			forget: (name, host) => guard(api$1.forgetSecret(name, host))
+			forget: (name, host, store) => guard(api$1.forgetSecret(name, host, store))
 		},
 		connect: {
 			list: () => guard(api$1.connectApps()),
 			revoke: (id, host) => guard(api$1.connectRevoke(id, host)),
 			approveSignin: async (id, on, host = "") => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host))
 		},
-		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" ? noted("automations") : (e) => {
+		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" || k === "ghosts" ? noted(k) : (e) => {
 			throw e;
 		})) : v])),
 		projects,
@@ -19828,43 +23852,6 @@ function phoneAdapter({ lock, go, place }) {
 		},
 		slots: {}
 	};
-}
-//#endregion
-//#region web/ui/gate.jsx
-function LangToggle({ onPick }) {
-	const cur = lang();
-	return /* @__PURE__ */ u("div", {
-		class: "lang-toggle",
-		role: "group",
-		"aria-label": t("settings.language"),
-		children: LANGS.map((l) => /* @__PURE__ */ u("button", {
-			type: "button",
-			class: l === cur ? "on" : "",
-			"aria-pressed": l === cur,
-			onClick: () => {
-				setLang(l);
-				onPick?.(l);
-			},
-			children: l.toUpperCase()
-		}, l))
-	});
-}
-function Gate({ name, sub, top, children }) {
-	return /* @__PURE__ */ u("div", {
-		class: "auth",
-		children: /* @__PURE__ */ u("div", {
-			class: "auth-card",
-			children: [
-				top,
-				/* @__PURE__ */ u(Harbor, {}),
-				/* @__PURE__ */ u("div", {
-					class: "brand big",
-					children: [/* @__PURE__ */ u(Logo, { size: 44 }), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), sub ? /* @__PURE__ */ u("small", { children: sub }) : null] })]
-				}),
-				children
-			]
-		})
-	});
 }
 //#endregion
 //#region web/src/lock.jsx

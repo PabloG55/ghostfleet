@@ -508,6 +508,44 @@ _resume_produced() {
   return 1
 }
 
+# ── A HEARTBEAT THAT FOUND NOTHING TO DO IS NOT NEWS ────────────────────────────
+# A ghost (lib/ghosts.mjs) can have a heartbeat: an automation that sends it these words every
+# N minutes. Most of those turns end in HEARTBEAT_OK, and a buzz on the phone and a DONE row for
+# each would bury the one turn that found something. So, like a resume: the words mark the turn
+# (`heartbeat` while it runs, in the record), and a Stop whose last words are HEARTBEAT_OK files
+# it as `heartbeat-ok` — no inbox row, no lead wake, no popup, and fleet-serve's push skips it
+# (pushEvents). Anything else the turn says is an ordinary DONE. The words are
+# lib/ghosts-model.mjs HEARTBEAT_PROMPT, and the suite holds the two copies equal.
+HEARTBEAT_PROMPT='Read HEARTBEAT.md. If nothing in it needs doing, answer exactly HEARTBEAT_OK and stop.'
+_hbf="$FLEET_DIR/$SESSION.heartbeat"
+_heartbeat_mark() {                   # the transcript line the heartbeat turn starts at
+  local tl=0
+  [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] && tl="$(wc -l < "$TRANSCRIPT" 2>/dev/null | tr -d '[:space:]')"
+  case "$tl" in ''|*[!0-9]*) tl=0 ;; esac
+  printf '%s\n' "$tl" > "$_hbf" 2>/dev/null
+}
+# 0 when the turn's last words are HEARTBEAT_OK. The Stop's own `last_assistant_message` first;
+# without one, the turn's last text in the transcript, scoped to the turn and retried for the
+# reason the reply relay gives (the final message can land in the same second the Stop runs).
+# Blanks, backticks, bold and a closing full stop around the token are not words
+# (lib/ghosts-model.mjs isHeartbeatOk).
+_heartbeat_quiet() {
+  local txt="" from="" _try
+  txt="$(printf '%s' "$input" | jq -r '.last_assistant_message // ""' 2>/dev/null)"
+  if [ -z "$txt" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
+    from="$(head -1 "$_hbf" 2>/dev/null)"; case "$from" in ''|*[!0-9]*) from=0 ;; esac
+    for _try in 1 2 3 4 5; do
+      txt="$(tail -n "+$(( from + 1 ))" "$TRANSCRIPT" 2>/dev/null \
+        | jq -r 'select(.type=="assistant") | (.message.content // []) | map(select(.type=="text")|.text) | join(" ")' 2>/dev/null \
+        | grep -v '^[[:space:]]*$' | tail -1)"
+      [ -n "$txt" ] && break
+      sleep 0.2
+    done
+  fi
+  txt="$(printf '%s' "$txt" | tr -d ' \t\r\n`*')"; txt="${txt%.}"
+  [ "$txt" = HEARTBEAT_OK ]
+}
+
 # ── A TURN THAT ENDS WITH ITS OWN JOB STILL RUNNING IS NOT DONE ─────────────────
 # A worker is told never to hold a turn open, so it starts the suite in a background shell
 # and ends its turn; Claude Code re-invokes it when the shell exits, and it pushes, opens
@@ -735,6 +773,12 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
         "$RESUME_TAG"*) [ "$_mid" = 0 ] && _resume_mark ;;
         *)              rm -f "$_resf" 2>/dev/null ;;
       esac
+      # ...and a heartbeat the same way: its words start a heartbeat turn, anything else that
+      # reaches the session makes the turn somebody's.
+      case "$_prompt" in
+        *"$HEARTBEAT_PROMPT"*) [ "$_mid" = 0 ] && _heartbeat_mark ;;
+        *)                     rm -f "$_hbf" 2>/dev/null ;;
+      esac
       if [ "$_mid" = 1 ]; then
         _ctx="[fleet] This message arrived while you were still working on: \"$_t_line\". It is QUEUED WORK, not a replacement: add it to your task list, finish the task in hand, then do this one — unless this message itself says to stop or switch (stop, instead, drop that, first do). Your closing report lists every task you received this turn with its state."
       else
@@ -908,6 +952,15 @@ if [ -f "$_resf" ]; then
     Stop)        _resume_produced || TURN=resumed; rm -f "$_resf" 2>/dev/null ;;
     StopFailure) rm -f "$_resf" 2>/dev/null ;;
     *)           TURN=resume ;;
+  esac
+fi
+# A heartbeat's verdict the same way: `heartbeat` while it runs, `heartbeat-ok` on a Stop that
+# said only HEARTBEAT_OK. A Stop that said anything else is an ordinary turn's.
+if [ -z "$TURN" ] && [ -f "$_hbf" ]; then
+  case "$EVENT" in
+    Stop)        _heartbeat_quiet && TURN=heartbeat-ok; rm -f "$_hbf" 2>/dev/null ;;
+    StopFailure) rm -f "$_hbf" 2>/dev/null ;;
+    *)           TURN=heartbeat ;;
   esac
 fi
 # ...and `waiting` for a Stop whose session still runs a background job of its own
@@ -1752,6 +1805,8 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
     if [ "$_wn" -gt 1 ]; then _wj="on $_wn background jobs${_wd:+ (${_wd:0:80}, …)}"
     else _wj="on its background job${_wd:+ (${_wd:0:80})}"; fi
                                         ev="waiting";   detail="$_wj · ${folder}${branch:+ · $branch}"
+  elif [ "$EVENT" = "Stop" ] && [ "$TURN" = heartbeat-ok ]; then
+    _dbg "Stop $SESSION: HEARTBEAT_OK — no row, no wake"
   elif [ "$EVENT" = "Stop" ];      then ev="done";      detail="${folder}${branch:+ · $branch}"
     # The watcher's DONE says why it came from the watcher and not from a Stop.
     case "$_WFIRE" in
@@ -1949,7 +2004,7 @@ if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n
           _defer_nudge "$j_sock" "$j_dir" jarvis "$j_msg"
         fi
       fi
-    elif [ "$j_batch" -gt 0 ] && [ "$TURN" != resumed ] && [ "$TURN" != waiting ]; then
+    elif [ "$j_batch" -gt 0 ] && [ "$TURN" != resumed ] && [ "$TURN" != waiting ] && [ "$TURN" != heartbeat-ok ]; then
       # ONE SLEEPER PER JARVIS, armed by the first finish after a quiet spell. When it wakes it
       # nudges only if nothing else woke Jarvis in the meantime — a need-you already made it
       # look, and that look read the whole digest.
@@ -2311,6 +2366,8 @@ fi
 # headless/CI run (and test/run.sh, which fires this hook for real) a desktop
 # notification per event is noise from a machine nobody is watching.
 case "${CLAUDE_FLEET_NOTIFIER:-}" in off|none|false) EVENT_QUIET=1 ;; *) EVENT_QUIET=0 ;; esac
+# A quiet heartbeat is not a finished turn anybody is waiting for (HEARTBEAT_PROMPT, above).
+[ "$TURN" = heartbeat-ok ] && EVENT_QUIET=1
 if [ "$EVENT_QUIET" = 0 ] \
    && { [ "$EVENT" = "Stop" ] || { [ "$EVENT" = "Notification" ] && [ "$status" = "need-you" ]; }; }; then
   # A bridge for another agent (hooks/agy-fleet-event.sh, hooks/cursor-fleet-event.sh) names it, so its popup does not

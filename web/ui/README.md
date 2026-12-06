@@ -147,10 +147,17 @@ floats over the page, and `settings`, the route `,` opens. The frame also mounts
 The routes are `#/` (home), `#/map`, `#/p/<project>` and `#/p/<project>/s/<session>`, and
 `sharedRoute(hash)` parses them. Either of the last two followed by `/term` or `/edit` is the
 project's Terminal or Editor tab. Beside them every app mounts the same pages from `app.jsx`'s
-table: `#/automations`, `#/reviews`, `#/stack-picker` and `#/stack/…`, `#/queue`, `#/held`,
-`#/sign-ins`, `#/search?q=…`, `#/activity` and `#/settings`. A page the server behind an app does
-not have (`offers(view)` false) has no link, and its address says so. The team app adds its own:
+table: `#/ghosts` and `#/ghosts/<slug>`, `#/automations`, `#/reviews`, `#/stack-picker` and
+`#/stack/…`, `#/queue`, `#/held`, `#/sign-ins`, `#/search?q=…`, `#/activity` and `#/settings`. A
+page the server behind an app does not have (`offers(view)` false, or an adapter without the
+`member` the page needs) has no link, and its address says so. The team app adds its own:
 `#/admin/…`.
+
+Above the routes sits the app the person chose (`mode.jsx`, docs/ghosts.md). The adapter's
+`uiMode()` answers `{ mode, ask }`, and only `ask: true` puts the chooser up, so a server that
+predates the choice opens the app as it always did. In Ghosts-only (`mode: 'ghosts'`) the
+sidebar has Ghosts and Settings only, and `ghostsOnlyRoute` sends every other address to
+`#/ghosts`.
 
 ## Back and the history
 
@@ -326,6 +333,10 @@ same names the apps show.
 | `runAutomation(id)` | → `{ ok, running?, text? }` | Run now; phone requests the same passkey as save when required | `POST /api/automations/run` |
 | `automationAI(messages, draft)` | → `{ reply, automation? }` | Build a reviewable draft in the editor | `POST /api/automations/draft` |
 | `automationsSeen()` | optional, → promise | Mark daemon notices seen; the team uses the shared local seen timestamp | `POST /api/automations/seen` |
+| `uiMode()` | → `{ mode: 'ghostfleet' \| 'ghosts' \| null, ask }` | Which app opens; `ask: true` shows the chooser | `GET /api/ui-mode` (team: `GET /api/me`, the user's `uiMode`) |
+| `setUiMode(mode)` | → `{ ok }` | The chooser's and Settings' choice, kept by the server | `POST /api/ui-mode` |
+| `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card }] }` | The Ghosts roster; an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
+| `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`, `computer` (Use this computer, `{slug, on}`); the phone asks for the passkey for `new`, `remove` and turning `computer` on | `POST /api/ghosts/<verb>` |
 
 The team server exposes `/api/waiting`, `/api/shots`, `/api/shots/run`,
 `/api/shots/media`, `/api/shots/verdict`, and `/api/logins` plus POST

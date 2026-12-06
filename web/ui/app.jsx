@@ -25,6 +25,8 @@ import { ProjectView } from './project.jsx';
 import { FleetMap } from './map.jsx';
 import { Activity, Settings } from './views.jsx';
 import { Automations } from './automations.jsx';
+import { Ghosts, GhostsDrawer } from './ghosts.jsx';
+import { ModeChooser, useUiMode, resetUiMode } from './mode.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
@@ -41,12 +43,14 @@ import { t } from './i18n.js';
 
 // Every page both apps have, in the order the sidebar lists them. `nav` is the link's icon and
 // word, and the word is the page's place name (phone-places.js), so the link and the back link that
-// returns to it say the same thing. `offer` is the adapter member that says the server has it (a
-// server without it hides the link; the route still answers, with the page saying so). `under`
+// returns to it say the same thing. `member` is the adapter member a page cannot work without: an
+// app whose adapter has none (the team app has no ghosts) has no link, and the route answers with
+// the page saying so. The adapter's `offers` can take one away too (a server with the switch off). `under`
 // names the link that stays lit while a page with no link of its own is open: a stack is opened
 // from the picker, a held item from the queue.
 export const VIEWS = [
   { view: 'home' }, { view: 'map' }, { view: 'project' },
+  { view: 'ghosts', nav: ['boat', 'phone.nav.ghosts'], member: 'ghosts' },
   { view: 'automations', nav: ['bolt', 'phone.nav.automations'] },
   { view: 'reviews', nav: ['check', 'phone.reviews'] },
   { view: 'stack-picker', nav: ['branch', 'phone.stackPlace'] },
@@ -103,6 +107,7 @@ export function stackMembers(id) {
 export const SCREENS = {
   map: (r, p) => <FleetMap projects={p.projects} />,
   project: (r) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} />,
+  ghosts: (r) => <Ghosts id={r.id} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3
@@ -118,36 +123,60 @@ export const SCREENS = {
   settings: () => <Settings />,
 };
 
+// GHOSTS-ONLY (mode.jsx): the person chose Ghosts at sign-in, so the app is that page and Settings.
+// Every other address, a fleet link sent to them or a deep link from a notification included,
+// lands on Ghosts, because a page this app does not show cannot be the one it opens on. An app
+// may keep pages of its OWN beside them (`extra.keep`): the team's Administration, for an admin
+// on a server that offers Ghosts only.
+export const GHOSTS_ONLY = ['ghosts', 'settings'];
+export const ghostsOnlyRoute = (route, keep = []) => (GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : { view: 'ghosts', id: null, rest: [], q: '' });
+
 const kept = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v === '1'; } catch { return d; } };
 const keep = (k, on) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch {} };
 
 export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical }) {
   const fleet = useFleet();
-  const route = useHashRoute((h) => parseRoute(h, extra), canonical);
+  const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
+  const ui = useUiMode(fleet);
+  useEffect(() => () => resetUiMode(), []);
+  const only = ui.mode === 'ghosts';
+  const ownKept = extra?.keep || [];
+  const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
+  useEffect(() => { if (only && route !== asked) go('/ghosts', { replace: true }); }, [only, asked.view]);
   const [asOpen, setAsOpen] = useState(() => kept('gfw.asOpen', false));
   const [railOpen, setRailOpen] = useState(() => kept('gfw.rail', typeof innerWidth === 'number' && innerWidth > 900));
   useEffect(() => keep('gfw.rail', railOpen), [railOpen]);
   useEffect(() => keep('gfw.asOpen', asOpen), [asOpen]);
   const S = useAgent();
-  const asked = S.tasks.some(x => !x.hidden) || S.deciding.length > 0;
+  const tasked = !only && (S.tasks.some(x => !x.hidden) || S.deciding.length > 0);
   // Opened from the menu with nothing asked, the rail is there and says so; on its own it opens
-  // only once something is asked.
+  // only once something is asked. Ghosts-only has neither the rail nor its row in the menu.
   const [peek, setPeek] = useState(false);
-  const rail = railOpen && (asked || peek);
+  const rail = !only && railOpen && (tasked || peek);
   const waiting = useWaiting();
   // The home page is the sea and nothing else (sea.jsx), so the assistant is there as it is on
   // every other page: its row in the menu, and the panel it opens. The panel is not a page:
-  // opening and closing it never adds a history entry.
+  // opening and closing it never adds a history entry. Ghosts-only has no assistant: its page is
+  // a chat already, and a second place to talk reads as two assistants.
   const home = route.view === 'home';
-  const panel = asOpen;
+  const panel = asOpen && !only;
   // What each Claude account has left: one read, for the line in the menu and the menu button's badge.
   const usage = useUsage(fleet);
   // The assistant lives above the pages; it needs to know where the person is.
   bind({ go, me, projects: projects || [], route, fleet, app: name });
   useEffect(() => () => unbind(), []);
 
-  const offers = (view) => (fleet.offers ? fleet.offers(view) : true);
-  const own = extra?.screens?.[route.view];
+  const offers = (view) => {
+    if (only && !GHOSTS_ONLY.includes(view)) return false;
+    const need = VIEWS.find(v => v.view === view)?.member;
+    if (need && typeof fleet[need] !== 'function') return false;
+    return fleet.offers ? fleet.offers(view) : true;
+  };
+  // Not read yet: the ground the gate stood on, for the moment it takes, rather than the whole
+  // fleet drawn and then taken away again from someone who chose Ghosts.
+  if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
+  if (ui.mode === null) return <ModeChooser name={name} sub={sub} fleet={fleet} />;
+  const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
   else if (home) main = <Home projects={projects} hosts={hosts} />;
@@ -160,10 +189,13 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const toAssistant = (close) => { close(); setAsOpen(o => !o); };
 
   return (
-    <Frame name={name} sub={sub} route={route} projects={projects} hosts={hosts} settings="/settings"
-           class={`${frame.class || ''}${panel ? ' with-as' : ''}${rail ? ' with-rail' : ''}`}
-           menuBadge={waiting} live={<LiveControls />}
-           nav={(close) => <>
+    // Ghosts-only is called Ghosts wherever the app says its name: the bar, the drawer, the tab.
+    <Frame name={only ? 'Ghosts' : name} sub={only ? t('ghosts.tagline') : sub} route={route} projects={only ? [] : projects} hosts={hosts} settings="/settings" lean={only}
+           // Nothing of the assistant's or the rail's on Ghosts-only's bar: it has neither.
+           menuBadge={only ? null : waiting} live={only ? null : <LiveControls />}
+           class={`${frame.class || ''}${panel ? ' with-as' : ''}${rail ? ' with-rail' : ''}${only ? ' ghosts-only' : ''}`}
+           // Ghosts-only's drawer is its ghosts, New ghost and Settings (ghosts.jsx GhostsDrawer).
+           nav={(close, open) => only ? <GhostsDrawer open={open} close={close} id={route.view === 'ghosts' ? route.id : null} /> : <>
              <div class="as-row-nav"><AssistantLink open={panel} onClick={() => toAssistant(close)} /><LiveControls /></div>
              <TaskLink open={rail} onClick={() => toggleRail(close)} />
              {VIEWS.filter(v => v.nav && offers(v.view)).map(v => (
@@ -171,12 +203,17 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
                  <Icon name={v.nav[0]} /> {t(v.nav[1])} {badges[v.view] ? <span class="badge warn">{badges[v.view]}</span> : null}
                </NavLink>
              ))}
-             {extra?.nav ? extra.nav(route, close) : null}
+             {extra?.nav && !only ? extra.nav(route, close) : null}
              <AccountsLine u={usage} />
            </>}
-           menuAlert={usageAlert(usage)}
+           menuAlert={only ? null : usageAlert(usage)}
            below={frame.below}
-           foot={frame.foot || ((close) => (
+           foot={frame.foot || ((close) => only ? (
+             // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
+             <div class="side-foot">
+               <NavLink to="/settings" active={route.view === 'settings'} onClick={close}><Icon name="gear" /> {t('nav.settings')}</NavLink>
+             </div>
+           ) : (
              <div class="side-foot">
                <span class="grow" />
                <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>
@@ -188,7 +225,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            after={<>
              {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
-               ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={asked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />
+               ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={tasked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />
                : null}
            </>}>
       {main}

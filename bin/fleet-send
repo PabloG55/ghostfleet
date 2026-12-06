@@ -822,6 +822,28 @@ if [ "$MODE" = send ] || [ "$MODE" = now ]; then
     echo "fleet-send: no --why — '$SESSION' is told what to do but not what it is for. Add one line (fleet-send --why \"<reason>\" <session> \"<prompt>\", or why on fleet_send): it rides under the brief and beside the task in your briefing."
   fi
 fi
+# ── ONE GHOST TO ANOTHER: SAY WHO ASKED ────────────────────────────────────────────
+# A transcript keeps no sender for a prompt, so who sent one travels in its text, and the only
+# mark that said "another agent" was the --reply-to preamble below. A principal that made a
+# helper and asked it for a test sent no --reply-to, and the helper's chat drew the request,
+# flags and all, as the owner's own message. The sender is known here ($TMUX, above), so a
+# prompt from one ghost to another of the same home, on the same fleet, carries the mark the
+# chat reads (web/ui/ghosts.jsx eventOf), whatever flags were passed. Only there: a session in
+# a ghost's folder is a ghost, and both folders must sit side by side in one home. Into the
+# body before the queue keeps it, so a queued send is marked as surely as one delivered now,
+# and a send already marked (the drain's own delivery, a reply) is left as it is.
+if { [ "$MODE" = send ] || [ "$MODE" = now ]; } && [ -z "$REPLY_TO" ] && [ -n "$SELF_SESS" ] \
+   && [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" != "$SESSION" ]; then
+  case "$MSG" in '[fleet] '*) ;; *)
+    _gdir="$(tmux -u -L "$SOCK" display-message -p -t "=$SELF_SESS:" '#{session_path}' 2>/dev/null)"
+    if [ -n "$_gdir" ] && [ "$(basename "$_gdir")" = "$SELF_SESS" ] && [ -f "$_gdir/.ghost.json" ] \
+       && [ -f "$(dirname "$_gdir")/$SESSION/.ghost.json" ]; then
+      MSG="[fleet] This request comes from another agent (${SOCK#cf-}/$SELF_SESS), not a human: a ghost of your team. Nobody waits on a reply; do what it asks, and your answer stays in your own chat, where the owner reads it.
+
+$MSG"
+    fi ;;
+  esac
+fi
 RAW_MSG="$MSG"
 
 # ── INTO THE RUNNING TURN, OR HELD: WHICH, AND WHY ────────────────────────────

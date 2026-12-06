@@ -54,19 +54,31 @@ export function SecretRequests() {
   const part = useFleet().secrets;
   return part ? <Requests part={part} /> : null;
 }
-export function SecretSettings({ part }) {
+// `plain` (Ghosts-only, views.jsx Settings): "Keys", by a name a person can read, and when each was
+// saved; who asked and on which machine are the fleet's words, not theirs.
+const readable = (name) => { const w = name.replace(/_+/g, ' ').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
+// The day, in the reader's own order ("Dec 3", "3 dic"), and the year only when it is not this one:
+// the second it was saved at is a log's detail, not a person's.
+const savedOn = (at) => {
+  const d = new Date(at);
+  return d.toLocaleDateString(locale(), { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+};
+export function SecretSettings({ part, plain = false }) {
   const { data, error, reload } = usePoll(() => part.list(), 5000, [part]);
   const [forget, setForget] = useState(null), [failed, setFailed] = useState(false);
+  const shown = (r) => (plain ? readable(r.name) : r.name);
   return <section class="panel">
-    <h2>{t('secrets.title')}</h2><p class="muted small">{t('secrets.scope')}</p>
+    <h2>{t(plain ? 'secrets.keys' : 'secrets.title')}</h2><p class="muted small">{t(plain ? 'secrets.keysScope' : 'secrets.scope')}</p>
     {error || failed ? <p class="err">{t('secrets.failed')}</p> : null}
-    {data && !data.secrets?.length ? <p class="muted">{t('secrets.empty')}</p> : null}
-    {(data?.secrets || []).map(r => <div class="row secret-row" key={`${r.host_key || ''}/${r.name}`}>
-      <div class="grow"><b class="secret-name">{r.name}</b><p class="muted small secret-why">{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })}{r.host_key ? ` · ${r.host}` : ''} · {new Date(r.at).toLocaleString(locale())}</p></div>
+    {data && !data.secrets?.length ? <p class="muted">{t(plain ? 'secrets.keysEmpty' : 'secrets.empty')}</p> : null}
+    {(data?.secrets || []).map(r => <div class="row secret-row" key={`${r.host_key || ''}/${r.store || ''}/${r.name}`}>
+      <div class="grow"><b class="secret-name">{shown(r)}</b><p class="muted small secret-why">{plain
+        ? t('secrets.keySaved', { when: savedOn(r.at) })
+        : <>{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })}{r.host_key ? ` · ${r.host}` : ''} · {new Date(r.at).toLocaleString(locale())}</>}</p></div>
       <Btn kind="danger" onClick={() => setForget(r)}>{t('secrets.forget')}</Btn>
     </div>)}
-    {forget ? <Confirm title={t('secrets.forgetTitle', { name: forget.name })} body={t('secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
-      try { await part.forget(forget.name, forget.host_key); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
+    {forget ? <Confirm title={t('secrets.forgetTitle', { name: shown(forget) })} body={t(plain ? 'secrets.keyForgetHint' : 'secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
+      try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
     }} /> : null}
   </section>;
 }
