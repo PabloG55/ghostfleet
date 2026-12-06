@@ -34,7 +34,7 @@
 // flare on its flag and the count on the flag in amber. Amber and not red because red is a
 // broken session's here (lights.js: the two never share a colour).
 //
-// QUIET: the water rocks and glints and the boats bob, in whole pixels (steps()), on transform
+// QUIET: the waves roll and break and the boats bob, in whole pixels (steps()), on transform
 // and opacity only (sea.css). Under prefers-reduced-motion nothing moves but what a tap asks
 // for, and that is a cut, not a flight. Everything stops while the page is hidden.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -62,7 +62,7 @@ const FLY_MS = 420;
 const SLOP = 6;                  // px a finger may drift and still be a tap
 const LIST_MAX = 8;              // matches listed before "keep typing"
 const HUD_H = 52;                // the bar that says which fleet the camera is at
-const WATER_W = 288, WATER_H = 144; // the water's tile (sea.css .sea-water): it moves by whole tiles
+const WATER_W = 480, WATER_H = 240; // the water's tile (sea.css .sea-water): it moves by whole tiles
 const KEY_ZOOM = 1.5;            // one press of + or -
 const MEMORY = 'gf.sea.at';
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -260,22 +260,43 @@ export function Sea({ projects, hosts }) {
     const s = clamp(Math.min(aw / b.w, ah / b.h), min, max);
     return { s, x: Math.round(padX + (aw - b.w * s) / 2 - b.x * s), y: Math.round(top + flag + (ah - b.h * s) / 2 - b.y * s) };
   };
-  // Fleets fitted with their flags: a flag keeps its size on screen whatever the zoom, so from far
-  // it is wider than its fleet, and the fleets at the edges would be fitted with their flags cut.
-  // A flag's width in the world depends on the zoom being worked out, so it is settled in a few
-  // rounds; its width on screen is estimated from its words, so fitting reads nothing back.
-  const fitFleets = (fs, opts) => {
-    let c = fit(union(fs.map(f => f.box)), opts);
-    for (let i = 0; i < 4; i++) {
-      const s = c.s;
-      c = fit(union(fs.map((f) => {
-        const half = flagWidth(f) / 2 / s, cx = f.box.x + f.box.w / 2;
-        const x0 = Math.min(f.box.x, cx - half), x1 = Math.max(f.box.x + f.box.w, cx + half);
-        return { x: x0, y: f.box.y, w: x1 - x0, h: f.box.h };
-      })), opts);
-      if (Math.abs(c.s - s) < 0.002) break;
+  // FLEETS FITTED WITH THEIR FLAGS. A flag keeps its size on screen whatever the zoom, so from far
+  // it is wider than its fleet, and a fleet with no boat is a flag on a box of nothing. The zoom
+  // used to be settled in four rounds from the boxes alone, with each flag's width guessed from its
+  // words: the rounds come down on the answer from above and stopped short of it, so the camera
+  // was a little too close, and the outermost flag sat inside the margin or past the edge. The
+  // more of the width the flags are, the slower the rounds converge, and a boatless fleet with a
+  // long name on a paired machine is nearly all flag.
+  //   Now the fit is exact. What the fleets take on screen grows with the zoom (each box scales,
+  // each flag does not), so the widest zoom at which they fit is found by halving, and each flag's
+  // size is the flag's own, read once it is drawn (the layout effect below).
+  const flagSz = useRef(new Map());
+  const sizeOf = (f) => flagSz.current.get(f.name) || { w: flagWidth(f), h: 28 + (f.n.need ? 16 : 0) };
+  // What the fleets take on screen at scale s, the camera at 0,0: every box, and every flag, whose
+  // foot is 7 px over its anchor, 6 world px over the box (sea.css .sea-flag).
+  const extent = (fs, s) => {
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+    for (const f of fs) {
+      const { w, h } = sizeOf(f), cx = (f.box.x + f.box.w / 2) * s;
+      l = Math.min(l, f.box.x * s, cx - w / 2); r = Math.max(r, (f.box.x + f.box.w) * s, cx + w / 2);
+      t = Math.min(t, f.box.y * s, (f.box.y - 6) * s - 7 - h); b = Math.max(b, (f.box.y + f.box.h) * s);
     }
-    return c;
+    return { l, r, t, b };
+  };
+  const MARGIN = 16, FOOT = 30;
+  const fitFleets = (fs, opts = {}) => {
+    if (!fs.length) return fit(union([]), opts);
+    const { top = 0, min = MIN_S, max = 1.1 } = opts, v = view.current;
+    const aw = Math.max(60, v.w - 2 * MARGIN), ah = Math.max(60, v.h - top - MARGIN - FOOT);
+    const fits = (s) => { const e = extent(fs, s); return e.r - e.l <= aw && e.b - e.t <= ah; };
+    let s = max;
+    if (!fits(max)) {
+      let lo = min, hi = max;
+      if (fits(lo)) for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m; }
+      s = lo;
+    }
+    const e = extent(fs, s);
+    return { s, x: Math.round(MARGIN + (aw - (e.r - e.l)) / 2 - e.l), y: Math.round(top + MARGIN + (ah - (e.b - e.t)) / 2 - e.t) };
   };
   // The whole sea is always the far view: fitted below NEAR, however few fleets there are.
   const fitAll = () => fitFleets(live.current.fleets, { top: view.current.top, max: NEAR * 0.95 });
@@ -437,13 +458,24 @@ export function Sea({ projects, hosts }) {
     tags.current = [...world.current.querySelectorAll('.sea-flag, .fboat-name')];
     { const c = cam.current, inv = String(1 / c.s), sc = String(c.s);
       for (const el of tags.current) { el.style.setProperty('--k', inv); el.style.setProperty('--s', sc); } }
+    // Every flag's size on screen, for the fit (sizeOf). Its layout size is its size on screen: it
+    // is drawn at 1/s in a world at s. A flare stands 15 px over it.
+    { let changed = false;
+      for (const el of world.current.querySelectorAll('.sea-flag')) {
+        const w = el.offsetWidth, h = el.offsetHeight + (el.querySelector('.flag-flare') ? 16 : 0), o = flagSz.current.get(el.dataset.project);
+        if (w && (!o || o.w !== w || o.h !== h)) { flagSz.current.set(el.dataset.project, { w, h }); changed = true; }
+      }
+      if (changed) lim.current.fs = null; }
     if (!cam.current.ready) {
       if (!view.current.w) measure();
       cam.current.ready = true;
       refit.current = false;
       const k = kept('sea.cam', null), name = history.state?.sea, f = name && byName.get(name);
       const v = view.current;
-      if (k && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) { cam.current.user = !!k.user; apply(k); if (f) setAt(name); }
+      // Only a camera the person moved is put back. One they never touched is the fitted sea, and
+      // fitted again it is the same, unless a fleet came in meanwhile (a paired machine's arrive
+      // on a later read): put back, it framed the sea without it.
+      if (k && k.user && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) { cam.current.user = true; apply(k); if (f) setAt(name); }
       else if (f) { setAt(name); cam.current.user = true; apply(fitFleet(f)); }
       else apply(fitAll());
       requestAnimationFrame(declutter);
@@ -460,11 +492,15 @@ export function Sea({ projects, hosts }) {
       return;
     }
     // The camera is the person's, once they have moved it: a poll never moves it. Untouched, it
-    // follows a fleet that is added outside the view, so a new project is never off screen.
-    if (!cam.current.user && !live.current.at && !raf.current) {
-      const c = cam.current, v = view.current, b = union(fleets.map(x => x.box));
-      const out = b.x * c.s + c.x < 0 || b.y * c.s + c.y < v.top || (b.x + b.w) * c.s + c.x > v.w || (b.y + b.h) * c.s + c.y > v.h;
-      if (out) fly(fitAll());
+    // follows a fleet that is added outside the view, so a new project is never off screen. Its
+    // flag counts: asked of the boxes alone, a fleet with no boat was "in view" while its flag hung
+    // half off the edge. Flown only to a camera that differs, so a sea too wide to fit at the
+    // farthest zoom does not fly on every poll.
+    if (!cam.current.user && !live.current.at && !raf.current && fleets.length) {
+      const c = cam.current, v = view.current, e = extent(fleets, c.s);
+      const out = e.l + c.x < 0 || e.t + c.y < v.top || e.r + c.x > v.w || e.b + c.y > v.h;
+      const to = out && fitAll();
+      if (to && (Math.abs(to.s - c.s) > 1e-3 || Math.abs(to.x - c.x) > 1 || Math.abs(to.y - c.y) > 1)) fly(to);
     }
     declutter();
   });
@@ -724,11 +760,10 @@ export function Sea({ projects, hosts }) {
   return (
     <>
     <section class={`sea-map${near ? ' near' : ' far'}${look ? ' filtered' : ''}`} ref={sea} aria-label={t('sea.label')}>
-      <div class="sea-sky" aria-hidden="true"><i class="sea-stars" /><i class="sea-stars twinkle" /></div>
       <div class="sea-water" ref={water} aria-hidden="true">
-        <span class="sea-surface"><i class="sea-swell" /><i class="sea-waves" /><i class="sea-crests" /></span>
+        <span class="sea-surface"><span class="sea-swell"><i class="sea-trough" /><i class="sea-crest" /></span><i class="sea-caps" /><i class="sea-caps b" /></span>
       </div>
-      <div class="sea-shine" aria-hidden="true"><i class="sea-glade" /><i class="sea-glints" /><i class="sea-moon" /></div>
+      <div class="sea-shine" aria-hidden="true"><i class="sea-deep" /><i class="sea-moon" /></div>
       <div class="sea-bar" ref={bar} role="search">
         <label class="sea-find" ref={box}>
           <Icon name="search" />

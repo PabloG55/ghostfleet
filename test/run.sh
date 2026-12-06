@@ -26558,6 +26558,18 @@ if [ -d "$ROOT/web" ]; then
   #   #, which Chrome takes as a jump within the page, so every open now loads a fresh document.
   #   A list of matches set in the flow pushes nothing at all: the sea is a contained, clipped box
   #   whose every child is placed absolutely. Its row stays, as the guard on that.
+  #   The waves and the flags, 10 rows more: every flag whole, 15 px or more inside the stage, on a
+  #   sea of boatless fleets with long names on paired machines ('edge'; first, that the flag
+  #   nearest the left edge is wider than its fleet's boats, so the case is the one asked of) and
+  #   when those fleets come in on a later read ('late'); and every boat name and word on a flag at
+  #   4.5:1 or more over the brightest pixel the water draws across its cycle.
+  #   Watched red, of 191. The build on staging (the fit that stopped short, the water before the
+  #   waves): 4, all of them new rows. On the phone the 'edge' sea's flags sat 13 and 15 px in and
+  #   the 'late' one's 14 (a desk's fixtures leave room either way), and a boat name over the old
+  #   glints read 1.72:1 (1.84:1 on the desk). One copy broken three ways (the hidden page's pause
+  #   and the reduced-motion rule taken out, the crest's teal at 60 %): 10, every row about those
+  #   and no other: "frames drawn", 23 animations running hidden and 10 under reduced motion, and a
+  #   name at 2.32:1 over the brighter crest.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
@@ -26568,7 +26580,7 @@ if [ -d "$ROOT/web" ]; then
     is "sea-check ran"                  "0" "$searc"
     is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
     # A floor: a browser that fails to start emits a row or two. 143 rows when it was written, 181
-    # with the water and the hand.
+    # with the water and the hand, 191 with the waves and the flags.
     is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 160 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
