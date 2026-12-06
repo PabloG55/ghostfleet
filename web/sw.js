@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: f0eab3474012
+// CLIENT-HASH: 3bcbb9ccec57
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -558,7 +558,9 @@
 // v140 opens on a sea of fleets instead of the list of projects, and moves the accounts line into
 // the menu, an account's "!" on its button while no request waits; what Jarvis waits on a yes for
 // still opens there by itself. A phone on v139 still draws the list, from the same reads.
-const VERSION = 'ghostfleet-v140';
+// v141 says on a desk that the list on screen is last time's: "as of ..." beside the sidebar's
+// "Projects" heading while the fresh read is out. A desk on v140 or older shows that list undated.
+const VERSION = 'ghostfleet-v141';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
