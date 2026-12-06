@@ -10,7 +10,7 @@ test('shared phone screens render and call their adapters', {timeout:120000}, as
  const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'phone-screen-test-'));
  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
  const site = await fixture(scratch), server = await serveDir(site); t.after(()=>server.close());
- const b = await launch({width:390,height:844}); t.after(()=>b.close());
+ const b = await launch({width:390,height:844,cspRow:false}); t.after(()=>b.close());
  const until = async fn => { for(let i=0;i<80;i++) {if(await b.evaluate(fn)) return;await sleep(50);} assert.fail('Screen did not settle'); };
  const go = async (route, query = '') => {await b.call('Page.navigate',{url:`${server.base}/?screen=${route}-${Date.now()}&${query}#${route}`}); await until(()=>document.querySelector('.page') && !document.body.textContent.includes('Loading…'));await sleep(180);};
  const shows = async text => assert.ok((await b.evaluate(()=>document.body.textContent)).includes(text),text);
@@ -101,4 +101,5 @@ test('shared phone screens render and call their adapters', {timeout:120000}, as
    assert.ok(!JSON.stringify(result).includes(secret));
   }
  });
+ await t.test('no Content-Security-Policy violation across the run',()=>assert.deepEqual(b.cspViolations(),[]));
 });

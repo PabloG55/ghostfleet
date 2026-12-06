@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 1c19176d7ae1
+// CLIENT-HASH: b9b73a430720
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -653,7 +653,19 @@
 // setup-link sheet from staging; Ghosts, Ghosts-only and Needs sign-in from here. Ghosts-only's
 // drawer takes the one scroller and keeps no project list, so no "as of" line either. A phone on
 // either runs the half it has until it is relaunched.
-const VERSION = 'ghostfleet-v163';
+// v149 changes no byte of the client: the server's policy now lets a data: image in, which the sea's
+// water is drawn from. The shell is cache-first and a cached page keeps the policy header it was
+// cached with, so a client that already held v148 drew the flat, blinking water on its next launch
+// too (measured: the first launch after the fix still ran under the old header, the second did not).
+// A new name makes install() refetch the shell with the new header and the page reload under it.
+// v150 draws waves on the sea (rolling lines with a lit edge, a face and a shadow, and whitecaps
+// that break and go) in place of the faint texture, the stars and the band of glints under the
+// moon, and fits the whole sea with every flag whole, a boatless fleet's included. A client on v149
+// still draws the texture, and can frame a sea with an outermost flag cut; the reads are the same.
+// v164 is staging's v150 on top of v163: the policy that lets the sea's data: water in and the waves,
+// whitecaps and whole-sea fit drawn on it from staging; Ghosts, Ghosts-only and Needs sign-in from
+// here. A phone on either runs the half it has until it is relaunched.
+const VERSION = 'ghostfleet-v164';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

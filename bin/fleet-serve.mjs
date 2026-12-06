@@ -44,6 +44,7 @@ import path from 'node:path';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { callToolAsync, projects, BIN, TOOLS } from '../mcp/fleet-dispatch.mjs';
+import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
 import { current as currentModel } from '../lib/session-model.mjs';
 import { redactCallback } from '../lib/connect-reauth.mjs';
@@ -5537,8 +5538,12 @@ function requestHandler(req, res) {
   // from the File the person picked, as a blob: URL (web/ui/session.jsx addFiles), before
   // and whether or not the upload lands. 'self' never matches a blob: URL, so under
   // default-src alone every preview was a broken-image icon, on the phone and on the desk.
-  // img-src names blob: and nothing more: no data:, which nothing here draws, and no other
-  // origin. A blob: is made by this page's own script, and script is still 'self' alone.
+  // img-src names blob: and data: and no other origin. A blob: is made by this page's own
+  // script, and script is still 'self' alone. data: is for the sea's water: it is drawn with
+  // SVG data: URIs as CSS masks (web/ui/sea.css, web/phone.css), and a mask is an image fetch,
+  // so without it every mask was refused, the browser dropped the failed layer, and the water
+  // painted as flat fills with a gradient showing through whole and blinking. A data: image
+  // runs no script and fetches nothing, so allowing it opens nothing script-src had closed.
   //   AND ONE FOR A SOUND IT FETCHED. The phone client fetches each spoken sentence with its
   // bearer token, since an <audio> cannot send a header, and plays it from a blob: URL
   // (web/src/adapter.js speakAudio); voice.js unlocks its one audio element with a silent blob:
@@ -5547,8 +5552,7 @@ function requestHandler(req, res) {
   // asked, and the client counted the failure as the sentence having played. media-src names
   // blob: and nothing more, for the same reasons as img-src.
   const wsHost = /^[A-Za-z0-9.:[\]-]+$/.test(req.headers.host || '') ? req.headers.host : '';
-  res.setHeader('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; " +
-    `connect-src 'self'${wsHost ? ` ws://${wsHost} wss://${wsHost}` : ''}; img-src 'self' blob:; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+  res.setHeader('content-security-policy', contentSecurityPolicy(wsHost));
   res.on('finish', () => {
     if (req.url !== '/healthz') log(`${ip} ${req.method} ${(req.url || '').split('?')[0]} -> ${res.statusCode} ${Date.now() - t0}ms${req.client ? ` [${req.client.id}]` : ''}`);
   });

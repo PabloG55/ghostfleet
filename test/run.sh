@@ -23462,8 +23462,9 @@ group "phone client: an attached picture shows its preview under the daemon's ow
 # of the client serves web/ from a static server that sends no policy at all, so the preview drew
 # there and nowhere real. test/helpers/csp-images.mjs drives the page THIS daemon serves, under the
 # header it sends, and says what each row is for.
+#   (data: joined the policy later, for the sea's water; lib/csp.mjs is the one place it is spelled.)
 #   The policy is widened by exactly one source, so the rows ask for that and for what stays out:
-# no data: (nothing in web/ draws one), no other origin, and script still 'self' alone — a blob:
+# no other origin, and script still 'self' alone — a blob:
 # is the page's own script's to make, so a blob: SCRIPT would be a way round script-src.
 #   Watched red on origin/staging's fleet-serve: the img-src row ("" — there was no img-src), each
 # width's "...it shows" (0, a picture that never decoded) and "...refused nothing" ("img-src
@@ -23487,9 +23488,15 @@ if sv_start csp; then
   # One directive's sources, by name: the policy split at ';' and trimmed.
   cspd() { awk -v RS=';' -v d="$1" '{ gsub(/^[ \n]+|[ \n]+$/, "") } $1 == d { sub(/^[^ ]+ */, ""); print; exit }' <<< "$cspv"; }
   is "the page carries a policy"                                  "yes" "$([ -n "$cspv" ] && echo yes || echo "no: $(head -1 "$CSPD/head" | tr -d '\r')")"
-  is "img-src lets in this origin and a picture the page made"    "'self' blob:" "$(cspd img-src)"
+  is "img-src lets in this origin, a picture the page made, and data:" "'self' blob: data:" "$(cspd img-src)"
   is "media-src lets in this origin and a sound the page fetched" "'self' blob:" "$(cspd media-src)"
-  is "...and no data: anywhere in the policy"                     "0" "$(grep -c 'data:' <<< "$cspv" || true)"
+  # data: is the SEA'S: its water is SVG data: masks, a mask is an image fetch, and refused they
+  # painted flat fills and a blinking white pool. It stays in img-src and nowhere else.
+  is "...and data: only in img-src, once"                         "1" "$(grep -o 'data:' <<< "$cspv" | wc -l | tr -d ' ')"
+  # ONE SPELLING. The daemon and the browser checks' static server read lib/csp.mjs, so a check sees
+  # the page under the header a person gets. Asked of both, in bytes.
+  is "the daemon sends lib/csp.mjs's policy, byte for byte"       "yes" "$(node --input-type=module -e "import(process.argv[1]).then(m => process.stdout.write(m.contentSecurityPolicy(process.argv[2]) === process.argv[3] ? 'yes' : 'no'))" "$ROOT/lib/csp.mjs" "${BASE#http://}" "$cspv")"
+  is "...and so does the static server the browser checks use"    "yes" "$(node --input-type=module -e "import('$ROOT/lib/browser.mjs').then(async m => { const s = await m.serveDir('$ROOT/web'); const r = await fetch(s.base + '/'); const c = (await import('$ROOT/lib/csp.mjs')).contentSecurityPolicy(); process.stdout.write(r.headers.get('content-security-policy') === c ? 'yes' : 'no'); s.close(); })")"
   is "default-src is still this origin alone"                     "'self'" "$(cspd default-src)"
   is "script is not named, so it is default-src's: 'self' alone"  "" "$(cspd script-src)$(cspd script-src-elem)"
   node "$ROOT/test/helpers/csp-images.mjs" "$BASE" > "$CSPD/out" 2> "$CSPD/err"
@@ -26816,6 +26823,18 @@ if [ -d "$ROOT/web" ]; then
   #   #, which Chrome takes as a jump within the page, so every open now loads a fresh document.
   #   A list of matches set in the flow pushes nothing at all: the sea is a contained, clipped box
   #   whose every child is placed absolutely. Its row stays, as the guard on that.
+  #   The waves and the flags, 10 rows more: every flag whole, 15 px or more inside the stage, on a
+  #   sea of boatless fleets with long names on paired machines ('edge'; first, that the flag
+  #   nearest the left edge is wider than its fleet's boats, so the case is the one asked of) and
+  #   when those fleets come in on a later read ('late'); and every boat name and word on a flag at
+  #   4.5:1 or more over the brightest pixel the water draws across its cycle.
+  #   Watched red, of 191. The build on staging (the fit that stopped short, the water before the
+  #   waves): 4, all of them new rows. On the phone the 'edge' sea's flags sat 13 and 15 px in and
+  #   the 'late' one's 14 (a desk's fixtures leave room either way), and a boat name over the old
+  #   glints read 1.72:1 (1.84:1 on the desk). One copy broken three ways (the hidden page's pause
+  #   and the reduced-motion rule taken out, the crest's teal at 60 %): 10, every row about those
+  #   and no other: "frames drawn", 23 animations running hidden and 10 under reduced motion, and a
+  #   name at 2.32:1 over the brighter crest.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
@@ -26826,7 +26845,7 @@ if [ -d "$ROOT/web" ]; then
     is "sea-check ran"                  "0" "$searc"
     is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
     # A floor: a browser that fails to start emits a row or two. 143 rows when it was written, 181
-    # with the water and the hand.
+    # with the water and the hand, 191 with the waves and the flags.
     is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 160 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
@@ -38022,7 +38041,7 @@ rm -rf "$SC"
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
 node "$ROOT/test/helpers/secret-screen.mjs" > "$SS/rows" 2> "$SS/err"
-is "secret screen helper emits every row" "5" "$(wc -l < "$SS/rows" | tr -d ' ')"
+is "secret screen helper emits every row" "6" "$(wc -l < "$SS/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SS/rows"
@@ -38033,7 +38052,7 @@ SR="$(mktemp -d "$TEST_RUNS.$$.secret-review.XXXXXX")"
 for sr_mode in lifetime pair keychain; do
   node "$ROOT/test/helpers/secret-review.mjs" "$sr_mode" >> "$SR/rows" 2>> "$SR/err"
 done
-is "secret review helper emits every row" "13" "$(wc -l < "$SR/rows" | tr -d ' ')"
+is "secret review helper emits every row" "14" "$(wc -l < "$SR/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SR/rows"
