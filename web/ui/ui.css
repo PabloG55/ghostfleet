@@ -1044,40 +1044,13 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
   .free-row .row { grid-column: 3 / -1; }
 }
 
-/* ── home: the fleet as a picture ─────────────────────────────────────────────────────── */
+/* ── the states' counts (sea.jsx): a light, a number, the word; a tap lights those boats ── */
 .c-white { --c: var(--white); }
-.home { gap: 18px; }
-.board { display: flex; flex-direction: column; gap: 14px; }
-.legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .lg { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px 5px 9px; border-radius: var(--r);
       background: color-mix(in srgb, var(--c) 10%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
       color: var(--c); font-weight: 700; font-size: 15px; }
 .lg small { font-weight: 500; font-size: 12.5px; color: var(--dim); }
 .lg.lk-off { opacity: .7; }
-
-.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-.fleet { position: relative; border-radius: var(--r); padding: 10px 12px 0; overflow: hidden;
-         background: linear-gradient(180deg, color-mix(in srgb, var(--c) 9%, #0f1318), #0d1014);
-         border: 1px solid color-mix(in srgb, var(--c) 30%, var(--hair)); display: flex; flex-direction: column; min-height: 108px; }
-.fleet.lk-need { box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 50%, transparent), 0 0 22px -6px var(--yellow); }
-.fleet.lk-work { box-shadow: 0 0 22px -10px var(--green); }
-.fleet-name { font-family: var(--mono); font-weight: 700; font-size: 14px; color: var(--white); text-decoration: none;
-              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fleet-name:hover { color: var(--c); }
-.fleet-sea { flex: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 10px; padding: 12px 2px 12px;
-             background: repeating-linear-gradient(90deg, transparent 0 10px, color-mix(in srgb, var(--c) 18%, transparent) 10px 16px) bottom / 24px 1px repeat-x; }
-.fboat { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--c);
-         text-decoration: none; border-radius: var(--r); padding: 2px; }
-.fboat:hover { background: rgba(255,255,255,.05); }
-.fboat-name { font-size: 10.5px; font-weight: 600; color: var(--yellow); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-
-.quiet { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.quiet-toggle { background: none; border: 1px solid var(--hair); color: var(--dim); border-radius: var(--r); padding: 4px 12px; cursor: pointer; font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
-.quiet-toggle:hover { color: var(--white); }
-.qdot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); opacity: .6; }
-.qchip { font-family: var(--mono); font-size: 12px; color: var(--dim); text-decoration: none; border: 1px solid var(--hair); border-radius: var(--r); padding: 3px 10px; }
-.qchip:hover { color: var(--white); border-color: var(--grey); }
 
 /* ── usage: what is left of each Claude account, always on screen ─────────────────────── */
 .topbar-end { position: relative; display: inline-flex; align-items: center; gap: 8px; }
@@ -1088,7 +1061,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
    (half the bar, less the logo's half and the slot's 28px, the padding and two gaps). */
 .topbar-end .as-of { position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); margin: 0;
   width: max-content; max-width: calc(50vw - 100px); text-align: right; line-height: 1.15; }
-/* The menu button's count sits on its corner, out of the bar's flow: the bar keeps its size. */
+/* The menu button's count sits on its corner, out of the bar's flow: the bar keeps its size. An
+   account's "!" takes the same place while no count is there (shell.jsx menuAlert). */
 .menu-btn { position: relative; }
 .menu-badge { position: absolute; top: 0; right: -3px; min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; text-align: center; pointer-events: none; }
 /* The wordmark and, while a conversation is live, its Done and Stop in the same place: one cell,
@@ -1318,11 +1292,6 @@ button.nav:hover { background: var(--panel2); }
 .app .toasts { bottom: var(--toast-b, 18px); }
 
 /* ── phase 3: home agent, console, picker, tree ──────── */
-.home-agent { background: linear-gradient(180deg, rgba(95,215,215,.07), rgba(95,215,215,.015)); border: 1px solid rgba(95,215,215,.28);
-  border-radius: var(--r); padding: 18px 20px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
-.home-agent-head { display: flex; gap: 14px; align-items: center; }
-.home-agent-head h2 { font-size: 20px; }
-.home-agent-head p { margin: 2px 0 0; }
 /* Jarvis's calls waiting on a yes (assistant.jsx Proposals): one row each, the buttons kept
  * together so a narrow card wraps the words and never splits Yes from No. */
 .as-asks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -1333,7 +1302,6 @@ button.nav:hover { background: var(--panel2); }
   border: 1px solid var(--line); border-left: 3px solid var(--yellow); background: var(--panel); }
 .as-ask .grow { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
 .as-ask-btns { display: inline-flex; gap: 6px; }
-.home-agent .as-feed { max-height: 260px; border-top: 1px solid var(--hair); margin-top: 0; padding: 10px 0 0; }
 .console { display: flex; flex-direction: column; gap: 10px; }
 .console-row { display: flex; gap: 8px; }
 .console-row .mic { flex: 1 1 auto; }
@@ -1366,8 +1334,6 @@ button.nav:hover { background: var(--panel2); }
 .voice-opts { font-size: 12.5px; }
 /* The card's "talking to", the panel's picker on one line beside Voice options, as the pause
    picker sits inside them */
-.home-say { margin: .2em 0 0; color: var(--cyan); font-size: 13px; font-weight: 600; min-height: 1.3em; }
-.home-say:empty { display: none; }
 .console-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .talk-to { display: flex; flex-wrap: wrap; gap: .5em; align-items: center; color: var(--dim); min-width: 0; }
 .talk-to .select { width: auto; max-width: 100%; font-size: 12.5px; }

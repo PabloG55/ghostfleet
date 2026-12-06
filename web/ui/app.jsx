@@ -31,8 +31,8 @@ import { Queue } from './queue.jsx';
 import { Held } from './held.jsx';
 import { SignIns } from './sign-ins.jsx';
 import { Search } from './search.jsx';
-import { Assistant, AssistantLink, HomeAgent, LiveControls } from './assistant.jsx';
-import { AccountsLine } from './accounts.jsx';
+import { Assistant, AssistantLink, LiveControls } from './assistant.jsx';
+import { AccountsLine, useUsage, usageAlert } from './accounts.jsx';
 import { TaskRail, TaskChip, TaskLink, useWaiting } from './tasks.jsx';
 import { bind, unbind, useAgent } from './agent.js';
 import { go } from './history.js';
@@ -135,13 +135,13 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const [peek, setPeek] = useState(false);
   const rail = railOpen && (asked || peek);
   const waiting = useWaiting();
-  // On the home page the card is the assistant, so the panel is not opened over it:
-  // a card that talks and a button that opens a second place to talk read as two assistants.
-  // Going home closes the panel, and the card goes on with the same conversation (agent.js).
-  // The panel is not a page: opening and closing it never adds a history entry.
+  // The home page is the sea and nothing else (sea.jsx), so the assistant is there as it is on
+  // every other page: its row in the menu, and the panel it opens. The panel is not a page:
+  // opening and closing it never adds a history entry.
   const home = route.view === 'home';
-  const panel = asOpen && !home;
-  useEffect(() => { if (home) setAsOpen(false); }, [home]);
+  const panel = asOpen;
+  // What each Claude account has left: one read, for the line in the menu and the menu button's badge.
+  const usage = useUsage(fleet);
   // The assistant lives above the pages; it needs to know where the person is.
   bind({ go, me, projects: projects || [], route, fleet, app: name });
   useEffect(() => () => unbind(), []);
@@ -150,18 +150,14 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const own = extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
-  else if (home) main = <Home projects={projects}><AccountsLine /><HomeAgent projects={projects} /></Home>;
+  else if (home) main = <Home projects={projects} hosts={hosts} />;
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
   else main = SCREENS[route.view](route, { projects });
 
   const hideRail = () => { setRailOpen(false); setPeek(false); };
   const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };
-  // At home the card is at the top of the page: the row goes there.
-  const toAssistant = (close) => {
-    close();
-    if (home) document.querySelector('.app .main')?.scrollTo({ top: 0 });
-    else setAsOpen(o => !o);
-  };
+  // The menu's row opens the panel on every page, the sea's included: there is no card on it.
+  const toAssistant = (close) => { close(); setAsOpen(o => !o); };
 
   return (
     <Frame name={name} sub={sub} route={route} projects={projects} hosts={hosts} settings="/settings"
@@ -176,7 +172,9 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
                </NavLink>
              ))}
              {extra?.nav ? extra.nav(route, close) : null}
+             <AccountsLine u={usage} />
            </>}
+           menuAlert={usageAlert(usage)}
            below={frame.below}
            foot={frame.foot || ((close) => (
              <div class="side-foot">

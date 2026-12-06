@@ -185,21 +185,26 @@ export async function phoneFit({ b, is, shots = '' }) {
     if (name === 'session') await shot('composer-typed');
     await b.evaluate(() => { const n = document.querySelector('.composer textarea'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); n.blur(); });
   }
-  // The assistant: on the first page's card and in its panel, the box and its Send.
+  // The assistant's box and its Send, in its panel over the first page (the sea; the card that
+  // held the box there is gone).
   await open('#/');
-  is(`${W} the assistant's card: its send is the composer's size`, '1 of one size', await buttons('.home-agent .console form'));
+  await b.evaluate(() => { if (!document.querySelector('.assistant')) document.querySelector('.side .as-entry')?.click(); });
+  await until(() => !!document.querySelector('.assistant .console input'));
+  is(`${W} the assistant's box: its send is the composer's size`, '1 of one size', await buttons('.assistant .console form'));
   // The form and its box: a Send that widens once there is text keeps the form's rect and takes
   // the difference out of the box, which is the push this row is for.
-  const card = async () => [await rect('.home-agent .console form'), await rect('.home-agent .console input')].join(' | ');
+  const card = async () => [await rect('.assistant .console form'), await rect('.assistant .console input')].join(' | ');
   const cardBefore = await card();
-  await b.evaluate(() => document.querySelector('.home-agent .console input').focus());
+  await b.evaluate(() => document.querySelector('.assistant .console input').focus());
   await b.call('Input.insertText', { text: 'what needs me' });
   await sleep(300);
-  is(`${W} the assistant's card: typing moves neither the card's form nor its box`, cardBefore, await card());
-  await b.evaluate(() => { const n = document.querySelector('.home-agent .console input'); n.blur(); });
+  is(`${W} the assistant's box: typing moves neither its form nor its box`, cardBefore, await card());
+  await b.evaluate(() => { const n = document.querySelector('.assistant .console input'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); n.blur(); });
   // ...and the same size as the session's, not merely equal to itself.
   const sizeOf = (sel) => b.evaluate((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? `${Math.round(r.width)}x${Math.round(r.height)}` : 'none'; }, sel);
-  const cardSend = await sizeOf('.home-agent .console form button[type=submit]');
+  const cardSend = await sizeOf('.assistant .console form button[type=submit]');
+  await b.evaluate(() => document.querySelector('.assistant .as-head .x')?.click());
+  await until(() => !document.querySelector('.assistant'));
   await open('#/p/acme-api/s/api-fix');
   is(`${W} ...and that size is the session's`, await sizeOf('.composer button[type=submit]'), cardSend);
 

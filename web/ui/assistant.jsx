@@ -33,8 +33,7 @@ export function rankedProjects(projects) {
   return [...(projects || [])].sort((a, b) => (b.counts.need_you - a.counts.need_you) || (last(b) - last(a)) || a.name.localeCompare(b.name));
 }
 
-// Who the person is talking to: auto, or a project's lead (agent.js setPin). One control for the
-// panel and the home card, which are the same assistant.
+// Who the person is talking to: auto, or a project's lead (agent.js setPin), in the panel.
 export function TalkTo({ projects, compact }) {
   const S = useAgent();
   const list = useMemo(() => rankedProjects(projects), [projects]);
@@ -183,9 +182,14 @@ export function Assistant({ projects, onClose, chip }) {
 
 // WHAT JARVIS WANTS TO DO AND IS WAITING ON A YES FOR (docs/jarvis.md): each is a call it tried that
 // the tool refused until the owner says yes — spoken, typed at the desk, or here. It was the old
-// phone's Jarvis screen; with one assistant it is drawn wherever the assistant is, the home card
-// and the panel. A server with no Jarvis gives the adapter no `proposals`, and nothing is drawn.
-export function Proposals() {
+// phone's Jarvis screen; it is drawn on the first page, beside the sea (home.jsx), where one that
+// arrives opens as a sheet by itself, and in the panel, one tap from every page. The first one
+// drawn opens it (useRequest), so the two never both do. A server with no Jarvis gives the adapter
+// no `proposals`, and nothing is drawn.
+//   `compact` (the first page) gives the way back two faces, and its line's width picks one
+// (sea.css): the words where there is room for them, and on a phone how many wait and one word.
+// Its name is the words either way, which is what a reader hears.
+export function Proposals({ compact = false }) {
   const fleet = useFleet();
   const has = typeof fleet.proposals === 'function';
   const { data, reload } = usePoll(() => (has ? fleet.proposals() : Promise.resolve([])), has ? 15000 : 0, [has], { key: 'proposals' });
@@ -208,7 +212,11 @@ export function Proposals() {
   };
   return (
     <div class="proposal-slot" ref={room.ref} style={room.style}>
-    {list.length ? <Btn kind="sm proposal-return" onClick={request.show}>{t('sess.answerRequest')}</Btn> : null}
+    {list.length ? (compact
+      ? <Btn kind="sm proposal-return" aria-label={t('sess.answerRequest')} onClick={request.show}>
+          <span class="ask-long">{t('sess.answerRequest')}</span><span class="ask-short"><b>{list.length}</b> · {t('sess.answerShort')}</span>
+        </Btn>
+      : <Btn kind="sm proposal-return" onClick={request.show}>{t('sess.answerRequest')}</Btn>) : null}
     {request.open ? <Modal sheet title={t('as.proposals')} onClose={request.close}>
     <ul class="as-asks modal-body" aria-label={t('as.proposals')}>
       {list.map(p => (
@@ -221,29 +229,6 @@ export function Proposals() {
         </li>))}
     </ul></Modal> : null}
     </div>
-  );
-}
-
-// The first thing on the home page: talk or type, right away. On the home page this card is the
-// assistant, with the panel's controls (who it talks to, Voice options), and the panel is not
-// opened over it: the two read as two assistants (app.jsx).
-export function HomeAgent({ projects }) {
-  const S = useAgent();
-  const state = shipStateOf(S);
-  return (
-    <section class="home-agent">
-      <div class="home-agent-head">
-        <Ship size={64} state={state} />
-        <div>
-          <h2>{t('as.today')}</h2>
-          {/* what the menu's row says everywhere else, said here */}
-          <p class="home-say" aria-live="polite">{working(state) ? stateWord(S, state) : ''}</p>
-        </div>
-      </div>
-      <Proposals />
-      <Console projects={projects} big foot={<TalkTo projects={projects} compact />} />
-      {S.feed.length || S.interim ? <Feed limit={8} /> : null}
-    </section>
   );
 }
 

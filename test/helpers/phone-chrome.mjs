@@ -116,14 +116,20 @@ export async function phoneChrome({ b, is, until, open, shots = '' }) {
   is('...and shuts the menu', false, await q('.side.open'));
   await click('.assistant .as-head .x');
 
-  // Live: started on the home card, which is where the talk button is, then carried to a chat.
-  await open('#/');
-  await until(() => !!document.querySelector('.home-agent .mic:not(:disabled)'));
+  // Live: started in the assistant's panel over the first page (the sea, which has no card of its
+  // own), the panel shut, then carried to a chat.
+  const talk = async () => {
+    await open('#/');
+    await click('.side .as-entry');
+    await until(() => !!document.querySelector('.assistant .mic:not(:disabled)'));
+    await click('.assistant .mic');
+    await until(() => !!document.querySelector('.assistant .stop-all'));
+    await click('.assistant .as-head .x');
+    await until(() => !document.querySelector('.assistant'));
+  };
   await open(CHAT);
   const idle = await bar();
-  await open('#/');
-  await click('.home-agent .mic');
-  await until(() => !!document.querySelector('.home-agent .stop-all'));
+  await talk();
   await open(CHAT);
   const stopHit = () => b.evaluate(() => {
     const n = [...document.querySelectorAll('.topbar .as-live-btn.stop, .side .as-live-btn.stop')].find(x => { const r = x.getBoundingClientRect(); return r.width && r.right > 0 && r.left < innerWidth && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') === x; });
@@ -154,8 +160,7 @@ export async function phoneChrome({ b, is, until, open, shots = '' }) {
   await open('#/');
   const row = () => b.evaluate(() => ['.side .as-row-nav', '.side .tk-entry'].map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round).join(',') : 'none'; }).join(' '));
   const rowIdle = await row();
-  await click('.home-agent .mic');
-  await until(() => !!document.querySelector('.home-agent .stop-all'));
+  await talk();
   await open(CHAT);
   is('1440 live, on a chat: Stop is one click away', 'Stop everything', await stopHit());
   is('...in a row that keeps its size', rowIdle, await row());
