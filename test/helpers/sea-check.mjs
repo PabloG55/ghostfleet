@@ -26,9 +26,19 @@
 //   - motion: running idle, none under reduced motion or with the page hidden. Both directions,
 //     because a sea with no animation at all would pass the second half.
 //
+//   - the camera's hand: a wheel zooms around the pointer and never scrolls the page, a drag
+//     pans, a pinch (a trackpad's, two fingers') zooms, + - 0 from the keys, and the limits.
+//   - a fleet is its name: a row without one is not drawn, and a flag the declutter crowds out
+//     is not drawn either, rather than drawn as a light and a count.
+//   - a dense fleet: 37 sessions with long names, close up, zoomed in and out, and no boat, name
+//     or z of one touches another's; and no fleet lies across another.
+//
 // The variants reach the page through its own fetch: a script installed before the app runs
 // rewrites the fixture reads for ?sea=more (a project added), ?sea=accent (a project and a
-// session named with accents) and ?sea=need (two sessions that need the owner).
+// session named with accents), ?sea=need (two sessions that need the owner), ?sea=blank (rows
+// with no name: empty, blank, and a paired machine's address with nothing before the @),
+// ?sea=lots (27 projects, too many flags for a phone's whole sea) and ?sea=dense (acme-api with
+// 36 sessions and its lead, many of them long names).
 //   ONE BROWSER AT A TIME, phone then desk: the suite's ceiling is four.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,8 +55,17 @@ const skipGroup = (what, why) => rows.push('#SKIP' + US + what + US + why);
 const done = (code = 0) => { console.log(rows.join('\n')); process.exit(code); };
 process.on('uncaughtException', (e) => { console.log(rows.join('\n')); console.error(String(e && e.stack || e)); process.exit(1); });
 
+const LONG = ['connect-picker-search-a11y', 'billing-svc-invoice-retry-backoff', 'web-polish', 'tide-chart', 'accounts-sync',
+  'connect-retry', 'docs-pass', 'types', 'list-pages', 'cache-keys', 'rate-limit', 'csv-export', 'toolbox-release-notes-2026',
+  'scratch-playground', 'acme-web-checkout-flow-redesign', 'api-fix', 'phone-fit', 'pair-tools', 'ledger-replay', 'push-hold',
+  'serve-idle', 'meter-corpus', 'grid-parity', 'handoff-shift', 'know-bench', 'lists-check', 'md-check', 'name-sweep',
+  'observe-check', 'pane-render', 'peek-check', 'press', 'secrets', 'send-scroll', 'browser-stall', 'local-trust'];
+const LOTS = ['acme-docs', 'acme-mobile', 'billing-ui', 'toolbox-cli', 'scratch-2', 'acme-infra', 'acme-data', 'ops-runbooks', 'acme-site',
+  'acme-api@vm', 'acme-web@vm', 'toolbox@vm', 'billing-svc@vm', 'scratch@vm', 'acme-ml', 'acme-auth', 'acme-ios', 'acme-android',
+  'billing-jobs', 'toolbox-ci', 'ops-alerts', 'acme-cdn'];
 const INJECT = `(() => {
   const v = new URLSearchParams(location.search).get('sea') || '';
+  const LONG = ${JSON.stringify(LONG)}, LOTS = ${JSON.stringify(LOTS)};
   // The fixture where acme-api's sessions are asleep, and one's wake fails (api.js fleet_wake).
   if (v === 'asleep') { try { localStorage.setItem('gf.fixture', 'grid-asleep.json'); } catch {} }
   const real = window.fetch.bind(window);
@@ -61,6 +80,19 @@ const INJECT = `(() => {
       const base = j.projects.find(p => p.name === 'acme-web') || j.projects[0];
       const name = v === 'more' ? 'acme-docs' : 'señal';
       j.projects.push({ ...base, name, socket: 'cf-' + name, path: '/Users/you/gf-demo/' + name });
+      return json(j);
+    }
+    if (/fixtures\\/projects\\.json/.test(s) && (v === 'blank' || v === 'lots')) {
+      const j = await (await real(u, o)).json();
+      const base = j.projects.find(p => p.name === 'acme-web') || j.projects[0];
+      for (const name of v === 'blank' ? ['', '   ', '@vm'] : LOTS) j.projects.push({ ...base, name, socket: 'cf-' + (name.trim() || 'blank'), path: '/Users/you/gf-demo/' + name });
+      return json(j);
+    }
+    if (/fixtures\\/grid-acme-api\\.json/.test(s) && v === 'dense') {
+      const j = await (await real(u, o)).json();
+      const t = j.cards[1];
+      const st = ['working', 'ready', 'working', 'idle', 'asleep', 'parked', 'working', 'ready', 'need-you', 'asleep', 'working', 'ready'];
+      j.cards = [j.cards[0]].concat(LONG.map((n, i) => ({ ...t, name: n, lead: false, status: st[i % st.length], age: 60 * i })));
       return json(j);
     }
     if (/fixtures\\/grid-acme-api\\.json/.test(s) && (v === 'accent' || v === 'need')) {
@@ -438,6 +470,220 @@ try {
     await sleep(120);
     is(`${size}: ...and a tap still goes in, as a cut`, { near: true, entry: 'acme-api', hud: 'acme-api' }, await state());
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+    // ── still frames: under reduced motion and hidden the sea draws none ──────────────────────
+    // Two pictures of the sea a moment apart: idle they differ (the water, the boats), and under
+    // reduced motion or with the page hidden they are the same picture. Asked of the pixels, not of
+    // the animations' list, so a moving thing that is no CSS animation is caught too.
+    const frames = async (ms = 2000) => {
+      const r = await b.evaluate(() => { const q = document.querySelector('.sea-stage').getBoundingClientRect(); return { x: q.left, y: q.top + 60, width: q.width, height: q.height - 60 }; });
+      const shot = async () => (await b.call('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } })).data;
+      const a0 = await shot(); await sleep(ms); const a1 = await shot();
+      return a0 === a1 ? 'one still frame' : 'frames drawn';
+    };
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await open();
+    await sleep(300);
+    is(`${size}: idle, the water draws frames`, 'frames drawn', await frames());
+    await b.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      return null;
+    });
+    await sleep(200);
+    is(`${size}: ...hidden, it draws none`, 'one still frame', await frames());
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await open();
+    await sleep(300);
+    is(`${size}: ...and under reduced motion the water is one still picture`, 'one still frame', await frames());
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+    // ── the camera's hand: a wheel zooms, a drag pans ────────────────────────────────────────
+    // The camera from the world's one transform, and a point of open water (the stage itself under
+    // it: no flag, no boat, no fleet's water) to put the pointer on.
+    const camera = () => b.evaluate(() => {
+      const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/.exec(document.querySelector('.sea-world').style.transform) || [];
+      const r = document.querySelector('.sea-stage').getBoundingClientRect();
+      return { x: +m[1], y: +m[2], s: +m[3], left: r.left, top: r.top };
+    });
+    const water = () => b.evaluate(() => {
+      const st = document.querySelector('.sea-stage'), r = st.getBoundingClientRect();
+      for (let fy = 0.55; fy < 0.95; fy += 0.04) for (let fx = 0.3; fx < 0.9; fx += 0.04) {
+        const x = Math.round(r.left + r.width * fx), y = Math.round(r.top + r.height * fy);
+        if (document.elementFromPoint(x, y) === st) return { x, y };
+      }
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.8) };
+    });
+    const worldAt = (c, p) => ({ x: (p.x - c.left - c.x) / c.s, y: (p.y - c.top - c.y) / c.s });
+    const wheel = async (p, dy, n = 1, mods = 0) => {
+      for (let i = 0; i < n; i++) { await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: dy, modifiers: mods }); await sleep(20); }
+      await sleep(350); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000);
+    };
+    const settle = async () => { await sleep(250); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000); await sleep(150); };
+    await open();
+    const sea0 = await camera();
+    const pt = await water();
+    // What became of the wheel's own default, read by a listener the page did not write; and every
+    // scroll offset there is, which a wheel the sea let through would have moved.
+    await b.evaluate(() => {
+      window.__wheels = [];
+      addEventListener('wheel', (e) => window.__wheels.push(e.defaultPrevented), { passive: true });
+      window.__scrolled = () => [...document.querySelectorAll('*')].reduce((a, n) => a + n.scrollTop + n.scrollLeft, scrollX + scrollY);
+      return null;
+    });
+    const scroll0 = await b.evaluate(() => window.__scrolled());
+    await wheel(pt, -200);
+    let ca = await camera();
+    const w0 = worldAt(sea0, pt), w1 = worldAt(ca, pt);
+    is(`${size}: a wheel over the sea zooms it in, around the pointer`, 'in, around the pointer',
+       `${ca.s > sea0.s * 1.2 ? 'in' : `scale ${sea0.s.toFixed(3)} to ${ca.s.toFixed(3)}`}, ${Math.hypot(w1.x - w0.x, w1.y - w0.y) < 1 ? 'around the pointer' : `the point under it moved ${Math.round(Math.hypot(w1.x - w0.x, w1.y - w0.y))} world px`}`);
+    is(`${size}: ...and never scrolls the page`, 'every wheel taken, nothing scrolled',
+       await b.evaluate((s0) => `${window.__wheels.length && window.__wheels.every(Boolean) ? 'every wheel taken' : `${window.__wheels.filter(x => !x).length} of ${window.__wheels.length} wheels let through`}, ${window.__scrolled() === s0 ? 'nothing scrolled' : 'scrolled'}`, scroll0));
+    await wheel(pt, 200);
+    is(`${size}: ...the other way, out again`, sea0.s.toFixed(3), (await camera()).s.toFixed(3));
+    // A drag pans, at the zoom it was.
+    ca = await camera();
+    await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 6; i++) { await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x + 15 * i, y: pt.y - 8 * i, button: 'left', buttons: 1 }); await sleep(16); }
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x + 90, y: pt.y - 48, button: 'left', clickCount: 1 });
+    await settle();
+    let cb = await camera();
+    is(`${size}: a drag pans the sea by as far as the hand went, and does not zoom it`, 'panned 90,-48 at the same zoom',
+       `panned ${Math.round(cb.x - ca.x)},${Math.round(cb.y - ca.y)} ${cb.s === ca.s ? 'at the same zoom' : `zoomed ${ca.s} to ${cb.s}`}`);
+    // A trackpad's pinch is a wheel with ctrl, as browsers send it.
+    ca = await camera();
+    await wheel(pt, -30, 1, 2);
+    cb = await camera();
+    // (A phone's Chrome turns it into its own pinch and sends the page a smaller step: 1.16 for the
+    // desk's 1.35, so the row asks for "in", not for how far.)
+    is(`${size}: a trackpad's pinch zooms in`, 'in', cb.s > ca.s * 1.08 ? 'in' : `scale ${ca.s.toFixed(3)} to ${cb.s.toFixed(3)}`);
+    if (size === 'phone') {
+      // Two fingers apart zoom in; one finger pans.
+      await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      const touch = (type, pts) => b.call('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+      await open();
+      const t0 = await camera(), q = await water();
+      await touch('touchStart', [[q.x - 30, q.y], [q.x + 30, q.y]]);
+      for (let i = 1; i <= 6; i++) { await touch('touchMove', [[q.x - 30 - 8 * i, q.y], [q.x + 30 + 8 * i, q.y]]); await sleep(16); }
+      await touch('touchEnd', []);
+      await settle();
+      const t1 = await camera();
+      is('phone: two fingers spread zoom in', 'in', t1.s > t0.s * 1.4 ? 'in' : `scale ${t0.s.toFixed(3)} to ${t1.s.toFixed(3)}`);
+      await touch('touchStart', [[q.x, q.y]]);
+      for (let i = 1; i <= 6; i++) { await touch('touchMove', [[q.x - 10 * i, q.y + 6 * i]]); await sleep(16); }
+      await touch('touchEnd', []);
+      await settle();
+      const t2 = await camera();
+      is('phone: ...and one finger pans, at the zoom it was', 'panned -60,36 at the same zoom',
+         `panned ${Math.round(t2.x - t1.x)},${Math.round(t2.y - t1.y)} ${t2.s === t1.s ? 'at the same zoom' : `zoomed ${t1.s} to ${t2.s}`}`);
+      await b.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+    }
+    // The keys: + and - zoom around the middle, 0 is the whole sea.
+    await open();
+    await b.evaluate(() => { document.activeElement?.blur(); return null; });
+    const k0 = await camera();
+    await key('+'); await settle();
+    const k1 = await camera();
+    await key('-'); await settle();
+    const k2 = await camera();
+    await key('+'); await settle(); await key('+'); await settle();
+    await key('0'); await settle();
+    const k3 = await camera();
+    is(`${size}: + zooms in, - back out, and 0 is the whole sea again`, '1.50 1.00 whole far',
+       `${(k1.s / k0.s).toFixed(2)} ${(k2.s / k0.s).toFixed(2)} ${k3.s.toFixed(4) === sea0.s.toFixed(4) ? 'whole' : `scale ${k3.s}`} ${(await state()).near ? 'near' : 'far'}`);
+    // THE LIMITS: out, no farther than the whole sea; in, no nearer than a tap on the smallest
+    // fleet flies to (scratch: no sessions, so its close-up is the closest there is).
+    await wheel(pt, 300, 20);
+    const lo = (await camera()).s;
+    await wheel(pt, -300, 30);
+    const hi = (await camera()).s;
+    await open();
+    await flag('scratch');
+    await settle();
+    const tapped = (await camera()).s;
+    is(`${size}: zoomed all the way out the sea is whole, and all the way in a small fleet fills the window`, `${sea0.s.toFixed(3)} to ${tapped.toFixed(3)}`, `${lo.toFixed(3)} to ${hi.toFixed(3)}`);
+
+    // ── a fleet is its name ────────────────────────────────────────────────────────────────
+    // A row with no name (empty, blank, a paired machine's address with nothing before its @) is
+    // no fleet, and a flag the declutter crowds out on a phone's whole sea is not drawn either:
+    // it was drawn as its light and its count, and a sea of many projects said "● 0" and nothing
+    // more, again and again.
+    const flagsSay = () => b.evaluate(() => {
+      const fl = [...document.querySelectorAll('.sea-world .sea-flag')];
+      const drawn = fl.filter((f) => { const cs = getComputedStyle(f); return cs.visibility !== 'hidden' && +cs.opacity > 0.05 && f.getClientRects().length; });
+      const nameless = drawn.filter((f) => { const n = f.querySelector('.fleet-name'); return !n || !n.innerText.trim() || n.getBoundingClientRect().width < 8; });
+      return { crowded: fl.filter(f => f.classList.contains('crowd')).length, nameless: nameless.map(f => `${f.dataset.project || '(no name)'}: "${f.innerText.replace(/\s+/g, ' ').trim()}"`) };
+    });
+    await open('blank');
+    is(`${size}: a row with no name is no fleet: the sea draws the named ones`, sorted(fixtureNames),
+       sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-fleet')].map(n => n.dataset.project))));
+    await open('lots');
+    const lots = await flagsSay();
+    is(`${size}: with 27 projects, no flag is drawn without its name`, [], lots.nameless);
+    if (size === 'phone') is('phone: ...where the whole sea does crowd them (the row above asks of something)', true, lots.crowded > 0);
+
+    // ── a dense fleet stays legible ─────────────────────────────────────────────────────────
+    // acme-api with 36 sessions and its lead, many with long names. Every boat's box (the ship, its
+    // foam and its wake), its name while names are drawn, and its z with the whole of its rise
+    // (6 px on and 8 px up, in the world) are measured on screen, and no two boats' may touch.
+    const crowding = () => b.evaluate(() => {
+      const m = document.querySelector('.sea-map');
+      const sc = +(/scale\(([-\d.e]+)\)/.exec(document.querySelector('.sea-world').style.transform) || [0, 1])[1];
+      const box = (r) => [r.left, r.top, r.right, r.bottom];
+      const all = [];
+      let names = 0, cut = 0;
+      for (const a of document.querySelectorAll('.sea-world a.fboat[data-project="acme-api"]')) {
+        const id = a.dataset.session;
+        const b0 = box(a.querySelector('.fship').getBoundingClientRect());
+        for (const n of a.querySelectorAll('.fship-wake, .fship-sea')) { const r = n.getBoundingClientRect(); b0[0] = Math.min(b0[0], r.left); b0[1] = Math.min(b0[1], r.top); b0[2] = Math.max(b0[2], r.right); b0[3] = Math.max(b0[3], r.bottom); }
+        all.push({ id, what: 'boat', r: b0 });
+        const nm = a.querySelector('.fboat-name');
+        if (nm && +getComputedStyle(nm).opacity > 0) { names++; if (nm.scrollWidth > nm.clientWidth + 1) cut++; all.push({ id, what: 'name', r: box(nm.getBoundingClientRect()) }); }
+        const z = a.querySelector('.fship-z');
+        if (z) {
+          const was = z.style.animation; z.style.animation = 'none';
+          const r = box(z.getBoundingClientRect()); z.style.animation = was;
+          all.push({ id, what: 'z', r: [r[0], r[1] - 8 * sc, r[2] + 6 * sc, r[3]] });
+        }
+      }
+      const hits = [];
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const p = all[i], q = all[j];
+        if (p.id !== q.id && p.r[0] < q.r[2] && q.r[0] < p.r[2] && p.r[1] < q.r[3] && q.r[1] < p.r[3]) hits.push(`${p.id} ${p.what} on ${q.id} ${q.what}`);
+      }
+      const st = document.querySelector('.sea-stage').getBoundingClientRect();
+      const out = all.filter(x => x.what === 'boat' && (x.r[0] < st.left || x.r[2] > st.right || x.r[1] < st.top || x.r[3] > st.bottom)).length;
+      return { boats: all.filter(x => x.what === 'boat').length, names, cut, touch: hits.length ? `${hits.length} touch: ${hits.slice(0, 2).join(', ')}` : 'none touch', out, near: m.classList.contains('near') };
+    });
+    await open('dense');
+    is(`${size}: no fleet lies across another, a fleet of 37 among them`, 'none overlap', await b.evaluate(() => {
+      const h = [...document.querySelectorAll('.sea-world .sea-hull')].map(n => ({ p: n.closest('.sea-fleet').dataset.project, r: n.getBoundingClientRect() }));
+      const o = [];
+      for (let i = 0; i < h.length; i++) for (let j = i + 1; j < h.length; j++) { const a = h[i].r, z = h[j].r; if (a.left < z.right && z.left < a.right && a.top < z.bottom && z.top < a.bottom) o.push(`${h[i].p} on ${h[j].p}`); }
+      return o.length ? o.join(', ') : 'none overlap';
+    }));
+    await flag('acme-api');
+    await settle();
+    let d = await crowding();
+    is(`${size}: a fleet of 37 close up: all of it in view, close up, and no boat, name or z touches another's`, '37 boats, 0 out of view, near, none touch',
+       `${d.boats} boats, ${d.out} out of view, ${d.near ? 'near' : 'far'}, ${d.touch}`);
+    if (size === 'desk') is('desk: ...every boat says its name there, the long ones ending in an ellipsis inside their cell', '37 names, some cut', `${d.names} names, ${d.cut ? 'some cut' : 'none cut'}`);
+    await b.evaluate(() => { document.activeElement?.blur(); return null; });
+    await key('+'); await settle(); await key('+'); await settle();
+    d = await crowding();
+    is(`${size}: ...zoomed in, still none touch, and the names are drawn`, 'none touch, names drawn', `${d.touch}, ${d.names ? 'names drawn' : 'no names'}`);
+    await key('-'); await settle(); await key('-'); await settle(); await key('-'); await settle();
+    d = await crowding();
+    is(`${size}: ...zoomed out, none touch either`, 'none touch', d.touch);
+    // The whole of a long name, on the boat the focus is on.
+    await key('0'); await settle();
+    await b.evaluate(() => { document.querySelector('a.fboat[data-session="billing-svc-invoice-retry-backoff"]')?.focus(); return null; });
+    await settle();
+    is(`${size}: ...and a long name says itself whole on the boat in focus`, 'whole', await b.evaluate(() => {
+      const n = document.querySelector('a.fboat[data-session="billing-svc-invoice-retry-backoff"] .fboat-name');
+      return !n ? 'no name' : +getComputedStyle(n).opacity === 0 ? 'hidden' : n.scrollWidth > n.clientWidth + 1 ? 'cut' : 'whole';
+    }));
 
     // ── what Jarvis waits on a yes for, raised on the first page ────────────────────────────
     // A raised thing opens as a sheet, by itself, wherever it is raised; the first page is where

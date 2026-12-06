@@ -6060,8 +6060,6 @@ function sections(cards, groups, statusOf) {
 }
 var JX = 24;
 var JY = 16;
-var MAX_W = 248;
-var MAX_H = 168;
 function hash32(s) {
 	let h = 2166136261;
 	const str = String(s);
@@ -6140,14 +6138,53 @@ var BOAT = {
 	w: 32,
 	h: 19
 };
-function formation(count, hasLead) {
+var NAME_S = .7;
+var CH = 6.6;
+var Z_UP = 15;
+var NAME_DY = 7;
+var NAME_H = Math.ceil(14.3 / NAME_S);
+var GAP_X = 14;
+var GAP_Y = 4;
+var cellOf = (b, nw) => {
+	const w = Math.max(b.w * 2, nw);
+	return {
+		x: -w / 2,
+		y: -b.h / 2 - Z_UP,
+		w,
+		h: b.h + Z_UP + NAME_DY + NAME_H
+	};
+};
+var ASPECT = {
+	wide: 1.6,
+	tall: .55
+};
+function formation(count, hasLead, { chars = 0, tall = false } = {}) {
 	const n = Math.max(0, count - (hasLead ? 1 : 0));
-	const per = n <= 2 ? Math.max(n, 1) : n <= 9 ? 3 : n <= 20 ? 4 : 5;
-	const cols = Math.ceil(n / per);
-	let px = 50, py = 34;
-	const leadW = hasLead ? LEAD.w + 18 : 0;
-	if (cols * px + leadW > MAX_W) px = Math.max(12, (MAX_W - leadW) / cols);
-	if ((per + .5) * py > MAX_H) py = Math.max(10, MAX_H / (per + .5));
+	if (!count) return {
+		spots: [],
+		box: {
+			x: -20,
+			y: -12,
+			w: 40,
+			h: 24
+		},
+		nw: 0,
+		cells: []
+	};
+	const nw = Math.ceil(Math.min(18, Math.max(4, chars)) * CH) + 2;
+	const cell = cellOf(BOAT, nw), lead = cellOf(LEAD, Math.ceil(6 * CH));
+	const px = cell.w + GAP_X, py = cell.h + GAP_Y;
+	const leadW = hasLead ? lead.w + GAP_X : 0;
+	const want = tall ? ASPECT.tall : ASPECT.wide;
+	let per = 1, best = Infinity;
+	for (let k = 1; k <= Math.max(1, n); k++) {
+		const cols = Math.ceil(n / k), w = leadW + cols * px, h = Math.max(hasLead ? lead.h : 0, (Math.min(k, n) + (cols > 1 ? .5 : 0)) * py);
+		const d = Math.abs(Math.log(w / h / want));
+		if (d < best - 1e-9) {
+			best = d;
+			per = k;
+		}
+	}
 	const spots = [];
 	if (hasLead) spots.push({
 		x: 0,
@@ -6156,7 +6193,7 @@ function formation(count, hasLead) {
 	});
 	for (let i = 0; i < n; i++) {
 		const c = Math.floor(i / per), row = i % per, inCol = Math.min(per, n - c * per);
-		const x = -(hasLead ? LEAD.w / 2 + 18 : 0) - BOAT.w / 2 - c * px;
+		const x = -(hasLead ? lead.w / 2 + GAP_X : 0) - px / 2 + GAP_X / 2 - c * px;
 		const y = (row - (inCol - 1) / 2) * py + (c % 2 ? py / 2 : 0);
 		spots.push({
 			x,
@@ -6164,24 +6201,31 @@ function formation(count, hasLead) {
 			lead: false
 		});
 	}
-	const xs = spots.map((s) => [s.x - (s.lead ? LEAD.w : BOAT.w) / 2, s.x + (s.lead ? LEAD.w : BOAT.w) / 2]);
-	const ys = spots.map((s) => [s.y - (s.lead ? LEAD.h : BOAT.h) / 2, s.y + (s.lead ? LEAD.h : BOAT.h) / 2]);
-	if (!spots.length) return {
-		spots,
-		box: {
-			x: -20,
-			y: -12,
-			w: 40,
-			h: 24
-		}
-	};
-	const x0 = Math.min(...xs.map((a) => a[0])), x1 = Math.max(...xs.map((a) => a[1]));
-	const y0 = Math.min(...ys.map((a) => a[0])), y1 = Math.max(...ys.map((a) => a[1]));
-	const dx = -(x0 + x1) / 2, dy = -(y0 + y1) / 2;
+	const boxes = spots.map((s) => {
+		const k = s.lead ? lead : cell;
+		return {
+			x: s.x + k.x,
+			y: s.y + k.y,
+			w: k.w,
+			h: k.h
+		};
+	});
+	const x0 = Math.min(...boxes.map((b) => b.x)), x1 = Math.max(...boxes.map((b) => b.x + b.w));
+	const y0 = Math.min(...boxes.map((b) => b.y)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+	const dx = Math.round(-(x0 + x1) / 2), dy = Math.round(-(y0 + y1) / 2);
 	for (const s of spots) {
 		s.x = Math.round(s.x + dx);
 		s.y = Math.round(s.y + dy);
 	}
+	const cells = spots.map((s) => {
+		const k = s.lead ? lead : cell;
+		return {
+			x: s.x + k.x,
+			y: s.y + k.y,
+			w: k.w,
+			h: k.h
+		};
+	});
 	return {
 		spots,
 		box: {
@@ -6189,8 +6233,74 @@ function formation(count, hasLead) {
 			y: Math.round(y0 + dy),
 			w: Math.round(x1 - x0),
 			h: Math.round(y1 - y0)
-		}
+		},
+		nw,
+		cells
 	};
+}
+function spread(fleets, tall = false, { gap = 48, top = 44 } = {}) {
+	const P = fleets.map((f) => {
+		const lane = cellAxial(f.cell)[1];
+		const b = {
+			x0: f.box.x,
+			x1: f.box.x + f.box.w,
+			y0: f.box.y - top,
+			y1: f.box.y + f.box.h
+		};
+		return tall ? {
+			lane,
+			a: f.y,
+			c: f.x,
+			a0: b.y0,
+			a1: b.y1,
+			c0: b.x0,
+			c1: b.x1,
+			da: 0,
+			dc: 0
+		} : {
+			lane,
+			a: f.x,
+			c: f.y,
+			a0: b.x0,
+			a1: b.x1,
+			c0: b.y0,
+			c1: b.y1,
+			da: 0,
+			dc: 0
+		};
+	});
+	const lanes = [...new Set(P.map((p) => p.lane))].sort((a, b) => a - b);
+	if (!lanes.length) return [];
+	const ext = new Map(lanes.map((l) => {
+		const ps = P.filter((p) => p.lane === l);
+		return [l, [Math.min(...ps.map((p) => p.c + p.c0)), Math.max(...ps.map((p) => p.c + p.c1))]];
+	}));
+	const shift = /* @__PURE__ */ new Map();
+	const mid = lanes.indexOf(lanes.reduce((m, l) => Math.abs(l) < Math.abs(m) ? l : m, lanes[0]));
+	shift.set(lanes[mid], 0);
+	for (let i = mid + 1; i < lanes.length; i++) {
+		const p = lanes[i - 1], l = lanes[i], sp = shift.get(p);
+		shift.set(l, Math.max(sp, ext.get(p)[1] + sp + gap - ext.get(l)[0]));
+	}
+	for (let i = mid - 1; i >= 0; i--) {
+		const p = lanes[i + 1], l = lanes[i], sp = shift.get(p);
+		shift.set(l, Math.min(sp, ext.get(p)[0] + sp - gap - ext.get(l)[1]));
+	}
+	for (const l of lanes) {
+		const ps = P.filter((p) => p.lane === l).sort((a, b) => a.a - b.a);
+		for (const p of ps) p.dc = shift.get(l);
+		let m = 0;
+		for (let i = 1; i < ps.length; i++) if (Math.abs(ps[i].a) < Math.abs(ps[m].a)) m = i;
+		for (let i = m + 1; i < ps.length; i++) {
+			const q = ps[i - 1];
+			ps[i].da = Math.max(q.da, q.a + q.a1 + q.da + gap - (ps[i].a + ps[i].a0));
+		}
+		for (let i = m - 1; i >= 0; i--) {
+			const q = ps[i + 1];
+			ps[i].da = Math.min(q.da, q.a + q.a0 + q.da - gap - (ps[i].a + ps[i].a1));
+		}
+	}
+	return P.map((p) => tall ? [Math.round(p.c + p.dc), Math.round(p.a + p.da)] : [Math.round(p.a + p.da), Math.round(p.c + p.dc)]);
 }
 var fold$1 = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 function searchSea(fleets, q, leadWord = "") {
@@ -6919,11 +7029,14 @@ function WakeFailed({ name, why, onClose, onRetry }) {
 var ORDER = Object.keys(LOOKS);
 var NEAR = .8;
 var MIN_S = .1;
-var MAX_S = 3;
+var FLEET_MAX = 2.6;
 var FLY_MS = 420;
 var SLOP$1 = 6;
 var LIST_MAX = 8;
 var HUD_H = 52;
+var WATER_W = 288;
+var WATER_H = 144;
+var KEY_ZOOM = 1.5;
 var MEMORY = "gf.sea.at";
 var reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -6964,17 +7077,34 @@ function remember(cells, kept) {
 	return next;
 }
 function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall = false) {
-	const list = projects || [];
+	const list = (projects || []).filter((p) => String(p?.name || "").replace(/@[^@]*$/, "").trim());
 	const multi = (hosts || []).length > 1;
 	const cells = place$1(list.map((p) => p.name), memory);
-	const fleets = list.map((p) => {
+	const laid = list.map((p) => {
+		const sessions = leadFirst(p.sessions || []);
+		const hasLead = !!sessions[0]?.lead;
+		const chars = Math.max(0, ...sessions.filter((s) => !s.lead).map((s) => [...String(s.name)].length));
+		const f = formation(sessions.length, hasLead, {
+			chars,
+			tall
+		});
+		const [x, y] = anchorOf(p.name, cells[p.name], tall);
+		return {
+			p,
+			sessions,
+			f,
+			cell: cells[p.name],
+			x,
+			y,
+			box: f.box
+		};
+	});
+	const where = spread(laid, tall);
+	const fleets = laid.map(({ p, sessions, f }, j) => {
 		const [bare, addr] = splitAddr(p.name);
 		const host = multi ? hosts.find((h) => (h.self ? "" : h.key) === (p.host_key || "")) : null;
 		const machine = multi ? host?.label || host?.key || addr || p.host || "" : addr;
-		const sessions = leadFirst(p.sessions || []);
-		const hasLead = !!sessions[0]?.lead;
-		const f = formation(sessions.length, hasLead);
-		const [x, y] = anchorOf(p.name, cells[p.name], tall);
+		const [x, y] = where[j];
 		const boats = sessions.map((s, i) => {
 			const look = lookOf(waking(p.name, s.name) ? {
 				...s,
@@ -6998,6 +7128,7 @@ function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall 
 			cell: cells[p.name],
 			x,
 			y,
+			nw: f.nw,
 			box: {
 				x: x + f.box.x,
 				y: y + f.box.y,
@@ -7064,6 +7195,7 @@ function Sea$1({ projects, hosts }) {
 	const drift = A(null);
 	const raf = A(0);
 	const nearRef = A(false);
+	const namedRef = A(null);
 	const ignorePop = A(0);
 	const chips = A(null);
 	_(() => {
@@ -7130,24 +7262,32 @@ function Sea$1({ projects, hosts }) {
 		}
 	};
 	const apply = (c) => {
-		const k = cam.current;
+		const k = cam.current, zoomed = c.s !== k.s;
 		k.s = c.s;
 		k.x = c.x;
 		k.y = c.y;
 		const w = world.current;
 		if (w) w.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.s})`;
-		const inv = String(1 / c.s);
-		for (const el of tags.current) el.style.setProperty("--k", inv);
+		const inv = String(1 / c.s), sc = String(c.s), names = zoomed && c.s >= .7;
+		for (const el of tags.current) {
+			el.style.setProperty("--k", inv);
+			if (names) el.style.setProperty("--s", sc);
+		}
 		if (!drift.current) drift.current = {
 			x: c.x,
 			y: c.y
 		};
-		const dx = (c.x - drift.current.x) * .3, dy = (c.y - drift.current.y) * .3;
-		if (water.current) water.current.style.transform = `translate3d(${mod(dx, 54) - 54}px, ${mod(dy, 27) - 27}px, 0)`;
-		const isNear = c.s >= NEAR;
+		const dx = c.x - drift.current.x, dy = c.y - drift.current.y;
+		if (water.current) water.current.style.transform = `translate3d(${mod(dx, WATER_W) - WATER_W}px, ${mod(dy, WATER_H) - WATER_H}px, 0)`;
+		const f = nearest(c), isNear = !!f && c.s >= closeAt(f);
 		if (isNear !== nearRef.current) {
 			nearRef.current = isNear;
 			setNear(isNear);
+		}
+		const named = c.s >= NAME_S;
+		if (named !== namedRef.current) {
+			namedRef.current = named;
+			sea.current?.toggleAttribute("data-names", named);
 		}
 	};
 	const fit = (b, { top = 0, min = MIN_S, max = 1.1 } = {}) => {
@@ -7186,12 +7326,57 @@ function Sea$1({ projects, hosts }) {
 		x: f.box.x - 10,
 		y: f.box.y - 4,
 		w: f.box.w + 20,
-		h: f.box.h + 26
+		h: f.box.h + 8
 	}, {
 		top: view.current.top + HUD_H,
-		min: NEAR * 1.15,
-		max: 2.6
+		min: MIN_S,
+		max: FLEET_MAX
 	});
+	const lim = A({});
+	const limits = () => {
+		const v = view.current, fs = live.current.fleets, L = lim.current;
+		if (L.fs !== fs || L.w !== v.w || L.h !== v.h || L.top !== v.top) Object.assign(L, {
+			fs,
+			w: v.w,
+			h: v.h,
+			top: v.top,
+			close: /* @__PURE__ */ new Map(),
+			lo: fs.length && v.w ? fitAll().s : MIN_S
+		});
+		return L;
+	};
+	const closeAt = (f) => {
+		const L = limits();
+		let c = L.close.get(f.name);
+		if (c === void 0) {
+			c = Math.min(NEAR, Math.max(L.lo * 1.15, fitFleet(f).s * .85));
+			L.close.set(f.name, c);
+		}
+		return c;
+	};
+	const nearest = (c) => {
+		const v = view.current, cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
+		let best = null, bo = Infinity, bd = Infinity;
+		for (const f of live.current.fleets) {
+			const b = f.box, o = Math.hypot(Math.max(b.x - cx, 0, cx - b.x - b.w), Math.max(b.y - cy, 0, cy - b.y - b.h));
+			const d = Math.hypot(f.x - cx, f.y - cy);
+			if (o < bo || o === bo && d < bd) {
+				best = f;
+				bo = o;
+				bd = d;
+			}
+		}
+		return best;
+	};
+	const zoomAround = (c, s, p) => {
+		const L = limits(), to = clamp(s, Math.min(L.lo, c.s), Math.max(FLEET_MAX, c.s));
+		const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
+		return bound({
+			s: to,
+			x: p.x - wx * to,
+			y: p.y - wy * to
+		});
+	};
 	const fitSome = (names) => {
 		const fs = names.map((n) => live.current.byName.get(n)).filter(Boolean);
 		return fs.length === 1 ? fitFleet(fs[0]) : fitFleets(fs, {
@@ -7318,24 +7503,13 @@ function Sea$1({ projects, hosts }) {
 			h: v.h,
 			user: c.user
 		});
-		const isNear = c.s >= NEAR, cur = live.current.at;
+		const best = nearest(c), isNear = !!best && c.s >= closeAt(best), cur = live.current.at;
 		if (!isNear && cur) {
 			leave();
 			setAt(null);
-		} else if (isNear) {
-			const cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
-			let best = null, bd = Infinity;
-			for (const f of live.current.fleets) {
-				const d = Math.hypot(f.x - cx, f.y - cy);
-				if (d < bd) {
-					bd = d;
-					best = f;
-				}
-			}
-			if (best && best.name !== cur) {
-				entry(best.name, cur ? "replace" : "push");
-				setAt(best.name);
-			}
+		} else if (isNear && best.name !== cur) {
+			entry(best.name, cur ? "replace" : "push");
+			setAt(best.name);
 		}
 		requestAnimationFrame(declutter);
 	};
@@ -7518,12 +7692,11 @@ function Sea$1({ projects, hosts }) {
 					x: (a.x + b.x) / 2,
 					y: (a.y + b.y) / 2
 				});
-				const s = clamp(g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), MIN_S, MAX_S);
-				const wx = (g.m0.x - g.cam.x) / g.cam.s, wy = (g.m0.y - g.cam.y) / g.cam.s;
+				const z = zoomAround(g.cam, g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), g.m0);
 				apply(bound({
-					s,
-					x: m.x - wx * s,
-					y: m.y - wy * s
+					s: z.s,
+					x: z.x + (m.x - g.m0.x),
+					y: z.y + (m.y - g.m0.y)
 				}));
 			}
 		};
@@ -7558,24 +7731,12 @@ function Sea$1({ projects, hosts }) {
 			if (!rect || !wheelEnd) rect = el.getBoundingClientRect();
 			begin();
 			const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+			const d = clamp(e.deltaY * unit, -240, 240) * (e.ctrlKey ? .01 : .0022);
 			const c = cam.current;
-			if (e.ctrlKey || e.metaKey) {
-				const p = local({
-					x: e.clientX,
-					y: e.clientY
-				});
-				const s = clamp(c.s * Math.exp(-e.deltaY * unit * .01), MIN_S, MAX_S);
-				const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
-				apply(bound({
-					s,
-					x: p.x - wx * s,
-					y: p.y - wy * s
-				}));
-			} else apply(bound({
-				s: c.s,
-				x: c.x - e.deltaX * unit,
-				y: c.y - e.deltaY * unit
-			}));
+			if (d) apply(zoomAround(c, c.s * Math.exp(-d), local({
+				x: e.clientX,
+				y: e.clientY
+			})));
 			clearTimeout(wheelEnd);
 			wheelEnd = setTimeout(() => {
 				wheelEnd = 0;
@@ -7605,12 +7766,7 @@ function Sea$1({ projects, hosts }) {
 		const gChange = (e) => {
 			if (!gs) return;
 			e.preventDefault();
-			const s = clamp(gs.cam.s * e.scale, MIN_S, MAX_S), wx = (gs.p.x - gs.cam.x) / gs.cam.s, wy = (gs.p.y - gs.cam.y) / gs.cam.s;
-			apply(bound({
-				s,
-				x: gs.p.x - wx * s,
-				y: gs.p.y - wy * s
-			}));
+			apply(zoomAround(gs.cam, gs.cam.s * e.scale, gs.p));
 		};
 		const gEnd = () => {
 			if (!gs) return;
@@ -7703,6 +7859,19 @@ function Sea$1({ projects, hosts }) {
 			input.current?.select();
 			return true;
 		}
+		if (k === "+" || k === "=" || k === "-" || k === "_") {
+			const v = view.current, c = cam.current;
+			cam.current.user = true;
+			fly(zoomAround(c, c.s * (k === "+" || k === "=" ? KEY_ZOOM : 1 / KEY_ZOOM), {
+				x: v.w / 2,
+				y: (v.top + v.h) / 2
+			}));
+			return true;
+		}
+		if (k === "0") {
+			toAll();
+			return true;
+		}
 		const d = dirOf(key);
 		if (d) {
 			moveFocus(nearRef.current ? ".sea-map a.fboat" : ".sea-map .sea-flag", d);
@@ -7783,6 +7952,7 @@ function Sea$1({ projects, hosts }) {
 			"data-project": f.name,
 			"data-cell": f.cell,
 			"aria-label": f.machine ? `${f.bare} · ${f.machine}` : f.bare,
+			style: { "--nw": `${f.nw}px` },
 			onPointerEnter: () => tips.warm(f.name),
 			children: [
 				need ? /* @__PURE__ */ u("i", {
@@ -7858,17 +8028,29 @@ function Sea$1({ projects, hosts }) {
 			/* @__PURE__ */ u("div", {
 				class: "sea-sky",
 				"aria-hidden": "true",
-				children: [
-					/* @__PURE__ */ u("i", { class: "sea-stars" }),
-					/* @__PURE__ */ u("i", { class: "sea-stars twinkle" }),
-					/* @__PURE__ */ u("i", { class: "sea-moon" })
-				]
+				children: [/* @__PURE__ */ u("i", { class: "sea-stars" }), /* @__PURE__ */ u("i", { class: "sea-stars twinkle" })]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-water",
 				ref: water,
 				"aria-hidden": "true",
-				children: /* @__PURE__ */ u("i", { class: "sea-waves" })
+				children: /* @__PURE__ */ u("span", {
+					class: "sea-surface",
+					children: [
+						/* @__PURE__ */ u("i", { class: "sea-swell" }),
+						/* @__PURE__ */ u("i", { class: "sea-waves" }),
+						/* @__PURE__ */ u("i", { class: "sea-crests" })
+					]
+				})
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "sea-shine",
+				"aria-hidden": "true",
+				children: [
+					/* @__PURE__ */ u("i", { class: "sea-glade" }),
+					/* @__PURE__ */ u("i", { class: "sea-glints" }),
+					/* @__PURE__ */ u("i", { class: "sea-moon" })
+				]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-bar",

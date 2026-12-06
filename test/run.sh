@@ -26463,6 +26463,14 @@ if [ -d "$ROOT/web" ]; then
   # a sleeping boat whose wake fails, saying why in a sheet over the whole screen too. On a phone
   # the button is short (how many, a word, in the yellow) and the counts' row runs on under a fade:
   # no count's words cut square, by the row's edge or by the button.
+  #   The water and the hand on it: idle the water draws frames, hidden and under reduced motion
+  # it is one still picture (asked of the pixels, not of the animations' list); a wheel zooms
+  # around the pointer and never scrolls the page, a drag and one finger pan at the zoom they were,
+  # a trackpad's pinch and two fingers zoom, + - 0, and the zoom stops at the whole sea and at one
+  # small fleet filling the window. A row with no name (blank, or "@vm") is no fleet, and of 27
+  # projects no flag is drawn as a light and a count without its name. A fleet of 37 with long
+  # names: no boat, name or z touches another's, close up, zoomed in and out; a long name ends in
+  # its cell and says itself whole on focus; and no fleet lies across another.
   #   Watched red, each on a copy of the built client broken one way (sea-check --web <copy>),
   #   rows red of 117 (of 131, 133, 141 and 143 for the last ones):
   #   - a boat left undrawn: 14 (every session, the reader's, the Tab stops, the counts).
@@ -26493,6 +26501,19 @@ if [ -d "$ROOT/web" ]; then
   #     names in storage before the passkey, which the startup group refuses too. No place kept at
   #     all: 4 ("0 kept", and a desk's reload moving two fleets), so the row cannot pass on an
   #     empty memory.
+  #   The water and the hand, of 181 rows, three copies each broken several ways at once:
+  #   - the wheel's default let through: 2 ("1 of 1 wheels let through": a sea that is not
+  #     scrollable scrolls nothing either way, so the row asks what became of the default). A drag
+  #     that does not pan: 3 (the drag, and one finger). + unheard: 3 (the keys' row, and the dense
+  #     fleet zoomed in with "no names"). The zoom let out past the whole sea: 2 ("0.100 to 2.600").
+  #   - the wheel panning as it did: 6 (the wheel, the trackpad's pinch, and the limits "0.760 to
+  #     0.760"). The hidden page's pause on the boats alone: 4, two of them the pixels' ("frames
+  #     drawn"). Reduced motion on the world alone: 4, the same. The crowded flag drawn as its light
+  #     and count: 1, on the phone ("acme-api: 8", "acme-docs: 0", ...); a desk's 27 do not crowd.
+  #     "@vm" read with splitAddr: 2.
+  #   - the cells' gutters 16 px short: 3, close up and the phone zoomed in ("tide-chart name on
+  #     accounts-sync z"); zoomed out the names are hidden and boats alone do not touch, which is
+  #     the truth and not a hole. Fleets laid where their cells put them: 2 ("acme-api on scratch").
   #   Two breaks never went red, and what that taught is in the helper. A reduced-motion rule
   #   misspelt "rEduce" still matched (CSS keywords ignore case). The row itself was reading a page
   #   an earlier row had marked hidden: an open of the address already open differs only after the
@@ -26508,8 +26529,9 @@ if [ -d "$ROOT/web" ]; then
   else
     is "sea-check ran"                  "0" "$searc"
     is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
-    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 125 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
+    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written, 181
+    # with the water and the hand.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 160 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$SEA/out"
