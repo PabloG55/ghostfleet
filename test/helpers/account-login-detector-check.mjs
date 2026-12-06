@@ -2,20 +2,55 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
-const { accountLoginReason } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
+const { accountLoginReason, loggedOutFooter, firstRunScreen, claudeSigninReason } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
 let n = 0;
+const fail = (s) => { console.error(s); process.exitCode = 1; };
+// EVERY CAPTURE, BOTH DIRECTIONS, for each reader: what it must say on its own captures, and that
+// it says nothing on every other one there is (idle and busy panes of every agent, dialogs, other
+// sign-ins). The sets are named by the captures' own names, so a new capture of either kind is
+// asked without a change here, and one that is neither is asked to stay silent.
+const SIGN = 'Claude account sign-in', FIRST = 'Claude first-run setup';
+const sets = { login: 0, footer: 0, first: 0, other: 0 };
 for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.endsWith('.txt'))) {
-  const want = file.startsWith('claude-account-login-') || file === 'claude-account-expired-synthetic.txt';
-  const got = !!accountLoginReason(fs.readFileSync(path.join(root, 'test/fixtures', file), 'utf8'));
-  if (want !== got) { console.error(`${file}: expected ${want}, got ${got}`); process.exitCode = 1; }
+  const pane = fs.readFileSync(path.join(root, 'test/fixtures', file), 'utf8');
+  const login = file.startsWith('claude-account-login-') || file === 'claude-account-expired-synthetic.txt';
+  const footer = file.startsWith('claude-logged-out-');
+  const first = file.startsWith('claude-first-run-');
+  sets[login ? 'login' : footer ? 'footer' : first ? 'first' : 'other']++;
+  const want = { account: login, footer, first, reason: login || footer ? SIGN : first ? FIRST : null };
+  const got = { account: !!accountLoginReason(pane), footer: loggedOutFooter(pane), first: firstRunScreen(pane), reason: claudeSigninReason(pane) };
+  for (const k of Object.keys(want)) if (want[k] !== got[k]) fail(`${file}: ${k} expected ${want[k]}, got ${got[k]}`);
   n++;
 }
+// ...and there are captures of each kind, at each width they were taken at: a set that is empty
+// would pass every row above.
+const widths = (pre) => fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.startsWith(pre)).map(f => f.match(/-(\d+)col\.txt$/)?.[1]).filter(Boolean).sort((a, b) => a - b).join(',');
+if (widths('claude-logged-out-start-') !== '40,56,80,120,200') fail(`signed-out start captures at ${widths('claude-logged-out-start-')}`);
+if (widths('claude-first-run-theme-') !== '40,56,80,120,200') fail(`first-run captures at ${widths('claude-first-run-theme-')}`);
+if (!(sets.other >= 100)) fail(`only ${sets.other} other captures to stay silent on`);
 // Existing test/run.sh's auth-error pane is synthetic. There is no captured expired
 // pane in the starting tree; keep that provenance explicit instead of inventing one.
 for (const width of [56, 80, 120, 200]) {
   const pane = '  ⎿  API Error: 401 · OAuth token revoked · Please run /login';
   const wrapped = pane.match(new RegExp(`.{1,${width}}`, 'g')).join('\n');
-  if (!accountLoginReason(wrapped)) { console.error(`${width}: expired pane missed`); process.exitCode = 1; }
+  if (!accountLoginReason(wrapped)) fail(`${width}: expired pane missed`);
   n++;
 }
-console.log(`${n} detector assertions (${process.env.LC_ALL || 'default locale'})`);
+// QUOTED IS NOT SAID. A session that talks about these screens is working: the footer's words above
+// the composer, and both first-run lines in an answer, read as nothing. The real captures are cut
+// open and the quote put in, so the frame around it is the binary's own.
+const fx = (f) => fs.readFileSync(path.join(root, 'test/fixtures', f), 'utf8');
+const ready = fx('claude-logged-out-start-80col.txt').replace(/Not logged in · run \/login/, '');
+const quote = '⏺ The footer reads "Not logged in · run /login" when the account is gone.\n  Not logged in · run /login\n\n';
+const rows = [
+  ['the footer quoted above the composer', ready.replace(/^─/m, `${quote}─`), null],
+  ['the first run quoted in an answer', `⏺ A new machine shows this first:\n  Let's get started.\n\n  Choose the text style that looks best with your terminal\n\n${ready}`, null],
+  ['the footer with no composer above it', '  Not logged in · run /login\n', null],
+  ['/theme in a running session: the question without "Let\'s get started."',
+   fx('claude-first-run-theme-80col.txt').replace(/^ Let's get started\.$/m, ''), null],
+  ['the same pane, signed out: said', fx('claude-logged-out-start-80col.txt'), SIGN],
+  ['2.1.321\'s capital Run: said', fx('claude-logged-out-resume-70col.txt'), SIGN],
+  ['the footer in capitals: said', fx('claude-logged-out-start-56col.txt').replace('Not logged in · run /login', 'NOT LOGGED IN · RUN /LOGIN'), SIGN],
+];
+for (const [name, pane, want] of rows) { const got = claudeSigninReason(pane); if (got !== want) fail(`${name}: expected ${want}, got ${got}`); n++; }
+console.log(`${n} detector assertions over ${sets.login} sign-in, ${sets.footer} signed-out, ${sets.first} first-run and ${sets.other} other captures (${process.env.LC_ALL || 'default locale'})`);

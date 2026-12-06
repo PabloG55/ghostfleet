@@ -3,11 +3,12 @@
 // checked against a strict shape here, before anything is written anywhere.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import net from 'node:net';
 
 export const USAGE = `usage:
   npx ghostfleet-cli install   [--domain <name>] [--https public|private]
                                [--cert <file> --key <file>] [--admin <name>]
-                               [--yes] [--dry-run]
+                               [--trusted-proxies <list>|none] [--yes] [--dry-run]
   npx ghostfleet-cli uninstall [--keep-data] [--yes] [--dry-run]
 
 The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap) and Node 20+.
@@ -15,6 +16,12 @@ The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap)
   --https     public: Caddy gets the certificate (the name points here; 80 and 443 are open)
               private: the company's own CA; give --cert and --key
   --admin     the first admin's name; their invite link is printed once, at the end
+  --trusted-proxies
+              only when another proxy of yours sits in front of this VM (a load balancer,
+              the host's own reverse proxy): its addresses or CIDRs, comma-separated, e.g.
+              10.0.0.0/8,192.0.2.10. Without it every sign-in seems to come from that proxy
+              and shares one failure limit. Requests from anywhere else still count as the
+              address that reached this VM, whatever they claim. "none" removes the setting.
   --dry-run   print every step, file and command, and change nothing
   --yes       answer yes to "Proceed?"
   --keep-data (uninstall) keep the people's volumes, /var/lib/ghostfleet and the Team key
@@ -22,7 +29,7 @@ The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap)
 A re-run with no flags uses the answers of the last install, and changes only what differs.
 \`npx ghostfleet-cli\` with no argument is the one-person install.`;
 
-const VALUE = new Set(['--domain', '--https', '--cert', '--key', '--admin']);
+const VALUE = new Set(['--domain', '--https', '--cert', '--key', '--admin', '--trusted-proxies']);
 const BOOL = { install: ['--yes', '--dry-run', '--help'], uninstall: ['--yes', '--dry-run', '--keep-data', '--help'] };
 
 export function parseArgs(argv) {
@@ -69,6 +76,27 @@ export function checkAdmin(n) {
   return { value: v };
 }
 
+// The proxies in front of this VM: addresses and CIDRs, nothing else, since the list is written into
+// team.env and the Caddyfile as it is. "none" or nothing is no list, which trusts nothing. The Team
+// server parses the same variable with its own copy of these rules (ee/team/server/proxy.mjs), which
+// it cannot import from here: this folder runs on its own (npx-install.mjs). A row in
+// install.test.mjs puts one table of lists through both, so the two refuse the same things.
+export function checkTrustedProxies(v) {
+  const raw = String(v ?? '').trim();
+  if (raw === '' || raw.toLowerCase() === 'none') return { value: '' };
+  const items = raw.split(/[\s,]+/).filter(Boolean);
+  for (const item of items) {
+    const [addr, bits, extra] = item.split('/');
+    const kind = net.isIP(addr);
+    const why = !kind || extra !== undefined ? 'is not an address or a CIDR'
+      : bits === undefined ? null
+      : !/^\d{1,3}$/.test(bits) || Number(bits) > (kind === 4 ? 32 : 128) ? `has no prefix length an ipv${kind} CIDR can have`
+      : Number(bits) === 0 ? 'trusts every address, so any client could choose the address it is counted as' : null;
+    if (why) return { error: `--trusted-proxies: "${item}" ${why} (give addresses or CIDRs, comma-separated, or "none")` };
+  }
+  return { value: items.join(',') };
+}
+
 // The certificate must name the domain, be in date, and match the key: Caddy would start
 // with a mismatched pair and every browser would refuse it, which looks like the install
 // worked and the network did not.
@@ -103,6 +131,9 @@ export async function resolveAnswers(flags, saved, { ask, readFile = (f) => fs.r
   await pick('domain', 'The name people will use (e.g. ghosts.acme.example): ', checkDomain);
   await pick('https', 'HTTPS: "public" (Caddy gets the certificate; the name points here, 80/443 open) or "private" (your CA\'s certificate and key files): ', checkHttps);
   await pick('admin', 'The first admin\'s name: ', checkAdmin);
+  // Never asked: most VMs have no proxy in front, and the question would only confuse them.
+  const tp = checkTrustedProxies(flags['trusted-proxies'] ?? saved?.trustedProxies ?? '');
+  if (tp.error) errors.push(tp.error); else a.trustedProxies = tp.value;
 
   if (a.https === 'private') {
     let certPem = installed.cert ?? null;

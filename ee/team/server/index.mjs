@@ -29,7 +29,7 @@ import { createTerminal } from './terminal.mjs';
 import { createScreenRoutes } from './screen-routes.mjs';
 import { realScreenSource } from './screen-source.mjs';
 import { createScreenDemo } from './screen-demo.mjs';
-import { clientIp, secureOrigin, originHost } from './proxy.mjs';
+import { clientIp, secureOrigin, originHost, trustedProxies } from './proxy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -289,7 +289,7 @@ const q = (url, k) => url.searchParams.get(k) || '';
 // ── routes ──────────────────────────────────────────────────────────────────────────────
 async function route(req, res, url) {
   const p = url.pathname;
-  const ip = clientIp(req, { trust: SPACES && process.env.GFW_TRUST_PROXY === '1' });
+  const ip = clientIp(req, { trust: TRUST_PROXY, proxies: PROXIES });
 
   // A cross-site page cannot set a custom header without a CORS preflight, which this server
   // never answers — so a POST that carries it came from this app. SameSite=Strict covers the rest.
@@ -607,6 +607,12 @@ const admin = createAdmin({ store, fleet, audit, dropLogins, httpErr, license })
 // Spaces mode: the provisioner's client (the demo's stands in for it in --demo), and the people
 // routes, which answer before everything else in route(). Off, neither module is even loaded.
 if (SPACES && !ORIGIN) { console.error('ghostfleet team: GFW_SPACES=1 needs GFW_PUBLIC_ORIGIN (https://ghosts.acme.example)'); process.exit(2); }
+// The proxies in front of Caddy (proxy.mjs), read once: a list that does not parse stops the
+// server here, said, rather than making every sign-in a 500 or trusting less than it was told.
+const TRUST_PROXY = SPACES && process.env.GFW_TRUST_PROXY === '1';
+let PROXIES = null;
+try { PROXIES = trustedProxies(TRUST_PROXY ? process.env.GFW_TRUSTED_PROXIES : ''); }
+catch (e) { console.error(`ghostfleet team: GFW_TRUSTED_PROXIES: ${e.message}. Give addresses or CIDRs, separated by commas.`); process.exit(2); }
 const spaces = !SPACES ? null : MODE === 'demo' ? (await import('./spaces-demo.mjs')).createSpacesDemo({ clock: () => Date.now() })
   : (await import('./spaces.mjs')).createSpaces({ dir: DATA, clock: () => Date.now(),
       socket: process.env.GFW_PROVISIONER_SOCKET || '/run/ghostfleet-prov/provisioner.sock',

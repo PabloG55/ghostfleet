@@ -16,7 +16,9 @@ import { authenticator } from './helpers/webauthn-soft.mjs';
 import { createPeople, spaceId, ID_RE, usageNumbers, DAY } from '../server/people.mjs';
 import { createUsers, hashPw } from '../server/users.mjs';
 import { createLicense } from '../server/license.mjs';
-import { clientIp } from '../server/proxy.mjs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { clientIp, trustedProxies } from '../server/proxy.mjs';
 
 const ORIGIN = 'https://ghosts.acme.example';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -322,6 +324,58 @@ test('behind the proxy: the sign-in limit counts the address Caddy saw, and only
   assert.equal(clientIp(req('100.64.0.9', '203.0.113.7'), { trust: true }), '100.64.0.9', 'not from loopback: not the proxy');
   assert.equal(clientIp(req('127.0.0.1', '203.0.113.7'), { trust: false }), '127.0.0.1');
   assert.equal(clientIp(req('127.0.0.1', 'not-an-address'), { trust: true }), '127.0.0.1');
+});
+
+// A second proxy in front of Caddy (a load balancer): Caddy keeps the header a listed proxy sent and
+// appends that proxy's address, so the server is handed "<client>, <proxy>" (caddy 2.10.2, measured
+// for ee/install layout.mjs). Unlisted, every person behind it was that proxy, one bucket for all.
+test('behind a second, listed proxy: two people are two sign-in buckets, and nobody can choose theirs', async (t) => {
+  const s = await spacesServer(t, { env: { GFW_TRUST_PROXY: '1', GFW_TRUSTED_PROXIES: '192.0.2.0/24, 2001:db8::/32' } });
+  const bad = (xff) => s.call('POST', '/api/passkey/signin', { credential: { id: 'x' } }, '', { 'X-Forwarded-For': xff });
+  await Promise.all(Array.from({ length: 20 }, () => bad('203.0.113.7, 192.0.2.10')));
+  assert.equal((await bad('203.0.113.7, 192.0.2.10')).status, 429, 'the person who failed twenty times is limited');
+  assert.equal((await bad('203.0.113.8, 192.0.2.10')).status, 401, 'the next person behind the same proxy is not');
+  assert.equal((await bad('203.0.113.8, 2001:db8::4')).status, 401, '...nor behind an IPv6 one of the list');
+
+  // A client that writes its own header: whatever it puts on the left, the address the last
+  // proxy saw is what counts, and naming a listed proxy there gets it nothing.
+  await Promise.all(Array.from({ length: 20 }, (_, i) => bad(`198.51.100.${i + 1}, 192.0.2.${i + 1}, 203.0.113.30`)));
+  assert.equal((await bad('198.51.100.99, 192.0.2.99, 203.0.113.30')).status, 429, 'a new claim on the left is the same bucket');
+  assert.equal((await bad('198.51.100.99, 203.0.113.31')).status, 401, 'and its neighbour is untouched');
+
+  // The default names no proxy, which trusts nothing beyond the address Caddy saw: as before.
+  const plain = await spacesServer(t, { env: { GFW_TRUST_PROXY: '1' } });
+  const badPlain = (xff) => plain.call('POST', '/api/passkey/signin', { credential: { id: 'x' } }, '', { 'X-Forwarded-For': xff });
+  await Promise.all(Array.from({ length: 20 }, () => badPlain('203.0.113.7, 192.0.2.10')));
+  assert.equal((await badPlain('203.0.113.8, 192.0.2.10')).status, 429, 'unlisted, the proxy is the address');
+
+  const P = trustedProxies('192.0.2.0/24');
+  const req = (remoteAddress, xff) => ({ socket: { remoteAddress }, headers: xff ? { 'x-forwarded-for': xff } : {} });
+  const ip = (peer, xff) => clientIp(req(peer, xff), { trust: true, proxies: P });
+  assert.equal(ip('203.0.113.50', '198.51.100.7, 192.0.2.10'), '203.0.113.50', 'straight to the server, not through Caddy: its header is not read');
+  assert.equal(ip('192.0.2.10', '198.51.100.7'), '192.0.2.10', '...not even from a listed proxy: only Caddy, on loopback, writes the last hop');
+  assert.equal(ip('127.0.0.1', '192.0.2.11, 192.0.2.10'), '192.0.2.11', 'every hop a proxy: the left-most is the last one believed');
+  assert.equal(ip('127.0.0.1', 'not-an-address, 192.0.2.10'), '192.0.2.10', 'a hop that is no address ends the walk at the proxy');
+  assert.equal(ip('::ffff:127.0.0.1', '198.51.100.7, ::ffff:192.0.2.10'), '198.51.100.7', 'IPv4 written as IPv6 is the same address');
+  assert.equal(clientIp(req('127.0.0.1', '198.51.100.7, 192.0.2.10'), { trust: false, proxies: P }), '127.0.0.1', 'and nothing is read unless told there is a proxy');
+});
+
+test('a trusted-proxy list that does not parse stops the server, said, instead of trusting less or more', async () => {
+  for (const [list, re] of [['10.0.0.0/33', /"10\.0\.0\.0\/33" has no prefix length/], ['acme-proxy.internal', /is not an address or a CIDR/],
+                            ['0.0.0.0/0', /trusts every address/], ['10.0.0.1\nGFW_BIND=0.0.0.0', /is not an address or a CIDR/]]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-proxies-'));
+    fs.writeFileSync(path.join(root, 'clock'), '0'); fs.writeFileSync(path.join(root, 'spaces.log'), '');
+    try {
+      const r = await new Promise((resolve) => execFile(process.execPath,
+        ['--import', fileURLToPath(new URL('./helpers/spaces-preload.mjs', import.meta.url)), fileURLToPath(new URL('../server/index.mjs', import.meta.url)), '--port', '0'],
+        { timeout: 20000, env: { ...process.env, HOME: root, GHOSTFLEET_HOME: fileURLToPath(new URL('../../..', import.meta.url)), GFW_DATA: path.join(root, 'data'), GFW_MODE: '', GFW_BIND: '', GFW_HOSTS: '',
+          GFW_SPACES: '1', GFW_PUBLIC_ORIGIN: 'https://ghosts.acme.example', GFW_TRUST_PROXY: '1', GFW_TRUSTED_PROXIES: list,
+          TEST_SPACES_LOG: path.join(root, 'spaces.log'), TEST_CLOCK: path.join(root, 'clock') } },
+        (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stderr: String(stderr) })));
+      assert.equal(r.code, 2, `${list}: ${r.stderr}`);
+      assert.match(r.stderr, re);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
 });
 
 test('user ids are space ids: at most 32 characters, unique, from any name', () => {

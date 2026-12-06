@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { main } from '../cli.mjs';
 import { CADDY_IMAGE, NODE_IMAGE } from '../lib/layout.mjs';
+import { checkTrustedProxies } from '../lib/answers.mjs';
+import { trustedProxies } from '../../team/server/proxy.mjs';
 import { fakeVM, fixturePackage, makeCert, mutating, runMain, scratch, DOMAIN, IMAGE_ID } from './helpers/fake.mjs';
 
 const pkg = fixturePackage(scratch('pkg'));
@@ -226,6 +228,48 @@ test('a different domain changes team.env and the Caddyfile and restarts those t
   } finally { vm.cleanup(); }
 });
 
+test('--trusted-proxies names the proxies in front: team.env and the Caddyfile only, kept on a re-run, and none takes it out', async () => {
+  const vm = fakeVM({ name: 'proxies' });
+  const files = () => ['/etc/ghostfleet/team.env', '/etc/ghostfleet/Caddyfile', '/etc/ghostfleet/install.json'].map((p) => vm.sys.readText(p));
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--yes'])).code, 0);
+    const before = files();
+    assert.doesNotMatch(before[0], /GFW_TRUSTED_PROXIES/, 'the default names no proxy');
+    assert.doesNotMatch(before[1], /trusted_proxies/);
+    assert.match(before[1], /header_up X-Forwarded-For \{remote_host\}/, 'and Caddy replaces whatever a client wrote');
+    assert.ok(!('trustedProxies' in JSON.parse(before[2])), 'nor is anything saved for it, so an older install.json reads the same');
+
+    const r = await install(vm, ['--trusted-proxies', '192.0.2.0/24, 2001:db8::7', '--yes']);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(mutating(r.calls).map(cmdline), ['systemctl restart ghostfleet-team.service', 'systemctl restart ghostfleet-caddy.service']);
+    assert.match(r.out, /proxies in front, trusted for the sign-in limits: 192\.0\.2\.0\/24, 2001:db8::7/);
+    const [env, caddy, saved] = files();
+    assert.match(env, /^GFW_TRUST_PROXY=1$/m);
+    assert.match(env, /^GFW_TRUSTED_PROXIES=192\.0\.2\.0\/24,2001:db8::7$/m);
+    assert.match(caddy, /^\t\ttrusted_proxies static 192\.0\.2\.0\/24 2001:db8::7$/m);
+    assert.doesNotMatch(caddy, /header_up/, 'from a listed proxy Caddy keeps its header and appends; from anyone else it replaces');
+    assert.equal(JSON.parse(saved).trustedProxies, '192.0.2.0/24,2001:db8::7');
+
+    const again = await install(vm, []);
+    assert.match(again.out, /Nothing to change/, 'a re-run with no flags keeps the list');
+    assert.deepEqual(files(), [env, caddy, saved]);
+
+    const none = await install(vm, ['--trusted-proxies', 'none', '--yes']);
+    assert.equal(none.code, 0, none.err);
+    assert.deepEqual(files(), before, '"none" puts all three back as they were, byte for byte');
+  } finally { vm.cleanup(); }
+});
+
+test('the installer and the Team server accept and refuse the same trusted-proxy lists', () => {
+  const lists = ['192.0.2.10', '192.0.2.0/24', '10.0.0.0/8,192.0.2.10', ' 10.0.0.1 ,  fd00::/8 ', '2001:db8::/32', '::ffff:192.0.2.1',
+    '192.0.2.0/32', '2001:db8::/128', '10.0.0.0/33', '2001:db8::/129', '10.0.0.0/', '10.0.0.0/8/1', '10.0.0.0/-1', '10.0.0.0/08x',
+    '0.0.0.0/0', '::/0', 'lb.acme.example', '10.0.0.1;x', '10.0.0.1\nGFW_BIND=0.0.0.0', '10.0.0.0/8 }', '300.1.1.1', '10.0.0.0/8,,'];
+  const server = (l) => { try { return trustedProxies(l).items.join(','); } catch { return 'refused'; } };
+  const installer = (l) => { const r = checkTrustedProxies(l); return r.error ? 'refused' : r.value; };
+  assert.deepEqual(lists.map(installer), lists.map(server));
+  assert.ok(lists.map(server).filter((v) => v === 'refused').length >= 10, 'and the table does hold lists both refuse');
+});
+
 test('public → private adds the certificate and restarts Caddy only; private → public takes it out', noCert, async () => {
   const vm = fakeVM({ name: 'https' });
   try {
@@ -310,6 +354,11 @@ test('answers that cannot be written safely are refused before anything happens'
       [['--domain', DOMAIN, '--https', 'private', '--admin', 'Ana'], /needs --cert <file> and --key <file>/],
       [['--domain', 'other.acme.example', '--https', 'private', '--cert', certs.cert, '--key', certs.key, '--admin', 'Ana'], /not for other\.acme\.example/],
       [['--domain', DOMAIN, '--https', 'public'], /--admin is needed/],
+      [['--domain', DOMAIN, '--https', 'public', '--admin', 'Ana', '--trusted-proxies', '10.0.0.1\nGFW_BIND=0.0.0.0'], /not an address or a CIDR/],
+      [['--domain', DOMAIN, '--https', 'public', '--admin', 'Ana', '--trusted-proxies', '10.0.0.0/8 }\nimport x'], /not an address or a CIDR/],
+      [['--domain', DOMAIN, '--https', 'public', '--admin', 'Ana', '--trusted-proxies', 'lb.acme.example'], /not an address or a CIDR/],
+      [['--domain', DOMAIN, '--https', 'public', '--admin', 'Ana', '--trusted-proxies', '10.0.0.0/33'], /no prefix length/],
+      [['--domain', DOMAIN, '--https', 'public', '--admin', 'Ana', '--trusted-proxies', '::/0'], /trusts every address/],
     ];
     const other = makeCert(scratch('cert2'));
     bad.push([['--domain', DOMAIN, '--https', 'private', '--cert', certs.cert, '--key', other.key, '--admin', 'Ana'], /not the certificate's key/]);

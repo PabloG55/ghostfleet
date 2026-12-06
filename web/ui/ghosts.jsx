@@ -44,14 +44,17 @@ const introducing = (g) => !!g.setup && g.setup.step !== 'done';
 const stateOf = (g) => (introducing(g) ? 'new' : g.status);
 // DEAD AND WANTED (lib/ghosts.mjs keep): coming back on its own, waiting for memory to come back,
 // or crashed three times and left stopped for the owner. Each is drawn as the fleet status it is
-// closest to, so the ship and the light say the same thing the words do.
-const KEPT = { restarting: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' }, crashed: { ship: 'interrupted', color: 'red' } };
+// closest to, so the ship and the light say the same thing the words do. Needing a sign-in is the
+// owner's to do, up or not, so it is drawn as the need-you it is.
+const KEPT = { restarting: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' }, crashed: { ship: 'interrupted', color: 'red' },
+               signin: { ship: 'need-you', color: 'yellow' } };
 const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
 // A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
 // or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.
 const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
   : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' ? t('ghosts.restarting')
   : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
+  : status === 'signin' ? t('ghosts.needsSignin')
   : (STATUS[status] || STATUS.unknown).label);
 const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
 
@@ -694,6 +697,12 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
               <p class="muted small">{t('ghosts.crashedHint')}</p>
             </>
           ) : status === 'restarting' ? <p>{t('ghosts.restartingSay', { name: g.name })}</p>
+            : status === 'signin' ? (
+              <>
+                <p>{t('ghosts.signinSay', { name: g.name })}</p>
+                <p class="muted small">{t('ghosts.signinHint')}</p>
+              </>
+            )
             : status === 'memory' ? (
               <>
                 <p>{t('ghosts.memorySay', { name: g.name })}</p>

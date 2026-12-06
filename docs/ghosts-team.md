@@ -245,7 +245,11 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
 The Team server's own rules do not change: one company per process, loopback bind behind Caddy,
 the Host check (the public name is in `GFW_HOSTS`), `X-GFW` on every write, an audit row per write.
 Behind HTTPS the cookie also gets `Secure`. The client address used for sign-in limits is
-`X-Forwarded-For` only when the request came from loopback and `GFW_TRUST_PROXY=1`.
+`X-Forwarded-For` only when the request came from loopback and `GFW_TRUST_PROXY=1`, and then only
+its last hop, the address Caddy saw. When another proxy of the company's sits in front of Caddy
+(`--trusted-proxies` at install, `GFW_TRUSTED_PROXIES` in `team.env`), Caddy keeps the header a
+listed proxy sent, and the server reads it right to left, stepping over each listed proxy, to
+the first address that is not one. Unlisted, everyone behind that proxy shares one sign-in limit.
 
 ### 5. People come and go
 
@@ -381,6 +385,11 @@ It asks for the name people will use (`ghosts.acme.example`) and how to get its 
   certificate on its own;
 - **private**: the company's own CA; give the certificate and key files (`--cert`, `--key`).
 
+Only if another proxy of yours sits in front of the VM (a load balancer, the host's reverse
+proxy), name it with `--trusted-proxies 10.0.0.0/8,192.0.2.10` (addresses or CIDRs); otherwise
+every sign-in seems to come from that proxy and shares one limit. Nobody else's
+`X-Forwarded-For` is believed, and `--trusted-proxies none` takes the setting out.
+
 At the end it prints the first admin's invite link, once. Open it, create a passkey, and invite
 the rest from Administration → Users.
 
@@ -421,6 +430,20 @@ What no test here can do, run once by a person on the first real install:
 
    `insert` puts it ahead of the drops. It lasts until the table is next loaded (a reboot, or a
    re-install), so making a resolver allowance part of the installer's answers is a follow-up.
+
+   **Oracle Cloud.** The resolver is `169.254.169.254`, the same link-local address as the
+   instance metadata service, so on an Oracle Cloud VM this allowance is always needed and is
+   always that address. `/etc/resolv.conf` does not show it: the `127.0.0.53` there is
+   systemd-resolved's local stub, and Docker forwards to the upstream behind the stub, which is
+   this address:
+
+   ```bash
+   sudo nft insert rule inet ghostfleet_team forward iifname "gft*" ip daddr 169.254.169.254 \
+     meta l4proto { udp, tcp } th dport 53 accept
+   ```
+
+   It opens port 53 and nothing else: the metadata service on the same address (HTTP, port 80)
+   stays dropped for the spaces.
 
 ## Proof
 

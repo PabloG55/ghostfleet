@@ -1546,6 +1546,9 @@ var en_default = {
 	"ghosts.restartingSay": "{name} stopped unexpectedly and is coming back on its own conversation.",
 	"ghosts.restartingBtn": "Coming back…",
 	"ghosts.memorySay": "{name} stopped, and there is not enough memory to bring it back yet.",
+	"ghosts.needsSignin": "Needs sign-in",
+	"ghosts.signinSay": "{name} cannot work: Claude is not signed in on this machine. It is not restarted while it waits.",
+	"ghosts.signinHint": "Sign in to Claude, then start it again.",
 	"ghosts.mem.machine": "this machine",
 	"ghosts.mem.space": "this space",
 	"ghosts.mem.use": "{n} ghosts use {used}",
@@ -2932,6 +2935,9 @@ var es_default = {
 	"ghosts.restartingSay": "{name} se detuvo sin aviso y está volviendo con su propia conversación.",
 	"ghosts.restartingBtn": "Volviendo…",
 	"ghosts.memorySay": "{name} se detuvo, y todavía no hay memoria suficiente para traerlo de vuelta.",
+	"ghosts.needsSignin": "Falta iniciar sesión",
+	"ghosts.signinSay": "{name} no puede trabajar: Claude no tiene sesión iniciada en esta máquina. No se reinicia mientras espera.",
+	"ghosts.signinHint": "Inicia sesión en Claude y luego vuelve a iniciarlo.",
 	"ghosts.mem.machine": "esta máquina",
 	"ghosts.mem.space": "este espacio",
 	"ghosts.mem.use": "{n} ghosts usan {used}",
@@ -17804,10 +17810,14 @@ var KEPT = {
 	crashed: {
 		ship: "interrupted",
 		color: "red"
+	},
+	signin: {
+		ship: "need-you",
+		color: "yellow"
 	}
 };
 var shipState = (status) => status === "stopped" || status === "new" ? "idle" : KEPT[status] ? KEPT[status].ship : status;
-var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : (STATUS[status] || STATUS.unknown).label;
+var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : status === "signin" ? t("ghosts.needsSignin") : (STATUS[status] || STATUS.unknown).label;
 var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color;
 var gb = (bytes) => {
 	const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
@@ -18862,7 +18872,10 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 						class: "muted small",
 						children: t("ghosts.crashedHint")
 					})
-				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "memory" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.memorySay", { name: g.name }) }), g.waitingFor ? /* @__PURE__ */ u("p", {
+				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "signin" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.signinSay", { name: g.name }) }), /* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: t("ghosts.signinHint")
+				})] }) : status === "memory" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.memorySay", { name: g.name }) }), g.waitingFor ? /* @__PURE__ */ u("p", {
 					class: "muted small",
 					children: locale() === "es" ? g.waitingFor.es : g.waitingFor.en
 				}) : null] }) : /* @__PURE__ */ u("p", { children: t("ghosts.notRunning", { name: g.name }) }),

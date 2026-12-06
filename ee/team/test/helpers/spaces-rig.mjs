@@ -27,7 +27,7 @@ export async function spacesServer(t, { origin = 'https://ghosts.acme.example', 
   fs.writeFileSync(spacesLog, ''); fs.writeFileSync(clock, '0');
   const port = await freePort();
   const baseEnv = { ...process.env, HOME: home, GHOSTFLEET_HOME: here('../../../..'), GFW_DATA: data, GFW_MODE: '', GFW_BIND: '', GFW_HOSTS: '',
-    GFW_SPACES: '1', GFW_PUBLIC_ORIGIN: origin, GFW_TRUST_PROXY: '', GFW_SECRET_KEY_FILE: '', GFW_RETENTION_DAYS: '',
+    GFW_SPACES: '1', GFW_PUBLIC_ORIGIN: origin, GFW_TRUST_PROXY: '', GFW_TRUSTED_PROXIES: '', GFW_SECRET_KEY_FILE: '', GFW_RETENTION_DAYS: '',
     TEST_SPACES_LOG: spacesLog, TEST_CLOCK: clock, ...env };
   const child = spawn(process.execPath, [...(preload ? ['--import', here('./spaces-preload.mjs')] : []), here('../../server/index.mjs'), '--port', String(port)],
     { env: baseEnv, stdio: ['ignore', 'pipe', 'pipe'] });
