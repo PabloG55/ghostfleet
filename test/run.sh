@@ -36724,9 +36724,11 @@ fi
 # unless Claude's first run is done, completes it on every start and keeps the login and every
 # other key. share: a ghost shared as a copy between two people's spaces, each the real gate in
 # front of the real lib/ghosts.mjs, through the real Team server; watched red, one guard at a
-# time, for each of its 31 (skills or routines not written, a proposed rule or a host allow sent,
+# time, for each of its 36 (skills or routines not written, a proposed rule or a host allow sent,
 # notes riding in the role, the maker's switches arriving, a copy's switches set off, a bundle
-# with a place for switches, no `from` mark, a copied rule the
+# with a place for switches, a copy given Use this computer, given Use the screen, given both
+# through the bundle, told it may in its CLAUDE.md, or given the screen's own switches off, no
+# `from` mark, a copied rule the
 # recipient cannot remove, a take-back the server forwards or the space obeys for what was not
 # the maker's, a rule taken back, a take-back that adds, a copy shared on, to oneself, to nobody,
 # accepted by its sender, with no Claude, past the memory gate or its seven days, a declined
@@ -36739,7 +36741,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d
     "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" "$ROOT/ee/ghosts-team/test/first-run.test.mjs" \
     "$ROOT/ee/ghosts-team/test/share.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 62 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 63 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
 else
   skip "Ghosts for teams" "node or ee/ghosts-team not present"

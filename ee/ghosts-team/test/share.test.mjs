@@ -19,14 +19,15 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { spacesServer } from '../../team/test/helpers/spaces-rig.mjs';
 import { createGate } from '../space/gate.mjs';
-import { guardOf } from '../../../lib/ghost-guard.mjs';
+import { guardOf, COMPUTER_FILE, SCREEN_FILE, readComputer, readScreen, computerOf, screenOf } from '../../../lib/ghost-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SPACE = fileURLToPath(new URL('./helpers/share-space.mjs', import.meta.url));
 const listen = (srv, ...a) => new Promise((r) => srv.listen(...a, r));
 const DAY = 86400 * 1000;
-// A new ghost's switches, every one asking first: what a copy must start with.
-const NEW_SWITCHES = guardOf({}).switches;
+// A new ghost's switches, every one asking first: what a copy must start with. The screen's three
+// are the same kind of switch, for a press on a Windows app instead of a tool call.
+const NEW_SWITCHES = guardOf({}).switches, NEW_SCREEN = guardOf({}).screen;
 const cleanups = [];
 const T = { after: (fn) => cleanups.push(fn) };
 after(async () => { for (const fn of cleanups.reverse()) { try { await fn(); } catch {} } });
@@ -203,10 +204,15 @@ before(async () => {
     allows: [{ id: HTTP, at: now, kind: 'http', method: 'GET', host: 'api.acme.example', path: '/v1/orders', from: 'amber-otter', label: 'orders-digest' },
              { id: PROG, at: now, kind: 'program', program: 'jq' }, { id: TOOL, at: now, kind: 'tool', tool: 'mcp__toolbox__search' },
              { id: HOST, at: now, kind: 'host', host: 'cdn.acme.example' }],
-    once: [{ fp: 'f'.repeat(16), at: now }] };
+    once: [{ fp: 'f'.repeat(16), at: now }], screen: { issue: false, void: true, unknown: true } };
   m.principal = true;
   m.asks = [{ id: 'd1d1d1d1d1d1', at: now, q: 'Which queue?' }];
   fs.writeFileSync(path.join(g, '.ghost.json'), JSON.stringify(m, null, 2));
+  // ...and the two switches that hand a ghost the account's own reach, both on for it: Use this
+  // computer and Use the screen. Each is kept beside the ghosts, never in the ghost's own file, in
+  // the shape the owner's route writes: the ghost's slug, and the `created` it counts for.
+  const reach = { 'steady-heron': { created: m.created, at: now, by: 'local' } };
+  for (const f of [COMPUTER_FILE, SCREEN_FILE]) fs.writeFileSync(path.join(A.ghosts, f), `${JSON.stringify(reach, null, 2)}\n`);
 });
 
 test('an offer shows the teammate exactly what comes, by name, before anything is made', async () => {
@@ -264,8 +270,9 @@ test('nothing in "never moves" arrives', async () => {
 
 test('nothing else of the maker\'s guard arrives: no Allow once, and no field the copy does not name', async () => {
   const b = metaOf(B, copySlug);
-  // "Use this computer" and "Use the screen" are not on this branch: a copy carries no field it does
-  // not name, so no switch of the maker's can arrive whatever it is called.
+  // A copy carries no field it does not name, so no switch of the maker's can arrive in its file
+  // whatever it is called. Use this computer and Use the screen are not kept there at all: the row
+  // after next reads them where they are kept.
   assert.deepEqual(b.guard.once ?? [], [], 'no Allow once');
   const allowed = new Set(['name', 'slug', 'color', 'about', 'role', 'principal', 'created', 'madeBy', 'heartbeat', 'heartbeatId', 'routines', 'seq', 'guard', 'copiedFrom', 'run', 'skills']);
   assert.deepEqual(Object.keys(b).filter(k => !allowed.has(k)), [], 'a field the copy does not name');
@@ -284,6 +291,33 @@ test('the copy\'s four Ask-first switches are all on: set as a new ghost\'s, nev
   assert.deepEqual(NEW_SWITCHES, ALL_ON, 'which is what a new ghost starts with');
   const view = await s.call('GET', '/api/ghosts', undefined, bob.login);
   assert.deepEqual(view.body.ghosts.find(x => x.slug === copySlug).guard.switches, ALL_ON, '...and what the copy\'s Edit reads');
+});
+
+test('the copy arrives with Use this computer and Use the screen both off, though the maker\'s ghost has both on', async () => {
+  // The fixture is live first: the maker's own Edit reads both on, so the copy has something to inherit.
+  const mine = (await s.call('GET', '/api/ghosts', undefined, alice.login)).body.ghosts.find(x => x.slug === 'steady-heron');
+  assert.deepEqual([mine.guard.computer, mine.guard.usesScreen], [true, true], 'the maker\'s ghost has both on');
+  const b = metaOf(B, copySlug), dir = path.join(B.ghosts, copySlug);
+  // Where each is kept, beside the ghosts and under the ghost's slug. The copy has the maker's slug, so
+  // an entry carried across would name it, even one whose `created` no longer counts.
+  for (const f of [COMPUTER_FILE, SCREEN_FILE]) assert.equal(Object.hasOwn(readJ(path.join(B.ghosts, f)) || {}, copySlug), false, `${f} names the copy`);
+  assert.deepEqual([computerOf(readComputer(B.ghosts), copySlug, b.created), screenOf(readScreen(B.ghosts), copySlug, b.created)], [false, false],
+    'neither counts for the copy');
+  // What a session of the copy starts with: no screen tools, none let in unasked, and no words saying
+  // it has the account's reach. These are what the switches do; the files above are what they say.
+  // The tools are re-derived from those files on every start and on a list's first look at a ghost
+  // (startSession, list), so they follow an entry: the tools wired with no entry were gone again by
+  // the time this row read them, and an entry with these two checks the only ones left turned
+  // "no screen tools" red.
+  assert.equal(JSON.stringify(readJ(path.join(dir, '.mcp.json')) ?? {}).includes('ghost-screen'), false, 'no screen tools in its .mcp.json');
+  assert.equal((readJ(path.join(dir, '.claude', 'settings.json'))?.enabledMcpjsonServers ?? []).includes('ghost-screen'), false, 'none enabled');
+  assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8').includes('The owner lets you use this computer'), false, 'its CLAUDE.md does not say it may');
+  // The screen's own three Ask-first switches are a new ghost's, as the four are: the maker turned one off.
+  assert.equal(guardOf(metaOf(A, 'steady-heron').guard).screen.issue, false, 'the maker\'s stays off in the maker\'s space');
+  assert.deepEqual(guardOf(b.guard).screen, NEW_SCREEN, 'the copy\'s are a new ghost\'s');
+  assert.deepEqual(Object.values(NEW_SCREEN), [true, true, true], 'which all ask first');
+  const view = (await s.call('GET', '/api/ghosts', undefined, bob.login)).body.ghosts.find(x => x.slug === copySlug);
+  assert.deepEqual([view.guard.computer, view.guard.usesScreen], [false, false], '...and the copy\'s Edit reads both off');
 });
 
 test('copied rules are marked from the maker, and the copy records who and when', async () => {
