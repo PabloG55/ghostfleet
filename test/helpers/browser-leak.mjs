@@ -43,7 +43,7 @@ try {
   // set against a before-snapshot rather than picked by mtime: another suite run may be
   // creating its own at the same moment, and "the newest" would sometimes be that one.
   const before = new Set(fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith('gf-browser-')));
-  const b = await launch({ width: 200, height: 200 });
+  const b = await launch({ width: 200, height: 200, cspRow: false });
   const mine = fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith('gf-browser-') && !before.has(d));
   if (mine.length !== 1) { console.log(`inconclusive=${mine.length} profiles appeared`); process.exit(0); }
   prof = path.join(os.tmpdir(), mine[0]);

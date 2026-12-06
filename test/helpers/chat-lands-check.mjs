@@ -27,6 +27,7 @@
 // request that answers late with old data. That half is unchecked here.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { contentSecurityPolicy } from '../../lib/csp.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,7 +106,7 @@ async function fakeDaemon() {
       if (!path.resolve(f).startsWith(WEB)) { res.writeHead(403); return res.end(); }
       return fs.readFile(f, (err, buf) => {
         if (err) { res.writeHead(404); return res.end(); }
-        res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(buf);
+        res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'content-security-policy': contentSecurityPolicy() }); res.end(buf);
       });
     }
     const row = { path: p, url: req.url, session: u.searchParams.get('session') || '', at: Date.now(), end: 0, status: 0 };

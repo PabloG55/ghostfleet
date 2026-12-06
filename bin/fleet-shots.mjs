@@ -780,7 +780,7 @@ let failed = 0;
 const frames = [];
 let rec0 = 0, recEnd = 0;
 try {
-  try { b = await launch({ width: VW, height: VH, scale: 1 }); }
+  try { b = await launch({ width: VW, height: VH, scale: 1, cspRow: false }); }
   catch (e) { die(String(e.message || e)); }
 
   // Requests, collected per step. Network.enable then listen: the CDP events carry the
