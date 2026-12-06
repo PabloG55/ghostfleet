@@ -18235,17 +18235,14 @@ function AccountsDialog({ u: u$2, onClose }) {
 						workers: workers(p.exhausted)
 					}) : ""]
 				}), p.single ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("acct.single") }), /* @__PURE__ */ u("div", {
-					class: `u-acct u-${singleHue(p)}`,
-					children: p.kind === "none" ? /* @__PURE__ */ u("div", {
-						class: "u-win",
-						children: "—"
-					}) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
+					class: `u-acct u-one u-${singleHue(p)}`,
+					children: [/* @__PURE__ */ u("div", {
 						class: "u-win",
 						children: win(p.five_hour, "5h")
 					}), /* @__PURE__ */ u("div", {
 						class: "u-win",
 						children: win(p.seven_day, "7d")
-					})] })
+					})]
 				})] }) : !(p.accounts || []).length ? /* @__PURE__ */ u("p", { children: t("acct.noAccounts") }) : /* @__PURE__ */ u(S$1, { children: [
 					p.accounts.length < 2 ? /* @__PURE__ */ u("p", { children: t("acct.one") }) : null,
 					p.pin ? /* @__PURE__ */ u("p", {

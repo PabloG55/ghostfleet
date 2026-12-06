@@ -142,10 +142,9 @@ function AccountsDialog({ u, onClose }) {
               : p.exhausted ? t('acct.profExhausted', { until: until(p.exhausted.until_at), workers: workers(p.exhausted) }) : ''}</h3>
             {p.single ? <>
               <p>{t('acct.single')}</p>
-              <div class={`u-acct u-${singleHue(p)}`}>
-                {p.kind === 'none' ? <div class="u-win">—</div> : <>
-                  <div class="u-win">{win(p.five_hour, '5h')}</div>
-                  <div class="u-win">{win(p.seven_day, '7d')}</div></>}
+              <div class={`u-acct u-one u-${singleHue(p)}`}>
+                <div class="u-win">{win(p.five_hour, '5h')}</div>
+                <div class="u-win">{win(p.seven_day, '7d')}</div>
               </div>
             </> : !(p.accounts || []).length ? <p>{t('acct.noAccounts')}</p> : <>
               {p.accounts.length < 2 ? <p>{t('acct.one')}</p> : null}

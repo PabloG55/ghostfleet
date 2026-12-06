@@ -289,9 +289,10 @@ try {
       is(`${size}: the sheet says it is one account and not switched, with the figures read`, [],
          ['one account, not switched', `5h ${sg('solo').five_hour.pct}% (resets ${sg('solo').five_hour.resets_at}, read ${sg('solo').five_hour.read})`,
           `7d ${sg('solo').seven_day.pct}% (resets ${sg('solo').seven_day.resets_at}, read ${sg('solo').seven_day.read})`].filter(t => !ss.includes(t)));
-      is(`${size}: ...a profile with no reading shows — and no figure`, '1 0', await b.evaluate(() => {
+      is(`${size}: ...a profile with no reading shows 5h — and 7d —, and no figure`, '5h —|7d — 0', await b.evaluate(() => {
         const h = [...document.querySelectorAll('.modal section')].find(x => x.querySelector('h3')?.textContent.trim() === 'quiet');
-        return h ? `${h.querySelectorAll('.u-win').length} ${/\d+%/.test(h.textContent) ? 1 : 0}` : 'no section'; }));
+        return h ? `${[...h.querySelectorAll('.u-win')].map(w => w.textContent.trim()).join('|')} ${/\d+%/.test(h.textContent) ? 1 : 0}` : 'no section'; }));
+      is(`${size}: ...and a single's block has no rule inside it`, '0px', await b.evaluate(() => getComputedStyle(document.querySelector('.modal .u-acct.u-one')).borderTopWidth));
       // Asked of the two single profiles' own sections: a managed account's fix line may say "organization".
       const own = await b.evaluate(() => [...document.querySelectorAll('.modal section')].filter(x => /^(solo|quiet)$/.test(x.querySelector('h3')?.textContent.trim())).map(x => x.textContent).join(' '));
       is(`${size}: ...and the sheet names no login, address or organization`, '0 of 2', `${(own.match(/@|decoy|organization|sk-ant/gi) || []).length} of ${own ? 2 : 0}`);
