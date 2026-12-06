@@ -55,6 +55,13 @@ jobs:
           # the browser tests skip, not fail, without Chrome; this line fails the job instead
           google-chrome --version
 
+      # THE ROOT'S PACKAGES TOO. Some Team tests import the repo's own test helpers (the phone
+      # screens' fixture builds with vite), and those resolve their packages from the root, not from
+      # ee/team. A worktree hides this: it links the root's node_modules in, a clean checkout has none.
+      - name: Install (repo root)
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+
       - name: Install
         run: pnpm install --frozen-lockfile
 

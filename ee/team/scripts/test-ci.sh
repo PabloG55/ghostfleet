@@ -27,7 +27,10 @@ trap 'rm -f "$log"' EXIT
 status=0
 node --test --test-reporter=spec --test-concurrency=2 test/*.test.mjs 2>&1 | tee "$log" || status=$?
 
-count() { awk -v k="$1" '$1 == "ℹ" && $2 == k { n = $3 } END { print n + 0 }' "$log"; }
+# node's summary lines are `<glyph> tests 266`: three fields, the key second, a number third. Matched
+# without the glyph, which this repo's emoji sweep refuses in a tracked file (and a locale that cannot
+# print it would have made the line unmatchable anyway). Test names print with more fields than three.
+count() { awk -v k="$1" 'NF == 3 && $2 == k && $3 ~ /^[0-9]+$/ { n = $3 } END { print n + 0 }' "$log"; }
 tests="$(count tests)"; pass="$(count pass)"; fail="$(count fail)"
 skipped="$(count skipped)"; cancelled="$(count cancelled)"
 printf '\nee/team: %s tests, %s pass, %s fail, %s skipped, %s cancelled (node exit %s)\n' \
