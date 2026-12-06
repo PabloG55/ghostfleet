@@ -110,7 +110,17 @@ try {
       if (size !== 'phone') return;
       await b.evaluate(() => { if (!document.querySelector('.side.open')) document.querySelector('.topbar .menu-btn')?.click(); return null; });
       await until(() => b.evaluate(() => !!document.querySelector('.side.open')), 4000);
-      await sleep(350);                     // the drawer's slide, so "in view" is asked of where it stops
+      // THE DRAWER'S SLIDE IS WAITED FOR BY ITS OWN END, NOT BY A CLOCK. A transition's time runs on
+      // drawn frames, so a runner that draws them late is still mid-slide when a fixed 350 ms is up,
+      // and "in view" is then asked of a drawer that is partly off the screen. The slide held to 1.5 s
+      // fails that row every time. The style is read first so a transition that has not started yet
+      // is in `getAnimations()`; the row reads its own answer if the end never comes.
+      await b.evaluate(() => {
+        const s = document.querySelector('.side'); if (!s) return true;
+        getComputedStyle(s).transform;
+        return Promise.race([Promise.all(s.getAnimations().map(a => a.finished.catch(() => null))).then(() => true),
+                             new Promise(r => setTimeout(() => r(false), 6000))]);
+      });
     };
     const line = async () => { await reveal(); return b.evaluate(() => {
       const u = document.querySelector('.side .usage');
