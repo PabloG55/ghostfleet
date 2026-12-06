@@ -1682,6 +1682,48 @@ var en_default = {
 	"ghosts.allow.call": "This one command ({what})",
 	"ghosts.allow.ghost": "Messages to {name}",
 	"ghosts.allow.from": "from {name}",
+	"ghosts.share.open": "Share a copy…",
+	"ghosts.share.openHint": "A teammate gets a copy of their own, never this one.",
+	"ghosts.share.title": "Share a copy of {name}",
+	"ghosts.share.lead": "Your teammate gets a ghost of their own, made from this one. Once they accept, nothing they do reaches yours, and nothing you change reaches theirs.",
+	"ghosts.share.to": "Who gets it",
+	"ghosts.share.nobody": "There is nobody else on this server yet.",
+	"ghosts.share.goesTitle": "What goes",
+	"ghosts.share.basics": "Its name, its colour and what it does.",
+	"ghosts.share.kind.skills": "Skills ({n})",
+	"ghosts.share.kind.routines": "Routines ({n})",
+	"ghosts.share.kind.rules": "Ask me first rules ({n})",
+	"ghosts.share.kind.allows": "Always allowed ({n})",
+	"ghosts.share.staysMine": "What stays with you",
+	"ghosts.share.staysTitle": "What stays with {name}",
+	"ghosts.share.stays.chats": "Its conversations",
+	"ghosts.share.stays.notes": "Its notes and memory",
+	"ghosts.share.stays.files": "The files in its folder",
+	"ghosts.share.stays.accounts": "Connected accounts and keys",
+	"ghosts.share.stays.login": "The Claude login",
+	"ghosts.share.stays.log": "Its activity log",
+	"ghosts.share.sentTitle": "Already shared",
+	"ghosts.share.waiting": "Waiting for an answer until {date}",
+	"ghosts.share.accepted": "Accepted",
+	"ghosts.share.declined": "Declined",
+	"ghosts.share.expired": "Ended without an answer",
+	"ghosts.share.back": "Take back",
+	"ghosts.share.backOne": "Take back {line} from {name}'s copy",
+	"ghosts.share.backTitle": "Take this back from {name}'s copy?",
+	"ghosts.share.backYes": "Take back",
+	"ghosts.share.backBody": "{ghost}, in {name}'s space, will ask them before doing this again. Only {name} can allow it again.",
+	"ghosts.share.snapshot": "A copy doesn't update after it is accepted.",
+	"ghosts.share.send": "Send",
+	"ghosts.share.sending": "Sending…",
+	"ghosts.offer.title": "{name} shared {ghost} with you",
+	"ghosts.offer.lead": "It comes as a ghost of your own, made in your space when you accept. This offer ends on {date}.",
+	"ghosts.offer.name": "Name",
+	"ghosts.offer.comesTitle": "What comes",
+	"ghosts.offer.snapshot": "It won't change when {name} changes theirs.",
+	"ghosts.offer.decline": "Decline",
+	"ghosts.offer.accept": "Accept",
+	"ghosts.offer.accepting": "Making it…",
+	"ghosts.copy.line": "A copy of {ghost} from {name}, {date}. It doesn't change when theirs does.",
 	"ghosts.allow.dropDone": "It asks again next time",
 	"ghosts.skills.title": "Skills",
 	"ghosts.skills.empty": "None yet. Say “learn this” in the chat and {name} keeps the steps as a skill.",
@@ -3026,6 +3068,48 @@ var es_default = {
 	"ghosts.allow.call": "Este comando ({what})",
 	"ghosts.allow.ghost": "Mensajes a {name}",
 	"ghosts.allow.from": "de {name}",
+	"ghosts.share.open": "Compartir una copia…",
+	"ghosts.share.openHint": "Tu compañero recibe una copia propia, nunca este.",
+	"ghosts.share.title": "Compartir una copia de {name}",
+	"ghosts.share.lead": "Tu compañero recibe un ghost propio, hecho a partir de este. Cuando lo acepte, nada de lo que haga llega al tuyo, y nada de lo que cambies llega al suyo.",
+	"ghosts.share.to": "Quién lo recibe",
+	"ghosts.share.nobody": "Todavía no hay nadie más en este servidor.",
+	"ghosts.share.goesTitle": "Lo que va",
+	"ghosts.share.basics": "Su nombre, su color y lo que hace.",
+	"ghosts.share.kind.skills": "Habilidades ({n})",
+	"ghosts.share.kind.routines": "Rutinas ({n})",
+	"ghosts.share.kind.rules": "Reglas de Pregúntame antes ({n})",
+	"ghosts.share.kind.allows": "Siempre permitido ({n})",
+	"ghosts.share.staysMine": "Lo que se queda contigo",
+	"ghosts.share.staysTitle": "Lo que se queda con {name}",
+	"ghosts.share.stays.chats": "Sus conversaciones",
+	"ghosts.share.stays.notes": "Sus notas y su memoria",
+	"ghosts.share.stays.files": "Los archivos de su carpeta",
+	"ghosts.share.stays.accounts": "Las cuentas conectadas y las claves",
+	"ghosts.share.stays.login": "El inicio de sesión de Claude",
+	"ghosts.share.stays.log": "Su registro de actividad",
+	"ghosts.share.sentTitle": "Ya compartido",
+	"ghosts.share.waiting": "Esperando respuesta hasta el {date}",
+	"ghosts.share.accepted": "Aceptado",
+	"ghosts.share.declined": "Rechazado",
+	"ghosts.share.expired": "Terminó sin respuesta",
+	"ghosts.share.back": "Retirar",
+	"ghosts.share.backOne": "Retirar {line} de la copia de {name}",
+	"ghosts.share.backTitle": "¿Retirar esto de la copia de {name}?",
+	"ghosts.share.backYes": "Retirar",
+	"ghosts.share.backBody": "{ghost}, en el espacio de {name}, le preguntará antes de volver a hacerlo. Solo {name} puede volver a permitirlo.",
+	"ghosts.share.snapshot": "Una copia no se actualiza después de aceptarse.",
+	"ghosts.share.send": "Enviar",
+	"ghosts.share.sending": "Enviando…",
+	"ghosts.offer.title": "{name} compartió {ghost} contigo",
+	"ghosts.offer.lead": "Llega como un ghost propio, hecho en tu espacio cuando lo aceptes. Esta oferta termina el {date}.",
+	"ghosts.offer.name": "Nombre",
+	"ghosts.offer.comesTitle": "Lo que llega",
+	"ghosts.offer.snapshot": "No cambiará cuando {name} cambie el suyo.",
+	"ghosts.offer.decline": "Rechazar",
+	"ghosts.offer.accept": "Aceptar",
+	"ghosts.offer.accepting": "Creándolo…",
+	"ghosts.copy.line": "Copia de {ghost} de {name}, {date}. No cambia cuando cambia el suyo.",
 	"ghosts.allow.dropDone": "La próxima vez vuelve a preguntar",
 	"ghosts.skills.title": "Habilidades",
 	"ghosts.skills.empty": "Ninguna todavía. Dile “aprende esto” en el chat y {name} guarda los pasos como una habilidad.",
@@ -18048,7 +18132,7 @@ function DrawerList({ close, id }) {
 		]
 	});
 }
-var refusal = (e) => locale() === "es" && e && e.json && e.json.text_es || e && e.message || String(e);
+var refusal = (e) => locale() === "es" && e && (e.json || e.body)?.text_es || e && e.message || String(e);
 function OfflineRow({ h, small = false }) {
 	const since = h.last_seen ? Math.max(0, Math.floor(Date.now() / 1e3) - h.last_seen) : null;
 	const line = since != null ? t("ghosts.host.offline", { ago: ago(since) }) : t("settings.hostOffline");
@@ -18219,6 +18303,29 @@ function Ghosts({ id }) {
 	const mem = newMemory(data, hosts);
 	const done = (slug) => {
 		setForm(null);
+		reload();
+		if (slug) fleet.go(route(slug));
+	};
+	const share = fleet.share || null;
+	const offers = usePoll(() => share ? share.offers() : Promise.resolve(null), 15e3, [], { key: "share-offers" });
+	const incoming = offers.data?.incoming || [];
+	const [offer, setOffer] = d(null);
+	const shown = A(/* @__PURE__ */ new Set());
+	h(() => {
+		if (offer || form) return;
+		const next = incoming.find((o) => !shown.current.has(o.id));
+		if (next) {
+			shown.current.add(next.id);
+			setOffer(next);
+		}
+	}, [
+		incoming.map((o) => o.id).join(" "),
+		!!offer,
+		!!form
+	]);
+	const answered = (slug) => {
+		setOffer(null);
+		offers.reload?.();
 		reload();
 		if (slug) fleet.go(route(slug));
 	};
@@ -18469,6 +18576,11 @@ function Ghosts({ id }) {
 				m: data.memory,
 				n: mine,
 				onClose: () => setMemOpen(false)
+			}) : null,
+			offer ? /* @__PURE__ */ u(OfferSheet, {
+				o: offer,
+				onClose: () => setOffer(null),
+				onDone: answered
 			}) : null,
 			form && form.ghost.host_key ? /* @__PURE__ */ u(PeerSettings, {
 				ghost: form.ghost,
@@ -19300,6 +19412,363 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
 		]
 	});
 }
+var dayWords = (ms) => new Date(ms).toLocaleDateString(locale(), {
+	day: "numeric",
+	month: "short"
+});
+var STAYS = [
+	"chats",
+	"notes",
+	"files",
+	"accounts",
+	"login",
+	"log"
+];
+function WhatStays({ title }) {
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-share-part",
+		children: [/* @__PURE__ */ u("h3", {
+			class: "ghost-sub",
+			children: title
+		}), /* @__PURE__ */ u("ul", {
+			class: "ghost-share-stays",
+			children: STAYS.map((k) => /* @__PURE__ */ u("li", {
+				class: "muted",
+				children: t(`ghosts.share.stays.${k}`)
+			}, k))
+		})]
+	});
+}
+function WhatGoes({ what, title }) {
+	const rows = [
+		["skills", what.skills.map((x) => ({
+			k: x.dir,
+			a: x.title,
+			b: x.line
+		}))],
+		["routines", what.routines.map((r, i) => ({
+			k: i,
+			a: `${describeTrigger(r.trigger)} · ${r.about || routineWords({ prompt: r.prompt })}`
+		}))],
+		["rules", what.rules.map((r) => ({
+			k: r.id,
+			a: t("ghosts.rule.words", { words: r.words }),
+			code: r.says
+		}))],
+		["allows", what.allows.map((x) => ({
+			k: x.id,
+			a: allowWords(x)
+		}))]
+	].filter(([, xs]) => xs.length);
+	return /* @__PURE__ */ u("div", {
+		class: "ghost-share-part",
+		children: [
+			/* @__PURE__ */ u("h3", {
+				class: "ghost-sub",
+				children: title
+			}),
+			/* @__PURE__ */ u("p", {
+				class: "ghost-share-basics",
+				children: t("ghosts.share.basics")
+			}),
+			rows.map(([k, xs]) => /* @__PURE__ */ u("div", {
+				class: "ghost-share-group",
+				children: [/* @__PURE__ */ u("p", {
+					class: "ghost-share-kind muted small",
+					children: t(`ghosts.share.kind.${k}`, { n: xs.length })
+				}), /* @__PURE__ */ u("ul", {
+					class: "ghost-routines",
+					children: xs.map((x) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("span", {
+						class: "ghost-routine-line ghost-skill",
+						children: [
+							/* @__PURE__ */ u("span", { children: x.a }),
+							x.b ? /* @__PURE__ */ u("span", {
+								class: "muted small",
+								children: x.b
+							}) : null,
+							x.code ? /* @__PURE__ */ u("span", {
+								class: "small ghost-rule-form",
+								children: /* @__PURE__ */ u("code", { children: x.code })
+							}) : null
+						]
+					}) }, x.k))
+				})]
+			}, k))
+		]
+	});
+}
+function ShareSheet({ g, onClose }) {
+	const share = useFleet().share;
+	const [read, setRead] = d(null);
+	const [to, setTo] = d("");
+	const [busy, setBusy] = d(false);
+	const [err, setErr] = d("");
+	const [taking, setTaking] = d(null);
+	const load = () => Promise.all([
+		share.people().then((r) => r.people || [], () => []),
+		share.look(g.slug).then((r) => ({
+			what: r.what,
+			why: ""
+		}), (e) => ({
+			what: null,
+			why: refusal(e)
+		})),
+		share.offers().then((r) => (r.sent || []).filter((o) => o.ghost.slug === g.slug), () => [])
+	]).then(([people, look, sent]) => setRead({
+		people,
+		...look,
+		sent
+	}));
+	h(() => {
+		load();
+	}, [g.slug]);
+	const send = async (e) => {
+		e.preventDefault();
+		if (!to || busy || !read?.what) return;
+		setBusy(true);
+		setErr("");
+		try {
+			toast((await share.offer(g.slug, to)).text, "good");
+			onClose();
+		} catch (x) {
+			setErr(refusal(x));
+			setBusy(false);
+		}
+	};
+	const state = (o) => o.state === "open" ? t("ghosts.share.waiting", { date: dayWords(o.expires) }) : o.state === "accepted" ? t("ghosts.share.accepted") : o.state === "declined" ? t("ghosts.share.declined") : t("ghosts.share.expired");
+	const ask = taking ? /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.share.backTitle", { name: taking.o.to.name }),
+		action: t("ghosts.share.backYes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: allowWords(taking.x) }), /* @__PURE__ */ u("p", {
+			class: "muted",
+			children: t("ghosts.share.backBody", {
+				ghost: taking.o.copy?.name || g.name,
+				name: taking.o.to.name
+			})
+		})] }),
+		onYes: async () => {
+			try {
+				toast((await share.back(taking.o.id, [taking.x.id])).text, "good");
+				await load();
+			} catch (x) {
+				toast(refusal(x), "bad");
+			}
+		},
+		onClose: () => setTaking(null)
+	}) : null;
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		wide: true,
+		title: t("ghosts.share.title", { name: g.name }),
+		onClose,
+		over: ask,
+		children: /* @__PURE__ */ u("form", {
+			class: "ghost-form ghost-share",
+			onSubmit: send,
+			noValidate: true,
+			children: [/* @__PURE__ */ u("div", {
+				class: "ghost-form-body",
+				children: !read ? /* @__PURE__ */ u(Skeleton, {
+					shape: "lines",
+					n: 6
+				}) : /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted ghost-guard-lead",
+						children: t("ghosts.share.lead")
+					}),
+					/* @__PURE__ */ u("fieldset", {
+						class: "field ghost-share-to",
+						children: [/* @__PURE__ */ u("legend", { children: /* @__PURE__ */ u("span", { children: t("ghosts.share.to") }) }), read.people.length ? /* @__PURE__ */ u("ul", {
+							class: "ghost-routines",
+							role: "radiogroup",
+							"aria-label": t("ghosts.share.to"),
+							children: read.people.map((u$3) => /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("label", {
+								class: "ghost-share-person",
+								children: [/* @__PURE__ */ u("input", {
+									type: "radio",
+									name: "ghost-share-to",
+									value: u$3.id,
+									checked: to === u$3.id,
+									disabled: busy,
+									onChange: () => setTo(u$3.id)
+								}), /* @__PURE__ */ u("span", {
+									class: "grow",
+									children: u$3.name
+								})]
+							}) }, u$3.id))
+						}) : /* @__PURE__ */ u("p", {
+							class: "muted ghost-empty",
+							children: t("ghosts.share.nobody")
+						})]
+					}),
+					read.what ? /* @__PURE__ */ u(WhatGoes, {
+						what: read.what,
+						title: t("ghosts.share.goesTitle")
+					}) : /* @__PURE__ */ u("p", {
+						class: "err",
+						role: "alert",
+						children: read.why
+					}),
+					/* @__PURE__ */ u(WhatStays, { title: t("ghosts.share.staysMine") }),
+					read.sent.length ? /* @__PURE__ */ u("div", {
+						class: "ghost-share-part",
+						children: [/* @__PURE__ */ u("h3", {
+							class: "ghost-sub",
+							children: t("ghosts.share.sentTitle")
+						}), /* @__PURE__ */ u("ul", {
+							class: "ghost-routines",
+							children: read.sent.map((o) => {
+								const given = o.state === "accepted" ? o.what.allows.filter((x) => !o.back.includes(x.id)) : [];
+								return /* @__PURE__ */ u("li", {
+									class: "ghost-share-sent",
+									children: [/* @__PURE__ */ u("span", {
+										class: "ghost-routine-line ghost-skill",
+										children: [/* @__PURE__ */ u("span", { children: o.to.name }), /* @__PURE__ */ u("span", {
+											class: "muted small",
+											children: state(o)
+										})]
+									}), given.length ? /* @__PURE__ */ u("ul", {
+										class: "ghost-share-given",
+										children: given.map((x) => /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
+											class: "ghost-routine-line",
+											children: allowWords(x)
+										}), /* @__PURE__ */ u(Btn, {
+											kind: "ghost-drop",
+											"aria-label": t("ghosts.share.backOne", {
+												line: allowWords(x),
+												name: o.to.name
+											}),
+											onClick: () => setTaking({
+												o,
+												x
+											}),
+											children: t("ghosts.share.back")
+										})] }, x.id))
+									}) : null]
+								}, o.id);
+							})
+						})]
+					}) : null
+				] })
+			}), /* @__PURE__ */ u("footer", { children: [
+				err ? /* @__PURE__ */ u("p", {
+					class: "err grow",
+					role: "alert",
+					children: err
+				}) : /* @__PURE__ */ u("p", {
+					class: "muted grow small",
+					children: t("ghosts.share.snapshot")
+				}),
+				/* @__PURE__ */ u(Btn, {
+					onClick: onClose,
+					children: t("common.cancel")
+				}),
+				/* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !to || busy || !read?.what,
+					"aria-busy": busy ? "true" : void 0,
+					children: busy ? t("ghosts.share.sending") : t("ghosts.share.send")
+				})
+			] })]
+		})
+	});
+}
+function OfferSheet({ o, onClose, onDone }) {
+	const fleet = useFleet();
+	const gate = useGhostGate(fleet);
+	const [name, setName] = d(o.ghost.name);
+	const [busy, setBusy] = d("");
+	const [err, setErr] = d("");
+	const act = async (k) => {
+		if (busy) return;
+		setBusy(k);
+		setErr("");
+		try {
+			const r = k === "accept" ? await fleet.share.accept(o.id, name.trim()) : await fleet.share.decline(o.id);
+			toast(r.text, "good");
+			onDone(k === "accept" ? r.ghost?.slug || null : null);
+		} catch (x) {
+			setBusy("");
+			if (x?.shown) onClose();
+			else setErr(refusal(x));
+		}
+	};
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		wide: true,
+		title: t("ghosts.offer.title", {
+			name: o.from.name,
+			ghost: o.ghost.name
+		}),
+		onClose,
+		children: /* @__PURE__ */ u("form", {
+			class: "ghost-form ghost-share",
+			onSubmit: (e) => {
+				e.preventDefault();
+				if (!gate.blocked) act("accept");
+			},
+			noValidate: true,
+			children: [/* @__PURE__ */ u("div", {
+				class: "ghost-form-body",
+				children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted ghost-guard-lead",
+						children: t("ghosts.offer.lead", {
+							name: o.from.name,
+							date: dayWords(o.expires)
+						})
+					}),
+					/* @__PURE__ */ u("label", {
+						class: "field",
+						children: [/* @__PURE__ */ u("span", { children: t("ghosts.offer.name") }), /* @__PURE__ */ u("input", {
+							value: name,
+							maxLength: LIMITS.name,
+							autoComplete: "off",
+							disabled: !!busy,
+							onInput: (e) => setName(e.currentTarget.value)
+						})]
+					}),
+					/* @__PURE__ */ u(WhatGoes, {
+						what: o.what,
+						title: t("ghosts.offer.comesTitle")
+					}),
+					/* @__PURE__ */ u(WhatStays, { title: t("ghosts.share.staysTitle", { name: o.from.name }) })
+				]
+			}), /* @__PURE__ */ u("footer", { children: [
+				err ? /* @__PURE__ */ u("p", {
+					class: "err grow",
+					role: "alert",
+					children: err
+				}) : /* @__PURE__ */ u("p", {
+					class: "muted grow small",
+					children: t("ghosts.offer.snapshot", { name: o.from.name })
+				}),
+				/* @__PURE__ */ u(Btn, {
+					disabled: !!busy,
+					"aria-busy": busy === "decline" ? "true" : void 0,
+					onClick: () => act("decline"),
+					children: busy === "decline" ? t("common.wait") : t("ghosts.offer.decline")
+				}),
+				gate.blocked ? /* @__PURE__ */ u(Btn, {
+					kind: "is-blocked",
+					icon: "lock",
+					"aria-disabled": "true",
+					onClick: () => gate.open("new", null),
+					children: gate.label
+				}) : /* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					type: "submit",
+					disabled: !!busy || !name.trim(),
+					"aria-busy": busy === "accept" ? "true" : void 0,
+					children: busy === "accept" ? t("ghosts.offer.accepting") : t("ghosts.offer.accept")
+				})
+			] })]
+		})
+	});
+}
 var TIERS = [
 	["haiku", "Haiku"],
 	["sonnet", "Sonnet"],
@@ -19344,6 +19813,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 	const [busy, setBusy] = d(false);
 	const [err, setErr] = d("");
 	const [removing, setRemoving] = d(false);
+	const [sharing, setSharing] = d(false);
+	const canShare = !!fleet.share && !g.copiedFrom && !introducing(g);
+	const copied = g.copiedFrom || null;
 	const ready = name.trim() && !busy;
 	const routines = (g.routines || []).filter((r) => !r.missing && !gone.includes(r.id));
 	const beat = gone.includes("checkin") ? 0 : g.heartbeat;
@@ -19648,6 +20120,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 			children: t("common.close")
 		}) })]
 	});
+	if (sharing) ask = /* @__PURE__ */ u(ShareSheet, {
+		g,
+		onClose: () => setSharing(false)
+	});
 	if (removing) ask = /* @__PURE__ */ u(Confirm, {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
@@ -19707,6 +20183,14 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 								"data-off": tab !== "basics" || void 0,
 								inert: tab !== "basics" || void 0,
 								children: [
+									copied ? /* @__PURE__ */ u("p", {
+										class: "ghost-copied muted",
+										children: [/* @__PURE__ */ u(Icon, { name: "clipboard" }), /* @__PURE__ */ u("span", { children: t("ghosts.copy.line", {
+											ghost: copied.ghost,
+											name: copied.name,
+											date: dayWords(copied.at * 1e3)
+										}) })]
+									}) : null,
 									/* @__PURE__ */ u("div", {
 										class: "field",
 										children: [/* @__PURE__ */ u("label", {
@@ -19776,6 +20260,18 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 											onInput: (e) => setAbout(e.currentTarget.value)
 										})]
 									}),
+									canShare ? /* @__PURE__ */ u("div", {
+										class: "ghost-share-open",
+										children: [/* @__PURE__ */ u(Btn, {
+											icon: "send",
+											"aria-haspopup": "dialog",
+											onClick: () => setSharing(true),
+											children: t("ghosts.share.open")
+										}), /* @__PURE__ */ u("span", {
+											class: "muted small",
+											children: t("ghosts.share.openHint")
+										})]
+									}) : null,
 									/* @__PURE__ */ u("div", {
 										class: "ghost-danger",
 										children: /* @__PURE__ */ u(Btn, {
@@ -19899,7 +20395,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 													children: [
 														/* @__PURE__ */ u("span", {
 															class: "ghost-routine-line ghost-rule-text",
-															children: [/* @__PURE__ */ u("span", { children: t("ghosts.rule.words", { words: r.words }) }), r.state === "asked" || !r.says ? /* @__PURE__ */ u("span", {
+															children: [/* @__PURE__ */ u("span", { children: [t("ghosts.rule.words", { words: r.words }), r.copied ? /* @__PURE__ */ u("span", {
+																class: "muted",
+																children: [" · ", t("ghosts.allow.from", { name: copied?.name || r.from })]
+															}) : null] }), r.state === "asked" || !r.says ? /* @__PURE__ */ u("span", {
 																class: "muted small",
 																children: t("ghosts.rule.writing", { name: g.name })
 															}) : /* @__PURE__ */ u("span", {
@@ -19969,7 +20468,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 											class: "ghost-routines",
 											children: allows.map((x) => {
 												const line = allowWords(x);
-												const by = x.from ? team.find((a) => a.slug === x.from)?.name || x.from : null;
+												const by = x.copied ? copied?.name || x.from : x.from ? team.find((a) => a.slug === x.from)?.name || x.from : null;
 												return /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
 													class: "ghost-routine-line",
 													children: [line, by ? /* @__PURE__ */ u("span", {

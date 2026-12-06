@@ -30,6 +30,13 @@ const GHOST_VERB = /^\/api\/ghosts\/[a-z][a-z-]{0,30}$/;
 // removes a session goes through /api/ghosts/<verb>, which knows what a ghost is.
 const TOOLS = new Set(['fleet_send', 'fleet_interrupt', 'fleet_reopen', 'fleet_wake', 'fleet_model', 'fleet_answer', 'fleet_pause', 'fleet_resume', 'fleet_unqueue']);
 const PROJECT = process.env.CLAUDE_FLEET_GHOSTS_PROJECT || 'ghosts';
+// A copy of a ghost for a teammate (lib/ghosts.mjs shareOut, shareIn, shareBack): the Team
+// server's own calls, on paths of the gate's own, each forwarded to one verb. The browser's relay
+// carries /api/ghosts/<verb>, so those three verbs are refused on that path: a person cannot make
+// a "copy" in their own space that claims a teammate shared it, or take something back as if they
+// were the maker. The bundle is checked by the verb itself, at this end as at the other.
+const SHARE = new Map([['/gate/share/out', '/api/ghosts/share-out'], ['/gate/share/in', '/api/ghosts/share-in'], ['/gate/share/back', '/api/ghosts/share-back']]);
+const SHARE_VERB = /^\/api\/ghosts\/share-/;
 
 export function createGate({ token, upstreamPort, login = null, usage = null, home = process.env.HOME }) {
   const want = Buffer.from(String(token || ''));
@@ -95,6 +102,13 @@ export function createGate({ token, upstreamPort, login = null, usage = null, ho
         return send(res, 404, { ok: false, text: 'no such login step' });
       }
       if (p === '/gate/usage' && req.method === 'GET') return send(res, 200, usage ? await usage() : { days: {}, lastTurnAt: null });
+      if (SHARE.has(p)) {
+        if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST' });
+        const body = await readBody(req, 1048576);
+        json(body);
+        return forward(req, res, new URL(SHARE.get(p), 'http://gate'), body);
+      }
+      if (SHARE_VERB.test(p)) return send(res, 404, { ok: false, text: 'not here' });
 
       if (req.method === 'GET' && (GETS.has(p))) return forward(req, res, url, null);
       if (req.method === 'POST' && (POSTS.has(p) || GHOST_VERB.test(p))) {
