@@ -63,9 +63,13 @@ const LONG = ['connect-picker-search-a11y', 'billing-svc-invoice-retry-backoff',
 const LOTS = ['acme-docs', 'acme-mobile', 'billing-ui', 'toolbox-cli', 'scratch-2', 'acme-infra', 'acme-data', 'ops-runbooks', 'acme-site',
   'acme-api@vm', 'acme-web@vm', 'toolbox@vm', 'billing-svc@vm', 'scratch@vm', 'acme-ml', 'acme-auth', 'acme-ios', 'acme-android',
   'billing-jobs', 'toolbox-ci', 'ops-alerts', 'acme-cdn'];
+// Fleets with no boat and a long name on a paired machine: from far each is a flag much wider
+// than its fleet, the case where a fit that settles the flags' width in a few rounds stopped
+// short and left the outermost flag half off the screen.
+const EDGE = ['billing-svc-reconciliation@build-mac', 'acme-web-checkout-flow@laptop', 'toolbox-release-notes@vm'];
 const INJECT = `(() => {
   const v = new URLSearchParams(location.search).get('sea') || '';
-  const LONG = ${JSON.stringify(LONG)}, LOTS = ${JSON.stringify(LOTS)};
+  const LONG = ${JSON.stringify(LONG)}, LOTS = ${JSON.stringify(LOTS)}, EDGE = ${JSON.stringify(EDGE)};
   // The fixture where acme-api's sessions are asleep, and one's wake fails (api.js fleet_wake).
   if (v === 'asleep') { try { localStorage.setItem('gf.fixture', 'grid-asleep.json'); } catch {} }
   const real = window.fetch.bind(window);
@@ -82,10 +86,12 @@ const INJECT = `(() => {
       j.projects.push({ ...base, name, socket: 'cf-' + name, path: '/Users/you/gf-demo/' + name });
       return json(j);
     }
-    if (/fixtures\\/projects\\.json/.test(s) && (v === 'blank' || v === 'lots')) {
+    // 'late': the same fleets, arriving on a later poll than the first, as a paired machine's do.
+    const edge = v === 'edge' || (v === 'late' && performance.now() > 2500);
+    if (/fixtures\\/projects\\.json/.test(s) && (v === 'blank' || v === 'lots' || edge)) {
       const j = await (await real(u, o)).json();
       const base = j.projects.find(p => p.name === 'acme-web') || j.projects[0];
-      for (const name of v === 'blank' ? ['', '   ', '@vm'] : LOTS) j.projects.push({ ...base, name, socket: 'cf-' + (name.trim() || 'blank'), path: '/Users/you/gf-demo/' + name });
+      for (const name of v === 'blank' ? ['', '   ', '@vm'] : edge ? EDGE : LOTS) j.projects.push({ ...base, name, socket: 'cf-' + (name.trim() || 'blank'), path: '/Users/you/gf-demo/' + name });
       return json(j);
     }
     if (/fixtures\\/grid-acme-api\\.json/.test(s) && v === 'dense') {
@@ -453,7 +459,7 @@ try {
     await open('need');
     await sleep(600);
     const idle = await running();
-    is(`${size}: idle, the sea moves (the water, the stars, the boats, the flare)`, true, idle > 0 || idle);
+    is(`${size}: idle, the sea moves (the water, the boats, the flare)`, true, idle > 0 || idle);
     await b.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: true, configurable: true });
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -470,6 +476,105 @@ try {
     await sleep(120);
     is(`${size}: ...and a tap still goes in, as a cut`, { near: true, entry: 'acme-api', hud: 'acme-api' }, await state());
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+    // ── every flag whole, with a margin ───────────────────────────────────────────────────────
+    // A fleet is its flag as much as its boats: the fitted sea frames each flag whole and 15 px or
+    // more clear of the stage and the bar (the fit keeps 16, less a rounding). Asked of a sea whose
+    // outermost fleets are nearly all flag ('edge': boatless fleets with long names on paired
+    // machines), and of one where they come in on a later read ('late'), as a paired machine's do:
+    // the camera that follows a new fleet asked of its box alone, and a boatless box is nothing.
+    const framed = () => b.evaluate(() => {
+      const v = document.querySelector('.sea-stage').getBoundingClientRect();
+      const top = document.querySelector('.sea-bar')?.getBoundingClientRect().bottom ?? v.top;
+      const out = [];
+      for (const n of document.querySelectorAll('.sea-world .sea-flag')) {
+        if (+getComputedStyle(n).opacity < 0.05) continue;          // crowded out: not drawn
+        const r = n.getBoundingClientRect();
+        const m = Math.min(r.left - v.left, v.right - r.right, r.top - top, v.bottom - r.bottom);
+        if (m < 15) out.push(`${n.dataset.project} ${Math.round(m)}px`);
+      }
+      return out;
+    });
+    // The case is the one asked of: the flag nearest the left edge is wider than its fleet's boats.
+    const leftFlag = () => b.evaluate(() => {
+      const fl = [...document.querySelectorAll('.sea-world .sea-flag')].filter(n => +getComputedStyle(n).opacity >= 0.05);
+      const n = fl.reduce((a, z) => (z.getBoundingClientRect().left < a.getBoundingClientRect().left ? z : a));
+      const boats = [...n.closest('.sea-fleet').querySelectorAll('a.fboat')].map(a => a.getBoundingClientRect());
+      const w = boats.length ? Math.max(...boats.map(r => r.right)) - Math.min(...boats.map(r => r.left)) : 0;
+      return n.getBoundingClientRect().width > w ? 'wider than its boats' : `${Math.round(w)}px of boats under it`;
+    });
+    await open('edge');
+    is(`${size}: a sea of boatless fleets with long names: the flag nearest the left edge is wider than its fleet's boats`, 'wider than its boats', await leftFlag());
+    is(`${size}: ...and the whole sea frames every flag whole, 15 px or more inside the stage`, [], await framed());
+    await open('late');
+    const base = await b.evaluate(() => document.querySelectorAll('.sea-world .sea-flag').length);
+    await until((n) => document.querySelectorAll('.sea-world .sea-flag').length > n, 12000, base);
+    await sleep(400); await until(() => !document.querySelector('.sea-map[data-moving]'), 3000); await sleep(200);
+    is(`${size}: the same fleets coming in on a later read`, 'more fleets', (await b.evaluate(() => document.querySelectorAll('.sea-world .sea-flag').length)) > base ? 'more fleets' : 'none came');
+    is(`${size}: ...are framed with their flags whole too`, [], await framed());
+
+    // ── legible over the brightest water ──────────────────────────────────────────────────────
+    // Every boat name and every word on a flag reads at 4.5:1 or more over the brightest water the
+    // sea draws, asked of the pixels: the water alone (the world, the bar and the moon hidden),
+    // photographed across its cycle, its brightest pixel taken, and each label's own colour laid
+    // over it (a flag's over its own ground, laid over the water). A name's shadow is not counted.
+    // A label dimmed by the search is not one to read, and is left out.
+    const legible = async () => {
+      if (!(await until(() => document.querySelectorAll('.sea-world .fboat-name').length && document.querySelectorAll('.sea-world .sea-flag').length, 8000))) return 'no sea drawn to read';
+      await b.evaluate(() => { const st = document.createElement('style'); st.textContent = '.sea-world, .sea-bar, .sea-hud, .sea-moon { visibility: hidden !important; }'; document.head.append(st); return null; });
+      const r = await b.evaluate(() => { const q = document.querySelector('.sea-stage').getBoundingClientRect(); return { x: q.left, y: q.top, width: q.width, height: q.height }; });
+      let top = [0, 0, 0, -1];
+      for (let i = 0; i < 16; i++) {
+        const d = (await b.call('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } })).data;
+        const px = await b.evaluate(async (d) => {
+          const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + d)).blob());
+          const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
+          g.drawImage(bmp, 0, 0);
+          const a = g.getImageData(0, 0, bmp.width, bmp.height).data;
+          const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+          let best = [0, 0, 0, -1];
+          for (let k = 0; k < a.length; k += 4) {
+            const L = 0.2126 * lin(a[k]) + 0.7152 * lin(a[k + 1]) + 0.0722 * lin(a[k + 2]);
+            if (L > best[3]) best = [a[k], a[k + 1], a[k + 2], L];
+          }
+          return best;
+        }, d);
+        if (px[3] > top[3]) top = px;
+        await sleep(300);
+      }
+      const got = await b.evaluate((w) => {
+        document.head.lastElementChild.remove();
+        const rgb = (s) => {
+          let m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(s);
+          if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+          m = /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?/.exec(s);
+          return m ? [m[1] * 255, m[2] * 255, m[3] * 255, m[4] === undefined ? 1 : +m[4]] : null;
+        };
+        const over = (c, under) => c.slice(0, 3).map((v, i) => c[3] * v + (1 - c[3]) * under[i]);
+        const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const L = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+        const ratio = (a, z) => { const x = L(a), y = L(z); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const water = w.slice(0, 3);
+        let worst = { r: Infinity, what: '' };
+        const look = (el, ground) => {
+          if (el.closest('.dim')) return;
+          const c = rgb(getComputedStyle(el).color);
+          if (!c) return;
+          const r = ratio(over(c, ground), ground);
+          if (r < worst.r) worst = { r, what: el.className || el.tagName };
+        };
+        for (const n of document.querySelectorAll('.sea-world .fboat-name')) look(n, water);
+        for (const f of document.querySelectorAll('.sea-world .sea-flag')) {
+          const bg = rgb(getComputedStyle(f).backgroundColor), ground = bg ? over(bg, water) : water;
+          for (const n of f.querySelectorAll('.fleet-name, .at, .flag-n')) look(n, ground);
+        }
+        return { r: Math.round(worst.r * 100) / 100, what: worst.what, water: '#' + water.map(v => Math.round(v).toString(16).padStart(2, '0')).join('') };
+      }, top);
+      if (got.r === null) return 'no label read';
+      return got.r >= 4.5 ? 'at least 4.5:1' : `${got.what} ${got.r}:1 over ${got.water}`;
+    };
+    await open();
+    is(`${size}: every boat name and flag reads at 4.5:1 or more over the brightest water drawn`, 'at least 4.5:1', await legible());
 
     // ── still frames: under reduced motion and hidden the sea draws none ──────────────────────
     // Two pictures of the sea a moment apart: idle they differ (the water, the boats), and under
