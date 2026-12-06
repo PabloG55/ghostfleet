@@ -361,7 +361,9 @@ export function plan(ctx, st) {
   return steps;
 }
 
-export const stateJson = ({ domain, https, admin, invited }) => JSON.stringify({ domain, https, admin, invited: !!invited }, null, 2) + '\n';
+// trustedProxies only when there is a list, so an install without one keeps the file it had.
+export const stateJson = ({ domain, https, admin, trustedProxies, invited }) =>
+  JSON.stringify({ domain, https, admin, ...(trustedProxies ? { trustedProxies } : {}), invited: !!invited }, null, 2) + '\n';
 
 function mustRun(sys, cmd, args, opts = {}) {
   const r = sys.run(cmd, args, opts);

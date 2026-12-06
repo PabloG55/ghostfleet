@@ -114,6 +114,7 @@ async function run(argv, io) {
   out(`\nGhosts for a company, on this VM`);
   out(`  name:   https://${answers.domain}   (HTTPS: ${answers.https === 'public' ? 'public, Caddy gets the certificate' : 'private, your CA\'s certificate'})`);
   out(`  admin:  ${answers.admin}`);
+  if (answers.trustedProxies) out(`  proxies in front, trusted for the sign-in limits: ${answers.trustedProxies.split(',').join(', ')}`);
   out(`  from:   release ${release.id}`);
 
   if (!steps.length) {

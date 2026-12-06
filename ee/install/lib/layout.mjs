@@ -105,7 +105,7 @@ export function provisionerJson({ image, docker }) {
 // One KEY=value per line and nothing else: systemd's EnvironmentFile= and a shell's `.` read
 // it the same way, which is what lets the admin's re-invite line (printed at the end) source
 // it. Every value is a fixed path or the validated domain, so none needs quoting.
-export function teamEnv({ domain }) {
+export function teamEnv({ domain, trustedProxies = '' }) {
   return [
     'GFW_SPACES=1',
     `GFW_DATA=${P.teamData}`,
@@ -114,6 +114,7 @@ export function teamEnv({ domain }) {
     `GFW_HOSTS=${domain}`,
     `GFW_PUBLIC_ORIGIN=https://${domain}`,
     'GFW_TRUST_PROXY=1',
+    ...(trustedProxies ? [`GFW_TRUSTED_PROXIES=${trustedProxies}`] : []),
     `GFW_PROVISIONER_SOCKET=${P.socket}`,
     `GFW_PROVISIONER_TOKEN_FILE=${P.provToken}`,
     `GFW_SECRET_KEY_FILE=${P.teamKey}`,
@@ -125,19 +126,26 @@ export function teamEnv({ domain }) {
 // The client's own X-Forwarded-For is replaced, not appended to: the Team server trusts the
 // header (GFW_TRUST_PROXY=1, from loopback only) for its sign-in limits, so whatever Caddy
 // passes is what a limit is keyed on, and a client must not be able to choose it.
-export function caddyfile({ domain, https }) {
+//   WITH PROXIES IN FRONT (--trusted-proxies), Caddy is told them as trusted_proxies and the
+// explicit header line goes: Caddy's own rule is then the one wanted, measured on caddy 2.10.2 —
+// from a listed proxy it keeps the header that proxy sent and appends the proxy's address; from
+// anyone else it replaces the header with the address it saw, as the line did. The Team server
+// walks the result right to left over the same list (ee/team/server/proxy.mjs). Without a list
+// this file is what it always was, byte for byte, so a re-run on an existing VM changes nothing.
+export function caddyfile({ domain, https, trustedProxies = '' }) {
   const tls = https === 'private' ? `\ttls ${P.cert} ${P.key}\n` : '';
+  const ranges = trustedProxies ? trustedProxies.split(',') : [];
+  const servers = ranges.length ? `\tservers {\n\t\ttrusted_proxies static ${ranges.join(' ')}\n\t}\n` : '';
+  const upstream = ranges.length ? `\treverse_proxy 127.0.0.1:${TEAM_PORT}\n`
+    : `\treverse_proxy 127.0.0.1:${TEAM_PORT} {\n\t\theader_up X-Forwarded-For {remote_host}\n\t}\n`;
   return `# Written by \`npx ghostfleet-cli install\`; a re-run rewrites it.
 {
 \tadmin off
 \tpersist_config off
-}
+${servers}}
 
 ${domain} {
-${tls}\treverse_proxy 127.0.0.1:${TEAM_PORT} {
-\t\theader_up X-Forwarded-For {remote_host}
-\t}
-}
+${tls}${upstream}}
 `;
 }
 

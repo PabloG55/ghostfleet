@@ -245,7 +245,11 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
 The Team server's own rules do not change: one company per process, loopback bind behind Caddy,
 the Host check (the public name is in `GFW_HOSTS`), `X-GFW` on every write, an audit row per write.
 Behind HTTPS the cookie also gets `Secure`. The client address used for sign-in limits is
-`X-Forwarded-For` only when the request came from loopback and `GFW_TRUST_PROXY=1`.
+`X-Forwarded-For` only when the request came from loopback and `GFW_TRUST_PROXY=1`, and then only
+its last hop, the address Caddy saw. When another proxy of the company's sits in front of Caddy
+(`--trusted-proxies` at install, `GFW_TRUSTED_PROXIES` in `team.env`), Caddy keeps the header a
+listed proxy sent, and the server reads it right to left, stepping over each listed proxy, to
+the first address that is not one. Unlisted, everyone behind that proxy shares one sign-in limit.
 
 ### 5. People come and go
 
@@ -380,6 +384,11 @@ It asks for the name people will use (`ghosts.acme.example`) and how to get its 
 - **public**: the name points at this VM and ports 80 and 443 are open; Caddy gets the
   certificate on its own;
 - **private**: the company's own CA; give the certificate and key files (`--cert`, `--key`).
+
+Only if another proxy of yours sits in front of the VM (a load balancer, the host's reverse
+proxy), name it with `--trusted-proxies 10.0.0.0/8,192.0.2.10` (addresses or CIDRs); otherwise
+every sign-in seems to come from that proxy and shares one limit. Nobody else's
+`X-Forwarded-For` is believed, and `--trusted-proxies none` takes the setting out.
 
 At the end it prints the first admin's invite link, once. Open it, create a passkey, and invite
 the rest from Administration → Users.
