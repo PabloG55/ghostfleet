@@ -64,13 +64,22 @@ test('a toast stacks above the composer', { timeout: 120000 }, async (t) => {
   // More, Schedule a message, In 30 min: the session page's own way to a toast
   const schedule = async () => {
     await click('.menu-wrap > .btn');
-    await click('.menu-wrap .menu > button:nth-child(2)');
+    // by its words: the menu's rows come and go (Details, Switch agent, Voice mode, a label), and
+    // the position this was written against was the second until a row was added above it
+    await until('the Schedule row', () => {
+      for (const x of document.querySelectorAll('#t-sched')) x.removeAttribute('id');
+      const row = [...document.querySelectorAll('.menu-wrap .menu > button')].find(x => /^\s*Schedule a message/.test(x.textContent));
+      row?.setAttribute('id', 't-sched');
+      return !!row;
+    });
+    await click('#t-sched');
     await click('.modal .quick .btn');
     await until('a toast', () => !!document.querySelector('.toast'));
   };
   const gone = () => until('the toasts to go', () => !document.querySelector('.toast'));
 
-  await go('/p/acme-web/s/stripe-billing', '.composer');
+  // a session that is working: one that needs the owner opens its request sheet over the page by itself
+  await go('/p/acme-web/s/onboarding', '.composer');
   await schedule();
   assert.deepEqual(await overlaps(), [], 'a session page, 1280 wide');
   await gone();

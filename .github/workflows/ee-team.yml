@@ -1,0 +1,74 @@
+name: ee-team
+
+# THE TEAM TIER'S TESTS, ON EVERY GHOSTS PR. ee/team/test is the browser app's own suite (access,
+# spaces, connect-claude, company key, fleet security, the screens), and test.yml's `./test/run.sh`
+# does not run it: nothing installed ee/team's packages or called those files, and a worker's
+# worktree has no ee/team/node_modules either. So a change to web/ui, which the Team app draws
+# its screens from, merged with that suite last run on whoever remembered to. One merge moved the
+# first page to a sea and left ten of these tests waiting for elements that were gone.
+#
+# NO PATH FILTER, deliberately. The breakage this leg exists to catch is a Ghosts PR changing
+# code under lib/ or web/ that the Team server and its screens import; a filter on ee/ would
+# have skipped exactly that PR.
+#
+# NOT A REQUIRED CHECK YET: the owner decides that. It reports on the PR and on the branch.
+on:
+  push:
+    branches: [feat/agents-mode]
+  # `edited` is left out for the reason test.yml gives: a body edit must not start a second run.
+  pull_request:
+    branches: [feat/agents-mode]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  team:
+    name: team (ubuntu-latest)
+    runs-on: ubuntu-latest
+    # About three minutes when green. A hung Chrome would otherwise sit on the runner's 6 h default.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ee/team
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same Node as test.yml, and the oldest one the package supports on purpose: the test
+      # helpers keep a node 20 path (module.register) beside the newer one (registerHooks).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # pnpm 11, which pnpm-workspace.yaml's `allowBuilds` is written for. It wants a newer node
+      # than the one above, so it is the standalone build that carries its own.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+          standalone: true
+
+      - name: Versions
+        run: |
+          node --version
+          pnpm --version
+          # the browser tests skip, not fail, without Chrome; this line fails the job instead
+          google-chrome --version
+
+      # THE ROOT'S PACKAGES TOO. Some Team tests import the repo's own test helpers (the phone
+      # screens' fixture builds with vite), and those resolve their packages from the root, not from
+      # ee/team. A worktree hides this: it links the root's node_modules in, a clean checkout has none.
+      - name: Install (repo root)
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The screens are served from web/dist, and the tests that read the built bundle or drive a
+      # browser against it fail without it. A build step, but not a change to web/.
+      - name: Build
+        run: pnpm build
+
+      - name: Tests
+        run: scripts/test-ci.sh

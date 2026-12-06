@@ -1,4 +1,4 @@
-// A ship says who it is. Every ship that stands for a session (the home board's, the live map's)
+// A ship says who it is. Every ship that stands for a session (the home sea's, the live map's)
 // said so in a native title only: drawn by the OS a second late, unstyled, never on a touch
 // screen and never in a screenshot, and it did not say which agent the ship was. These drive the
 // real pointer, keyboard and finger through the DevTools protocol and read the card that answers
@@ -24,6 +24,26 @@ const MAP = [
   ['off', 'billing-svc', 'master', 'lead', 'Paused'],
 ];
 const homeShip = (p, n) => `a.fboat[href="#/p/${p}/s/${n}"]`;
+// On the home sea a boat takes the pointer and the Tab key only up close: from the whole sea it is
+// pointer-events: none, so the camera has to be flown to the fleet first, the way a person does it
+// (a tap on its flag), and a ship of another fleet means backing out to the sea and flying to that
+// one. The map has no camera: its ships are always there. `reach` is a no-op when the camera is at
+// the fleet already.
+const reach = async (b, project) => {
+  const at = () => b.evaluate((p) => {
+    const m = document.querySelector('.sea-map');
+    return !!m && m.classList.contains('near') && document.querySelector('.sea-flag[aria-current=location]')?.dataset.project === p;
+  }, project);
+  if (await at()) return;
+  if (await b.evaluate(() => !!document.querySelector('.sea-map.near'))) {
+    await b.evaluate(() => document.querySelector('.sea-back')?.click());
+    for (let i = 0; i < 50 && !(await b.evaluate(() => !!document.querySelector('.sea-map.far'))); i++) await sleep(100);
+  }
+  await b.evaluate((p) => document.querySelector(`.sea-flag[data-project="${p}"]`)?.click(), project);
+  for (let i = 0; i < 50 && !(await at()); i++) await sleep(100);
+  await sleep(900);                                              // the flight's last frames: a boat still moving is not where it was measured
+};
+const projectOf = (sel) => /\/p\/([^/"]+)\//.exec(sel)?.[1] || null;
 const mapShip = (p, n) => `.boat[data-boat="${p}/${n}"]`;
 
 // What the page knows: the card (what it says, row by row, and where it is), the ship, and when
@@ -131,11 +151,13 @@ test('desk 1440×900: hover, keyboard and Esc on every kind of ship, and the cli
   const centre = async (sel) => { const s = (await L(sel)).shipBox; return s && { x: (s.l + s.r) / 2, y: (s.t + s.b) / 2 }; };
   const move = (x, y) => b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   const away = () => move(4, 880);                                    // the sidebar's foot: no ship there
-  const hover = async (sel) => { const c = await centre(sel); if (c) await move(c.x, c.y); return c; };
+  let onSea = false;                                                 // set per screen below
+  const hover = async (sel) => { if (onSea) await reach(b, projectOf(sel)); const c = await centre(sel); if (c) await move(c.x, c.y); return c; };
   const cardFor = (who, project) => soon(async () => { const l = await L(null); return l.who === `${who} ${project}` && l.rows.length ? l : null; });
 
   for (const [screen, route, ready, kinds, shipOf] of [['home', '/', '.fboat', HOME, homeShip], ['map', '/map', '.ocean .boat', MAP, mapShip]]) {
     await go(route, ready);
+    onSea = screen === 'home';
     await b.evaluate(record);
     await away();
     await sleep(500);
@@ -164,7 +186,11 @@ test('desk 1440×900: hover, keyboard and Esc on every kind of ship, and the cli
     const swap = await b.evaluate(() => window.__tips.seen.findLast(s => s.who === 'stripe-billing acme-web'));
     want(swap && swap.after < 80, `${screen}: moving to the next ship swapped the card ${swap ? Math.round(swap.after) : '—'} ms later, not at once`);
 
-    // the model, when the grid has one; no row for what the grid does not have
+    // the model, when the grid has one; no row for what the grid does not have. From away: on the
+    // sea the open card of the ship below stands over this one (it takes the side that covers least),
+    // so a pointer stepping straight up from it lands on the card, not on the ship.
+    await away();
+    await sleep(700);
     await hover(shipOf('acme-web', 'onboarding'));
     const ob = await soon(async () => { const l = await L(null); return l.rows.some(r => r[0] === 'Agent' && r[1].includes(MODEL)) ? l : null; }, 3000);
     want(ob, `${screen}: the card does not show the model the grid gives (${JSON.stringify((await L(null)).rows)})`);
@@ -201,6 +227,7 @@ test('desk 1440×900: hover, keyboard and Esc on every kind of ship, and the cli
     // focus leaving closes it
     // acme-web has four ships on both screens: focus the first, and Tab walks the other three
     await away();
+    if (onSea) await reach(b, 'acme-web');
     await b.evaluate((s) => document.querySelector(s)?.focus(), screen === 'home' ? 'a.fboat[href^="#/p/acme-web/"]' : '.boat[data-boat^="acme-web/"]');
     await press('Tab');
     const f1 = await soon(async () => { const l = await L(null); const on = await b.evaluate(() => document.activeElement?.matches('.fboat, .boat')); return on && l.open ? l : null; }, 2000);
@@ -234,7 +261,9 @@ test('phone 390×844: a held finger shows the card and opens nothing; a tap stil
   const { b, go, ownerOf } = await setup(t, 'phone');
   const { problems, want } = checker('phone');
   const L = (sel) => b.evaluate(look, sel);
+  let onSea = false;
   const touch = async (sel, ms) => {
+    if (onSea) await reach(b, projectOf(sel));
     await b.evaluate((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), sel);
     await sleep(500);
     const s = (await L(sel)).shipBox;
@@ -254,6 +283,7 @@ test('phone 390×844: a held finger shows the card and opens nothing; a tap stil
 
   for (const [screen, route, ready, kinds, shipOf] of [['home', '/', '.fboat', HOME, homeShip], ['map', '/map', '.ocean .boat', MAP, mapShip]]) {
     await go(route, ready);
+    onSea = screen === 'home';
     await unrail();
     await b.evaluate(record);
     await sleep(500);

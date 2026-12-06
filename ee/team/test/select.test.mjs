@@ -122,12 +122,14 @@ test('the select answers the keyboard, and what it chooses is saved', { timeout:
 
 // ── the popover ────────────────────────────────────────────────────────────────────────────
 // Voice options used to open inline, a <details> that pushed the console down. Now it is a box
-// anchored to its button, and it closes every way an overlay here closes.
+// anchored to its button, and it closes every way an overlay here closes. It lives in the
+// assistant's panel, the one place the assistant is, opened from its row in the menu.
 test('Voice options opens beside its button, and closes on Esc, outside, the button and Tab', { timeout: 120000 }, async (t) => {
   if (!findChrome()) { t.skip('no Chrome on this machine to press the keys in'); return; }
-  const { b, press, click, until, go } = await browse(t);
-  const BTN = '.home-agent [aria-haspopup=dialog]';
-  await go('/', '.home-agent');
+  const { b, press, click, until, go, openAssistant } = await browse(t);
+  const BTN = '.assistant [aria-haspopup=dialog]';
+  await go('/', '.fboat');
+  await openAssistant();
   await until('the Voice options button', (s) => !!document.querySelector(s), BTN);
   const pop = () => b.evaluate((s) => {
     const btn = document.querySelector(s);
@@ -151,7 +153,7 @@ test('Voice options opens beside its button, and closes on Esc, outside, the but
   await click(BTN); await shut('the button again closes it');
 
   await click(BTN); assert.equal((await pop()).open, true);
-  await click('.home-agent-head h2'); await shut('a click outside closes it');
+  await click('.assistant .as-head'); await shut('a click outside closes it');
 
   await click(BTN); assert.equal((await pop()).open, true);
   await press('Escape'); await shut('Esc closes it');

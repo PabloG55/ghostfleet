@@ -15,7 +15,7 @@ import { browse } from './helpers/browse.mjs';
 import { sleep } from '../../../lib/browser.mjs';
 
 const SCREENS = [
-  ['home', '/', '.home-agent'],
+  ['home', '/', '.fboat'],
   ['session', '/p/acme-web/s/onboarding', '.sess-head'],
   ['project', '/p/acme-web', '.card'],
   ['map', '/map', '.ocean .boat'],
@@ -71,7 +71,11 @@ function audit() {
     }
     return false;
   };
-  const isControl = (el) => el.matches(CONTROL) || window.__clicks(el);
+  // The conversation (.chat) carries one delegated click handler that only puts the keyboard away
+  // on a tap that is for nothing (session.jsx dropKeyboard); the container is not what a press is
+  // for, the messages and controls inside it are judged on their own. The sea's stage is dragged
+  // to pan, so it wears the grab hand, as anything dragged does.
+  const isControl = (el) => el.matches(CONTROL) || (window.__clicks(el) && !el.matches('.chat'));
   const out = { click: [], chrome: [], typed: [], controls: 0, texts: 0, inputs: 0 };
   const add = (list, s) => { if (!list.includes(s)) list.push(s); };
   for (const el of document.querySelectorAll('body *')) {
@@ -80,7 +84,7 @@ function audit() {
     if (isControl(el)) {
       out.controls++;
       const off = el.matches(':disabled, [aria-disabled=true]') || !!el.closest('fieldset:disabled');
-      const want = off ? ['not-allowed'] : el.matches('[draggable=true]') ? ['grab', 'grabbing'] : ['pointer'];
+      const want = off ? ['not-allowed'] : el.matches('[draggable=true], .sea-stage') ? ['grab', 'grabbing'] : ['pointer'];
       if (!want.includes(c)) add(out.click, `${name(el)} is "${c}", not "${want[0]}"${off ? ' (disabled)' : ''}`);
       continue;
     }
@@ -90,7 +94,10 @@ function audit() {
       if (c !== want) add(out.typed, `${name(el)} is "${c}", not "${want}"`);
       continue;
     }
-    // Words of its own, outside anything pressed, typed in or copied from: chrome.
+    // Words of its own, outside anything pressed, typed in or copied from: chrome. Not what is
+    // aria-hidden: the session header keeps a copy of its controls' words, drawn as nothing, only to
+    // reserve their room (session.jsx .acts-room), and a copy that is never seen has no cursor to judge.
+    if (el.closest('[aria-hidden=true]')) continue;
     const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
     if (!own || el.closest(`${CONTROL}, ${TYPED}`)) continue;
     let pressed = false;
@@ -118,7 +125,7 @@ function wordAt(sel) {
 }
 
 test('desk 1440×900: the arrow on chrome, the pointer on what takes a press, the I-beam where text is typed or copied', { timeout: 300000 }, async (t) => {
-  const { b, go, click, press } = await browse(t, { width: 1440, height: 900 });
+  const { b, go, click, press, openAssistant, closeAssistant } = await browse(t, { width: 1440, height: 900 });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: CLICKS });
   const problems = [];
   const want = (ok, msg) => { if (!ok) problems.push(msg); return ok; };
@@ -167,7 +174,7 @@ test('desk 1440×900: the arrow on chrome, the pointer on what takes a press, th
 
     if (screen === 'home') {
       // the owner's two: the usage meters and the person's row at the sidebar's foot
-      for (const s of ['.usage .usage-head', '.usage-acc', '.side-foot .grow', '.side-sec', '.main h1, .home-agent h2', '.lg']) {
+      for (const s of ['.usage .usage-head', '.usage-acc', '.side-foot .grow', '.side-sec']) {
         const c = await b.evaluate((x) => {
           const el = [...document.querySelectorAll(x)].find(e => e.getBoundingClientRect().width);
           if (!el) return null;
@@ -194,45 +201,12 @@ test('desk 1440×900: the arrow on chrome, the pointer on what takes a press, th
         await sleep(150);
         want(!(await selected()), `home: a drag down the sidebar selected ${JSON.stringify((await selected()).slice(0, 60))}`);
       }
-      // a field still types and selects inside a page that selects nothing
-      await click('.home-agent form input');
-      await b.call('Input.insertText', { text: 'check the payment tests' });
-      const f = await b.evaluate(() => { const r = document.querySelector('.home-agent form input').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
-      await dblclick(f);
-      const range = await b.evaluate(() => { const i = document.querySelector('.home-agent form input'); return i.selectionEnd - i.selectionStart; });
-      want(range > 0, 'home: a double-click in the assistant\'s field selects nothing in it');
-      // ...and said: what the person and the assistant said is copied from, on the card
-      await b.evaluate(() => document.querySelector('.home-agent form input').setSelectionRange(99, 99));
-      await press('Enter');
-      for (let i = 0; i < 50 && !(await b.evaluate(() => !!document.querySelector('.home-agent .as-feed .as-row.me'))); i++) await sleep(100);
-      await copyable('home, after a message');
-      // A lead's reply opens its session on a press, so it is one press target; the demo sends
-      // none in a test's time, so a row of each kind is put in the feed and read
-      const rows = await b.evaluate(() => {
-        const feed = document.querySelector('.home-agent .as-feed');
-        if (!feed) return null;
-        const out = {};
-        for (const cls of ['as-row ai go', 'as-row ai', 'as-row event go', 'as-row event bad']) {
-          const d = document.createElement('div'); d.className = cls; d.textContent = 'acme-web lead: the payment tests pass';
-          feed.append(d); const c = getComputedStyle(d); out[cls] = [c.cursor, c.userSelect]; d.remove();
-        }
-        return out;
-      });
-      if (want(rows, 'home: the card has no feed')) {
-        for (const cls of ['as-row ai go', 'as-row event go']) want(rows[cls][0] === 'pointer' && rows[cls][1] === 'none', `home: a feed row that opens its session (${cls}) is ${rows[cls].join(' / ')}, not pointer / none`);
-        for (const cls of ['as-row ai', 'as-row event bad']) want(rows[cls][1] !== 'none', `home: a feed row that opens nothing (${cls}) selects nothing`);
-        want(rows['as-row event bad'][0] !== 'pointer', 'home: an error in the feed, which opens nothing, shows the pointer');
-      }
-      // the "Talking to" label shows the pointer because a press on it is a press on the field
-      const open = () => b.evaluate(() => !!document.querySelector('.select-list'));
-      const lab = await b.evaluate(() => { const c = document.querySelector('.home-agent .talk-to [role=combobox]'), l = c && document.getElementById(c.getAttribute('aria-labelledby')); if (l) l.setAttribute('data-t', 'label'); return !!l; });
-      if (want(lab, 'home: the "Talking to" picker has no label')) {
-        await click('[data-t=label]');
-        want(await open(), 'home: a press on the "Talking to" label did not open its list');
-        await click('[data-t=label]');
-        want(!(await open()), 'home: a second press on the "Talking to" label left the list open');
-      }
-      // a ship's card, open: chrome, but the last thing the session said selects
+      // a ship's card, open: chrome, but the last thing the session said selects. On the sea a boat
+      // takes the pointer only up close (from the whole sea it is pointer-events: none), so the
+      // camera is flown to a fleet first, the way a person does it.
+      await click('.sea-flag');
+      for (let i = 0; i < 50 && !(await b.evaluate(() => !!document.querySelector('.sea-map.near a.fboat'))); i++) await sleep(100);
+      await sleep(800);
       const ship = await b.evaluate(() => { const r = [...document.querySelectorAll('a.fboat')].find(x => x.getBoundingClientRect().width)?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
       if (want(ship, 'home: no ship on the board to hover')) {
         await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: ship.x, y: ship.y });
@@ -245,10 +219,52 @@ test('desk 1440×900: the arrow on chrome, the pointer on what takes a press, th
         await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1430, y: 890 });
         await sleep(400);
       }
+      await click('.sea-back');                          // "All fleets": back out to the whole sea
+      for (let i = 0; i < 50 && !(await b.evaluate(() => !!document.querySelector('.sea-map.far'))); i++) await sleep(100);
+      // the assistant is the panel its menu row opens: a field still types and selects inside a page that selects nothing
+      await openAssistant();
+      await click('.assistant form input');
+      await b.call('Input.insertText', { text: 'check the payment tests' });
+      const f = await b.evaluate(() => { const r = document.querySelector('.assistant form input').getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
+      await dblclick(f);
+      const range = await b.evaluate(() => { const i = document.querySelector('.assistant form input'); return i.selectionEnd - i.selectionStart; });
+      want(range > 0, 'home: a double-click in the assistant\'s field selects nothing in it');
+      // ...and said: what the person and the assistant said is copied from, in the panel
+      await b.evaluate(() => document.querySelector('.assistant form input').setSelectionRange(99, 99));
+      await press('Enter');
+      for (let i = 0; i < 50 && !(await b.evaluate(() => !!document.querySelector('.assistant .as-feed .as-row.me'))); i++) await sleep(100);
+      await copyable('home, after a message');
+      // A lead's reply opens its session on a press, so it is one press target; the demo sends
+      // none in a test's time, so a row of each kind is put in the feed and read
+      const rows = await b.evaluate(() => {
+        const feed = document.querySelector('.assistant .as-feed');
+        if (!feed) return null;
+        const out = {};
+        for (const cls of ['as-row ai go', 'as-row ai', 'as-row event go', 'as-row event bad']) {
+          const d = document.createElement('div'); d.className = cls; d.textContent = 'acme-web lead: the payment tests pass';
+          feed.append(d); const c = getComputedStyle(d); out[cls] = [c.cursor, c.userSelect]; d.remove();
+        }
+        return out;
+      });
+      if (want(rows, 'home: the panel has no feed')) {
+        for (const cls of ['as-row ai go', 'as-row event go']) want(rows[cls][0] === 'pointer' && rows[cls][1] === 'none', `home: a feed row that opens its session (${cls}) is ${rows[cls].join(' / ')}, not pointer / none`);
+        for (const cls of ['as-row ai', 'as-row event bad']) want(rows[cls][1] !== 'none', `home: a feed row that opens nothing (${cls}) selects nothing`);
+        want(rows['as-row event bad'][0] !== 'pointer', 'home: an error in the feed, which opens nothing, shows the pointer');
+      }
+      // the "Talking to" label shows the pointer because a press on it is a press on the field
+      const open = () => b.evaluate(() => !!document.querySelector('.select-list'));
+      const lab = await b.evaluate(() => { const c = document.querySelector('.assistant .as-target [role=combobox]'), l = c && document.getElementById(c.getAttribute('aria-labelledby')); if (l) l.setAttribute('data-t', 'label'); return !!l; });
+      if (want(lab, 'home: the "Talking to" picker has no label')) {
+        await click('[data-t=label]');
+        want(await open(), 'home: a press on the "Talking to" label did not open its list');
+        await click('[data-t=label]');
+        want(!(await open()), 'home: a second press on the "Talking to" label left the list open');
+      }
       // an open list: its options take a press
-      await click('.home-agent .talk-to .select');
+      await click('.assistant .as-target .select');
       if (want(await b.evaluate(() => !!document.querySelector('.select-list [role=option]')), 'home: the "Talking to" list did not open')) await judge('home, "Talking to" open');
       await press('Escape');
+      await closeAssistant();
     }
 
     if (screen === 'session') {
