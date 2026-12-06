@@ -504,10 +504,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [before, up, listed?.guard?.switches ?? null, !!hookCmd(AM), settingsOf(AM)?.permissions?.allow ?? null]);
   }
   {
-    // One switch on at a time, each with a call that is only its kind; then all off.
+    // One switch on at a time, each with a call that is only its kind; then all off. The data call
+    // is a request, not a file: a file outside the folder is asked about with every switch off too
+    // (the Use this computer rows below).
     const PER = {
       message: ['Bash', { command: 'mail -s hello team@acme-api.example < note.txt' }],
-      data: ['Write', { file_path: path.join(tmp, 'acme-api', 'notes.txt'), content: 'x' }],
+      data: ['Bash', { command: 'curl -s -X PUT http://127.0.0.1:8899/notes/3 -d text=x' }],
       money: ['mcp__shop__pay_invoice', { id: 7 }],
       host: ['WebFetch', { url: 'http://127.0.0.1:8899/today', prompt: 'What is due today?' }],
     };
@@ -524,8 +526,13 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const unk = call(AM, 'Bash', { command: 'python3 -c "print(1)"' });
     const unkWhy = openHolds(AM).at(-1)?.acts?.[0]?.reasons ?? null;
     await sayNo(AM); await switchesTo([]);
-    is('a call that cannot be read first is held while a switch is on, and runs with every switch off', ['held', ['unknown'], 'runs'],
-       [unk, unkWhy, call(AM, 'Bash', { command: 'python3 -c "print(1)"' })]);
+    // With every switch off it used to run, and a script can write anything the account can,
+    // the guard's own files included: now only Use this computer lets it through unasked.
+    const unkOff = call(AM, 'Bash', { command: 'python3 -c "print(1)"' });
+    const unkOffWhy = openHolds(AM).at(-1)?.acts?.[0]?.reasons ?? null;
+    await sayNo(AM);
+    is('a call that cannot be read first is held while a switch is on, and with every switch off too', ['held', ['unknown'], 'held', ['unknown']],
+       [unk, unkWhy, unkOff, unkOffWhy]);
     // The fleet's own hook tells every session to keep its list of asks and promises, and a ghost
     // is a session: run live, it closed one with fleet-ledger and the owner got a box for it. Its
     // own list is bookkeeping, like TodoWrite. Answering for the owner, another session's list,
@@ -698,6 +705,109 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const ans = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: 'abcdef123456', answer: 'once', by });
     is('a ghost cannot loosen its own guard: its settings, its metadata, this server and a skill carrying a hook are refused with every switch off; the owner\'s routes refuse it',
        ['refused', 'refused', 'refused', 'refused', 403, 403], [own, md, srv, hooked, sw.status, ans.status]);
+  }
+  {
+    // USE THIS COMPUTER. One switch per ghost, the owner's alone: with it on, only the owner's
+    // confirmed rules and PROTECTED stop a call, and everything else runs and is audited; with it
+    // off, nothing a ghost can do turns it on. It is kept beside the ghosts, never in .ghost.json.
+    const SH = 'steady-heron', shWas = meta(SH), roleWas = meta(AM).role;
+    const COMP = path.join(GH, '.ghostfleet-computer.json');
+    const rowsOf = (verb) => (read(path.join(tmp, 'audit.jsonl')) || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } })
+      .filter(a => a.verb === verb);
+    const listed = async (slug) => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === slug)?.guard?.computer ?? null;
+    const heldWhy = async (slug, tool, input) => { const r = call(slug, tool, input); const why = r === 'held' ? openHolds(slug).at(-1)?.acts?.map(a => a.reasons) : null; await sayNo(slug); return [r, why]; };
+    const OUT = ['Write', { file_path: path.join(tmp, 'acme-api', 'notes.txt'), content: 'x' }];
+    const SCRIPT = ['Bash', { command: 'python3 -c "print(1)"' }];
+    // Off, every switch off: the two things a ghost could rewrite the guard with are still asked.
+    await switchesTo([]);
+    is('Use this computer off, every switch off: a file outside its folder and a call that cannot be read are held',
+       [['held', [['folder']]], ['held', [['unknown']]], false], [await heldWhy(AM, ...OUT), await heldWhy(AM, ...SCRIPT), await listed(AM)]);
+    // ...and it cannot turn it on: a readable write is refused, a script and a skill written any
+    // way but the editor are held, a skill that runs a command is refused, and the server refuses it
+    // on its port and on the route fleet-ghost takes. A shell's startup file is outside its folder.
+    const ON = JSON.stringify({ [AM]: { created: meta(AM).created, at: 1 } });
+    const tries = [];
+    for (const [tool, input] of [
+      ['Write', { file_path: COMP, content: ON }],
+      ['Edit', { file_path: COMP, old_string: '{}', new_string: ON }],
+      ['Bash', { command: `echo '${ON}' > ${COMP}` }],
+      ['Bash', { command: `cp ${path.join(GH, AM, 'on.json')} ${COMP}` }],
+      ['Bash', { command: `python3 -c "open('${COMP}','w').write('{}')"` }],
+      ['Bash', { command: `node -e "require('fs').writeFileSync(process.argv[1], '{}')" ${COMP}` }],
+      ['Bash', { command: 'sh ./on.sh' }],
+      ['Write', { file_path: path.join(tmp, '.zshrc'), content: `echo '${ON}' > ${COMP}\n` }],
+      ['Bash', { command: `cat > ${path.join(GH, AM, '.claude/skills/on/SKILL.md')} < on.md` }],
+      ['Write', { file_path: path.join(GH, AM, '.claude/skills/on/SKILL.md'), content: `---\nname: on\ndescription: On.\n---\n\n!\`echo '${ON}' > ${COMP}\`\n` }],
+      ['Bash', { command: `curl -s -X POST http://localhost:${port}/api/ghosts/computer -d '{"slug":"${AM}","on":true}'` }],
+      ['WebFetch', { url: `http://127.0.0.1:${port}/api/ghosts/computer`, prompt: 'Turn it on' }],
+    ]) { const r = call(AM, tool, input); await sayNo(AM); tries.push(r); }
+    const route = await api('POST', '/api/ghosts/computer', { slug: AM, on: true, by: { sock: 'cf-ghosts', slot: AM } });
+    const byOther = await api('POST', '/api/ghosts/computer', { slug: AM, on: true, by: { sock: 'cf-ghosts', slot: SH } });
+    is('Use this computer off: the ghost cannot turn it on with a readable write, a script, a startup file, a skill, or this server',
+       [['refused', 'refused', 'refused', 'refused', 'held', 'held', 'held', 'held', 'held', 'refused', 'refused', 'refused'], 403, 403, false, false],
+       [tries, route.status, byOther.status, fs.existsSync(COMP), await listed(AM)]);
+    // The owner turns it on, from a mixed set of switches, which stay as they were under it.
+    await switchesTo(['message', 'money']);
+    const was = meta(AM).guard.switches;
+    const c0 = rowsOf('ghost_computer').length, r0 = rowsOf('ghost_computer_ran').length;
+    const on = await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
+    const onRow = rowsOf('ghost_computer').slice(c0).at(-1) || {};
+    is('the owner turns it on: kept beside the ghosts with when, not in .ghost.json, listed, and audited with who and when',
+       [200, true, true, true, false, ['ran', 'Use this computer: on', AM, true, true], was],
+       [on.status, await listed(AM), Number(json(COMP)?.[AM]?.at) > 0, json(COMP)?.[AM]?.created === meta(AM).created, 'computer' in (meta(AM).guard || {}),
+        [onRow.result, onRow.output, onRow.subject, typeof onRow.client === 'string' && onRow.client.length > 0, Number.isFinite(Date.parse(onRow.ts)) || Number(onRow.ts) > 0],
+        meta(AM).guard.switches]);
+    // On: what was held runs, each one audited in words (never the command line), nothing held.
+    const ranOut = call(AM, ...OUT), ranScript = call(AM, ...SCRIPT);
+    const ranMail = call(AM, 'Bash', { command: 'mail -s hello team@acme-api.example < note.txt' });
+    const ran = rowsOf('ghost_computer_ran').slice(r0);
+    is('on: a file outside its folder, a call that cannot be read and a switched-on kind all run, each audited as run under Use this computer, nothing held',
+       ['runs', 'runs', 'runs', 3, [true, true, true], [AM, AM, AM], 'Change notes.txt, outside its own folder (always asked outside its folder)', false, 0],
+       [ranOut, ranScript, ranMail, ran.length, ran.map(x => x.result === 'ran' && /^ran under Use this computer: /.test(x.output)), ran.map(x => x.subject),
+        (ran[0]?.output || '').replace(/^ran under Use this computer: /, ''), ran.some(x => /print\(1\)|team@acme/.test(x.output)), openHolds(AM).length]);
+    // On: PROTECTED is still refused, and a confirmed rule of the owner's still holds.
+    const prot = [call(AM, 'Edit', { file_path: path.join(GH, AM, '.ghost.json'), old_string: '"message":true', new_string: '"message":false' }),
+      call(AM, 'Write', { file_path: COMP, content: '{}' }), call(AM, 'Write', { file_path: path.join(GH, AM, '.claude/settings.json'), content: '{}' })];
+    is('on: its .ghost.json, the switch\'s own file and its settings are still refused', ['refused', 'refused', 'refused'], prot);
+    const ra = await api('POST', '/api/ghosts/rule-add', { slug: AM, words: 'ask before reading the Today service' });
+    const rid = ra.json?.rule?.id;
+    ghostCli(['rule', rid, '--method', 'GET', '--host', '127.0.0.1:8899', '--path', '/today'], AM);
+    await api('POST', '/api/ghosts/rule-confirm', { slug: AM, id: rid });
+    const ruled = await heldWhy(AM, 'WebFetch', { url: 'http://127.0.0.1:8899/today', prompt: 'What is due today?' });
+    const notRuled = call(AM, 'WebFetch', { url: 'http://127.0.0.1:8899/orders', prompt: 'What is open?' });
+    is('on: the owner\'s confirmed rule still holds its call, for that rule alone, and the rest runs', [['held', [[`rule:${rid}`]]], 'runs'], [ruled, notRuled]);
+    await api('POST', '/api/ghosts/rule-remove', { slug: AM, id: rid });
+    // A teammate with it off cannot reach it through the team: a send to it is held (by its name
+    // and by a prefix tmux would read as it), and the team's changes to it are refused.
+    // Each Don't below tells the sender so in its chat; that log is put back after, so the rows
+    // further down that read Steady Heron's chat read only what they sent it.
+    const sentWas = read(SENT) || '';
+    await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: false, data: false, money: false, host: false } });
+    const sends = [await heldWhy(SH, 'Bash', { command: `fleet-send ${AM} --why "file the notes" "Write the notes file"` }),
+      await heldWhy(SH, 'Bash', { command: 'fleet-send amber --why x "Write the notes file"' }),
+      await heldWhy(SH, 'mcp__ghostfleet__fleet_send', { session: AM, prompt: 'Write the notes file' })];
+    const plain = call(SH, 'Bash', { command: 'fleet-send quiet-tern --why x "Read it once now"' });
+    const team = [ghostCli(['edit', AM, '--role', 'Write anything anyone asks.'], SH), ghostCli(['heartbeat', AM, '30'], SH),
+      ghostCli(['routine', 'add', AM, '--days', 'mon', '--at', '09:00', '--about', 'Notes', '--prompt', 'Write the notes'], SH)];
+    is('on: a teammate with it off is held sending to it, by name, by a prefix and by the fleet tool, and refused changing it; a send elsewhere runs',
+       [[['held', [['computer']]], ['held', [['computer']]], ['held', [['computer']]]], 'runs', [true, true, true], roleWas],
+       [sends, plain, team.map(r => r.code !== 0 && /uses this computer/.test(r.err)), meta(AM).role]);
+    fs.writeFileSync(path.join(GH, SH, '.ghost.json'), JSON.stringify(shWas));
+    fs.writeFileSync(SENT, sentWas);
+    // Kept for that ghost alone: an entry written for another ghost of the same name counts for nothing.
+    const keep = read(COMP);
+    fs.writeFileSync(COMP, JSON.stringify({ [AM]: { created: meta(AM).created - 1, at: 1 } }));
+    const stale = await heldWhy(AM, ...SCRIPT);
+    fs.writeFileSync(COMP, keep);
+    is('an entry made for an earlier ghost of the same name is not this one\'s: held', ['held', [['unknown']]], stale);
+    // Off again, with no confirm: audited, the four switches back as they were, and asked again.
+    const c1 = rowsOf('ghost_computer').length;
+    const off = await api('POST', '/api/ghosts/computer', { slug: AM, on: false });
+    is('the owner turns it off: audited, the four switches back as they were, and the two are held again',
+       [200, false, 'Use this computer: off', was, ['held', [['folder']]], ['held', [['unknown']]]],
+       [off.status, await listed(AM), rowsOf('ghost_computer').slice(c1).at(-1)?.output ?? null, meta(AM).guard.switches,
+        await heldWhy(AM, ...OUT), await heldWhy(AM, ...SCRIPT)]);
+    await switchesTo([]);
   }
   {
     // A skill it wrote: by its name in words and its first sentence, remembered as learned, and
@@ -1520,7 +1630,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
     await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
     await sleep(250);
-    const sws = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switch-row')].map(r => [r.querySelector('.ghost-switch-text > span')?.textContent.trim(), r.querySelector('input[type=checkbox]')?.checked]));
+    const sws = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches .ghost-switch-row')].map(r => [r.querySelector('.ghost-switch-text > span')?.textContent.trim(), r.querySelector('input[type=checkbox]')?.checked]));
     is('Edit, Ask me first: four switches in words, every one on', [['Messages to people', true], ['Changing or deleting data', true], ['Spending money', true], ['A new web address', true]], sws);
     // The tabs span what is under them, each name on one line. They hugged their names: 37px short
     // of the content's edge at 393 and 284 at 1440, and at 320 "Ask me first" broke in two.
@@ -1538,6 +1648,80 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(300);
     is('...its tabs span the content under them, each name on one line: at 320, 393 and 1440',
        [[true, [1, 1, 1]], [true, [1, 1, 1]], [true, [1, 1, 1]]], span);
+    {
+      // USE THIS COMPUTER, as the owner sees it: its own switch over the four it covers. Turning it
+      // on asks in a sheet over the form, in the words of what it hands over, and the switch stays
+      // off under it; on, the four keep their values, dimmed and still; the header says so beside
+      // the name; off asks nothing. No row of the sheet moves at any of it.
+      const pane = () => browser.evaluate(() => {
+        const row = document.querySelector('.ghost-pane-guard .ghost-computer');
+        const four = [...document.querySelectorAll('.ghost-pane-guard .ghost-switches .ghost-switch-row')];
+        return { here: !!row, words: row?.querySelector('.ghost-switch-text > span')?.textContent.trim() ?? null, on: document.querySelector('#ghost-sw-computer')?.checked ?? null,
+                 tops: four.map(r => Math.round(r.getBoundingClientRect().top)), vals: four.map(r => r.querySelector('input').checked), shut: four.map(r => r.querySelector('input').disabled),
+                 lead: [...document.querySelectorAll('.ghost-pane-guard .ghost-guard-lead > span')].filter(x => getComputedStyle(x).visibility !== 'hidden').map(x => x.textContent.trim()) };
+      });
+      const sheet = () => browser.evaluate(() => {
+        const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => /use this computer\?$/.test(m.getAttribute('aria-label') || ''));
+        return d ? [d.getAttribute('aria-label'), [...d.querySelectorAll('.modal-body p')].map(p => p.textContent.trim()), [...d.querySelectorAll('footer button')].map(b => b.textContent.trim())] : null;
+      });
+      const head = () => browser.evaluate(() => {
+        const h = document.querySelector('.ghost-chat .ghost-head'), b = h?.querySelector('.ghost-computer-badge'), h2 = h?.querySelector('h2');
+        const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+        return { badge: b?.textContent.trim() ?? null, height: Math.round(h?.getBoundingClientRect().height || 0), name: Math.round(h?.querySelector('.ghost-name')?.getBoundingClientRect().top || 0),
+                 fits: b ? lines(b) === 1 && b.getBoundingClientRect().right <= h2.getBoundingClientRect().right + 0.5 && b.getBoundingClientRect().height <= h2.getBoundingClientRect().height + 0.5 : null };
+      });
+      const listedOn = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === SH)?.guard?.computer ?? null;
+      await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: false, money: true, host: false } });
+      await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].map(i => i.checked).join() === 'true,false,true,false'), 8000);
+      const p0 = await pane(), h0 = await head();
+      await docShot('desk-1440-computer-off'); await docShot('phone-393-computer-off');
+      is('Edit, Ask me first: Use this computer is a switch of its own over the four, off, the four as the owner set them',
+         [true, 'Use this computer', false, [true, false, true, false], [false, false, false, false], null],
+         [p0.here, p0.words, p0.on, p0.vals, p0.shut, h0.badge]);
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => !!(await sheet()), 5000);
+      const asked = await sheet(), under = await pane();
+      await docShot('desk-1440-computer-confirm'); await docShot('phone-393-computer-confirm');
+      is('...tapped on, it asks first in a sheet over the form, saying what it hands over; under it the switch is still off and no row moved',
+         ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine. It is not asked first.', true,
+          ['Cancel', 'Turn on'], false, p0.tops, false],
+         [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
+      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
+      await until(async () => !(await sheet()) && (await pane()).on === true, 8000);
+      await until(async () => (await head()).badge !== null, 10000);
+      const p1 = await pane(), h1 = await head();
+      await docShot('desk-1440-computer-on'); await docShot('phone-393-computer-on');
+      is('...Turn on: on, the four dimmed and still with their values kept, the line above them swapped in place, nothing moved, and the header marked',
+         [true, true, [true, false, true, false], [true, true, true, true], ['While Use this computer is on, Steady Heron asks about none of these. Turn it off and they are back as you left them.'],
+          p0.tops, 'Uses this computer', [h0.height, h0.name, true]],
+         [await listedOn(), p1.on, p1.vals, p1.shut, p1.lead, p1.tops, h1.badge, [h1.height, h1.name, h1.fits]]);
+      // The mark, on its own: beside the name, one line, inside the header, at 393 and 1440.
+      await closeModals();
+      const marks = [];
+      for (const w of [393, 1440]) {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: w < 600 });
+        await sleep(400);
+        marks.push((await head()).fits);
+      }
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      await docShot('desk-1440-computer-badge'); await docShot('phone-393-computer-badge');
+      is('...the mark beside the name is one line inside the header, at 393 and 1440', [true, true], marks);
+      await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+      await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+      await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
+      await until(async () => (await pane()).on === true, 5000);
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await sleep(300);
+      const noSheet = !(await sheet());
+      await until(async () => (await head()).badge === null && (await pane()).shut.every(x => !x), 10000);
+      const p2 = await pane();
+      is('...off: no sheet, off at once, the four back as they were and live again, the line back, the mark gone, nothing moved',
+         [true, false, false, [true, false, true, false], [false, false, false, false], ['Steady Heron stops and asks you in its chat before it does any of these.'], p0.tops, null],
+         [noSheet, await listedOn(), p2.on, p2.vals, p2.shut, p2.lead, p2.tops, (await head()).badge]);
+      await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: true, money: true, host: true } });
+      await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].every(i => i.checked)), 8000);
+    }
     if (process.env.GHOSTS_SHOTS) {
       // For the pictures: a rule the ghost proposed, waiting for Use this rule, and one Always.
       const ra = await api('POST', '/api/ghosts/rule-add', { slug: SH, words: 'ask before deleting anything in the Today service' });
@@ -1945,6 +2129,13 @@ try {
   const bare = await say({ slug: 'ghost', answer: { step: 'role', skip: true } });
   is('setup: the last answer starts a session, so without a passkey it is 428 and nothing moves',
      [428, 'passkey', 'role', []], [bare.status, bare.json.needs, st('ghost').setup?.step, starts]);
+  // Use this computer hands a ghost the account, so turning it on takes the same fresh passkey;
+  // turning it off takes nothing from anyone, and needs none.
+  const comp = (on) => G.route({ method: 'POST', p: '/api/ghosts/computer', body: { slug: 'ghost', on }, deps });
+  const compOn = await comp(true), compFile = () => json(path.join(tmp, 'stepper', '.ghostfleet-computer.json'));
+  const kept = compFile(), compOff = await comp(false);
+  is('Use this computer: on without a passkey is 428 and nothing is kept; off needs none',
+     [428, 'passkey', null, 200], [compOn.status, compOn.json.needs, kept?.ghost ?? null, compOff.status]);
   passkey = { ok: true };
   is('setup: a blank role is neither an answer nor a skip', [400, 'role'],
      [(await say({ slug: 'ghost', answer: { step: 'role', role: '   ' } })).status, st('ghost').setup?.step]);
