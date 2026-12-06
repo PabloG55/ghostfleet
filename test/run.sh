@@ -28228,6 +28228,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # The screens a wake can meet. Each is printed in one write, as a frame is drawn.
   cp "$ROOT/test/fixtures/claude-logged-out-resume-70col.txt"  "$HF/screens/footer70"
   cp "$ROOT/test/fixtures/claude-logged-out-resume-120col.txt" "$HF/screens/footer120"
+  # 2.1.336 says "run /login", in lower case, which the capitalised pattern let through: a fresh start
+  # at every width it was captured at, and its first-run picker, captured the same way. Less the
+  # blank rows under them (the probe's pane was 40 tall), which would scroll the prompt off this one.
+  wfcut() { awk 'NF { for (; n > 0; n--) print ""; print; next } { n++ }' "$ROOT/test/fixtures/$1" > "$HF/screens/$2"; }
+  for wfw in 40 56 80 120 200; do wfcut "claude-logged-out-start-${wfw}col.txt" "start$wfw"; done
+  wfcut claude-first-run-theme-40col.txt firstrun40
+  wfcut claude-first-run-theme-80col.txt firstrun80
   printf "  ctx:3%%  auto mode on\n" > "$HF/screens/ok"
   printf "\n Let's get started.\n\n Choose the text style that looks best with your terminal\n To change this later, run /theme\n\n ❯ 1. Dark mode ✔\n   2. Light mode\n" > "$HF/screens/onboard"
   printf "\n Do you trust the files in this folder?\n\n ❯ 1. Yes, proceed\n   2. No, exit\n" > "$HF/screens/trust"
@@ -28266,9 +28273,9 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "wake fail: a logged-in profile wakes as before" "0:yes:no" "$?:$(wfup):$(wfmk)"
 
   # ── logged out, and the probe did not say: the resumed pane's footer does ──
-  for wfw in 70 120; do
-    wfwake "footer$wfw" true
-    is "wake fail: a ready pane saying 'Not logged in' (${wfw} cols) fails" "1" "$?"
+  for wfw in footer70 footer120 start40 start56 start80 start120 start200; do
+    wfwake "$wfw" true
+    is "wake fail: a ready pane saying 'Not logged in' ($wfw) fails" "1" "$?"
     is "...at once, not at the timeout"               "yes" "$(wfat)"
     is "...saying the profile is logged out"          "yes" "$(wfyn grep -q 'is logged out: log in with' "$HF/out")"
     is "...its pane ended, and still asleep"          "no:yes" "$(wfup):$(wfmk)"
@@ -28283,6 +28290,8 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     is "...its pane ended, and still asleep"          "no:yes" "$(wfup):$(wfmk)"
   }
   wfdlg onboard "first-run setup screen" "has not finished first-run setup — run \`CLAUDE_CONFIG_DIR=.* claude\` once by hand"
+  wfdlg firstrun40 "first-run picker, captured at 40 cols" "has not finished first-run setup — run \`CLAUDE_CONFIG_DIR=.* claude\` once by hand"
+  wfdlg firstrun80 "first-run picker, captured at 80 cols" "has not finished first-run setup — run \`CLAUDE_CONFIG_DIR=.* claude\` once by hand"
   wfdlg trust   "folder-trust dialog"    "stalled on the folder-trust dialog for .*wt — trust it once by hand"
   wfdlg login   "login method picker"    "is logged out: log in with \`CLAUDE_CONFIG_DIR=.* claude\` then /login"
   wfdlg bypass  "bypass-permissions acceptance" "has not accepted bypass-permissions mode"

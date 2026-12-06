@@ -1413,12 +1413,15 @@ dialog_on_screen() {   # pane config-dir cwd -> the reason, or nothing
 # ...and once the prompt IS drawn, only what is under it. A logged-out claude resumes, draws a
 # ready prompt and says so in the footer alone (test/fixtures/claude-logged-out-resume-*), which
 # wraps onto a line of its own when the pane is narrow — so the footer is every line after the
-# composer's last rule, not a fixed count of lines.
+# composer's last rule, not a fixed count of lines. The case is no part of it: 2.1.321 says "Run
+# /login" and 2.1.336 "run /login" (claude-logged-out-start-*), and the capitalised pattern let
+# every wake into a signed-out 2.1.336 report success. lib/account-login-shape.mjs's
+# LOGGED_OUT_FOOTER is the same pattern, for the same lines.
 logged_out_footer() {   # pane config-dir -> the reason, or nothing
   [ "$LOGIN_CHECK" = 1 ] || return 0
   local foot
   foot="$(awk '/^─/ { f = ""; next } { f = f $0 "\n" } END { printf "%s", f }' <<< "$1")"
-  grep -qE 'Not logged in · (Please run|Run) /login' <<< "$foot" || return 0
+  grep -qiE '(^|[[:space:]])Not logged in · (Please )?run /login[[:space:]]*$' <<< "$foot" || return 0
   printf '%s is logged out: log in with `CLAUDE_CONFIG_DIR=%s claude` then /login' "$(profile_name "$2")" "$(tilde "$2")"
 }
 

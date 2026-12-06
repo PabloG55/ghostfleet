@@ -34,10 +34,20 @@ for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux']) fs.cpSync(path.j
 // trailing blank lines, which would scroll the prompt line off a 24-row pane), and no prompt —
 // until modes/<slug>.signed appears, when the screen clears and the composer is drawn, which is
 // what a sign-in finishing looks like from outside. `signin-exit` is one whose agent then exits,
-// so agent-here holds the pane with that screen still on it.
+// so agent-here holds the pane with that screen still on it. Two more, captured from claude 2.1.336
+// under a new, empty config dir: `firstrun`, the theme picker a machine where Claude never ran
+// opens on, with no prompt (claude-first-run-theme-80col.txt), and `loggedout`, one that finished
+// its first run and has no account, at a READY prompt whose footer alone says so
+// (claude-logged-out-start-80col.txt): its start succeeds.
 const rule = '─'.repeat(40);
-const SIGNIN = path.join(tmp, 'signin-screen.txt');
-fs.writeFileSync(SIGNIN, `${fs.readFileSync(path.join(root, 'test/fixtures/claude-account-login-80col.txt'), 'utf8').trimEnd()}\n`);
+const screen = (name, fixture) => {
+  const f = path.join(tmp, name);
+  fs.writeFileSync(f, `${fs.readFileSync(path.join(root, 'test/fixtures', fixture), 'utf8').trimEnd()}\n`);
+  return f;
+};
+const SIGNIN = screen('signin-screen.txt', 'claude-account-login-80col.txt');
+const FIRSTRUN = screen('firstrun-screen.txt', 'claude-first-run-theme-80col.txt');
+const LOGGEDOUT = screen('loggedout-screen.txt', 'claude-logged-out-start-80col.txt');
 fs.mkdirSync(MODES, { recursive: true });
 fs.writeFileSync(path.join(RT, 'bin/claude-here'), `#!/bin/sh
 printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_FRESH:-resume}" >> '${STARTS}'
@@ -45,8 +55,8 @@ printf '%s\\n' "$$" >> '${PIDS}'
 me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
-  signin|signin-exit)
-    cat '${SIGNIN}'
+  signin|signin-exit|firstrun|loggedout)
+    case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
     while [ ! -f '${MODES}/'"$me.signed" ]; do sleep 0.2; done
     printf '\\033[2J\\033[H' ;;
@@ -303,6 +313,70 @@ try {
      [409, true], await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: 'pale-finch' }, deps })
        .then(r => [r.status, /not signed in on this machine/.test(r.json.text || '')]));
   mode('pale-finch', null);
+
+  // ── A MACHINE WHERE CLAUDE NEVER RAN: its theme picker, before any sign-in ──
+  // What a fresh box shows first, and what a restart there came up on: no prompt, the whole wait,
+  // a strike, three strikes and a "crashed" card.
+  const FIRST = 'Claude first-run setup';
+  const needYous = (slug) => [...S.ghostSigninEvents(), ...S.ghostSigninEvents()].filter(e => e.session === slug).length;
+  const status = async (slug) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: {} })).json.ghosts.find(g => g.slug === slug)?.status;
+  const signed = async (slug, ok) => {
+    if (ok) fs.writeFileSync(path.join(MODES, `${slug}.signed`), ''); else fs.rmSync(path.join(MODES, `${slug}.signed`), { force: true });
+    for (let i = 0; i < 50 && ok && G.signinOnPane(t, slug); i++) await sleep(100);
+  };
+  await G.create({ name: 'Dune Lark', color: 'teal', role: 'Files the receipts' });
+  const larkStarts = () => startsOf('dune-lark').length;
+  mode('dune-lark', 'firstrun');
+  await goneBy('dune-lark');
+  const l0 = larkStarts();
+  is('a restart that comes up on the first-run picker is read as that, not as a failed restart',
+     [{ slug: 'dune-lark', signin: FIRST }], await keep3(700).then(() => keep3(6)));
+  is('...no strike, no crash', [0, null], [(meta('dune-lark')?.restarts || []).length, meta('dune-lark')?.crashed ?? null]);
+  is('...its session is left on the picker, where the setup is done', [true, FIRST], [sessions().includes('dune-lark'), G.signinOnPane(t, 'dune-lark')]);
+  is('...it is not started again', [[], [], 1], [await keep3(30), await keep3(600), larkStarts() - l0]);
+  is('...the roster says it needs a sign-in', 'signin', await status('dune-lark'));
+  is('...and fleet-serve says so once', 1, needYous('dune-lark'));
+  await signed('dune-lark', true);
+  is('set up and signed in, the keeper keeps it again', [{ slug: 'dune-lark', signedIn: true }], await keep3(5));
+  await signed('dune-lark', false);
+
+  // ── SIGNED OUT AT A READY PROMPT: the start succeeds, and the ghost can do nothing ──
+  mode('dune-lark', 'loggedout');
+  await goneBy('dune-lark');
+  const l1 = larkStarts();
+  is('a restart that comes up signed out at a ready prompt is read as needing a sign-in',
+     [{ slug: 'dune-lark', signin: 'Claude account sign-in' }], await keep3(700).then(() => keep3(6)));
+  is('...it is up, and not counted: no restart recorded, no crash', [true, 0, null],
+     [sessions().includes('dune-lark'), (meta('dune-lark')?.restarts || []).length, meta('dune-lark')?.crashed ?? null]);
+  is('...it is left up, where /login is typed, and not started again', [[], [], 1, true], [await keep3(30), await keep3(600), larkStarts() - l1, sessions().includes('dune-lark')]);
+  is('...the roster says it needs a sign-in, not that it is idle', 'signin', await status('dune-lark'));
+  is('...and fleet-serve says so once', 1, needYous('dune-lark'));
+  await signed('dune-lark', true);
+  is('signed in, its footer goes, and the keeper keeps it again', [{ slug: 'dune-lark', signedIn: true }], await keep3(5));
+  await signed('dune-lark', false);
+
+  // ── EVERY OTHER WAY IN: made, started by the owner, found running ──
+  mode('ash-wren', 'loggedout');
+  const wren = await G.create({ name: 'Ash Wren', color: 'teal', role: 'Reads the invoices' });
+  is('a ghost made where Claude is signed out starts, and is written down as needing a sign-in', [true, 'Claude account sign-in', 'signin'],
+     [wren.started, meta('ash-wren')?.signin?.why, await status('ash-wren')]);
+  mode('moss-kite', 'firstrun');
+  const kite = await G.create({ name: 'Moss Kite', color: 'teal', role: 'Waters the plants' });
+  is('a ghost made where Claude never ran does not start, and is written down as needing a sign-in, its picker kept',
+     [false, FIRST, 'signin', true], [kite.started, meta('moss-kite')?.signin?.why, await status('moss-kite'), sessions().includes('moss-kite')]);
+  is('...and the keeper does not restart it', [[], [], 1], [await keep3(700), await keep3(600), startsOf('moss-kite').length]);
+  await goneBy('ash-wren');
+  const own = await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: 'ash-wren' }, deps });
+  is('the owner\'s Start on a signed-out Claude starts it, and says it is not signed in', [200, true, 'Claude account sign-in'],
+     [own.status, /is up, but Claude is not signed in on this machine/.test(own.json.text || ''), meta('ash-wren')?.signin?.why]);
+  // Running, with nothing of ours that started it: a record saying it is stopped, no stop mark.
+  const wm = JSON.parse(fs.readFileSync(path.join(GH, 'ash-wren', '.ghost.json'), 'utf8'));
+  delete wm.signin; wm.run = { want: false, at: 1, by: 'stop' };
+  fs.writeFileSync(path.join(GH, 'ash-wren', '.ghost.json'), JSON.stringify(wm));
+  fs.rmSync(path.join(FLEET, `${SOCK}.ash-wren.stopped`), { force: true });
+  is('a ghost found running signed out, started some other way, is read once and written down', [{ slug: 'ash-wren', signin: 'Claude account sign-in' }], await keep3(5));
+  is('...and not read as one more time after that', [], await keep3(5));
+  for (const g of ['ash-wren', 'moss-kite']) mode(g, null);
   process.env.CLAUDE_FLEET_START_TIMEOUT = '20';
 
   // ── ONE SLOW START HOLDS UP NOBODY ──
