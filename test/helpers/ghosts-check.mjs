@@ -2070,6 +2070,20 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     // ghosts running" beside a ghost marked Working, for whatever is left of the window. Priming it
     // here makes every run take that path, rather than the runs where an earlier poll happened to.
     await api('GET', '/api/ghosts');
+    //   GHOSTS_ROSTER_STALE=1 starts the sessions just after the page's own poll has been answered,
+    // which is the order a slow runner fell into: the last read the page holds then lists every
+    // ghost with none running, the next is a whole poll (4 s) away, and the roster opens on it.
+    if (process.env.GHOSTS_ROSTER_STALE) {
+      const n0 = await browser.evaluate(() => {
+        if (window.__gfReads == null) {
+          window.__gfReads = 0;
+          const real = window.fetch;
+          window.fetch = (u, o) => real(u, o).then(r => { try { if (new URL(String(u?.url || u), location.href).pathname === '/api/ghosts') window.__gfReads++; } catch {} return r; });
+        }
+        return window.__gfReads;
+      });
+      await until(() => browser.evaluate((n) => window.__gfReads > n, n0), 8000);
+    }
     for (const g of ['steady-heron', 'amber-otter']) gt('new-session', '-d', '-s', g, 'sleep 900');
     const upPid = new Map((gt('list-panes', '-a', '-F', '#{session_name}\t#{pane_pid}').stdout || '').trim().split('\n').map(l => l.split('\t')).map(([n, p]) => [n, Number(p)]));
     memPs = `${upPid.get('steady-heron')} 1 557056\n${upPid.get('amber-otter')} 1 491520\n`;
@@ -2080,7 +2094,14 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       setMemory('linux-host');
       await closeModals();
       await browser.evaluate(() => { location.hash = '#/ghosts'; });
-      await until(async () => / left$/.test((await memAt()).line || '') && await browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3), 12000);
+      // THE WAIT IS FOR THE LINE THE ROW READS. The roster opens on the last read the page holds, and
+      // a poll answered between the ghosts coming back and their sessions starting is one that lists
+      // all three with none running: "No ghosts running · 19.9 GB left" under three rows, until the
+      // next poll 4 s on. A wait for any foot ending "left" took that read, so the row was red
+      // whenever a run's poll fell in that gap (twice in two on one CI runner; never on a local run,
+      // where the earlier rows put it 3.7 s away). It waits for the two the sessions make, the same 12 s,
+      // and says what the foot said when they do not come; the figures are still the row's to judge.
+      const came = await until(async () => /^2 ghosts use .* left$/.test((await memAt()).line || '') && await browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3), 12000);
       await atRest();
       const roomy = await memAt();
       await shot(`memory-room-${tag}`);
@@ -2090,7 +2111,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const full = await memAt();
       await shot(`memory-full-${tag}`);
       // Who uses it and how much, then what is left: "used" alone did not say whose.
-      is(`${tag}: the roster's foot says what the ghosts use and what is left, on one line`, ['2 ghosts use 1.0 GB · 19.9 GB left', true], [roomy.line, roomy.fits]);
+      is(`${tag}: the roster's foot says what the ghosts use and what is left, on one line`, ['2 ghosts use 1.0 GB · 19.9 GB left', true],
+         [came ? roomy.line : `no "2 ghosts use … left" within 12 s; the foot said ${JSON.stringify(roomy.line)}`, roomy.fits]);
       is(`${tag}: full, it says so in the same place, on one line`, ['Memory full · 2 ghosts use 1.0 GB', true, true], [full.line, full.fits, JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox)]);
       is(`${tag}: ...New ghost stays where it was, looks disabled and still takes a tap`, [null, 'true', false, true, '0.45'],
          [roomy.btn, full.btn, full.btnOff, JSON.stringify(full.btnBox) === JSON.stringify(roomy.btnBox), full.opacity]);
