@@ -3,6 +3,7 @@
   "peer": {
     "key": "vm",
     "label": "vm",
+    "as": "laptop",
     "last_seen_ago": 10800
   },
   "home": "/home/you",
@@ -48,6 +49,12 @@
       "at_ago": 9000
     }
   ],
+  "connect": {
+    "tokens": [
+      { "id": "tk_6be04d91c3a7f258", "client": "toolbox", "name": "Toolbox", "session": "invoices", "project": "billing-svc",
+        "created": "2026-11-30T08:15:00.000Z", "last_used": "2026-12-04T17:22:41.000Z", "expired": false }
+    ]
+  },
   "shots": [
     "2026-03-05_13-20-00",
     "2026-03-02_08-10-00"

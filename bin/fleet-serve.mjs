@@ -2692,11 +2692,12 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // against this host's own manifest — and it is serialized and audited here with the paired
 // host's label and the client it acted for, exactly as a paired send is.
 // Secret answers and deletion use their own memory-only route, never the verb audit path.
-// A connected app's three: a token minted for a session the owner picked on the other machine,
-// a revoke from its Settings, and the app's own request relayed with its bearer inside the
-// signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
+// A connected app's four: a token minted for a session the owner picked on the other machine,
+// a revoke from its Settings, its sign-in switch from its Settings (an ON only from a pairing this
+// host lets act on it, connectRoutes), and the app's own request relayed with its bearer inside
+// the signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
 const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
-                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop']);
+                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop']);
 // A SESSION'S TOOLS, FROM THE OTHER MACHINE (mcp/fleet-remote.mjs; the on-behalf name is
 // `agent:<socket>/<session>`, peers.mjs AGENT_OK). The owner's ask: the master on either machine
 // works the other. It is its OWN allowlist, not PAIR_VERBS widened, because the two answer
@@ -2730,7 +2731,7 @@ export function agentRefuses(method, p, body, peer) {
   }
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; and for a connected app, its registration, a token for a session the owner picked, a revoke, and the app\'s own requests';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -3614,17 +3615,50 @@ async function connectVia(req, res, url, ip, key, pathname) {
 // The owner's and the pairing's routes, behind the gate (a passkey session, or a signature).
 async function connectRoutes(req, res, p, url, body, ip, c) {
   const pair = !!req.client?.pair;
-  const PEER_ONLY = ['/api/connect/registry', '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop'];
+  const PEER_ONLY = ['/api/connect/registry', '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop', '/api/connect/signin-switch'];
   if (PEER_ONLY.includes(p) !== pair) return send(res, 403, { ok: false, text: pair ? `a paired host may not ask for ${p}` : `${p} is only for a paired host` });
   const who = req.client.id;
+  // ...with whether the asking machine may turn a sign-in switch on here (signin-switch below), so
+  // its Settings can say so before a tap rather than after one, and the key this machine knows it
+  // by, which is what the command that allows it names.
   if (p === '/api/connect/registry' && req.method === 'GET')
-    return send(res, 200, await connectRegistry({ sessions: url.searchParams.get('sessions') === '1', scope: peerScope(req) }));
+    return send(res, 200, { ...await connectRegistry({ sessions: url.searchParams.get('sessions') === '1', scope: peerScope(req) }),
+                            pairing: { agents: req.client.pair.agents === true, key: req.client.pair.key } });
   if (p === '/api/connect/mint' && req.method === 'POST')
     return appSend(res, await connectMint(body || {}, { scope: peerScope(req), who, ip }));
   if (p === '/api/connect/revoke' && req.method === 'POST') {
     const ok = connect.revokeToken(String(body?.id || ''));
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: String(body?.id || '-').slice(0, 40), result: ok ? 'ran' : 'refused', output: ok ? 'revoked from a paired host' : 'no such token' });
     return send(res, ok ? 200 : 404, { ok, ...(ok ? {} : { text: 'no such token here' }) });
+  }
+  // THE SIGN-IN SWITCH, FLIPPED FROM THE PAIRED MACHINE'S SETTINGS (docs/CONNECT.md §11). That
+  // machine checked a passkey touched for it before it sent this (the owner's route, above), and
+  // says so inside the signed body; this one cannot check it again, since a passkey is bound to the
+  // machine it was enrolled on. What this machine decides for itself is whether that pairing may
+  // act on it at all: an ON is taken only while this machine's record of the pairing has its
+  // agents switch on (`fleet-serve pair --agents on <key>`, run HERE, off by default), the same
+  // permission that lets that machine's fleet tools send and spawn here. OFF takes neither, as at
+  // the desk. Every answer is a row in this machine's audit chain, saying where the passkey was.
+  if (p === '/api/connect/signin-switch' && req.method === 'POST') {
+    const id = String(body?.id || ''), peer = req.client.pair;
+    if (typeof body?.on !== 'boolean') return send(res, 400, { ok: false, text: 'on is true or false' });
+    const row = { ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40),
+                  via: 'proxy', origin_host: peer.label, origin_client: req.client.onBehalf || 'host',
+                  ...(body.on && body.passkey?.checked === true ? { confirmed: `passkey@${peer.label}` } : {}) };
+    if (body.on) {
+      const cmd = `fleet-serve pair --agents on ${peer.key}`;
+      const why = peer.agents !== true
+        ? { needs: 'agents', cmd, text: `turning on a connected app's sign-in switch from '${peer.label}' is not allowed on '${P.selfLabel(peers())}': that pairing may read here, not act. To allow it, run on '${P.selfLabel(peers())}' (that machine): ${cmd}` }
+        : body.passkey?.checked !== true ? { needs: 'passkey', text: `an ON from '${peer.label}' says a passkey was touched for it there, and this one did not` } : null;
+      if (why) {
+        auditAppend({ ...row, result: 'refused', output: why.text });
+        return send(res, 403, { ok: false, ...why });
+      }
+    }
+    const r = connect.setSigninSwitch(id, body.on, { by: body.on ? `passkey@${peer.label}/${req.client.onBehalf || 'host'}` : who });
+    auditAppend({ ...row, result: r.ok ? 'ran' : 'refused', output: r.ok ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'}, from ${peer.label}` : r.text });
+    if (!r.ok) return send(res, r.code === 'one_app' ? 409 : 404, { ok: false, text: r.text, ...(r.other ? { other: r.other } : {}) });
+    return send(res, 200, { ok: true, approve_signin: r.approve_signin });
   }
   if (p === '/api/connect/hop' && req.method === 'POST') {
     const e = body || {};
@@ -3693,9 +3727,16 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     return send(res, 200, { ok: true, base_url: base,
       clients: hosts.flatMap(h => (h.reg?.clients || []).map(x => ({ id: x.id, name: x.name, host: h.label, host_key: h.key,
         ...(x.setup && base ? { setup: connect.redirectWith(x.setup, { base_url: base }) } : {}) }))),
+      // A token on a paired host says whether its switch can be turned on from here (`remote_switch`:
+      // `allowed`, `pairing` when that machine does not let this one act on it, with the command
+      // that would, or `update` when it runs a ghostfleet that does not say), so the row can show
+      // why before a tap and not only after one. Turning it off is never asked.
       tokens: hosts.flatMap(h => (h.reg?.tokens || []).map(t => ({ id: t.id, client: t.client, name: t.name, session: t.agent.session, project: t.agent.project,
         created: t.created, last_used: t.last_used, expired: t.expired, host: h.label, host_key: h.key,
-        ...(t.approve_signin ? { approve_signin: t.approve_signin } : {}) }))),
+        ...(t.approve_signin ? { approve_signin: t.approve_signin } : {}),
+        ...(h.key ? { remote_switch: !h.reg?.pairing ? 'update' : h.reg.pairing.agents === true ? 'allowed' : 'pairing',
+                      ...(h.reg?.pairing && h.reg.pairing.agents !== true && P.KEY_OK.test(String(h.reg.pairing.key || ''))
+                        ? { remote_cmd: `fleet-serve pair --agents on ${h.reg.pairing.key}` } : {}) } : {}) }))),
       offline: hosts.filter(h => h.offline).map(h => h.label) });
   }
   if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
@@ -3719,22 +3760,50 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
   // a passkey touched for it now: not the session's unlock, and not local trust either, so a
   // process at the desk that can reach the loopback cannot turn it on; at the desk the owner runs
   // `fleet-connect approve-signin`, which asks at the terminal. OFF takes nothing more: switching
-  // a permission off is never the direction that needs guarding. A token on THIS host only: the
-  // switch lives beside the token, and is set where the token is.
-  //   400, not 401, for a missing passkey: web/api.js reads a 401 as a dead session and locks.
+  // a permission off is never the direction that needs guarding.
+  //   A TOKEN ON A PAIRED HOST (`host`): the switch lives beside the token, so it is set there,
+  // and the flip crosses over the one signed hop Revoke uses (callPeer, on behalf of this client),
+  // never any other way. The passkey is checked HERE, before anything is sent: a passkey is bound
+  // to the machine it was enrolled on, so the other machine cannot check it, and an ON with no
+  // passkey must not leave this one. That machine then decides for itself (connectRoutes,
+  // /api/connect/signin-switch): an ON only from a pairing it lets act on it. Both ends audit.
+  //   400, not 401, for a missing passkey: web/api.js reads a 401 as a dead session and locks. For
+  // the same reason no answer the other machine gives is passed back as a 401.
   if (p === '/api/connect/apps/approve-signin' && req.method === 'POST') {
-    const id = String(body?.id || '');
-    if (body?.host) return send(res, 400, { ok: false, text: `that app is connected on another host: turn this on there, at its desk (fleet-connect approve-signin ${id.slice(0, 40)} on)` });
+    const id = String(body?.id || ''), key = String(body?.host || '');
     if (typeof body?.on !== 'boolean') return send(res, 400, { ok: false, text: 'on is true or false' });
+    const peer = key ? peers().peers.find(x => x.key === key) : null;
+    if (key && !peer) return send(res, 404, { ok: false, text: `no paired host '${key.slice(0, 24)}'` });
+    const row = { ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), ...(peer ? { via: 'proxy', host: peer.key } : {}) };
+    let a = null;
     if (body.on) {
-      const a = freshPasskey(req, loadConfig());
+      a = freshPasskey(req, loadConfig());
       if (!a || a.error) {
-        auditAppend({ ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), result: 'refused', output: a?.error || 'no passkey for it' });
+        auditAppend({ ...row, result: 'refused', output: a?.error || 'no passkey for it' });
         return send(res, 400, { ok: false, needs: 'passkey', text: a?.error || 'turning this on needs your passkey, touched for it now' });
       }
     }
+    if (peer) {
+      const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/signin-switch', onBehalf: P.CLIENT_OK.test(who) ? who : CONNECT_ON_BEHALF, timeout: 15000,
+                                       body: { id, on: body.on, ...(body.on ? { passkey: { checked: true, client: a.client } } : {}) } });
+      const there = r.json && typeof r.json === 'object' ? r.json : {};
+      // What the other machine said, as this machine says it: unreached, no longer paired, too
+      // old to take the flip, or its own refusal (the pairing, one app at a time, no such token).
+      const [status, out] = !r.status ? [502, { unreached: true, text: `${peer.label} did not answer — the switch is unchanged there` }]
+        : unpairedThere(r) ? [502, { unreached: true, text: `${peer.label} no longer accepts this pairing — the switch is unchanged there` }]
+        : r.status === 200 && there.ok ? [200, { approve_signin: there.approve_signin }]
+        : r.status === 403 && there.needs === 'agents' ? [403, { needs: 'agents', host: peer.label, cmd: String(there.cmd || '').slice(0, 120), text: String(there.text || '').slice(0, 400) }]
+        : r.status === 403 && typeof there.needs === 'string' ? [502, { text: String(there.text || `${peer.label} refused it`).slice(0, 400) }]
+        // A 403 that gives no reason is a machine that does not know the route: pairAllows refused it.
+        : r.status === 403 ? [502, { text: `${peer.label} runs a ghostfleet too old to take this switch from another machine — update it there` }]
+        : [404, 409].includes(r.status) ? [r.status, { text: String(there.text || 'no such token').slice(0, 400) }]
+        : [502, { text: `${peer.label} refused it (HTTP ${r.status}) — the switch is unchanged there` }];
+      auditAppend({ ...row, ...(body.on ? { confirmed: 'passkey' } : {}), result: status === 200 ? 'ran' : 'refused',
+                    output: status === 200 ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'} on ${peer.label}` : out.text });
+      return send(res, status, { ok: status === 200, ...out });
+    }
     const r = connect.setSigninSwitch(id, body.on, { by: body.on ? `passkey/${who}` : who });
-    auditAppend({ ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), ...(body.on ? { confirmed: 'passkey' } : {}),
+    auditAppend({ ...row, ...(body.on ? { confirmed: 'passkey' } : {}),
                   result: r.ok ? 'ran' : 'refused', output: r.ok ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'}` : r.text });
     if (!r.ok) return send(res, r.code === 'one_app' ? 409 : 404, { ok: false, text: r.text, ...(r.other ? { other: r.other } : {}) });
     return send(res, 200, { ok: true, approve_signin: r.approve_signin });
@@ -5431,9 +5500,11 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
                                            then shows the other's projects in its web client
   fleet-serve pair --agents on|off [<host>]
                                            let a paired machine's sessions send, interrupt and
-                                           spawn HERE through their fleet tools (off by default;
-                                           their reads need no switch). <host> may be left out
-                                           when there is only one pairing
+                                           spawn HERE through their fleet tools, and its Settings
+                                           turn on a connected app's sign-in switch here (off by
+                                           default; their reads, and turning a switch off, need
+                                           none). <host> may be left out when there is only one
+                                           pairing
   fleet-serve pairs                        the paired machines, when each was last heard from,
                                            and whether its sessions may act here
   fleet-serve unpair <host>                revoke a pairing, on both machines if the other answers
@@ -5681,7 +5752,7 @@ async function main() {
     auditAppend({ ts: now(), client: 'cli', ip: 'cli', verb: 'pair_agents', subject: peer.key, args: { agents: val }, result: 'ran',
                   output: `${said}${was === (val === 'on') ? ' (it already was)' : ''}` });
     console.log(`fleet-serve: ${said}${was === (val === 'on') ? ' (it already was)' : ''}.`);
-    if (val === 'on') console.log(`  Every such call is in this machine's audit log (fleet-serve audit) with the session that made it. Turn it off: fleet-serve pair --agents off ${peer.key}`);
+    if (val === 'on') console.log(`  Its Settings may also turn on a connected app's sign-in switch here, with a passkey touched for it there (docs/CONNECT.md §11).\n  Every such call is in this machine's audit log (fleet-serve audit) with the session or client that made it. Turn it off: fleet-serve pair --agents off ${peer.key}`);
     return;
   }
 

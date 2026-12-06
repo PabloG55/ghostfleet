@@ -69,6 +69,10 @@ const LS = {
   // The only way to see the paired screens without two fleet-serves — and the way the suite
   // looks at them.
   paired: 'gf.fixture.paired',
+  // 'on': that machine lets this one act on it (`fleet-serve pair --agents on`, run there), so a
+  // connected app's sign-in switch on it can be turned on from here. Absent: it does not, which
+  // is a real pairing's default.
+  pairAgents: 'gf.fixture.pairAgents',
   // '1': the fixture answers as the owner's own browser on this machine would be answered (a
   // direct localhost request), so a session's Details offers Refresh and Stop. Absent, it
   // answers as the phone is, with neither: the default, because a demo is mostly a phone.
@@ -1266,22 +1270,53 @@ async function connectFetch(path, { method = 'GET', body, assertion = null } = {
   if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
   slid(r);
   const j = await r.json().catch(() => null);
-  if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status });
+  // A refusal keeps what it says beyond its words (`needs`, and for a paired machine's sign-in
+  // switch the machine and the command that allows it), so a screen can answer it with a sheet.
+  if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status,
+    ...(j && typeof j.needs === 'string' ? { needs: j.needs } : {}), ...(j && typeof j.cmd === 'string' ? { cmd: j.cmd } : {}),
+    ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
   return j;
 }
 // The page's first question takes no session: is this app, with this redirect, registered.
 export const connectCheck = (search) => connectFetch(`/api/connect/check${search}`);
 export const connectAuthorize = (search) => connectFetch(`/api/connect/authorize${search}`);
 export const connectGrant = (body) => connectFetch('/api/connect/authorize', { method: 'POST', body });
+// As fixtures, fleet-serve's answer: this machine's apps, and with a paired machine (gf.fixture.paired)
+// that one's tokens after them, each saying whether its sign-in switch can be turned on from here
+// (gf.fixture.pairAgents), or the machine listed as not answering. A switch flipped here stays flipped.
+const fixtureActs = () => { try { return localStorage.getItem(LS.pairAgents) === 'on'; } catch { return false; } };
 export async function connectApps() {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
-  return fixture('connect-apps.json');
+  const j = await fixture('connect-apps.json');
+  const flipped = (t) => (overlay.signin.has(`${t.host_key}/${t.id}`)
+    ? { ...t, approve_signin: { ...(t.approve_signin || {}), on: overlay.signin.get(`${t.host_key}/${t.id}`) } } : t);
+  const pr = await pairedFixture();
+  if (!pr) return { ...j, tokens: j.tokens.map(flipped) };
+  if (pr.mode !== 'online') return { ...j, tokens: j.tokens.map(flipped), offline: [pr.peerLabel] };
+  const acts = fixtureActs();
+  const there = (pr.j.connect?.tokens || []).map(t => ({ ...t, host: pr.peerLabel, host_key: pr.j.peer.key,
+    remote_switch: acts ? 'allowed' : 'pairing', ...(acts ? {} : { remote_cmd: `fleet-serve pair --agents on ${pr.j.peer.as}` }) }));
+  return { ...j, tokens: [...j.tokens, ...there].map(flipped) };
 }
-// Whether this host answers that app's MCP sign-in prompt in its re-auth step (docs/CONNECT.md
-// §11). On takes a passkey touched for it; the server refuses it without one, local trust included.
-export async function connectApproveSignin(id, on, assertion = null) {
-  if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/approve-signin', { method: 'POST', body: { id, on }, assertion });
-  record('connect_approve_signin', { id, on }, 'ok (fixture — recorded, not executed)');
+// Whether that app's MCP sign-in prompt is answered in its re-auth step (docs/CONNECT.md §11),
+// on this host or, with `host`, on the paired one its token lives on. On takes a passkey touched
+// for it; the server refuses it without one, local trust included.
+//   As fixtures, the paired machine answers as fleet-serve relays it: not at all when it is asleep,
+// and with its refusal when it does not let this machine act on it.
+export async function connectApproveSignin(id, on, assertion = null, host = '') {
+  if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/approve-signin', { method: 'POST', body: { id, on, ...(host ? { host } : {}) }, assertion });
+  if (host) {
+    const pr = await pairedFixture();
+    if (!pr || pr.mode !== 'online' || pr.j.peer.key !== host)
+      throw Object.assign(new Error(`${pr ? pr.peerLabel : host} did not answer — the switch is unchanged there`), { status: 502 });
+    if (on && !fixtureActs()) {
+      const cmd = `fleet-serve pair --agents on ${pr.j.peer.as}`;
+      throw Object.assign(new Error(`turning on a connected app's sign-in switch from '${pr.label}' is not allowed on '${pr.peerLabel}': that pairing may read here, not act. To allow it, run on '${pr.peerLabel}' (that machine): ${cmd}`),
+        { status: 403, needs: 'agents', host: pr.peerLabel, cmd });
+    }
+  }
+  overlay.signin.set(`${host}/${id}`, on);
+  record('connect_approve_signin', { id, on, ...(host ? { host } : {}) }, 'ok (fixture — recorded, not executed)');
   return { ok: true };
 }
 export async function connectRevoke(id, host = '') {
@@ -1341,7 +1376,8 @@ export async function verb(tool, args, assertion = null) {
 // something behind.
 const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), queue: new Map(), replied: new Map(),
                   explain: new Map(), ledgerAnswered: new Set(), explainBusy: new Set(),
-                  shots: new Map(), unpaired: false, relabel: new Map(), woke: new Set(), agent: new Map(), switching: new Map() };
+                  shots: new Map(), unpaired: false, relabel: new Map(), woke: new Set(), agent: new Map(), switching: new Map(),
+                  signin: new Map() };
 // What each card's FIXTURE says it is, before any tap: a send to a session the shipped
 // fixture shows mid-turn is queued, as bin/fleet-send queues it — and keyed on the fixture
 // rather than on the overlay, so a send that merely set a card working does not start

@@ -37182,6 +37182,28 @@ else
   skip "connected apps: the picker's search" "node missing"
 fi
 
+group "connected apps: Settings' switch on a paired machine and the setup link, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # A token on a paired machine has its sign-in switch there. Where that machine lets this one act
+  # on it, the switch is a switch; where it does not, it is drawn off and dimmed, says why before a
+  # tap, and a tap opens a sheet with the command that allows it, run there. A refusal that comes
+  # back opens the same sheet, a machine that does not answer is a toast. And a setup link whose app
+  # never came up (the page did not hide) is answered with a sheet, while one that hid is not. Each
+  # client guard was taken out in turn and its rows watched red; the daemon's half is "authorize and
+  # token" above, whose pair run flips the same switch across two scratch servers.
+  CSS_="$(mktemp -d "$TEST_RUNS.$$.connect-settings.XXXXXX")"
+  node "$ROOT/test/helpers/connect-settings-check.mjs" > "$CSS_/rows" 2> "$CSS_/err"
+  is "connect settings: harness completed" "0" "$?"
+  is "connect settings: no harness errors" "" "$(cat "$CSS_/err")"
+  is "connect settings: assertions ran" "yes" "$([ -s "$CSS_/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$CSS_/rows"
+  rm -rf "$CSS_"
+else
+  skip "connected apps: Settings in a browser" "node missing"
+fi
+
 group "connected apps: authorize and token"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for CCMODE in authorize pair; do
@@ -37203,6 +37225,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for c in 'fleet-connect approve-signin k_0abc123 on' 'fleet-connect.mjs approve-signin k_0abc123 on # at the desk' \
            'cd /x && fleet-connect approve-signin k_0abc123 on' \
            'curl -s -X POST localhost:7420/api/connect/apps/approve-signin -d "{\"id\":\"k_0abc123\",\"on\":true}"' \
+           'curl -s -X POST localhost:7420/api/connect/signin-switch -d "{\"id\":\"k_0abc123\",\"on\":true}"' \
            'jq ".tokens[0].approve_signin={on:true}" t > ~/.config/ghostfleet/connect/tokens.json' \
            'cp /tmp/t.json ~/.config/ghostfleet/connect/tokens.json' "sed -i '' s/false/true/ ~/.config/ghostfleet/connect/tokens.json"; do
     sg "$c"; is "the guard refuses a session's: $c" "2" "$SGRC"
