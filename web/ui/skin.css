@@ -151,7 +151,7 @@ h1, .page-head h1 { font: 400 24px/1.2 var(--px); letter-spacing: 0; color: var(
 
 /* ── sidebar ────────────────────────────────────────── */
 .side { background: var(--gf-abyss); border-right: 1px solid var(--line); }
-.side > .brand { border-bottom: 1px dashed var(--line); padding-bottom: 14px; margin-bottom: 8px; }
+.side-mid > .brand { border-bottom: 1px dashed var(--line); padding-bottom: 14px; margin-bottom: 8px; }
 .nav { border-radius: 0; padding: .42em .6em; font-size: 13.5px; }
 .nav:hover { background: var(--panel); }
 .nav.on { background: var(--panel); box-shadow: inset 2px 0 0 var(--cyan); }
