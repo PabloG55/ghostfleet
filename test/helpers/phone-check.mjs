@@ -116,6 +116,16 @@ const until = async (fn, ...a) => {
   for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); }
   return null;
 };
+// A WAIT THAT MUST COME TRUE, SAYING WHAT IT WAITED FOR. `until` answers null on a timeout, and a
+// caller that goes on reads the page as if the wait had been met: after a reload that drew no top
+// bar in time, the row measuring the bar died on `null.querySelector` — a TypeError about an
+// element, 418 of 590 rows in, that named neither the wait nor the reload. Where the next line
+// needs what was waited for, wait with this.
+const mustUntil = async (what, fn, ...a) => {
+  const v = await until(fn, ...a);
+  if (!v) throw new Error(`waited 15 s for ${what}, and it never came`);
+  return v;
+};
 const texts = (sel) => b.evaluate((s) => [...document.querySelectorAll(s)].map(x => x.textContent.trim()), sel);
 const clickText = (sel, re) => b.evaluate((s, r) => {
   const x = [...document.querySelectorAll(s)].find(n => new RegExp(r, 'i').test(n.textContent));
@@ -1059,7 +1069,7 @@ try {
         await b.evaluate(() => location.reload());
         await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
         await clickText('.auth-card button', 'without a passkey|sin llave');
-        await until(() => !!document.querySelector('.topbar .brand'));
+        await mustUntil(`the top bar after the reload (${lang}, ${fx})`, () => !!document.querySelector('.topbar .brand'));
         await sleep(1200);
         seen.push(await b.evaluate(() => {
           const bar = document.querySelector('.topbar'), at = (e) => e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null;
@@ -1079,7 +1089,7 @@ try {
     await b.evaluate(() => location.reload());
     await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
     await clickText('.auth-card button', 'without a passkey|sin llave');
-    await until(() => !!document.querySelector('.topbar .brand'));
+    await mustUntil('the top bar after the language rows\' reload', () => !!document.querySelector('.topbar .brand'));
 
     // ── a page nobody is looking at asks nothing, and asks once when it is looked at again ──
     // REALLY hidden: a second tab is opened in front of this one, which is what the app switcher
