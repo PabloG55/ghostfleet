@@ -154,7 +154,7 @@ function namedUnder(dir, name) {
 // Things Alice's ghost has that must never reach Bob, each a word found nowhere else.
 const NEVER = { notes: 'NOTE-7f3a-ledger-of-alice', heartbeat: 'BEAT-91c2-check-the-queue', file: 'FILE-55e0-in-its-folder',
   login: 'LOGIN-c4d1-claude-credential', chat: 'CHAT-2b8e-what-was-said', secret: 'SECRET-a0f9-kept-in-the-store' };
-let s, prov, alice, bob, A, B, offer, copySlug;
+let s, prov, alice, bob, A, B, offer, copySlug, held;
 const RULE = 'a1b2c3d4e5', PROPOSED = 'b1b2b3b4b5', HTTP = 'c1c1c1c1c1', PROG = 'c2c2c2c2c2', TOOL = 'c3c3c3c3c3', HOST = 'c4c4c4c4c4';
 const write = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
 
@@ -223,6 +223,8 @@ test('an offer shows the teammate exactly what comes, by name, before anything i
   const inbox = await s.call('GET', '/api/share/offers', undefined, bob.login);
   assert.equal(inbox.body.incoming.length, 1);
   offer = inbox.body.incoming[0];
+  // What the Team server holds while the offer is open: the bundle itself, read for its shape below.
+  held = readJ(path.join(s.dir, 'offers.json')).offers.find(o => o.id === offer.id).bundle;
   assert.equal(offer.from.id, alice.id);
   assert.deepEqual(offer.what, w);
   assert.equal(JSON.stringify(inbox.body).includes('jq length'), false, 'the offer carries names, never the files');
@@ -260,19 +262,28 @@ test('nothing in "never moves" arrives', async () => {
   assert.equal(lines(path.join(B.home, 'audit.jsonl')).some(x => x.verb === 'ghost_share_out' || x.verb === 'ghost_new'), false);
 });
 
-test('both switches are off on the copy: it starts as a new ghost, with nothing the maker switched', async () => {
+test('nothing else of the maker\'s guard arrives: no Allow once, and no field the copy does not name', async () => {
   const b = metaOf(B, copySlug);
-  // The maker had turned two Ask-first switches off; a copy starts with every one on, as a new
-  // ghost does. "Use this computer" and "Use the screen" are not on this branch: a copy carries no
-  // field it does not name, so no switch of the maker's can arrive whatever it is called.
-  assert.ok(Object.values(NEW_SWITCHES).every(v => v === true), 'a new ghost asks first on every switch');
-  assert.deepEqual(b.guard.switches, NEW_SWITCHES, 'every switch is a new ghost\'s, not the maker\'s');
+  // "Use this computer" and "Use the screen" are not on this branch: a copy carries no field it does
+  // not name, so no switch of the maker's can arrive whatever it is called.
   assert.deepEqual(b.guard.once ?? [], [], 'no Allow once');
   const allowed = new Set(['name', 'slug', 'color', 'about', 'role', 'principal', 'created', 'madeBy', 'heartbeat', 'heartbeatId', 'routines', 'seq', 'guard', 'copiedFrom', 'run', 'skills']);
   assert.deepEqual(Object.keys(b).filter(k => !allowed.has(k)), [], 'a field the copy does not name');
+});
+
+test('the copy\'s four Ask-first switches are all on: set as a new ghost\'s, never copied from the maker', async () => {
+  // SET, NOT COPIED, and the fixture can tell the two apart: the maker turned two of the four off, so
+  // a copied switch would arrive off. All on only narrows what the copy may do without asking.
+  assert.deepEqual(metaOf(A, 'steady-heron').guard.switches, { message: false, data: true, money: false, host: true },
+    'the maker\'s own two stay off in the maker\'s space');
+  const bundleKeys = (x) => Object.keys(x).sort();
+  assert.deepEqual(bundleKeys(held), ['allows', 'ghost', 'routines', 'rules', 'skills', 'v'], 'the bundle has no place for a switch');
+  assert.equal(JSON.stringify(held).includes('"switches"'), false, 'no switch rides in it under another field');
+  const ALL_ON = { message: true, data: true, money: true, host: true };
+  assert.deepEqual(metaOf(B, copySlug).guard.switches, ALL_ON, 'every switch on, in the copy\'s own file');
+  assert.deepEqual(NEW_SWITCHES, ALL_ON, 'which is what a new ghost starts with');
   const view = await s.call('GET', '/api/ghosts', undefined, bob.login);
-  const row = view.body.ghosts.find(x => x.slug === copySlug);
-  assert.deepEqual(row.guard.switches, { message: true, data: true, money: true, host: true });
+  assert.deepEqual(view.body.ghosts.find(x => x.slug === copySlug).guard.switches, ALL_ON, '...and what the copy\'s Edit reads');
 });
 
 test('copied rules are marked from the maker, and the copy records who and when', async () => {
