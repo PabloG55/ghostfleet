@@ -1581,7 +1581,7 @@ var en_default = {
 	"ghosts.host.offline": "offline · last seen {ago}",
 	"ghosts.host.where": "Where it runs",
 	"ghosts.host.make": "Make it",
-	"ghosts.host.settings": "{name} runs on {host}. You can talk to it here, start it, stop its turn and answer what it asks. Its name and colour, Ask me first, Use this computer, its rules, its skills, its routines and removing it stay with {host}, so nothing on this machine can widen what it may do.",
+	"ghosts.host.settings": "{name} runs on {host}. You can talk to it here, start it, stop its turn and answer what it asks. Its name and colour, Ask me first, Use this computer, Use the screen, its rules, its skills, its routines and removing it stay with {host}, so nothing on this machine can widen what it may do.",
 	"ghosts.host.changeThere": "Change this on {host}.",
 	"ghosts.host.away": "{name} runs on {host}, which is not answering.",
 	"ghosts.intro.hi": "Hi, I'm {name}. Want to call me something else?",
@@ -1645,6 +1645,24 @@ var en_default = {
 	"ghosts.computer.yes": "Turn on",
 	"ghosts.computer.onDone": "{name} uses this computer",
 	"ghosts.computer.offDone": "{name} asks first again",
+	"ghosts.screen": "Use the screen",
+	"ghosts.screen.hint": "Clicks and types in Windows apps on this PC, as you would, while Use this computer is on. Only you can turn it on.",
+	"ghosts.screen.title": "Let {name} use the screen?",
+	"ghosts.screen.body": "{name} can see this PC's screen and click and type in its apps, as you would.",
+	"ghosts.screen.holds": "A banner says so while it does, and moving the mouse stops it. It asks you first before anything that issues, sends, deletes or voids, and before pressing something it cannot read.",
+	"ghosts.screen.kept": "What it types is recorded, except into a password field. It gets the screen at its next start. Turn it off here at any time.",
+	"ghosts.screen.yes": "Turn on",
+	"ghosts.screen.onDone": "{name} can use the screen from its next start",
+	"ghosts.screen.offDone": "{name} no longer uses the screen",
+	"ghosts.screen.notWindows.title": "No Windows screen here",
+	"ghosts.screen.notWindows.body": "{name} can use the screen of a Windows PC when it runs on that PC, in WSL. This machine is not one.",
+	"ghosts.screen.notWindows.do": "To use it, install ghostfleet in WSL on the Windows PC and make the ghost there.",
+	"ghosts.screen.noPowershell.title": "Windows can't be reached from WSL",
+	"ghosts.screen.noPowershell.body": "This is WSL, but it can't start Windows PowerShell, so {name} can't see or touch the screen.",
+	"ghosts.screen.noPowershell.do": "Check that WSL interop is on, restart WSL with wsl --shutdown, and open Ghosts again.",
+	"ghosts.screen.needsComputer.title": "Turn on Use this computer first",
+	"ghosts.screen.needsComputer.body": "Use the screen hands {name} your mouse and keyboard, so it works only while Use this computer is on.",
+	"ghosts.screen.needsComputer.do": "Turn that on, then this.",
 	"ghosts.rule.title": "Your own rules",
 	"ghosts.rule.words": "“{words}”",
 	"ghosts.rule.writing": "{name} is writing the exact rule…",
@@ -1706,6 +1724,14 @@ var en_default = {
 	"ghosts.every.day": "day",
 	"ghosts.every.days": "{n} days",
 	"ghosts.edit": "Edit",
+	"ghosts.hold.screen.click": "Click {what} in {where}",
+	"ghosts.hold.screen.clickHere": "Click {what}",
+	"ghosts.hold.screen.press": "Press {key} in {what}",
+	"ghosts.hold.screen.type": "Type into {what}",
+	"ghosts.hold.screen.noName": "something with no name",
+	"ghosts.allow.screen": "Click {what} in {app}",
+	"ghosts.why.issue": "Issues, authorizes or sends",
+	"ghosts.why.void": "Deletes, voids or cancels a record",
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
 	"ghosts.event.setUp": "{from} set up {to}",
@@ -2899,7 +2925,7 @@ var es_default = {
 	"ghosts.host.offline": "sin conexión · visto {ago}",
 	"ghosts.host.where": "Dónde corre",
 	"ghosts.host.make": "Crearlo",
-	"ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
+	"ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, Usar la pantalla, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
 	"ghosts.host.changeThere": "Cámbialo en {host}.",
 	"ghosts.host.away": "{name} corre en {host}, que no responde.",
 	"ghosts.intro.hi": "Hola, soy {name}. ¿Quieres llamarme de otra forma?",
@@ -2963,6 +2989,24 @@ var es_default = {
 	"ghosts.computer.yes": "Activar",
 	"ghosts.computer.onDone": "{name} usa esta computadora",
 	"ghosts.computer.offDone": "{name} vuelve a preguntar antes",
+	"ghosts.screen": "Usar la pantalla",
+	"ghosts.screen.hint": "Hace clic y escribe en las apps de Windows de esta PC, como tú, mientras Usar esta computadora esté activo. Solo tú puedes activarlo.",
+	"ghosts.screen.title": "¿Dejar que {name} use la pantalla?",
+	"ghosts.screen.body": "{name} podrá ver la pantalla de esta PC y hacer clic y escribir en sus apps, como tú.",
+	"ghosts.screen.holds": "Mientras lo hace, un aviso lo indica, y mover el mouse lo detiene. Te pregunta antes de cualquier cosa que emita, envíe, borre o anule, y antes de pulsar algo que no puede leer.",
+	"ghosts.screen.kept": "Lo que escribe queda registrado, salvo en un campo de contraseña. Tiene la pantalla desde su próximo inicio. Puedes desactivarlo aquí cuando quieras.",
+	"ghosts.screen.yes": "Activar",
+	"ghosts.screen.onDone": "{name} podrá usar la pantalla desde su próximo inicio",
+	"ghosts.screen.offDone": "{name} ya no usa la pantalla",
+	"ghosts.screen.notWindows.title": "Aquí no hay pantalla de Windows",
+	"ghosts.screen.notWindows.body": "{name} puede usar la pantalla de una PC con Windows cuando corre en esa PC, en WSL. Esta máquina no es una.",
+	"ghosts.screen.notWindows.do": "Para usarlo, instala ghostfleet en WSL en la PC con Windows y crea el ghost allí.",
+	"ghosts.screen.noPowershell.title": "No se puede llegar a Windows desde WSL",
+	"ghosts.screen.noPowershell.body": "Esto es WSL, pero no puede abrir Windows PowerShell, así que {name} no puede ver ni tocar la pantalla.",
+	"ghosts.screen.noPowershell.do": "Revisa que la interoperabilidad de WSL esté activa, reinicia WSL con wsl --shutdown y vuelve a abrir Ghosts.",
+	"ghosts.screen.needsComputer.title": "Primero activa Usar esta computadora",
+	"ghosts.screen.needsComputer.body": "Usar la pantalla le da a {name} tu mouse y tu teclado, así que solo funciona mientras Usar esta computadora esté activo.",
+	"ghosts.screen.needsComputer.do": "Actívalo y luego esto.",
 	"ghosts.rule.title": "Tus propias reglas",
 	"ghosts.rule.words": "“{words}”",
 	"ghosts.rule.writing": "{name} está escribiendo la regla exacta…",
@@ -3024,6 +3068,14 @@ var es_default = {
 	"ghosts.every.day": "día",
 	"ghosts.every.days": "{n} días",
 	"ghosts.edit": "Editar",
+	"ghosts.hold.screen.click": "Hacer clic en {what} en {where}",
+	"ghosts.hold.screen.clickHere": "Hacer clic en {what}",
+	"ghosts.hold.screen.press": "Pulsar {key} en {what}",
+	"ghosts.hold.screen.type": "Escribir en {what}",
+	"ghosts.hold.screen.noName": "algo sin nombre",
+	"ghosts.allow.screen": "Hacer clic en {what} en {app}",
+	"ghosts.why.issue": "Emite, autoriza o envía",
+	"ghosts.why.void": "Borra, anula o cancela un registro",
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
 	"ghosts.event.setUp": "{from} configuró a {to}",
@@ -18426,6 +18478,7 @@ function Ghosts({ id }) {
 				current: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug),
 				project: data?.project,
 				team: ghosts.filter((x) => !x.host_key),
+				here: data?.screen_here,
 				working: ghosts.find((x) => !x.host_key && x.slug === form.ghost.slug)?.status === "working",
 				onClose: () => setForm(null),
 				onDone: done,
@@ -19114,8 +19167,32 @@ var READS = /* @__PURE__ */ new Set([
 	"OPTIONS"
 ]);
 var where$1 = (a) => `${a.host || ""}${a.path || ""}`;
+var KEY_NAMES = {
+	enter: "Enter",
+	space: "Space",
+	delete: "Delete",
+	escape: "Esc",
+	tab: "Tab",
+	backspace: "Backspace"
+};
+var keyName = (k) => String(k || "").split("+").map((x) => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join("+");
+function screenWords(a) {
+	const n = a.name || a.help;
+	const what = n ? `“${n}”` : t("ghosts.hold.screen.noName");
+	const where = a.window || a.process || "";
+	if (a.action === "type" && a.key && a.key !== "typing") return t("ghosts.hold.screen.press", {
+		key: keyName(a.key),
+		what
+	});
+	if (a.action === "type") return t("ghosts.hold.screen.type", { what });
+	return where ? t("ghosts.hold.screen.click", {
+		what,
+		where
+	}) : t("ghosts.hold.screen.clickHere", { what });
+}
 function actWords(a) {
 	if (!a) return "";
+	if (a.kind === "screen") return screenWords(a);
 	if (a.kind === "http") return READS.has(a.method) ? t("ghosts.hold.open", { where: where$1(a) }) : t("ghosts.hold.send", {
 		method: a.method,
 		where: where$1(a)
@@ -19140,6 +19217,10 @@ function reasonWords(r, rules = []) {
 	return t(`ghosts.why.${r}`);
 }
 function allowWords(x) {
+	if (x.kind === "screen") return t("ghosts.allow.screen", {
+		what: `“${x.name}”`,
+		app: x.process
+	});
 	if (x.kind === "http") return actWords(x);
 	if (x.kind === "host") return t("ghosts.allow.host", { host: x.host });
 	if (x.kind === "call") return t("ghosts.allow.call", { what: x.label || t("ghosts.hold.aCommand") });
@@ -19231,7 +19312,7 @@ var TABS = [
 	"guard",
 	"routines"
 ];
-function GhostForm({ ghost, current, project, team = [], working = false, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, here, onClose, onDone, onChanged }) {
 	const fleet = useFleet();
 	const g = current || ghost;
 	const [name, setName] = d(ghost.name);
@@ -19329,6 +19410,33 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 			toast(x.message || String(x), "bad");
 		} finally {
 			setCompBusy(false);
+		}
+	};
+	const [scr, setScr] = d(null);
+	const [scrAsk, setScrAsk] = d(false);
+	const [scrWhy, setScrWhy] = d(false);
+	const [scrBusy, setScrBusy] = d(false);
+	h(() => {
+		setScr((c) => c === !!guard.usesScreen ? null : c);
+	}, [!!guard.usesScreen]);
+	const screen = scr === null ? !!guard.usesScreen : scr;
+	const scrBlock = here !== "ok" ? here === "no-powershell" ? "noPowershell" : "notWindows" : !computer ? "needsComputer" : null;
+	const setScreen = async (on) => {
+		if (scrBusy) return;
+		setScrBusy(true);
+		setScr(on);
+		try {
+			await fleet.ghostVerb("screen", {
+				slug: ghost.slug,
+				on
+			});
+			toast(t(on ? "ghosts.screen.onDone" : "ghosts.screen.offDone", { name: g.name }), "good");
+			onChanged?.();
+		} catch (x) {
+			setScr(null);
+			toast(x.message || String(x), "bad");
+		} finally {
+			setScrBusy(false);
 		}
 	};
 	const [words, setWords] = d("");
@@ -19508,6 +19616,38 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 		onYes: () => setComputer(true),
 		onClose: () => setCompAsk(false)
 	});
+	if (scrAsk) ask = /* @__PURE__ */ u(Confirm, {
+		title: t("ghosts.screen.title", { name: g.name }),
+		action: t("ghosts.screen.yes"),
+		danger: true,
+		sheet: true,
+		body: /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("p", { children: t("ghosts.screen.body", { name: g.name }) }),
+			/* @__PURE__ */ u("p", { children: t("ghosts.screen.holds", { name: g.name }) }),
+			/* @__PURE__ */ u("p", {
+				class: "muted",
+				children: t("ghosts.screen.kept")
+			})
+		] }),
+		onYes: () => setScreen(true),
+		onClose: () => setScrAsk(false)
+	}, "screen");
+	if (scrWhy && scrBlock) ask = /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t(`ghosts.screen.${scrBlock}.title`),
+		onClose: () => setScrWhy(false),
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body ghost-elsewhere",
+			children: [/* @__PURE__ */ u("p", { children: t(`ghosts.screen.${scrBlock}.body`, { name: g.name }) }), /* @__PURE__ */ u("p", {
+				class: "ghost-elsewhere-do",
+				children: /* @__PURE__ */ u("b", { children: t(`ghosts.screen.${scrBlock}.do`) })
+			})]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: () => setScrWhy(false),
+			children: t("common.close")
+		}) })]
+	});
 	if (removing) ask = /* @__PURE__ */ u(Confirm, {
 		title: t("ghosts.removeTitle", { name: ghost.name }),
 		action: t("ghosts.removeYes"),
@@ -19677,6 +19817,35 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
 													e.currentTarget.checked = computer;
 													if (on) setCompAsk(true);
 													else setComputer(false);
+												}
+											}), /* @__PURE__ */ u("i", {})]
+										})]
+									}),
+									/* @__PURE__ */ u("label", {
+										class: `ghost-switch-row ghost-screen${screen ? " is-on" : ""}${!screen && scrBlock ? " is-shut" : ""}`,
+										for: "ghost-sw-screen",
+										children: [/* @__PURE__ */ u("span", {
+											class: "ghost-switch-text",
+											children: [/* @__PURE__ */ u("span", { children: t("ghosts.screen") }), /* @__PURE__ */ u("span", {
+												class: "muted small",
+												children: t("ghosts.screen.hint")
+											})]
+										}), /* @__PURE__ */ u("span", {
+											class: "switch",
+											children: [/* @__PURE__ */ u("input", {
+												id: "ghost-sw-screen",
+												type: "checkbox",
+												role: "switch",
+												checked: screen,
+												disabled: scrBusy,
+												"aria-disabled": !screen && scrBlock ? "true" : void 0,
+												"aria-busy": scrBusy ? "true" : void 0,
+												onChange: (e) => {
+													const on = e.currentTarget.checked;
+													e.currentTarget.checked = screen;
+													if (!on) setScreen(false);
+													else if (scrBlock) setScrWhy(true);
+													else setScrAsk(true);
 												}
 											}), /* @__PURE__ */ u("i", {})]
 										})]
@@ -22388,7 +22557,7 @@ var adapterExtras = {
 	setUiMode: api$1.setUiMode,
 	ghosts: api$1.getGhosts,
 	async ghostVerb(verb, body) {
-		const fresh = verb === "new" || verb === "remove" || verb === "setup" && body?.answer?.step === "role" || verb === "computer" && body?.on === true;
+		const fresh = verb === "new" || verb === "remove" || verb === "setup" && body?.answer?.step === "role" || (verb === "computer" || verb === "screen") && body?.on === true;
 		return api$1.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
 	}
 };

@@ -523,7 +523,7 @@ export function Ghosts({ id }) {
       </div>
       {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
-        : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)}
+        : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
@@ -1058,7 +1058,7 @@ const TABS = ['basics', 'guard', 'routines'];
 //   The panes share one grid cell and the sheet is as tall as the tallest, so a tab switch moves
 // nothing. Everything in the second and third tabs takes effect when tapped, as a switch does
 // everywhere else in the app; Save is for Basics.
-function GhostForm({ ghost, current, project, team = [], working = false, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, here, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(ghost.name);
@@ -1123,6 +1123,29 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
       onChanged?.();
     } catch (x) { setComp(null); toast(x.message || String(x), 'bad'); }
     finally { setCompBusy(false); }
+  };
+  // USE THE SCREEN (lib/ghost-screen.mjs, lib/ghosts.mjs setScreen): the ghost's hands on a Windows
+  // desktop. It can be turned on only where that can work, which is this machine's to say (here:
+  // 'ok' on a Windows PC, from its WSL), and only while Use this computer is on, since a ghost that
+  // may not run what it likes may not press what it likes either. Where it cannot be, the switch
+  // looks shut and still takes a tap, which opens a sheet saying why. On asks first, like Use this
+  // computer, with a passkey; off is at once and always open, since it takes nothing from anyone.
+  const [scr, setScr] = useState(null);
+  const [scrAsk, setScrAsk] = useState(false);
+  const [scrWhy, setScrWhy] = useState(false);
+  const [scrBusy, setScrBusy] = useState(false);
+  useEffect(() => { setScr(c => (c === !!guard.usesScreen ? null : c)); }, [!!guard.usesScreen]);
+  const screen = scr === null ? !!guard.usesScreen : scr;
+  const scrBlock = here !== 'ok' ? (here === 'no-powershell' ? 'noPowershell' : 'notWindows') : !computer ? 'needsComputer' : null;
+  const setScreen = async (on) => {
+    if (scrBusy) return;
+    setScrBusy(true); setScr(on);
+    try {
+      await fleet.ghostVerb('screen', { slug: ghost.slug, on });
+      toast(t(on ? 'ghosts.screen.onDone' : 'ghosts.screen.offDone', { name: g.name }), 'good');
+      onChanged?.();
+    } catch (x) { setScr(null); toast(x.message || String(x), 'bad'); }
+    finally { setScrBusy(false); }
   };
   const [words, setWords] = useState('');
   const [added, setAdded] = useState([]);
@@ -1226,6 +1249,31 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
                onClose={() => setCompAsk(false)} />
     );
   }
+  // Use the screen asks first the same way, in the words of what it hands over and what still holds.
+  // Keyed: a Confirm in the slot Use this computer's just left would be that one, reused, and would
+  // open already busy if that one's answer had not come back yet.
+  if (scrAsk) {
+    ask = (
+      <Confirm key="screen" title={t('ghosts.screen.title', { name: g.name })} action={t('ghosts.screen.yes')} danger sheet
+               body={<><p>{t('ghosts.screen.body', { name: g.name })}</p><p>{t('ghosts.screen.holds', { name: g.name })}</p>
+                      <p class="muted">{t('ghosts.screen.kept')}</p></>}
+               onYes={() => setScreen(true)}
+               onClose={() => setScrAsk(false)} />
+    );
+  }
+  // ...and where it cannot be turned on, the tap opens why, in a sheet over the form, never a line
+  // under the switch that would push the rows below it.
+  if (scrWhy && scrBlock) {
+    ask = (
+      <Modal sheet title={t(`ghosts.screen.${scrBlock}.title`)} onClose={() => setScrWhy(false)}>
+        <div class="modal-body ghost-elsewhere">
+          <p>{t(`ghosts.screen.${scrBlock}.body`, { name: g.name })}</p>
+          <p class="ghost-elsewhere-do"><b>{t(`ghosts.screen.${scrBlock}.do`)}</b></p>
+        </div>
+        <footer><Btn kind="primary" onClick={() => setScrWhy(false)}>{t('common.close')}</Btn></footer>
+      </Modal>
+    );
+  }
 
   // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
   if (removing) {
@@ -1305,6 +1353,18 @@ function GhostForm({ ghost, current, project, team = [], working = false, onClos
                                             // Not on until the sheet says yes: the switch stays where it was under it.
                                             e.currentTarget.checked = computer;
                                             if (on) setCompAsk(true); else setComputer(false);
+                                          }} /><i /></span>
+            </label>
+            {/* USE THE SCREEN, under the switch it needs. Shut (it cannot be turned on here or yet),
+                it is drawn the same, its switch dimmed, and a tap says why in a sheet. */}
+            <label class={`ghost-switch-row ghost-screen${screen ? ' is-on' : ''}${!screen && scrBlock ? ' is-shut' : ''}`} for="ghost-sw-screen">
+              <span class="ghost-switch-text"><span>{t('ghosts.screen')}</span><span class="muted small">{t('ghosts.screen.hint')}</span></span>
+              <span class="switch"><input id="ghost-sw-screen" type="checkbox" role="switch" checked={screen} disabled={scrBusy}
+                                          aria-disabled={!screen && scrBlock ? 'true' : undefined} aria-busy={scrBusy ? 'true' : undefined}
+                                          onChange={(e) => {
+                                            const on = e.currentTarget.checked;
+                                            e.currentTarget.checked = screen;
+                                            if (!on) setScreen(false); else if (scrBlock) setScrWhy(true); else setScrAsk(true);
                                           }} /><i /></span>
             </label>
             {/* Both lines are drawn in one cell and only one is seen, so the cell is as tall as the

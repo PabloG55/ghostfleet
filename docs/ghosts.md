@@ -324,12 +324,21 @@ what is on it, clicks and types. It is for an app with no other way in, such as 
 accounting app where issuing an invoice is a button. This first slice is the same PC: the ghost runs
 in WSL on the computer whose screen it uses.
 
-**Off for every ghost, and only the owner turns it on**, one ghost at a time, with `fleet-ghost
-screen <ghost> on|off` (the switch in Edit comes beside Use this computer). A ghost cannot turn it
-on, for itself or another: the route refuses a request from a ghost, and the guard refuses
-`fleet-ghost screen` in any ghost's command. It works only while **Use this computer** is on too,
-and each switch is an audit row. On, the ghost has its screen tools from its next start; off, every
-call is refused at once, whatever its session has loaded.
+**Off for every ghost, and only the owner turns it on**, one ghost at a time: in the ghost's
+**Edit**, under **Ask me first**, the **Use the screen** switch right under **Use this computer**
+(**Usar la pantalla**, in Spanish), or `fleet-ghost screen <ghost> on|off`. Turning it on asks in a
+sheet first and takes a fresh passkey; off is at once. A ghost cannot turn it on, for itself or
+another: the route refuses a request from a ghost, and the guard refuses `fleet-ghost screen` in any
+ghost's command. It works only while **Use this computer** is on too, and each switch is an audit
+row. On, the ghost has its screen tools from its next start; off, every call is refused at once,
+whatever its session has loaded.
+
+**It can be turned on only where it can work.** The machine says so: Windows itself, or a WSL that
+can start Windows PowerShell. On a Mac, a Linux box or a container, and in a WSL with interop off,
+the switch looks shut, and a tap opens a sheet saying why and what to do; the route refuses it there
+too, so `fleet-ghost screen <ghost> on` gets the same answer. It is shut, with its own sheet, while
+Use this computer is off. Off is taken anywhere. A ghost on a paired machine is changed on that
+machine: its Edit here is a sheet saying its settings, Use the screen among them, stay there.
 
 **It takes the screen only while it works on a request.** Its first look or press puts a banner
 across the top of the screen, "Steady Heron is using the screen — move the mouse to stop" ("… está

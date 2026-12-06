@@ -39,6 +39,14 @@ const setMemory = (name) => {
   if (memPs) fs.writeFileSync(path.join(MEMDIR, 'ps'), memPs);
 };
 setMemory('linux-host');
+// THE MACHINE, as Use the screen asks it (lib/ghost-screen.mjs screenHere): a WSL on a Windows PC
+// that can start PowerShell, so the rows that turn it on run on any runner. The rows about where it
+// cannot be swap in another (test/fixtures/screen/), and it is read again on every ask.
+const SCRDIR = path.join(tmp, 'screen-machine');
+const setScreenHere = (name) => {
+  fs.rmSync(SCRDIR, { recursive: true, force: true }); fs.cpSync(path.join(root, 'test/fixtures/screen', name), SCRDIR, { recursive: true });
+};
+setScreenHere('wsl');
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -53,7 +61,7 @@ delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN;
 Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_SECRET_FILE_KEY: '1' });
 // Its ghosts are stubs with no session behind them, so a keeper would restart every one of them on
 // its first look (test/helpers/ghost-keeper-check.mjs is where the keeper is checked, on real ones).
-Object.assign(env, { CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_MEMORY_ROOT: MEMDIR });
+Object.assign(env, { CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR });
 let server, browser;
 
 async function until(fn, ms = 8000) {
@@ -1726,6 +1734,108 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: true, money: true, host: true } });
       await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].every(i => i.checked)), 8000);
     }
+    {
+      // USE THE SCREEN, under Use this computer: the same switch. Until Use this computer is on, and on
+      // a machine with no Windows screen to use, it looks shut and still takes a tap, which says why
+      // in a sheet over the form. On asks first in a sheet; off is at once. No row of the sheet moves
+      // at any of it, since nothing is said inline. The words are written out here, not imported.
+      const srow = () => browser.evaluate(() => {
+        const row = document.querySelector('.ghost-pane-guard .ghost-screen'), i = document.querySelector('#ghost-sw-screen');
+        return { here: !!row, under: row?.previousElementSibling?.classList.contains('ghost-computer') ?? false,
+                 words: row?.querySelector('.ghost-switch-text > span')?.textContent.trim() ?? null,
+                 on: i?.checked ?? null, shut: i?.getAttribute('aria-disabled') === 'true', dead: i?.disabled ?? null,
+                 dim: row ? Number(getComputedStyle(row.querySelector('.switch')).opacity) : null,
+                 tops: [...document.querySelectorAll('.ghost-pane-guard .ghost-switch-row')].map(r => Math.round(r.getBoundingClientRect().top)) };
+      });
+      const dialog = (re) => browser.evaluate((src) => {
+        const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => new RegExp(src).test(m.getAttribute('aria-label') || ''));
+        return d ? [d.getAttribute('aria-label'), [...d.querySelectorAll('.modal-body p')].map(p => p.textContent.trim()), [...d.querySelectorAll('footer button')].map(b => b.textContent.trim())] : null;
+      }, re);
+      const WHY = '^(Turn on Use this computer first|No Windows screen here|Windows can.t be reached from WSL)$';
+      const ASK = 'use the screen\\?$';
+      const press = (label) => browser.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === l)?.click(), label);
+      const tap = () => browser.evaluate(() => document.querySelector('#ghost-sw-screen')?.click());
+      const usesScreen = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === SH)?.guard?.usesScreen ?? null;
+      const compOn = () => browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.checked ?? null);
+      await until(async () => (await srow()).here && (await compOn()) === false, 8000);
+      const s0 = await srow();
+      await docShot('desk-1440-screen-shut'); await docShot('phone-393-screen-shut');
+      is('Edit, Ask me first: Use the screen is a switch right under Use this computer, off, and shut while that is off: dimmed, still taking a tap',
+         [true, true, 'Use the screen', false, true, false, true], [s0.here, s0.under, s0.words, s0.on, s0.shut, s0.dead, s0.dim < 1]);
+      await tap();
+      await until(async () => !!(await dialog(WHY)), 5000);
+      const w0 = await dialog(WHY), u0 = await srow();
+      await docShot('desk-1440-screen-needs-computer'); await docShot('phone-393-screen-needs-computer');
+      is('...tapped shut, a sheet says why: Use this computer first; under it the switch is still off, no row moved, nothing kept',
+         ['Turn on Use this computer first', ['Use the screen hands Steady Heron your mouse and keyboard, so it works only while Use this computer is on.', 'Turn that on, then this.'], ['Close'],
+          false, s0.tops, false],
+         [w0?.[0], w0?.[1], w0?.[2], u0.on, u0.tops, await usesScreen()]);
+      await press('Close');
+      await until(async () => !(await dialog(WHY)), 5000);
+      // Use this computer on, the owner's way: its own sheet, Turn on.
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => !!(await dialog('use this computer\\?$')), 5000);
+      await press('Turn on');
+      // Its sheet gone too, as a person's next tap would find it: the switch is on before the answer is.
+      await until(async () => (await compOn()) === true && !(await srow()).shut && !(await dialog('use this computer\\?$')), 10000);
+      const s1 = await srow();
+      await docShot('desk-1440-screen-off'); await docShot('phone-393-screen-off');
+      is('...with Use this computer on it is live, at full strength, and nothing moved', [false, false, 1, s0.tops], [s1.on, s1.shut, s1.dim, s1.tops]);
+      await tap();
+      await until(async () => !!(await dialog(ASK)), 5000);
+      const a1 = await dialog(ASK), u1 = await srow();
+      await docShot('desk-1440-screen-confirm'); await docShot('phone-393-screen-confirm');
+      is('...tapped on, it asks first in a sheet over the form, saying what it hands over and what still holds; under it the switch is still off and no row moved',
+         ['Let Steady Heron use the screen?', "Steady Heron can see this PC's screen and click and type in its apps, as you would.", true, true, ['Cancel', 'Turn on'], false, s0.tops, false],
+         [a1?.[0], a1?.[1]?.[0], /moving the mouse stops it/.test(a1?.[1]?.[1] || ''), /except into a password field/.test(a1?.[1]?.[2] || ''), a1?.[2], u1.on, u1.tops, await usesScreen()]);
+      await press('Turn on');
+      await until(async () => !(await dialog(ASK)) && (await usesScreen()) === true && (await srow()).on === true, 10000);
+      const s2 = await srow();
+      await docShot('desk-1440-screen-on'); await docShot('phone-393-screen-on');
+      is('...Turn on: on, kept for the ghost, and nothing moved', [true, true, false, s0.tops], [await usesScreen(), s2.on, s2.shut, s2.tops]);
+      // Off is open anywhere: on a machine that could not turn it on now, it is still taken at once.
+      setScreenHere('linux');
+      await until(async () => (await api('GET', '/api/ghosts')).json?.screen_here === 'not-windows', 5000);
+      await sleep(4500);
+      const s3 = await srow();
+      await tap();
+      await sleep(300);
+      const noAsk = !(await dialog(ASK)) && !(await dialog(WHY));
+      await until(async () => (await usesScreen()) === false && (await srow()).shut, 10000);
+      const s4 = await srow();
+      is('...on, on a machine with no Windows screen, it is still live; off is at once, with no sheet, and then it is shut there; nothing moved',
+         [false, true, false, false, true, s0.tops], [s3.shut, noAsk, await usesScreen(), s4.on, s4.shut, s4.tops]);
+      // Its toast gone first, so the picture is of the sheet and not of the toast over it.
+      await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+      await tap();
+      await until(async () => !!(await dialog(WHY)), 5000);
+      const w1 = await dialog(WHY);
+      await docShot('desk-1440-screen-not-windows'); await docShot('phone-393-screen-not-windows');
+      is('...tapped shut where there is no Windows screen, the sheet says so and where it works, and nothing is kept',
+         ['No Windows screen here', ['Steady Heron can use the screen of a Windows PC when it runs on that PC, in WSL. This machine is not one.',
+           'To use it, install ghostfleet in WSL on the Windows PC and make the ghost there.'], false],
+         [w1?.[0], w1?.[1], await usesScreen()]);
+      await press('Close');
+      await until(async () => !(await dialog(WHY)), 5000);
+      // WSL that cannot start Windows PowerShell: the same shut switch, and its own why, once the
+      // screen's next read of the list has it.
+      setScreenHere('wsl-no-interop');
+      const w2 = await until(async () => {
+        await tap();
+        const w = await until(() => dialog(WHY), 3000);
+        if (w?.[0] !== "Windows can't be reached from WSL") { await press('Close'); await sleep(500); return null; }
+        return w;
+      }, 12000);
+      is('...and on WSL that cannot start Windows PowerShell, the sheet says what to check',
+         ["Windows can't be reached from WSL", true, false], [w2?.[0], /wsl --shutdown/.test(w2?.[1]?.[1] || ''), await usesScreen()]);
+      await press('Close');
+      await until(async () => !(await dialog(WHY)), 5000);
+      setScreenHere('wsl');
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => (await compOn()) === false && (await srow()).shut, 10000);
+      const s5 = await srow();
+      is('...back where it began: Use this computer off and the screen shut under it, nothing moved', [false, true, s0.tops], [s5.on, s5.shut, s5.tops]);
+    }
     if (process.env.GHOSTS_SHOTS) {
       // For the pictures: a rule the ghost proposed, waiting for Use this rule, and one Always.
       const ra = await api('POST', '/api/ghosts/rule-add', { slug: SH, words: 'ask before deleting anything in the Today service' });
@@ -2097,7 +2207,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
 try {
   const home2 = path.join(tmp, 'home2');
   fs.mkdirSync(path.join(home2, '.config/ghostfleet'), { recursive: true });
-  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_MEMORY_ROOT: MEMDIR });
+  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR });
   for (const k of Object.keys(process.env)) if (/^CLAUDE_FLEET_(SOCK|SLOT|DIR|SCOPE|ROOT|PROFILE)$/.test(k)) delete process.env[k];
   const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
   const full = path.join(tmp, 'full');
@@ -2199,6 +2309,21 @@ try {
        [403, 403, false, false], [self.status, other.status, SG in sfile(), 'ghost-2' in sfile()]);
     is('Use the screen: off, a ghost has no screen tool, nothing enabled and no message marker',
        [false, false, null], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook()]);
+    // Where the screen path cannot work, on is refused in words before anything is written, by the
+    // owner with a passkey too: a switch kept on there would say a ghost can do what it cannot.
+    const hereIs = async () => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.screen_here;
+    setScreenHere('linux');
+    const notWin = await sv('screen', { slug: SG, on: true });
+    const hereNot = await hereIs();
+    setScreenHere('wsl-no-interop');
+    const noPs = await sv('screen', { slug: SG, on: true });
+    const hereNoPs = await hereIs();
+    setScreenHere('wsl');
+    is('Use the screen: on where there is no Windows screen, or no way to reach it, is refused in words and nothing is written; the list says which, and ok on WSL that reaches Windows',
+       [409, 'not-windows', true, 'not-windows', 409, 'no-powershell', true, 'no-powershell', false, false, 'ok'],
+       [notWin.status, notWin.json.here, /no Windows screen/.test(notWin.json.text || ''), hereNot,
+        noPs.status, noPs.json.here, /PowerShell cannot be started/.test(noPs.json.text || ''), hereNoPs,
+        SG in sfile(), 'ghost-screen' in (mcpj().mcpServers || {}), await hereIs()]);
     const on = await sv('screen', { slug: SG, on: true });
     const srv = mcpj().mcpServers?.['ghost-screen'];
     is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, the person\'s messages marked',
@@ -2253,9 +2378,12 @@ try {
     await sv('guard', { slug: SG, screen: { issue: true } });
 
     passkey = null;
+    // Off is taken anywhere, even on a machine where it could not be turned on now.
+    setScreenHere('linux');
     const off = await sv('screen', { slug: SG, on: false });
+    setScreenHere('wsl');
     const offCheck = await chk(press('Guardar'));
-    is('Use the screen: off needs no passkey; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
+    is('Use the screen: off needs no passkey and is taken anywhere; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
        [200, false, false, null, true, 'deny', true, false],
        [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
         /has not let you use the screen/.test(offCheck.json.reason || ''), (read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen')]);
