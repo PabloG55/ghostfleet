@@ -1939,10 +1939,16 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     // them at 544 MB and 480 MB: 1.0 GB between them, and a median, so a new one's estimate, of
     // 512 MB. With no session the line said "0 ghosts" under a roster showing one Working.
     const gt = (...a) => spawnSync('tmux', ['-u', '-L', 'cf-ghosts', ...a], { encoding: 'utf8', timeout: 10000, env });
+    //   READ FIRST, START AFTER. The daemon keeps its capacity read for two seconds, so a read taken
+    // before the sessions exist is the one a roster opened right after them could be handed: "No
+    // ghosts running" beside a ghost marked Working, for whatever is left of the window. Priming it
+    // here makes every run take that path, rather than the runs where an earlier poll happened to.
+    await api('GET', '/api/ghosts');
     for (const g of ['steady-heron', 'amber-otter']) gt('new-session', '-d', '-s', g, 'sleep 900');
     const upPid = new Map((gt('list-panes', '-a', '-F', '#{session_name}\t#{pane_pid}').stdout || '').trim().split('\n').map(l => l.split('\t')).map(([n, p]) => [n, Number(p)]));
     memPs = `${upPid.get('steady-heron')} 1 557056\n${upPid.get('amber-otter')} 1 491520\n`;
     is('the two ghosts the roster shows as up have a session each', [true, true], [upPid.get('steady-heron') > 0, upPid.get('amber-otter') > 0]);
+    is('the count follows the sessions at once, not two seconds later', 2, (((await api('GET', '/api/ghosts')).json || {}).memory || {}).running);
     for (const [w, h, dpr, mobile, tag] of [[393, 852, 2, true, 'phone-393'], [1440, 900, 1, false, 'desk-1440']]) {
       await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile });
       setMemory('linux-host');
