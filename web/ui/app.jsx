@@ -11,7 +11,7 @@
 //   extra           the app's OWN pages: { parse(parts) -> route | null, screens: { view: (route) => vnode },
 //                   nav(route, close) }. The team's are sign-in and administration; the phone has none.
 //                   test/one-base.test.mjs holds both apps to that list.
-//   frame           below, foot, topEnd, banner, class: the frame's slots (shell.jsx)
+//   frame           below, foot, topEnd, listNote, banner, class: the frame's slots (shell.jsx)
 //   badges          { view: n } beside a nav link (automation notices, waiting sign-ins)
 //   canonical       rewrites an old link in place (useHashRoute)
 // Every view in VIEWS has its screen in SCREENS. There is no per-app copy and no placeholder,
@@ -220,6 +220,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
              </div>
            ))}
            topEnd={frame.topEnd}
+           listNote={frame.listNote}
            banner={frame.banner}
            after={<>
              {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}

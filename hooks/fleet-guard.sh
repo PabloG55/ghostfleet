@@ -121,7 +121,7 @@ case "$input" in
         *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
       esac ;;
     esac
-    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*tokens.json*) ;; *) exit 0 ;; esac ;;
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*) ;; *) exit 0 ;; esac ;;
   *) [ -e "$HOLDS" ] && HOLD=1 ;;
 esac
 MERGE=0
@@ -162,13 +162,15 @@ fi
 # is the session the switch is about: an app's words reach it as a prompt. Before the checkout
 # questions below, because that agent need not sit in a checkout at all. A seatbelt, not a wall
 # (the owner's own user can write any file he can), so it names the ways there are: the command,
-# the route, and a write into the store the switch lives in. Off is not refused; reads are not.
+# the two routes (the owner's, and the one a paired machine's Settings flips it through), and a
+# write into the store the switch lives in. Off is not refused; reads are not.
 if [ "$TOOL" = Bash ]; then
-  case "$input" in *approve-signin*|*tokens.json*)
+  case "$input" in *approve-signin*|*signin-switch*|*tokens.json*)
     _scmd="$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null | tr '\n\t' '  ')"
     if grep -Eq \
         -e '(^|[^[:alnum:]_.-])fleet-connect([.]mjs)?[[:space:]]+approve-signin[[:space:]]+[^[:space:]|;&]+[[:space:]]+on([^[:alnum:]_-]|$)' \
         -e '/api/connect/apps/approve-signin' \
+        -e '/api/connect/signin-switch' \
         -e '(^|[[:space:];&|(])(rm|mv|cp|tee|touch|ln|truncate|unlink|install)[[:space:]][^|;&]*connect/tokens[.]json' \
         -e '>[[:space:]]*[^[:space:]|;&]*connect/tokens[.]json' \
         -e '(^|[[:space:];&|(])(sed|perl)[[:space:]][^|;&]*-[A-Za-z]*i[^|;&]*connect/tokens[.]json' <<< "$_scmd"; then

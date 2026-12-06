@@ -481,6 +481,16 @@ var en_default = {
 	"connect.signinOn": "On for {name}",
 	"connect.signinOff": "Off for {name}",
 	"connect.signinFailed": "Could not change it: {why}",
+	"connect.signinShut": "{host} lets this machine read, not turn this on. Tap to see where to allow it.",
+	"connect.signinOld": "{host} runs an older ghostfleet that cannot take this from here. Tap to see more.",
+	"connect.shutTitle": "{host} does not allow this from here",
+	"connect.shutPairing": "{host} lets this machine read its fleet, not act on it, so {name}’s sign-in switch there cannot be turned on from here.",
+	"connect.shutRun": "To allow it, run this on {host}, at its terminal:",
+	"connect.shutAlso": "That also lets this machine’s fleet tools send, interrupt and spawn on {host}.",
+	"connect.shutThere": "Or turn it on at {host} itself: in its Settings, or with fleet-connect approve-signin at its desk.",
+	"connect.shutOld": "{host} runs an older ghostfleet that cannot take this switch from another machine. Update ghostfleet on {host}.",
+	"connect.setupNoneTitle": "{name} did not open",
+	"connect.setupNoneBody": "{name} did not open its Connect screen. It may not be installed, or it may be an older version without one. Update {name} and try again.",
 	"connect.page.title": "Connect {name}",
 	"connect.page.sub": "{name} wants to talk to one of your sessions.",
 	"connect.page.signIn": "Sign in with your passkey to choose which one.",
@@ -868,6 +878,7 @@ var en_default = {
 	"acct.profUnsaved": " — ON A LOGIN IT CANNOT IDENTIFY, failover paused until it can",
 	"acct.profExhausted": " — ALL EXHAUSTED{until}, {workers}",
 	"acct.noAccounts": "(no accounts)",
+	"acct.single": "one account, not switched — it runs on one Claude sign-in",
 	"acct.one": "one account: nothing to fail over to yet — add another",
 	"acct.pin": "on '{account}' by hand — held there until it reaches the threshold or runs out",
 	"acct.readOnly": "read only — an account is switched at the desk: fleet-accounts use <profile> <name>",
@@ -1861,6 +1872,16 @@ var es_default = {
 	"connect.signinOn": "Activado para {name}",
 	"connect.signinOff": "Desactivado para {name}",
 	"connect.signinFailed": "No se pudo cambiar: {why}",
+	"connect.signinShut": "{host} deja que esta máquina lea, no que lo active. Toca para ver dónde permitirlo.",
+	"connect.signinOld": "{host} tiene un ghostfleet más antiguo que no lo acepta desde aquí. Toca para ver más.",
+	"connect.shutTitle": "{host} no lo permite desde aquí",
+	"connect.shutPairing": "{host} deja que esta máquina lea su flota, no que actúe en ella, así que el interruptor de inicio de sesión de {name} allí no se puede activar desde aquí.",
+	"connect.shutRun": "Para permitirlo, ejecuta esto en {host}, en su terminal:",
+	"connect.shutAlso": "Eso también deja que las herramientas de la flota de esta máquina envíen, interrumpan e inicien sesiones en {host}.",
+	"connect.shutThere": "O actívalo en {host} mismo: en sus Ajustes, o con fleet-connect approve-signin en su escritorio.",
+	"connect.shutOld": "{host} tiene un ghostfleet más antiguo que no acepta este interruptor desde otra máquina. Actualiza ghostfleet en {host}.",
+	"connect.setupNoneTitle": "{name} no se abrió",
+	"connect.setupNoneBody": "{name} no abrió su pantalla Connect. Puede que no esté instalada, o que sea una versión anterior que no la tiene. Actualiza {name} e inténtalo de nuevo.",
 	"connect.neverUsed": "sin usar todavía",
 	"connect.expired": "vencido: 90 días sin uso",
 	"connect.revoke": "Revocar",
@@ -2257,6 +2278,7 @@ var es_default = {
 	"acct.profUnsaved": " — CON UN INICIO DE SESIÓN QUE NO PUEDE IDENTIFICAR, cambio automático en pausa hasta que pueda",
 	"acct.profExhausted": " — TODAS AGOTADAS{until}, {workers}",
 	"acct.noAccounts": "(sin cuentas)",
+	"acct.single": "una sola cuenta, sin cambio — corre con un solo inicio de sesión de Claude",
 	"acct.one": "una sola cuenta: todavía no hay a cuál cambiar — agrega otra",
 	"acct.pin": "en '{account}' a mano — se queda ahí hasta que llegue al umbral o se agote",
 	"acct.readOnly": "solo lectura — la cuenta se cambia en la computadora: fleet-accounts use <perfil> <nombre>",
@@ -6458,7 +6480,7 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
 		]
 	});
 }
-function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, lean = false }) {
+function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote, lean = false }) {
 	const [q, setQ] = d("");
 	const [folds, toggle] = useFolds();
 	const list = (projects || []).filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.counts.need_you - a.counts.need_you || b.counts.total - a.counts.total || a.name.localeCompare(b.name));
@@ -6470,109 +6492,121 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		"aria-label": t("nav.label"),
 		children: [
 			/* @__PURE__ */ u("div", {
-				class: "brand",
-				children: [/* @__PURE__ */ u(Logo, {}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), /* @__PURE__ */ u("small", { children: sub })] })]
-			}),
-			lean ? null : /* @__PURE__ */ u(NavLink, {
-				to: "/",
-				active: route.view === "home",
-				onClick: onClose,
+				class: "side-mid",
 				children: [
-					/* @__PURE__ */ u(Icon, { name: "home" }),
-					" ",
-					t("nav.home"),
-					" ",
-					need ? /* @__PURE__ */ u("span", {
-						class: "badge need",
-						children: need
-					}) : null
+					/* @__PURE__ */ u("div", {
+						class: "brand",
+						children: [/* @__PURE__ */ u(Logo, {}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), /* @__PURE__ */ u("small", { children: sub })] })]
+					}),
+					lean ? null : /* @__PURE__ */ u(NavLink, {
+						to: "/",
+						active: route.view === "home",
+						onClick: onClose,
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "home" }),
+							" ",
+							t("nav.home"),
+							" ",
+							need ? /* @__PURE__ */ u("span", {
+								class: "badge need",
+								children: need
+							}) : null
+						]
+					}),
+					lean ? null : /* @__PURE__ */ u(NavLink, {
+						to: "/map",
+						active: route.view === "map",
+						onClick: onClose,
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "map" }),
+							" ",
+							t("nav.map")
+						]
+					}),
+					nav ? nav(onClose, open) : null,
+					lean ? null : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
+						class: "side-sec",
+						children: [
+							/* @__PURE__ */ u("span", { children: t("nav.projects") }),
+							listNote ? /* @__PURE__ */ u("div", {
+								class: "side-note",
+								children: listNote()
+							}) : null,
+							/* @__PURE__ */ u("input", {
+								class: "search",
+								placeholder: t("nav.search"),
+								value: q,
+								onInput: (e) => setQ(e.currentTarget.value),
+								"aria-label": t("nav.searchProject"),
+								onKeyDown: (e) => {
+									if (e.isComposing || e.keyCode === 229) return;
+									if (e.key === "Escape") {
+										e.preventDefault();
+										setQ("");
+										e.currentTarget.blur();
+										if (open) onClose();
+									} else if (e.key === "Enter" && list[0]) {
+										e.preventDefault();
+										go$1(`/p/${encodeURIComponent(list[0].name)}`);
+										e.currentTarget.blur();
+										if (open) onClose();
+									}
+								}
+							})
+						]
+					}), /* @__PURE__ */ u("div", {
+						class: "side-list",
+						children: [projects == null ? /* @__PURE__ */ u(Skeleton, {
+							shape: "lines",
+							n: 4
+						}) : null, groups.map(({ h, items }) => /* @__PURE__ */ u(S$1, { children: [h ? /* @__PURE__ */ u(Fold, {
+							cls: `side-host${hostDown(h) ? " down" : ""}`,
+							k: `h:${h.key}`,
+							shut: !q && !!folds[`h:${h.key}`],
+							onToggle: toggle,
+							items,
+							dot: hostDown(h) ? "off" : "idle",
+							label: h.label || h.key,
+							children: hostDown(h) ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null
+						}) : null, !(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => /* @__PURE__ */ u(S$1, { children: [n ? /* @__PURE__ */ u(Fold, {
+							cls: "side-prof",
+							k: `g:${h ? h.key : ""}:${n}`,
+							shut: !q && !!folds[`g:${h ? h.key : ""}:${n}`],
+							onToggle: toggle,
+							items: mine,
+							label: n
+						}) : null, !(n && !q && folds[`g:${h ? h.key : ""}:${n}`]) ? mine.map((p) => /* @__PURE__ */ u(NavLink, {
+							to: `/p/${encodeURIComponent(p.name)}`,
+							active: route.view === "project" && route.project === p.name,
+							onClick: onClose,
+							children: [
+								/* @__PURE__ */ u(Led, {
+									state: topLight(p.sessions.map((x) => x.status)),
+									size: 8
+								}),
+								/* @__PURE__ */ u("span", {
+									class: "grow ellipsis",
+									children: h ? p.name.replace(/@[^@]+$/, "") : p.name
+								}),
+								p.counts.need_you ? /* @__PURE__ */ u("span", {
+									class: "badge need",
+									children: p.counts.need_you
+								}) : p.counts.total ? /* @__PURE__ */ u("span", {
+									class: "n",
+									children: p.counts.total
+								}) : null
+							]
+						}, p.name)) : null] }, n || "one")) : null] }, h ? `h:${h.key}` : "all"))]
+					})] })
 				]
 			}),
-			lean ? null : /* @__PURE__ */ u(NavLink, {
-				to: "/map",
-				active: route.view === "map",
-				onClick: onClose,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "map" }),
-					" ",
-					t("nav.map")
-				]
-			}),
-			nav ? nav(onClose, open) : null,
-			lean ? /* @__PURE__ */ u("div", { class: "grow" }) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
-				class: "side-sec",
-				children: [/* @__PURE__ */ u("span", { children: t("nav.projects") }), /* @__PURE__ */ u("input", {
-					class: "search",
-					placeholder: t("nav.search"),
-					value: q,
-					onInput: (e) => setQ(e.currentTarget.value),
-					"aria-label": t("nav.searchProject"),
-					onKeyDown: (e) => {
-						if (e.isComposing || e.keyCode === 229) return;
-						if (e.key === "Escape") {
-							e.preventDefault();
-							setQ("");
-							e.currentTarget.blur();
-							if (open) onClose();
-						} else if (e.key === "Enter" && list[0]) {
-							e.preventDefault();
-							go$1(`/p/${encodeURIComponent(list[0].name)}`);
-							e.currentTarget.blur();
-							if (open) onClose();
-						}
-					}
-				})]
-			}), /* @__PURE__ */ u("div", {
-				class: "side-list",
-				children: [projects == null ? /* @__PURE__ */ u(Skeleton, {
-					shape: "lines",
-					n: 4
-				}) : null, groups.map(({ h, items }) => /* @__PURE__ */ u(S$1, { children: [h ? /* @__PURE__ */ u(Fold, {
-					cls: `side-host${hostDown(h) ? " down" : ""}`,
-					k: `h:${h.key}`,
-					shut: !q && !!folds[`h:${h.key}`],
-					onToggle: toggle,
-					items,
-					dot: hostDown(h) ? "off" : "idle",
-					label: h.label || h.key,
-					children: hostDown(h) ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null
-				}) : null, !(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => /* @__PURE__ */ u(S$1, { children: [n ? /* @__PURE__ */ u(Fold, {
-					cls: "side-prof",
-					k: `g:${h ? h.key : ""}:${n}`,
-					shut: !q && !!folds[`g:${h ? h.key : ""}:${n}`],
-					onToggle: toggle,
-					items: mine,
-					label: n
-				}) : null, !(n && !q && folds[`g:${h ? h.key : ""}:${n}`]) ? mine.map((p) => /* @__PURE__ */ u(NavLink, {
-					to: `/p/${encodeURIComponent(p.name)}`,
-					active: route.view === "project" && route.project === p.name,
-					onClick: onClose,
-					children: [
-						/* @__PURE__ */ u(Led, {
-							state: topLight(p.sessions.map((x) => x.status)),
-							size: 8
-						}),
-						/* @__PURE__ */ u("span", {
-							class: "grow ellipsis",
-							children: h ? p.name.replace(/@[^@]+$/, "") : p.name
-						}),
-						p.counts.need_you ? /* @__PURE__ */ u("span", {
-							class: "badge need",
-							children: p.counts.need_you
-						}) : p.counts.total ? /* @__PURE__ */ u("span", {
-							class: "n",
-							children: p.counts.total
-						}) : null
-					]
-				}, p.name)) : null] }, n || "one")) : null] }, h ? `h:${h.key}` : "all"))]
-			})] }),
 			below,
 			foot ? foot(onClose) : null
 		]
 	});
 }
 var MenuOpen = X(null);
-function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, lean = false, class: extra = "", children }) {
+function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, lean = false, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
 	h(() => {
@@ -6634,6 +6668,7 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge
 				nav,
 				below,
 				foot,
+				listNote,
 				lean
 			}),
 			/* @__PURE__ */ u("main", {
@@ -6727,8 +6762,6 @@ function sections(cards, groups, statusOf) {
 }
 var JX = 24;
 var JY = 16;
-var MAX_W = 248;
-var MAX_H = 168;
 function hash32(s) {
 	let h = 2166136261;
 	const str = String(s);
@@ -6807,14 +6840,53 @@ var BOAT = {
 	w: 32,
 	h: 19
 };
-function formation(count, hasLead) {
+var NAME_S = .7;
+var CH = 6.6;
+var Z_UP = 15;
+var NAME_DY = 7;
+var NAME_H = Math.ceil(14.3 / NAME_S);
+var GAP_X = 14;
+var GAP_Y = 4;
+var cellOf = (b, nw) => {
+	const w = Math.max(b.w * 2, nw);
+	return {
+		x: -w / 2,
+		y: -b.h / 2 - Z_UP,
+		w,
+		h: b.h + Z_UP + NAME_DY + NAME_H
+	};
+};
+var ASPECT = {
+	wide: 1.6,
+	tall: .55
+};
+function formation(count, hasLead, { chars = 0, tall = false } = {}) {
 	const n = Math.max(0, count - (hasLead ? 1 : 0));
-	const per = n <= 2 ? Math.max(n, 1) : n <= 9 ? 3 : n <= 20 ? 4 : 5;
-	const cols = Math.ceil(n / per);
-	let px = 50, py = 34;
-	const leadW = hasLead ? LEAD.w + 18 : 0;
-	if (cols * px + leadW > MAX_W) px = Math.max(12, (MAX_W - leadW) / cols);
-	if ((per + .5) * py > MAX_H) py = Math.max(10, MAX_H / (per + .5));
+	if (!count) return {
+		spots: [],
+		box: {
+			x: -20,
+			y: -12,
+			w: 40,
+			h: 24
+		},
+		nw: 0,
+		cells: []
+	};
+	const nw = Math.ceil(Math.min(18, Math.max(4, chars)) * CH) + 2;
+	const cell = cellOf(BOAT, nw), lead = cellOf(LEAD, Math.ceil(6 * CH));
+	const px = cell.w + GAP_X, py = cell.h + GAP_Y;
+	const leadW = hasLead ? lead.w + GAP_X : 0;
+	const want = tall ? ASPECT.tall : ASPECT.wide;
+	let per = 1, best = Infinity;
+	for (let k = 1; k <= Math.max(1, n); k++) {
+		const cols = Math.ceil(n / k), w = leadW + cols * px, h = Math.max(hasLead ? lead.h : 0, (Math.min(k, n) + (cols > 1 ? .5 : 0)) * py);
+		const d = Math.abs(Math.log(w / h / want));
+		if (d < best - 1e-9) {
+			best = d;
+			per = k;
+		}
+	}
 	const spots = [];
 	if (hasLead) spots.push({
 		x: 0,
@@ -6823,7 +6895,7 @@ function formation(count, hasLead) {
 	});
 	for (let i = 0; i < n; i++) {
 		const c = Math.floor(i / per), row = i % per, inCol = Math.min(per, n - c * per);
-		const x = -(hasLead ? LEAD.w / 2 + 18 : 0) - BOAT.w / 2 - c * px;
+		const x = -(hasLead ? lead.w / 2 + GAP_X : 0) - px / 2 + GAP_X / 2 - c * px;
 		const y = (row - (inCol - 1) / 2) * py + (c % 2 ? py / 2 : 0);
 		spots.push({
 			x,
@@ -6831,24 +6903,31 @@ function formation(count, hasLead) {
 			lead: false
 		});
 	}
-	const xs = spots.map((s) => [s.x - (s.lead ? LEAD.w : BOAT.w) / 2, s.x + (s.lead ? LEAD.w : BOAT.w) / 2]);
-	const ys = spots.map((s) => [s.y - (s.lead ? LEAD.h : BOAT.h) / 2, s.y + (s.lead ? LEAD.h : BOAT.h) / 2]);
-	if (!spots.length) return {
-		spots,
-		box: {
-			x: -20,
-			y: -12,
-			w: 40,
-			h: 24
-		}
-	};
-	const x0 = Math.min(...xs.map((a) => a[0])), x1 = Math.max(...xs.map((a) => a[1]));
-	const y0 = Math.min(...ys.map((a) => a[0])), y1 = Math.max(...ys.map((a) => a[1]));
-	const dx = -(x0 + x1) / 2, dy = -(y0 + y1) / 2;
+	const boxes = spots.map((s) => {
+		const k = s.lead ? lead : cell;
+		return {
+			x: s.x + k.x,
+			y: s.y + k.y,
+			w: k.w,
+			h: k.h
+		};
+	});
+	const x0 = Math.min(...boxes.map((b) => b.x)), x1 = Math.max(...boxes.map((b) => b.x + b.w));
+	const y0 = Math.min(...boxes.map((b) => b.y)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+	const dx = Math.round(-(x0 + x1) / 2), dy = Math.round(-(y0 + y1) / 2);
 	for (const s of spots) {
 		s.x = Math.round(s.x + dx);
 		s.y = Math.round(s.y + dy);
 	}
+	const cells = spots.map((s) => {
+		const k = s.lead ? lead : cell;
+		return {
+			x: s.x + k.x,
+			y: s.y + k.y,
+			w: k.w,
+			h: k.h
+		};
+	});
 	return {
 		spots,
 		box: {
@@ -6856,8 +6935,74 @@ function formation(count, hasLead) {
 			y: Math.round(y0 + dy),
 			w: Math.round(x1 - x0),
 			h: Math.round(y1 - y0)
-		}
+		},
+		nw,
+		cells
 	};
+}
+function spread(fleets, tall = false, { gap = 48, top = 44 } = {}) {
+	const P = fleets.map((f) => {
+		const lane = cellAxial(f.cell)[1];
+		const b = {
+			x0: f.box.x,
+			x1: f.box.x + f.box.w,
+			y0: f.box.y - top,
+			y1: f.box.y + f.box.h
+		};
+		return tall ? {
+			lane,
+			a: f.y,
+			c: f.x,
+			a0: b.y0,
+			a1: b.y1,
+			c0: b.x0,
+			c1: b.x1,
+			da: 0,
+			dc: 0
+		} : {
+			lane,
+			a: f.x,
+			c: f.y,
+			a0: b.x0,
+			a1: b.x1,
+			c0: b.y0,
+			c1: b.y1,
+			da: 0,
+			dc: 0
+		};
+	});
+	const lanes = [...new Set(P.map((p) => p.lane))].sort((a, b) => a - b);
+	if (!lanes.length) return [];
+	const ext = new Map(lanes.map((l) => {
+		const ps = P.filter((p) => p.lane === l);
+		return [l, [Math.min(...ps.map((p) => p.c + p.c0)), Math.max(...ps.map((p) => p.c + p.c1))]];
+	}));
+	const shift = /* @__PURE__ */ new Map();
+	const mid = lanes.indexOf(lanes.reduce((m, l) => Math.abs(l) < Math.abs(m) ? l : m, lanes[0]));
+	shift.set(lanes[mid], 0);
+	for (let i = mid + 1; i < lanes.length; i++) {
+		const p = lanes[i - 1], l = lanes[i], sp = shift.get(p);
+		shift.set(l, Math.max(sp, ext.get(p)[1] + sp + gap - ext.get(l)[0]));
+	}
+	for (let i = mid - 1; i >= 0; i--) {
+		const p = lanes[i + 1], l = lanes[i], sp = shift.get(p);
+		shift.set(l, Math.min(sp, ext.get(p)[0] + sp - gap - ext.get(l)[1]));
+	}
+	for (const l of lanes) {
+		const ps = P.filter((p) => p.lane === l).sort((a, b) => a.a - b.a);
+		for (const p of ps) p.dc = shift.get(l);
+		let m = 0;
+		for (let i = 1; i < ps.length; i++) if (Math.abs(ps[i].a) < Math.abs(ps[m].a)) m = i;
+		for (let i = m + 1; i < ps.length; i++) {
+			const q = ps[i - 1];
+			ps[i].da = Math.max(q.da, q.a + q.a1 + q.da + gap - (ps[i].a + ps[i].a0));
+		}
+		for (let i = m - 1; i >= 0; i--) {
+			const q = ps[i + 1];
+			ps[i].da = Math.min(q.da, q.a + q.a0 + q.da - gap - (ps[i].a + ps[i].a1));
+		}
+	}
+	return P.map((p) => tall ? [Math.round(p.c + p.dc), Math.round(p.a + p.da)] : [Math.round(p.a + p.da), Math.round(p.c + p.dc)]);
 }
 var fold$1 = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 function searchSea(fleets, q, leadWord = "") {
@@ -7131,6 +7276,8 @@ function Select({ value, onChange, options, label, labelClass, field = "field", 
 		]
 	});
 }
+var STOPS = "a[href], button, input, select, textarea, summary, [tabindex]";
+var tabStops = (root) => [...root.querySelectorAll(STOPS)].filter((el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
 function Popover({ label, icon, class: cls = "", boxClass = "", title, children }) {
 	const id = g();
 	const [open, setOpen] = d(false);
@@ -7158,9 +7305,15 @@ function Popover({ label, icon, class: cls = "", boxClass = "", title, children 
 		const to = e.relatedTarget;
 		if (open && to && !btn.current?.contains(to) && !box.current?.contains(to)) close(false);
 	};
+	const walk = (e) => {
+		if (!open || e.key !== "Tab" || e.isComposing || e.defaultPrevented) return;
+		const stops = tabStops(e.currentTarget), i = stops.indexOf(document.activeElement);
+		if (i >= 0 && (e.shiftKey ? i === 0 : i === stops.length - 1)) setTimeout(() => close(false));
+	};
 	return /* @__PURE__ */ u("div", {
 		class: "pop",
 		onFocusOut: leave,
+		onKeyDown: walk,
 		children: [/* @__PURE__ */ u("button", {
 			type: "button",
 			ref: btn,
@@ -7226,7 +7379,8 @@ function useShipTips() {
 		press: null,
 		ate: false,
 		xy: null,
-		still: null
+		still: null,
+		onCard: false
 	};
 	const s = m.current;
 	s.tip = tip;
@@ -7237,6 +7391,7 @@ function useShipTips() {
 	const open = (key, how) => {
 		clearTimeout(s.timer);
 		clearTimeout(s.cross);
+		s.onCard = false;
 		setTip({
 			key,
 			how
@@ -7245,6 +7400,7 @@ function useShipTips() {
 	const close = (esc) => {
 		clearTimeout(s.timer);
 		clearTimeout(s.cross);
+		s.onCard = false;
 		if (!s.tip) return;
 		s.shut = Date.now();
 		if (esc) s.still = s.xy;
@@ -7293,6 +7449,15 @@ function useShipTips() {
 				x: e.clientX,
 				y: e.clientY
 			};
+			if (e.pointerType === "touch" || s.tip?.how !== "hover" || !box.current) return;
+			const r = box.current.getBoundingClientRect();
+			if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) {
+				clearTimeout(s.cross);
+				s.onCard = true;
+			} else if (s.onCard) {
+				s.onCard = false;
+				if (![...s.els.values()].some((el) => el.contains(e.target))) leave();
+			}
 		};
 		addEventListener("scroll", on, true);
 		addEventListener("resize", on);
@@ -7403,6 +7568,7 @@ function useShipTips() {
 			box,
 			info,
 			card: cardOf(info.project, info.name),
+			held: tip.how === "press",
 			owner: ownerName(info.session),
 			badge: ownerBadge(info.session, 18),
 			onEnter: () => clearTimeout(s.cross),
@@ -7413,7 +7579,7 @@ function useShipTips() {
 		warm
 	};
 }
-function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
+function ShipCard({ id, box, info, card, held, owner, badge, onEnter, onLeave }) {
 	const ago = sinceTs(info.ts), agent = agentOf(card);
 	const rows = [
 		agent ? [
@@ -7449,7 +7615,7 @@ function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
 		id,
 		role: "tooltip",
 		ref: box,
-		class: "menu popover ship-tip",
+		class: `menu popover ship-tip${held ? " held" : ""}`,
 		onPointerEnter: onEnter,
 		onPointerLeave: onLeave,
 		children: [
@@ -7565,11 +7731,14 @@ function WakeFailed({ name, why, onClose, onRetry }) {
 var ORDER = Object.keys(LOOKS);
 var NEAR = .8;
 var MIN_S = .1;
-var MAX_S = 3;
+var FLEET_MAX = 2.6;
 var FLY_MS = 420;
 var SLOP$1 = 6;
 var LIST_MAX = 8;
 var HUD_H = 52;
+var WATER_W = 288;
+var WATER_H = 144;
+var KEY_ZOOM = 1.5;
 var MEMORY = "gf.sea.at";
 var reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -7610,17 +7779,34 @@ function remember(cells, kept) {
 	return next;
 }
 function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall = false) {
-	const list = projects || [];
+	const list = (projects || []).filter((p) => String(p?.name || "").replace(/@[^@]*$/, "").trim());
 	const multi = (hosts || []).length > 1;
 	const cells = place$1(list.map((p) => p.name), memory);
-	const fleets = list.map((p) => {
+	const laid = list.map((p) => {
+		const sessions = leadFirst(p.sessions || []);
+		const hasLead = !!sessions[0]?.lead;
+		const chars = Math.max(0, ...sessions.filter((s) => !s.lead).map((s) => [...String(s.name)].length));
+		const f = formation(sessions.length, hasLead, {
+			chars,
+			tall
+		});
+		const [x, y] = anchorOf(p.name, cells[p.name], tall);
+		return {
+			p,
+			sessions,
+			f,
+			cell: cells[p.name],
+			x,
+			y,
+			box: f.box
+		};
+	});
+	const where = spread(laid, tall);
+	const fleets = laid.map(({ p, sessions, f }, j) => {
 		const [bare, addr] = splitAddr(p.name);
 		const host = multi ? hosts.find((h) => (h.self ? "" : h.key) === (p.host_key || "")) : null;
 		const machine = multi ? host?.label || host?.key || addr || p.host || "" : addr;
-		const sessions = leadFirst(p.sessions || []);
-		const hasLead = !!sessions[0]?.lead;
-		const f = formation(sessions.length, hasLead);
-		const [x, y] = anchorOf(p.name, cells[p.name], tall);
+		const [x, y] = where[j];
 		const boats = sessions.map((s, i) => {
 			const look = lookOf(waking(p.name, s.name) ? {
 				...s,
@@ -7644,6 +7830,7 @@ function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall 
 			cell: cells[p.name],
 			x,
 			y,
+			nw: f.nw,
 			box: {
 				x: x + f.box.x,
 				y: y + f.box.y,
@@ -7710,6 +7897,7 @@ function Sea$1({ projects, hosts }) {
 	const drift = A(null);
 	const raf = A(0);
 	const nearRef = A(false);
+	const namedRef = A(null);
 	const ignorePop = A(0);
 	const chips = A(null);
 	_(() => {
@@ -7776,24 +7964,32 @@ function Sea$1({ projects, hosts }) {
 		}
 	};
 	const apply = (c) => {
-		const k = cam.current;
+		const k = cam.current, zoomed = c.s !== k.s;
 		k.s = c.s;
 		k.x = c.x;
 		k.y = c.y;
 		const w = world.current;
 		if (w) w.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.s})`;
-		const inv = String(1 / c.s);
-		for (const el of tags.current) el.style.setProperty("--k", inv);
+		const inv = String(1 / c.s), sc = String(c.s), names = zoomed && c.s >= .7;
+		for (const el of tags.current) {
+			el.style.setProperty("--k", inv);
+			if (names) el.style.setProperty("--s", sc);
+		}
 		if (!drift.current) drift.current = {
 			x: c.x,
 			y: c.y
 		};
-		const dx = (c.x - drift.current.x) * .3, dy = (c.y - drift.current.y) * .3;
-		if (water.current) water.current.style.transform = `translate3d(${mod(dx, 54) - 54}px, ${mod(dy, 27) - 27}px, 0)`;
-		const isNear = c.s >= NEAR;
+		const dx = c.x - drift.current.x, dy = c.y - drift.current.y;
+		if (water.current) water.current.style.transform = `translate3d(${mod(dx, WATER_W) - WATER_W}px, ${mod(dy, WATER_H) - WATER_H}px, 0)`;
+		const f = nearest(c), isNear = !!f && c.s >= closeAt(f);
 		if (isNear !== nearRef.current) {
 			nearRef.current = isNear;
 			setNear(isNear);
+		}
+		const named = c.s >= NAME_S;
+		if (named !== namedRef.current) {
+			namedRef.current = named;
+			sea.current?.toggleAttribute("data-names", named);
 		}
 	};
 	const fit = (b, { top = 0, min = MIN_S, max = 1.1 } = {}) => {
@@ -7832,12 +8028,57 @@ function Sea$1({ projects, hosts }) {
 		x: f.box.x - 10,
 		y: f.box.y - 4,
 		w: f.box.w + 20,
-		h: f.box.h + 26
+		h: f.box.h + 8
 	}, {
 		top: view.current.top + HUD_H,
-		min: NEAR * 1.15,
-		max: 2.6
+		min: MIN_S,
+		max: FLEET_MAX
 	});
+	const lim = A({});
+	const limits = () => {
+		const v = view.current, fs = live.current.fleets, L = lim.current;
+		if (L.fs !== fs || L.w !== v.w || L.h !== v.h || L.top !== v.top) Object.assign(L, {
+			fs,
+			w: v.w,
+			h: v.h,
+			top: v.top,
+			close: /* @__PURE__ */ new Map(),
+			lo: fs.length && v.w ? fitAll().s : MIN_S
+		});
+		return L;
+	};
+	const closeAt = (f) => {
+		const L = limits();
+		let c = L.close.get(f.name);
+		if (c === void 0) {
+			c = Math.min(NEAR, Math.max(L.lo * 1.15, fitFleet(f).s * .85));
+			L.close.set(f.name, c);
+		}
+		return c;
+	};
+	const nearest = (c) => {
+		const v = view.current, cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
+		let best = null, bo = Infinity, bd = Infinity;
+		for (const f of live.current.fleets) {
+			const b = f.box, o = Math.hypot(Math.max(b.x - cx, 0, cx - b.x - b.w), Math.max(b.y - cy, 0, cy - b.y - b.h));
+			const d = Math.hypot(f.x - cx, f.y - cy);
+			if (o < bo || o === bo && d < bd) {
+				best = f;
+				bo = o;
+				bd = d;
+			}
+		}
+		return best;
+	};
+	const zoomAround = (c, s, p) => {
+		const L = limits(), to = clamp(s, Math.min(L.lo, c.s), Math.max(FLEET_MAX, c.s));
+		const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
+		return bound({
+			s: to,
+			x: p.x - wx * to,
+			y: p.y - wy * to
+		});
+	};
 	const fitSome = (names) => {
 		const fs = names.map((n) => live.current.byName.get(n)).filter(Boolean);
 		return fs.length === 1 ? fitFleet(fs[0]) : fitFleets(fs, {
@@ -7964,24 +8205,13 @@ function Sea$1({ projects, hosts }) {
 			h: v.h,
 			user: c.user
 		});
-		const isNear = c.s >= NEAR, cur = live.current.at;
+		const best = nearest(c), isNear = !!best && c.s >= closeAt(best), cur = live.current.at;
 		if (!isNear && cur) {
 			leave();
 			setAt(null);
-		} else if (isNear) {
-			const cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
-			let best = null, bd = Infinity;
-			for (const f of live.current.fleets) {
-				const d = Math.hypot(f.x - cx, f.y - cy);
-				if (d < bd) {
-					bd = d;
-					best = f;
-				}
-			}
-			if (best && best.name !== cur) {
-				entry(best.name, cur ? "replace" : "push");
-				setAt(best.name);
-			}
+		} else if (isNear && best.name !== cur) {
+			entry(best.name, cur ? "replace" : "push");
+			setAt(best.name);
 		}
 		requestAnimationFrame(declutter);
 	};
@@ -8164,12 +8394,11 @@ function Sea$1({ projects, hosts }) {
 					x: (a.x + b.x) / 2,
 					y: (a.y + b.y) / 2
 				});
-				const s = clamp(g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), MIN_S, MAX_S);
-				const wx = (g.m0.x - g.cam.x) / g.cam.s, wy = (g.m0.y - g.cam.y) / g.cam.s;
+				const z = zoomAround(g.cam, g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), g.m0);
 				apply(bound({
-					s,
-					x: m.x - wx * s,
-					y: m.y - wy * s
+					s: z.s,
+					x: z.x + (m.x - g.m0.x),
+					y: z.y + (m.y - g.m0.y)
 				}));
 			}
 		};
@@ -8204,24 +8433,12 @@ function Sea$1({ projects, hosts }) {
 			if (!rect || !wheelEnd) rect = el.getBoundingClientRect();
 			begin();
 			const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+			const d = clamp(e.deltaY * unit, -240, 240) * (e.ctrlKey ? .01 : .0022);
 			const c = cam.current;
-			if (e.ctrlKey || e.metaKey) {
-				const p = local({
-					x: e.clientX,
-					y: e.clientY
-				});
-				const s = clamp(c.s * Math.exp(-e.deltaY * unit * .01), MIN_S, MAX_S);
-				const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
-				apply(bound({
-					s,
-					x: p.x - wx * s,
-					y: p.y - wy * s
-				}));
-			} else apply(bound({
-				s: c.s,
-				x: c.x - e.deltaX * unit,
-				y: c.y - e.deltaY * unit
-			}));
+			if (d) apply(zoomAround(c, c.s * Math.exp(-d), local({
+				x: e.clientX,
+				y: e.clientY
+			})));
 			clearTimeout(wheelEnd);
 			wheelEnd = setTimeout(() => {
 				wheelEnd = 0;
@@ -8251,12 +8468,7 @@ function Sea$1({ projects, hosts }) {
 		const gChange = (e) => {
 			if (!gs) return;
 			e.preventDefault();
-			const s = clamp(gs.cam.s * e.scale, MIN_S, MAX_S), wx = (gs.p.x - gs.cam.x) / gs.cam.s, wy = (gs.p.y - gs.cam.y) / gs.cam.s;
-			apply(bound({
-				s,
-				x: gs.p.x - wx * s,
-				y: gs.p.y - wy * s
-			}));
+			apply(zoomAround(gs.cam, gs.cam.s * e.scale, gs.p));
 		};
 		const gEnd = () => {
 			if (!gs) return;
@@ -8349,6 +8561,19 @@ function Sea$1({ projects, hosts }) {
 			input.current?.select();
 			return true;
 		}
+		if (k === "+" || k === "=" || k === "-" || k === "_") {
+			const v = view.current, c = cam.current;
+			cam.current.user = true;
+			fly(zoomAround(c, c.s * (k === "+" || k === "=" ? KEY_ZOOM : 1 / KEY_ZOOM), {
+				x: v.w / 2,
+				y: (v.top + v.h) / 2
+			}));
+			return true;
+		}
+		if (k === "0") {
+			toAll();
+			return true;
+		}
 		const d = dirOf(key);
 		if (d) {
 			moveFocus(nearRef.current ? ".sea-map a.fboat" : ".sea-map .sea-flag", d);
@@ -8429,6 +8654,7 @@ function Sea$1({ projects, hosts }) {
 			"data-project": f.name,
 			"data-cell": f.cell,
 			"aria-label": f.machine ? `${f.bare} · ${f.machine}` : f.bare,
+			style: { "--nw": `${f.nw}px` },
 			onPointerEnter: () => tips.warm(f.name),
 			children: [
 				need ? /* @__PURE__ */ u("i", {
@@ -8504,17 +8730,29 @@ function Sea$1({ projects, hosts }) {
 			/* @__PURE__ */ u("div", {
 				class: "sea-sky",
 				"aria-hidden": "true",
-				children: [
-					/* @__PURE__ */ u("i", { class: "sea-stars" }),
-					/* @__PURE__ */ u("i", { class: "sea-stars twinkle" }),
-					/* @__PURE__ */ u("i", { class: "sea-moon" })
-				]
+				children: [/* @__PURE__ */ u("i", { class: "sea-stars" }), /* @__PURE__ */ u("i", { class: "sea-stars twinkle" })]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-water",
 				ref: water,
 				"aria-hidden": "true",
-				children: /* @__PURE__ */ u("i", { class: "sea-waves" })
+				children: /* @__PURE__ */ u("span", {
+					class: "sea-surface",
+					children: [
+						/* @__PURE__ */ u("i", { class: "sea-swell" }),
+						/* @__PURE__ */ u("i", { class: "sea-waves" }),
+						/* @__PURE__ */ u("i", { class: "sea-crests" })
+					]
+				})
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "sea-shine",
+				"aria-hidden": "true",
+				children: [
+					/* @__PURE__ */ u("i", { class: "sea-glade" }),
+					/* @__PURE__ */ u("i", { class: "sea-glints" }),
+					/* @__PURE__ */ u("i", { class: "sea-moon" })
+				]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-bar",
@@ -15230,6 +15468,7 @@ function FleetMap({ projects }) {
 }
 //#endregion
 //#region web/ui/connect.jsx
+var SETUP_WAIT_MS = 2e3;
 var since = (iso) => {
 	const at = Date.parse(iso || "");
 	return at ? ago((Date.now() - at) / 1e3) : "";
@@ -15247,34 +15486,78 @@ var clock = (iso) => {
 	})} ${hm}`;
 };
 var used = (tk) => tk.expired ? t("connect.expired") : tk.last_used ? t("connect.lastUsed", { when: since(tk.last_used) }) : t("connect.neverUsed");
+var mayTurnOn = (tk) => !tk.host_key || tk.remote_switch === "allowed";
 function ConnectSettings({ part }) {
 	const { data, error, reload } = usePoll(() => part.list(), 15e3, [part]);
 	const [asking, setAsking] = d(null);
 	const [turning, setTurning] = d(null);
+	const [blocked, setBlocked] = d(null);
+	const [noApp, setNoApp] = d(null);
 	const [want, setWant] = d({});
 	const [busy, setBusy] = d("");
+	const keyOf = (tk) => `${tk.host_key || ""}/${tk.id}`;
+	const shutNext = A(null);
 	const flip = async (tk, on) => {
-		setBusy(tk.id);
+		const k = keyOf(tk);
+		setBusy(k);
 		setWant((w) => ({
 			...w,
-			[tk.id]: on
+			[k]: on
 		}));
 		try {
-			await part.approveSignin(tk.id, on);
+			await part.approveSignin(tk.id, on, tk.host_key || "");
 			toast(t(on ? "connect.signinOn" : "connect.signinOff", { name: tk.name }), "good");
 		} catch (e) {
-			toast(t("connect.signinFailed", { why: e.message }), "bad");
+			if (e && e.needs === "agents") {
+				const why = {
+					...tk,
+					remote_switch: "pairing",
+					...e.cmd ? { remote_cmd: e.cmd } : {},
+					...e.host ? { host: e.host } : {}
+				};
+				if (on) shutNext.current = why;
+				else setBlocked(why);
+			} else toast(t("connect.signinFailed", { why: e.message }), "bad");
 		}
 		setBusy("");
 		await reload();
 		setWant((w) => {
 			const n = { ...w };
-			delete n[tk.id];
+			delete n[k];
 			return n;
 		});
 	};
+	const watch = A(null);
+	const watchSetup = (c) => {
+		watch.current?.();
+		let hid = document.visibilityState === "hidden";
+		const seen = () => {
+			if (document.visibilityState === "hidden") hid = true;
+		};
+		const gone = () => {
+			hid = true;
+		};
+		const stop = () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", seen);
+			removeEventListener("pagehide", gone);
+			watch.current = null;
+		};
+		const timer = setTimeout(() => {
+			stop();
+			if (!hid && document.visibilityState !== "hidden") setNoApp(c);
+		}, SETUP_WAIT_MS);
+		document.addEventListener("visibilitychange", seen);
+		addEventListener("pagehide", gone);
+		watch.current = stop;
+	};
+	h(() => () => watch.current?.(), []);
 	const clients = data?.clients || [], tokens = data?.tokens || [];
 	const setups = clients.filter((c) => c.setup);
+	const last = (tk) => t("connect.signinLast", {
+		time: clock(tk.approve_signin.last.at),
+		server: tk.approve_signin.last.server
+	});
 	return /* @__PURE__ */ u("section", {
 		class: "panel",
 		children: [
@@ -15305,6 +15588,7 @@ function ConnectSettings({ part }) {
 					class: "btn",
 					href: c.setup,
 					rel: "noopener noreferrer",
+					onClick: () => watchSetup(c),
 					.../^https?:/.test(c.setup) ? { target: "_blank" } : {},
 					children: t("connect.connectApp", { name: c.name })
 				}, `${c.host_key}/${c.id}`))
@@ -15315,71 +15599,99 @@ function ConnectSettings({ part }) {
 			}) : null,
 			tokens.length ? /* @__PURE__ */ u("div", {
 				class: "rows",
-				children: tokens.map((tk) => /* @__PURE__ */ u("div", {
-					class: "row-item static connect-app-row",
-					children: [/* @__PURE__ */ u("div", {
-						class: "connect-app-head",
-						children: [/* @__PURE__ */ u("span", {
-							class: "grow",
-							children: [/* @__PURE__ */ u("b", { children: [
-								tk.name,
-								" · ",
-								tk.session
-							] }), /* @__PURE__ */ u("small", {
-								class: "muted",
-								children: [
-									tk.project,
-									tk.host_key ? ` · ${tk.host}` : "",
+				children: tokens.map((tk) => {
+					const k = keyOf(tk), on = !!(want[k] ?? tk.approve_signin?.on);
+					const shut = !on && !mayTurnOn(tk);
+					return /* @__PURE__ */ u("div", {
+						class: "row-item static connect-app-row",
+						children: [/* @__PURE__ */ u("div", {
+							class: "connect-app-head",
+							children: [/* @__PURE__ */ u("span", {
+								class: "grow",
+								children: [/* @__PURE__ */ u("b", { children: [
+									tk.name,
 									" · ",
-									used(tk)
-								]
+									tk.session
+								] }), /* @__PURE__ */ u("small", {
+									class: "muted",
+									children: [
+										tk.project,
+										tk.host_key ? ` · ${tk.host}` : "",
+										" · ",
+										used(tk)
+									]
+								})]
+							}), /* @__PURE__ */ u(Btn, {
+								kind: "danger sm",
+								onClick: () => setAsking(tk),
+								children: t("connect.revoke")
 							})]
-						}), /* @__PURE__ */ u(Btn, {
-							kind: "danger sm",
-							onClick: () => setAsking(tk),
-							children: t("connect.revoke")
-						})]
-					}), !tk.host_key && !tk.expired ? /* @__PURE__ */ u("label", {
-						class: "set-row connect-signin",
-						children: [/* @__PURE__ */ u("span", {
-							class: "grow",
-							children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
-								class: "muted",
-								children: tk.approve_signin?.last ? t("connect.signinLast", {
-									time: clock(tk.approve_signin.last.at),
-									server: tk.approve_signin.last.server
-								}) : t("connect.signinHint", { name: tk.name })
+						}), !tk.expired ? /* @__PURE__ */ u("label", {
+							class: "set-row connect-signin",
+							children: [/* @__PURE__ */ u("span", {
+								class: "grow",
+								children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
+									class: "muted",
+									children: tk.approve_signin?.last ? last(tk) : shut ? t(tk.remote_switch === "pairing" ? "connect.signinShut" : "connect.signinOld", { host: tk.host }) : t("connect.signinHint", { name: tk.name })
+								})]
+							}), /* @__PURE__ */ u("span", {
+								class: "switch",
+								children: [/* @__PURE__ */ u("input", {
+									type: "checkbox",
+									checked: on,
+									disabled: busy === k,
+									...shut ? { "aria-disabled": "true" } : {},
+									onClick: (e) => {
+										if (shut) {
+											e.preventDefault();
+											setBlocked(tk);
+										}
+									},
+									onChange: (e) => {
+										if (e.currentTarget.checked) {
+											e.currentTarget.checked = false;
+											setTurning(tk);
+										} else flip(tk, false);
+									}
+								}), /* @__PURE__ */ u("i", {})]
 							})]
-						}), /* @__PURE__ */ u("span", {
-							class: "switch",
-							children: [/* @__PURE__ */ u("input", {
-								type: "checkbox",
-								checked: !!(want[tk.id] ?? tk.approve_signin?.on),
-								disabled: busy === tk.id,
-								onChange: (e) => {
-									if (e.currentTarget.checked) {
-										e.currentTarget.checked = false;
-										setTurning(tk);
-									} else flip(tk, false);
-								}
-							}), /* @__PURE__ */ u("i", {})]
-						})]
-					}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
-						class: "muted",
-						children: t("connect.signinLast", {
-							time: clock(tk.approve_signin.last.at),
-							server: tk.approve_signin.last.server
-						})
-					}) : null]
-				}, `${tk.host_key}/${tk.id}`))
+						}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
+							class: "muted",
+							children: last(tk)
+						}) : null]
+					}, k);
+				})
 			}) : null,
 			turning ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
 				title: t("connect.signinOnTitle", { name: turning.name }),
 				action: t("connect.signinTurnOn"),
 				body: t("connect.signinOnBody", { name: turning.name }),
-				onClose: () => setTurning(null),
+				onClose: () => {
+					setTurning(null);
+					if (shutNext.current) {
+						setBlocked(shutNext.current);
+						shutNext.current = null;
+					}
+				},
 				onYes: () => flip(turning, true)
+			}) : null,
+			blocked ? /* @__PURE__ */ u(SigninShut, {
+				tk: blocked,
+				onClose: () => setBlocked(null)
+			}) : null,
+			noApp ? /* @__PURE__ */ u(Modal, {
+				sheet: true,
+				title: t("connect.setupNoneTitle", { name: noApp.name }),
+				onClose: () => setNoApp(null),
+				children: [/* @__PURE__ */ u("div", {
+					class: "modal-body connect-why",
+					children: /* @__PURE__ */ u("p", { children: t("connect.setupNoneBody", { name: noApp.name }) })
+				}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					onClick: () => setNoApp(null),
+					children: t("common.ok")
+				}) })]
 			}) : null,
 			asking ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
@@ -15402,6 +15714,45 @@ function ConnectSettings({ part }) {
 				}
 			}) : null
 		]
+	});
+}
+function SigninShut({ tk, onClose }) {
+	const pairing = tk.remote_switch === "pairing";
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("connect.shutTitle", { host: tk.host }),
+		onClose,
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body connect-why",
+			children: [
+				/* @__PURE__ */ u("p", { children: t(pairing ? "connect.shutPairing" : "connect.shutOld", {
+					host: tk.host,
+					name: tk.name
+				}) }),
+				pairing && tk.remote_cmd ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("connect.shutRun", { host: tk.host })
+					}),
+					/* @__PURE__ */ u("pre", {
+						class: "connect-cmd",
+						children: tk.remote_cmd
+					}),
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("connect.shutAlso", { host: tk.host })
+					})
+				] }) : null,
+				/* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: t("connect.shutThere", { host: tk.host })
+				})
+			]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: onClose,
+			children: t("common.ok")
+		}) })]
 	});
 }
 //#endregion
@@ -21794,6 +22145,7 @@ var workers = (x) => t(`acct.workers.${[
 ].includes(x && x.workers) ? x.workers : "paused"}`);
 var until = (at) => at ? t("acct.until", { at }) : "";
 var hue = (a) => RED.has(a.kind) ? "red" : a.kind === "stale" ? "yellow" : a.active ? a.stale ? "yellow" : "green" : "grey";
+var singleHue = (p) => p.kind === "exhausted" ? "red" : p.kind === "stale" ? "yellow" : p.kind === "active" ? "green" : "grey";
 function win(w, label, short = false) {
 	if (!w) return `${label} —`;
 	return short ? `${label} ${w.pct}% (${label === "5h" ? w.left : w.day})` : t("acct.resets", {
@@ -21818,6 +22170,19 @@ function usageLines(u) {
 	}];
 	return ps.map((p) => {
 		const profile = ps.length > 1 ? p.profile : "";
+		if (p.single) {
+			if (p.kind === "none") return {
+				profile,
+				text: "—",
+				color: "grey"
+			};
+			const old = p.kind === "stale" ? ` · ${t("acct.read", { when: (p.seven_day || p.five_hour || {}).read || t("acct.never") })}` : "";
+			return {
+				profile,
+				text: `${win(p.five_hour, "5h", true)} · ${win(p.seven_day, "7d", true)}${old}`,
+				color: singleHue(p)
+			};
+		}
 		if (p.exhausted) return {
 			profile,
 			text: t("acct.exhausted", {
@@ -21963,7 +22328,16 @@ function AccountsDialog({ u: u$2, onClose }) {
 						until: until(p.exhausted.until_at),
 						workers: workers(p.exhausted)
 					}) : ""]
-				}), !(p.accounts || []).length ? /* @__PURE__ */ u("p", { children: t("acct.noAccounts") }) : /* @__PURE__ */ u(S$1, { children: [
+				}), p.single ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("acct.single") }), /* @__PURE__ */ u("div", {
+					class: `u-acct u-one u-${singleHue(p)}`,
+					children: [/* @__PURE__ */ u("div", {
+						class: "u-win",
+						children: win(p.five_hour, "5h")
+					}), /* @__PURE__ */ u("div", {
+						class: "u-win",
+						children: win(p.seven_day, "7d")
+					})]
+				})] }) : !(p.accounts || []).length ? /* @__PURE__ */ u("p", { children: t("acct.noAccounts") }) : /* @__PURE__ */ u(S$1, { children: [
 					p.accounts.length < 2 ? /* @__PURE__ */ u("p", { children: t("acct.one") }) : null,
 					p.pin ? /* @__PURE__ */ u("p", {
 						class: "u-pin",
@@ -22536,6 +22910,7 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 			})]
 		})),
 		topEnd: frame.topEnd,
+		listNote: frame.listNote,
 		banner: frame.banner,
 		after: /* @__PURE__ */ u(S$1, { children: [rail ? /* @__PURE__ */ u(TaskRail, {
 			projects,
@@ -23324,7 +23699,7 @@ function phoneAdapter({ lock, go, place }) {
 		connect: {
 			list: () => guard(api$1.connectApps()),
 			revoke: (id, host) => guard(api$1.connectRevoke(id, host)),
-			approveSignin: async (id, on) => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null))
+			approveSignin: async (id, on, host = "") => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" || k === "ghosts" ? noted(k) : (e) => {
 			throw e;
@@ -23778,6 +24153,7 @@ function Phone() {
 	}, []);
 	const shown = data || last?.data;
 	const old = !data && last ? last.at : 0;
+	const asOf = old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0;
 	return /* @__PURE__ */ u(FleetApp, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
@@ -23788,7 +24164,8 @@ function Phone() {
 				error,
 				okAt: okAt.current || old
 			}), /* @__PURE__ */ u(PushOffer, {})] }),
-			topEnd: old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0
+			topEnd: asOf,
+			listNote: asOf
 		}
 	});
 }

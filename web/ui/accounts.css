@@ -14,6 +14,9 @@ button.usage:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px
 .u-grey .u-text, .u-grey .u-state { color: var(--grey); }
 .usage-list h3.u-prof { font: 600 14px var(--mono); color: var(--white); margin: 1.2em 0 .3em; overflow-wrap: anywhere; }
 .usage-list .u-acct { padding: .6em 0; border-top: 1px solid var(--hair); overflow-wrap: anywhere; font-family: var(--mono); }
+/* A profile not set up for switching is one block: its header, its note and its figures, with no rule
+   inside it (the rule is between a profile's accounts, and a single has only one). */
+.usage-list .u-acct.u-one { border-top: 0; padding-top: 0; }
 .usage-list .u-head { display: flex; flex-wrap: wrap; gap: .2em .8em; }
 .usage-list .u-name { color: var(--white); }
 .usage-list .u-win { color: var(--fg); font-size: 13px; }

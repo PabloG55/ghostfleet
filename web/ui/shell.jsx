@@ -7,6 +7,7 @@
 //   nav(close)    links after Home and Map, drawn with <NavLink>
 //   below, foot(close)  under the project list, and the sidebar's last row
 //   topEnd(open)  the right end of the phone's top bar, before the needs-you badge
+//   listNote()    beside the desk sidebar's "Projects" heading, out of the flow: the desk has no top bar
 //   banner        above the page, inside .main
 //   after         after .main: the panels beside the page
 //   menuBadge     a count on the menu button: what waits on the owner behind it
@@ -140,8 +141,8 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
 }
 
 // `lean`: the app chosen at sign-in is Ghosts alone (app.jsx), so the sidebar is its links and
-// nothing of the fleet's: no home, no map, no projects to search.
-export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, lean = false }) {
+// nothing of the fleet's: no home, no map, no projects to search, and so no note beside them.
+export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote, lean = false }) {
   const [q, setQ] = useState('');
   const [folds, toggle] = useFolds();
   const list = (projects || [])
@@ -150,48 +151,52 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   const groups = hostGroups(list, hosts);
   const profOrder = (projects || []).map(profOf);
   const need = needOf(projects);
+  // The middle is one scroller and the foot is not (ui.css .side-mid says what stays in view).
   return (
     <nav class={`side${open ? ' open' : ''}`} aria-label={t('nav.label')}>
-      <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
-      {lean ? null : <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>}
-      {lean ? null : <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>}
-      {nav ? nav(onClose, open) : null}
-      {lean ? <div class="grow" /> : <>
-      <div class="side-sec">
-        <span>{t('nav.projects')}</span>
-        <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
-               onKeyDown={(e) => {
-                 if (e.isComposing || e.keyCode === 229) return;
-                 if (e.key === 'Escape') { e.preventDefault(); setQ(''); e.currentTarget.blur(); if (open) onClose(); }
-                 else if (e.key === 'Enter' && list[0]) { e.preventDefault(); go(`/p/${encodeURIComponent(list[0].name)}`); e.currentTarget.blur(); if (open) onClose(); }
-               }} />
+      <div class="side-mid">
+        <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
+        {lean ? null : <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>}
+        {lean ? null : <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>}
+        {nav ? nav(onClose, open) : null}
+        {lean ? null : <>
+        <div class="side-sec">
+          <span>{t('nav.projects')}</span>
+          {listNote ? <div class="side-note">{listNote()}</div> : null}
+          <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
+                 onKeyDown={(e) => {
+                   if (e.isComposing || e.keyCode === 229) return;
+                   if (e.key === 'Escape') { e.preventDefault(); setQ(''); e.currentTarget.blur(); if (open) onClose(); }
+                   else if (e.key === 'Enter' && list[0]) { e.preventDefault(); go(`/p/${encodeURIComponent(list[0].name)}`); e.currentTarget.blur(); if (open) onClose(); }
+                 }} />
+        </div>
+        <div class="side-list">
+          {projects == null ? <Skeleton shape="lines" n={4} /> : null}
+          {groups.map(({ h, items }) => (
+            <Fragment key={h ? `h:${h.key}` : 'all'}>
+              {h ? (
+                <Fold cls={`side-host${hostDown(h) ? ' down' : ''}`} k={`h:${h.key}`} shut={!q && !!folds[`h:${h.key}`]} onToggle={toggle} items={items}
+                      dot={hostDown(h) ? 'off' : 'idle'} label={h.label || h.key}>
+                  {hostDown(h) ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}
+                </Fold>
+              ) : null}
+              {!(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => (
+                <Fragment key={n || 'one'}>
+                  {n ? <Fold cls="side-prof" k={`g:${h ? h.key : ''}:${n}`} shut={!q && !!folds[`g:${h ? h.key : ''}:${n}`]} onToggle={toggle} items={mine} label={n} /> : null}
+                  {!(n && !q && folds[`g:${h ? h.key : ''}:${n}`]) ? mine.map(p => (
+                    <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`} active={route.view === 'project' && route.project === p.name} onClick={onClose}>
+                      <Led state={topLight(p.sessions.map(x => x.status))} size={8} />
+                      <span class="grow ellipsis">{h ? p.name.replace(/@[^@]+$/, '') : p.name}</span>
+                      {p.counts.need_you ? <span class="badge need">{p.counts.need_you}</span> : p.counts.total ? <span class="n">{p.counts.total}</span> : null}
+                    </NavLink>
+                  )) : null}
+                </Fragment>
+              )) : null}
+            </Fragment>
+          ))}
+        </div>
+        </>}
       </div>
-      <div class="side-list">
-        {projects == null ? <Skeleton shape="lines" n={4} /> : null}
-        {groups.map(({ h, items }) => (
-          <Fragment key={h ? `h:${h.key}` : 'all'}>
-            {h ? (
-              <Fold cls={`side-host${hostDown(h) ? ' down' : ''}`} k={`h:${h.key}`} shut={!q && !!folds[`h:${h.key}`]} onToggle={toggle} items={items}
-                    dot={hostDown(h) ? 'off' : 'idle'} label={h.label || h.key}>
-                {hostDown(h) ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}
-              </Fold>
-            ) : null}
-            {!(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => (
-              <Fragment key={n || 'one'}>
-                {n ? <Fold cls="side-prof" k={`g:${h ? h.key : ''}:${n}`} shut={!q && !!folds[`g:${h ? h.key : ''}:${n}`]} onToggle={toggle} items={mine} label={n} /> : null}
-                {!(n && !q && folds[`g:${h ? h.key : ''}:${n}`]) ? mine.map(p => (
-                  <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`} active={route.view === 'project' && route.project === p.name} onClick={onClose}>
-                    <Led state={topLight(p.sessions.map(x => x.status))} size={8} />
-                    <span class="grow ellipsis">{h ? p.name.replace(/@[^@]+$/, '') : p.name}</span>
-                    {p.counts.need_you ? <span class="badge need">{p.counts.need_you}</span> : p.counts.total ? <span class="n">{p.counts.total}</span> : null}
-                  </NavLink>
-                )) : null}
-              </Fragment>
-            )) : null}
-          </Fragment>
-        ))}
-      </div>
-      </>}
       {below}
       {foot ? foot(onClose) : null}
     </nav>
@@ -202,7 +207,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
 // chat (the ghost's row is the top of the screen, ghosts.jsx), so its menu button opens this.
 export const MenuOpen = createContext(null);
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, lean = false, class: extra = '', children }) {
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -219,7 +224,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, me
       </div>
       {/* Always there, so its dark can fade out as the drawer slides away as well as in (ui.css). */}
       <div class={`side-scrim${menu ? ' open' : ''}`} onClick={close} aria-hidden="true" />
-      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} lean={lean} />
+      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} listNote={listNote} lean={lean} />
       <main class="main">
         {banner}
         <MenuOpen.Provider value={open}>{children}</MenuOpen.Provider>

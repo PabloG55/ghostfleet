@@ -499,7 +499,9 @@ on|off [<machine>]`, run on that machine, names the pairing whose sessions may a
 machine can be left out when there is only one pairing). It is one switch per direction: the vm
 letting the laptop's sessions act says nothing about the laptop letting the vm's. `fleet-serve
 pairs` shows it as `act` or `read`. Reads never need it. A refusal names the switch, the machine
-and the command, never a bare 403.
+and the command, never a bare 403. The same switch also lets the laptop's Settings turn on a
+connected app's sign-in switch on the vm, with a passkey touched for it on the laptop
+(docs/CONNECT.md §11); no session's tools can reach that one.
 
 **What does not cross, by name.** Every other tool given an address is refused before anything is
 signed, and the other machine refuses it again if something else asks: stopping, renaming,

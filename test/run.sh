@@ -11398,6 +11398,19 @@ HTML
   is "an unreachable page is an error"     "1" "$UNRERC"
   is "...and says why, in those words"     "1" "$(printf '%s' "$UNRE" | grep -c 'not an observation' || true)"
 
+  # ...and so is a browser that starts and then cannot be driven. This is the path a CI runner
+  # took, 61 s into the row above, with the cause alone for a message. The stand-in writes the
+  # port file Chrome would and has nothing listening on it, so the failure is this one every time.
+  cat > "$LK/deaf-chrome" <<'SH'
+#!/bin/sh
+for a in "$@"; do case "$a" in --user-data-dir=*) printf '9\n/devtools/browser/none\n' > "${a#*=}/DevToolsActivePort" ;; esac; done
+exec sleep 30
+SH
+  chmod +x "$LK/deaf-chrome"
+  DEAF="$(CHROME="$LK/deaf-chrome" node "$ROOT/bin/fleet-look.mjs" 'http://127.0.0.1:9/nope' 2>&1)"; DEAFRC=$?
+  is "a browser that cannot be driven fails" "1" "$DEAFRC"
+  is "...in the same words"                 "1" "$(printf '%s' "$DEAF" | grep -c 'could not be observed.*not an observation' || true)"
+
   # An image needs no renderer, and saying "rendered by nothing" is more honest than
   # silently re-encoding it through a browser.
   printf '\211PNG\r\n\032\n' > "$LK/x.png"
@@ -25165,7 +25178,8 @@ fi
 # reads held 6 s the list paints within 3 s of the unlock, and no grid read precedes it; three list
 # reads run fleet-agent four times, not twelve; a cold relaunch with the list's own read held 6 s
 # paints last time's list within 1.5 s, says how old it is in the top bar, and gives way to the fresh
-# one. And the lock: the kept list is ciphertext under a per-client key that no request without a
+# one. At 1440, where there is no top bar, the line is seen once, in the sidebar, and nothing has
+# moved when it leaves (it was in the page and nowhere on screen, so an old list read as live). And the lock: the kept list is ciphertext under a per-client key that no request without a
 # session gets and a revoke drops; before the passkey no fleet name is in the page or in either
 # storage, and no answer from the daemon is in Cache Storage, which on staging held the list, the
 # grids and the secrets. Watched red against staging (13 of 24 rows: every timing, the one read,
@@ -25588,6 +25602,44 @@ if command -v node >/dev/null 2>&1; then
      "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/on.json")"
+  # ── profiles NOT set up for switching: one account each, read from its sessions' records ──
+  # A profile on one Claude sign-in has no accounts.json, so `list` has nothing to say of it and the
+  # sheet used to leave it out. The same fixture HOME plus two such profiles (solo: two records, the
+  # newer 4m old and carrying decoy login fields; quiet: no record). One that the phone hides stays
+  # out, listed by the same rule as every other.
+  node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW" singles
+  urep "$UNOW" > "$UA/singles.json"
+  urepx() { uenv "$1" node --no-warnings --input-type=module -e "
+    import { usageReport } from '$ROOT/bin/fleet-serve.mjs'; import { projects } from '$ROOT/lib/projects.mjs';
+    process.stdout.write(JSON.stringify(usageReport(projects().filter(t => $2))))" 2>&1; }
+  urepx "$UNOW" "t.profile !== 'solo'" > "$UA/hidden.json"
+  sprof() { node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(u.profiles.map(p => p.profile).join(",")) } catch { console.log("unparsed") }' "$1"; }
+  is "a profile with no switching set up appears beside the managed ones, in the fleet's order" "work,personal,solo,quiet" "$(sprof "$UA/singles.json")"
+  is "...with its newest live figures where a reading exists, and none where it has not" \
+     "solo:single,active,28,35,4m ago | quiet:single,none,-,-" \
+     "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        console.log(u.profiles.filter(p => p.single).map(p => `${p.profile}:single,${p.kind},${p.five_hour ? p.five_hour.pct : "-"},${p.seven_day ? p.seven_day.pct : "-"}${p.five_hour ? "," + p.five_hour.read : ""}`).join(" | ")) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  is "a profile the phone hides stays out" "work,personal,quiet" "$(sprof "$UA/hidden.json")"
+  is "the managed profiles are what they were: same accounts, no single flag" "7 0" \
+     "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const m = u.profiles.filter(p => !p.single);
+        console.log(m.reduce((n, p) => n + p.accounts.length, 0), m.filter(p => "single" in p).length) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  is "no address, organization, token or login in the bytes of the answer, of the profiles that carry a decoy" "0 of 2 profiles" \
+     "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|@|sk-ant|email|'"$UA" "$UA/singles.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.filter(p => p.single).length) } catch { console.log(0) }' "$UA/singles.json") profiles"
+  is "...and no key beyond the ones named, the single's own among them" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,workers" \
+     "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
+        walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  # The paired machine answers with its own list; the sheet gets this machine's profiles first, then
+  # the pair's, each named for its machine, singles and all (mergeUsage, the fan-out's last step).
+  is "the paired machine's profiles follow this one's, a single among them with its figures" \
+     "solo|vm · solo|28|vm · quiet" \
+     "$(uenv "$UNOW" node --no-warnings --input-type=module -e "
+        import { mergeUsage } from '$ROOT/bin/fleet-serve.mjs'; import { readFileSync } from 'node:fs';
+        const j = JSON.parse(readFileSync('$UA/singles.json', 'utf8')), self = j.profiles.map(p => ({ ...p }));
+        const m = mergeUsage(j, [{ peer: { label: 'vm' }, r: { status: 200, json: j } }]).profiles;
+        const at = (n) => m.findIndex(p => p.profile.endsWith(' · ' + n) && p.profile.startsWith('vm'));
+        console.log([m[2].profile.split(' · ')[1], m[at('solo')].profile, m[at('solo')].five_hour.pct, m[at('quiet')].profile].join('|'))" 2>&1)"
+  node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW"
   urep "$((UNOW + 23400))" > "$UA/later.json"
   node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW" off
   urep "$UNOW" > "$UA/off.json"
@@ -25596,15 +25648,15 @@ if command -v node >/dev/null 2>&1; then
      "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log([u.enabled, u.off, u.profiles.length].join("|")) } catch { console.log("unparsed") }' "$UA/off.json")"
   node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW"
   rm -rf "${UA:?}/home/.claude/fleet" "${UA:?}/home/.claude-personal" "${UA:?}/home/.claude-side"
-  urep "$UNOW" > "$UA/none.json"
+  urepx "$UNOW" "false" > "$UA/none.json"
   is "on, with no profile holding an account: on, and an empty list" "true|0" \
      "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log([u.enabled, u.profiles.length].join("|")) } catch { console.log("unparsed") }' "$UA/none.json")"
   # ── drawn: test/helpers/usage-check.mjs, headless Chrome at 390x844 and at 1280x800 ──
   # The four payloads above, as the page's own fetch answers them. Watched red on staging (no
   # line), and its overflow row watched red on this branch's first CSS, which cut "workers
   # paused" off the personal line on a phone while an earlier version of the row passed.
-  printf '{"on":%s,"later":%s,"off":%s,"none":%s}\n' "$(cat "$UA/on.json")" "$(cat "$UA/later.json")" \
-    "$(cat "$UA/off.json")" "$(cat "$UA/none.json")" > "$UA/variants.json"
+  printf '{"on":%s,"later":%s,"off":%s,"none":%s,"singles":%s}\n' "$(cat "$UA/on.json")" "$(cat "$UA/later.json")" \
+    "$(cat "$UA/off.json")" "$(cat "$UA/none.json")" "$(cat "$UA/singles.json")" > "$UA/variants.json"
   node "$ROOT/test/helpers/usage-check.mjs" "$UA/variants.json" > "$UA/out" 2> "$UA/err"
   ucrc=$?
   if grep -q 'no chrome' "$UA/out" 2>/dev/null; then
@@ -26707,6 +26759,14 @@ if [ -d "$ROOT/web" ]; then
   # a sleeping boat whose wake fails, saying why in a sheet over the whole screen too. On a phone
   # the button is short (how many, a word, in the yellow) and the counts' row runs on under a fade:
   # no count's words cut square, by the row's edge or by the button.
+  #   The water and the hand on it: idle the water draws frames, hidden and under reduced motion
+  # it is one still picture (asked of the pixels, not of the animations' list); a wheel zooms
+  # around the pointer and never scrolls the page, a drag and one finger pan at the zoom they were,
+  # a trackpad's pinch and two fingers zoom, + - 0, and the zoom stops at the whole sea and at one
+  # small fleet filling the window. A row with no name (blank, or "@vm") is no fleet, and of 27
+  # projects no flag is drawn as a light and a count without its name. A fleet of 37 with long
+  # names: no boat, name or z touches another's, close up, zoomed in and out; a long name ends in
+  # its cell and says itself whole on focus; and no fleet lies across another.
   #   Watched red, each on a copy of the built client broken one way (sea-check --web <copy>),
   #   rows red of 117 (of 131, 133, 141 and 143 for the last ones):
   #   - a boat left undrawn: 14 (every session, the reader's, the Tab stops, the counts).
@@ -26737,6 +26797,19 @@ if [ -d "$ROOT/web" ]; then
   #     names in storage before the passkey, which the startup group refuses too. No place kept at
   #     all: 4 ("0 kept", and a desk's reload moving two fleets), so the row cannot pass on an
   #     empty memory.
+  #   The water and the hand, of 181 rows, three copies each broken several ways at once:
+  #   - the wheel's default let through: 2 ("1 of 1 wheels let through": a sea that is not
+  #     scrollable scrolls nothing either way, so the row asks what became of the default). A drag
+  #     that does not pan: 3 (the drag, and one finger). + unheard: 3 (the keys' row, and the dense
+  #     fleet zoomed in with "no names"). The zoom let out past the whole sea: 2 ("0.100 to 2.600").
+  #   - the wheel panning as it did: 6 (the wheel, the trackpad's pinch, and the limits "0.760 to
+  #     0.760"). The hidden page's pause on the boats alone: 4, two of them the pixels' ("frames
+  #     drawn"). Reduced motion on the world alone: 4, the same. The crowded flag drawn as its light
+  #     and count: 1, on the phone ("acme-api: 8", "acme-docs: 0", ...); a desk's 27 do not crowd.
+  #     "@vm" read with splitAddr: 2.
+  #   - the cells' gutters 16 px short: 3, close up and the phone zoomed in ("tide-chart name on
+  #     accounts-sync z"); zoomed out the names are hidden and boats alone do not touch, which is
+  #     the truth and not a hole. Fleets laid where their cells put them: 2 ("acme-api on scratch").
   #   Two breaks never went red, and what that taught is in the helper. A reduced-motion rule
   #   misspelt "rEduce" still matched (CSS keywords ignore case). The row itself was reading a page
   #   an earlier row had marked hidden: an open of the address already open differs only after the
@@ -26752,13 +26825,58 @@ if [ -d "$ROOT/web" ]; then
   else
     is "sea-check ran"                  "0" "$searc"
     is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
-    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 125 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
+    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written, 181
+    # with the water and the hand.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 160 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$SEA/out"
   fi
   rm -rf "$SEA"
+else
+  skip "phone client" "web/ not present"
+fi
+
+group "phone client: what a person reaches for stays reachable"
+if [ -d "$ROOT/web" ]; then
+  # ── three things the team app's browser tests found in the shared screens (web/ui) ───────────
+  # test/helpers/reach-check.mjs says what each row is for, asked of the phone client, which draws
+  # the same screens:
+  #   - a popover walked out of with Tab closes (select.jsx Popover). Voice options holds the
+  #     page's last tab stop, so the Tab past its last control left the document; the focusout
+  #     carried no relatedTarget, and the box stayed open while the focus went round the page.
+  #     The window going to another app hands the page the same focusout and must leave it open,
+  #     which is why the fix reads the key and not the focus; that row is green on the old code
+  #     too, and is the guard against the shortcut that closes on every focusout without a target.
+  #   - the desk's sidebar in a window 520 tall (ui.css .side-mid): 831 px of content, the project
+  #     search and the foot clipped below the bottom where no pointer could reach them. Asked at
+  #     520, 700 and 900 tall: reached by a press at their centre, before and after a wheel; the
+  #     accounts line one wheel's turn away; every keyboard stop above the search in view; nothing
+  #     moved by the project list landing late; no sideways scroll.
+  #   - the boat straight above an open card on a dense fleet (shiptip.jsx, ui.css .ship-tip): the
+  #     card covered it and a pointer moved straight up landed on the card. Asked at a desk and a
+  #     phone's width, with what the card must still do: hold while the pointer rests on it over
+  #     water, close when it leaves, and, held open by a finger, take a tap on itself.
+  # RED FIRST, each fix on its own: the built client with staging's phone.js and phone.css failed
+  # 16 of 54 rows. Each fix cut out of a built copy (--web) failed only its own: the Tab handler
+  # 1, a close on every target-less focusout 2, the middle's scroller 9, its pinned section 3, the
+  # scroll-padding 1, the card's pass-through 4, its keep-open by geometry 2, a held card passing
+  # taps through 1. One browser at a time. SKIPPED where there is no Chrome.
+  RCH="$(mktemp -d "$TEST_RUNS.$$.reach.XXXXXX")"
+  node "$ROOT/test/helpers/reach-check.mjs" > "$RCH/out" 2> "$RCH/err"
+  rchrc=$?
+  if grep -q '^#SKIP' "$RCH/out" 2>/dev/null; then
+    skip "what a person reaches for" "no chrome to reach in"
+  else
+    is "reach-check ran"                "0" "$rchrc"
+    is "...without complaining"         ""  "$(head -2 "$RCH/err" | tr '\n' ' ' | sed 's/ *$//')"
+    # A floor: a browser that fails to start emits a row or two. 54 rows when it was written.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$RCH/out")" -ge 50 ] && echo yes || echo "no: $(wc -l < "$RCH/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$RCH/out"
+  fi
+  rm -rf "$RCH"
 else
   skip "phone client" "web/ not present"
 fi
@@ -36049,6 +36167,26 @@ AGENT
   settled t "$T1"
   is "a session that went away is not worth retrying"    "failed:false:the agent is gone" \
      "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+  # The row above is a race: the dispatcher's probe (fleet-send --would-queue) finds the session
+  # standing, the session is killed and its record removed while the probe is still reading,
+  # and the probe answers `idle` for a session that is no longer there. The turn was then
+  # handed to fleet-send, which refused in its own words ("not delivered: no session ...")
+  # instead of "the agent is gone". A tmux shim holds the probe, after its has-session and
+  # for that one session, so the kill always lands inside it.
+  tmux -L cf-personal-acme-web new-session -d -s vanished -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  CTD mint acme-app cf-personal-acme-web vanished personal "$CT/tok.v" > "$CT/id.v"; tokfile v
+  rm -f "$CT/probe-in"
+  printf '#!/bin/sh\ncase "$*" in *"has-session -t vanished") %s "$@"; rc=$?; : > "%s"; sleep 2; exit $rc ;; esac\nexec %s "$@"\n' \
+    "$(command -v tmux)" "$CT/probe-in" "$(command -v tmux)" > "$CT/bin/tmux"; chmod +x "$CT/bin/tmux"
+  post v "$(msg v-1 'anyone there')" >/dev/null & VPOST=$!
+  until_ok 40 test -e "$CT/probe-in"
+  tmux -L cf-personal-acme-web kill-session -t '=vanished' 2>/dev/null
+  wait "$VPOST" 2>/dev/null || true
+  rm -f "$CT/bin/tmux"
+  V1="$(jq -r .turn.id "$CR")"
+  settled v "$V1"
+  is "a session that goes while it is being probed is the agent gone" "failed:false:the agent is gone" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
 
   # The same, with the record left behind: a session that disappears never rewrites it, so it
   # goes on saying need-you, and the turn parked on it has to look for the session itself.
@@ -36225,15 +36363,23 @@ ev() { jq -nc --arg e "$1" --arg s "$SID" --arg tr "$TR" --arg d "$PWD" --arg x 
        | "$HOOK" >/dev/null 2>&1; }
 # The sign-in prompt, drawn with the callback wrapped at 100 columns, until a key answers it.
 # What answered it lands in $ASKED: yes, no (Enter on No) or esc.
-asks() { local srv="$1" cb="$2" sel=No k r told=''
+asks() { local srv="$1" cb="$2" sel=No k r told='' draw=1
   while :; do
-    printf '\033[2J\033[H⏺ Calling %s…\n%s%s\n Tool use\n %s — Complete Authentication Tool: (MCP)\n%s\n callback_url:\n' \
+    # Drawn when the selection changes, not on every read timeout: the timeout is also when the
+    # Notification below fires, so a redraw there (clear, then the lines) was on the pane at the
+    # very moment a row that waits for that need-you looks at it. `redraw-gap` holds the lines back
+    # after the clear, to make that window as long as a loaded runner can: a row that looks at the
+    # pane then sees it empty on every run, on a stub that redraws, and never on one that does not.
+    if [ -n "$draw" ]; then
+    printf '\033[2J\033[H'; [ -e "$L/redraw-gap" ] && sleep "$(cat "$L/redraw-gap")"
+    { printf '⏺ Calling %s…\n%s%s\n Tool use\n %s — Complete Authentication Tool: (MCP)\n%s\n callback_url:\n' \
       "$srv" "$rule" "$rule" "$srv" "$dash"
     fold -w 100 <<< "$cb" | sed 's/^/   │ /'
     printf '%s\n About the %s — Complete Authentication Tool:\n │ Complete an in-progress OAuth flow.\n\n Do you want to proceed?\n' "$dash" "$srv"
     if [ "$sel" = No ]; then printf ' ❯ No\n   Yes\n'; else printf '   No\n ❯ Yes\n'; fi
-    printf ' Esc to cancel · Tab to amend\n'
-    if IFS= read -rsn1 -t 3 k; then
+    printf ' Esc to cancel · Tab to amend\n'; }
+    draw=''; fi
+    if IFS= read -rsn1 -t 3 k; then draw=1
       case "$k" in
         $'\e') r=''; IFS= read -rsn2 -t 1 r
                case "$r" in '[B') sel=Yes ;; '[A') sel=No ;; '') ASKED=esc; return ;; esac ;;
@@ -36501,11 +36647,16 @@ AGENT
   # Off, which is how every connection starts: the prompt is a need-you, as before §11.
   is "a new connection's switch is off"                  "false" "$(RAD tokens | jq -r --arg id "$TKA" '.[] | select(.id == $id) | .approve_signin.on')"
   stubx
+  echo 2 > "$RA/s/redraw-gap"
   T8="$(rturn a m-8 'use-stub for the acme-api check, at the desk')"
   rstate a "$T8" needs_auth; held; rauth a "$AID" "$(approve "$AU")" >/dev/null
   leftalone
+  # RA_READ_LAG=<s>: this process looks late, as one starved on a loaded runner does; with the
+  # stub's redraw held (above) a look that late finds the pane cleared on every run.
+  [ -z "${RA_READ_LAG:-}" ] || sleep "$RA_READ_LAG"
   is "switch off: the sign-in prompt stays on the pane, a need-you" "need-you|1|" \
      "$(needyou)|$(grep -c 'Do you want to proceed?' <<< "$(pane)" || true)|$(said "$T8")"
+  rm -f "$RA/s/redraw-gap"
   is "...unanswered, unclaimed, and no approval logged"  "0|0" "$(claims "$T8")|$(approvals "$T8")"
   desk
   rstate a "$T8" answered
@@ -37498,6 +37649,28 @@ else
   skip "connected apps: the picker's search" "node missing"
 fi
 
+group "connected apps: Settings' switch on a paired machine and the setup link, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # A token on a paired machine has its sign-in switch there. Where that machine lets this one act
+  # on it, the switch is a switch; where it does not, it is drawn off and dimmed, says why before a
+  # tap, and a tap opens a sheet with the command that allows it, run there. A refusal that comes
+  # back opens the same sheet, a machine that does not answer is a toast. And a setup link whose app
+  # never came up (the page did not hide) is answered with a sheet, while one that hid is not. Each
+  # client guard was taken out in turn and its rows watched red; the daemon's half is "authorize and
+  # token" above, whose pair run flips the same switch across two scratch servers.
+  CSS_="$(mktemp -d "$TEST_RUNS.$$.connect-settings.XXXXXX")"
+  node "$ROOT/test/helpers/connect-settings-check.mjs" > "$CSS_/rows" 2> "$CSS_/err"
+  is "connect settings: harness completed" "0" "$?"
+  is "connect settings: no harness errors" "" "$(cat "$CSS_/err")"
+  is "connect settings: assertions ran" "yes" "$([ -s "$CSS_/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$CSS_/rows"
+  rm -rf "$CSS_"
+else
+  skip "connected apps: Settings in a browser" "node missing"
+fi
+
 group "connected apps: authorize and token"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for CCMODE in authorize pair; do
@@ -37519,6 +37692,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for c in 'fleet-connect approve-signin k_0abc123 on' 'fleet-connect.mjs approve-signin k_0abc123 on # at the desk' \
            'cd /x && fleet-connect approve-signin k_0abc123 on' \
            'curl -s -X POST localhost:7420/api/connect/apps/approve-signin -d "{\"id\":\"k_0abc123\",\"on\":true}"' \
+           'curl -s -X POST localhost:7420/api/connect/signin-switch -d "{\"id\":\"k_0abc123\",\"on\":true}"' \
            'jq ".tokens[0].approve_signin={on:true}" t > ~/.config/ghostfleet/connect/tokens.json' \
            'cp /tmp/t.json ~/.config/ghostfleet/connect/tokens.json' "sed -i '' s/false/true/ ~/.config/ghostfleet/connect/tokens.json"; do
     sg "$c"; is "the guard refuses a session's: $c" "2" "$SGRC"
@@ -38080,6 +38254,52 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v
   rm -rf "$HD"
 else
   skip "a held PR does not go in" "git, jq or node missing"
+fi
+
+# ── the ledger keeps no pasted secret ────────────────────────────────────────
+# The owner's ask is stored verbatim and the prompt hook replays it as an open item in every
+# later turn, so a pasted sign-in callback, connect token or key outlived its turn in a file and
+# in every prompt after. The writer scrubs and every reader scrubs again (lib/secret-scrub.mjs),
+# so a row written before the scrub reads clean without a rewrite. The bytes on disk are read
+# here, not only what the CLI prints; the ordinary URL is the row that proves it is not a blanket.
+group "the ledger: a pasted callback, connect token or key is never stored or replayed"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  LS="$(cd "$(mktemp -d "$TEST_RUNS.$$.lscrubXXXXXX")" && pwd -P)"
+  LS_CB='http://localhost:8123/callback?code=4%2F0AbCdEfGh1234&state=zQ9xK2mP7vLw'
+  LS_TOK="gfapp_$(printf 'A%.0s' $(seq 1 43))"
+  LS_KEY="sk-$(printf 'k%.0s' $(seq 1 30))"
+  LS_URL='https://example.com/docs?page=2&q=ledger'
+  # An old row, written the way every writer did before the scrub: raw.
+  node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    import fs from 'node:fs'
+    let l = L.addItem(L.emptyLedger(), { text: 'finish sign-in with $LS_CB please', at: Date.now() - 60000, source: 'user', prompt: 1 })
+    fs.writeFileSync('$LS/old.ledger', JSON.stringify(l))" 2>&1
+  lsl() { env -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_DIR="$LS" CLAUDE_FLEET_KNOW=0 "$ROOT/bin/fleet-ledger" old "$@" 2>&1; }
+  raw="$(grep -c 'state=zQ9xK2mP7vLw' "$LS/old.ledger")"
+  is "ledger scrub: the old fixture really holds the raw callback (the row below is not vacuous)" "1" "$raw"
+  out="$(lsl list)"
+  [ "$(grep -c 'finish sign-in' <<< "$out")" -ge 1 ] && ok "ledger scrub: the old row is in the open list at all (the next row is not vacuous)" || bad "ledger scrub: old row listed" "finish sign-in" "$out"
+  is "ledger scrub: an old raw row is LISTED redacted (read side, no rewrite)" "0" "$(grep -c 'zQ9xK2mP7vLw\|4%2F0AbCdEfGh1234' <<< "$out")"
+  [ "$(grep -c 'localhost:8123/callback' <<< "$out")" -ge 1 ] && ok "ledger scrub: the callback's host and path survive, so the row still says a sign-in ran" || bad "ledger scrub: host and path kept" "present" "$out"
+  is "ledger scrub: the old file was not rewritten by a read" "1" "$(grep -c 'state=zQ9xK2mP7vLw' "$LS/old.ledger")"
+  lsl add "paste: $LS_CB and $LS_TOK and $LS_KEY and see $LS_URL" >/dev/null
+  disk="$(cat "$LS/old.ledger")"
+  for s in zQ9xK2mP7vLw "$LS_TOK" "$LS_KEY"; do
+    is "ledger scrub: the BYTES ON DISK hold no '${s:0:12}…' after a write" "0" "$(grep -cF -- "$s" <<< "$disk")"
+  done
+  is "ledger scrub: the write also cleaned the old row's callback (stored redacted)" "0" "$(grep -c '4%2F0AbCdEfGh1234' <<< "$disk")"
+  out="$(lsl all)"
+  is "ledger scrub: connect token, key and callback are all absent from the listing" "0" "$(grep -cF -e "$LS_TOK" -e "$LS_KEY" -e zQ9xK2mP7vLw <<< "$out")"
+  is "ledger scrub: an ordinary URL with no secret parameters stays intact on disk" "1" "$(grep -cF -- "$LS_URL" <<< "$disk")"
+  [ "$(grep -c '<redacted>' <<< "$out")" -ge 1 ] && ok "ledger scrub: the placeholder is the existing <redacted>" || bad "ledger scrub: placeholder" "<redacted>" "$out"
+  # The memory: its prompt events go through the same function, connect token included.
+  ks="$(node --no-warnings --input-type=module -e "
+    import { scrubSecrets } from '$ROOT/lib/secret-scrub.mjs'
+    import { redact } from '$ROOT/lib/know.mjs'
+    const a = scrubSecrets('x $LS_TOK y $LS_KEY z $LS_CB w $LS_URL')
+    console.log([a.includes('gfapp_'), a.includes('$LS_KEY'), a.includes('zQ9xK2mP7vLw'), a.includes('$LS_URL'), scrubSecrets(a) === a, redact('t $LS_TOK').includes('gfapp_')].join(','))" 2>&1)"
+  is "scrub: callback, token and key gone, ordinary URL kept, idempotent, and the memory's own redact covers the token" "false,false,false,true,true,false" "$ks"
 fi
 
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────

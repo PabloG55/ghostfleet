@@ -222,8 +222,9 @@ export function phoneAdapter({ lock, go, place }) {
       list: () => guard(api.connectApps()),
       revoke: (id, host) => guard(api.connectRevoke(id, host)),
       // ON asks for the passkey first, inside the tap that confirmed it (WebKit, assertFor); the
-      // server takes nothing less, so here even local trust touches one when one is enrolled.
-      approveSignin: async (id, on) => guard(api.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null)),
+      // server takes nothing less, so here even local trust touches one when one is enrolled. A
+      // token on a paired host is flipped through this one, which checks the passkey before it asks.
+      approveSignin: async (id, on, host = '') => guard(api.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host)),
     },
     // The queue, held items, screen reviews, sign-ins, stacks, search and automations: web/ui's
     // members over the same api.js and passkey.js (adapter-extras.js; hasPeople: false keeps the

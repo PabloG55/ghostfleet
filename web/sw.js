@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: f0ae72f7e2e9
+// CLIENT-HASH: 1c19176d7ae1
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -632,7 +632,28 @@
 // v162 draws a ghost that cannot work because Claude is not signed in as Needs sign-in, on top of v161:
 // a need-you that is not restarted, with what to do about it. A phone on v161 has no word for that
 // status and draws the unknown one until it is relaunched.
-const VERSION = 'ghostfleet-v162';
+// v141 says on a desk that the list on screen is last time's: "as of ..." beside the sidebar's
+// "Projects" heading while the fresh read is out. A desk on v140 or older shows that list undated.
+// v142 closes a popover (Voice options) when a Tab walks out of it, scrolls the desk sidebar's
+// middle with the project search and the foot kept in view, and lets the pointer through a boat's
+// card to the boat above it. A client on v141 keeps all three as they were.
+// v145 draws the sea as water (depth, a surface that rocks, the moon's light on it, boats in it
+// with a wake behind the working ones), zooms it with the wheel or a pinch and pans it with a drag,
+// spaces a crowded fleet so no name touches another, and draws no flag without its name. A client
+// before v145 still draws the chart, and its wheel pans the camera; the reads are the same.
+// v147 lists a profile that runs on one sign-in in the Claude accounts sheet: one account, its 5h and
+// 7d figures or a dash, and a note that it is not switched. A client on v146 or older leaves it out.
+// v148 draws the sign-in switch of an app connected on a paired machine, and flips it there over the
+// pairing; where that machine does not let this one act on it, the switch is dimmed and a tap says
+// why and where to allow it. A setup link whose app never came up is answered with a sheet. A phone
+// on v147 shows no switch on such a token, as before, and says nothing when a setup link opens nothing.
+// v163 is staging's v148 on top of v162: the desk's "as of" line, the popover a Tab walks out of,
+// the sidebar's one scroller and a boat card the pointer passes through, the sea as water, the
+// one-sign-in profile in the accounts sheet, and a paired machine's sign-in switch and the
+// setup-link sheet from staging; Ghosts, Ghosts-only and Needs sign-in from here. Ghosts-only's
+// drawer takes the one scroller and keeps no project list, so no "as of" line either. A phone on
+// either runs the half it has until it is relaunched.
+const VERSION = 'ghostfleet-v163';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

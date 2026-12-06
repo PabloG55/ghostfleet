@@ -12,12 +12,18 @@
 // as modality.js decides it); moving on to another ship while one is open, or just closed, swaps
 // at once. It closes on leave, blur and Esc, and after Esc it stays closed until the pointer
 // moves. It sits above the ship, below when there is no room above, never
-// over it and never outside the viewport, so a press on the ship is always the ship's. The
-// pointer can cross onto the card and read it, which is why the card takes whichever side covers
-// less of the OTHER ships: over a neighbour it stands between the pointer and that ship, and on
-// the map a card above a ship in the lower island covered the upper island's ships and held the
-// pointer on its way to them. A phone has no hover: a tap opens the session as it always did, and
-// a press held for half a second shows the card instead and opens nothing.
+// over it and never outside the viewport, so a press on the ship is always the ship's. It takes
+// whichever side covers less of the OTHER ships, and on a dense sea both sides cover some.
+//   SO THE CARD IS NOT IN THE POINTER'S WAY: it holds no control, and a mouse goes through it
+// (ui.css .ship-tip). Over a neighbour it used to stand between the pointer and that ship: on the
+// sea a pointer going straight up from one boat to the boat above landed on the card, which kept
+// itself open for it, and the boat above could not be hovered at all; on the map a card above a
+// ship in the lower island held the pointer on its way to the upper island. Now the boat under the
+// card gets its own enter and its own card, and the card is kept open by WHERE the pointer is:
+// over the card's rect it stays, so it can still be read where it covers open water, and leaving
+// that rect closes it as leaving the ship does. A phone has no hover: a tap opens the session as it
+// always did, and a press held for half a second shows the card instead and opens nothing. That
+// card takes taps (.held): a tap on it is a tap on nothing, not on whatever boat is under it.
 //
 // The projects list says only a session's name, state, time and owner. The agent, the label and
 // the last message are in the project's grid, fetched when the pointer reaches the project or the
@@ -66,17 +72,19 @@ export function useShipTips() {
   const id = useId();
   const box = useRef(null);
   const m = useRef(null);
-  if (!m.current) m.current = { infos: new Map(), els: new Map(), timer: 0, cross: 0, shut: 0, press: null, ate: false, xy: null, still: null };
+  if (!m.current) m.current = { infos: new Map(), els: new Map(), timer: 0, cross: 0, shut: 0, press: null, ate: false, xy: null, still: null, onCard: false };
   const s = m.current;
   s.tip = tip;
 
   const warm = (project) => { const g = gridOf(fleet, project); if (g.wait) g.wait.then(() => landed(n => n + 1)); };
   const open = (key, how) => {
     clearTimeout(s.timer); clearTimeout(s.cross);
+    s.onCard = false;
     setTip({ key, how });
   };
   const close = (esc) => {
     clearTimeout(s.timer); clearTimeout(s.cross);
+    s.onCard = false;
     if (!s.tip) return;
     s.shut = Date.now();
     // After Esc the card stays closed while the pointer stays where it was. A card closed over
@@ -112,7 +120,20 @@ export function useShipTips() {
   useEffect(() => {
     if (!tip) return undefined;
     const on = (e) => { if (!(e.type === 'scroll' && box.current?.contains(e.target))) place(); };
-    const xy = (e) => { s.xy = { x: e.clientX, y: e.clientY }; };
+    // A hovered card is held open by where the pointer is, since it never hears the pointer
+    // itself (above). Off its rect onto a ship is that ship's to answer: its own, or the next one.
+    const xy = (e) => {
+      s.xy = { x: e.clientX, y: e.clientY };
+      if (e.pointerType === 'touch' || s.tip?.how !== 'hover' || !box.current) return;
+      const r = box.current.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) {
+        clearTimeout(s.cross);
+        s.onCard = true;
+      } else if (s.onCard) {
+        s.onCard = false;
+        if (![...s.els.values()].some(el => el.contains(e.target))) leave();
+      }
+    };
     addEventListener('scroll', on, true);
     addEventListener('resize', on);
     addEventListener('pointermove', xy, { passive: true });
@@ -177,7 +198,7 @@ export function useShipTips() {
   const info = tip && s.infos.get(tip.key);
   const card = info ? (
     <Portal>
-      <ShipCard id={id} box={box} info={info} card={cardOf(info.project, info.name)}
+      <ShipCard id={id} box={box} info={info} card={cardOf(info.project, info.name)} held={tip.how === 'press'}
                 owner={ownerName(info.session)} badge={ownerBadge(info.session, 18)}
                 onEnter={() => clearTimeout(s.cross)} onLeave={() => { if (s.tip?.how === 'hover') leave(); }} />
     </Portal>
@@ -187,7 +208,7 @@ export function useShipTips() {
 
 // The card itself. Rendered through the Portal, outside the screen's tree, so it is given what
 // it shows rather than reading the fleet's context.
-function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
+function ShipCard({ id, box, info, card, held, owner, badge, onEnter, onLeave }) {
   const ago = sinceTs(info.ts), agent = agentOf(card);
   const rows = [
     agent ? ['agent', t('tip.agent'), agent] : null,
@@ -197,7 +218,7 @@ function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
     card?.msg ? ['said', t('tip.said'), <span class="tip-said">{card.msg}</span>] : null,
   ].filter(Boolean);
   return (
-    <div id={id} role="tooltip" ref={box} class="menu popover ship-tip" onPointerEnter={onEnter} onPointerLeave={onLeave}>
+    <div id={id} role="tooltip" ref={box} class={`menu popover ship-tip${held ? ' held' : ''}`} onPointerEnter={onEnter} onPointerLeave={onLeave}>
       <p class="tip-who"><b>{info.lead ? t('common.lead') : info.name}</b> <span>{info.project}</span></p>
       <p class="tip-state"><Led state={info.light} hidden /> {info.word}</p>
       {rows.length ? (

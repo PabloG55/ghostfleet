@@ -14,8 +14,9 @@
 //
 // TWO DISTANCES, ONE PAGE. From far (the whole sea) a fleet is its flag: the flag is the button,
 // a tap or ⏎ on it flies the camera in, and its boats are too small to aim at, so they take no
-// pointer and no Tab stop. Close up (the camera's scale past NEAR) the boats are big, say their
-// names, take a tap (the session's chat) and a Tab stop each, and the bar under the search says
+// pointer and no Tab stop. Close up (the camera's scale past NEAR, or past a big fleet's own
+// close-up when that is farther out: closeAt) the boats are big, say their names (from NAME_S
+// up), take a tap (the session's chat) and a Tab stop each, and the bar under the search says
 // which fleet the camera is at, with the way back to the whole sea and the project's own page.
 // A screen reader reaches every boat from either distance: a boat is a link whose name says the
 // session, its project and its state (shiptip.jsx), and focusing one flies the camera to it.
@@ -33,14 +34,14 @@
 // flare on its flag and the count on the flag in amber. Amber and not red because red is a
 // broken session's here (lights.js: the two never share a colour).
 //
-// QUIET: the water drifts and the boats bob, in whole pixels (steps()), on transform and opacity
-// only. Under prefers-reduced-motion nothing moves but what a tap asks for, and that is a cut, not
-// a flight. Everything stops while the page is hidden.
+// QUIET: the water rocks and glints and the boats bob, in whole pixels (steps()), on transform
+// and opacity only (sea.css). Under prefers-reduced-motion nothing moves but what a tap asks
+// for, and that is a cut, not a flight. Everything stops while the page is hidden.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Ship, Led } from './fleet.jsx';
 import { LOOKS, lookOf } from './board.jsx';
 import { leadFirst } from './order.js';
-import { place, anchorOf, formation, searchSea, rowH, hash32 } from './sea-layout.js';
+import { place, anchorOf, formation, spread, searchSea, rowH, hash32, NAME_S } from './sea-layout.js';
 import { useShipTips } from './shiptip.jsx';
 import { useWake } from './wake.jsx';
 import { useFleet, useSlot } from './adapter.jsx';
@@ -54,12 +55,15 @@ import { t } from './i18n.js';
 import './sea.css';
 
 const ORDER = Object.keys(LOOKS);
-export const NEAR = 0.8;         // from this scale up a boat is big enough to aim at, and says its name
-const MIN_S = 0.1, MAX_S = 3;
+export const NEAR = 0.8;         // from this scale up a boat is big enough to aim at
+const MIN_S = 0.1;
+const FLEET_MAX = 2.6;           // the closest the camera comes: one small fleet filling the window
 const FLY_MS = 420;
 const SLOP = 6;                  // px a finger may drift and still be a tap
 const LIST_MAX = 8;              // matches listed before "keep typing"
 const HUD_H = 52;                // the bar that says which fleet the camera is at
+const WATER_W = 288, WATER_H = 144; // the water's tile (sea.css .sea-water): it moves by whole tiles
+const KEY_ZOOM = 1.5;            // one press of + or -
 const MEMORY = 'gf.sea.at';
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -101,24 +105,34 @@ function remember(cells, kept) {
 
 // The projects as fleets on the plane: where each sits, its boats in formation, its counts.
 // `machine` is said only when there is more than one machine, as the sidebar heads its groups.
+//   A FLEET IS ITS NAME. A row without one has nothing to fly a flag with, so it is not on the sea:
+// the flag would say a light and a count and nothing else, and nothing could find it or tell it
+// from its neighbour. The machine's part goes first: "@vm" is an address with no project before it,
+// and splitAddr, which wants a name before the @, would hand it back whole, as if "@vm" were one.
 export function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1000, tall = false) {
-  const list = projects || [];
+  const list = (projects || []).filter(p => String(p?.name || '').replace(/@[^@]*$/, '').trim());
   const multi = (hosts || []).length > 1;
   const cells = place(list.map(p => p.name), memory);
-  const fleets = list.map((p) => {
+  const laid = list.map((p) => {
+    const sessions = leadFirst(p.sessions || []);
+    const hasLead = !!sessions[0]?.lead;
+    const chars = Math.max(0, ...sessions.filter(s => !s.lead).map(s => [...String(s.name)].length));
+    const f = formation(sessions.length, hasLead, { chars, tall });
+    const [x, y] = anchorOf(p.name, cells[p.name], tall);
+    return { p, sessions, f, cell: cells[p.name], x, y, box: f.box };
+  });
+  const where = spread(laid, tall);
+  const fleets = laid.map(({ p, sessions, f }, j) => {
     const [bare, addr] = splitAddr(p.name);
     const host = multi ? hosts.find(h => (h.self ? '' : h.key) === (p.host_key || '')) : null;
     const machine = multi ? (host?.label || host?.key || addr || p.host || '') : addr;
-    const sessions = leadFirst(p.sessions || []);
-    const hasLead = !!sessions[0]?.lead;
-    const f = formation(sessions.length, hasLead);
-    const [x, y] = anchorOf(p.name, cells[p.name], tall);
+    const [x, y] = where[j];
     const boats = sessions.map((s, i) => {
       const look = lookOf(waking(p.name, s.name) ? { ...s, status: 'starting' } : s, now);
       return { s, name: s.name, lead: !!s.lead, look, big: f.spots[i].lead, x: x + f.spots[i].x, y: y + f.spots[i].y };
     });
     const n = Object.fromEntries(ORDER.map(k => [k, boats.filter(b => b.look === k).length]));
-    return { name: p.name, bare, machine: machine || '', cell: cells[p.name], x, y,
+    return { name: p.name, bare, machine: machine || '', cell: cells[p.name], x, y, nw: f.nw,
              box: { x: x + f.box.x, y: y + f.box.y, w: f.box.w, h: f.box.h }, boats, n, top: ORDER.find(k => n[k]) || 'off' };
   });
   // Reading order, row by row from the top: Tab, the arrows and a screen reader meet the fleets
@@ -161,6 +175,7 @@ export function Sea({ projects, hosts }) {
   const drift = useRef(null);                    // where the camera first stood, the water's zero
   const raf = useRef(0);
   const nearRef = useRef(false);
+  const namedRef = useRef(null);
   const ignorePop = useRef(0);
   const chips = useRef(null);
 
@@ -218,20 +233,26 @@ export function Sea({ projects, hosts }) {
     if (r.width && up !== live.current.tall) { refit.current = true; setTall(up); }
   };
   const apply = (c) => {
-    const k = cam.current;
+    const k = cam.current, zoomed = c.s !== k.s;
     k.s = c.s; k.x = c.x; k.y = c.y;
     const w = world.current;
     if (w) w.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.s})`;
-    const inv = String(1 / c.s);
-    for (const el of tags.current) el.style.setProperty('--k', inv);
-    // The water drifts with the camera at a third of its pace: a pan reads as moving over the sea.
-    // Counted from where the camera first stood, so placing it is no drift: the water was drawn under
-    // the skeleton, and a first frame that shifted it a wave along read as the page jumping.
+    // A name's room is its cell's at this zoom (its max-width, sea.css), so while the camera zooms
+    // with the names drawn they follow it: written once the camera stopped, a name zoomed out under
+    // its old width ran under the next boat until then. A pan changes no width and writes none.
+    const inv = String(1 / c.s), sc = String(c.s), names = zoomed && c.s >= NAME_S;
+    for (const el of tags.current) { el.style.setProperty('--k', inv); if (names) el.style.setProperty('--s', sc); }
+    // The water moves with the world under a pan, pixel for pixel: the boats sit in it, and a sea
+    // that slid under them read as boats skating over a picture. Counted from where the camera
+    // first stood, so placing it is no move: the water was drawn under the skeleton, and a first
+    // frame that shifted it read as the page jumping. Its tile is WATER_W × WATER_H (sea.css).
     if (!drift.current) drift.current = { x: c.x, y: c.y };
-    const dx = (c.x - drift.current.x) * 0.3, dy = (c.y - drift.current.y) * 0.3;
-    if (water.current) water.current.style.transform = `translate3d(${mod(dx, 54) - 54}px, ${mod(dy, 27) - 27}px, 0)`;
-    const isNear = c.s >= NEAR;
+    const dx = c.x - drift.current.x, dy = c.y - drift.current.y;
+    if (water.current) water.current.style.transform = `translate3d(${mod(dx, WATER_W) - WATER_W}px, ${mod(dy, WATER_H) - WATER_H}px, 0)`;
+    const f = nearest(c), isNear = !!f && c.s >= closeAt(f);
     if (isNear !== nearRef.current) { nearRef.current = isNear; setNear(isNear); }
+    const named = c.s >= NAME_S;
+    if (named !== namedRef.current) { namedRef.current = named; sea.current?.toggleAttribute('data-names', named); }
   };
   const fit = (b, { top = 0, min = MIN_S, max = 1.1 } = {}) => {
     const v = view.current, padX = 16, flag = 48, padB = 30;
@@ -258,8 +279,49 @@ export function Sea({ projects, hosts }) {
   };
   // The whole sea is always the far view: fitted below NEAR, however few fleets there are.
   const fitAll = () => fitFleets(live.current.fleets, { top: view.current.top, max: NEAR * 0.95 });
-  // Close up: the fleet, the names under its boats and its flag above them, under the fleet's bar.
-  const fitFleet = (f) => fit({ x: f.box.x - 10, y: f.box.y - 4, w: f.box.w + 20, h: f.box.h + 26 }, { top: view.current.top + HUD_H, min: NEAR * 1.15, max: 2.6 });
+  // Close up: the fleet (its box holds the names under its boats) and its flag above it, under the
+  // fleet's bar. A fleet too big to be seen whole at NEAR is fitted farther out: the whole fleet
+  // in view beats its names, which hide below NAME_S and show on the boat a pointer or the focus
+  // is on (sea-layout.js formation).
+  const fitFleet = (f) => fit({ x: f.box.x - 10, y: f.box.y - 4, w: f.box.w + 20, h: f.box.h + 8 }, { top: view.current.top + HUD_H, min: MIN_S, max: FLEET_MAX });
+  // THE ZOOM'S LIMITS, and when the camera is close to a fleet, read from the fleets and the view
+  // and kept until either changes: a gesture reads them on every event.
+  //   lo   the whole sea fitted: no farther out than seeing everything
+  //   close(f)  from this scale the camera is at f: NEAR, or as far out as f's own close-up when
+  //        that is farther, so a fleet fitted below NEAR is still close up and not thrown out of
+  //        it; never so far out that the whole sea would count as close to one fleet.
+  const lim = useRef({});
+  const limits = () => {
+    const v = view.current, fs = live.current.fleets, L = lim.current;
+    if (L.fs !== fs || L.w !== v.w || L.h !== v.h || L.top !== v.top) {
+      Object.assign(L, { fs, w: v.w, h: v.h, top: v.top, close: new Map(), lo: fs.length && v.w ? fitAll().s : MIN_S });
+    }
+    return L;
+  };
+  const closeAt = (f) => {
+    const L = limits();
+    let c = L.close.get(f.name);
+    if (c === undefined) { c = Math.min(NEAR, Math.max(L.lo * 1.15, fitFleet(f).s * 0.85)); L.close.set(f.name, c); }
+    return c;
+  };
+  // The fleet under the middle of the view, or the nearest to it: inside a fleet's box first, so a
+  // big fleet's edge is still that fleet and not the small one whose middle is nearer.
+  const nearest = (c) => {
+    const v = view.current, cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
+    let best = null, bo = Infinity, bd = Infinity;
+    for (const f of live.current.fleets) {
+      const b = f.box, o = Math.hypot(Math.max(b.x - cx, 0, cx - b.x - b.w), Math.max(b.y - cy, 0, cy - b.y - b.h));
+      const d = Math.hypot(f.x - cx, f.y - cy);
+      if (o < bo || (o === bo && d < bd)) { best = f; bo = o; bd = d; }
+    }
+    return best;
+  };
+  // A zoom around a point of the stage, inside the limits; from outside them it may only come back.
+  const zoomAround = (c, s, p) => {
+    const L = limits(), to = clamp(s, Math.min(L.lo, c.s), Math.max(FLEET_MAX, c.s));
+    const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
+    return bound({ s: to, x: p.x - wx * to, y: p.y - wy * to });
+  };
   const fitSome = (names) => {
     const fs = names.map(n => live.current.byName.get(n)).filter(Boolean);
     return fs.length === 1 ? fitFleet(fs[0]) : fitFleets(fs, { top: view.current.top, max: NEAR * 0.95 });
@@ -341,19 +403,16 @@ export function Sea({ projects, hosts }) {
     // nothing is laid out while the camera moves.
     for (const el of tags.current) el.style.setProperty('--s', String(c.s));
     setKept('sea.cam', { s: c.s, x: c.x, y: c.y, w: v.w, h: v.h, user: c.user });
-    const isNear = c.s >= NEAR, cur = live.current.at;
+    const best = nearest(c), isNear = !!best && c.s >= closeAt(best), cur = live.current.at;
     if (!isNear && cur) { leave(); setAt(null); }
-    else if (isNear) {
-      const cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
-      let best = null, bd = Infinity;
-      for (const f of live.current.fleets) { const d = Math.hypot(f.x - cx, f.y - cy); if (d < bd) { bd = d; best = f; } }
-      if (best && best.name !== cur) { entry(best.name, cur ? 'replace' : 'push'); setAt(best.name); }
-    }
+    else if (isNear && best.name !== cur) { entry(best.name, cur ? 'replace' : 'push'); setAt(best.name); }
     requestAnimationFrame(declutter);
   };
 
-  // Flags that would cover each other from far: the more urgent keeps its name, the other shows
-  // its boats only until the camera comes closer (or the keyboard reaches it: :focus-visible).
+  // Flags that would cover each other from far: the more urgent is drawn, the other is not, until
+  // the camera comes closer (or the keyboard reaches it: :focus-visible). Not drawn at all, never
+  // drawn without its name: a crowded flag used to keep its light and its count, and a sea of
+  // many projects on a phone showed a row of flags saying "● 0" and nothing else.
   const declutter = () => {
     const w = world.current;
     if (!w || sea.current?.hasAttribute('data-moving')) return;
@@ -442,8 +501,12 @@ export function Sea({ projects, hosts }) {
   }, []);
 
   // ── fingers, a trackpad, a wheel ───────────────────────────────────────────────────────────
-  // One finger drags the camera, two pinch it; a trackpad's two fingers pan and its pinch (a
-  // wheel with ctrl, as browsers send it) zooms around the pointer, as does ctrl or ⌘ and a wheel.
+  // A DRAG PANS AND A WHEEL ZOOMS. One finger or the mouse held down drags the camera; two
+  // fingers pinch it. A wheel, and a trackpad's two-finger scroll, zoom around the pointer, and so
+  // does a trackpad's pinch (a wheel with ctrl, as browsers send it): the sea is a map, and a
+  // scroll that panned it read as the page scrolling and never reached a fleet's names. A
+  // sideways scroll does nothing. Every zoom stops at the limits (zoomAround): the whole sea at
+  // one end, one fleet filling the window at the other.
   // A drag ends in no click: what was under the finger when it lifted is not tapped.
   useEffect(() => {
     const el = stage.current;
@@ -483,9 +546,8 @@ export function Sea({ projects, hosts }) {
       } else {
         const [a, b] = [...pts.values()];
         const m = local({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-        const s = clamp(g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), MIN_S, MAX_S);
-        const wx = (g.m0.x - g.cam.x) / g.cam.s, wy = (g.m0.y - g.cam.y) / g.cam.s;
-        apply(bound({ s, x: m.x - wx * s, y: m.y - wy * s }));
+        const z = zoomAround(g.cam, g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), g.m0);
+        apply(bound({ s: z.s, x: z.x + (m.x - g.m0.x), y: z.y + (m.y - g.m0.y) }));
       }
     };
     const up = (e) => {
@@ -501,13 +563,10 @@ export function Sea({ projects, hosts }) {
       if (!rect || !wheelEnd) rect = el.getBoundingClientRect();
       begin();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      // A pinch sends many small deltas, a wheel a hundred a notch: the same hand, the same zoom.
+      const d = clamp(e.deltaY * unit, -240, 240) * (e.ctrlKey ? 0.01 : 0.0022);
       const c = cam.current;
-      if (e.ctrlKey || e.metaKey) {
-        const p = local({ x: e.clientX, y: e.clientY });
-        const s = clamp(c.s * Math.exp(-e.deltaY * unit * 0.01), MIN_S, MAX_S);
-        const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
-        apply(bound({ s, x: p.x - wx * s, y: p.y - wy * s }));
-      } else apply(bound({ s: c.s, x: c.x - e.deltaX * unit, y: c.y - e.deltaY * unit }));
+      if (d) apply(zoomAround(c, c.s * Math.exp(-d), local({ x: e.clientX, y: e.clientY })));
       clearTimeout(wheelEnd);
       wheelEnd = setTimeout(() => { wheelEnd = 0; sea.current?.removeAttribute('data-moving'); apply({ ...cam.current, x: Math.round(cam.current.x), y: Math.round(cam.current.y) }); settled(); }, 160);
     };
@@ -517,8 +576,7 @@ export function Sea({ projects, hosts }) {
     const gChange = (e) => {
       if (!gs) return;
       e.preventDefault();
-      const s = clamp(gs.cam.s * e.scale, MIN_S, MAX_S), wx = (gs.p.x - gs.cam.x) / gs.cam.s, wy = (gs.p.y - gs.cam.y) / gs.cam.s;
-      apply(bound({ s, x: gs.p.x - wx * s, y: gs.p.y - wy * s }));
+      apply(zoomAround(gs.cam, gs.cam.s * e.scale, gs.p));
     };
     const gEnd = () => { if (!gs) return; gs = null; sea.current?.removeAttribute('data-moving'); settled(); };
     el.addEventListener('pointerdown', down);
@@ -571,6 +629,7 @@ export function Sea({ projects, hosts }) {
   //                  desk's proj_nth), never the order on the sea
   //   ← → ↑ ↓ hjkl   from fleet to fleet; close up, from boat to boat. ⏎ is the one in focus's own
   //   Ctrl-s         the focused fleet's project page
+  //   + -            zoom in and out around the middle of the view · 0  the whole sea
   //   /              the sea's search · Esc  back to the whole sea, then clears a lit state
   useKeys((key, e, layer) => {
     const { k, lk, ctrl } = key;
@@ -588,6 +647,13 @@ export function Sea({ projects, hosts }) {
     }
     if (key.alt) return false;
     if (k === '/') { input.current?.focus(); input.current?.select(); return true; }
+    if (k === '+' || k === '=' || k === '-' || k === '_') {
+      const v = view.current, c = cam.current;
+      cam.current.user = true;
+      fly(zoomAround(c, c.s * (k === '+' || k === '=' ? KEY_ZOOM : 1 / KEY_ZOOM), { x: v.w / 2, y: (v.top + v.h) / 2 }));
+      return true;
+    }
+    if (k === '0') { toAll(); return true; }
     const d = dirOf(key);
     if (d) { moveFocus(nearRef.current ? '.sea-map a.fboat' : '.sea-map .sea-flag', d); return true; }
     if (/^[1-9]$/.test(k)) {
@@ -636,7 +702,7 @@ export function Sea({ projects, hosts }) {
     return (
       <section key={f.name} class={`sea-fleet c-${L.color} lk-${f.top}${need ? ' need' : ''}${dimFleet(f) ? ' dim' : ''}${at === f.name ? ' at' : ''}`}
                data-project={f.name} data-cell={f.cell} aria-label={f.machine ? `${f.bare} · ${f.machine}` : f.bare}
-               onPointerEnter={() => tips.warm(f.name)}>
+               style={{ '--nw': `${f.nw}px` }} onPointerEnter={() => tips.warm(f.name)}>
         {need ? <i class="sea-glow" aria-hidden="true" style={{ left: `${cx}px`, top: `${f.box.y + f.box.h / 2}px`, '--glow': `${Math.max(f.box.w, f.box.h) / 2 + 70}px` }} /> : null}
         <i class="sea-hull" aria-hidden="true" onClick={() => zoomTo(f.name)}
            style={{ left: `${f.box.x - 14}px`, top: `${f.box.y - 10}px`, width: `${f.box.w + 28}px`, height: `${f.box.h + 20}px` }} />
@@ -658,8 +724,11 @@ export function Sea({ projects, hosts }) {
   return (
     <>
     <section class={`sea-map${near ? ' near' : ' far'}${look ? ' filtered' : ''}`} ref={sea} aria-label={t('sea.label')}>
-      <div class="sea-sky" aria-hidden="true"><i class="sea-stars" /><i class="sea-stars twinkle" /><i class="sea-moon" /></div>
-      <div class="sea-water" ref={water} aria-hidden="true"><i class="sea-waves" /></div>
+      <div class="sea-sky" aria-hidden="true"><i class="sea-stars" /><i class="sea-stars twinkle" /></div>
+      <div class="sea-water" ref={water} aria-hidden="true">
+        <span class="sea-surface"><i class="sea-swell" /><i class="sea-waves" /><i class="sea-crests" /></span>
+      </div>
+      <div class="sea-shine" aria-hidden="true"><i class="sea-glade" /><i class="sea-glints" /><i class="sea-moon" /></div>
       <div class="sea-bar" ref={bar} role="search">
         <label class="sea-find" ref={box}>
           <Icon name="search" />

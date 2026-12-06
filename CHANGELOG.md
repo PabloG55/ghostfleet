@@ -6,6 +6,19 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A connected app's sign-in switch reaches the paired machine.** An app connected to a session on
+the other machine had no sign-in switch in Settings; it could only be turned on at that machine.
+It is there now, flipped over the pairing: on takes a passkey touched on this machine, and the
+other machine takes it only from a pairing it lets act on it (`fleet-serve pair --agents on
+<machine>`, run there). Where it does not, the switch is dimmed and a tap says why and where to
+allow it. Off takes neither. Both machines audit it. And a setup link whose app never opened (not
+installed, or too old to have a Connect screen) now says so in a sheet instead of doing nothing.
+
+**The desk says when its list is last time's.** Right after an unlock the client shows the list
+it saw last while the fresh read is out. A phone dated it in the top bar; a desk, which has no top
+bar, showed it as if it were live. It now says "as of ..." beside the sidebar's Projects heading
+until the fresh list lands, and nothing moves when it goes.
+
 **A lead works the paired machine too.** With two machines paired, a lead session's tools take
 `project: "toolbox@vm"`: `fleet_projects` lists both machines, and list, read and inbox reach the
 other one straight away. Send, interrupt and spawn are off until the machine being acted on runs

@@ -172,7 +172,16 @@ if (!isUrl) {
 
 let b;
 try { b = await launch({ width: WIDTH, height: HEIGHT }); }
-catch (e) { if (srv) srv.close(); await die(String((e && e.message) || e)); }
+catch (e) {
+  // A BROWSER THAT NEVER CAME UP IS THE SAME FAILURE, IN THE SAME WORDS: nothing was observed.
+  // This path printed the bare cause, so a Chrome whose page never answered during set-up
+  // ("Runtime.enable: no answer from Chrome in 60s") said nothing about the observation the
+  // caller was left without. A macOS runner's unreachable page took 61 s, the length of one CDP
+  // call's deadline, and answered without those words.
+  if (srv) srv.close();
+  await die(`${url} could not be observed (${String((e && e.message) || e).split('\n')[0].slice(0, 160)}) `
+      + `— nothing was photographed, and that is not an observation.`);
+}
 
 CLOSERS.push(() => b.close());
 const b_ = b;
