@@ -20,6 +20,7 @@ const fail = (status, text) => Object.assign(new Error(text), { status });
 const PASS_GET = new Set(['/api/ghosts', '/api/session', '/api/pane', '/api/grid', '/api/models']);
 const PASS_POST = new Set(['/api/attach']);
 const GHOST_VERB = /^\/api\/ghosts\/[a-z][a-z-]{0,30}$/;
+const SHARE_VERB = /^\/api\/ghosts\/share-/;
 // What stays the Team server's own in spaces mode: the account, the language, administration,
 // and whatever people.mjs answered before this ran. Everything else under /api/ is the
 // Ghostfleet app, which has no host fleet to act on here, and answers 404.
@@ -114,10 +115,11 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     },
     async list() { const r = await prov.call('list'); if (r.status !== 200) throw fail(502, 'provisioner list failed'); return r.json.spaces; },
 
-    // A call to a person's gate on behalf of the Team server itself (/gate/login/*, /gate/usage).
+    // A call to a person's gate on behalf of the Team server itself (/gate/login/*, /gate/usage,
+    // and /gate/share/*, the copies one person shares with another: share.mjs).
     // `body` is an object or null. The answer is JSON; an error carries no part of the body.
     async gate(id, path, { method = 'GET', body = null } = {}) {
-      if (!/^\/gate\/(login\/(start|code|status)|usage)$/.test(path)) throw fail(400, 'not a gate path');
+      if (!/^\/gate\/(login\/(start|code|status)|usage|share\/(out|in|back))$/.test(path)) throw fail(400, 'not a gate path');
       const buf = body == null ? null : Buffer.from(JSON.stringify(body));
       try { return await withTarget(id, (t) => toGate(t, method, path, buf, { collect: true })); }
       catch (e) { throw e.status ? e : fail(502, 'your space did not answer'); }
@@ -194,6 +196,9 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
         return true;
       };
       if (req.method === 'GET' && PASS_GET.has(p)) { await api.relay(req, res, me, p + q); return true; }
+      // A copy for a teammate goes through share.mjs, which decides whose space each half runs in;
+      // the verbs themselves are never relayed from a browser (the gate refuses them too).
+      if (SHARE_VERB.test(p)) { deps.send(res, 404, { ok: false, text: 'not part of Ghosts for teams' }); return true; }
       if (req.method === 'POST' && GHOST_VERB.test(p)) {
         const b = await deps.body(req);
         if (await refused(b)) return true;

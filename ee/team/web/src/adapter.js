@@ -46,6 +46,9 @@ export function claudeFirst(fn, verbOf) {
   };
 }
 
+// Accept is asked as the stepper's "a new ghost": that is what it makes.
+const acceptCopy = claudeFirst((verb, body) => api.shareAccept(body.id, body.name), true);
+
 // Spaces mode (GFW_SPACES=1): every person has a space of their own, and the app is Ghosts in it
 // and nothing else. The relay (server/spaces.mjs route()) answers the paths below from the
 // signed-in person's space; the Team server's shared-fleet pages (projects, the queue, tasks,
@@ -61,6 +64,17 @@ export function spacesAdapter(ctx) {
     ghostVerb: claudeFirst(api.ghostVerb, true),
     // New ghost waits for the person's Claude (first-run.jsx; web/ui/ghosts.jsx reads it).
     ghostGate,
+    // A ghost shared with a teammate as a copy, through this server (server/share.mjs). Accept
+    // makes a ghost, so it waits for the same Claude New ghost does, and opens the same stepper.
+    share: {
+      people: api.sharePeople,
+      offers: api.shareOffers,
+      look: api.shareLook,
+      offer: api.shareOffer,
+      accept: (id, name) => acceptCopy('setup', { new: true, id, name }),
+      decline: api.shareDecline,
+      back: api.shareBack,
+    },
     grid: api.grid,
     session: api.session,
     pane: api.pane,

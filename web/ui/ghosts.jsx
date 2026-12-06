@@ -283,7 +283,8 @@ function DrawerList({ close, id }) {
 }
 
 // A refusal in the owner's language: a 409 for memory carries its Spanish beside the English.
-const refusal = (e) => (locale() === 'es' && e && e.json && e.json.text_es) || (e && e.message) || String(e);
+// The phone's api puts the answer on `json`, the Team app's on `body`: the same answer either way.
+const refusal = (e) => (locale() === 'es' && e && (e.json || e.body)?.text_es) || (e && e.message) || String(e);
 
 // A MACHINE THAT IS NOT ANSWERING IS ONE ROW, where its ghosts were: what it is and since when,
 // at a ghost row's height, so the rows above it stay where they are and the row is the same one
@@ -411,6 +412,20 @@ export function Ghosts({ id }) {
   const mine = ghosts.filter(g => !g.host_key).length;
   const mem = newMemory(data, hosts);
   const done = (slug) => { setForm(null); reload(); if (slug) fleet.go(route(slug)); };
+  // AN OFFER OPENS ITSELF: a teammate's copy is found where the ghosts are, by the page putting its
+  // sheet up once per offer, never as a row that pushes the roster down. Closed with its ✕ it is
+  // still open on the server, and the next visit puts it up again until it is answered or ends.
+  const share = fleet.share || null;
+  const offers = usePoll(() => (share ? share.offers() : Promise.resolve(null)), 15000, [], { key: 'share-offers' });
+  const incoming = offers.data?.incoming || [];
+  const [offer, setOffer] = useState(null);
+  const shown = useRef(new Set());
+  useEffect(() => {
+    if (offer || form) return;
+    const next = incoming.find(o => !shown.current.has(o.id));
+    if (next) { shown.current.add(next.id); setOffer(next); }
+  }, [incoming.map(o => o.id).join(' '), !!offer, !!form]);
+  const answered = (slug) => { setOffer(null); offers.reload?.(); reload(); if (slug) fleet.go(route(slug)); };
   // NEW GHOST MAKES ONE AND OPENS ITS CHAT, where it introduces itself (GhostIntro). The server
   // names it ("Ghost 2", …) and gives it the first colour nobody has. With a paired machine it
   // first asks which machine (NewGhost), this one already picked.
@@ -522,6 +537,7 @@ export function Ghosts({ id }) {
         </section>
       </div>
       {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
+      {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
@@ -1038,6 +1054,199 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
 // THE MODEL, AS THREE PLAIN WORDS: the owner picks how a ghost thinks, not a model id. Each word
 // carries its model's name as a muted hint, so the word never hides what it means. What is lit is
 // what the ghost runs on now (fleet-serve sessionModels `now`), or the move already asked for.
+// ── A GHOST SHARED AS A COPY (Team only: ee/team/server/share.mjs, lib/ghost-bundle.mjs) ──────
+// The maker sends a copy from its Edit; the teammate reads what comes before anything is made, and
+// says Accept or Decline. A copy is the teammate's own from then on: it never updates, and what the
+// maker may still do is take back an Always they gave it, which only makes the copy ask again.
+// The apps without a Team server have no `share`, and none of this is drawn there.
+const dayWords = (ms) => new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
+// What never leaves the maker's space, said the same way on both sheets.
+const STAYS = ['chats', 'notes', 'files', 'accounts', 'login', 'log'];
+function WhatStays({ title }) {
+  return (
+    <div class="ghost-share-part">
+      <h3 class="ghost-sub">{title}</h3>
+      <ul class="ghost-share-stays">{STAYS.map(k => <li key={k} class="muted">{t(`ghosts.share.stays.${k}`)}</li>)}</ul>
+    </div>
+  );
+}
+// What goes, from the summary the server built (lib/ghost-bundle.mjs summaryOf): skills by name,
+// routines as sentences, every rule and Always in the words the Edit sheet uses for them.
+function WhatGoes({ what, title }) {
+  const rows = [
+    ['skills', what.skills.map(x => ({ k: x.dir, a: x.title, b: x.line }))],
+    ['routines', what.routines.map((r, i) => ({ k: i, a: `${describeTrigger(r.trigger)} · ${r.about || routineWords({ prompt: r.prompt })}` }))],
+    ['rules', what.rules.map(r => ({ k: r.id, a: t('ghosts.rule.words', { words: r.words }), code: r.says }))],
+    ['allows', what.allows.map(x => ({ k: x.id, a: allowWords(x) }))],
+  ].filter(([, xs]) => xs.length);
+  return (
+    <div class="ghost-share-part">
+      <h3 class="ghost-sub">{title}</h3>
+      <p class="ghost-share-basics">{t('ghosts.share.basics')}</p>
+      {rows.map(([k, xs]) => (
+        <div key={k} class="ghost-share-group">
+          <p class="ghost-share-kind muted small">{t(`ghosts.share.kind.${k}`, { n: xs.length })}</p>
+          <ul class="ghost-routines">
+            {xs.map(x => (
+              <li key={x.k}><span class="ghost-routine-line ghost-skill"><span>{x.a}</span>
+                {x.b ? <span class="muted small">{x.b}</span> : null}
+                {x.code ? <span class="small ghost-rule-form"><code>{x.code}</code></span> : null}</span></li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// SHARE A COPY, from the maker's Edit. Who gets it, what goes and what stays, then Send. Below,
+// whom this ghost was already sent to, and for a copy that was accepted, each Always it was given,
+// with Take back. Everything is read before the sheet draws its body, so nothing arrives under the
+// person's eyes and moves what they were reading.
+function ShareSheet({ g, onClose }) {
+  const fleet = useFleet();
+  const share = fleet.share;
+  const [read, setRead] = useState(null);         // { people, what | null, why, sent }
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [taking, setTaking] = useState(null);     // { o, x }
+  const load = () => Promise.all([
+    share.people().then(r => r.people || [], () => []),
+    share.look(g.slug).then(r => ({ what: r.what, why: '' }), (e) => ({ what: null, why: refusal(e) })),
+    share.offers().then(r => (r.sent || []).filter(o => o.ghost.slug === g.slug), () => []),
+  ]).then(([people, look, sent]) => setRead({ people, ...look, sent }));
+  useEffect(() => { load(); }, [g.slug]);
+  const send = async (e) => {
+    e.preventDefault();
+    if (!to || busy || !read?.what) return;
+    setBusy(true); setErr('');
+    try { const r = await share.offer(g.slug, to); toast(r.text, 'good'); onClose(); }
+    catch (x) { setErr(refusal(x)); setBusy(false); }
+  };
+  const state = (o) => (o.state === 'open' ? t('ghosts.share.waiting', { date: dayWords(o.expires) })
+    : o.state === 'accepted' ? t('ghosts.share.accepted') : o.state === 'declined' ? t('ghosts.share.declined') : t('ghosts.share.expired'));
+  const ask = taking ? (
+    <Confirm title={t('ghosts.share.backTitle', { name: taking.o.to.name })} action={t('ghosts.share.backYes')} danger sheet
+             body={<><p>{allowWords(taking.x)}</p><p class="muted">{t('ghosts.share.backBody', { ghost: taking.o.copy?.name || g.name, name: taking.o.to.name })}</p></>}
+             onYes={async () => {
+               try { const r = await share.back(taking.o.id, [taking.x.id]); toast(r.text, 'good'); await load(); }
+               catch (x) { toast(refusal(x), 'bad'); }
+             }}
+             onClose={() => setTaking(null)} />
+  ) : null;
+  return (
+    <Modal sheet wide title={t('ghosts.share.title', { name: g.name })} onClose={onClose} over={ask}>
+      <form class="ghost-form ghost-share" onSubmit={send} noValidate>
+        <div class="ghost-form-body">
+          {!read ? <Skeleton shape="lines" n={6} /> : (<>
+            <p class="muted ghost-guard-lead">{t('ghosts.share.lead')}</p>
+            <fieldset class="field ghost-share-to">
+              <legend><span>{t('ghosts.share.to')}</span></legend>
+              {read.people.length ? (
+                <ul class="ghost-routines" role="radiogroup" aria-label={t('ghosts.share.to')}>
+                  {read.people.map(u => (
+                    <li key={u.id}>
+                      <label class="ghost-share-person">
+                        <input type="radio" name="ghost-share-to" value={u.id} checked={to === u.id} disabled={busy} onChange={() => setTo(u.id)} />
+                        <span class="grow">{u.name}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p class="muted ghost-empty">{t('ghosts.share.nobody')}</p>}
+            </fieldset>
+            {read.what ? <WhatGoes what={read.what} title={t('ghosts.share.goesTitle')} />
+              : <p class="err" role="alert">{read.why}</p>}
+            <WhatStays title={t('ghosts.share.staysMine')} />
+            {read.sent.length ? (
+              <div class="ghost-share-part">
+                <h3 class="ghost-sub">{t('ghosts.share.sentTitle')}</h3>
+                <ul class="ghost-routines">
+                  {read.sent.map(o => {
+                    const given = o.state === 'accepted' ? o.what.allows.filter(x => !o.back.includes(x.id)) : [];
+                    return (
+                      <li key={o.id} class="ghost-share-sent">
+                        <span class="ghost-routine-line ghost-skill"><span>{o.to.name}</span><span class="muted small">{state(o)}</span></span>
+                        {given.length ? (
+                          <ul class="ghost-share-given">
+                            {given.map(x => (
+                              <li key={x.id}>
+                                <span class="ghost-routine-line">{allowWords(x)}</span>
+                                <Btn kind="ghost-drop" aria-label={t('ghosts.share.backOne', { line: allowWords(x), name: o.to.name })}
+                                     onClick={() => setTaking({ o, x })}>{t('ghosts.share.back')}</Btn>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+          </>)}
+        </div>
+        <footer>
+          {err ? <p class="err grow" role="alert">{err}</p> : <p class="muted grow small">{t('ghosts.share.snapshot')}</p>}
+          <Btn onClick={onClose}>{t('common.cancel')}</Btn>
+          <Btn kind="primary" type="submit" disabled={!to || busy || !read?.what} aria-busy={busy ? 'true' : undefined}>
+            {busy ? t('ghosts.share.sending') : t('ghosts.share.send')}
+          </Btn>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+// AN OFFER, opened by the page when it arrives (Ghosts): who sent what, what comes and what does
+// not, a name for the copy, then Accept or Decline. Accept waits for the person's Claude as New
+// ghost does (the same lock and the same stepper), and a refusal is said in the words the server
+// used for it: no Claude, no memory, or an offer that ended.
+function OfferSheet({ o, onClose, onDone }) {
+  const fleet = useFleet();
+  const gate = useGhostGate(fleet);
+  const [name, setName] = useState(o.ghost.name);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const act = async (k) => {
+    if (busy) return;
+    setBusy(k); setErr('');
+    try {
+      const r = k === 'accept' ? await fleet.share.accept(o.id, name.trim()) : await fleet.share.decline(o.id);
+      toast(r.text, 'good');
+      onDone(k === 'accept' ? r.ghost?.slug || null : null);
+    } catch (x) {
+      setBusy('');
+      if (x?.shown) onClose(); else setErr(refusal(x));
+    }
+  };
+  return (
+    <Modal sheet wide title={t('ghosts.offer.title', { name: o.from.name, ghost: o.ghost.name })} onClose={onClose}>
+      <form class="ghost-form ghost-share" onSubmit={(e) => { e.preventDefault(); if (!gate.blocked) act('accept'); }} noValidate>
+        <div class="ghost-form-body">
+          <p class="muted ghost-guard-lead">{t('ghosts.offer.lead', { name: o.from.name, date: dayWords(o.expires) })}</p>
+          <label class="field">
+            <span>{t('ghosts.offer.name')}</span>
+            <input value={name} maxLength={LIMITS.name} autoComplete="off" disabled={!!busy} onInput={(e) => setName(e.currentTarget.value)} />
+          </label>
+          <WhatGoes what={o.what} title={t('ghosts.offer.comesTitle')} />
+          <WhatStays title={t('ghosts.share.staysTitle', { name: o.from.name })} />
+        </div>
+        <footer>
+          {err ? <p class="err grow" role="alert">{err}</p> : <p class="muted grow small">{t('ghosts.offer.snapshot', { name: o.from.name })}</p>}
+          <Btn disabled={!!busy} aria-busy={busy === 'decline' ? 'true' : undefined} onClick={() => act('decline')}>
+            {busy === 'decline' ? t('common.wait') : t('ghosts.offer.decline')}</Btn>
+          {gate.blocked
+            ? <Btn kind="is-blocked" icon="lock" aria-disabled="true" onClick={() => gate.open('new', null)}>{gate.label}</Btn>
+            : <Btn kind="primary" type="submit" disabled={!!busy || !name.trim()} aria-busy={busy === 'accept' ? 'true' : undefined}>
+                {busy === 'accept' ? t('ghosts.offer.accepting') : t('ghosts.offer.accept')}</Btn>}
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
 const TIERS = [['haiku', 'Haiku'], ['sonnet', 'Sonnet'], ['opus', 'Opus']];
 const tierOf = (m) => (/haiku|sonnet|opus/.exec(String(m || '').toLowerCase()) || [null])[0];
 
@@ -1086,6 +1295,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  // A copy someone shared is its holder's to keep, not to pass on (lib/ghosts.mjs shareOut).
+  const canShare = !!fleet.share && !g.copiedFrom && !introducing(g);
+  const copied = g.copiedFrom || null;
   const ready = name.trim() && !busy;
   const routines = (g.routines || []).filter(r => !r.missing && !gone.includes(r.id));
   const beat = gone.includes('checkin') ? 0 : g.heartbeat;
@@ -1274,6 +1487,8 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       </Modal>
     );
   }
+  // Share a copy opens over the form as Remove does, and the form is where it was when it closes.
+  if (sharing) ask = <ShareSheet g={g} onClose={() => setSharing(false)} />;
 
   // Remove asks first, in a modal of its own over the form: it ends the ghost's session.
   if (removing) {
@@ -1300,6 +1515,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
         <div class="ghost-form-body">
          <div class="ghost-panes">
           <div class="ghost-pane-basics" role="tabpanel" id="ghost-pane-basics" aria-labelledby="ghost-tab-basics" data-off={tab !== 'basics' || undefined} inert={tab !== 'basics' || undefined}>
+          {copied ? (
+            <p class="ghost-copied muted"><Icon name="clipboard" />
+              <span>{t('ghosts.copy.line', { ghost: copied.ghost, name: copied.name, date: dayWords(copied.at * 1000) })}</span></p>
+          ) : null}
           <div class="field">
             <label for="ghost-name"><span>{t('ghosts.form.name')}</span></label>
             <div class="ghost-name-row">
@@ -1335,6 +1554,13 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
             <span>{t('ghosts.form.role')}</span>
             <input class="ghost-about" value={about} maxLength={LIMITS.about} autoComplete="off" placeholder={t('ghosts.form.aboutPh')} onInput={(e) => setAbout(e.currentTarget.value)} />
           </label>
+
+          {canShare ? (
+            <div class="ghost-share-open">
+              <Btn icon="send" aria-haspopup="dialog" onClick={() => setSharing(true)}>{t('ghosts.share.open')}</Btn>
+              <span class="muted small">{t('ghosts.share.openHint')}</span>
+            </div>
+          ) : null}
 
           <div class="ghost-danger">
             <Btn kind="danger ghost-rm" onClick={() => setRemoving(true)}>{t('ghosts.remove')}</Btn>
@@ -1396,7 +1622,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                   {rules.map(r => (
                     <li key={r.id} class={`ghost-rule is-${r.state}`}>
                       <span class="ghost-routine-line ghost-rule-text">
-                        <span>{t('ghosts.rule.words', { words: r.words })}</span>
+                        <span>{t('ghosts.rule.words', { words: r.words })}{r.copied ? <span class="muted"> · {t('ghosts.allow.from', { name: copied?.name || r.from })}</span> : null}</span>
                         {r.state === 'asked' || !r.says
                           ? <span class="muted small">{t('ghosts.rule.writing', { name: g.name })}</span>
                           : <span class="small ghost-rule-form"><span class="muted">{t(r.state === 'on' ? 'ghosts.rule.on' : 'ghosts.rule.exact')}</span> <code>{r.says}</code></span>}
@@ -1426,7 +1652,8 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                     const line = allowWords(x);
                     // Handed over by the ghost that made this one: said, so the owner knows it is
                     // a copy, and that taking it back here leaves the maker's own alone.
-                    const by = x.from ? (team.find(a => a.slug === x.from)?.name || x.from) : null;
+                    // A copy's names the teammate it came from (lib/ghosts.mjs shareIn).
+                    const by = x.copied ? copied?.name || x.from : x.from ? (team.find(a => a.slug === x.from)?.name || x.from) : null;
                     return (
                       <li key={x.id}>
                         <span class="ghost-routine-line">{line}{by ? <span class="muted"> · {t('ghosts.allow.from', { name: by })}</span> : null}</span>

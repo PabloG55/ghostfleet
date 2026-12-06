@@ -30,6 +30,14 @@ export const api = {
   // What a ghost can be switched to (fleet-serve /api/models), read when its sheet opens.
   models: (project, session) => call('GET', `/api/models?${qs({ project, session })}`),
   ghostVerb: (verb, body) => call('POST', `/api/ghosts/${verb}`, body),
+  // A ghost shared as a copy (server/share.mjs): the server holds the offer, never a space.
+  sharePeople: () => call('GET', '/api/share/people'),
+  shareOffers: () => call('GET', '/api/share/offers'),
+  shareLook: (slug) => call('POST', '/api/share/look', { slug }),
+  shareOffer: (slug, to) => call('POST', '/api/share/offer', { slug, to }),
+  shareAccept: (id, name) => call('POST', '/api/share/accept', { id, name }),
+  shareDecline: (id) => call('POST', '/api/share/decline', { id }),
+  shareBack: (id, ids) => call('POST', '/api/share/back', { id, ids }),
   logout: () => call('POST', '/api/logout'),
   users: () => call('GET', '/api/users'),
   password: (old, nw) => call('POST', '/api/password', { old, new: nw }),

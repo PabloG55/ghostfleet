@@ -763,6 +763,26 @@
 .ghost-form .ghost-rule-add input { flex: 1 1 auto; min-width: 0; min-height: 40px; }
 .ghost-form .ghost-rule-add .btn { flex: none; min-height: 40px; }
 
+/* ── a ghost shared as a copy (ghosts.jsx ShareSheet, OfferSheet; Team only) ──
+ * The two sheets are the Edit form's shell (.ghost-form: body scrolls, footer pinned) and its rows
+ * (.ghost-routines), so a list of what goes reads as the lists in Edit it came from. The copy's own
+ * Edit says where it came from in one line above the name, and Share a copy sits above Remove. */
+.ghost-form .ghost-copied { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 13px; line-height: 1.4; }
+.ghost-form .ghost-copied > svg { flex: none; margin-top: 1px; }
+.ghost-form .ghost-share-open { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ghost-form .ghost-share-open .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-share fieldset.ghost-share-to { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-share .ghost-share-to legend { padding: 0; margin-bottom: .3em; font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-share .ghost-share-person { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-height: 36px; cursor: pointer; }
+.ghost-share .ghost-share-person input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--cyan); }
+.ghost-share .ghost-share-part { display: flex; flex-direction: column; }
+.ghost-share .ghost-share-basics { margin: 0; }
+.ghost-share .ghost-share-kind { margin: 12px 0 0; font-size: 12.5px; }
+.ghost-share .ghost-share-stays { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ghost-share .ghost-routines li.ghost-share-sent { flex-wrap: wrap; row-gap: 0; }
+.ghost-share .ghost-share-given { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 14px; }
+.ghost-share .ghost-share-given li { border-bottom: 0; min-height: 40px; padding: 2px 0; }
+
 /* ── a call held for the owner (ghosts.jsx HoldCard): the question's look ──
  * What it would do in the answered box's neutral edge, why it asked under each line, and three
  * answers of one weight in one row. The answer takes the buttons' place at their height. */
