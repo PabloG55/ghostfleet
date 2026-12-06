@@ -7056,8 +7056,8 @@ var FLY_MS = 420;
 var SLOP$1 = 6;
 var LIST_MAX = 8;
 var HUD_H = 52;
-var WATER_W = 288;
-var WATER_H = 144;
+var WATER_W = 480;
+var WATER_H = 240;
 var KEY_ZOOM = 1.5;
 var MEMORY = "gf.sea.at";
 var reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -7322,23 +7322,52 @@ function Sea$1({ projects, hosts }) {
 			y: Math.round(top + flag + (ah - b.h * s) / 2 - b.y * s)
 		};
 	};
-	const fitFleets = (fs, opts) => {
-		let c = fit(union(fs.map((f) => f.box)), opts);
-		for (let i = 0; i < 4; i++) {
-			const s = c.s;
-			c = fit(union(fs.map((f) => {
-				const half = flagWidth(f) / 2 / s, cx = f.box.x + f.box.w / 2;
-				const x0 = Math.min(f.box.x, cx - half), x1 = Math.max(f.box.x + f.box.w, cx + half);
-				return {
-					x: x0,
-					y: f.box.y,
-					w: x1 - x0,
-					h: f.box.h
-				};
-			})), opts);
-			if (Math.abs(c.s - s) < .002) break;
+	const flagSz = A(/* @__PURE__ */ new Map());
+	const sizeOf = (f) => flagSz.current.get(f.name) || {
+		w: flagWidth(f),
+		h: 28 + (f.n.need ? 16 : 0)
+	};
+	const extent = (fs, s) => {
+		let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+		for (const f of fs) {
+			const { w, h } = sizeOf(f), cx = (f.box.x + f.box.w / 2) * s;
+			l = Math.min(l, f.box.x * s, cx - w / 2);
+			r = Math.max(r, (f.box.x + f.box.w) * s, cx + w / 2);
+			t = Math.min(t, f.box.y * s, (f.box.y - 6) * s - 7 - h);
+			b = Math.max(b, (f.box.y + f.box.h) * s);
 		}
-		return c;
+		return {
+			l,
+			r,
+			t,
+			b
+		};
+	};
+	const MARGIN = 16, FOOT = 30;
+	const fitFleets = (fs, opts = {}) => {
+		if (!fs.length) return fit(union([]), opts);
+		const { top = 0, min = MIN_S, max = 1.1 } = opts, v = view.current;
+		const aw = Math.max(60, v.w - 32), ah = Math.max(60, v.h - top - MARGIN - FOOT);
+		const fits = (s) => {
+			const e = extent(fs, s);
+			return e.r - e.l <= aw && e.b - e.t <= ah;
+		};
+		let s = max;
+		if (!fits(max)) {
+			let lo = min, hi = max;
+			if (fits(lo)) for (let i = 0; i < 24; i++) {
+				const m = (lo + hi) / 2;
+				if (fits(m)) lo = m;
+				else hi = m;
+			}
+			s = lo;
+		}
+		const e = extent(fs, s);
+		return {
+			s,
+			x: Math.round(MARGIN + (aw - (e.r - e.l)) / 2 - e.l),
+			y: Math.round(top + MARGIN + (ah - (e.b - e.t)) / 2 - e.t)
+		};
 	};
 	const fitAll = () => fitFleets(live.current.fleets, {
 		top: view.current.top,
@@ -7565,14 +7594,28 @@ function Sea$1({ projects, hosts }) {
 				el.style.setProperty("--s", sc);
 			}
 		}
+		{
+			let changed = false;
+			for (const el of world.current.querySelectorAll(".sea-flag")) {
+				const w = el.offsetWidth, h = el.offsetHeight + (el.querySelector(".flag-flare") ? 16 : 0), o = flagSz.current.get(el.dataset.project);
+				if (w && (!o || o.w !== w || o.h !== h)) {
+					flagSz.current.set(el.dataset.project, {
+						w,
+						h
+					});
+					changed = true;
+				}
+			}
+			if (changed) lim.current.fs = null;
+		}
 		if (!cam.current.ready) {
 			if (!view.current.w) measure();
 			cam.current.ready = true;
 			refit.current = false;
 			const k = kept$2("sea.cam", null), name = history.state?.sea, f = name && byName.get(name);
 			const v = view.current;
-			if (k && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) {
-				cam.current.user = !!k.user;
+			if (k && k.user && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) {
+				cam.current.user = true;
 				apply(k);
 				if (f) setAt(name);
 			} else if (f) {
@@ -7592,9 +7635,10 @@ function Sea$1({ projects, hosts }) {
 			settled();
 			return;
 		}
-		if (!cam.current.user && !live.current.at && !raf.current) {
-			const c = cam.current, v = view.current, b = union(fleets.map((x) => x.box));
-			if (b.x * c.s + c.x < 0 || b.y * c.s + c.y < v.top || (b.x + b.w) * c.s + c.x > v.w || (b.y + b.h) * c.s + c.y > v.h) fly(fitAll());
+		if (!cam.current.user && !live.current.at && !raf.current && fleets.length) {
+			const c = cam.current, v = view.current, e = extent(fleets, c.s);
+			const to = (e.l + c.x < 0 || e.t + c.y < v.top || e.r + c.x > v.w || e.b + c.y > v.h) && fitAll();
+			if (to && (Math.abs(to.s - c.s) > .001 || Math.abs(to.x - c.x) > 1 || Math.abs(to.y - c.y) > 1)) fly(to);
 		}
 		declutter();
 	});
@@ -8048,31 +8092,25 @@ function Sea$1({ projects, hosts }) {
 		"aria-label": t("sea.label"),
 		children: [
 			/* @__PURE__ */ u("div", {
-				class: "sea-sky",
-				"aria-hidden": "true",
-				children: [/* @__PURE__ */ u("i", { class: "sea-stars" }), /* @__PURE__ */ u("i", { class: "sea-stars twinkle" })]
-			}),
-			/* @__PURE__ */ u("div", {
 				class: "sea-water",
 				ref: water,
 				"aria-hidden": "true",
 				children: /* @__PURE__ */ u("span", {
 					class: "sea-surface",
 					children: [
-						/* @__PURE__ */ u("i", { class: "sea-swell" }),
-						/* @__PURE__ */ u("i", { class: "sea-waves" }),
-						/* @__PURE__ */ u("i", { class: "sea-crests" })
+						/* @__PURE__ */ u("span", {
+							class: "sea-swell",
+							children: [/* @__PURE__ */ u("i", { class: "sea-trough" }), /* @__PURE__ */ u("i", { class: "sea-crest" })]
+						}),
+						/* @__PURE__ */ u("i", { class: "sea-caps" }),
+						/* @__PURE__ */ u("i", { class: "sea-caps b" })
 					]
 				})
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-shine",
 				"aria-hidden": "true",
-				children: [
-					/* @__PURE__ */ u("i", { class: "sea-glade" }),
-					/* @__PURE__ */ u("i", { class: "sea-glints" }),
-					/* @__PURE__ */ u("i", { class: "sea-moon" })
-				]
+				children: [/* @__PURE__ */ u("i", { class: "sea-deep" }), /* @__PURE__ */ u("i", { class: "sea-moon" })]
 			}),
 			/* @__PURE__ */ u("div", {
 				class: "sea-bar",
