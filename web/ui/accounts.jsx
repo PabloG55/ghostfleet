@@ -29,6 +29,9 @@ const RED = new Set(['out', 'exhausted', 'needs-login', 'blocked']);
 const workers = (x) => t(`acct.workers.${['paused', 'running', 'mixed'].includes(x && x.workers) ? x.workers : 'paused'}`);
 const until = (at) => (at ? t('acct.until', { at }) : '');
 export const hue = (a) => (RED.has(a.kind) ? 'red' : a.kind === 'stale' ? 'yellow' : a.active ? (a.stale ? 'yellow' : 'green') : 'grey');
+// A profile not set up for switching (`single`, lib/accounts.mjs describeSingle) has no active
+// account to colour by: its own kind says it — grey while there is no reading, which is not a state.
+export const singleHue = (p) => (p.kind === 'exhausted' ? 'red' : p.kind === 'stale' ? 'yellow' : p.kind === 'active' ? 'green' : 'grey');
 export function win(w, label, short = false) {
   if (!w) return `${label} —`;
   return short ? `${label} ${w.pct}% (${label === '5h' ? w.left : w.day})` : t('acct.resets', { label, pct: w.pct, at: w.resets_at, read: w.read });
@@ -42,6 +45,11 @@ export function usageLines(u) {
   if (!ps.length) return [{ profile: '', text: t('acct.none'), color: 'grey' }];
   return ps.map((p) => {
     const profile = ps.length > 1 ? p.profile : '';
+    if (p.single) {
+      if (p.kind === 'none') return { profile, text: '—', color: 'grey' };
+      const old = p.kind === 'stale' ? ` · ${t('acct.read', { when: (p.seven_day || p.five_hour || {}).read || t('acct.never') })}` : '';
+      return { profile, text: `${win(p.five_hour, '5h', true)} · ${win(p.seven_day, '7d', true)}${old}`, color: singleHue(p) };
+    }
     if (p.exhausted) return { profile, text: t('acct.exhausted', { until: until(p.exhausted.until_at), workers: workers(p.exhausted) }), color: 'red' };
     if (p.unsaved) return { profile, text: t('acct.unsaved'), color: 'yellow' };
     const a = (p.accounts || []).find((x) => x.active);
@@ -132,7 +140,14 @@ function AccountsDialog({ u, onClose }) {
           <section key={p.profile}>
             <h3 class="u-prof">{p.profile}{p.unsaved ? t('acct.profUnsaved')
               : p.exhausted ? t('acct.profExhausted', { until: until(p.exhausted.until_at), workers: workers(p.exhausted) }) : ''}</h3>
-            {!(p.accounts || []).length ? <p>{t('acct.noAccounts')}</p> : <>
+            {p.single ? <>
+              <p>{t('acct.single')}</p>
+              <div class={`u-acct u-${singleHue(p)}`}>
+                {p.kind === 'none' ? <div class="u-win">—</div> : <>
+                  <div class="u-win">{win(p.five_hour, '5h')}</div>
+                  <div class="u-win">{win(p.seven_day, '7d')}</div></>}
+              </div>
+            </> : !(p.accounts || []).length ? <p>{t('acct.noAccounts')}</p> : <>
               {p.accounts.length < 2 ? <p>{t('acct.one')}</p> : null}
               {p.pin ? <p class="u-pin">{t('acct.pin', { account: p.pin.account })}</p> : null}
               {p.accounts.map((a) => (

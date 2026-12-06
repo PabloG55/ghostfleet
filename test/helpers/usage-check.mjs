@@ -40,6 +40,17 @@ const activeOn = (name) => {
 V['out-active'] = activeOn('spare');
 V['login-active'] = activeOn('extra');
 V['blocked-active'] = activeOn('old');
+// Profiles NOT set up for switching (V.singles, from the suite's `singles` fixture). `machines` is
+// three profiles on two machines as the sheet gets them from the desk and its pair (mergeUsage
+// prefixes each name with its machine); `single-quiet` has only a profile with no reading, and
+// `single-over` one whose single account is over the line — the two ends of what marks ☰.
+if (V.singles) {
+  const pick = (names) => V.singles.profiles.filter(p => names.includes(p.profile));
+  const pre = (m, ps) => ps.map(p => ({ ...p, profile: `${m} · ${p.profile}` }));
+  V.machines = { ...V.singles, profiles: [...pre('mac', pick(['work', 'solo', 'quiet'])), ...pre('vm', pick(['work', 'solo', 'quiet']))] };
+  V['single-quiet'] = { ...V.singles, profiles: pick(['quiet']) };
+  V['single-over'] = { ...V.singles, profiles: pick(['solo']).map(p => ({ ...p, kind: 'exhausted' })) };
+}
 const acct = (v, prof, name) => v.profiles.find(p => p.profile === prof).accounts.find(a => a.name === name);
 
 // The page's fetch, answering fixtures/usage.json from the variant in ?usage=.
@@ -63,8 +74,10 @@ const INJECT = `(() => {
 let b = null, srv = null;
 try {
   srv = await serveDir(path.join(ROOT, 'web'));
-  for (const [size, opts] of [['phone', { width: 390, height: 844, scale: 2, mobile: true }],
-                              ['desktop', { width: 1280, height: 800, scale: 1, mobile: false }]]) {
+  // USAGE_CHECK_VIEWPORTS: "[[name,{...launch opts}],…]", to take stills at other sizes by hand.
+  for (const [size, opts] of (process.env.USAGE_CHECK_VIEWPORTS ? JSON.parse(process.env.USAGE_CHECK_VIEWPORTS)
+                              : [['phone', { width: 390, height: 844, scale: 2, mobile: true }],
+                                 ['desktop', { width: 1280, height: 800, scale: 1, mobile: false }]])) {
     try { b = await launch(opts); }
     catch (e) {
       if (/no chrome/i.test(String(e && e.message))) { skipGroup('the accounts line', 'no chrome to draw it in'); done(0); }
@@ -258,6 +271,52 @@ try {
     await open('none');
     l = await line();
     is(`${size}: on with no accounts yet, the line says that`, ['accounts: no profile has an account yet'], l && l.lines.map(x => x.text));
+
+    // ── profiles not set up for switching: one account each, figures or "—", no identity ──
+    if (V.singles) {
+      const sg = (name) => V.singles.profiles.find(p => p.profile === name);
+      const fig = (p) => `5h ${p.five_hour.pct}% (${p.five_hour.left}) · 7d ${p.seven_day.pct}% (${p.seven_day.day})`;
+      await open('singles');
+      l = await line();
+      is(`${size}: a profile not set up for switching has its own line: figures, or — with no reading`,
+         [`solo | ${fig(sg('solo'))}`, 'green', 'quiet | —', 'grey'],
+         l && [l.lines[2].text, l.lines[2].hue, l.lines[3].text, l.lines[3].hue]);
+      is(`${size}: ...four lines, the managed ones as before`, 4, l && l.lines.length);
+      await b.evaluate(() => { const u = document.querySelector('.side .usage'); if (u) u.click(); return null; });
+      const ss = await until(sheetText, 4000);
+      await sleep(600);                     // the dialog's fade, so the still is of the dialog
+      await shot('sheet-singles');
+      is(`${size}: the sheet says it is one account and not switched, with the figures read`, [],
+         ['one account, not switched', `5h ${sg('solo').five_hour.pct}% (resets ${sg('solo').five_hour.resets_at}, read ${sg('solo').five_hour.read})`,
+          `7d ${sg('solo').seven_day.pct}% (resets ${sg('solo').seven_day.resets_at}, read ${sg('solo').seven_day.read})`].filter(t => !ss.includes(t)));
+      is(`${size}: ...a profile with no reading shows — and no figure`, '1 0', await b.evaluate(() => {
+        const h = [...document.querySelectorAll('.modal section')].find(x => x.querySelector('h3')?.textContent.trim() === 'quiet');
+        return h ? `${h.querySelectorAll('.u-win').length} ${/\d+%/.test(h.textContent) ? 1 : 0}` : 'no section'; }));
+      // Asked of the two single profiles' own sections: a managed account's fix line may say "organization".
+      const own = await b.evaluate(() => [...document.querySelectorAll('.modal section')].filter(x => /^(solo|quiet)$/.test(x.querySelector('h3')?.textContent.trim())).map(x => x.textContent).join(' '));
+      is(`${size}: ...and the sheet names no login, address or organization`, '0 of 2', `${(own.match(/@|decoy|organization|sk-ant/gi) || []).length} of ${own ? 2 : 0}`);
+      await open('machines');
+      await reveal();
+      await b.evaluate(() => { const u = document.querySelector('.side .usage'); if (u) u.click(); return null; });
+      await until(sheetText, 4000);
+      await sleep(600);
+      await shot('sheet-machines');
+      // the singles sit below the managed accounts: a second still at the foot of the dialog
+      await b.evaluate(() => { for (const n of document.querySelectorAll('.scrim > .modal, .scrim > .modal *')) if (n.scrollHeight > n.clientHeight + 1) n.scrollTop = n.scrollHeight; return null; });
+      await sleep(300);
+      await shot('sheet-machines-end');
+      is(`${size}: three profiles on two machines: this one first, then the paired one`, 'mac · work,mac · solo,mac · quiet,vm · work,vm · solo,vm · quiet',
+         await b.evaluate(() => [...document.querySelectorAll('.modal section h3')].map(h => h.textContent.trim()).join(',')));
+      is(`${size}: ...and the sheet does not scroll sideways`, false,
+         await b.evaluate(() => { const s = document.querySelector('.scrim > .modal'); return !s || s.scrollWidth > s.clientWidth + 1; }));
+      if (size === 'phone') {
+        await open('single-quiet');
+        const mq = await mark();
+        await open('single-over');
+        const mo = await mark();
+        is('phone: a profile with no reading does not mark ☰, one over the line does', 'false true', `${mq && mq.badge} ${mo && mo.badge}`);
+      }
+    }
 
     // ── ☰'s mark, read back against the variants above (phone: the desk has no ☰) ────
     // Four answers, so a mark that is always there, or never, or that grows the bar, each fails

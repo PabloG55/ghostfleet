@@ -867,6 +867,7 @@ var en_default = {
 	"acct.profUnsaved": " — ON A LOGIN IT CANNOT IDENTIFY, failover paused until it can",
 	"acct.profExhausted": " — ALL EXHAUSTED{until}, {workers}",
 	"acct.noAccounts": "(no accounts)",
+	"acct.single": "one account, not switched — it runs on one Claude sign-in",
 	"acct.one": "one account: nothing to fail over to yet — add another",
 	"acct.pin": "on '{account}' by hand — held there until it reaches the threshold or runs out",
 	"acct.readOnly": "read only — an account is switched at the desk: fleet-accounts use <profile> <name>",
@@ -1946,6 +1947,7 @@ var es_default = {
 	"acct.profUnsaved": " — CON UN INICIO DE SESIÓN QUE NO PUEDE IDENTIFICAR, cambio automático en pausa hasta que pueda",
 	"acct.profExhausted": " — TODAS AGOTADAS{until}, {workers}",
 	"acct.noAccounts": "(sin cuentas)",
+	"acct.single": "una sola cuenta, sin cambio — corre con un solo inicio de sesión de Claude",
 	"acct.one": "una sola cuenta: todavía no hay a cuál cambiar — agrega otra",
 	"acct.pin": "en '{account}' a mano — se queda ahí hasta que llegue al umbral o se agote",
 	"acct.readOnly": "solo lectura — la cuenta se cambia en la computadora: fleet-accounts use <perfil> <nombre>",
@@ -18049,6 +18051,7 @@ var workers = (x) => t(`acct.workers.${[
 ].includes(x && x.workers) ? x.workers : "paused"}`);
 var until = (at) => at ? t("acct.until", { at }) : "";
 var hue = (a) => RED.has(a.kind) ? "red" : a.kind === "stale" ? "yellow" : a.active ? a.stale ? "yellow" : "green" : "grey";
+var singleHue = (p) => p.kind === "exhausted" ? "red" : p.kind === "stale" ? "yellow" : p.kind === "active" ? "green" : "grey";
 function win(w, label, short = false) {
 	if (!w) return `${label} —`;
 	return short ? `${label} ${w.pct}% (${label === "5h" ? w.left : w.day})` : t("acct.resets", {
@@ -18073,6 +18076,19 @@ function usageLines(u) {
 	}];
 	return ps.map((p) => {
 		const profile = ps.length > 1 ? p.profile : "";
+		if (p.single) {
+			if (p.kind === "none") return {
+				profile,
+				text: "—",
+				color: "grey"
+			};
+			const old = p.kind === "stale" ? ` · ${t("acct.read", { when: (p.seven_day || p.five_hour || {}).read || t("acct.never") })}` : "";
+			return {
+				profile,
+				text: `${win(p.five_hour, "5h", true)} · ${win(p.seven_day, "7d", true)}${old}`,
+				color: singleHue(p)
+			};
+		}
 		if (p.exhausted) return {
 			profile,
 			text: t("acct.exhausted", {
@@ -18218,7 +18234,19 @@ function AccountsDialog({ u: u$2, onClose }) {
 						until: until(p.exhausted.until_at),
 						workers: workers(p.exhausted)
 					}) : ""]
-				}), !(p.accounts || []).length ? /* @__PURE__ */ u("p", { children: t("acct.noAccounts") }) : /* @__PURE__ */ u(S$1, { children: [
+				}), p.single ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("acct.single") }), /* @__PURE__ */ u("div", {
+					class: `u-acct u-${singleHue(p)}`,
+					children: p.kind === "none" ? /* @__PURE__ */ u("div", {
+						class: "u-win",
+						children: "—"
+					}) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("div", {
+						class: "u-win",
+						children: win(p.five_hour, "5h")
+					}), /* @__PURE__ */ u("div", {
+						class: "u-win",
+						children: win(p.seven_day, "7d")
+					})] })
+				})] }) : !(p.accounts || []).length ? /* @__PURE__ */ u("p", { children: t("acct.noAccounts") }) : /* @__PURE__ */ u(S$1, { children: [
 					p.accounts.length < 2 ? /* @__PURE__ */ u("p", { children: t("acct.one") }) : null,
 					p.pin ? /* @__PURE__ */ u("p", {
 						class: "u-pin",

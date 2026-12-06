@@ -2039,9 +2039,14 @@ function shownToPhone() {
 export function usageReport(list = shownToPhone(), now = A.nowS()) {
   const thr = A.threshold();
   if (!X.enabled('accounts')) return { ok: true, at: now, enabled: false, off: X.disabledWhy('accounts', 'accounts'), threshold: thr, profiles: [] };
-  const shown = new Set(list.map(t => (t.profile === 'default' ? 'work' : t.profile)));
+  // Every profile the fleet shows, in the order the fleet lists them. One set up for switching is
+  // described as `list` describes it; one that is not (no accounts.json) is a single account,
+  // read from its own sessions' records (A.describeSingle) — so a profile running on one sign-in
+  // is on the sheet too, and one hidden from the phone is on neither path.
+  const managed = new Set(A.profiles());
+  const shown = [...new Set(list.map(t => (t.profile === 'default' ? 'work' : t.profile)))];
   return { ok: true, at: now, enabled: true, threshold: thr,
-           profiles: A.profiles().filter(p => shown.has(p)).map(p => A.describe(p, thr, now)) };
+           profiles: shown.map(p => (managed.has(p) ? A.describe(p, thr, now) : A.describeSingle(p, thr, now))) };
 }
 
 // ── at the Mac ──────────────────────────────────────────────────────────────
@@ -2918,7 +2923,7 @@ function mergeWaiting(local, fan) {
       for (const i of r.json.items) items.push({ ...i, project: addrOf(i.project, peer), host: peer.label });
   return { ...local, ok: true, items };
 }
-function mergeUsage(local, fan) {
+export function mergeUsage(local, fan) {
   if (!fan) return local;
   const self = P.selfLabel(peers());
   const profiles = (local.profiles || []).map(p => ({ ...p, profile: `${self} · ${p.profile}` }));
