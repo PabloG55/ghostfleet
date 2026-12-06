@@ -136,11 +136,20 @@ try {
       const load = async () => { await b.call('Page.navigate', { url: 'about:blank' }); await b.call('Page.navigate', { url }); };
       await load();
       if (!keep) { await sleep(300); await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; }); await load(); }
-      await until(() => {
+      // THE WAIT IS FOR WHAT EVERY ROW BELOW READS, AND IT SAYS SO WHEN IT RUNS OUT. `until` answers
+      // null on a timeout, and this one's answer went unread: a page that drew no sea in time went
+      // on, and the first row to touch the camera died on `null.style` — a TypeError that names an
+      // element and says nothing of why it is not there. Seen on a starved runner, where the whole
+      // check ran twice as long as on a desk. A fixture read held 16 s reproduces it every time.
+      const drawn = await until(() => {
         const e = [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent));
         if (e) e.click();
         return !!document.querySelector('.sea-map .sea-stage:not(.sk) .sea-flag');
       }, 15000);
+      if (!drawn) {
+        const seen = await b.evaluate(() => `${document.querySelector('.auth-card') ? 'the lock' : document.querySelector('.sea-stage.sk') ? 'a sea still a skeleton' : document.querySelector('.sea-map') ? 'a sea with no fleet' : 'no sea'}`).catch(() => 'a page that did not answer');
+        throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${variant || 'default'}): ${seen}`);
+      }
       // Settled: the count of boats has not changed for a moment, and the camera is not flying.
       let last = -1;
       for (let i = 0; i < 40; i++) {

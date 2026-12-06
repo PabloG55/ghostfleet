@@ -227,6 +227,10 @@ try {
   await until(() => !!document.querySelector('[role=dialog]'), 3000);
   await tapAt(button('Turn on'));
   await until(() => document.querySelector('.toast.bad') !== null, 4000);
+  // THE ASK IS STILL OPEN WHEN THE TOAST IS: the answer's failure is toasted at once, and the confirm
+  // closes after the list is read again. With each read of the list 2.5 s late (a starved runner's
+  // fixture reads) the row looked at "no sheet" with the confirm itself still up, every time.
+  await until(() => !document.querySelector('[role=dialog]'), 6000);
   is('a machine that does not answer is a toast, and no sheet', [['bad: Could not change it: vm did not answer — the switch is unchanged there'], null],
      [await toasts(), await dialog()]);
   is('...and its switch is not drawn on', true, (await remote())?.checked !== true);
@@ -263,11 +267,22 @@ try {
   await sleep(2800);
   is('...nor one that left the page', null, await dialog());
   // A second tap starts the wait again rather than adding a second one.
-  await tapAt(setup);
-  await sleep(1500);
-  await tapAt(setup);
-  await sleep(1000);
-  is('a second tap starts the wait again: nothing at the first tap\'s end', null, await dialog());
+  // BOTH TAPS BY THE PAGE'S OWN CLOCK. The wait is 2 s; two taps made from here, 1.5 s of sleep
+  // apart, were really 1.9 s apart (each tap measures its target twice, 120 ms apart, and sleeps
+  // 250 ms after), so a runner a little slow put the second after the first's end. By then the
+  // first's sheet was up, and what the row reads is whether it was: a sheet at the first tap's
+  // end, or the second tap landing on it, whichever the delay happened to do. The page sets both
+  // clicks 1 s apart and reads the sheet at 2.3 s, after the first's end and before the second's,
+  // so the row cannot be made to fail by the harness being slow. (The click is the page's own:
+  // what the row is about is the wait, and the touch is the setup tap's own rows above.)
+  const during = await b.evaluate(() => new Promise((done) => {
+    const a = [...document.querySelectorAll('.connect-clients a')].find(x => x.textContent.trim() === 'Connect Toolbox');
+    if (!a) return done('no setup link');
+    a.click();
+    setTimeout(() => a.click(), 1000);
+    setTimeout(() => done(document.querySelector('[role=dialog]') ? 'a sheet at the first end' : null), 2300);
+  }));
+  is('a second tap starts the wait again: nothing at the first tap\'s end', null, during);
   await until(() => !!document.querySelector('[role=dialog]'), 3000);
   is('...one sheet at the second\'s', 1, (await dialog())?.count);
 
