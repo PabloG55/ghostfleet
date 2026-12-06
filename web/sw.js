@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: fa73698a3f12
+// CLIENT-HASH: d09fd55eeff8
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -567,7 +567,9 @@
 // with a wake behind the working ones), zooms it with the wheel or a pinch and pans it with a drag,
 // spaces a crowded fleet so no name touches another, and draws no flag without its name. A client
 // before v145 still draws the chart, and its wheel pans the camera; the reads are the same.
-const VERSION = 'ghostfleet-v145';
+// v147 lists a profile that runs on one sign-in in the Claude accounts sheet: one account, its 5h and
+// 7d figures or a dash, and a note that it is not switched. A client on v146 or older leaves it out.
+const VERSION = 'ghostfleet-v147';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
