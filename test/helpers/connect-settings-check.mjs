@@ -68,6 +68,11 @@ try {
       const a = e.target && e.target.closest && e.target.closest('a[href^="toolbox:"]');
       if (a) { e.preventDefault(); window.__heldLinks++; }
     }, true);` });
+  // CONNECT_LATE_FRAME=<ms>: every change of screen is drawn and its first frame held back that
+  // long, as on a runner slow to draw it (chat-attach.mjs's SETTINGS_LATE_FRAME).
+  if (+process.env.CONNECT_LATE_FRAME) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const start = Document.prototype.startViewTransition;
+    if (start) document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ${+process.env.CONNECT_LATE_FRAME})); });` });
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push(((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text) || '').split('\n')[0]);
   });
@@ -93,17 +98,32 @@ try {
   const centre = (fn) => b.evaluate(fn).catch(() => null);
   // Pressed once it is still: a list that is still settling, or a sheet still on its way in, moves
   // what was measured out from under the press.
+  //   ...AND ONCE IT IS WHAT IS UNDER THE POINT (`on`, from elementFromPoint; press.mjs asks the
+  // same). Settings arrives by a change of screen, and its new page is in the DOM before the first
+  // frame that moves it in: until that frame it stands where its slide starts, a whole screen to
+  // the right, perfectly still. Measured with the frame 3 s late: the switch at x=720 in a 393 px
+  // screen for 2.5 s, nothing under it, then at 327. Still alone pressed there, the tap went
+  // nowhere, and the rows read no sheet: the refusal's [null,null,null] and the Spanish title
+  // `undefined` (CONNECT_LATE_FRAME=1500).
   const steady = async (fn) => {
     let c = await centre(fn);
     for (let i = 0; c && i < 20; i++) {
       await sleep(120);
       const again = await centre(fn);
-      if (again && Math.abs(again.x - c.x) < 0.5 && Math.abs(again.y - c.y) < 0.5) break;
+      if (again && again.on && Math.abs(again.x - c.x) < 0.5 && Math.abs(again.y - c.y) < 0.5) return again;
       c = again;
     }
     return c;
   };
-  const tapAt = async (fn) => { const c = await steady(fn); if (!c) return false; await press(c.x, c.y); await sleep(250); return true; };
+  // A tap that could not reach its target is not made, and the first one since settings() says
+  // why, for the rows that then read no sheet (noSheet below), rather than a null to puzzle over.
+  let missed = '';
+  const tapAt = async (fn) => {
+    const c = await steady(fn);
+    if (!c?.on) { missed ||= c ? `${fn.what} was never under the point: ${c.under} at ${c.x},${c.y}` : `no ${fn.what} on the page`; return false; }
+    await press(c.x, c.y); await sleep(250); return true;
+  };
+  const noSheet = () => `no sheet: ${missed || 'the tap reached its target and nothing opened'}`;
   const shot = async (name) => {
     if (!SHOTS) return;
     fs.mkdirSync(SHOTS, { recursive: true });
@@ -122,23 +142,27 @@ try {
              dim: input?.getAttribute('aria-disabled') || null, disabled: input?.disabled ?? null,
              opacity: i ? +getComputedStyle(i).opacity : null, line: row.querySelector('.connect-signin small')?.textContent || '' };
   }, REMOTE);
-  const switchOf = (name) => new Function(`
+  // Where a target's centre is, whether it is what a press there would reach (the switch's input
+  // lies over its drawing, so the switch is the span that holds both), and if not, what is there.
+  const AT = `const r = el.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+    const top = document.elementFromPoint(x, y);
+    return { x, y, on: el.contains(top), under: top ? top.tagName.toLowerCase() + [...top.classList].map(c => '.' + c).join('') : 'nothing, off the ' + innerWidth + 'x' + innerHeight + ' screen' };`;
+  const switchOf = (name) => Object.assign(new Function(`
     const row = [...document.querySelectorAll('.connect-app-row')].find(r => r.querySelector('b')?.textContent === ${JSON.stringify(name)});
-    const sw = row?.querySelector('.connect-signin .switch i'); if (!sw) return null;
-    sw.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = sw.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+    const el = row?.querySelector('.connect-signin .switch'); if (!el) return null;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' }); ${AT}`), { what: `${name}'s switch` });
   const dialog = () => b.evaluate(() => {
     const d = document.querySelector('[role=dialog]');
     return d ? { title: d.getAttribute('aria-label'), text: d.querySelector('.modal-body')?.textContent || '', cmd: d.querySelector('.connect-cmd')?.textContent || '',
                  sheet: d.classList.contains('sheet'), count: document.querySelectorAll('[role=dialog]').length } : null;
   });
-  const button = (label) => new Function(`
+  const button = (label) => Object.assign(new Function(`
     const el = [...document.querySelectorAll('[role=dialog] button, .connect-clients a')].find(x => x.textContent.trim() === ${JSON.stringify(label)});
-    if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+    if (!el) return null; ${AT}`), { what: `"${label}"` });
   const toasts = () => b.evaluate(() => [...document.querySelectorAll('.toast')].map(x => `${x.classList.contains('bad') ? 'bad' : 'good'}: ${x.textContent}`));
 
   async function settings(size, store) {
-    touch = size.touch;
+    touch = size.touch; missed = '';
     await b.call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 2, mobile: size.touch });
     await b.call('Emulation.setTouchEmulationEnabled', { enabled: size.touch, ...(size.touch ? { maxTouchPoints: 5 } : {}) });
     await b.call('Page.navigate', { url: base + '/index.html' });
@@ -174,7 +198,7 @@ try {
     const why = await dialog();
     is(`a tap opens a sheet saying why, and the command that allows it, run on that machine${at}`,
        ['vm does not allow this from here', 'fleet-serve pair --agents on laptop', true, true],
-       [why?.title, why?.cmd, /To allow it, run this on vm/.test(why?.text || ''), /at vm itself/.test(why?.text || '')]);
+       why ? [why.title, why.cmd, /To allow it, run this on vm/.test(why.text), /at vm itself/.test(why.text)] : noSheet());
     is(`...one sheet, not a confirm to turn it on${at}`, [1, true], [why?.count, !/Turn on/.test(JSON.stringify(await b.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].map(x => x.textContent))))]);
     is(`...and the switch stayed off${at}`, false, (await remote())?.checked);
     await shot(`remote-shut-sheet-${size.w}`);
@@ -191,7 +215,8 @@ try {
     await shot(`remote-open-${size.w}`);
     await tapAt(switchOf(REMOTE));
     await until(() => !!document.querySelector('[role=dialog]'), 3000);
-    is(`a tap asks first${at}`, 'Approve Toolbox’s sign-in prompt?', (await dialog())?.title);
+    const asks = await dialog();
+    is(`a tap asks first${at}`, 'Approve Toolbox’s sign-in prompt?', asks ? asks.title : noSheet());
     await tapAt(button('Turn on'));
     await until(() => !document.querySelector('[role=dialog]'), 3000);
     await until(() => document.querySelector('.toast') !== null, 3000);
@@ -212,12 +237,12 @@ try {
   await until(() => (document.querySelector('[role=dialog]')?.getAttribute('aria-label') || '').includes('does not allow'), 4000);
   const refused = await dialog();
   is('a refusal about the pairing from the other machine opens the same sheet, alone', ['vm does not allow this from here', 'fleet-serve pair --agents on laptop', 1],
-     [refused?.title, refused?.cmd, refused?.count]);
+     refused ? [refused.title, refused.cmd, refused.count] : noSheet());
   // Opened over the confirm instead of after it, the two would stack for a render, and the confirm's
   // close would hand the focus back to the switch behind the sheet: a keyboard's next Tab is lost.
-  is('...and holds the focus, not the switch behind it', true, await b.evaluate(() => !!document.querySelector('[role=dialog]')?.contains(document.activeElement)));
+  is('...and holds the focus, not the switch behind it', true, refused ? await b.evaluate(() => !!document.querySelector('[role=dialog]')?.contains(document.activeElement)) : noSheet());
   const after = await remote();
-  is('...and the switch goes back to what the list reads, now drawn shut', [false, 'true', []], [after?.checked, after?.dim, (await toasts()).filter(x => x.startsWith('bad'))]);
+  is('...and the switch goes back to what the list reads, now drawn shut', [false, 'true', []], refused ? [after?.checked, after?.dim, (await toasts()).filter(x => x.startsWith('bad'))] : noSheet());
   await shot('remote-refused-393');
   await tapAt(button('OK'));
 
@@ -290,7 +315,8 @@ try {
   await settings(PHONE, { ...PAIRED, 'gfw.lang': 'es' });
   await tapAt(switchOf(REMOTE));
   await until(() => !!document.querySelector('[role=dialog]'), 3000);
-  is('the why sheet speaks Spanish', 'vm no lo permite desde aquí', (await dialog())?.title);
+  const es = await dialog();
+  is('the why sheet speaks Spanish', 'vm no lo permite desde aquí', es ? es.title : noSheet());
   is('no page error', [], errors);
 } catch (e) {
   is('the run reached its end', 'yes', String((e && e.message) || e).slice(0, 200));
