@@ -44,7 +44,7 @@ import {
 } from './guard-shape.js'
 import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWake, heldRuns } from './band-shape.js'
 import {
-  ledgerFile, parseLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
+  ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
   markGated, closeByHand, clearOpen, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
   judgeBatches, JUDGE_TOKENS, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
@@ -1475,7 +1475,7 @@ async function applyLedger($, change) {
   const next = settleSteps(changed, await $.clock.now())
   const dir = file.slice(0, file.lastIndexOf('/'))
   const tmp = `${dir}/.${file.slice(dir.length + 1)}.tmp`
-  await $.fs.write(tmp, JSON.stringify(next))
+  await $.fs.write(tmp, JSON.stringify(scrubLedger(next)))
   const moved = await $.process.run(['mv', '-f', tmp, file], { timeoutMs: IO_MS })
   if (moved.exitCode !== 0) return null
   knowLedger($, dir, file, ledgerChanges(cur, next))
@@ -1648,7 +1648,7 @@ async function adoptMoved($, file) {
     // This ledger first: unread here (null, and the change never ran) leaves the old file as it is.
     if (!r || (r.here && !wrote)) continue
     const tmp = `${dir}/.${name}.moved.tmp`
-    await $.fs.write(tmp, JSON.stringify(r.old))
+    await $.fs.write(tmp, JSON.stringify(scrubLedger(r.old)))
     const now = await $.fs.read(other).catch(() => null)
     const ok = now === before && (await $.process.run(['mv', '-f', tmp, other], { timeoutMs: IO_MS })).exitCode === 0
     if (!ok) await $.process.run(['rm', '-f', tmp], { timeoutMs: IO_MS }).catch(() => {})

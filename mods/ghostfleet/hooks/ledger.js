@@ -69,11 +69,19 @@
 //            is judged as any open item, but owed (on the band, the record, the note, the
 //            held list) only once it outlives that turn, or TURN_SCOPE_MS (see owed)
 
+import { scrubDeep } from '../../../lib/secret-scrub.mjs'
 export const LEDGER_VERSION = 1
 export const KEEP_ITEMS = 200                 // the file keeps the newest 200
 export const BAND_DAYS = 7                    // older than this drops off the band and the gate
 export const EXCERPT = 240                    // a request's text as kept
 const DAY_MS = 86_400_000
+
+// WHAT THE LEDGER KEEPS OF A PASTE. The owner's ask is stored verbatim and the prompt hook replays
+// it into every later turn as an open item, so a pasted sign-in callback, connect token or key
+// outlived the turn it was pasted into, in a file and in every prompt after. Scrubbed on every
+// write and again on every read (parseLedger), as lib/audit.mjs does for its log: scrubbing is
+// idempotent, so a file written before this existed reads clean without being rewritten.
+export const scrubLedger = ledger => scrubDeep(ledger, { marker: 'plain' })
 
 export const ledgerFile = (dir, sessionId) => `${dir}/${sessionId}.ledger`
 
@@ -85,7 +93,7 @@ export const emptyLedger = () => ({ v: LEDGER_VERSION, seq: 0, items: [] })
 export function parseLedger(text) {
   try {
     const l = JSON.parse(text)
-    if (l && typeof l === 'object' && Array.isArray(l.items)) return { ...emptyLedger(), ...l, items: awaitsHeld(l.items.filter(i => i && i.id).map(reclassified)) }
+    if (l && typeof l === 'object' && Array.isArray(l.items)) return scrubLedger({ ...emptyLedger(), ...l, items: awaitsHeld(l.items.filter(i => i && i.id).map(reclassified)) })
   } catch {}
   return emptyLedger()
 }
