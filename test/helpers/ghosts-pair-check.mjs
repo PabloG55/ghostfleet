@@ -341,6 +341,8 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
     // Use this computer (#259) hands a ghost the whole account there: the widest setting of all,
     // refused here as a setting before this machine would ask for the passkey turning it on takes.
     ['computer', { on: true }],
+    // Use the screen hands it the mouse and keyboard of the machine it runs on: that machine's to give.
+    ['screen', { on: true }],
   ];
   const got = [];
   for (const [verb, body] of tries) {
@@ -356,13 +358,15 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
   const direct = await signed('POST', '/api/ghosts/guard', { slug: 'amber-otter', switches: { message: false, data: false, money: false, host: false } });
   const direct2 = await signed('POST', '/api/ghosts/remove', { slug: 'amber-otter' });
   const direct3 = await signed('POST', '/api/ghosts/computer', { slug: 'amber-otter', on: true });
-  is('...and the vm refuses one asked of it directly, signed by its pair: a peer cannot widen a ghost there', [403, 403, 403, true, false],
-     [direct.status, direct2.status, direct3.status, JSON.stringify(B.meta('amber-otter')) === was, await computerOnVm()]);
+  const direct4 = await signed('POST', '/api/ghosts/screen', { slug: 'amber-otter', on: true });
+  is('...and the vm refuses one asked of it directly, signed by its pair: a peer cannot widen a ghost there', [403, 403, 403, 403, true, false],
+     [direct.status, direct2.status, direct3.status, direct4.status, JSON.stringify(B.meta('amber-otter')) === was, await computerOnVm()]);
   const { pairAllows } = await import(pathToFileURL(path.join(RT, 'bin', 'fleet-serve.mjs')).href);
-  is('the pair scope: roster, start, stop, held calls and questions cross; settings, Use this computer, rules, skills, remove and one-step make do not',
-     'true true true true true false false false false false false',
+  is('the pair scope: roster, start, stop, held calls and questions cross; settings, Use this computer, Use the screen and its checks, rules, skills, remove and one-step make do not',
+     'true true true true true false false false false false false false false',
      [['GET', '/api/ghosts'], ['POST', '/api/ghosts/start'], ['POST', '/api/ghosts/stop-turn'], ['POST', '/api/ghosts/hold-answer'], ['POST', '/api/ghosts/ask-answer'],
-      ['POST', '/api/ghosts/guard'], ['POST', '/api/ghosts/rule-add'], ['POST', '/api/ghosts/skill-remove'], ['POST', '/api/ghosts/remove'], ['POST', '/api/ghosts/new'], ['POST', '/api/ghosts/computer']]
+      ['POST', '/api/ghosts/guard'], ['POST', '/api/ghosts/rule-add'], ['POST', '/api/ghosts/skill-remove'], ['POST', '/api/ghosts/remove'], ['POST', '/api/ghosts/new'], ['POST', '/api/ghosts/computer'],
+      ['POST', '/api/ghosts/screen'], ['POST', '/api/ghosts/screen-check']]
        .map(([m, p]) => pairAllows(m, p, {})).join(' '));
 }
 
@@ -496,7 +500,7 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
     await until(async () => !!(await sheet()), 6000);
     const words = await sheet();
     is('Edit on the vm\'s ghost: a sheet that says its settings stay with the vm, and no form', [true, true, 0],
-       [/Change this on vm\./.test(words), /Ask me first/.test(words), await browser.evaluate(() => document.querySelectorAll('.modal .ghost-form').length)]);
+       [/Change this on vm\./.test(words), /Ask me first, Use this computer, Use the screen,/.test(words), await browser.evaluate(() => document.querySelectorAll('.modal .ghost-form').length)]);
     await both2('ghosts-peer-settings-refused', async () => !!(await sheet()));
     await closeModals();
 
