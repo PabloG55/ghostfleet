@@ -1,0 +1,3 @@
+#!/bin/sh
+# stub-claude: stands in for `claude` in the Connect Claude rows (see stub-claude.cjs).
+exec node "$(dirname "$0")/stub-claude.cjs" "$@"

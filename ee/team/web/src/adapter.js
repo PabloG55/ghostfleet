@@ -4,6 +4,7 @@ import { teamScreenExtras } from './adapter-extras.js';
 import { screenPlace } from '../../../../web/ui/phone-places.js';
 import { api, ATTACH_PER_MESSAGE } from './api.js';
 import { teamSlots } from './slots.jsx';
+import { firstRun, ghostGate, CLAUDE_FIRST } from './first-run.jsx';
 import { t } from './i18n.js';
 
 // What this app's own route is called on a back button. The shared pages are named by web/ui:
@@ -27,7 +28,62 @@ export function canTerm(me, project) {
   return (RANK[g] || 0) >= RANK.member;
 }
 
+// A create or start the server refused because the space has no Claude (server/people.mjs
+// claudeFirst, code claude-not-connected) opens the first-run stepper at that step, and the error
+// goes on marked `shown`, so the page that asked says nothing more than the stepper does. What ③
+// then says follows what was asked: the first ghost, a new one, or one that exists.
+export function claudeFirst(fn, verbOf) {
+  return async (...a) => {
+    try { return await fn(...a); }
+    catch (e) {
+      if (e?.body?.code === CLAUDE_FIRST) {
+        const [verb, body] = verbOf ? a : [];
+        firstRun.refused(verb === 'setup' && typeof body?.slug !== 'string' ? (body?.new ? 'new' : 'first') : 'start');
+        e.shown = true;
+      }
+      throw e;
+    }
+  };
+}
+
+// Spaces mode (GFW_SPACES=1): every person has a space of their own, and the app is Ghosts in it
+// and nothing else. The relay (server/spaces.mjs route()) answers the paths below from the
+// signed-in person's space; the Team server's shared-fleet pages (projects, the queue, tasks,
+// activity, automations, the assistant) have no fleet behind them here and the server answers
+// them 404, so they are not offered either: web/ui hides a page whose member is missing, and
+// `fixedMode` means there is no choice of app to make (web/ui/mode.jsx). Hiding is presentation;
+// the 404 is the guard. An admin keeps Administration (main.jsx `keep`).
+export function spacesAdapter(ctx) {
+  return {
+    hasPeople: false,
+    fixedMode: 'ghosts',
+    ghosts: api.ghosts,
+    ghostVerb: claudeFirst(api.ghostVerb, true),
+    // New ghost waits for the person's Claude (first-run.jsx; web/ui/ghosts.jsx reads it).
+    ghostGate,
+    grid: api.grid,
+    session: api.session,
+    pane: api.pane,
+    act: claudeFirst(api.act, false),
+    attach: api.attach,
+    attachPerMessage: ATTACH_PER_MESSAGE,
+    // A space is one person's: whoever is signed in may answer in it.
+    canAnswer: () => true,
+    // What a ghost can be switched to: the space's own fleet-serve /api/models, through the relay.
+    models: api.models,
+    signIn: ctx.signIn,
+    go: ctx.go,
+    place,
+    saveLang: api.setLang,
+    settings: {
+      connection: { state: () => ({ text: ctx.mode === 'demo' ? t('settings.demo') : t('settings.real') }) },
+    },
+    slots: teamSlots(ctx),
+  };
+}
+
 export function teamAdapter(ctx) {
+  if (ctx.spaces) return spacesAdapter(ctx);
   return {
     ...teamScreenExtras(ctx),
     hasPeople: true,

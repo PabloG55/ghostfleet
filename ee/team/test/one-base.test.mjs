@@ -87,7 +87,10 @@ test('neither app keeps a placeholder or a copy of a shared page', () => {
 const APP_FILES = {
   'ee/team/web/src': {
     'main.jsx': 'the entry: sign-in states, then <FleetApp>',
-    'auth.jsx': 'sign-in, first-run setup and the password change, on the shared gate',
+    'auth.jsx': 'sign-in, first-run setup and the password change, on the shared gate; in spaces mode the passkey doors and the setting-up wait',
+    'passkey.js': 'the browser\'s half of a passkey sign-up and sign-in (spaces mode), over server/passkey.mjs',
+    'connect-claude.jsx': 'connecting a person\'s own Claude inside their space (spaces mode): Settings → Claude account, and the first run\'s second step',
+    'first-run.jsx': 'the first run (spaces mode): the passkey, the person\'s Claude, their first ghost; and what New ghost waits on',
     'slots.jsx': 'the people slots: who owns a session, who else has it open',
     'avatar.jsx': 'a person\'s picture, for the people slots and the sidebar foot',
     'usage.jsx': 'the account\'s Claude usage, a team server\'s data',

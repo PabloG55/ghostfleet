@@ -125,9 +125,11 @@ export const SCREENS = {
 
 // GHOSTS-ONLY (mode.jsx): the person chose Ghosts at sign-in, so the app is that page and Settings.
 // Every other address, a fleet link sent to them or a deep link from a notification included,
-// lands on Ghosts, because a page this app does not show cannot be the one it opens on.
+// lands on Ghosts, because a page this app does not show cannot be the one it opens on. An app
+// may keep pages of its OWN beside them (`extra.keep`): the team's Administration, for an admin
+// on a server that offers Ghosts only.
 export const GHOSTS_ONLY = ['ghosts', 'settings'];
-export const ghostsOnlyRoute = (route) => (GHOSTS_ONLY.includes(route.view) ? route : { view: 'ghosts', id: null, rest: [], q: '' });
+export const ghostsOnlyRoute = (route, keep = []) => (GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : { view: 'ghosts', id: null, rest: [], q: '' });
 
 const kept = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v === '1'; } catch { return d; } };
 const keep = (k, on) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch {} };
@@ -138,7 +140,8 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const ui = useUiMode(fleet);
   useEffect(() => () => resetUiMode(), []);
   const only = ui.mode === 'ghosts';
-  const route = only ? ghostsOnlyRoute(asked) : asked;
+  const ownKept = extra?.keep || [];
+  const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
   useEffect(() => { if (only && route !== asked) go('/ghosts', { replace: true }); }, [only, asked.view]);
   const [asOpen, setAsOpen] = useState(() => kept('gfw.asOpen', false));
   const [railOpen, setRailOpen] = useState(() => kept('gfw.rail', typeof innerWidth === 'number' && innerWidth > 900));
@@ -168,7 +171,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // fleet drawn and then taken away again from someone who chose Ghosts.
   if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
   if (ui.mode === null) return <ModeChooser name={name} sub={sub} fleet={fleet} />;
-  const own = only ? null : extra?.screens?.[route.view];
+  const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
   else if (home) main = <Home projects={projects}><AccountsLine /><HomeAgent projects={projects} /></Home>;
