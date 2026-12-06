@@ -1,11 +1,22 @@
 /* web/ui/sea.css — the first page's sea (sea.jsx).
  *
  * The entry screen's harbour (ui.css .harbor), widened to the whole page: the same night, the
- * abyss going to sea, starlight, the same dashed pixel water and the same boats, in the skin's
- * colours only. The lines of water are a repeating tile, drawn once and moved (transform), so
- * the water costs the compositor and not the page; it drifts with the camera at a third of its
- * pace, which is what makes a drag read as moving over the sea. The stars do not move at all:
- * a sky is that far away.
+ * same boats, in the skin's colours only, and now water. It read as a chart: an 8 px grid and
+ * one dashed line every 27 px, flat from edge to edge. Now it has DEPTH (the ground is lighter
+ * where the moon is on it and goes to the abyss at the edges), A SURFACE THAT MOVES (pixel
+ * wavelets and a long swell on one tile that rocks a sprite pixel at a time, its crests catching
+ * the light and losing it) and LIGHT ON IT (the moon's glade, glints that come and go in it).
+ *   A NAME READS AS IT DID. The brightest the water gets behind a letter, a crest under the
+ * glade, still leaves a boat's name at 4.5:1; the crests, the glade and the lit ground were each
+ * turned down until it did (at a third more light the same crest took the name to 3:1). Every colour is a
+ * mix of the brand's own (--gf-sea, --gf-abyss, --gf-teal, --gf-teal-edge, --gf-white): no new
+ * token. The boats sit IN it: the hull's foot under the water line, foam where the hull meets
+ * it, its colour reflected under it, and a wake behind a boat whose session is working.
+ *   COST: every moving part is a transform or an opacity on its own layer, in whole pixels
+ * (steps()), so the compositor runs the water and the page does no work for it; the water is a
+ * tile drawn once. Under the camera it moves with the world, pixel for pixel (sea.jsx apply).
+ * The glade and the glints are light on the water as the eye sees it, so they stay where they
+ * are, like the moon. Hidden, nothing runs; under reduced motion it is one still frame.
  *
  * A FLEET'S FLAG AND A BOAT'S NAME ARE THE ONLY THINGS THAT KEEP THEIR SIZE as the camera zooms:
  * they sit in the world, at the world's scale undone (`scale(var(--k))`, set with the camera),
@@ -22,25 +33,28 @@
   --hud-top: calc(var(--bar-y) + var(--find-h) + 8px);
   position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: clip; isolation: isolate;
   contain: layout paint;
-  background: linear-gradient(180deg, var(--gf-abyss), var(--gf-sea));
+  /* depth: lit under the moon (top right), the abyss at the far edges */
+  background:
+    radial-gradient(140% 110% at 78% 14%, color-mix(in srgb, var(--gf-sea) 80%, var(--gf-teal-edge)) 0%, var(--gf-sea) 42%,
+      color-mix(in srgb, var(--gf-sea) 55%, var(--gf-abyss)) 78%, color-mix(in srgb, var(--gf-sea) 25%, var(--gf-abyss)) 100%);
 }
 @media (max-width: 900px) {
   .main > .page.sea-page { --bar-x: 12px; --bar-y: 10px; --ask-w: 116px; }
   .sea-map { --hud-top: calc(var(--bar-y) + var(--find-h) + 8px + var(--chips-h) + 8px); }
 }
 
-/* ── the night ─────────────────────────────────────────────────────────────────────────────── */
-.sea-sky, .sea-water { position: absolute; pointer-events: none; }
-.sea-sky { inset: 0; z-index: 0; }
-/* starlight: two tiles of different sizes, so the pattern never lines up into rows */
-.sea-stars { position: absolute; inset: 0; opacity: .55;
+/* ── the night, and the water ──────────────────────────────────────────────────────────────── */
+.sea-sky, .sea-water, .sea-shine { position: absolute; pointer-events: none; }
+.sea-sky, .sea-shine { inset: 0; z-index: 0; }
+/* specks of starlight on the water: two tiles of different sizes, so the pattern never lines up */
+.sea-stars { position: absolute; inset: 0; opacity: .4;
   background:
     radial-gradient(1px 1px at 23px 41px, var(--gf-white) 50%, transparent 51%),
     radial-gradient(1px 1px at 97px 13px, var(--gf-teal) 50%, transparent 51%),
     radial-gradient(1px 1px at 61px 79px, var(--gf-white) 50%, transparent 51%),
     radial-gradient(1px 1px at 118px 66px, color-mix(in srgb, var(--gf-teal) 60%, var(--gf-white)) 50%, transparent 51%);
   background-size: 131px 97px; }
-.sea-stars.twinkle { opacity: .4;
+.sea-stars.twinkle { opacity: .3;
   background:
     radial-gradient(1px 1px at 41px 27px, var(--gf-white) 50%, transparent 51%),
     radial-gradient(1px 1px at 150px 88px, var(--gf-teal) 50%, transparent 51%),
@@ -53,17 +67,44 @@
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h4v1H2zM1 1h4v1H1zM0 2h4v1H0zM0 3h3v3H0zM0 6h4v1H0zM1 7h4v1H1zM2 8h4v1H2z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h4v1H2zM1 1h4v1H1zM0 2h4v1H0zM0 3h3v3H0zM0 6h4v1H0zM1 7h4v1H1zM2 8h4v1H2z'/%3E%3C/svg%3E") 0 0 / 100% 100%; }
 
-/* the water: the skin's 8 px grid and lines of dashed pixel swell every 27 px, a tile wider than
-   the view so the camera's drift and the swell's own never show an edge */
-.sea-water { inset: -54px -108px; z-index: 0; will-change: transform; transform: translate3d(-54px, -27px, 0);
-  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-  background-size: 8px 8px; }
-.sea-waves { position: absolute; inset: 0; background: var(--gf-teal); opacity: .16;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='108' height='54' shape-rendering='crispEdges'%3E%3Cpath d='M4 25h6v2H4zM30 25h3v2h-3zM60 25h8v2h-8zM88 25h4v2h-4zM17 52h5v2h-5zM44 52h7v2h-7zM75 52h3v2h-3zM97 52h6v2h-6z'/%3E%3C/svg%3E") 0 0 / 108px 54px repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='108' height='54' shape-rendering='crispEdges'%3E%3Cpath d='M4 25h6v2H4zM30 25h3v2h-3zM60 25h8v2h-8zM88 25h4v2h-4zM17 52h5v2h-5zM44 52h7v2h-7zM75 52h3v2h-3zM97 52h6v2h-6z'/%3E%3C/svg%3E") 0 0 / 108px 54px repeat;
-  animation: sea-swell 18s steps(36) infinite; }
-@keyframes sea-swell { to { transform: translateX(108px); } }
-@keyframes sea-twinkle { 50% { opacity: .15; } }
+/* THE SURFACE. One tile, 288 × 144 (sea.jsx WATER_W × WATER_H), and the camera moves the water
+   by whole tiles, so the layer is the view and one tile more (right and below; the camera's move
+   is always up and to the left of where the tile starts) and never shows an edge. Every layer's
+   tile divides it: a layer whose tile did not would jump at each wrap. The pixels are 2 px, the
+   moon's. TWO LARGE LAYERS, as the dashed water before it had: a layer the size of the view is
+   some 25 MB of a phone's memory at 3×, so the surface sways a few pixels rather than drifting a
+   whole tile (which wanted a tile more of layer), and its swell is painted into it. */
+.sea-water { top: -16px; left: -16px; right: -304px; bottom: -160px; z-index: 0; will-change: transform; transform: translate3d(-288px, -144px, 0); }
+.sea-surface { position: absolute; inset: 0; }
+.sea-surface > i { position: absolute; inset: 0; }
+/* the surface rocks, a sprite pixel at a time, and its crests catch the light and lose it */
+.sea-surface { animation: sea-sway 7.2s steps(6, jump-none) infinite alternate; }
+/* the long, low swell under the wavelets */
+.sea-swell { background: color-mix(in srgb, var(--gf-teal) 55%, var(--gf-sea)); opacity: .12;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M174 20h30v2h-30zM254 26h32v2h-32zM88 108h26v2h-26zM24 46h50v2h-50zM22 30h46v2h-46zM124 4h38v2h-38zM268 74h36v2h-36zM-20 74h36v2h-36zM108 28h34v2h-34zM164 136h40v2h-40zM172 122h28v2h-28zM114 124h34v2h-34zM158 32h32v2h-32zM76 14h28v2h-28zM260 96h36v2h-36zM-28 96h36v2h-36zM96 142h32v2h-32zM62 98h32v2h-32z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M174 20h30v2h-30zM254 26h32v2h-32zM88 108h26v2h-26zM24 46h50v2h-50zM22 30h46v2h-46zM124 4h38v2h-38zM268 74h36v2h-36zM-20 74h36v2h-36zM108 28h34v2h-34zM164 136h40v2h-40zM172 122h28v2h-28zM114 124h34v2h-34zM158 32h32v2h-32zM76 14h28v2h-28zM260 96h36v2h-36zM-28 96h36v2h-36zM96 142h32v2h-32zM62 98h32v2h-32z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat; }
+.sea-waves { background: var(--gf-teal); opacity: .15;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M250 92h10v2h-10zM116 70h4v2h-4zM112 72h4v2h-4zM120 72h4v2h-4zM8 40h8v2h-8zM10 90h6v2h-6zM6 92h4v2h-4zM16 92h4v2h-4zM120 130h4v2h-4zM116 132h4v2h-4zM124 132h4v2h-4zM238 22h8v2h-8zM234 24h4v2h-4zM246 24h4v2h-4zM132 50h8v2h-8zM56 34h14v2h-14zM52 36h4v2h-4zM70 36h4v2h-4zM64 76h10v2h-10zM60 78h4v2h-4zM74 78h4v2h-4zM110 82h12v2h-12zM42 118h14v2h-14zM42 0h14v2h-14zM38 2h4v2h-4zM56 2h4v2h-4zM8 130h14v2h-14zM58 48h8v2h-8zM54 50h4v2h-4zM66 50h4v2h-4zM282 112h6v2h-6zM34 72h10v2h-10zM30 74h4v2h-4zM44 74h4v2h-4zM12 82h14v2h-14zM8 84h4v2h-4zM26 84h4v2h-4zM206 20h10v2h-10zM46 96h6v2h-6zM222 42h6v2h-6zM218 44h4v2h-4zM228 44h4v2h-4zM124 40h6v2h-6zM154 24h6v2h-6zM150 26h4v2h-4zM160 26h4v2h-4zM164 128h12v2h-12zM92 114h6v2h-6zM44 130h12v2h-12zM266 16h14v2h-14zM262 18h4v2h-4zM280 18h4v2h-4zM196 102h14v2h-14zM192 104h4v2h-4zM210 104h4v2h-4zM234 76h14v2h-14zM178 50h6v2h-6zM174 52h4v2h-4zM184 52h4v2h-4zM72 96h8v2h-8zM68 98h4v2h-4zM80 98h4v2h-4zM152 118h10v2h-10zM148 120h4v2h-4zM162 120h4v2h-4zM212 62h10v2h-10zM208 64h4v2h-4zM222 64h4v2h-4zM242 104h12v2h-12zM238 106h4v2h-4zM254 106h4v2h-4zM222 54h8v2h-8zM218 56h4v2h-4zM230 56h4v2h-4zM240 0h6v2h-6zM236 2h4v2h-4zM246 2h4v2h-4zM32 54h4v2h-4zM28 56h4v2h-4zM36 56h4v2h-4zM116 22h10v2h-10zM150 108h8v2h-8zM146 110h4v2h-4zM158 110h4v2h-4zM146 44h8v2h-8zM178 140h10v2h-10zM174 142h4v2h-4zM188 142h4v2h-4z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M250 92h10v2h-10zM116 70h4v2h-4zM112 72h4v2h-4zM120 72h4v2h-4zM8 40h8v2h-8zM10 90h6v2h-6zM6 92h4v2h-4zM16 92h4v2h-4zM120 130h4v2h-4zM116 132h4v2h-4zM124 132h4v2h-4zM238 22h8v2h-8zM234 24h4v2h-4zM246 24h4v2h-4zM132 50h8v2h-8zM56 34h14v2h-14zM52 36h4v2h-4zM70 36h4v2h-4zM64 76h10v2h-10zM60 78h4v2h-4zM74 78h4v2h-4zM110 82h12v2h-12zM42 118h14v2h-14zM42 0h14v2h-14zM38 2h4v2h-4zM56 2h4v2h-4zM8 130h14v2h-14zM58 48h8v2h-8zM54 50h4v2h-4zM66 50h4v2h-4zM282 112h6v2h-6zM34 72h10v2h-10zM30 74h4v2h-4zM44 74h4v2h-4zM12 82h14v2h-14zM8 84h4v2h-4zM26 84h4v2h-4zM206 20h10v2h-10zM46 96h6v2h-6zM222 42h6v2h-6zM218 44h4v2h-4zM228 44h4v2h-4zM124 40h6v2h-6zM154 24h6v2h-6zM150 26h4v2h-4zM160 26h4v2h-4zM164 128h12v2h-12zM92 114h6v2h-6zM44 130h12v2h-12zM266 16h14v2h-14zM262 18h4v2h-4zM280 18h4v2h-4zM196 102h14v2h-14zM192 104h4v2h-4zM210 104h4v2h-4zM234 76h14v2h-14zM178 50h6v2h-6zM174 52h4v2h-4zM184 52h4v2h-4zM72 96h8v2h-8zM68 98h4v2h-4zM80 98h4v2h-4zM152 118h10v2h-10zM148 120h4v2h-4zM162 120h4v2h-4zM212 62h10v2h-10zM208 64h4v2h-4zM222 64h4v2h-4zM242 104h12v2h-12zM238 106h4v2h-4zM254 106h4v2h-4zM222 54h8v2h-8zM218 56h4v2h-4zM230 56h4v2h-4zM240 0h6v2h-6zM236 2h4v2h-4zM246 2h4v2h-4zM32 54h4v2h-4zM28 56h4v2h-4zM36 56h4v2h-4zM116 22h10v2h-10zM150 108h8v2h-8zM146 110h4v2h-4zM158 110h4v2h-4zM146 44h8v2h-8zM178 140h10v2h-10zM174 142h4v2h-4zM188 142h4v2h-4z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat; }
+.sea-crests { background: color-mix(in srgb, var(--gf-teal) 70%, var(--gf-white)); opacity: .2;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M116 70h4v2h-4zM10 90h6v2h-6zM238 22h8v2h-8zM56 34h14v2h-14zM42 0h14v2h-14zM58 48h8v2h-8zM12 82h14v2h-14zM222 42h6v2h-6zM266 16h14v2h-14zM196 102h14v2h-14zM72 96h8v2h-8zM152 118h10v2h-10zM242 104h12v2h-12zM222 54h8v2h-8zM32 54h4v2h-4zM150 108h8v2h-8z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='288' height='144' shape-rendering='crispEdges'%3E%3Cpath d='M116 70h4v2h-4zM10 90h6v2h-6zM238 22h8v2h-8zM56 34h14v2h-14zM42 0h14v2h-14zM58 48h8v2h-8zM12 82h14v2h-14zM222 42h6v2h-6zM266 16h14v2h-14zM196 102h14v2h-14zM72 96h8v2h-8zM152 118h10v2h-10zM242 104h12v2h-12zM222 54h8v2h-8zM32 54h4v2h-4zM150 108h8v2h-8z'/%3E%3C/svg%3E") 0 0 / 288px 144px repeat;
+  animation: sea-glint 3.6s steps(1) infinite; }
+/* LIGHT ON IT, where the eye is and not where the world is, so it does not move with the camera:
+   the moon's glade (a pool on the water under it, reaching down from it), glints in the glade
+   that come and go, and the dark coming in at the far edges, which the wavelets fade into. */
+.sea-glade { position: absolute; inset: 0;
+  background:
+    radial-gradient(150px 62% at calc(100% - 53px) 0%, color-mix(in srgb, var(--gf-teal) 8%, transparent), transparent 100%),
+    radial-gradient(farthest-corner at 72% 24%, transparent 40%, color-mix(in srgb, var(--gf-abyss) 55%, transparent) 100%); }
+.sea-glints { position: absolute; inset: 0; background: color-mix(in srgb, var(--gf-white) 70%, var(--gf-teal)); opacity: .6;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='64' shape-rendering='crispEdges'%3E%3Cpath d='M0 14h4v2h-4zM42 42h4v2h-4zM90 26h4v2h-4zM14 22h2v2h-2zM82 54h4v2h-4zM30 16h4v2h-4zM4 34h2v2h-2zM48 12h2v2h-2zM30 56h4v2h-4zM48 2h2v2h-2z'/%3E%3C/svg%3E") 0 0 / 96px 64px repeat, radial-gradient(130px 52% at calc(100% - 53px) 4%, #000, transparent);
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='64' shape-rendering='crispEdges'%3E%3Cpath d='M0 14h4v2h-4zM42 42h4v2h-4zM90 26h4v2h-4zM14 22h2v2h-2zM82 54h4v2h-4zM30 16h4v2h-4zM4 34h2v2h-2zM48 12h2v2h-2zM30 56h4v2h-4zM48 2h2v2h-2z'/%3E%3C/svg%3E") 0 0 / 96px 64px repeat, radial-gradient(130px 52% at calc(100% - 53px) 4%, #000, transparent);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+  animation: sea-glint 1.8s steps(1) infinite; }
+@keyframes sea-sway { to { transform: translateX(12px); } }
+@keyframes sea-glint { 50% { opacity: 0; } }
+@keyframes sea-twinkle { 50% { opacity: .1; } }
 
 /* ── the camera's stage ────────────────────────────────────────────────────────────────────── */
 .sea-stage { position: absolute; inset: 0; z-index: 1; overflow: clip; touch-action: none; cursor: grab;
@@ -75,8 +116,8 @@
 /* while the camera moves, the boats hold still: a flight repaints nothing it does not have to */
 /* !important, like the hidden page's pause below: a ship's own `animation:` shorthand (ui.css, which
    loads after this file) is as specific as this rule and sets the play state back to running, so
-   without it no boat ever held still in flight. */
-.sea-map[data-moving] .fship * { animation-play-state: paused !important; }
+   without it no boat ever held still in flight. The wake's two frames are its pseudo-elements. */
+.sea-map[data-moving] .fship *, .sea-map[data-moving] .fship *::before, .sea-map[data-moving] .fship *::after { animation-play-state: paused !important; }
 
 /* where the fleets will be, while they are read: three flags' worth, over the water */
 .sk.sea-stage { display: flex; align-items: center; justify-content: center; gap: 28px; padding-top: var(--hud-top); cursor: default; }
@@ -114,10 +155,10 @@
 /* the flare: a signal lamp over the mast, in the light that means "waiting on you" */
 .flag-flare { position: absolute; left: 50%; top: -15px; width: 6px; height: 6px; margin-left: -3px; background: var(--yellow);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 28%, transparent), 0 0 10px 1px var(--yellow); animation: fs-flare 1.1s steps(1) infinite; }
-/* two flags that would cover each other from far: the less urgent shows its count only, until
-   the camera comes closer or the keyboard reaches it */
-.sea-flag.crowd:not(:focus-visible) .fleet-name { display: none; }
-.sea-flag.crowd:not(:focus-visible) { gap: 0; }
+/* two flags that would cover each other from far: the less urgent is not drawn until the camera
+   comes closer or the keyboard reaches it. Never drawn without its name (sea.jsx declutter): it
+   stays in the reading order, and its fleet's water still takes a tap. */
+.sea-flag.crowd:not(:focus-visible) { opacity: 0; pointer-events: none; }
 .sea-fleet.at .sea-flag { border-color: color-mix(in srgb, var(--c) 70%, var(--line)); }
 
 /* ── a boat ────────────────────────────────────────────────────────────────────────────────── */
@@ -126,13 +167,48 @@
 .sea-world .fboat:hover { background: color-mix(in srgb, var(--gf-white) 6%, transparent); }
 /* from far a boat is too small to aim at: the fleet under it takes the tap */
 .sea-map.far .sea-world .fboat { pointer-events: none; }
-/* its name, under it, from close up only */
-.sea-world .fboat-name { position: absolute; left: 50%; top: calc(100% - 3px); max-width: calc(58px * var(--s)); overflow: hidden; text-overflow: ellipsis;
+/* its name, under it, from close up only, and inside its own cell (sea-layout.js formation): as
+   wide as the cell at this zoom at most (--nw, the fleet's, at the camera's scale) and drawn only
+   from NAME_S up (data-names), the scale the cell's height was measured at. A name the cell cannot
+   hold ends in an ellipsis; the boat a pointer or the focus is on says its whole name, over its
+   neighbours, at any zoom. */
+.sea-world .fboat-name { position: absolute; left: 50%; top: calc(100% - 3px); max-width: calc(var(--nw, 58px) * var(--s)); overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font: 500 11px/1.3 var(--mono); color: color-mix(in srgb, var(--fg) 88%, transparent);
   text-shadow: 0 1px 0 var(--gf-abyss), 0 0 3px var(--gf-abyss);
   transform: translateX(-50%) scale(var(--k)); transform-origin: 50% 0; opacity: 0; pointer-events: none; }
-.sea-world .fboat.big .fboat-name { max-width: calc(96px * var(--s)); }
-.sea-map.near .sea-world .fboat-name { opacity: 1; }
+.sea-world .fboat.big .fboat-name { max-width: calc(120px * var(--s)); }
+.sea-map.near[data-names] .sea-world .fboat-name { opacity: 1; }
+.sea-map.near .sea-world .fboat:is(:hover, :focus-visible) { z-index: 2; }
+.sea-map.near .sea-world .fboat:is(:hover, :focus-visible) .fboat-name { opacity: 1; max-width: none; padding: 0 3px;
+  background: color-mix(in srgb, var(--gf-abyss) 88%, transparent); border-radius: var(--r); }
+
+/* IN THE WATER, not on it. The hull's foot is under the water line (its last row of pixels in the
+   water's colour), the line itself is foam where the hull meets it (drawn under the hull, so it
+   shows at the bow and the stern only), and under it the boat's colour, reflected in broken rows.
+   The water line is the keel's middle: 3 px above the ship's foot and a sprite pixel more. */
+.sea-world .fship-sea { left: -12%; right: 8%; bottom: calc(3px + var(--w) / 32 - 1px); height: 1px; opacity: .6; animation: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--c) 40%, var(--gf-white)) 18% 82%, transparent); }
+.sea-map .sea-world .fship.m-sail .fship-sea { animation: none; opacity: .75; }
+.sea-world .fship::after { content: ''; position: absolute; left: 0; right: 20%; top: calc(100% - 3px - var(--w) / 32); height: calc(5px + var(--w) / 32);
+  pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--gf-sea) 78%, transparent), color-mix(in srgb, var(--gf-sea) 78%, transparent)) 0 0 / 100% calc(3px + var(--w) / 32) no-repeat,
+              repeating-linear-gradient(180deg, color-mix(in srgb, var(--c) 26%, transparent) 0 1px, transparent 1px 2px);
+  -webkit-mask: linear-gradient(#000 45%, transparent); mask: linear-gradient(#000 45%, transparent); }
+/* A WAKE behind a boat whose session is working (its light is work or start: ui.css m-sail), and
+   none behind one that is not. A V of foam off the stern (the boats face right, so behind is to
+   the left), half a boat long, in two frames that take turns, so the foam streams. It stays in
+   the boat's own cell (sea-layout.js WAKE). */
+.sea-world .fship-wake { left: -50%; right: auto; width: 50%; height: calc(var(--w) * 7 / 32); bottom: calc(3px - var(--w) * 2.5 / 32);
+  background: none; -webkit-mask: none; mask: none; animation: none; opacity: .7; }
+.sea-world .fship-wake::before, .sea-world .fship-wake::after { content: ''; position: absolute; inset: 0;
+  background: color-mix(in srgb, var(--c) 45%, var(--gf-white)); }
+.sea-world .fship-wake::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 7' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath d='M12 3h4v1h-4zM10 2h2v1h-2zM10 4h2v1h-2zM6 1h2v1h-2zM6 5h2v1h-2zM2 0h2v1h-2zM2 6h2v1h-2z'/%3E%3C/svg%3E") 0 0 / 100% 100%; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 7' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath d='M12 3h4v1h-4zM10 2h2v1h-2zM10 4h2v1h-2zM6 1h2v1h-2zM6 5h2v1h-2zM2 0h2v1h-2zM2 6h2v1h-2z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+  animation: sea-glint 1s steps(1) infinite; }
+.sea-world .fship-wake::after { opacity: 0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 7' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath d='M13 3h3v1h-3zM10 3h1v1h-1zM8 2h2v1h-2zM8 4h2v1h-2zM4 1h2v1h-2zM4 5h2v1h-2zM0 0h2v1h-2zM0 6h2v1h-2z'/%3E%3C/svg%3E") 0 0 / 100% 100%; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 7' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath d='M13 3h3v1h-3zM10 3h1v1h-1zM8 2h2v1h-2zM8 4h2v1h-2zM4 1h2v1h-2zM4 5h2v1h-2zM0 0h2v1h-2zM0 6h2v1h-2z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+  animation: sea-wake-alt 1s steps(1) infinite; }
+@keyframes sea-wake-alt { 50% { opacity: 1; } }
 .sea-world .fboat.lk-need .fboat-name { color: var(--yellow); font-weight: 600; }
 
 /* a state lit from the counts: its boats keep their light, the others step back. Nothing moves. */

@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: fb726d030930
+// CLIENT-HASH: fa73698a3f12
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -563,7 +563,11 @@
 // v142 closes a popover (Voice options) when a Tab walks out of it, scrolls the desk sidebar's
 // middle with the project search and the foot kept in view, and lets the pointer through a boat's
 // card to the boat above it. A client on v141 keeps all three as they were.
-const VERSION = 'ghostfleet-v142';
+// v145 draws the sea as water (depth, a surface that rocks, the moon's light on it, boats in it
+// with a wake behind the working ones), zooms it with the wheel or a pinch and pans it with a drag,
+// spaces a crowded fleet so no name touches another, and draws no flag without its name. A client
+// before v145 still draws the chart, and its wheel pans the camera; the reads are the same.
+const VERSION = 'ghostfleet-v145';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
