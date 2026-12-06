@@ -1284,13 +1284,17 @@ export const connectGrant = (body) => connectFetch('/api/connect/authorize', { m
 // As fixtures, fleet-serve's answer: this machine's apps, and with a paired machine (gf.fixture.paired)
 // that one's tokens after them, each saying whether its sign-in switch can be turned on from here
 // (gf.fixture.pairAgents), or the machine listed as not answering. A switch flipped here stays flipped.
+//   The two files are read TOGETHER, not one after the other. A browser check waits for a target to
+// hold still with no read out, measured twice 120 ms apart (test/helpers/press.mjs); two reads in a
+// row leave two moments with none out and the list not yet drawn, and on a slow runner the two
+// measures fell one in each, called the target still, and the list landed during the press: a press
+// aimed at Paired machines' Unpair… hit Connected apps' heading. One round trip leaves one moment.
 const fixtureActs = () => { try { return localStorage.getItem(LS.pairAgents) === 'on'; } catch { return false; } };
 export async function connectApps() {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
-  const j = await fixture('connect-apps.json');
+  const [j, pr] = await Promise.all([fixture('connect-apps.json'), pairedFixture()]);
   const flipped = (t) => (overlay.signin.has(`${t.host_key}/${t.id}`)
     ? { ...t, approve_signin: { ...(t.approve_signin || {}), on: overlay.signin.get(`${t.host_key}/${t.id}`) } } : t);
-  const pr = await pairedFixture();
   if (!pr) return { ...j, tokens: j.tokens.map(flipped) };
   if (pr.mode !== 'online') return { ...j, tokens: j.tokens.map(flipped), offline: [pr.peerLabel] };
   const acts = fixtureActs();

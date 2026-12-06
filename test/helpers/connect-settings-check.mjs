@@ -52,11 +52,22 @@ try {
   await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
   await b.call('Network.setBypassServiceWorker', { bypass: true });
   // The fixture's app, with its setup link as an app's deep link rather than a web page.
+  //   ...and nothing installed to open it, the same on every platform: the link's own navigation is
+  // held here (counted, so a row can say the tap reached the link), while the app's handler on it
+  // still runs. Left to the browser, the outcome was the platform's. A Mac has no handler for the
+  // scheme and leaves the page where it is, which is the case under test. Headless Chrome on Linux
+  // handed it to the desktop's opener and stopped answering input: the next touch after the tap got
+  // no answer for 60 s, and every row after it was lost.
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => String(url).includes('/fixtures/connect-apps.json')
       ? real(url, opts).then(r => r.json()).then(j => new Response(JSON.stringify({ ...j, clients: j.clients.map(c => ({ ...c, setup: ${JSON.stringify(SETUP)} })) }), { status: 200 }))
-      : real(url, opts);` });
+      : real(url, opts);
+    window.__heldLinks = 0;
+    document.addEventListener('click', (e) => {
+      const a = e.target && e.target.closest && e.target.closest('a[href^="toolbox:"]');
+      if (a) { e.preventDefault(); window.__heldLinks++; }
+    }, true);` });
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push(((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text) || '').split('\n')[0]);
   });
@@ -227,6 +238,7 @@ try {
   is('the page is showing when the link is tapped', 'visible', await b.evaluate(() => document.visibilityState));
   await tapAt(setup);
   await sleep(900);
+  is('the tap reached the setup link, and nothing was there to open it', 1, await b.evaluate(() => window.__heldLinks));
   is('a setup link that opens nothing: no sheet before the wait is over', null, await dialog());
   await until(() => !!document.querySelector('[role=dialog]'), 3000);
   const none = await dialog();
