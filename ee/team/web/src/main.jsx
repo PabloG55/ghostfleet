@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { t, lang, setLang, useLang } from './i18n.js';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'preact/hooks';
 import { api } from './api.js';
-import { Setup, Login, ChangePassword } from './auth.jsx';
+import { Setup, Login, ChangePassword, SpacesSetup, SpacesSignIn, Join, SettingUp, isJoin } from './auth.jsx';
 import { Admin } from './admin/index.jsx';
 import { licenseNotice, LICENSE_EVENT } from './admin/license.jsx';
 import { Avatar } from './avatar.jsx';
@@ -10,6 +10,7 @@ import { UsageMeter, UsageChips, seesUsage } from './usage.jsx';
 import { unbind } from '../../../../web/ui/agent.js';
 import { noticesSeen } from '../../../../web/ui/automations.jsx';
 import { teamAdapter } from './adapter.js';
+import { firstRun, useFirstRun, FirstRunScreen, FirstRunSheet } from './first-run.jsx';
 // The one app, from the MIT core (web/ui/app.jsx): every page, the sidebar and the assistant.
 // What is here is only what the team app has and ghostfleet itself does not — signing in, the
 // people, administration and the account's usage (test/one-base.test.mjs holds it to that).
@@ -51,16 +52,21 @@ export function canonical(hash) {
 // The team app's own pages: administration, and nothing else. Every other page is web/ui's.
 export const TEAM_VIEWS = ['admin'];
 
-function Shell({ me, mode, onLogout, onAccount }) {
+// Spaces mode (GFW_SPACES=1): the app is Ghosts in the person's own space, so the shared fleet's
+// reads (the team list, projects, usage, automations) are not made: the server answers them 404
+// there, and nothing on the screen would show them.
+const none = () => Promise.resolve(null);
+
+function Shell({ me, mode, spaces, onLogout, onAccount }) {
   const admin = me.role === 'admin';
   const [users, setUsers] = useState([me]);
-  const loadUsers = useCallback(() => api.users().then(r => setUsers(r.users)).catch(() => {}), []);
+  const loadUsers = useCallback(() => (spaces ? Promise.resolve() : api.users().then(r => setUsers(r.users)).catch(() => {})), []);
   useEffect(() => { loadUsers(); }, []);
-  const { data: pj } = usePoll(() => api.projects(), 4000, []);
-  const quotas = seesUsage(me);
+  const { data: pj } = usePoll(spaces ? none : () => api.projects(), 4000, []);
+  const quotas = !spaces && seesUsage(me);
   const { data: usage } = usePoll(() => (quotas ? api.usage() : Promise.resolve(null)), 15000, [quotas]);
   // Automation notices (a run that failed or was skipped) reach whoever is on any page.
-  const { data: autos } = usePoll(() => api.automations(), 20000, []);
+  const { data: autos } = usePoll(spaces ? none : () => api.automations(), 20000, []);
   const fresh = (autos?.notices || []).filter(n => n.at > noticesSeen());
   const told = useRef(Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -81,7 +87,7 @@ function Shell({ me, mode, onLogout, onAccount }) {
   const licNote = admin ? licenseNotice(lic) : null;
   const usersById = useMemo(() => Object.fromEntries(users.map(u => [u.id, u])), [users]);
   const ctx = {
-    me, mode, users, usersById, admin,
+    me, mode, users, usersById, admin, spaces,
     go,                                    // one history for every back (web/ui/history.js)
     logout: async () => { unbind(); try { await api.logout(); } catch {} onLogout(); },
     // The sign-in ended under the page, or the account still has a temporary password: the
@@ -91,12 +97,19 @@ function Shell({ me, mode, onLogout, onAccount }) {
   };
   const fleet = useMemo(() => teamAdapter(ctx), [users]);
   const projects = pj?.projects ?? null;
+  // Spaces mode's first run (first-run.jsx): read before this was drawn (App, below), except when an
+  // admin went on to Administration without waiting for the space; opened by itself, it is the screen.
+  const fr = useFirstRun();
+  useEffect(() => { if (spaces && !fr.loaded) firstRun.load(); }, []);
+  if (spaces && fr.open?.full) return <FirstRunScreen admin={admin} onLogout={ctx.logout} />;
 
   return (
     <FleetProvider adapter={fleet}>
       <FleetApp name={NAME} sub={mode === 'demo' ? t('nav.demo') : t('nav.fleet')} projects={projects} me={me} canonical={canonical}
                 badges={{ automations: fresh.length }}
                 extra={{
+                  // Ghosts-only (spaces mode) keeps an admin's Administration beside Ghosts.
+                  keep: spaces && admin ? ['admin'] : [],
                   parse: (parts) => (parts[0] === 'admin' ? { view: 'admin', section: parts[1] || null } : null),
                   screens: { admin: (r) => <Admin ctx={ctx} section={r.section} /> },
                   nav: (route, close) => (admin ? <NavLink to="/admin" active={route.view === 'admin'} onClick={close}><Icon name="lock" /> {t('nav.admin')}</NavLink> : null),
@@ -108,6 +121,7 @@ function Shell({ me, mode, onLogout, onAccount }) {
                     <div class="side-foot">
                       <Avatar user={me} size={28} />
                       <span class="grow ellipsis">{me.name}</span>
+                      {spaces && admin ? <a href="#/admin" class="icon-btn" title={t('nav.admin')} aria-label={t('nav.admin')} onClick={close}><Icon name="lock" /></a> : null}
                       <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>
                       <button class="icon-btn" title={t('nav.logout')} aria-label={t('nav.logout')} onClick={ctx.logout}><Icon name="logout" /></button>
                     </div>
@@ -116,6 +130,7 @@ function Shell({ me, mode, onLogout, onAccount }) {
                   banner: mode === 'demo' ? <div class="demo-bar">{t('nav.demoBar')}</div>
                     : licNote ? <a class="license-bar" href="#/admin/license" role="status">{licNote}</a> : null,
                 }} />
+      {spaces ? <FirstRunSheet /> : null}
     </FleetProvider>
   );
 }
@@ -123,12 +138,27 @@ function Shell({ me, mode, onLogout, onAccount }) {
 function App() {
   const [h, setH] = useState(null);
   const [err, setErr] = useState('');
+  // Spaces mode: the person's space answered once this sign-in, or an admin went on without it.
+  const [up, setUp] = useState(false);
+  const [joining, setJoining] = useState(isJoin);
   const l = useLang();
   const check = () => api.health().then(r => { adopt(r.user); setH(r); }).catch(e => setErr(e.message));
   useEffect(() => { check(); }, []);
   if (err) return <div class="auth"><div class="auth-card"><h1>{t('app.noServer')}</h1><p class="err">{err}</p><p class="muted">{t('app.isRunning')} <code>pnpm start</code>?</p></div></div>;
   if (!h) return <div class="boot"><Logo size={48} /></div>;
   const in_ = (user) => { adopt(user); setH({ ...h, setup: false, user }); toast(t('app.hello', { name: user.name }), 'good'); };
+  if (h.spaces) {
+    // An invite link (/join#<token>) comes first: it is how the first admin gets in, too.
+    if (joining) return <><Join mode={h.mode} onDone={(user) => { setJoining(false); in_(user); }} /><Toasts /></>;
+    if (h.setup) return <><SpacesSetup mode={h.mode} onRetry={check} /><Toasts /></>;
+    if (!h.user) return <><SpacesSignIn mode={h.mode} onDone={in_} /><Toasts /></>;
+    const out = async () => { unbind(); try { await api.logout(); } catch {} setUp(false); setH({ ...h, user: null }); };
+    // Ready: the first run is read before the app is drawn, so its stepper is the first thing seen
+    // rather than a Ghosts page that would make a ghost the server then refuses.
+    if (!up) return <><SettingUp mode={h.mode} admin={h.user.role === 'admin'} onReady={() => { firstRun.load({ fresh: true }).finally(() => setUp(true)); }} onLogout={out}
+                                 onAdmin={() => { firstRun.close(); go('/admin/users', { replace: true }); setUp(true); }} /><Toasts /></>;
+    return <Shell key={l} me={h.user} mode={h.mode} spaces onLogout={() => { setUp(false); setH({ ...h, user: null }); }} onAccount={(user) => setH({ ...h, user })} />;
+  }
   if (h.setup) return <><Setup mode={h.mode} onRetry={check} /><Toasts /></>;
   if (!h.user) return <><Login mode={h.mode} onDone={in_} /><Toasts /></>;
   // A temporary password (admin-cli, a new account, a reset) is changed before anything else.

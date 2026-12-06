@@ -72,7 +72,7 @@ const JS = Object.fromEntries(JS_FILES.map(f => [f, readOr(f)]));
 const SRC = {
   phone: readOr('src/phone.jsx'), adapter: readOr('src/adapter.js'), push: readOr('src/push.js'),
   lock: readOr('src/lock.jsx'), viewport: readOr('ui/viewport.js'), session: readOr('ui/session.jsx'),
-  project: readOr('ui/project.jsx'), en: readOr('ui/words/en.js'),
+  project: readOr('ui/project.jsx'), en: readOr('ui/words/en.js'), ghosts: readOr('ui/ghosts.jsx'),
 };
 
 // ── 1. nothing loads from off this machine ────────────────────────────────
@@ -416,9 +416,21 @@ is('the client sends no __diag beacon', false, /__diag/.test(JS['api.js'] + JS['
 // asserted last — it is what keeps a tap from being refused.
 const sess = noComments(SRC.session);
 is('the lead is not offered a stop', true, /\{card && !card\.lead \? <button onClick=\{\(\) => \{ setMenu\(false\); stop\(false\); \}\}/.test(sess));
-is('...nor a stop that removes its checkout', true, /\{card && !card\.lead \? <button class="danger" onClick=\{\(\) => \{ setMenu\(false\); stop\(true\); \}\}/.test(sess));
-is('...nor a rename', true, /\{card && !card\.lead \? <button onClick=\{\(\) => \{ setMenu\(false\); setRename\(name\); \}\}/.test(sess));
+is('...nor a stop that removes its checkout', true, /\{card && !card\.lead(?: && !keepName)? \? <button class="danger" onClick=\{\(\) => \{ setMenu\(false\); stop\(true\); \}\}/.test(sess));
+is('...nor a rename', true, /\{card && !card\.lead(?: && !keepName)? \? <button onClick=\{\(\) => \{ setMenu\(false\); setRename\(name\); \}\}/.test(sess));
+// A GHOST'S NAME IS NOT THE SESSION'S TO CHANGE: it is the ghost's folder and its .ghost.json
+// (lib/ghosts.mjs), so a rename from this menu would orphan both, and a stop that removes "its
+// checkout" has no checkout to remove — the folder is the ghost. The Ghosts screen embeds this
+// view with `keepName`, and both items stand behind it as well as behind the lead.
+is('a ghost is not offered a rename', true, /\{card && !card\.lead && !keepName \? <button onClick=\{\(\) => \{ setMenu\(false\); setRename\(name\); \}\}/.test(sess));
+is('...nor a stop that removes its folder', true, /\{card && !card\.lead && !keepName \? <button class="danger" onClick=\{\(\) => \{ setMenu\(false\); stop\(true\); \}\}/.test(sess));
+is('...because the Ghosts screen says the name is kept', true, /<SessionView\b[^>]*\bkeepName\b/.test(noComments(SRC.ghosts)));
 is('...nor a pause', true, /\{card && !card\.lead && !\['asleep', 'lost'\]\.includes\(st\)/.test(sess));
+// A ghost's chat is for someone who has never seen a session: Ghosts embeds this view `simple`,
+// which draws no header row at all, so no Pause, no More and no Interrupt, and no row of tabs.
+is('...and a ghost\'s chat has no header row and no tabs to offer one in', true,
+   /\{simple \? null : <header class=\{`sess-head/.test(sess) && /\{simple \? null : <div class="tabs" role="tablist">/.test(sess)
+   && /<SessionView\b[^>]*\bsimple\b/.test(noComments(SRC.ghosts)));
 // A stop that also deletes the worktree asks for the session's name typed back: a reflex can
 // answer "yes", it cannot type `api-fix`.
 is('a stop that removes the checkout asks for the name typed', true, /typed: reclaim \? name : null/.test(sess));

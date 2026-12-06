@@ -279,6 +279,8 @@ export function createEngine({ fleet, readJson, writeJson, appendLine, readLines
 
   // ── what the page asks ─────────────────────────────────────────────────────────────────
   return {
+    // One by id, for lib/ghosts.mjs: a ghost's heartbeat and routines are automations of this engine.
+    get: (id) => list.find(a => a.id === id) || null,
     start() {
       tick();
       setInterval(tick, 15000).unref();

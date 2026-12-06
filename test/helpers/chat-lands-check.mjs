@@ -249,6 +249,8 @@ async function scenario(name, run, { desktop = false, wide = false, open = null,
     b = desktop ? await launch({ width: 1280, height: 800, scale: 1 })
                 : await launch({ width: 390, height: 844, scale: 2, mobile: true });
     if (!desktop) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    // CHAT_LANDS_CPU=4: the page runs that many times slower, as it does on a busy runner.
+    if (+process.env.CHAT_LANDS_CPU > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: +process.env.CHAT_LANDS_CPU });
     // THE MOTION PREFERENCE IS SET BOTH WAYS, NEVER INHERITED. A macOS runner's Chrome reports
     // reduced motion, so a scenario that left it alone ran there as `arrives-reduced` does: the
     // answer simply there and the ship gone with the turn, which is right for a reader who asked
@@ -475,20 +477,41 @@ const SCENARIOS = [
       const r = document.createRange(); r.selectNodeContents(td);
       const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); return null;
     });
+    // A turn that ended with no answer leaves its ship waiting where the answer would land, for up
+    // to SHIP_WAIT_MS, and then it sails off (session.jsx Chat). That is the last turn ending, not
+    // a poll, and opened inside those 4 s the count below caught it leaving: 3 changes to the
+    // ship's own row, the old client and this one alike, on a run that started soon enough.
+    // Counted from once it has gone.
+    await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 8000);
     // Every mutation in the conversation from here, so "nothing changed" is counted rather than
     // inferred. The chat, not the whole app: the session's header and the list beside it have
     // polls of their own, and what this asks is whether the MESSAGE LIST was rebuilt.
+    // Each one is written down as WHAT changed, not counted: a red that said "1" twice on one
+    // runner said nothing about which node it was, and the fix depends on whether it is the list
+    // being rebuilt or something of the chat's own that moves on a clock.
     await b.evaluate(() => {
-      window.__muts = 0;
-      new MutationObserver((l) => { window.__muts += l.length; })
-        .observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, characterData: true });
+      window.__muts = [];
+      const at = (n) => {
+        const e = n && n.nodeType === 1 ? n : n?.parentElement;
+        if (!e) return '?';
+        const k = e.closest('[data-k]')?.getAttribute('data-k');
+        return `${e.tagName.toLowerCase()}${e.classList.length ? '.' + [...e.classList].join('.') : ''}${k ? ` in [data-k=${k}]` : ''}`;
+      };
+      const cut = (v) => v == null ? 'null' : JSON.stringify(String(v).slice(0, 80));
+      new MutationObserver((l) => { for (const m of l) {
+        if (window.__muts.length >= 8) return;
+        window.__muts.push(m.type === 'attributes' ? `${m.attributeName} of ${at(m.target)}: ${cut(m.oldValue)} -> ${cut(m.target.getAttribute(m.attributeName))}`
+          : m.type === 'characterData' ? `text of ${at(m.target)}: ${cut(m.oldValue)} -> ${cut(m.target.data)}`
+          : `children of ${at(m.target)}: +${[...m.addedNodes].map(at).join(',') || 0} -${[...m.removedNodes].map(at).join(',') || 0}`);
+      } }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, characterData: true,
+                                                    attributeOldValue: true, characterDataOldValue: true });
       return null;
     });
     const t0 = Date.now();
     await sleep(6500);                         // past the 5 s poll AND the chat's own
     const asked = st.log.filter(r => r.path === '/api/session' && r.at >= t0).length;
     is(`${n}: the chat polled while nothing changed`, true, asked >= 1);
-    is(`${n}: ...and a poll that brought nothing changed no DOM in the chat at all`, 0, await b.evaluate(() => window.__muts));
+    is(`${n}: ...and a poll that brought nothing changed no DOM in the chat at all`, [], await b.evaluate(() => window.__muts));
     const where1 = await b.evaluate(() => ({ t: ([...document.querySelectorAll('.chat .md-table:not(.fit)')].pop() || {}).scrollLeft,
       c: ([...document.querySelectorAll('.chat .md-code')].pop() || {}).scrollLeft }));
     is(`${n}: ...the table is where it was scrolled to`, wide.table, where1.t);

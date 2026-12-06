@@ -173,7 +173,14 @@ function daysWords(days) {
   if (s === '0,1,2,3,4,5,6') return t('phone.auto.days.all');
   if (s === '1,2,3,4,5') return t('phone.auto.days.weekdays');
   if (s === '0,6') return t('phone.auto.days.weekends');
-  return t('phone.auto.days.list', { days: days.map(d => DAY_NAMES[d]).join(', ') });
+  // Full names, Monday first, as the weekdays line reads: "Mondays and Fridays", never "Mon, Fri";
+  // three days or more in a row are a range like it, "Monday to Saturday".
+  const mon = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  const run = mon.length >= 3 && mon.every((d, i) => i === 0 || (mon[i - 1] + 1) % 7 === d);
+  if (run) return t('phone.auto.days.range', { from: t(`phone.auto.days.one.${mon[0]}`), to: t(`phone.auto.days.one.${mon.at(-1)}`) });
+  const names = mon.map(d => t(`phone.auto.days.each.${d}`));
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')}${t('phone.auto.and')}${names.at(-1)}` : names[0] || '';
+  return t('phone.auto.days.list', { days: list });
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export function describeTrigger(tr) {

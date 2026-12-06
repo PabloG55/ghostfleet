@@ -46,8 +46,9 @@ import { fileURLToPath } from 'node:url';
 import { callToolAsync, projects, BIN, TOOLS } from '../mcp/fleet-dispatch.mjs';
 import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
+import { current as currentModel } from '../lib/session-model.mjs';
 import { redactCallback } from '../lib/connect-reauth.mjs';
-import { fleetDirs as scanDirs, scanStatus, masterRecords } from '../lib/fleet-scan.mjs';
+import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
@@ -61,6 +62,8 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
+import * as ghosts from '../lib/ghosts.mjs';
+import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
@@ -788,6 +791,7 @@ const NOT_YET = {
   fleet_budget: 'the budget-ceiling marker is written by the grid\'s settings screen',
   fleet_order: 'the card order is <sock>.order plus a tmux option, both written by the grid',
   fleet_project_order: 'the projects order is written by the Projects screen',
+  fleet_ghost: 'ghosts have their own routes, /api/ghosts (lib/ghosts.mjs) — the ones this tool\'s command calls',
 };
 
 const BOOLS = new Set(['all', 'no_enter', 'force_new', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn', 'anyway']);
@@ -966,9 +970,14 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // by the draft model, and nobody is holding the phone. Marked, it landed in the receiving
   // session's ledger as the owner's own words, which is owner authority in the memory and in the
   // lead's briefing. Unmarked it arrives as a brief, the way a lead's does.
+  // An automation's prompt to a ghost carries the automation's id (lib/ghosts-model.mjs
+  // AUTOMATION_MARK), so its chat can say which routine or check-in it was. Only in what is
+  // delivered: the audit row, the inbox and the quiet-heartbeat test below read the prompt as saved.
+  const sendArgs = tool === 'fleet_send' && client.automation && t && t.name === ghosts.projectName()
+    ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
   // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the
   // other machine wrote the words, and nobody is holding a phone. Its send arrives as a brief.
-  const out = decided || await callToolAsync(tool, args, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,
+  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,
                                                status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits
@@ -1032,7 +1041,16 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
                   result: undelivered ? 'not delivered' : decided?.refusal ? 'refused' : (unwoken || unstarted) ? 'failed' : refused ? 'refused' : 'ran',
                   // A read's answer is a conversation or a list: the log keeps its size, not a copy.
                   output: v.write ? redactCallback(text).slice(0, 500) : `${refused ? 'refused: ' + text.slice(0, 200) : `${text.length} chars`}` });
-    if (v.write) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`, client.agent ? 'remote' : 'mobile');
+    // A GHOST'S HEARTBEAT IS SILENT WHEN NOTHING NEEDS DOING, and this row was the one sound it
+    // still made. Measured in a live run: the turn answered HEARTBEAT_OK and the hook filed it with
+    // no row, as designed, and the send that started it left a `mobile` row here: every half hour,
+    // for every ghost, 48 a day of "send … Read HEARTBEAT.md" in the owner's attention feed. The
+    // audit log above keeps it, so the record is whole. A heartbeat that did not arrive still gets
+    // its row, and a heartbeat that finds work is a turn that ends with something to say, which
+    // the hook files as a turn.
+    const quietBeat = !!client.automation && !refused && tool === 'fleet_send'
+      && String(args.prompt ?? '').trim() === HEARTBEAT_PROMPT;
+    if (v.write && !quietBeat) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`, client.agent ? 'remote' : 'mobile');
   }
 
   if (!args.force && (tool === 'fleet_stop' ? args.reclaim : tool === 'fleet_worktree_remove')) {
@@ -1281,11 +1299,33 @@ function sessionModels(t, session) {
   // Bare -t: the name was held to the session charset above and cannot start with `+` or `_`.
   const launched = new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'show-environment', '-t', session, 'CLAUDE_FLEET_MODEL'],
     { encoding: 'utf8', timeout: 3000 }, (e, out) => resolve(e ? '' : String(out).trim().replace(/^CLAUDE_FLEET_MODEL=/, '').replace(/^-CLAUDE_FLEET_MODEL$/, ''))));
-  return Promise.all([models, launched]).then(([m, launchedModel]) => {
+  // WHAT IT RUNS ON NOW, as `fleet-model <session>` says it (lib/session-model.mjs current): the
+  // model its last reply came from, unless it started since, when the launch record says. `model`
+  // is the pin or what it was started with, which a session started on the profile default does
+  // not have, and which a /model typed in its pane has moved away from.
+  const launchRec = new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'show-environment', '-t', session, 'CLAUDE_FLEET_MODEL_LAUNCH'],
+    { encoding: 'utf8', timeout: 3000 }, (e, out) => resolve(e ? '' : String(out).trim().replace(/^CLAUDE_FLEET_MODEL_LAUNCH=/, '').replace(/^-CLAUDE_FLEET_MODEL_LAUNCH$/, ''))));
+  // Its conversation from the newest of its session records, read, never asked of a command:
+  // fleet-hibernate --resolve would say it too, and corrects the record while it does.
+  let tr = '';
+  try {
+    const dir = path.join(t.cfg, 'fleet');
+    let best = null;
+    for (const n of fs.readdirSync(dir)) {
+      if (!n.endsWith('.json') || n.startsWith('.')) continue;
+      let j; try { j = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); } catch { continue; }
+      if (j && j.sock === t.sock && j.slot === session && (!best || (Number(j.ts) || 0) > (Number(best.ts) || 0))) best = j;
+    }
+    if (best) tr = transcriptOf(best, t.cfg);
+  } catch {}
+  return Promise.all([models, launched, launchRec]).then(([m, launchedModel, launch]) => {
     const agent = /^[a-z0-9_-]+$/.test(read('agent')) ? read('agent') : 'claude';
     const pin = read('model');
     const wish = /^([a-z0-9_-]+)(?::([A-Za-z0-9._[\]-]+))?$/.exec(read('switch'));
-    return { models: m, agent, model: (agent === 'claude' && pin) || launchedModel || null,
+    let now = null;
+    try { now = currentModel(tr && fs.existsSync(tr) ? tr : '-', launch).model || null; } catch {}
+    if (!now && agent === 'claude') try { now = JSON.parse(fs.readFileSync(path.join(t.cfg, 'settings.json'), 'utf8')).model || null; } catch {}
+    return { models: m, agent, model: (agent === 'claude' && pin) || launchedModel || null, now,
              switching: wish ? { agent: wish[1], model: wish[2] || null } : null, failed: read('switch-failed') || null };
   });
 }
@@ -1813,13 +1853,16 @@ export function pushEvents(rows) {
     // the hook's Stop has judged the turn, so a `ready` still marked `resume` is not decided
     // yet: the old status is kept, and the next scan, which sees the verdict, decides.
     if (known && prev === 'working' && r.status === 'ready' && r.turn === 'resume') continue;
+    // A HEARTBEAT THE SAME WAY (hooks/fleet-event.sh HEARTBEAT_PROMPT): held while undecided, and
+    // a turn that said only HEARTBEAT_OK is not an answer anybody is waiting for.
+    if (known && prev === 'working' && r.status === 'ready' && r.turn === 'heartbeat') continue;
     pushState.set(key, r.status);
     if (!known || prev === r.status) continue;
     const project = names.get(r.sock) || r.sock.replace(/^cf-/, '');
     if (r.status === 'need-you') events.push({ kind: 'needs-you', project, session: r.slot, sock: r.sock });
     // working -> ready is a turn that ENDED. `idle` (SessionStart) is not an answer, and
     // ready -> ready is the same session sitting where it was.
-    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock });
+    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed' && r.turn !== 'heartbeat-ok') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock });
   }
   for (const k of [...pushState.keys()]) if (!seen.has(k)) pushState.delete(k);
   return events;
@@ -2200,6 +2243,13 @@ export function keyboardStep(readings, limit) {
 //   An UNDELIVERED wake is about a lead that is idle, and idle is the state it was stuck in,
 // so it is resolved only by the lead taking a turn — "not need-you" would drop it at once.
 export function pushResolved(ev, status) {
+  // A ghost's held call is answered in its chat, and only that answers it: the turn that made the
+  // call ended on it, so its session reads idle from the moment it was held.
+  if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
+  // ...and a crashed ghost only by being started or removed: its session is gone either way.
+  if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
+  // ...and one asking for a sign-in by being signed in, started or removed.
+  if (ev.ghostSignin) return !ghostSigninLive.has(ev.ghostSignin);
   if (ev.secret) {
     const expires = secretLive.get(ev.id);
     return !expires || expires <= Date.now();
@@ -2225,7 +2275,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : `${e.sock}/${e.session}`;
   const newer = new Set(events.map(key));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -2267,6 +2317,77 @@ export function secretPushEvents(rows) {
     return [{ kind: 'needs-you', secret: true, sock: '', session: '', id }];
   });
 }
+// ASK ME FIRST: a call a ghost made and Ghostfleet held for the owner (lib/ghosts.mjs guardCheck)
+// is a need-you on that ghost's session, once per held call. Only its id and the session's name
+// reach the payload; what the call would do stays in the chat.
+const ghostHoldSeen = new Set();
+const ghostHoldLive = new Set();
+export function ghostHoldEvents(rows) {
+  if (!rows) {
+    rows = [];
+    try {
+      const t = ghosts.ghostsProject();
+      if (t) for (const a of ghosts.list()) for (const h of a.holds) if (!h.state) rows.push({ id: h.id, sock: t.sock, project: t.name, session: a.slug });
+    } catch {}
+  }
+  ghostHoldLive.clear();
+  for (const r of rows) ghostHoldLive.add(r.id);
+  for (const id of ghostHoldSeen) if (!ghostHoldLive.has(id)) ghostHoldSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostHoldSeen.has(r.id)) return [];
+    ghostHoldSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostHold: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
+// A GHOST THAT CRASHED THREE TIMES (lib/ghosts.mjs keep) is left stopped, and that is one
+// need-you on its session: said once per give-up, open until the owner starts it again or removes
+// it. Nothing of what its pane said reaches the payload; that is on its card.
+const ghostCrashSeen = new Set();
+const ghostCrashLive = new Set();
+export function ghostCrashEvents(rows) {
+  if (!rows) {
+    rows = [];
+    try {
+      const t = ghosts.ghostsProject();
+      if (t) for (const a of ghosts.list()) if (a.crashed) rows.push({ id: `${a.slug}@${a.crashed.at}`, sock: t.sock, project: t.name, session: a.slug });
+    } catch {}
+  }
+  ghostCrashLive.clear();
+  for (const r of rows) ghostCrashLive.add(r.id);
+  for (const id of ghostCrashSeen) if (!ghostCrashLive.has(id)) ghostCrashSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostCrashSeen.has(r.id)) return [];
+    ghostCrashSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostCrash: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
+// A GHOST WHOSE CLAUDE IS NOT SIGNED IN (lib/ghosts.mjs keep) is not restarted, and that is one
+// need-you on its session, the same shape as a crash: said once per time it was found asking, open
+// until its pane stops asking, the owner starts it, or it is removed. Its session, when it has one,
+// is at the sign-in screen, which the account scan below would say a second time: that one is
+// left out for a ghost this already said it about.
+const ghostSigninSeen = new Set();
+const ghostSigninLive = new Set();
+function ghostSigninRows() {
+  const rows = [];
+  try {
+    const t = ghosts.ghostsProject();
+    if (t) for (const a of ghosts.list()) if (a.signin) rows.push({ id: `${a.slug}@${a.signin.at}`, sock: t.sock, project: t.name, session: a.slug });
+  } catch {}
+  return rows;
+}
+export function ghostSigninEvents(rows = ghostSigninRows()) {
+  ghostSigninLive.clear();
+  for (const r of rows) ghostSigninLive.add(r.id);
+  for (const id of ghostSigninSeen) if (!ghostSigninLive.has(id)) ghostSigninSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostSigninSeen.has(r.id)) return [];
+    ghostSigninSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostSignin: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
+// The account rows a ghost's own need-you already covers, as loginPushEvents keys them.
+export const ghostSaidSignin = (rows = ghostSigninRows()) => new Set(rows.map(r => `${r.sock}/account:${r.session}`));
 const loginSeen = new Set();
 async function loginPushEvents() {
   const items = loginListKept(shownToPhone(), { fresh: true });
@@ -2280,8 +2401,10 @@ async function loginPushEvents() {
     && (i.status === 'needs-login' || i.expires > Date.now())).map(accountKey));
   for (const key of loginSeen) if (key.includes('/account:') && !activeAccounts.has(key)) loginSeen.delete(key);
   const events = [];
+  const saidByGhost = ghostSaidSignin();
   for (const item of items) {
     const key = item.kind === 'account' ? accountKey(item) : `${item.sock}/${item.id}`;
+    if (item.kind === 'account' && saidByGhost.has(key)) continue;
     if (item.used || (item.status !== 'needs-login' && item.expires <= Date.now()) || loginSeen.has(key)) continue;
     loginSeen.add(key);
     events.push({ kind: 'needs-you', login: true, server: item.server, project: item.project.split('@')[0], session: item.session, sock: item.sock });
@@ -2295,7 +2418,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushHeld = []; return; }
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2303,7 +2426,8 @@ async function pushTick() {
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
-                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents()];
+                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(),
+                 ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -2400,6 +2524,36 @@ function armPushWatch() {
     running = true;
     pushTick().catch(e => log('push: tick failed:', e.message)).finally(() => { running = false; });
   }, every).unref();
+}
+
+// ── GHOSTS COME BACK (lib/ghosts.mjs keep) ───────────────────────────────────────────────────
+// Every five seconds the ghosts fleet is looked at, and one ghost that should be running and is
+// not is started again on its own conversation. Through `serialize`, the queue every change to a
+// ghost takes, so a restart and an owner's tap never write the same .ghost.json at once. The wait
+// for a start's prompt, up to half a minute, is NOT in that queue: keep() decides and records in
+// it and waits outside it, so one ghost that will not come up holds neither the owner's taps nor
+// another ghost's restart (lib/ghosts.mjs keep says how a ghost is not started twice). Each restart, each
+// wait for memory and each give-up is a row of the audit, by the keeper. This daemon is what runs
+// inside a team member's space as well, so the ghosts in a space that restarted come back too.
+//   CLAUDE_FLEET_GHOSTS_KEEP=off switches it off (the suite's scratch daemon, whose ghosts are
+// stubs that never ran).
+// One tick, apart so the suite can drive it with a start of its own and the real queue.
+export function ghostKeepTick(opts = {}) {
+  return ghosts.keep({
+    serialize,
+    audit: (row) => auditAppend({ ts: now(), client: 'keeper', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+    ...opts,
+  });
+}
+// The queue itself, for the same suite row: a write that waits behind a start is the failure.
+export const ghostQueue = (fn) => serialize(fn);
+function armGhostKeeper() {
+  if (!ghosts.keeping()) { log('  ghosts: not kept (CLAUDE_FLEET_GHOSTS_KEEP=off): a ghost that dies stays stopped'); return; }
+  setInterval(() => {
+    ghostKeepTick().then((did) => { if (did && did.length) gridDrop(); })
+      .catch(e => log('ghosts: keep failed:', e.message));
+  }, 5000).unref();
 }
 
 // /api/pair/accept is the fourth: the host that printed a pairing code has no token for the
@@ -2680,8 +2834,12 @@ const speakLog = (job, m) => log(`speak: ${job.it.id.slice(0, 8)} ${job.it.lang}
 // paired host could run nothing; now it can start that project's idle lead and then send it
 // work, as it could already send to every other session it reaches. It stays bounded by what
 // the owner registered and shares: a project whose pair setting is `hide` is out of reach.
+// GHOSTS CROSS AS THEIR CHAT DOES, never as their settings (GHOSTS below, lib/ghosts.mjs
+// PAIR_VERBS): the roster is a read, and a ghost's conversation, its messages and its photos are
+// the ghosts project's session, pane and attach — the same rows every shared project already
+// crosses with. What a ghost may DO is decided on the machine it runs on and nowhere else.
 const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/usage', '/api/presence',
-                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets', '/api/connect/registry']);
+                            '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets', '/api/connect/registry', '/api/ghosts']);
 const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_pause', 'fleet_resume', 'fleet_reopen', 'fleet_lead_start',
                             'fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']);
 // THE ONE WRITE OUTSIDE /api/verb. A verdict is what `fleet-shots --check` reads, so this
@@ -2732,7 +2890,7 @@ export function agentRefuses(method, p, body, peer) {
   }
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -2747,8 +2905,12 @@ export function pairAllows(method, p, body, verbs = PAIR_VERBS) {
   if (method !== 'POST') return false;
   if (p === '/api/verb') return verbs.has(body?.tool);
   if (p === '/api/attach' || p === '/api/term/open') return verbs.has('fleet_send');
+  if (p.startsWith('/api/ghosts/')) return ghosts.PAIR_VERBS.has(p.slice('/api/ghosts/'.length));
   return PAIR_POSTS.has(p);
 }
+// The words a paired host gets for anything outside the pairing: pairAuth's own refusal, and a
+// ghosts roster this host keeps from paired machines (ghostPairServe), so the two read the same.
+const notForPair = (method, p) => `${method} ${p} is not something a paired host may ask for — the pairing covers ${PAIR_SCOPE_WORDS}`;
 // THE TIME A FORWARDED PHOTO GETS. The body can be ATTACH_BODY_CAP, and the remote may run a
 // converter on it before it answers, so a flat 15 s would cut a big photo off over a slow
 // link while the remote was still writing it. Budgeted at 256 KB/s plus half a minute for the
@@ -2852,16 +3014,30 @@ function secretRows(data, host, host_key) {
   // Project only metadata: an arbitrary peer response must never enter a screen cache.
   const pending = (Array.isArray(data.pending) ? data.pending : []).map(({ id, name, why, session, sock, at, expires, status }) =>
     ({ id, name, why, session, sock, at, expires, status, host, host_key }));
-  const saved = (Array.isArray(data.secrets) ? data.secrets : []).map(({ name, session, sock, at }) => ({ name, session, sock, at, host, host_key }));
+  const saved = (Array.isArray(data.secrets) ? data.secrets : []).map(({ name, session, sock, at, store }) =>
+    ({ name, session, sock, at, ...(store === 'ghosts' ? { store } : {}), host, host_key }));
   return { pending, secrets: saved };
+}
+// A ghost's keys live in the ghosts profile's store (lib/ghosts.mjs answerAsk), the one
+// fleet-secret reads inside its session. A server running under another profile has its own
+// store elsewhere, and Keys listed only that one: a key saved a second earlier was not there to
+// see or to forget. So that store is listed and forgotten too, marked as the ghosts'.
+function ghostsSecretDir(own) {
+  try {
+    const t = ghosts.ghostsProject(); if (!t) return null;
+    const dir = secrets.usableDir(t.fleetDir);
+    return dir === own ? null : dir;
+  } catch { return null; }
 }
 async function secretMetadata(req) {
   const fan = req.client.pair ? null : fanOut('/api/secrets', req, 5000);
-  let local, failure;
-  try { const dir = secrets.secretDir(); local = { pending: secrets.pendingRequests(dir), secrets: secrets.listSecrets(dir) }; }
+  let local, failure, own = null;
+  try { own = secrets.secretDir(); local = { pending: secrets.pendingRequests(own), secrets: secrets.listSecrets(own) }; }
   catch (e) { failure = e; local = { pending: [], secrets: [] }; }
-  const rows = secretRows(local, P.selfLabel(peers()), '');
+  const gdir = ghostsSecretDir(own);
   let reached = false;
+  if (gdir) try { local.secrets.push(...secrets.listSecrets(gdir).map(r => ({ ...r, store: 'ghosts' }))); reached = true; } catch {}
+  const rows = secretRows(local, P.selfLabel(peers()), '');
   for (const { peer, r } of await fan || []) {
     if (r.status !== 200 || !r.json?.ok) continue;
     reached = true;
@@ -2984,7 +3160,7 @@ async function pairAuth(req, res, p, url, ip) {
   } else if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
     send(res, 403, { ok: false, text: req.method === 'POST' && p === '/api/verb'
       ? `${String(body.tool || 'that')} does not cross machines — the pairing covers ${PAIR_SCOPE_WORDS}. Do it from this host's own app`
-      : `${req.method} ${p} is not something a paired host may ask for — the pairing covers ${PAIR_SCOPE_WORDS}` });
+      : notForPair(req.method, p) });
     return null;
   }
   // ONE HOP. A paired host asks about this host's own projects, by their bare names; an
@@ -3980,7 +4156,8 @@ async function api(req, res, url, ip) {
       if (body.host && req.method === 'POST' && (p === '/api/secrets/answer' || p === '/api/secrets/forget')) {
         const peer = peers().peers.find(x => x.key === body.host);
         if (!peer) return send(res, 404, { ok: false, text: 'secret source host is not paired' });
-        const payload = p.endsWith('/answer') ? { id: body.id, decline: body.decline, value: body.value } : { name: body.name };
+        const payload = p.endsWith('/answer') ? { id: body.id, decline: body.decline, value: body.value }
+          : { name: body.name, ...(body.store === 'ghosts' ? { store: 'ghosts' } : {}) };
         let r;
         try {
           r = await P.peerRequest(peer, { method: 'POST', pathq: p, body: payload,
@@ -3990,9 +4167,12 @@ async function api(req, res, url, ip) {
         if (r.status === 200 && r.json?.ok) return send(res, 200, { ok: true, status: r.json.status, name: r.json.name });
         return send(res, 502, { ok: false, text: 'the secret source host refused or could not complete the request' });
       }
-      const dir = secrets.secretDir();
-      if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(dir, body) });
-      if (p === '/api/secrets/forget' && req.method === 'POST') { secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true }); }
+      if (p === '/api/secrets/answer' && req.method === 'POST') return send(res, 200, { ok: true, ...secrets.answerRequest(secrets.secretDir(), body) });
+      if (p === '/api/secrets/forget' && req.method === 'POST') {
+        const dir = body.store === 'ghosts' ? ghostsSecretDir(null) : secrets.secretDir();
+        if (!dir) throw new Error('no ghosts store');
+        secrets.forgetSecret(dir, body.name); return send(res, 200, { ok: true });
+      }
       return send(res, 404, { ok: false, text: 'no such secret operation' });
     } catch { return send(res, 400, { ok: false, text: 'secret operation refused; check the request, profile, or store' }); }
     finally { if (body && typeof body === 'object') delete body.value; }
@@ -4808,6 +4988,9 @@ async function api(req, res, url, ip) {
     return send(res, r.status, r.json);
   }
 
+  if (p === '/api/ghosts' || p.startsWith('/api/ghosts/')) return ghostRoutes(p, req, res, body, c, ip);
+  if (p === '/api/ui-mode') return uiModeRoute(req, res, body, ip);
+
   // Automations (lib/automations.mjs) answer their own routes, a 404 when switched off.
   // The assertion is a function because reading it spends its challenge: only a save or a run
   // that needs one asks.
@@ -4815,6 +4998,218 @@ async function api(req, res, url, ip) {
   if (ar) return send(res, ar.status, ar.json);
 
   return send(res, 404, { ok: false, text: `no such endpoint: ${p}` });
+}
+
+// ── WHICH APP THE OWNER CHOSE: Ghostfleet (everything) or Ghosts (only the ghosts) ──────────
+// Asked once, right after the lock, and kept HERE rather than in the browser, so the phone and
+// the desktop open on the same one (web/ui/app.jsx ModeChooser). One file, because fleet-serve
+// has one owner; the team app keeps it per user. Absent is "not chosen yet", which is what makes
+// the chooser show. A paired host is another machine with its own owner and its own answer.
+const UI_MODE = path.join(CFG_HOME, 'ui-mode');
+const UI_MODES = new Set(['ghostfleet', 'ghosts']);
+function uiModeNow() { try { const v = fs.readFileSync(UI_MODE, 'utf8').trim(); return UI_MODES.has(v) ? v : null; } catch { return null; } }
+async function uiModeRoute(req, res, body, ip) {
+  if (req.client.pair) return send(res, 403, { ok: false, text: 'which app this owner uses is chosen on their own machine' });
+  // `ask` is what puts the chooser up: this server's owner has not chosen. Said outright rather than
+  // read off a null, so a daemon that predates the choice, or a stub, opens the app as it always did.
+  if (req.method === 'GET') { const mode = uiModeNow(); return send(res, 200, { ok: true, mode, ask: mode === null }); }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+  const mode = body && body.mode;
+  if (!UI_MODES.has(mode)) return send(res, 400, { ok: false, text: "mode is 'ghostfleet' or 'ghosts'" });
+  fs.mkdirSync(CFG_HOME, { recursive: true });
+  const tmp = `${UI_MODE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${mode}\n`, { mode: 0o600 }); fs.renameSync(tmp, UI_MODE);
+  auditAppend({ ts: now(), client: req.client.id, ip, verb: 'ui_mode', subject: mode, ...(req.localTrust ? { confirmed: 'local' } : {}), result: 'ran', output: '' });
+  return send(res, 200, { ok: true, mode });
+}
+
+// ── GHOSTS (lib/ghosts.mjs, web/ui/ghosts.jsx, bin/fleet-ghost) ──────────────────────
+// Every route is lib/ghosts.mjs's own; this only says who is asking, and on which machine.
+//   `caller` is the fleet session fleet-ghost ran in (its body's `by`), believed only on a local
+// request, where it can only come from a process of the owner's anyway: it is what keeps a ghost
+// from removing itself or the principal (lib/ghosts.mjs mayRemove), not an authority.
+//
+// ACROSS A PAIRING (PAIRED HOSTS above), one Ghosts screen holds both machines' ghosts:
+//   THE ROSTER      GET /api/ghosts here asks each paired machine for its own at the same moment
+//                   and lists them after this machine's, each with its machine. A machine that
+//                   does not answer is one entry, offline since when, never left out
+//   ITS CHAT        a paired machine's ghost is addressed `<ghosts project>@<key>` like any of
+//                   its projects, so its conversation, a message and a photo take the hop every
+//                   shared project takes (proxyRemote), with no second path to keep in step
+//   ITS VERBS       a POST naming `host` is forwarded signed when lib/ghosts.mjs PAIR_VERBS has
+//                   it, and refused HERE, by the setting's name, when it does not — so a refusal
+//                   costs no round trip and says where the setting lives. The paired machine
+//                   asks the same list again before it serves (pairAllows): neither side alone
+//                   decides what a ghost elsewhere may be told to do
+//   THE PASSKEY     a ghost's introduction starts its session with its last answer, which takes
+//                   a fresh passkey on the machine it runs on. A passkey works only where it was
+//                   made, so for a ghost on a paired machine it is checked HERE, before the hop,
+//                   and that machine takes the signed request in its place — the shape a pending
+//                   login's finish already has. Nothing else that needs one crosses
+//   ITS SCOPE       the ghosts project's own pair setting, as for every project (fleet-project
+//                   … pair): hidden, a paired machine is answered as if ghosts did not cross at
+//                   all, in the words any route outside the pairing gets
+//   BOTH AUDITS     this host records that it forwarded (or refused), the other that it ran
+// With no paired machine nothing here changes: no field is added to the roster's answer.
+const ghostPeerKept = new Map();    // key -> { at, j }: the last roster a machine gave; j null = it answered and offers none
+const GHOST_FAN_TIMEOUT = 5000;
+// What each verb that stays home changes, in the words the refusal says it with.
+const GHOST_SETTING = {
+  new: 'making and starting a ghost in one step', edit: 'a ghost\'s name, colour and what it is for', principal: 'which ghost stays up',
+  heartbeat: 'a ghost\'s check-in', 'routine-add': 'a ghost\'s routines', 'routine-remove': 'a ghost\'s routines', remove: 'removing a ghost',
+  ask: 'a ghost\'s own questions', 'guard-check': 'what a ghost is allowed to run', guard: 'Ask me first',
+  'rule-add': 'a ghost\'s rules', 'rule-propose': 'a ghost\'s rules', 'rule-confirm': 'a ghost\'s rules', 'rule-remove': 'a ghost\'s rules',
+  'allow-remove': 'what a ghost may do without asking', 'skill-remove': 'a ghost\'s skills', hand: 'what one ghost hands another',
+  computer: 'Use this computer',
+  // The screen of the machine a ghost runs on is that machine's to give, and its checks are asked
+  // there by the ghost's own tool, never across.
+  screen: 'Use the screen', 'screen-check': 'what a ghost may press on the screen',
+};
+// The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
+// whose rows say which machine and which of its clients, and whose passkey that machine checked.
+function ghostDeps(req, c, ip, caller) {
+  const pair = req.client.pair;
+  return {
+    auto: automations, client: req.client, caller, serialize,
+    // The ports this server answers on: a ghost's request to one of them is the ghost answering
+    // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
+    ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
+    // An answer in a ghost's question box goes to the ghost the way the composer's message does:
+    // this request's own fleet_send, audited as one.
+    send: async (t, slug, prompt, more = {}) => {
+      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt, ...(more.after_turn ? { after_turn: true } : {}) }, client: req.client, ip, session: req.session, assertion: null });
+      return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
+    },
+    // ...and its Stop is the session's, the same way.
+    interrupt: async (t, slug) => {
+      const v = await runVerb({ tool: 'fleet_interrupt', rawArgs: { project: t.name, session: slug }, client: req.client, ip, session: req.session, assertion: null });
+      return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
+    },
+    grid: (t) => gridJson(t),
+    assertion: pair ? () => ({ purpose: 'pair' }) : () => headerAssertion(req, c),
+    audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      ...(caller ? { by: `${caller.sock}/${caller.slot}` } : {}),
+      ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf } : req.localTrust ? { confirmed: 'local' } : {}),
+      result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+  };
+}
+async function ghostRoutes(p, req, res, body, c, ip) {
+  if (req.client.pair) return ghostPairServe(p, req, res, body, c, ip);
+  if (req.method === 'POST' && body && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
+  const by = req.localTrust && body && body.by && typeof body.by === 'object' ? body.by : null;
+  const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
+  // Asked of every paired machine at the moment this one reads its own, not after.
+  const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut('/api/ghosts', req, GHOST_FAN_TIMEOUT) : null;
+  const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller) });
+  if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
+  if (fan && r.status === 200) return send(res, 200, mergeGhosts(r.json, await fan));
+  return send(res, r.status, r.json);
+}
+// This machine's roster with each paired machine's after it. This machine's rows keep their order
+// and their bare slugs, so nothing a one-machine screen keyed on moves.
+function mergeGhosts(local, fan) {
+  if (!fan) return local;
+  const v = peers();
+  const self = P.selfLabel(v);
+  const rows = local.ghosts.map(g => ({ ...g, host: self, host_key: '' }));
+  const hosts = [{ key: '', label: self, self: true, online: true, n: local.ghosts.length, memory: local.memory || null }];
+  for (const { peer, r } of fan) {
+    const hit = ghostPeerKept.get(peer.key);
+    let j = r.status === 200 && r.json && Array.isArray(r.json.ghosts) ? r.json : null;
+    const answered = !!r.status && peerLive.get(peer.key)?.online !== false;
+    if (j) ghostPeerKept.set(peer.key, { at: now(), j });
+    // ANSWERED WITH NO GHOSTS FOR THIS HOST — it keeps them from paired machines, or it is a
+    // daemon from before they crossed: not on this screen at all, and not offered for a new one.
+    else if (answered) { ghostPeerKept.set(peer.key, { at: now(), j: null }); continue; }
+    // SLOW IS NOT GONE (mergeProjects): a machine that answered a minute ago and timed out now
+    // keeps its ghosts from that answer, rather than its rows flipping to one and back.
+    else if (r.error && /no answer in/.test(r.error) && hit && hit.j && now() - hit.at < 60) j = hit.j;
+    // Down, and the last answer it gave said it offers none: still nothing to show.
+    else if (hit && hit.j === null) continue;
+    if (!j) {
+      const seen = seenAt(peer.key) || peer.created || 0;
+      hosts.push({ key: peer.key, label: peer.label, self: false, online: false, last_seen: seen, last_seen_ago: A.ago(seen) });
+      continue;
+    }
+    hosts.push({ key: peer.key, label: peer.label, self: false, online: true, n: j.ghosts.length, memory: peerMemory(j.memory) });
+    const project = P.joinAddr(typeof j.project === 'string' && j.project ? j.project : 'ghosts', peer.key);
+    for (const g of j.ghosts) if (g && typeof g.slug === 'string') rows.push({ ...g, project, host: peer.label, host_key: peer.key });
+  }
+  return { ...local, ghosts: rows, hosts };
+}
+// HOW MUCH ROOM THE OTHER MACHINE HAS, as its own roster said (lib/ghosts.mjs memoryOf): figures
+// and flags only, copied by name, so a peer's answer puts nothing on this screen but what the screen
+// draws for its own machine. Without one (a daemon from before memory decided) it is not offered
+// as full, and its heading says nothing about room.
+const PEER_MEMORY = { known: 'boolean', full: 'boolean', why: 'string', scope: 'string', used: 'number', left: 'number',
+  estimate: 'number', reserve: 'number', running: 'number', measured: 'number', fits: 'number', cap: 'number' };
+function peerMemory(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  for (const [k, type] of Object.entries(PEER_MEMORY)) if (typeof m[k] === type && (type !== 'string' || m[k].length <= 16)) out[k] = m[k];
+  return out;
+}
+// A ghost verb for a paired machine's ghost: refused here when it is a setting, forwarded signed
+// when it is not, audited here either way.
+async function ghostForward(p, req, res, body, c, ip) {
+  const verb = p.slice('/api/ghosts/'.length);
+  const key = String(body.host);
+  const peer = peers().peers.find(x => x.key === key);
+  if (!peer) return send(res, 404, { ok: false, text: `'${key.slice(0, 24)}' is not a host paired with this one (fleet-serve pairs lists them)` });
+  const slug = typeof body.slug === 'string' ? body.slug.slice(0, 64) : '-';
+  const row = (result, output, more = {}) => auditAppend({ ts: now(), client: req.client.id, ip, verb: `ghost_${verb.replace('-', '_')}`,
+    project: P.joinAddr(ghosts.projectName(), peer.key), subject: slug, via: 'proxy', host: peer.label, ...more, result, output: String(output || '').slice(0, 500) });
+  // 400, NOT 403, as proxyRemote says: a refusal about WHERE a ghost runs must not read, on the
+  // phone, as this session being dead.
+  if (req.method !== 'POST' || !ghosts.PAIR_VERBS.has(verb)) {
+    const what = GHOST_SETTING[verb];
+    const text = what ? `${what} is a setting of the ghost on ${peer.label}, and settings stay with the machine a ghost runs on — change this on ${peer.label}`
+      : `no such endpoint: ${p}`;
+    row('refused', text);
+    return send(res, what ? 400 : 404, { ok: false, remote: true, setting: !!what, host: peer.label, host_key: peer.key, text });
+  }
+  const starts = verb === 'setup' && body.answer && body.answer.step === 'role';
+  if (starts) {
+    const a = headerAssertion(req, c);
+    if (!a || a.error) {
+      row('refused', 'no fresh passkey');
+      return send(res, 428, { ok: false, needs: 'passkey', text: a?.error || `this starts a session on ${peer.label}, so it needs a fresh passkey assertion in X-Fleet-Assertion, checked here where the passkey was made` });
+    }
+  }
+  const { host, by, ...out } = body;
+  const r = await callPeer(peer, { method: 'POST', pathq: p, body: out, onBehalf: req.client.local ? 'localhost' : req.client.id,
+                                   timeout: verb === 'setup' || verb === 'start' ? 90000 : 30000 });
+  const said = (r.json && (r.json.text || r.json.error)) || r.error || '';
+  row(!r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused', said, starts ? { confirmed: req.localTrust ? 'local' : 'passkey' } : {});
+  if (!r.status) {
+    const seen = seenAt(peer.key) || peer.created;
+    return send(res, 502, { ok: false, offline: true, host: peer.label, host_key: peer.key, last_seen: seen, text: `${peer.label} is offline (${r.error}) · last seen ${A.ago(seen)}` });
+  }
+  if (unpairedThere(r)) return send(res, 502, { ok: false, host: peer.label, text: `${peer.label} no longer accepts this host's pairing (${r.json.text}). Unpair it here: fleet-serve unpair ${peer.key}` });
+  if (r.status === 401 || r.status === 403) return send(res, 502, { ok: false, host: peer.label, host_key: peer.key, text: `${peer.label} refused it: ${String(said || `HTTP ${r.status}`).slice(0, 300)}` });
+  let j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? { ...r.json, host: peer.label, host_key: peer.key } : { ok: false, text: String(r.text || '').slice(0, 300) };
+  if (j.ghost && typeof j.ghost === 'object') j.ghost = { ...j.ghost, host: peer.label, host_key: peer.key };
+  return send(res, r.status, j);
+}
+// THE OTHER MACHINE'S SIDE: a paired host's request, signed and already inside the pairing
+// (pairAuth asked pairAllows: the roster or a PAIR_VERBS verb, nothing else). Its scope is the
+// ghosts project's pair setting, or before there is one, the profile's default it will be made in.
+function ghostsShared(req) {
+  const sc = peerScope(req);
+  let t = null;
+  try { t = ghosts.ghostsProject(); } catch { return false; }
+  return t ? sc.sees(t) : !sc.profileHidden(ghosts.wantProfile());
+}
+async function ghostPairServe(p, req, res, body, c, ip) {
+  if (!ghostsShared(req)) return send(res, 403, { ok: false, text: notForPair(req.method, p) });
+  // ONE HOP, as pairAuth keeps it for projects: a request that names a machine has been
+  // forwarded once already, and is never forwarded again.
+  if (body && body.host != null && body.host !== '') return send(res, 403, { ok: false, text: 'a paired host asks about this host\'s own projects; a request is never forwarded a second time' });
+  const r = await ghosts.route({ method: req.method, p, body: body || {}, deps: ghostDeps(req, c, ip, null) });
+  if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
+  // Where the ghosts live on this disk is this machine's business; the rest is the roster.
+  if (req.method === 'GET' && r.status === 200) { const { home, ...j } = r.json; return send(res, 200, j); }
+  return send(res, r.status, r.json);
 }
 
 // The X-Fleet-Assertion header, verified. Shared by /api/verb and Jarvis's yes: one
@@ -5453,6 +5848,7 @@ async function serve(argv) {
   }, 10 * 60 * 1000).unref();
   armPushWatch();
   automations.start();
+  armGhostKeeper();
   if (ledgerWhy) log(`  waiting on you: OFF — ${ledgerWhy}`);
   {
     const n = allSubs().length, pc = loadConfig().push;

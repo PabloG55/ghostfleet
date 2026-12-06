@@ -51,4 +51,16 @@ export const adapterExtras = {
     return { ...r, automation:r.automation ? toShared(r.automation) : null };
   },
   automationsSeen: api.automationsSeen,
+  // Ghosts (web/ui/ghosts.jsx). Making or removing one starts or stops a session on this machine, as
+  // does the last answer of a ghost's introduction (setup, step role), and turning on Use this
+  // computer hands a ghost the whole account, and Use the screen the mouse and keyboard
+  // (lib/ghosts.mjs needsPasskey),
+  // so those ask for the passkey first, inside the tap, before anything is awaited.
+  uiMode: api.getUiMode,
+  setUiMode: api.setUiMode,
+  ghosts: api.getGhosts,
+  async ghostVerb(verb, body) {
+    const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen') && body?.on === true);
+    return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
+  },
 };

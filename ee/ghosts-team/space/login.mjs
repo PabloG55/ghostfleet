@@ -1,0 +1,175 @@
+// space/login.mjs — Connect Claude, inside a person's container (docs/ghosts-team.md §6): their
+// own Claude subscription, signed in from the browser without a terminal.
+//
+//   start()      runs `claude auth login --claudeai` in a private tmux pane and waits for the
+//                official sign-in address; the browser opens it, the person signs in there and
+//                is shown a code
+//   code(text)   types that code into the pane, and nothing else with it
+//   status()     where it is: idle, starting, waiting-code, checking, connected or failed
+//
+// WHAT LEAVES: the state, the sign-in address (only an https address on an Anthropic host, at an
+// authorize path; anything else is "failed: unexpected", because a pane that offered some other
+// address is not one to send a person to), the account's email once connected, and an error in
+// this file's own words. Never pane text.
+//
+// THE CODE is the one secret that passes through here. It is held in a local for as long as it
+// takes to type it, and then dropped. It is never logged (nothing in this file logs), never in an
+// error (a failed tmux call is reported by its exit status, never by the message node builds,
+// which would quote the command line), never written to a file, never returned. After typing,
+// Ctrl-U clears the prompt's own copy, the pane's history is cleared, and the pane is NEVER
+// captured again: Claude's prompt echoes what was pasted, and a capture after the Enter would be
+// the one read that sees it. The pane itself ends with the sign-in, and its tmux server with it.
+//
+// MEASURED on Claude Code 2.1.336 (`claude auth login --claudeai`, 120 columns):
+//   Opening browser to sign in…
+//   If the browser didn't open, visit:
+//   https://claude.ai/oauth/authorize?z-<43 base64url characters>
+//   Paste code here if prompted >
+// That compact address carries neither `state` nor `code_challenge`, unlike the long
+// `https://claude.com/cai/oauth/authorize?…&code_challenge=…&state=…` the interactive /login
+// printed on 2.1.321. Both are accepted; the long one also lets a pasted code be matched to its
+// own sign-in (the part after `#` is the state).
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+
+export const HOSTS = ['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com'];
+export const PATHS = ['/oauth/authorize', '/cai/oauth/authorize'];
+export const CODE_RE = /^[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$/;
+const PROMPT_RE = /^\s*Paste code here(?: if prompted)? >\s*$/m;
+const COMPACT_RE = /^\?z-[A-Za-z0-9_-]{20,200}$/;
+const EMAIL_RE = /^[^\s@]{1,100}@[^\s@]{1,100}$/;
+const SESSION = '_login';
+
+// The address the pane offers, if it is one a person may be sent to; null otherwise.
+export function signInAddress(pane) {
+  const text = String(pane || '');
+  if (!PROMPT_RE.test(text)) return null;
+  const raw = text.match(/^https:\/\/\S+/m)?.[0];
+  if (!raw) return null;
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.hash || u.port) return null;
+  if (!HOSTS.includes(u.hostname) || !PATHS.includes(u.pathname)) return null;
+  const long = !!u.searchParams.get('state') && !!u.searchParams.get('code_challenge');
+  if (!long && !COMPACT_RE.test(u.search)) return null;
+  return { url: u.href, state: long ? u.searchParams.get('state') : null };
+}
+
+export function createLogin({ home, env = process.env, tmux = 'tmux', claude = 'claude', socket = 'ghost-login',
+  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, clearAfterMs = 1000 } = {}) {
+  const runEnv = { ...env, HOME: home };
+  const cfgDir = runEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const accountFile = runEnv.CLAUDE_CONFIG_DIR ? path.join(cfgDir, '.claude.json') : path.join(home, '.claude.json');
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  // Exit status and stdout only. err.message is never read: node puts the whole command line in
+  // it, and one of these command lines carries the code.
+  const run = (cmd, args) => new Promise((resolve) => {
+    execFile(cmd, args, { env: runEnv, timeout: 15000, maxBuffer: 1 << 20, windowsHide: true },
+      (err, stdout) => resolve({ ok: !err, out: String(stdout || '') }));
+  });
+  const tm = (...args) => run(tmux, ['-u', '-L', socket, '-f', '/dev/null', ...args]);
+  const target = `=${SESSION}:`;
+
+  let st = { state: 'idle' };
+  let gen = 0;               // a newer start() retires an older attempt's loops
+  let urlState = null;
+
+  const view = () => ({ state: st.state, ...(st.state === 'waiting-code' && st.url ? { url: st.url } : {}),
+    ...(st.state === 'connected' && st.account ? { account: st.account } : {}), ...(st.error ? { error: st.error } : {}) });
+  const fail = async (error) => { st = { state: 'failed', error }; urlState = null; await tm('kill-server'); };
+
+  function account() {
+    try {
+      const a = JSON.parse(fs.readFileSync(accountFile, 'utf8'))?.oauthAccount?.emailAddress;
+      return typeof a === 'string' && EMAIL_RE.test(a) ? a : null;
+    } catch { return null; }
+  }
+  async function loggedIn() {
+    const r = await run(claude, ['auth', 'status', '--json']);
+    try { const j = JSON.parse(r.out); return j && j.loggedIn === true ? { account: (typeof j.email === 'string' && EMAIL_RE.test(j.email) ? j.email : null) || account() } : null; }
+    catch { return null; }
+  }
+  const alive = async () => (await tm('has-session', '-t', `=${SESSION}`)).ok;
+
+  async function watchStart(my) {
+    const until = Date.now() + startTimeoutMs;
+    while (my === gen && st.state === 'starting') {
+      const cap = await tm('capture-pane', '-p', '-J', '-t', target);
+      if (my !== gen) return;
+      if (!cap.ok) return fail('Claude stopped before it showed a sign-in address');
+      if (PROMPT_RE.test(cap.out)) {
+        const a = signInAddress(cap.out);
+        if (!a) return fail('unexpected: Claude did not offer an Anthropic sign-in address');
+        urlState = a.state;
+        st = { state: 'waiting-code', url: a.url };
+        return;
+      }
+      if (Date.now() > until) return fail('Claude did not show a sign-in address in time');
+      await sleep(pollMs);
+    }
+  }
+  async function watchCheck(my) {
+    const until = Date.now() + checkTimeoutMs;
+    while (my === gen && st.state === 'checking') {
+      const ok = await loggedIn();
+      if (my !== gen) return;
+      if (ok) { st = { state: 'connected', account: ok.account }; await tm('kill-server'); return; }
+      if (!(await alive())) {
+        const again = await loggedIn();
+        if (my !== gen) return;
+        if (again) { st = { state: 'connected', account: again.account }; return; }
+        return fail('Claude did not accept that code. Start again and paste the newest one.');
+      }
+      if (Date.now() > until) return fail('Claude did not finish signing in. Start again.');
+      await sleep(Math.max(pollMs, 500));
+    }
+  }
+
+  return {
+    async start() {
+      if (st.state === 'checking') return view();
+      const my = ++gen;
+      urlState = null;
+      await tm('kill-server');
+      st = { state: 'starting' };
+      const r = await tm('new-session', '-d', '-s', SESSION, '-x', '250', '-y', '50', '--', claude, 'auth', 'login', '--claudeai');
+      if (my !== gen) return view();
+      if (!r.ok) { await fail('could not start Claude in this space'); return view(); }
+      const watching = watchStart(my);
+      await Promise.race([watching, sleep(startWaitMs)]);
+      return view();
+    },
+    async code(text) {
+      if (st.state !== 'waiting-code') return { ...view(), error: 'not waiting for a code: start again' };
+      let c = typeof text === 'string' ? text.trim() : '';
+      text = '';
+      if (!c || c.length > 4096 || !CODE_RE.test(c)) { c = ''; return { ...view(), error: 'that is not the code the sign-in page shows (it has a # in the middle)' }; }
+      if (urlState && c.slice(c.indexOf('#') + 1) !== urlState) { c = ''; return { ...view(), error: 'that code belongs to another sign-in: paste the newest one' }; }
+      const my = gen;
+      // The last read of this pane: before the code is in it.
+      const cap = await tm('capture-pane', '-p', '-J', '-t', target);
+      if (my !== gen || !cap.ok || !PROMPT_RE.test(cap.out)) { c = ''; await fail('Claude is no longer waiting for the code. Start again.'); return view(); }
+      st = { state: 'checking' };
+      const typed = (await tm('send-keys', '-t', target, '-l', '--', c)).ok;
+      c = '';
+      await tm('send-keys', '-t', target, 'Enter');
+      await tm('send-keys', '-t', target, 'C-u');
+      await sleep(clearAfterMs);
+      await tm('clear-history', '-t', target);
+      if (!typed) { await fail('could not pass the code to Claude. Start again.'); return view(); }
+      void watchCheck(my);
+      return view();
+    },
+    async status() {
+      if (st.state === 'idle' || st.state === 'failed' || st.state === 'connected') {
+        const ok = await loggedIn();
+        if (ok) st = { state: 'connected', account: ok.account };
+        else if (st.state === 'connected') st = { state: 'idle' };
+      }
+      return view();
+    },
+    // For the gate's shutdown and for tests.
+    async close() { gen++; await tm('kill-server'); if (st.state !== 'connected') st = { state: 'idle' }; },
+  };
+}

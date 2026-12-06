@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// mcp/ghost-screen.mjs — USE THE SCREEN: the tools a ghost uses a Windows app with.
+//
+//   windows   the open windows                    focus   bring one to the front
+//   look      a picture of the screen or a window tree    what a window holds, by name
+//   click     a thing by its name, or at a point  type    text and keys into what has the focus
+//   done      give the screen back
+//
+// One stdio MCP server per ghost session, wired by lib/ghosts.mjs into the ghost's own .mcp.json
+// only while the owner has "Use the screen" on for it (and taken out when they turn it off).
+//
+// WHY A SERVER AND NOT A COMMAND. What keeps the person in charge lives in a process: the banner,
+// and the low-level hook that notices their hand on the mouse. A command that exits after each call
+// would take both down between calls, and the moment between two of the ghost's clicks is exactly
+// when a person reaches for the mouse. The helper also takes seconds to start (Windows compiles it
+// from source each time), which a server pays once. And the guard sees a named tool call with its
+// arguments, not a command line to take apart.
+//
+// Every call asks the server first (POST /api/ghosts/screen-check, as the guard hook asks
+// guard-check): whether this ghost may use the screen at all, and whether this press must wait for
+// the owner. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
+import fs from 'node:fs';
+import http from 'node:http';
+import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR } from '../lib/ghost-screen.mjs';
+
+const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
+const DIR = arg('--dir');
+const SERVE = arg('--serve');
+const WAIT_MS = 20000;
+
+const WHERE = { type: 'string', description: 'Words from the title of the window to use (leave out for the window in front, or the whole screen for look).' };
+const TOOLS = [
+  { name: 'windows', description: 'List the open windows on this computer\'s screen, with the one in front.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'focus', description: 'Bring a window to the front.', inputSchema: { type: 'object', properties: { window: WHERE }, required: ['window'] } },
+  { name: 'look', description: 'A picture of the whole screen, or of one window. Points in it are what click takes as x and y.', inputSchema: { type: 'object', properties: { window: WHERE } } },
+  { name: 'tree', description: 'What a window holds, by name and type (buttons, fields, lists), with each one\'s place in your last look.',
+    inputSchema: { type: 'object', properties: { window: WHERE, depth: { type: 'integer', description: 'How deep to read (default 12).' } } } },
+  { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE,
+      index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' } } } },
+  { name: 'type', description: 'Type text, then press keys, into what has the focus (click the field first). Keys are names like "tab", "enter", "ctrl+a", "f5".',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } } } } },
+  { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
+];
+
+function servePort() {
+  try { const c = JSON.parse(fs.readFileSync(SERVE, 'utf8')); const p = Number(c.port || 8787); return Number.isInteger(p) && p > 0 ? p : null; }
+  catch { return null; }
+}
+function post(port, body) {
+  const data = JSON.stringify(body);
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/ghosts/screen-check', timeout: WAIT_MS,
+      headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, Accept: 'application/json', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => { let j = null; try { j = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch {} resolve({ status: res.statusCode, json: j }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ status: 0, json: null }));
+    req.end(data);
+  });
+}
+async function check(req) {
+  const port = servePort();
+  if (!port) return { verdict: 'error', text: 'fleet-serve is not set up here' };
+  const by = process.env.CLAUDE_FLEET_SOCK && process.env.CLAUDE_FLEET_SLOT ? { sock: process.env.CLAUDE_FLEET_SOCK, slot: process.env.CLAUDE_FLEET_SLOT } : undefined;
+  const r = await post(port, { ...req, dir: DIR, by });
+  if (r.status === 200 && r.json && typeof r.json.verdict === 'string') return r.json;
+  return { verdict: 'error', text: r.status ? `HTTP ${r.status}${r.json?.text ? `: ${r.json.text}` : ''}` : 'fleet-serve did not answer' };
+}
+
+// The helper: Windows' own, or — for the suite, which has no Windows — a stand-in that speaks the
+// same lines (GHOSTFLEET_SCREEN_HELPER, a node script).
+function command() {
+  const stub = process.env.GHOSTFLEET_SCREEN_HELPER;
+  if (stub) return { file: process.execPath, args: [stub], cwd: undefined };
+  return helperCommand();
+}
+
+const cmd = command();
+const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), turnFile: TURN_FILE(DIR), shots: SHOTS_DIR(DIR) });
+
+function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
+let queue = Promise.resolve();
+async function toolCall(id, name, args) {
+  let out;
+  if (!TOOLS.some(t => t.name === name)) out = { isError: true, content: [{ type: 'text', text: `no such tool: ${name}` }] };
+  else if (!screen) out = { isError: true, content: [{ type: 'text', text: cmd.error || 'this tool was started without its ghost\'s folder' }] };
+  else {
+    try { out = await screen.call(name, args); }
+    catch (e) { out = { isError: true, content: [{ type: 'text', text: `the screen tool failed: ${e.message}` }] }; }
+  }
+  send({ jsonrpc: '2.0', id, result: out });
+}
+function handle(line) {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  const { id, method, params } = m;
+  if (method === 'initialize') {
+    return send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} },
+      serverInfo: { name: 'ghost-screen', version: '1.0.0' } } });
+  }
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+  // One call at a time, in the order they came: the helper does one thing at a time on one screen.
+  if (method === 'tools/call') { queue = queue.then(() => toolCall(id, params?.name, params?.arguments || {})); return; }
+  if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
+  if (method && method.startsWith('notifications/')) return;
+  if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } });
+}
+
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, i); buf = buf.slice(i + 1);
+    if (line.trim()) handle(line);
+  }
+});
+// The session ended: the screen goes back with it, banner and hook too, once what was asked is done.
+process.stdin.on('end', () => { queue.then(async () => { if (screen) { try { await screen.release(); } catch {} screen.close(); } process.exit(0); }); });

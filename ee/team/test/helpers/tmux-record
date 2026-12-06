@@ -1,0 +1,17 @@
+#!/usr/bin/env node
+// tmux, recorded: every call space/login.mjs makes, in order, to TEST_TMUX_LOG, then the real
+// tmux (TEST_REAL_TMUX) with the same arguments. What is TYPED (send-keys -l -- <text>) is
+// recorded as its sha256 and nothing else, so the log proves the order of what happened to the
+// pane — the last capture-pane before the code, none after — without holding the code itself.
+// ESM: an extensionless file takes its module type from the nearest package.json, ee/team's.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+const args = process.argv.slice(2);
+const literal = args.includes('send-keys') && args.includes('-l');
+const shown = args.map((a, i) => (literal && i === args.length - 1 && args[i - 1] === '--'
+  ? `sha256:${crypto.createHash('sha256').update(a).digest('hex')}` : a));
+if (process.env.TEST_TMUX_LOG) fs.appendFileSync(process.env.TEST_TMUX_LOG, JSON.stringify(shown) + '\n');
+const r = spawnSync(process.env.TEST_REAL_TMUX || 'tmux', args, { stdio: 'inherit' });
+process.exit(r.status === null ? 1 : r.status);

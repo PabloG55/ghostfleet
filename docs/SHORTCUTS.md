@@ -496,6 +496,8 @@ work at stack width, and the governor's 5h usage scrape cannot read a pane narro
 | `fleet-read <s> [n]` | a worker's last N messages |
 | `fleet-telegram link <project>/<s>` · `start` · `stop` · `status` | a Telegram chat connected to one session: your messages arrive as yours, the turn's answer goes back. `send "<text>" [--file <path>]` messages you; `config secret-cmd\|transcribe-cmd\|speak-cmd\|voice-ack\|allow\|disallow` sets it up — see [TELEGRAM.md](TELEGRAM.md) |
 | `fleet-answer <s> "2"` | unblock a dialog — don't use `fleet-send` for this |
+| `fleet-ghost list\|new\|edit\|principal\|heartbeat\|routine add\|routine remove\|start\|remove` | everything the Ghosts screen does, through the same `fleet-serve` routes; the `fleet_ghost` tool runs it — see [ghosts.md](ghosts.md) |
+| `fleet-companion -s <sock> --as <name> <folder>` | a session under the name given, in a folder that is not a worktree (what a ghost is); refused, not numbered, when the name is running or asleep |
 | `fleet-pause <s>` / `fleet-resume <s>` | CLI equivalents of `p`/`P` on the grid |
 | `fleet-stop <s>` | shut down for good + clear its state |
 | `fleet-rename <s> <new-name>` | CLI equivalent of the grid's `r` — renames the session AND moves its worktree folder, migrating its state record, markers (pause/notify-lead/schedule/agent/exited/asleep/reply-to), manifest row, tabs and conversation directory | [Not upstream yet — added locally, see the fork's PR.] |

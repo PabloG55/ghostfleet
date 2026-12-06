@@ -170,7 +170,7 @@ export function requestItem(text) {
 // A slash command is an instruction to the harness, not work for the agent.
 export function sourceOf(e) {
   const text = String(e && e.text || '')
-  if (!requestText(text) || text.trimStart().startsWith('/') || isNudge(text) || isAppTurn(text)) return null
+  if (!requestText(text) || text.trimStart().startsWith('/') || isNudge(text) || isAppTurn(text) || isGhostNote(text)) return null
   const o = (e && e.origin) || { kind: 'composer' }
   return o.kind === 'composer' || o.kind === 'bridge' || o.kind === 'unclassified' ? 'user' : null
 }
@@ -194,6 +194,16 @@ export const isAppTurn = text => APP_TURN.test(String(text || ''))
 
 export const isNudge = text => /^\s*\[fleet\]/.test(String(text || '')) && /\bno need to reply\b/i.test(String(text || ''))
 
+// A GHOST'S NOTE IS NOT AN ASK OF THE OWNER'S. When the owner answers a ghost's box, writes it a
+// rule or removes a skill in the Ghosts screen, fleet-serve tells the ghost with the owner's own
+// fleet_send, so the note arrives marked as the owner's words (`owner`) and each became an item.
+// Measured on one ghost in one sitting: every Allow once, Don't and rule request was an ask on
+// its list, the ghost spent its turns closing its own instructions, and the gate's re-prompt for
+// the one it left open was drawn in its chat as the owner's message. A note is the machine's
+// instruction about what the owner already did, and its every word comes from fleet-serve. Known
+// by the mark lib/ghosts-model.mjs NOTE_MARK puts first, however it arrived.
+export const isGhostNote = text => /^\s*\[ghostfleet:note\] /.test(String(text || ''))
+
 // WHOSE WORDS A DELIVERY CARRIES. A prompt fleet-send handed over is a lead's brief (`fleet`,
 // done only with proof, needsProof) unless the sender that wrote the handoff authenticated the
 // OWNER and said so (`kind: "owner"`): today the phone's server, whose request carried a token
@@ -203,8 +213,9 @@ export const isNudge = text => /^\s*\[fleet\]/.test(String(text || '')) && /\bno
 // prompts in 14 days. So they are `user`: split into asks and judged like a typed message.
 // The mark is the test, never the wording, and nothing a caller passes can set it: the MCP
 // tool has no field for it, and a worker's own fleet-send has to spell out --owner. A nudge
-// is no item at all (null), and so is a request to explain an item (EXPLÍCAME below).
-export const deliverySource = kind => (kind === 'nudge' || kind === 'explain' || kind === 'app' ? null : kind === 'owner' ? 'user' : 'fleet')
+// is no item at all (null), and so is a request to explain an item (EXPLÍCAME below) and a
+// ghost's note, whichever mark it was delivered under (isGhostNote).
+export const deliverySource = (kind, text = '') => (isGhostNote(text) || kind === 'nudge' || kind === 'explain' || kind === 'app' ? null : kind === 'owner' ? 'user' : 'fleet')
 
 // The asks in one message, each an item of its own, so each can be closed on its own proof.
 // A message of three asks kept as one item could only close when all three were done, and
@@ -261,7 +272,7 @@ export function requestAsks(text) {
 // `made`, when given, is filled with only the items it created (a resend or a reply touches
 // one that was there before, and undoing the prompt must not delete it).
 export function addPrompt(ledger, { text, at, turnId, source, queued, whole = false, choiceTurn = '', asked = '' }, ids = [], made = []) {
-  if (isNudge(text) || isAppTurn(text)) return null
+  if (isNudge(text) || isAppTurn(text) || isGhostNote(text)) return null
   const folded = !queued && choiceTurn ? foldReply(ledger, text, { at, choiceTurn, source, asked }) : null
   if (folded) { ids.push(folded.id); return folded.ledger }
   // A message that is not bare but still the next thing the person said after a numbered question

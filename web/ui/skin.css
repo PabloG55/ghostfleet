@@ -345,7 +345,42 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .lang-toggle button.on { background: var(--panel2); color: var(--cyan); }
 @media (max-width: 480px) { .auth-card { padding: 0 18px 20px; } }
 
+/* the question after the gate, the first time (mode.jsx): two true peers, each a picture of what
+ * the person will see and a sentence; neither is filled, because neither is the default */
+.mode-pick { display: flex; flex-direction: column; gap: 12px; }
+.mode-pick h1 { margin: 2px 0 0; font: 400 16px/1.3 var(--px); color: var(--white); }
+.mode-pick p { margin: 0; }
+.mode-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mode-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; text-align: left;
+  background: var(--gf-abyss); border: 1px solid var(--line); border-radius: 0; color: var(--fg); font: inherit; cursor: pointer; }
+@media (hover: hover) { .mode-opt:hover:not(:disabled) { border-color: var(--cyan); } }
+.mode-opt:focus-visible { border-color: var(--cyan); outline: none; }
+.mode-opt:disabled { cursor: default; }
+.mode-opt[aria-busy] { border-color: var(--cyan); }
+.mode-opt b { font: 600 15px/1.25 var(--mono); color: var(--white); }
+.mode-opt .muted { font-size: 13px; line-height: 1.45; }
+.mode-pic { display: flex; align-items: flex-end; gap: 8px; height: 30px; margin-bottom: 6px; }
+@media (max-width: 480px) { .mode-opts { grid-template-columns: 1fr; } .mode-pic { height: 26px; } }
+
+/* ══ a ghost's ship (ghosts.jsx): the hull in the ghost's own colour ════════════════════ */
+/* The hull says WHO (the ghost's colour); the lamp and the motion still say what it is doing,
+ * as on every boat. At anchor the colour is quieter, asleep it is faint, but it is still theirs:
+ * a roster of grey boats would be a roster of the same ghost. */
+.fship.h-teal { --hull: var(--gf-teal); } .fship.h-green { --hull: var(--gf-green); } .fship.h-yellow { --hull: var(--gf-yellow); }
+.fship.h-red { --hull: var(--gf-red); } .fship.h-white { --hull: var(--gf-white); }
+.fship.hull { color: color-mix(in srgb, var(--hull) 82%, var(--gf-white)); }
+.fship.hull.l-idle { color: color-mix(in srgb, var(--hull) 62%, #7d8590); }
+.fship.hull.m-ghost { color: var(--hull); }
+
 /* the bar across the top (ui.css): demo data, or a server that is not answering */
 .demo-bar { background: color-mix(in srgb, var(--yellow) 8%, var(--gf-abyss)); border-bottom: 1px dashed color-mix(in srgb, var(--yellow) 35%, transparent);
   font: 12px var(--mono); }
 .demo-bar.off { background: color-mix(in srgb, var(--red) 8%, var(--gf-abyss)); border-bottom-color: color-mix(in srgb, var(--red) 35%, transparent); }
+
+/* Ghosts-only (app.jsx): a sidebar would hold one link, to the page already open, and a gear, so a
+   desk has none and the width goes to the roster and the chat. The gear is in the Ghosts header
+   (ghosts.jsx) and Settings leads back (views.jsx). A phone keeps its menu: a drawer costs no width. */
+@media (min-width: 901px) {
+  .app.ghosts-only { grid-template-columns: minmax(0, 1fr); }
+  .app.ghosts-only > .side { display: none; }
+}

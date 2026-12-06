@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { Fragment, cloneElement } from 'preact';
 import { Ship } from './fleet.jsx';
 import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
@@ -101,6 +102,26 @@ function ReadBtn({ on, onClick }) {
   );
 }
 
+// ONE MESSAGE, as the chat draws it: who said it and when, then what was said. Exported because a
+// ghost's introduction (ghosts.jsx GhostIntro) is said in this same chat before its session exists,
+// and its lines must be these rows and not a lookalike, so nothing moves when the session's own
+// chat takes over from it. `readKey` is the read-aloud button's (chatvoice.js), when it has one.
+// `enter` is its place in a burst of rows arriving together (Chat `arrival`), when it is one; `box`
+// is a ref to its row, for a card that settles in place when it is answered (motion.js settleHeight).
+export function Said({ k, mine = false, who, ts, readKey = null, text = '', enter = null, box = null, children }) {
+  const reading = useReading();
+  return (
+    <div ref={box} data-k={k} class={`msg ${mine ? 'me' : 'ai'}${enter != null ? ' enter' : ''}`} style={enter != null ? { '--i': enter } : undefined}>
+      <div class="who">
+        {who}
+        <span class="when">{sinceTs(ts)}</span>
+        {readKey ? <ReadBtn on={reading === readKey} onClick={() => toggleRead(readKey, text)} /> : null}
+      </div>
+      <div class="bubble">{children}</div>
+    </div>
+  );
+}
+
 function Terminal({ pane }) {
   const ref = useRef(null);
   const stick = useRef(true);
@@ -141,7 +162,7 @@ const ENTER_MS = 600;
 // A voice note's mark, beside the time: on the note while it is heard and sent, and on the server's
 // copy that takes its place, so confirming it moves nothing.
 const noteMark = () => <span class="note-mark" title={t('chat.voiceNote')}><Icon name="mic" label={t('chat.voiceNote')} /></span>;
-function mine(item, who, onRetry, onView) {
+function mine(item, who, onRetry, onView, hold = true) {
   const failed = item.state === 'failed';
   // Its words are not back yet: the bubble says it is being heard (a shimmer while it is, still when
   // it could not be), and how long it is. The words take the line's place when they arrive.
@@ -152,7 +173,7 @@ function mine(item, who, onRetry, onView) {
         {failed ? <><span class="unsent" role="status">{t(unheard ? 'chat.noteUnheard' : 'sess.notSent')}</span>
           <button type="button" class="link-btn retry" onClick={() => onRetry(item.id)}>{t('sess.retry')}</button></>
           : <>{who}{item.voice ? noteMark() : null}<span class="when">{item.state === 'sending' ? t(unheard ? 'chat.noteHearing' : 'sess.sending') : sinceTs(Math.floor(item.at / 1000))}</span></>}
-        <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>
+        {hold ? <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span> : null}
       </div>
       <div class="bubble">{unheard
         ? <p key="wait" class={`plain note-wait${failed ? '' : ' shimmer'}`}><Icon name="mic" /> {t('chat.voiceNote')} · {mmss((item.secs || 0) * 1000)}</p>
@@ -222,7 +243,6 @@ const OLDER_NEAR_PX = 240;
 // never from the left edge (iOS's own back gesture starts there), and more across than down.
 const SWIPE_NEXT = 60, EDGE = 24;
 
-// `author(message)` is an app's slot: who wrote a prompt. Without it, every prompt is an instruction.
 // A TAP ON THE CONVERSATION PUTS THE KEYBOARD AWAY, as a chat app does. Only a tap that is not for
 // something: not a control or a link, and not one that has left words selected. iOS keeps a field
 // focused through a tap on plain text, so the field has to be let go by hand.
@@ -233,7 +253,16 @@ function dropKeyboard(e) {
   if (f?.matches?.('textarea, input')) f.blur();
 }
 
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView }) {
+// `author(message)` is an app's slot: who wrote a prompt. Without it, every prompt is an instruction.
+// `speaker` is who the agent is to the person reading: a ghost (ghosts.jsx) speaks under its own
+// name, and what the person wrote is theirs ("You"), where a fleet session's turns are Claude's and
+// what was sent to it is an instruction.
+// `simple` (a ghost's chat): the conversation and nothing about how it was done, so no rows of
+// tool actions and no read-aloud button on a message. `cards` are drawn among the messages by
+// their time (`at`, seconds), each a whole row of its own (a ghost's question box, ghosts.jsx), and
+// `hideMsg` leaves out a message one of them already shows.
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView,
+               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -243,22 +272,80 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const reader = useRef(null);
   const swipe = useRef(null);
   const msgs = page.messages || [];
-  const rows = keyed(msgs);
-  const { waiting, confirmed, alias } = reconcile(boxKey, rows, queued);
+  // A BOX IS THE LAST WORD OF THE TURN THAT POSTED IT. A ghost is told to write nothing after
+  // asking, and wrote "I've sent you a question, I'll wait" anyway, twice in one chat, so it is not
+  // left to the instructions: what the ghost said after the tool call that made a box, until the
+  // owner speaks again, is not drawn. Found by the transcript's order and the box's own second,
+  // never by what the words say. A tool call made just before the box is the one that posted it
+  // (the box is written by that call, within its run), and words before it are the lead-in, kept.
+  const quiet = new Set();
+  if (simple && cards && cards.length) {
+    const all = keyed(msgs);
+    for (const c of cards) {
+      // An `event` card is a line about what happened (a ghost learned a skill), not a box that
+      // ended the turn: what was said after it stays. So does what follows a `goesOn` card, a call
+      // the machine held: it stopped that call, not the turn, and the ghost's answer can come after
+      // it (live, all of it did).
+      if (c.event || c.goesOn) continue;
+      const at = all.findLastIndex(([, m]) => m.role === 'tools' && (m.tools || []).some(x => (x.ts || m.ts || 0) <= c.at && c.at - (x.ts || m.ts || 0) <= 30));
+      for (let j = at + 1; at >= 0 && j < all.length && all[j][1].role !== 'user'; j++) if (all[j][1].role === 'assistant') quiet.add(all[j][0]);
+    }
+  }
+  // A TURN THE OWNER DID NOT TYPE IS NOT DRAWN AS THEIRS. `eventOf(message, next)` says what a
+  // message is in a ghost's chat: a string is one centred line in place of it (a routine that ran,
+  // another ghost's request), null leaves it out (a note to the ghost, a check-in that found
+  // nothing, and the HEARTBEAT_OK under it), and undefined draws it as it is. `next` is the message
+  // after it, tool rows aside, which is how a check-in knows it found nothing.
+  const events = new Map();
+  if (eventOf) {
+    const all = keyed(msgs);
+    let next = null;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const [k, m] = all[i];
+      if (m.role === 'tools') continue;
+      const e = eventOf(m, next);
+      if (e !== undefined) events.set(k, e);
+      next = m;
+    }
+  }
+  // Every message is matched against what the owner sent (the outbox, outbox.js); only the ones
+  // drawn are `rows`.
+  const all = keyed(msgs);
+  const { waiting, confirmed, alias } = reconcile(boxKey, all, queued);
   useLayoutEffect(() => { settle(boxKey, confirmed); });
   // Where the server's copy confirmed a message of ours, it keeps that message's key.
   const keyOf = (k) => alias.get(k) || k;
   const enterOf = (k) => { const id = alias.get(k); return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? ' enter' : ''; };
+  const who = author({ role: 'user' }) || (speaker ? t('sess.you') : t('sess.instruction'));
+  const rows = all.filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
+  const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
+  // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
+  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+  const items = [];
+  let ci = 0;
+  for (const [k, m] of rows) {
+    // Both clocks are whole seconds, so a card and the message the ghost wrote just before asking
+    // can share one. The message goes first on a tie: an ask ends the ghost's turn, so what shares
+    // its second was said before it, and a card drawn above the words that led to it reads backwards.
+    while (ci < extra.length && extra[ci].at < (m.ts || 0)) items.push({ card: extra[ci++] });
+    items.push({ k, m });
+  }
+  while (ci < extra.length) items.push({ card: extra[ci++] });
   // WHAT ARRIVES, AND ONLY THAT, COMES IN WITH MOTION. The rows on screen when the chat first
   // draws are what was already there and stand still; so do older ones paged in above. A row is
   // arriving when it is new AND below every row already drawn, which is the agent answering (or
   // a message from another place, Telegram or the terminal). One of the owner's own is already
   // on screen under its own key (`alias`) and is not drawn twice. Rows that land together are
   // numbered in their order, for the stagger (ui.css .enter, --i).
+  //   A CARD IS A ROW HERE TOO (a ghost's question, a call it was stopped at, a skill it learned):
+  // it is how that ghost's turn ended, so it comes in the way an answer does and the ship hands
+  // over to it. Its key is the card's own and not its state, so a card answered in place stays
+  // where it stood and is not drawn arriving a second time.
   const seen = useRef(null), arrived = useRef(new Map()), answered = useRef(0);
   const now = Date.now();
+  const itemKey = (it) => (it.card ? `card:${it.card.key}` : it.k);
   if (!loading) {
-    const keys = rows.map(([k]) => k);
+    const keys = items.map(itemKey);
     if (!seen.current) seen.current = new Set(keys);
     else {
       let below = -1;
@@ -269,7 +356,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
         seen.current.add(k);
         if (i <= below || alias.has(k)) return;
         arrived.current.set(k, { at: now, i: n++ });
-        if (rows[i][1].role !== 'user') answered.current = now;
+        if (items[i].card || items[i].m.role !== 'user') answered.current = now;
       });
     }
   }
@@ -278,8 +365,9 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     if (a && now - a.at > ENTER_MS) { arrived.current.delete(k); return null; }
     return a || null;
   };
-  const lastRole = rows.length ? rows[rows.length - 1][1].role : '';
-  const answerLast = lastRole && lastRole !== 'user' && !waiting.length && !queued.length;
+  const lastOne = items[items.length - 1];
+  const lastRole = !lastOne ? '' : lastOne.card ? 'card' : lastOne.m.role;
+  const answerLast = lastRole && lastRole !== 'user' && !waiting.length && !pend.length;
   const [ship, setShip] = useState(thinking ? 'on' : 'off');
   const endedAt = useRef(0);
   useEffect(() => {
@@ -292,10 +380,10 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     const id = setTimeout(() => setShip('leaving'), Math.max(0, endedAt.current + SHIP_WAIT_MS - Date.now()));
     return () => clearTimeout(id);
   }, [thinking, answerLast, answered.current, ship]);
-  const who = author({ role: 'user' }) || t('sess.instruction');
   // ONE TYPED INTO A RUNNING TURN is read by the agent at its next step and may never come back as
   // a message of the owner's. It stays after what the chat held when the server took it, so the
-  // answer that follows goes below it, as it would have for the server's own copy.
+  // answer that follows goes below it, as it would have for the server's own copy. Anchored to a
+  // row that is drawn: a ghost's tool rows are not.
   const anchors = useRef(new Map());
   const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : '';
   const after = new Map(), atEnd = [];
@@ -305,14 +393,15 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...(after.get(a) || []), it]);
     else atEnd.push(it);
   }
-  const last = rows.length ? rows[rows.length - 1][0] : '';
+  const lastItem = items[items.length - 1];
+  const last = !lastItem ? '' : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ''}` : lastItem.k;
   const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; };
   const rememberReader = (box) => {
     const top = box.getBoundingClientRect().top;
     const n = !stick.current && [...box.children].find(c => c.dataset.k && c.getBoundingClientRect().bottom > top);
     reader.current = n ? { node: n, top: n.getBoundingClientRect().top, scroll: box.scrollTop } : null;
   };
-  useEffect(() => { const n = ref.current; if (n && stick.current) toEnd(n); }, [last, queued.length]);
+  useEffect(() => { const n = ref.current; if (n && stick.current) toEnd(n); }, [last, pend.length]);
   // A SEND TAKES THE CHAT TO ITS END, wherever the reader had scrolled to. The end used to follow
   // only a reader already at it (`stick`), so a message sent while reading older turns went in
   // below the fold and the chat stayed where it was, with nothing on screen to say it had gone.
@@ -400,12 +489,26 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
           : older.err ? <div class="older center"><span class="muted">{t('chat.olderFailed', { why: older.err })}</span>
                           <button class="link" onClick={() => { measure(); onRetryOlder(); }}>{t('sess.older')}</button></div>
           : null)
-        : msgs.length ? <p class="start muted center">{t('chat.start')}</p> : null}
-      {!msgs.length && !waiting.length && !loading ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
+        : msgs.length || prelude || simple ? <p class="start muted center">{t('chat.start')}</p> : null}
+      {/* What was said before this conversation began (a ghost's introduction), at its very top:
+          drawn only once every older page is in, so it is never above a page still to load. */}
+      {page.next_before ? null : prelude}
+      {/* A ghost's chat with nothing in it yet is a conversation not started, not a "session". */}
+      {!msgs.length && !waiting.length && !loading && !prelude && !extra.length && !simple ? <p class="muted center">{t('sess.noMsgs')}</p> : null}
       {/* ONE LIST, so a key can move within it: Preact matches keys inside one array only, and
           the server's copy of a message comes in among the rows while the message it replaces
           stood at the end. Three arrays would redraw it. */}
-      {[...rows.map(([k, m]) => {
+      {[...items.map(({ k, m, card }) => {
+        if (card) {
+          // A card arriving carries the arrival to its own row (Said `enter`); a line of the chat's
+          // own (a skill learned) takes the class as an event does.
+          const a = arrival(`card:${card.key}`), n = card.node;
+          const node = !a ? n : typeof n.type === 'string'
+            ? cloneElement(n, { class: `${n.props.class || ''} enter`, style: { '--i': a.i } })
+            : cloneElement(n, { enter: a.i });
+          return [<Fragment key={`card:${card.key}`}>{node}</Fragment>];
+        }
+        if (events.has(k)) return [<p key={k} data-k={k} class={`start event muted center${arrival(k) ? ' enter' : ''}`} style={arrival(k) ? { '--i': arrival(k).i } : undefined}>{events.get(k)}</p>];
         if (m.role === 'tools') {
           const tools = m.tools || [];
           const names = [...new Set(tools.map(x => x.name))];
@@ -421,32 +524,33 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
                style={arrival(k) ? { '--i': arrival(k).i } : undefined}>
             <div class="who">
               {m.role === 'user'
-                ? <>{author(m) || t('sess.instruction')}{wasNote(keyOf(k)) ? noteMark() : null}</>
-                : 'Claude'}
+                ? <>{author(m) || (speaker ? t('sess.you') : t('sess.instruction'))}{wasNote(keyOf(k)) ? noteMark() : null}</>
+                : speaker || 'Claude'}
               <span class="when">{sinceTs(m.ts)}</span>
-              <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.role === 'user' ? shownText(m.text) : m.text)} />
+              {simple ? null : <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.role === 'user' ? shownText(m.text) : m.text)} />}
             </div>
             <div class="bubble">{m.role === 'user' ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? ' note-words' : ''}`, onView) : <Markdown text={m.text} />}</div>
           </div>
         );
         const own = after.get(keyOf(k));
-        return own ? [row, ...own.map(it => mine(it, who, onRetry, onView))] : [row];
+        return own ? [row, ...own.map(it => mine(it, who, onRetry, onView, !simple))] : [row];
       }).flat(),
-      ...queued.map((q, i) => {
+      ...pend.map((q, i) => {
         const k = `q:${q.at}:${String(q.text || '').replace(/\s+/g, ' ').trim()}`;
         return (
           <div key={alias.get(k) || `q${i}`} class="msg me pending">
-            <div class="who">{t('sess.queuedMsg')}<span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span></div>
+            <div class="who">{t('sess.queuedMsg')}{simple ? null : <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>}</div>
             <div class="bubble">{ownWords(q.text, 'plain', onView)}</div>
           </div>
         );
       }),
-      ...atEnd.map(it => mine(it, who, onRetry, onView))]}
+      ...atEnd.map(it => mine(it, who, onRetry, onView, !simple))]}
       <Thinking ship={ship} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
     </div>
   );
 }
 
+const NO_PAGE = { messages: [] };
 const STATE_KEY = { listening: 'chat.speakListening', hearing: 'chat.speakHearing', sending: 'chat.speakSending', waiting: 'chat.speakWaiting', speaking: 'chat.speakReading' };
 const hhmm = (at) => new Date(at * 1000).toLocaleString(locale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 const localInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -628,7 +732,46 @@ export const QUIET_PANE_MS = 15000;
 // `waiting` is the parent saying its read of the cards has not answered yet, which is not the
 // same as a session with no card: the first is drawn as the header's shape (below), the second
 // as "No data", which is a finding and was being shown for the length of every load.
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null }) {
+// `keepName`: the session's name belongs to something else (a ghost's folder and metadata,
+// ghosts.jsx), so it is not renamed here, and its folder is not removed with it; Stop stays.
+// THE PLACEHOLDER FITS ITS BOX. A phone's composer has three buttons beside it, and at 393 wide
+// "Write to Steady Heron…" was cut mid-name; "Escríbele a …" is longer still, and a name can be
+// any length. So no one wording is right: of the ones offered, longest first, the first that fits
+// on one line is shown, and the last ("Message") is short enough for any box. Measured with the
+// box's own font, again when the box changes width and when the web font arrives.
+//   From the longhands, not `font`: the composer sets font-feature-settings (ui.css), which the
+// shorthand cannot say, so getComputedStyle gives it as "" and a canvas handed "" keeps its own
+// 10px sans-serif. The test that measured that way read "Write to Steady Heron…" as 158px in a box
+// of 169 when at the box's real 16px Inter it is 180.
+function useFitted(ref, options) {
+  const [n, setN] = useState(0);
+  const key = options.join('\x1f');
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof getComputedStyle !== 'function') return undefined;
+    const ctx = document.createElement('canvas').getContext?.('2d');
+    if (!ctx) return undefined;
+    let live = true;
+    const fit = () => {
+      if (!live) return;
+      const cs = getComputedStyle(el);
+      const room = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+      if (!(room > 0)) return;
+      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+      const i = options.findIndex(o => ctx.measureText(o).width <= room);
+      setN(i < 0 ? options.length - 1 : i);
+    };
+    fit();
+    document.fonts?.ready?.then(fit);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+    ro?.observe(el);
+    return () => { live = false; ro?.disconnect(); };
+  }, [key]);
+  return options[Math.min(n, options.length - 1)];
+}
+
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -679,6 +822,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const picker = useRef(null);
   const typing = useRef(!!draft);
   const composer = useRef(null);
+  // The hint names dragging a file and ⏎ only where a mouse is, which is where ⏎ sends (keys.js):
+  // on a phone it wrapped to three lines in the two-line box, the last one cut. Where a mouse is,
+  // that whole hint stays whatever the width, because it is the one place that says ⏎ sends
+  // (phone-fit holds it); fitted, a narrow window traded it for the short one. The fitting is
+  // for the wordings without it: a touch screen's, and a chat inside another page.
+  const who = { name: speaker || name };
+  const hint = useFitted(composer, embedded || !finePointer() ? [t('sess.writeToShort', who), t('sess.writeMin')] : [t('sess.writeTo', who)]);
   // WHERE THE CARET WAS, kept past the box losing focus: the photo picker takes the focus and iOS
   // gives it back with the caret at the start of the words. `held` is what was true at the press of
   // the attach button; `put` is a caret to set once the new words are drawn.
@@ -978,7 +1128,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     && (st === 'working' || st === 'starting' || pending.some(i => i.state === 'sending' || (i.state === 'sent' && Date.now() - i.at < 15000)));
   return (
     <section class="session">
-      <header class={`sess-head${embedded ? ' embedded' : ''}`}>
+      {/* `simple` (a ghost's chat): no header row at all. A ghost is not paused, has no More (its
+          details are ports and processes, and removing one is in its Edit), and its state and its
+          one control, Stop while it works, are in its own header (ghosts.jsx GhostChat), beside its
+          name. The full app's screen for the same session keeps all of it. */}
+      {simple ? null : <header class={`sess-head${embedded ? ' embedded' : ''}`}>
         {/* where the person came from, by name; opened by a link, the session's project */}
         {embedded ? null : <BackLink parent={`/p/${encodeURIComponent(project)}`} />}
         <div class="sess-title">
@@ -1080,15 +1234,15 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                 {/* The schedule's × rides in its chip, which a phone does not draw (above), so its
                     cancel is here as well. */}
                 {card?.sched && can('gfw_unschedule') ? <button onClick={() => { setMenu(false); act('gfw_unschedule'); }}><Icon name="close" /> {t('sess.unsched')}</button> : null}
-                {card && !card.lead ? <button onClick={() => { setMenu(false); setRename(name); }}>{t('sess.renameMenu')}</button> : null}
+                {card && !card.lead && !keepName ? <button onClick={() => { setMenu(false); setRename(name); }}>{t('sess.renameMenu')}</button> : null}
                 {card && !card.lead ? <button onClick={() => { setMenu(false); stop(false); }}>{t('sess.stopMenu')}</button> : null}
-                {card && !card.lead ? <button class="danger" onClick={() => { setMenu(false); stop(true); }}>{t('sess.stopRmMenu')}</button> : null}
+                {card && !card.lead && !keepName ? <button class="danger" onClick={() => { setMenu(false); stop(true); }}>{t('sess.stopRmMenu')}</button> : null}
               </div>
             ) : null}
           </div>
         </div>
         {presence(pane.data?.here || [])}
-      </header>
+      </header>}
 
       {quota.open ? <Modal sheet title={t('status.limit.hint')} onClose={quota.close}>
         <div class="ask limit">
@@ -1110,15 +1264,22 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 
-      <div class="tabs" role="tablist">
+      {/* `simple` (a ghost's chat, ghosts.jsx): the conversation is the whole session, so the pane
+          and the code tools, which are about a repo it does not have, are not offered, and a row
+          holding one "Chat" tab would be a row for nothing. */}
+      {simple ? null : <div class="tabs" role="tablist">
         <button role="tab" class={!tool && tab === 'chat' ? 'on' : ''} onClick={() => pick('chat')}>{t('sess.chat')}</button>
         <button role="tab" class={!tool && tab === 'term' ? 'on' : ''} title={t('sess.screenHint')} onClick={() => pick('term')}>{t('sess.screen')}</button>
         <ToolTabs project={project} session={name} tool={tool} onPick={embedded ? setLocalTool : null} />
-      </div>
+      </div>}
       {tool ? <ToolPanel key={tool} project={project} session={name} kind={tool} quiet={quiet} onUnavailable={embedded ? () => setLocalTool(null) : null} /> : tab === 'chat'
-        ? (!tr.page && !pending.length ? <ChatLoading load={tr.load} />
-            : <Chat scope={scope} page={tr.page || {}} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing} />)
+        // A chat with a prelude is drawn with it while its first page loads, rather than as the
+        // loading shape: the prelude was on screen a moment ago (ghosts.jsx), and swapping it for
+        // a skeleton and back would be the jump a person reading it sees.
+        ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
+            : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing}
+                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
@@ -1155,9 +1316,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                   onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files, attachFrom.current || caretNow()); attachFrom.current = null; e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
-          {/* The hint names dragging a file and ⏎ only where a mouse is, which is where ⏎ sends
-              (keys.js): on a phone it wrapped to three lines in the two-line box, the last one cut. */}
-          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : embedded || !finePointer() ? t('sess.writeToShort', { name }) : t('sess.writeTo', { name })}
+          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : hint}
                     onFocus={() => setComposerFocused(true)} onBlur={() => { noteSel(); setComposerFocused(false); }} onSelect={noteSel}
                     onInput={(e) => { setDraft(e.currentTarget.value); typing.current = !!e.currentTarget.value;
                       if (document.activeElement === composer.current) composerKey(); }}

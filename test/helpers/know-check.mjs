@@ -540,7 +540,9 @@ await section('gaps', () => {
   const RT = path.join(DIR, 'gaps-rt');
   for (const d of ['bin', 'lib']) fs.mkdirSync(path.join(RT, d), { recursive: true });
   for (const f of ['fleet-know-event', 'fleet-know-event.mjs']) fs.copyFileSync(path.join(ROOT, 'bin', f), path.join(RT, 'bin', f));
-  for (const f of fs.readdirSync(path.join(ROOT, 'lib'))) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(RT, 'lib', f));
+  // The whole of lib/, folders included, as cf-sync copies it: a file-by-file copy threw on the
+  // first folder in lib/ (EISDIR on Linux, ENOTSUP on macOS) and every row after it went unrun.
+  fs.cpSync(path.join(ROOT, 'lib'), path.join(RT, 'lib'), { recursive: true });
   fs.chmodSync(path.join(RT, 'bin', 'fleet-know-event'), 0o755);
   const sha = String(git('rev-parse', 'HEAD').stdout).trim();
   const sync = (env = {}) => run(path.join(ROOT, 'bin', 'cf-sync'), [REPO], { home: GP, env: { CLAUDE_FLEET_HOME: RT, CLAUDE_FLEET_DIR: GPF, CLAUDE_FLEET_SOCK: 'cf-acme-api', ...env } });

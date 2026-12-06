@@ -386,7 +386,7 @@ hib_fingerprint() {
   # that threshold is not in here: a clock would re-arm every tick, and the 30-minute retry
   # already covers a lead that became old enough while nothing else changed.
   for f in "$FLEET_DIR/hibernate.enabled" "$FLEET_DIR/hibernate-leads.enabled" "$FLEET_DIR/$SOCK.lead-stays-up" \
-           "$FLEET_DIR/$SOCK".*.asleep "$FLEET_DIR/$SOCK".*.parked; do
+           "$FLEET_DIR/$SOCK".*.stays-up "$FLEET_DIR/$SOCK".*.asleep "$FLEET_DIR/$SOCK".*.parked; do
     [ -f "$f" ] || continue
     value=""; read -r value < "$f" || true
     printf '|%s:%s' "$f" "$value"

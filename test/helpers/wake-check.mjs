@@ -82,6 +82,7 @@ async function host(id, projects) {
   const dir = path.join(T, id), home = path.join(dir, 'home');
   fs.mkdirSync(path.join(home, '.config', 'ghostfleet'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config/ghostfleet/local-trust'), 'off\n');
+  fs.writeFileSync(path.join(home, '.config/ghostfleet/ui-mode'), 'ghostfleet\n'); // chosen already: no chooser (web/ui/mode.jsx)
   fs.mkdirSync(path.join(home, '.claude', 'fleet'), { recursive: true });
   const lines = [];
   for (const [name, prof] of projects) { fs.mkdirSync(path.join(dir, name), { recursive: true }); lines.push(`${name}\t${path.join(dir, name)}\t${prof}`); }

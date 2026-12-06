@@ -19,7 +19,7 @@
 //   settings      the route `,` opens, the desk's settings key (keyboard.jsx); none, no key
 // `close` shuts the phone's drawer (a link inside it has been followed); `open` opens it.
 // The frame also mounts the keyboard (keyboard.jsx), so every page has the desk's keys.
-import { Fragment } from 'preact';
+import { Fragment, createContext } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Logo, Toasts } from './ui.jsx';
 import { VoiceSetup } from './voicesetup.jsx';
@@ -140,7 +140,9 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
   );
 }
 
-export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote }) {
+// `lean`: the app chosen at sign-in is Ghosts alone (app.jsx), so the sidebar is its links and
+// nothing of the fleet's: no home, no map, no projects to search, and so no note beside them.
+export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote, lean = false }) {
   const [q, setQ] = useState('');
   const [folds, toggle] = useFolds();
   const list = (projects || [])
@@ -154,9 +156,10 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
     <nav class={`side${open ? ' open' : ''}`} aria-label={t('nav.label')}>
       <div class="side-mid">
         <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
-        <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>
-        <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>
-        {nav ? nav(onClose) : null}
+        {lean ? null : <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>}
+        {lean ? null : <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>}
+        {nav ? nav(onClose, open) : null}
+        {lean ? null : <>
         <div class="side-sec">
           <span>{t('nav.projects')}</span>
           {listNote ? <div class="side-note">{listNote()}</div> : null}
@@ -192,6 +195,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
             </Fragment>
           ))}
         </div>
+        </>}
       </div>
       {below}
       {foot ? foot(onClose) : null}
@@ -199,7 +203,11 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   );
 }
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, class: extra = '', children }) {
+// THE DRAWER, OPENED FROM A PAGE'S OWN HEADER. Ghosts-only on a phone has no top bar over a ghost's
+// chat (the ghost's row is the top of the screen, ghosts.jsx), so its menu button opens this.
+export const MenuOpen = createContext(null);
+
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -214,11 +222,12 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, me
         <div class="topbar-mid"><div class="brand"><Logo size={22} /><b>{name}</b></div>{live}</div>
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
-      {menu ? <div class="side-scrim" onClick={close} /> : null}
-      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} listNote={listNote} />
+      {/* Always there, so its dark can fade out as the drawer slides away as well as in (ui.css). */}
+      <div class={`side-scrim${menu ? ' open' : ''}`} onClick={close} aria-hidden="true" />
+      <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} listNote={listNote} lean={lean} />
       <main class="main">
         {banner}
-        {children}
+        <MenuOpen.Provider value={open}>{children}</MenuOpen.Provider>
       </main>
       {after}
       <DeskKeys route={route} projects={projects} settings={settings} openMenu={open} />

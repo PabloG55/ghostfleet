@@ -827,6 +827,14 @@ textarea { resize: vertical; }
 
 /* ── modal, toast ────────────────────────────────────── */
 .scrim, .side-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50; display: grid; place-items: center; padding: 16px; }
+/* The drawer's dark is only a phone's (ui.css, the drawer): a desk has the sidebar in the page. */
+@media (min-width: 901px) { .side-scrim { display: none; } }
+@media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .side { transition: transform var(--t-out) var(--ease-exit); }
+  .side.open { transition: transform var(--t-slide) var(--ease-sheet); }
+  .side-scrim { transition: opacity var(--t-out) var(--ease-exit), visibility 0s linear var(--t-out); }
+  .side-scrim.open { transition: opacity var(--t-in) var(--ease-out); }
+}
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); width: 100%; max-width: 480px; max-height: calc(100vh - 32px); overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
 .modal.wide { max-width: 640px; }
 .modal > .ask { margin: 0; padding: 16px 18px; border: 0; background: none; }
@@ -856,9 +864,14 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 }
 /* A DIALOG COMES AND GOES. The dark fades; a dialog at a desk grows the last few percent into
    place; a sheet at a phone's width slides up its whole height on the sheet curve, as iOS's do.
-   Going (motion.js leaveFrom, ui.css "what leaves it"), each leaves the way it came, quicker. */
+   Going (motion.js leaveFrom, ui.css "what leaves it"), each leaves the way it came, quicker.
+   THE DARK FADES, NOT THE SCRIM: the dialog is the scrim's child, so fading the scrim's opacity
+   faded the dialog with it, and a sheet rose see-through, with the chat's lines showing through
+   its fields for the first third of its travel. Only the colour animates; the dialog's own
+   entrance is the only thing that touches its opacity. */
 @media (prefers-reduced-motion: no-preference) {
-  .scrim, .viewer { animation: fade-in var(--t-in) var(--ease-out) both; }
+  .scrim { animation: dim-in var(--t-in) var(--ease-out) both; }
+  .viewer { animation: fade-in var(--t-in) var(--ease-out) both; }
   .modal { animation: modal-in var(--t-in) var(--ease-out) both; }
   .viewer img { animation: img-in var(--t-in) var(--ease-out) both; }
 }
@@ -866,6 +879,7 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
   .modal.sheet { animation: sheet-up var(--t-slide) var(--ease-sheet) both; }
 }
 @keyframes fade-in { from { opacity: 0; } }
+@keyframes dim-in { from { background-color: transparent; } }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: scale(.96); } }
 @keyframes modal-out { to { opacity: 0; transform: scale(.97); } }
@@ -955,9 +969,13 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
      widest child's least width and anything unbreakable widens the whole app past the screen. */
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .topbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--hair); background: var(--panel); }
-  .side { position: fixed; z-index: 60; inset: 0 auto 0 0; width: 280px; transform: translateX(-100%); transition: transform .2s; }
+  /* THE DRAWER slides in on the sheet's curve and out on the leaving one, quicker, its dark fading
+     with it both ways (shell.jsx keeps the dark in the page to fade it out). Shut, the dark is
+     hidden and takes no tap. Under reduced motion both are at once. */
+  .side { position: fixed; z-index: 60; inset: 0 auto 0 0; width: 280px; transform: translateX(-100%); }
   .side.open { transform: none; }
-  .side-scrim { z-index: 55; }
+  .side-scrim { z-index: 55; opacity: 0; visibility: hidden; pointer-events: none; }
+  .side-scrim.open { opacity: 1; visibility: visible; pointer-events: auto; }
   .page { padding: 18px 16px 50px; }
   .stats { grid-template-columns: 1fr 1fr; }
   /* Centred and shrink-wrapped, the chord's prompt wraps to four lines at phone width and lands
@@ -1540,7 +1558,7 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
 ::view-transition { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   html[data-vt-old]:is([data-vt=push], [data-vt=pop], [data-vt=page]) .main,
-  html[data-vt-old][data-vt=sess] .split > .session { view-transition-name: screen; }
+  html[data-vt-old][data-vt=sess] :is(.split > .session, .ghosts-split > .ghost-pane) { view-transition-name: screen; }
 
   /* A PHONE PUSHES A SCREEN IN FROM THE RIGHT, the one it came from set aside under it: the
      picture moves a third of the way left, dimming, and is cut at the new screen's edge as it
@@ -1557,18 +1575,19 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
   @keyframes from-aside { from { transform: translateX(-30%); opacity: .6; } }
 
   /* AT A DESK THE PAGE STAYS PUT and only what changed settles: another session's pane, or the
-     main column for any other screen. A fade THROUGH, not across: the old one goes at once, fast
+     main column for any other screen; another ghost beside the roster is its pane, the same way
+     (motion.js navKind). A fade THROUGH, not across: the old one goes at once, fast
      from the start, and the new one rises a few pixels into place as the old is all but gone, so
      two screens of words are never on top of each other. The sidebar and the list never move,
      and the new pane takes a click from its first frame, faint or not. */
   html:is([data-vt=sess], [data-vt=page])::view-transition-old(screen) { animation: fade-out var(--t-out) var(--ease-out) both; }
-  html[data-vt-in=sess] .split > .session, html[data-vt-in=page] .main { animation: settle var(--t-in) var(--ease-out) calc(var(--t-out) / 3) both; }
+  html[data-vt-in=sess] :is(.split > .session, .ghosts-split > .ghost-pane), html[data-vt-in=page] .main { animation: settle var(--t-in) var(--ease-out) calc(var(--t-out) / 3) both; }
   @keyframes settle { from { opacity: 0; transform: translateY(6px); } }
   /* A SCREEN THAT ARRIVES WITH A DIALOG UP (a question waiting on the chat) is not moved itself:
      a moving box is the containing block of every fixed thing in it, so the dialog's dark covered
      that box alone, the bar above stayed lit until the move ended and lit up no more in one
      frame, and the Assistant drew over the sheet. Its picture's going uncovers it instead. */
-  html[data-vt-in] :is(.main, .split > .session):has(.scrim, .viewer) { animation: none; }
+  html[data-vt-in] :is(.main, .split > .session, .ghosts-split > .ghost-pane):has(.scrim, .viewer) { animation: none; }
 
   /* A DIALOG, A SHEET OR THE PICTURE, CLOSED: put back for one frame by motion.js leaveFrom, still
      and untouchable, and pictured going the way it came, its dark fading and its box shrinking
