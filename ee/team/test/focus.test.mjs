@@ -24,12 +24,13 @@ const drawn = () => {
 
 test('a click leaves no focus ring, and the keyboard brings it back', { timeout: 120000 }, async (t) => {
   if (!findChrome()) { t.skip('no Chrome on this machine'); return; }
-  const { b, press, click, until, go } = await browse(t);
+  const { b, press, click, until, go, openAssistant, closeAssistant } = await browse(t);
   const look = () => b.evaluate(drawn);
 
   // the report: Voice options, clicked, then a key that is only a modifier
-  await go('/', '.home-agent');
-  const VOICE = '.home-agent [aria-haspopup=dialog], .home-agent .voice-opts summary';
+  await go('/', '.fboat');
+  await openAssistant();
+  const VOICE = '.assistant [aria-haspopup=dialog]';
   await click(VOICE);
   let s = await look();
   assert.equal(s.ring, false, `no ring on ${s.on} right after the click`);
@@ -38,6 +39,8 @@ test('a click leaves no focus ring, and the keyboard brings it back', { timeout:
   assert.equal(s.tap, 'rgba(0, 0, 0, 0)', 'a tap does not flash a box over it either');
   await press('Escape'); s = await look();
   assert.equal(s.ring, true, `Esc is the keyboard: the ring is back on ${s.on}`);
+
+  await closeAssistant();
 
   // a choice made with the mouse puts the focus back on the picker, and that is not the keyboard
   await go('/p/acme-web/s/onboarding', '.owner-pick');
