@@ -2242,6 +2242,8 @@ export function pushResolved(ev, status) {
   if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
   // ...and a crashed ghost only by being started or removed: its session is gone either way.
   if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
+  // ...and one asking for a sign-in by being signed in, started or removed.
+  if (ev.ghostSignin) return !ghostSigninLive.has(ev.ghostSignin);
   if (ev.secret) {
     const expires = secretLive.get(ev.id);
     return !expires || expires <= Date.now();
@@ -2353,6 +2355,33 @@ export function ghostCrashEvents(rows) {
     return [{ kind: 'needs-you', ghostCrash: r.id, sock: r.sock, project: r.project, session: r.session }];
   });
 }
+// A GHOST WHOSE CLAUDE IS NOT SIGNED IN (lib/ghosts.mjs keep) is not restarted, and that is one
+// need-you on its session, the same shape as a crash: said once per time it was found asking, open
+// until its pane stops asking, the owner starts it, or it is removed. Its session, when it has one,
+// is at the sign-in screen, which the account scan below would say a second time: that one is
+// left out for a ghost this already said it about.
+const ghostSigninSeen = new Set();
+const ghostSigninLive = new Set();
+function ghostSigninRows() {
+  const rows = [];
+  try {
+    const t = ghosts.ghostsProject();
+    if (t) for (const a of ghosts.list()) if (a.signin) rows.push({ id: `${a.slug}@${a.signin.at}`, sock: t.sock, project: t.name, session: a.slug });
+  } catch {}
+  return rows;
+}
+export function ghostSigninEvents(rows = ghostSigninRows()) {
+  ghostSigninLive.clear();
+  for (const r of rows) ghostSigninLive.add(r.id);
+  for (const id of ghostSigninSeen) if (!ghostSigninLive.has(id)) ghostSigninSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostSigninSeen.has(r.id)) return [];
+    ghostSigninSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostSignin: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
+// The account rows a ghost's own need-you already covers, as loginPushEvents keys them.
+export const ghostSaidSignin = (rows = ghostSigninRows()) => new Set(rows.map(r => `${r.sock}/account:${r.session}`));
 const loginSeen = new Set();
 async function loginPushEvents() {
   const items = loginListKept(shownToPhone(), { fresh: true });
@@ -2366,8 +2395,10 @@ async function loginPushEvents() {
     && (i.status === 'needs-login' || i.expires > Date.now())).map(accountKey));
   for (const key of loginSeen) if (key.includes('/account:') && !activeAccounts.has(key)) loginSeen.delete(key);
   const events = [];
+  const saidByGhost = ghostSaidSignin();
   for (const item of items) {
     const key = item.kind === 'account' ? accountKey(item) : `${item.sock}/${item.id}`;
+    if (item.kind === 'account' && saidByGhost.has(key)) continue;
     if (item.used || (item.status !== 'needs-login' && item.expires <= Date.now()) || loginSeen.has(key)) continue;
     loginSeen.add(key);
     events.push({ kind: 'needs-you', login: true, server: item.server, project: item.project.split('@')[0], session: item.session, sock: item.sock });
@@ -2381,7 +2412,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushHeld = []; return; }
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2390,7 +2421,7 @@ async function pushTick() {
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(),
-                 ...ghostHoldEvents(), ...ghostCrashEvents()];
+                 ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -2492,23 +2523,30 @@ function armPushWatch() {
 // ── GHOSTS COME BACK (lib/ghosts.mjs keep) ───────────────────────────────────────────────────
 // Every five seconds the ghosts fleet is looked at, and one ghost that should be running and is
 // not is started again on its own conversation. Through `serialize`, the queue every change to a
-// ghost takes, so a restart and an owner's tap never write the same .ghost.json at once; and never
-// two ticks at a time, since a start waits up to half a minute for its prompt. Each restart, each
+// ghost takes, so a restart and an owner's tap never write the same .ghost.json at once. The wait
+// for a start's prompt, up to half a minute, is NOT in that queue: keep() decides and records in
+// it and waits outside it, so one ghost that will not come up holds neither the owner's taps nor
+// another ghost's restart (lib/ghosts.mjs keep says how a ghost is not started twice). Each restart, each
 // wait for memory and each give-up is a row of the audit, by the keeper. This daemon is what runs
 // inside a team member's space as well, so the ghosts in a space that restarted come back too.
 //   CLAUDE_FLEET_GHOSTS_KEEP=off switches it off (the suite's scratch daemon, whose ghosts are
 // stubs that never ran).
+// One tick, apart so the suite can drive it with a start of its own and the real queue.
+export function ghostKeepTick(opts = {}) {
+  return ghosts.keep({
+    serialize,
+    audit: (row) => auditAppend({ ts: now(), client: 'keeper', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+    ...opts,
+  });
+}
+// The queue itself, for the same suite row: a write that waits behind a start is the failure.
+export const ghostQueue = (fn) => serialize(fn);
 function armGhostKeeper() {
   if (!ghosts.keeping()) { log('  ghosts: not kept (CLAUDE_FLEET_GHOSTS_KEEP=off): a ghost that dies stays stopped'); return; }
-  let running = false;
   setInterval(() => {
-    if (running) return;
-    running = true;
-    serialize(() => ghosts.keep({
-      audit: (row) => auditAppend({ ts: now(), client: 'keeper', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
-        by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
-    })).then((did) => { if (did && did.length) gridDrop(); })
-      .catch(e => log('ghosts: keep failed:', e.message)).finally(() => { running = false; });
+    ghostKeepTick().then((did) => { if (did && did.length) gridDrop(); })
+      .catch(e => log('ghosts: keep failed:', e.message));
   }, 5000).unref();
 }
 

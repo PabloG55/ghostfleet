@@ -22,17 +22,35 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-keeper-'))
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts'), MEM = path.join(tmp, 'mem');
-const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids');
+const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids'), MODES = path.join(tmp, 'modes');
 const FIX = path.join(root, 'test/fixtures/memory');
 
 for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
 // THE AGENT: a composer agent-here's start waits for (fleet-companion reads it as the prompt), two
 // lines of its own above it, and its pid written down so the cleanup kills exactly what ran. How it
 // was started is written down too: FRESH unset is a session on its own conversation (--resume).
+//   A CLAUDE WITH NO ACCOUNT HERE, when a row asks for one (modes/<slug>): the real first-run
+// sign-in screen, captured from claude (test/fixtures/claude-account-login-80col.txt, less its
+// trailing blank lines, which would scroll the prompt line off a 24-row pane), and no prompt —
+// until modes/<slug>.signed appears, when the screen clears and the composer is drawn, which is
+// what a sign-in finishing looks like from outside. `signin-exit` is one whose agent then exits,
+// so agent-here holds the pane with that screen still on it.
 const rule = '─'.repeat(40);
+const SIGNIN = path.join(tmp, 'signin-screen.txt');
+fs.writeFileSync(SIGNIN, `${fs.readFileSync(path.join(root, 'test/fixtures/claude-account-login-80col.txt'), 'utf8').trimEnd()}\n`);
+fs.mkdirSync(MODES, { recursive: true });
 fs.writeFileSync(path.join(RT, 'bin/claude-here'), `#!/bin/sh
 printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_FRESH:-resume}" >> '${STARTS}'
 printf '%s\\n' "$$" >> '${PIDS}'
+me="$(basename "$PWD")"
+mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
+case "$mode" in
+  signin|signin-exit)
+    cat '${SIGNIN}'
+    [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
+    while [ ! -f '${MODES}/'"$me.signed" ]; do sleep 0.2; done
+    printf '\\033[2J\\033[H' ;;
+esac
 printf '%s\\n' " Welcome" "" "Reading the weekly numbers for billing-svc" "Error: the connection to acme-api was reset" "" "${rule}" "❯ " "${rule}"
 exec sleep 300
 `, { mode: 0o755 });
@@ -230,6 +248,92 @@ try {
      ['amber-otter', 'steady-heron'], back.filter(d => d.restarted).map(d => d.slug).sort());
   is('...and the stopped one is not', ['amber-otter', 'steady-heron'], sessions());
   is('...each on its own conversation', ['resume', 'resume'], [startsOf('amber-otter').at(-1), startsOf('steady-heron').at(-1)]);
+
+  // ── NOT SIGNED IN: not a crash, never restarted, ONE need-you ──
+  // A restart that comes up on the sign-in screen waited for a prompt that never comes, and was
+  // counted as a failed restart: three of them made a "crashed" card about a missing account. The
+  // wait is cut to 3 s here; what is asserted is what the keeper makes of it, not how long it took.
+  const mode = (slug, m) => (m ? fs.writeFileSync(path.join(MODES, slug), m) : fs.rmSync(path.join(MODES, slug), { force: true }));
+  const keep3 = (dt = 0) => { clock += dt; return G.keep({ now: () => clock, audit: (r) => audit.push({ ...r, at: clock }) }); };
+  const goneBy = async (slug) => { process.kill(panePid(slug), 'SIGKILL'); for (let i = 0; i < 50 && sessions().includes(slug); i++) await sleep(100); };
+  const SIGN = 'Claude account sign-in';
+  await G.create({ name: 'Pale Finch', color: 'teal', role: 'Sorts the mail' });
+  await goneBy('pale-finch');
+  mode('pale-finch', 'signin');
+  process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+  const finchStarts = () => startsOf('pale-finch').length;
+  const s0 = finchStarts();
+  is('a restart that comes up asking for a sign-in is read as that, not as a failed restart',
+     [{ slug: 'pale-finch', signin: SIGN }], await keep3(700).then(() => keep3(6)));
+  is('...it is not a strike: no restart counted, no crash', [0, null], [(meta('pale-finch')?.restarts || []).length, meta('pale-finch')?.crashed ?? null]);
+  is('...it is written down as needing a sign-in', SIGN, meta('pale-finch')?.signin?.why);
+  is('...and its session is left on the sign-in screen, where the sign-in is done', [true, SIGN], [sessions().includes('pale-finch'), G.signinOnPane(t, 'pale-finch')]);
+  is('...audited as a sign-in, and never as a restart', ['ghost_signin', 0],
+     [audit.at(-1)?.verb, audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'pale-finch').length]);
+  is('while it waits on the sign-in screen it is not started again', [[], [], 1],
+     [await keep3(30), await keep3(600), finchStarts() - s0]);
+  const v3 = await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: {} });
+  is('the roster says it needs a sign-in', 'signin', v3.json.ghosts.find(g => g.slug === 'pale-finch')?.status);
+  const sev1 = S.ghostSigninEvents(), sev2 = S.ghostSigninEvents();
+  is('...and fleet-serve raises ONE need-you on its session', [1, 'needs-you', 'pale-finch', 0], [sev1.length, sev1[0]?.kind, sev1[0]?.session, sev2.length]);
+  is('...the account sign-in\'s own need-you for that session is left out, so it is said once', true, S.ghostSaidSignin().has(`${SOCK}/account:pale-finch`));
+  // Signed in: the screen clears and the composer is drawn. The keeper reads that, and keeps it again.
+  fs.writeFileSync(path.join(MODES, 'pale-finch.signed'), '');
+  for (let i = 0; i < 50 && G.signinOnPane(t, 'pale-finch'); i++) await sleep(100);
+  is('signed in, its pane stops asking, and the keeper keeps it again', [{ slug: 'pale-finch', signedIn: true }], await keep3(5));
+  is('...its record is cleared', null, meta('pale-finch')?.signin ?? null);
+  is('...and so is the need-you', 0, (S.ghostSigninEvents(), S.ghostSigninEvents()).length);
+  fs.rmSync(path.join(MODES, 'pale-finch.signed'), { force: true });
+  // A HELD PANE ASKING FOR A SIGN-IN: an agent that exited on the sign-in screen is not restarted.
+  mode('pale-finch', 'signin-exit');
+  await goneBy('pale-finch');
+  const s1 = finchStarts();
+  is('a restart whose agent exits on the sign-in screen is a sign-in too', [{ slug: 'pale-finch', signin: SIGN }], await keep3(0).then(() => keep3(6)));
+  is('...still no strike', 0, (meta('pale-finch')?.restarts || []).length);
+  const s2 = finchStarts();
+  // Nobody wrote it down yet (an older daemon, a record removed): the held pane alone says it.
+  const fm = JSON.parse(fs.readFileSync(path.join(GH, 'pale-finch', '.ghost.json'), 'utf8'));
+  delete fm.signin;
+  fs.writeFileSync(path.join(GH, 'pale-finch', '.ghost.json'), JSON.stringify(fm));
+  // Twice, the second past the first backoff: a keeper that missed it restarts it there.
+  is('a dead ghost whose held pane asks for a sign-in is not restarted, and is written down', [{ slug: 'pale-finch', signin: SIGN }],
+     [...await keep3(600), ...await keep3(6)]);
+  is('...its held pane is kept, and nothing was started', [true, 1, 0], [sessions().includes('pale-finch'), s2 - s1, finchStarts() - s2]);
+  is('...and the owner\'s Start says it is a sign-in, not a start that failed',
+     [409, true], await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: 'pale-finch' }, deps })
+       .then(r => [r.status, /not signed in on this machine/.test(r.json.text || '')]));
+  mode('pale-finch', null);
+  process.env.CLAUDE_FLEET_START_TIMEOUT = '20';
+
+  // ── ONE SLOW START HOLDS UP NOBODY ──
+  // fleet-serve's own tick and its own queue. The first ghost's start does not answer until this
+  // row lets it; the second ghost's restart, and a write in the queue, must not wait for it.
+  for (const slug of ['steady-heron', 'amber-otter']) await goneBy(slug);
+  let release = null, heronCalls = 0;
+  const slowStart = (tt, slug, o) => {
+    if (slug !== 'steady-heron') return G.startSession(tt, slug, o);
+    heronCalls++;
+    return new Promise((res) => { release = () => G.startSession(tt, slug, o).then(res); });
+  };
+  const tick = (dt, room = null) => { clock += dt; return S.ghostKeepTick({ now: () => clock, start: slowStart, audit: (r) => audit.push(r), ...(room ? { room } : {}) }); };
+  // Memory for n ghosts and a half, by an estimate of one: the read a loading Claude has not touched yet.
+  const roomFor = (n) => () => ({ ok: true, known: true, why: null, left: n * 1e9 + 5e8, estimate: 1e9 });
+  is('two ghosts are gone at once', [false, false], [sessions().includes('steady-heron'), sessions().includes('amber-otter')]);
+  await tick(700);
+  const heron = tick(6);                                   // its start is out, and is not answered
+  for (let i = 0; i < 50 && !release; i++) await sleep(100);
+  is('...but not into the memory the first is still loading into: room for one is that one\'s', [[], false, undefined],
+     [await Promise.race([tick(1, roomFor(1)), sleep(15000).then(() => 'held up behind the first start')]), sessions().includes('amber-otter'),
+      meta('amber-otter')?.waiting?.why]);
+  const second = await Promise.race([tick(1, roomFor(2)), sleep(15000).then(() => 'held up behind the first start')]);
+  is('while one ghost\'s start waits, the next ghost\'s restart goes on', [{ slug: 'amber-otter', restarted: true, why: 'gone', n: 1 }], second);
+  is('...and a write in the queue every change takes is not held behind it', 'free',
+     await Promise.race([S.ghostQueue(() => 'free'), sleep(3000).then(() => 'held')]));
+  is('...and the ghost whose start is out is not started a second time', [[], 1],
+     [await Promise.race([tick(60), sleep(5000).then(() => 'held up behind the first start')]), heronCalls]);
+  if (release) release();
+  is('when its start answers, it is recorded as its own', [{ slug: 'steady-heron', restarted: true, why: 'gone', n: 1 }],
+     await Promise.race([heron, sleep(30000).then(() => 'never answered')]));
 } catch (e) {
   is('the check ran to the end', 'no error', String(e && e.stack || e));
 } finally {

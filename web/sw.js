@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 29616c17a8da
+// CLIENT-HASH: f0ae72f7e2e9
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -629,7 +629,10 @@
 // v161 puts Share a copy in a ghost's Edit, on top of v160, for a Team server: a sheet to pick a
 // teammate and see what goes, an offer that opens its own sheet on the Ghosts page, and a copy's Edit
 // saying whom it came from. A phone on v160 neither sees an offer nor can send one until it is relaunched.
-const VERSION = 'ghostfleet-v161';
+// v162 draws a ghost that cannot work because Claude is not signed in as Needs sign-in, on top of v161:
+// a need-you that is not restarted, with what to do about it. A phone on v161 has no word for that
+// status and draws the unknown one until it is relaunched.
+const VERSION = 'ghostfleet-v162';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
