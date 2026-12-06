@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: a514c8582ed9
+// CLIENT-HASH: 8db9f1f3a938
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -578,7 +578,11 @@
 // cached with, so a client that already held v148 drew the flat, blinking water on its next launch
 // too (measured: the first launch after the fix still ran under the old header, the second did not).
 // A new name makes install() refetch the shell with the new header and the page reload under it.
-const VERSION = 'ghostfleet-v149';
+// v150 draws waves on the sea (rolling lines with a lit edge, a face and a shadow, and whitecaps
+// that break and go) in place of the faint texture, the stars and the band of glints under the
+// moon, and fits the whole sea with every flag whole, a boatless fleet's included. A client on v149
+// still draws the texture, and can frame a sea with an outermost flag cut; the reads are the same.
+const VERSION = 'ghostfleet-v150';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
