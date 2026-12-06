@@ -431,6 +431,20 @@ What no test here can do, run once by a person on the first real install:
    `insert` puts it ahead of the drops. It lasts until the table is next loaded (a reboot, or a
    re-install), so making a resolver allowance part of the installer's answers is a follow-up.
 
+   **Oracle Cloud.** The resolver is `169.254.169.254`, the same link-local address as the
+   instance metadata service, so on an Oracle Cloud VM this allowance is always needed and is
+   always that address. `/etc/resolv.conf` does not show it: the `127.0.0.53` there is
+   systemd-resolved's local stub, and Docker forwards to the upstream behind the stub, which is
+   this address:
+
+   ```bash
+   sudo nft insert rule inet ghostfleet_team forward iifname "gft*" ip daddr 169.254.169.254 \
+     meta l4proto { udp, tcp } th dport 53 accept
+   ```
+
+   It opens port 53 and nothing else: the metadata service on the same address (HTTP, port 80)
+   stays dropped for the spaces.
+
 ## Proof
 
 The rows, and where each runs:
