@@ -61,12 +61,21 @@ try {
   if (+process.env.GF_CPU_THROTTLE > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: +process.env.GF_CPU_THROTTLE });
   await b.call('DOM.enable');
   await b.call('Accessibility.enable');
+  // DIALOGS_LATE_READ=<name>:<ms>[,<name>:<ms>]: a fixture read whose path holds <name> answers that
+  // much later, as one does on a starved runner. `ports-scratch` is the Details sheet's own read.
+  const LATE = Object.fromEntries(String(process.env.DIALOGS_LATE_READ || '').split(',').filter(Boolean)
+    .map(x => { const at = x.lastIndexOf(':'); return [x.slice(0, at), +x.slice(at + 1) || 0]; }));
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     const real = window.fetch.bind(window);
     const lag = ${+process.env.GF_FETCH_DELAY || 0};
-    window.fetch = (url, opts) => lag ? new Promise(r => setTimeout(r, lag * Math.random())).then(() => real(url, opts)) : String(url).includes('/fixtures/waiting.json')
+    const late = ${JSON.stringify(LATE)};
+    const heldFor = (url) => Math.max(0, ...Object.entries(late).filter(([n]) => String(url).includes(n)).map(([, ms]) => ms));
+    const answer = (url, opts) => String(url).includes('/fixtures/waiting.json')
       ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify(WAITING))}, { status: 200 }))
-      : real(url, opts);` });
+      : real(url, opts);
+    window.fetch = (url, opts) => lag ? new Promise(r => setTimeout(r, lag * Math.random())).then(() => real(url, opts))
+      : heldFor(url) ? new Promise(r => setTimeout(r, heldFor(url))).then(() => answer(url, opts))
+      : answer(url, opts);` });
   // GF_COVER_MS=1500: a fixed layer over the whole phone for that long after every load and route change, as a toast or
   // a half-drawn sheet is on a slow runner. The tap has to wait for the control to be hittable.
   if (+process.env.GF_COVER_MS) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -83,15 +92,16 @@ try {
     const raf = window.requestAnimationFrame.bind(window); window.__held = null;
     window.requestAnimationFrame = (f) => window.__held ? window.__held.push(f) : raf(f);` });
   // DIALOGS_SLOW_APP=<ms>: the app's script is that slow to arrive on the first load at a desk,
-  // as a page is on a loaded runner.
-  const slowApp = { ms: +process.env.DIALOGS_SLOW_APP || 0, armed: false };
-  if (slowApp.ms) {
+  // as a page is on a loaded runner. DIALOGS_SLOW_RELOAD=<ms>: the same, on the reload that puts
+  // the page in Spanish.
+  const slowApp = { ms: +process.env.DIALOGS_SLOW_APP || 0, reload: +process.env.DIALOGS_SLOW_RELOAD || 0, wait: 0 };
+  if (slowApp.ms || slowApp.reload) {
     // Off the cache, or the script is asked for once in the whole run.
     await b.call('Network.enable'); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
     await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/phone.js' }] });
     b.onEvent((m, p) => {
       if (m !== 'Fetch.requestPaused') return;
-      const wait = slowApp.armed ? slowApp.ms : 0; slowApp.armed = false;
+      const wait = slowApp.wait; slowApp.wait = 0;
       setTimeout(() => b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}), wait);
     });
   }
@@ -225,6 +235,19 @@ try {
   // pressed, else that it pressed and nothing answered, and on which screen.
   const came = async (cond, ms) => !!(await until(cond, ms)) || missed || `pressed, and nothing opened (${(await hash()) || '#/'})`;
 
+  // The fixture backend's lock, passed by the words it offers (`way`, in the page's language); the
+  // app is drawn in its place once it is. NOTHING GOES ON UNTIL THE APP IS UP: a wait that ran out
+  // here went on silently, to a screen still locked, and the rows after it said "the app never came
+  // up" about a tap (DIALOGS_SLOW_APP=40000). The minute is only there so a broken page cannot hang
+  // the run.
+  async function appUp(way, when) {
+    const up = await until(() => b.evaluate((re) => {
+      const e = [...document.querySelectorAll('button')].find(x => new RegExp(re, 'i').test(x.textContent.trim()));
+      if (e) e.click();
+      return !!document.querySelector('.app .main');
+    }, way), 60000);
+    if (!up) throw new Error(`the app never came up in a minute${when}`);
+  }
   let deskLoads = 0;
   async function fresh(size, store = {}) {
     touch = size.touch;
@@ -233,18 +256,9 @@ try {
     await b.call('Page.navigate', { url: base + '/index.html' });
     await sleep(400);
     await b.evaluate((st) => { try { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); } catch {} return null; }, store);
-    if (!size.touch && !deskLoads++) slowApp.armed = true;
+    if (!size.touch && !deskLoads++) slowApp.wait = slowApp.ms;
     await b.call('Page.navigate', { url: base + '/index.html' });
-    // The fixture backend's lock, passed the way it offers. NOTHING GOES ON UNTIL THE APP IS UP:
-    // a wait that ran out here went on silently, to a screen still locked, and the rows after it
-    // said "the app never came up" about a tap (DIALOGS_SLOW_APP=40000). The minute is only
-    // there so a broken page cannot hang the run.
-    const up = await until(() => b.evaluate(() => {
-      const e = [...document.querySelectorAll('button')].find(x => /^continue without a passkey/i.test(x.textContent.trim()));
-      if (e) e.click();
-      return !!document.querySelector('.app .main');
-    }), 60000);
-    if (!up) throw new Error('the app never came up in a minute');
+    await appUp('^continue without a passkey', '');
     await sleep(300);
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await tap('.modal .x');
@@ -384,7 +398,17 @@ try {
   const LEFT = { 'gf.fixture': 'grid-scratch-leftovers.json' };
   const LOCAL = { ...LEFT, 'gf.fixture.local': '1' };
   const toPlayground = async (more = 'More') => { await goTo('/p/scratch/s/playground'); await until(() => centreOf('.sess-tools button', more), 8000); };
-  const openDetails = async (more = 'More', item = 'Details') => { await tap('.sess-tools button', more); await tap('.menu button', item); return !!(await until(() => b.evaluate(() => !!document.querySelector('.details .details-group, .details p.muted')), 4000)); };
+  // OPEN IS LISTED. The sheet is drawn at once and its list when its own read answers; the line it
+  // shows until then ("Loading…") is a `p.muted`, as the empty ones are, so a wait that took any
+  // `p.muted` called a sheet still loading open, and the rows after it read no flag and no stop
+  // (DIALOGS_LATE_READ=ports-scratch:3000, 3 of 3). Every caller reads the list, so the list is the
+  // wait; when it does not come, the answer says what the sheet showed instead.
+  const openDetails = async (more = 'More', item = 'Details') => {
+    await tap('.sess-tools button', more); await tap('.menu button', item);
+    if (await until(() => b.evaluate(() => !!document.querySelector('.details .details-group')), 4000)) return true;
+    const said = await b.evaluate(() => document.querySelector('.details')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 60) ?? null);
+    return said === null ? `no Details sheet${missed ? `: ${missed}` : ''}` : `Details listed nothing in 4 s: "${said}"`;
+  };
   const shown = () => b.evaluate(() => [...document.querySelectorAll('.details .details-what b')].map(x => x.textContent.trim()));
   const stops = () => b.evaluate(() => [...document.querySelectorAll('.details .details-stop button')].map(x => x.textContent.trim()));
   const upTop = () => b.evaluate(() => { const m = [...document.querySelectorAll('.scrim > .modal')]; return { n: m.length, title: ((m[m.length - 1] || document).querySelector('header h2')?.textContent || '').trim() }; });
@@ -405,8 +429,8 @@ try {
   await step('desk · details stop', async () => {
     await fresh(sizes[1][1], LOCAL);
     await toPlayground();
-    await openDetails();
-    is('desk · details: on localhost, a personal project\'s rows each offer a stop', ['Stop', 'Stop'], await stops());
+    const listed = await openDetails();
+    is('desk · details: on localhost, a personal project\'s rows each offer a stop', ['Stop', 'Stop'], listed === true ? await stops() : listed);
     const [flag, chip] = await flagAndChip();
     is('desk · details: the flag calls the session what its header chip does', ['Ready', true, false], [chip, flag.startsWith(`${chip} — `), /\bdone\b/.test(flag)]);
     const ask = async () => { await tap('.details-stop button', 'Stop'); return upTop(); };
@@ -431,25 +455,27 @@ try {
   await step('desk · details on a work project', async () => {
     await fresh(sizes[1][1], { 'gf.fixture.local': '1' });
     await goTo('/p/acme-api/s/docs-pass'); await until(() => centreOf('.sess-tools button', 'More'), 8000);
-    await openDetails();
-    is('desk · details: a work-profile project offers no stop, even on localhost', [[':5173', ':8080', 'docs-pass-db-1'], []], [await shown(), await stops()]);
+    const listed = await openDetails();
+    is('desk · details: a work-profile project offers no stop, even on localhost', [[':5173', ':8080', 'docs-pass-db-1'], []], listed === true ? [await shown(), await stops()] : listed);
   });
   await step('desk · details in Spanish', async () => {
     // The lock's way past is passed in English; the language is switched after it, as a person would.
     await fresh(sizes[1][1], LOCAL);
     await b.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); return null; });
+    slowApp.wait = slowApp.reload;
     await b.call('Page.reload', {});
-    await until(() => b.evaluate(() => {
-      const e = [...document.querySelectorAll('button')].find(x => /^seguir sin llave de acceso/i.test(x.textContent.trim()));
-      if (e) e.click();
-      return !e && !!document.querySelector('.app .main');
-    }), 10000);
+    // THE RELOADED PAGE IS LOCKED AGAIN, and is waited for as the first load is. This was a second
+    // copy of that wait, ten seconds long and unchecked: when the reloaded app took longer, it ran
+    // out before the lock was drawn, nobody passed it, and every read after it was of a locked page
+    // (the chip "", no flag, no stop), with ~35 s of waits spent and nothing saying why
+    // (DIALOGS_SLOW_RELOAD=12000, 3 of 3).
+    await appUp('^seguir sin llave de acceso', ' after the reload into Spanish');
     await tap('.modal .x');
     await toPlayground('Más');
-    await openDetails('Más', 'Detalles');
+    const listed = await openDetails('Más', 'Detalles');
     const [flag, chip] = await flagAndChip();
-    is('desk · details: in Spanish too, the flag says the chip\'s word', ['Lista', true, false], [chip, flag.startsWith(`${chip} — `), /terminó/.test(flag)]);
-    is('desk · details: ...and the stop is named in Spanish', ['Detener', 'Detener'], await stops());
+    is('desk · details: in Spanish too, the flag says the chip\'s word', ['Lista', true, false], listed === true ? [chip, flag.startsWith(`${chip} — `), /terminó/.test(flag)] : listed);
+    is('desk · details: ...and the stop is named in Spanish', ['Detener', 'Detener'], listed === true ? await stops() : listed);
   });
 } catch (e) {
   is('dialogs-check ran', 'yes', `no: ${String((e && e.message) || e)}`);
