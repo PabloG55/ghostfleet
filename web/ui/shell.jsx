@@ -149,46 +149,49 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
   const groups = hostGroups(list, hosts);
   const profOrder = (projects || []).map(profOf);
   const need = needOf(projects);
+  // The middle is one scroller and the foot is not (ui.css .side-mid says what stays in view).
   return (
     <nav class={`side${open ? ' open' : ''}`} aria-label={t('nav.label')}>
-      <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
-      <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>
-      <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>
-      {nav ? nav(onClose) : null}
-      <div class="side-sec">
-        <span>{t('nav.projects')}</span>
-        {listNote ? <div class="side-note">{listNote()}</div> : null}
-        <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
-               onKeyDown={(e) => {
-                 if (e.isComposing || e.keyCode === 229) return;
-                 if (e.key === 'Escape') { e.preventDefault(); setQ(''); e.currentTarget.blur(); if (open) onClose(); }
-                 else if (e.key === 'Enter' && list[0]) { e.preventDefault(); go(`/p/${encodeURIComponent(list[0].name)}`); e.currentTarget.blur(); if (open) onClose(); }
-               }} />
-      </div>
-      <div class="side-list">
-        {projects == null ? <Skeleton shape="lines" n={4} /> : null}
-        {groups.map(({ h, items }) => (
-          <Fragment key={h ? `h:${h.key}` : 'all'}>
-            {h ? (
-              <Fold cls={`side-host${hostDown(h) ? ' down' : ''}`} k={`h:${h.key}`} shut={!q && !!folds[`h:${h.key}`]} onToggle={toggle} items={items}
-                    dot={hostDown(h) ? 'off' : 'idle'} label={h.label || h.key}>
-                {hostDown(h) ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}
-              </Fold>
-            ) : null}
-            {!(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => (
-              <Fragment key={n || 'one'}>
-                {n ? <Fold cls="side-prof" k={`g:${h ? h.key : ''}:${n}`} shut={!q && !!folds[`g:${h ? h.key : ''}:${n}`]} onToggle={toggle} items={mine} label={n} /> : null}
-                {!(n && !q && folds[`g:${h ? h.key : ''}:${n}`]) ? mine.map(p => (
-                  <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`} active={route.view === 'project' && route.project === p.name} onClick={onClose}>
-                    <Led state={topLight(p.sessions.map(x => x.status))} size={8} />
-                    <span class="grow ellipsis">{h ? p.name.replace(/@[^@]+$/, '') : p.name}</span>
-                    {p.counts.need_you ? <span class="badge need">{p.counts.need_you}</span> : p.counts.total ? <span class="n">{p.counts.total}</span> : null}
-                  </NavLink>
-                )) : null}
-              </Fragment>
-            )) : null}
-          </Fragment>
-        ))}
+      <div class="side-mid">
+        <div class="brand"><Logo /><div><b>{name}</b><small>{sub}</small></div></div>
+        <NavLink to="/" active={route.view === 'home'} onClick={onClose}><Icon name="home" /> {t('nav.home')} {need ? <span class="badge need">{need}</span> : null}</NavLink>
+        <NavLink to="/map" active={route.view === 'map'} onClick={onClose}><Icon name="map" /> {t('nav.map')}</NavLink>
+        {nav ? nav(onClose) : null}
+        <div class="side-sec">
+          <span>{t('nav.projects')}</span>
+          {listNote ? <div class="side-note">{listNote()}</div> : null}
+          <input class="search" placeholder={t('nav.search')} value={q} onInput={(e) => setQ(e.currentTarget.value)} aria-label={t('nav.searchProject')}
+                 onKeyDown={(e) => {
+                   if (e.isComposing || e.keyCode === 229) return;
+                   if (e.key === 'Escape') { e.preventDefault(); setQ(''); e.currentTarget.blur(); if (open) onClose(); }
+                   else if (e.key === 'Enter' && list[0]) { e.preventDefault(); go(`/p/${encodeURIComponent(list[0].name)}`); e.currentTarget.blur(); if (open) onClose(); }
+                 }} />
+        </div>
+        <div class="side-list">
+          {projects == null ? <Skeleton shape="lines" n={4} /> : null}
+          {groups.map(({ h, items }) => (
+            <Fragment key={h ? `h:${h.key}` : 'all'}>
+              {h ? (
+                <Fold cls={`side-host${hostDown(h) ? ' down' : ''}`} k={`h:${h.key}`} shut={!q && !!folds[`h:${h.key}`]} onToggle={toggle} items={items}
+                      dot={hostDown(h) ? 'off' : 'idle'} label={h.label || h.key}>
+                  {hostDown(h) ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}
+                </Fold>
+              ) : null}
+              {!(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => (
+                <Fragment key={n || 'one'}>
+                  {n ? <Fold cls="side-prof" k={`g:${h ? h.key : ''}:${n}`} shut={!q && !!folds[`g:${h ? h.key : ''}:${n}`]} onToggle={toggle} items={mine} label={n} /> : null}
+                  {!(n && !q && folds[`g:${h ? h.key : ''}:${n}`]) ? mine.map(p => (
+                    <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`} active={route.view === 'project' && route.project === p.name} onClick={onClose}>
+                      <Led state={topLight(p.sessions.map(x => x.status))} size={8} />
+                      <span class="grow ellipsis">{h ? p.name.replace(/@[^@]+$/, '') : p.name}</span>
+                      {p.counts.need_you ? <span class="badge need">{p.counts.need_you}</span> : p.counts.total ? <span class="n">{p.counts.total}</span> : null}
+                    </NavLink>
+                  )) : null}
+                </Fragment>
+              )) : null}
+            </Fragment>
+          ))}
+        </div>
       </div>
       {below}
       {foot ? foot(onClose) : null}

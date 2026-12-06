@@ -261,10 +261,15 @@ export function Select({
 }
 
 // ── the popover ───────────────────────────────────────────────────────────────────────────
+// What the keyboard can reach, in the order Tab reaches it.
+const STOPS = 'a[href], button, input, select, textarea, summary, [tabindex]';
+const tabStops = (root) => [...root.querySelectorAll(STOPS)].filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+
 // A button that opens a box of controls anchored to it, in the lists' surface (the More
 // menu's), where a <details> used to open them inline and push the page down under it. It
 // closes on Esc (the focus back on the button), on a press outside it, on the button again,
-// and when the focus walks out of it.
+// when a Tab or Shift+Tab walks out of it, and when the focus moves to anything else in the page.
+// Not when the window loses the focus to another app: the person comes back to it as they left it.
 //   The box is rendered right after its button, not at the end of <body> like a list: it holds
 // controls, and Tab has to reach them from the button and leave them to whatever follows.
 // position: fixed takes it out of the page's flow and out of any box that clips, since no
@@ -289,14 +294,26 @@ export function Popover({ label, icon, class: cls = '', boxClass = '', title, ch
     fromKeys.current = e.detail === 0;
     setOpen(true);
   };
-  // A focus that went somewhere else closes it; one that went nowhere (a press on the box's own
-  // padding) does not, and a press outside is the layer's to judge.
+  // A focus that went to another element closes it. One that went nowhere does not: a press on
+  // the box's own padding, and the window going to another app, both blur with no relatedTarget,
+  // and a press outside is the layer's to judge.
   const leave = (e) => {
     const to = e.relatedTarget;
     if (open && to && !btn.current?.contains(to) && !box.current?.contains(to)) close(false);
   };
+  // WALKING OUT WITH THE KEYBOARD IS THE KEY'S TO SAY, NOT THE FOCUS'S. The assistant panel's
+  // Voice options holds the page's last tab stop, and a Tab from there takes the focus out of the
+  // document: its focusout has no relatedTarget, exactly like the window going to another app, so
+  // the box stayed open while the focus went on round the page. A Tab from the last stop, or a
+  // Shift+Tab from the button, is the way out, wherever the focus is going. Closed a task later,
+  // once the browser has moved the focus from a box that was still there to move it from.
+  const walk = (e) => {
+    if (!open || e.key !== 'Tab' || e.isComposing || e.defaultPrevented) return;
+    const stops = tabStops(e.currentTarget), i = stops.indexOf(document.activeElement);
+    if (i >= 0 && (e.shiftKey ? i === 0 : i === stops.length - 1)) setTimeout(() => close(false));
+  };
   return (
-    <div class="pop" onFocusOut={leave}>
+    <div class="pop" onFocusOut={leave} onKeyDown={walk}>
       <button type="button" ref={btn} class={cls} aria-haspopup="dialog" aria-expanded={open}
               aria-controls={open ? id : undefined} onClick={toggle}>
         {icon ? <Icon name={icon} /> : null}{label}

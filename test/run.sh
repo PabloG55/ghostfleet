@@ -26519,6 +26519,50 @@ else
   skip "phone client" "web/ not present"
 fi
 
+group "phone client: what a person reaches for stays reachable"
+if [ -d "$ROOT/web" ]; then
+  # ── three things the team app's browser tests found in the shared screens (web/ui) ───────────
+  # test/helpers/reach-check.mjs says what each row is for, asked of the phone client, which draws
+  # the same screens:
+  #   - a popover walked out of with Tab closes (select.jsx Popover). Voice options holds the
+  #     page's last tab stop, so the Tab past its last control left the document; the focusout
+  #     carried no relatedTarget, and the box stayed open while the focus went round the page.
+  #     The window going to another app hands the page the same focusout and must leave it open,
+  #     which is why the fix reads the key and not the focus; that row is green on the old code
+  #     too, and is the guard against the shortcut that closes on every focusout without a target.
+  #   - the desk's sidebar in a window 520 tall (ui.css .side-mid): 831 px of content, the project
+  #     search and the foot clipped below the bottom where no pointer could reach them. Asked at
+  #     520, 700 and 900 tall: reached by a press at their centre, before and after a wheel; the
+  #     accounts line one wheel's turn away; every keyboard stop above the search in view; nothing
+  #     moved by the project list landing late; no sideways scroll.
+  #   - the boat straight above an open card on a dense fleet (shiptip.jsx, ui.css .ship-tip): the
+  #     card covered it and a pointer moved straight up landed on the card. Asked at a desk and a
+  #     phone's width, with what the card must still do: hold while the pointer rests on it over
+  #     water, close when it leaves, and, held open by a finger, take a tap on itself.
+  # RED FIRST, each fix on its own: the built client with staging's phone.js and phone.css failed
+  # 16 of 54 rows. Each fix cut out of a built copy (--web) failed only its own: the Tab handler
+  # 1, a close on every target-less focusout 2, the middle's scroller 9, its pinned section 3, the
+  # scroll-padding 1, the card's pass-through 4, its keep-open by geometry 2, a held card passing
+  # taps through 1. One browser at a time. SKIPPED where there is no Chrome.
+  RCH="$(mktemp -d "$TEST_RUNS.$$.reach.XXXXXX")"
+  node "$ROOT/test/helpers/reach-check.mjs" > "$RCH/out" 2> "$RCH/err"
+  rchrc=$?
+  if grep -q '^#SKIP' "$RCH/out" 2>/dev/null; then
+    skip "what a person reaches for" "no chrome to reach in"
+  else
+    is "reach-check ran"                "0" "$rchrc"
+    is "...without complaining"         ""  "$(head -2 "$RCH/err" | tr '\n' ' ' | sed 's/ *$//')"
+    # A floor: a browser that fails to start emits a row or two. 54 rows when it was written.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$RCH/out")" -ge 50 ] && echo yes || echo "no: $(wc -l < "$RCH/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$RCH/out"
+  fi
+  rm -rf "$RCH"
+else
+  skip "phone client" "web/ not present"
+fi
+
 group "one base: the phone and the team app are one app"
 # ee/team/test is the team app's own suite, and CI runs none of it: it needs the team's packages
 # and some of it a browser. These four need neither — they read the source — and they are the

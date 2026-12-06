@@ -87,9 +87,10 @@ html { cursor: default; -webkit-user-select: none; user-select: none; }
    kind outrank any plain :disabled rule this early in the file. */
 :is(button, select, input, textarea, summary, [role=button], [role=tab], [role=option], [role=menuitem]):is(:disabled, [aria-disabled=true]) { cursor: not-allowed !important; }
 /* Read and copied from: a message, rendered markdown, code, an error, the last thing a session
-   said on its ship's card (which the pointer can cross onto). Not a session card's last message:
-   the card opens the session on a press, and a drag to select it ended in that press. */
-:where(:is(.msg .bubble, .md, pre, code, .err, .notice, .ask-cmd, .tip-said):not(:is(a[href], button, summary, [role=button], [role=option], [role=menuitem], .card) *)) {
+   said on the ship's card a finger holds open (a mouse goes through the hovered one, .ship-tip).
+   Not a session card's last message: the card opens the session on a press, and a drag to select
+   it ended in that press. */
+:where(:is(.msg .bubble, .md, pre, code, .err, .notice, .ask-cmd, .held .tip-said):not(:is(a[href], button, summary, [role=button], [role=option], [role=menuitem], .card) *)) {
   cursor: auto; -webkit-user-select: text; user-select: text; }
 a { color: var(--cyan); }
 code, pre { font-family: var(--mono); }
@@ -196,7 +197,32 @@ textarea { resize: vertical; }
 /* ── layout ──────────────────────────────────────────── */
 .app { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
 .side { background: var(--panel); border-right: 1px solid var(--hair); display: flex; flex-direction: column; min-height: 0; padding: 14px 10px 10px; gap: 2px; }
-.side > .brand { padding: 2px 8px 14px; }
+/* THE SIDEBAR'S MIDDLE IS ONE SCROLLER, AND THE TWO THINGS A PERSON REACHES FOR ARE NEVER UNDER IT.
+   Only the project list used to scroll, and everything above it was a fixed stack of 650 px: the
+   brand, ten page links and two profiles' accounts line. In a window 520 tall the list was
+   squeezed to nothing and the stack ran 212 px past the bottom, taking the project search and the
+   foot (settings, and the team's sign-out) with it, where no wheel could reach them.
+     What scrolls: the brand, the page links, the accounts line and the projects, in one box, so a
+   wheel anywhere over them moves them and there is no second scroller to be stuck in. What stays
+   in view: the foot, below the box, and the "Projects" heading with the search and its "as of"
+   line, pinned to whichever edge of the box it would otherwise leave by (sticky top AND bottom):
+   at the foot of the box while the links are still above it, at the head of the box once the
+   list is scrolled under it, and in its own place, moving nothing, wherever it fits. The search
+   is how a long list is used, and the "as of" line dates the list under it (#260), so they stay
+   with the list. The accounts line scrolls: it is a line per profile, wrapped, so pinned it
+   would take the list's room on exactly the short windows this is for. It is the first thing
+   under the page links: in view from about 700 tall, one turn of the wheel away at 520.
+   Tall enough for everything, nothing sticks and the sidebar is what it was.
+     scroll-padding is the pinned section's height (74 px at a desk, measured at 520 and 900
+   tall) and a line's room over it, so a link the keyboard reaches is scrolled out from under the
+   section rather than focused behind it. */
+.side-mid { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px;
+  overflow-x: hidden; overflow-y: auto; scroll-padding-block: 92px; background: inherit; }
+/* Nothing in it shrinks to fit: an item that clips has no floor of its own content, and the
+   session list's cards were squeezed to slivers that way (.split-list > * below). */
+.side-mid > * { flex-shrink: 0; }
+.side-mid > .side-sec { position: sticky; top: 0; bottom: 0; z-index: 1; background: inherit; }
+.side-mid > .brand { padding: 2px 8px 14px; }
 .nav { display: flex; align-items: center; gap: .55em; padding: .45em .6em; border-radius: var(--r); color: var(--fg); text-decoration: none; font-size: 13.5px; }
 .nav:hover { background: var(--panel2); }
 .nav.on { background: #1a2129; color: var(--white); box-shadow: inset 2px 0 0 var(--cyan); }
@@ -205,14 +231,14 @@ textarea { resize: vertical; }
 .side-sec { display: flex; flex-direction: column; gap: 6px; padding: 14px 8px 6px; }
 .side-sec > span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
 .search { padding: .35em .6em; font-size: 13px; }
-.side-list { overflow-y: auto; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; }
+.side-list { display: flex; flex-direction: column; gap: 1px; }
 .side-foot { display: flex; align-items: center; gap: .5em; border-top: 1px solid var(--hair); padding: 10px 6px 0; margin-top: 6px; }
 .main { overflow-y: auto; min-width: 0; position: relative; display: flex; flex-direction: column; }
 /* The page's regions, each its own scroller inside the fixed shell (THE PAGE NEVER MOVES, at the
    top). `contain` keeps a region's own bounce and stops a drag that reaches its end from carrying
    on into whatever holds it: the chat into .main, .main into the page. .main never scrolls
    sideways either; wide content (code, a table, the pane, the terminal's keys) has a box of its own. */
-:is(.main, .chat, .term, .side-list, .split-list, .as-feed, .as-voices, .tk-list, .ticker, .modal, .auth, .ai-msgs) { overscroll-behavior: contain; }
+:is(.main, .chat, .term, .side-mid, .split-list, .as-feed, .as-voices, .tk-list, .ticker, .modal, .auth, .ai-msgs) { overscroll-behavior: contain; }
 .main { overflow-x: hidden; }
 .main > .page { flex: none; width: 100%; }
 .topbar { display: none; }
@@ -420,9 +446,12 @@ textarea { resize: vertical; }
 .popover { position: fixed; right: auto; top: 0; z-index: 72; width: 340px; min-width: 0; padding: 12px 14px; gap: 8px; overflow-y: auto; overscroll-behavior: contain; }
 .popover p { margin: 0; }
 /* A ship's card (shiptip.jsx): the same surface, sized to what it says, above the toasts' layer
-   only where a list is (76), so a list opened over it stays on top. It never covers its ship,
-   and the pointer may cross onto it. */
+   only where a list is (76), so a list opened over it stays on top. It never covers its ship, and
+   it is never in a mouse's way: it holds no control, and over a dense sea it stood on the boat
+   above its own, which the pointer then could not reach. The card a finger held open (.held) takes
+   taps, so a tap on it does not open the boat under it. */
 .ship-tip { width: max-content; z-index: 74; padding: 10px 12px; gap: 6px; font-size: 12.5px; }
+.ship-tip:not(.held) { pointer-events: none; }
 .tip-who { display: flex; align-items: baseline; gap: .5em; min-width: 0; }
 .tip-who b { color: var(--white); font-size: 13.5px; overflow-wrap: anywhere; }
 .tip-who span { color: var(--dim); }

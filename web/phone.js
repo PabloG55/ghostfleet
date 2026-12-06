@@ -5795,109 +5795,114 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 		"aria-label": t("nav.label"),
 		children: [
 			/* @__PURE__ */ u("div", {
-				class: "brand",
-				children: [/* @__PURE__ */ u(Logo, {}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), /* @__PURE__ */ u("small", { children: sub })] })]
-			}),
-			/* @__PURE__ */ u(NavLink, {
-				to: "/",
-				active: route.view === "home",
-				onClick: onClose,
+				class: "side-mid",
 				children: [
-					/* @__PURE__ */ u(Icon, { name: "home" }),
-					" ",
-					t("nav.home"),
-					" ",
-					need ? /* @__PURE__ */ u("span", {
-						class: "badge need",
-						children: need
-					}) : null
-				]
-			}),
-			/* @__PURE__ */ u(NavLink, {
-				to: "/map",
-				active: route.view === "map",
-				onClick: onClose,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "map" }),
-					" ",
-					t("nav.map")
-				]
-			}),
-			nav ? nav(onClose) : null,
-			/* @__PURE__ */ u("div", {
-				class: "side-sec",
-				children: [
-					/* @__PURE__ */ u("span", { children: t("nav.projects") }),
-					listNote ? /* @__PURE__ */ u("div", {
-						class: "side-note",
-						children: listNote()
-					}) : null,
-					/* @__PURE__ */ u("input", {
-						class: "search",
-						placeholder: t("nav.search"),
-						value: q,
-						onInput: (e) => setQ(e.currentTarget.value),
-						"aria-label": t("nav.searchProject"),
-						onKeyDown: (e) => {
-							if (e.isComposing || e.keyCode === 229) return;
-							if (e.key === "Escape") {
-								e.preventDefault();
-								setQ("");
-								e.currentTarget.blur();
-								if (open) onClose();
-							} else if (e.key === "Enter" && list[0]) {
-								e.preventDefault();
-								go$1(`/p/${encodeURIComponent(list[0].name)}`);
-								e.currentTarget.blur();
-								if (open) onClose();
-							}
-						}
+					/* @__PURE__ */ u("div", {
+						class: "brand",
+						children: [/* @__PURE__ */ u(Logo, {}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: name }), /* @__PURE__ */ u("small", { children: sub })] })]
+					}),
+					/* @__PURE__ */ u(NavLink, {
+						to: "/",
+						active: route.view === "home",
+						onClick: onClose,
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "home" }),
+							" ",
+							t("nav.home"),
+							" ",
+							need ? /* @__PURE__ */ u("span", {
+								class: "badge need",
+								children: need
+							}) : null
+						]
+					}),
+					/* @__PURE__ */ u(NavLink, {
+						to: "/map",
+						active: route.view === "map",
+						onClick: onClose,
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "map" }),
+							" ",
+							t("nav.map")
+						]
+					}),
+					nav ? nav(onClose) : null,
+					/* @__PURE__ */ u("div", {
+						class: "side-sec",
+						children: [
+							/* @__PURE__ */ u("span", { children: t("nav.projects") }),
+							listNote ? /* @__PURE__ */ u("div", {
+								class: "side-note",
+								children: listNote()
+							}) : null,
+							/* @__PURE__ */ u("input", {
+								class: "search",
+								placeholder: t("nav.search"),
+								value: q,
+								onInput: (e) => setQ(e.currentTarget.value),
+								"aria-label": t("nav.searchProject"),
+								onKeyDown: (e) => {
+									if (e.isComposing || e.keyCode === 229) return;
+									if (e.key === "Escape") {
+										e.preventDefault();
+										setQ("");
+										e.currentTarget.blur();
+										if (open) onClose();
+									} else if (e.key === "Enter" && list[0]) {
+										e.preventDefault();
+										go$1(`/p/${encodeURIComponent(list[0].name)}`);
+										e.currentTarget.blur();
+										if (open) onClose();
+									}
+								}
+							})
+						]
+					}),
+					/* @__PURE__ */ u("div", {
+						class: "side-list",
+						children: [projects == null ? /* @__PURE__ */ u(Skeleton, {
+							shape: "lines",
+							n: 4
+						}) : null, groups.map(({ h, items }) => /* @__PURE__ */ u(S$1, { children: [h ? /* @__PURE__ */ u(Fold, {
+							cls: `side-host${hostDown(h) ? " down" : ""}`,
+							k: `h:${h.key}`,
+							shut: !q && !!folds[`h:${h.key}`],
+							onToggle: toggle,
+							items,
+							dot: hostDown(h) ? "off" : "idle",
+							label: h.label || h.key,
+							children: hostDown(h) ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null
+						}) : null, !(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => /* @__PURE__ */ u(S$1, { children: [n ? /* @__PURE__ */ u(Fold, {
+							cls: "side-prof",
+							k: `g:${h ? h.key : ""}:${n}`,
+							shut: !q && !!folds[`g:${h ? h.key : ""}:${n}`],
+							onToggle: toggle,
+							items: mine,
+							label: n
+						}) : null, !(n && !q && folds[`g:${h ? h.key : ""}:${n}`]) ? mine.map((p) => /* @__PURE__ */ u(NavLink, {
+							to: `/p/${encodeURIComponent(p.name)}`,
+							active: route.view === "project" && route.project === p.name,
+							onClick: onClose,
+							children: [
+								/* @__PURE__ */ u(Led, {
+									state: topLight(p.sessions.map((x) => x.status)),
+									size: 8
+								}),
+								/* @__PURE__ */ u("span", {
+									class: "grow ellipsis",
+									children: h ? p.name.replace(/@[^@]+$/, "") : p.name
+								}),
+								p.counts.need_you ? /* @__PURE__ */ u("span", {
+									class: "badge need",
+									children: p.counts.need_you
+								}) : p.counts.total ? /* @__PURE__ */ u("span", {
+									class: "n",
+									children: p.counts.total
+								}) : null
+							]
+						}, p.name)) : null] }, n || "one")) : null] }, h ? `h:${h.key}` : "all"))]
 					})
 				]
-			}),
-			/* @__PURE__ */ u("div", {
-				class: "side-list",
-				children: [projects == null ? /* @__PURE__ */ u(Skeleton, {
-					shape: "lines",
-					n: 4
-				}) : null, groups.map(({ h, items }) => /* @__PURE__ */ u(S$1, { children: [h ? /* @__PURE__ */ u(Fold, {
-					cls: `side-host${hostDown(h) ? " down" : ""}`,
-					k: `h:${h.key}`,
-					shut: !q && !!folds[`h:${h.key}`],
-					onToggle: toggle,
-					items,
-					dot: hostDown(h) ? "off" : "idle",
-					label: h.label || h.key,
-					children: hostDown(h) ? /* @__PURE__ */ u("small", { children: t("settings.hostOffline") }) : h.self ? /* @__PURE__ */ u("small", { children: t("settings.hostThis") }) : null
-				}) : null, !(h && !q && folds[`h:${h.key}`]) ? profileGroups(items, profOrder).map(({ n, items: mine }) => /* @__PURE__ */ u(S$1, { children: [n ? /* @__PURE__ */ u(Fold, {
-					cls: "side-prof",
-					k: `g:${h ? h.key : ""}:${n}`,
-					shut: !q && !!folds[`g:${h ? h.key : ""}:${n}`],
-					onToggle: toggle,
-					items: mine,
-					label: n
-				}) : null, !(n && !q && folds[`g:${h ? h.key : ""}:${n}`]) ? mine.map((p) => /* @__PURE__ */ u(NavLink, {
-					to: `/p/${encodeURIComponent(p.name)}`,
-					active: route.view === "project" && route.project === p.name,
-					onClick: onClose,
-					children: [
-						/* @__PURE__ */ u(Led, {
-							state: topLight(p.sessions.map((x) => x.status)),
-							size: 8
-						}),
-						/* @__PURE__ */ u("span", {
-							class: "grow ellipsis",
-							children: h ? p.name.replace(/@[^@]+$/, "") : p.name
-						}),
-						p.counts.need_you ? /* @__PURE__ */ u("span", {
-							class: "badge need",
-							children: p.counts.need_you
-						}) : p.counts.total ? /* @__PURE__ */ u("span", {
-							class: "n",
-							children: p.counts.total
-						}) : null
-					]
-				}, p.name)) : null] }, n || "one")) : null] }, h ? `h:${h.key}` : "all"))]
 			}),
 			below,
 			foot ? foot(onClose) : null
@@ -6459,6 +6464,8 @@ function Select({ value, onChange, options, label, labelClass, field = "field", 
 		]
 	});
 }
+var STOPS = "a[href], button, input, select, textarea, summary, [tabindex]";
+var tabStops = (root) => [...root.querySelectorAll(STOPS)].filter((el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
 function Popover({ label, icon, class: cls = "", boxClass = "", title, children }) {
 	const id = g();
 	const [open, setOpen] = d(false);
@@ -6486,9 +6493,15 @@ function Popover({ label, icon, class: cls = "", boxClass = "", title, children 
 		const to = e.relatedTarget;
 		if (open && to && !btn.current?.contains(to) && !box.current?.contains(to)) close(false);
 	};
+	const walk = (e) => {
+		if (!open || e.key !== "Tab" || e.isComposing || e.defaultPrevented) return;
+		const stops = tabStops(e.currentTarget), i = stops.indexOf(document.activeElement);
+		if (i >= 0 && (e.shiftKey ? i === 0 : i === stops.length - 1)) setTimeout(() => close(false));
+	};
 	return /* @__PURE__ */ u("div", {
 		class: "pop",
 		onFocusOut: leave,
+		onKeyDown: walk,
 		children: [/* @__PURE__ */ u("button", {
 			type: "button",
 			ref: btn,
@@ -6554,7 +6567,8 @@ function useShipTips() {
 		press: null,
 		ate: false,
 		xy: null,
-		still: null
+		still: null,
+		onCard: false
 	};
 	const s = m.current;
 	s.tip = tip;
@@ -6565,6 +6579,7 @@ function useShipTips() {
 	const open = (key, how) => {
 		clearTimeout(s.timer);
 		clearTimeout(s.cross);
+		s.onCard = false;
 		setTip({
 			key,
 			how
@@ -6573,6 +6588,7 @@ function useShipTips() {
 	const close = (esc) => {
 		clearTimeout(s.timer);
 		clearTimeout(s.cross);
+		s.onCard = false;
 		if (!s.tip) return;
 		s.shut = Date.now();
 		if (esc) s.still = s.xy;
@@ -6621,6 +6637,15 @@ function useShipTips() {
 				x: e.clientX,
 				y: e.clientY
 			};
+			if (e.pointerType === "touch" || s.tip?.how !== "hover" || !box.current) return;
+			const r = box.current.getBoundingClientRect();
+			if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) {
+				clearTimeout(s.cross);
+				s.onCard = true;
+			} else if (s.onCard) {
+				s.onCard = false;
+				if (![...s.els.values()].some((el) => el.contains(e.target))) leave();
+			}
 		};
 		addEventListener("scroll", on, true);
 		addEventListener("resize", on);
@@ -6731,6 +6756,7 @@ function useShipTips() {
 			box,
 			info,
 			card: cardOf(info.project, info.name),
+			held: tip.how === "press",
 			owner: ownerName(info.session),
 			badge: ownerBadge(info.session, 18),
 			onEnter: () => clearTimeout(s.cross),
@@ -6741,7 +6767,7 @@ function useShipTips() {
 		warm
 	};
 }
-function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
+function ShipCard({ id, box, info, card, held, owner, badge, onEnter, onLeave }) {
 	const ago = sinceTs(info.ts), agent = agentOf(card);
 	const rows = [
 		agent ? [
@@ -6777,7 +6803,7 @@ function ShipCard({ id, box, info, card, owner, badge, onEnter, onLeave }) {
 		id,
 		role: "tooltip",
 		ref: box,
-		class: "menu popover ship-tip",
+		class: `menu popover ship-tip${held ? " held" : ""}`,
 		onPointerEnter: onEnter,
 		onPointerLeave: onLeave,
 		children: [
