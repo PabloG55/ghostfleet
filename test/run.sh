@@ -36196,9 +36196,14 @@ fi
 #                 with a stub claude that echoes it, and is then found nowhere: not in a file,
 #                 an answer, the server's output or the audit log; the pane is never read after
 #                 the code is typed. The tmux rows skip without tmux; the count floor says so.
+#                 And the flow the Settings sheet and the first run's second step share, lifted
+#                 from connect-claude.jsx, connects and then connects again with a new sign-in.
 #   spaces-client the client, lifted from the files that ship: a one-app server draws no chooser
 #                 and is not asked, Ghosts-only keeps only an admin's Administration, the adapter
-#                 offers nothing of Ghostfleet's, and the invite token leaves the address bar
+#                 offers nothing of Ghostfleet's, and the invite token leaves the address bar;
+#                 the first run opens by itself while the space has no Claude and not once it is
+#                 connected or the account is marked, has no Claude step with the company's key,
+#                 and a server refusal for Claude opens it at the step that was refused
 #   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them) turned its own row red.
 group "Team spaces mode: invites, passkeys, leaving, Connect Claude, company key"
 if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" ]; then
@@ -36206,7 +36211,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" 
           "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" \
           "$ROOT/ee/team/test/spaces-client.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 44 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 52 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   if command -v tmux >/dev/null 2>&1; then
     is "...and the tmux rows ran, not skipped" "" "$(grep -E '^ok [0-9]+ .*# SKIP' <<< "$TSPC" | head -3)"
@@ -36228,14 +36233,18 @@ fi
 # firewall file losing the metadata range, the space-to-space drop, its flush, or the input
 # chain's "only replies" — and the create's rollback queuing the container's removal after the
 # run instead of before it. End to end (relay-e2e): the real Team server, signed in by passkey,
-# with its relay hook removed, and with one that took the space from the query.
+# with its relay hook removed, and with one that took the space from the query; and a ghost made
+# or started with no Claude in the space, refused with its code and words and never relayed.
+# first-run: the space's real entry.sh, against a stub claude that stops at the theme picker
+# unless Claude's first run is done, completes it on every start and keeps the login and every
+# other key.
 group "Ghosts for teams: provisioner, gate and relay"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d "$ROOT/ee/team/server" ]; then
   GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
     "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" \
-    "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" 2>&1)"
+    "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" "$ROOT/ee/ghosts-team/test/first-run.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 39 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 44 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
 else
   skip "Ghosts for teams" "node or ee/ghosts-team not present"

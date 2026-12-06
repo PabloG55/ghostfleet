@@ -26,6 +26,16 @@ const GHOST_VERB = /^\/api\/ghosts\/[a-z][a-z-]{0,30}$/;
 const SERVER_OWN = new Set(['/api/logout', '/api/lang', '/api/health']);
 const SERVER_OWN_PREFIX = ['/api/admin/', '/api/people/'];
 const ATTACH_MAX = 32 * 1048576;
+// What makes or starts a ghost's session (lib/ghosts.mjs): New ghost, the page's first "Ghost",
+// the intro's last answer (its session starts with it), Start, and the chat's Reopen and Wake.
+// Each needs the person's Claude, and is refused without it before it reaches the space
+// (people.mjs claudeFirst). An intro's name or color starts nothing, and passes.
+export function startsGhost(p, b) {
+  if (p === '/api/ghosts/new' || p === '/api/ghosts/start') return true;
+  if (p === '/api/ghosts/setup') return typeof b?.slug !== 'string' || b?.answer?.step === 'role';
+  if (p === '/api/act') return ['fleet_reopen', 'fleet_wake', 'fleet_resume'].includes(String(b?.tool || ''));
+  return false;
+}
 
 export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(), client = null, connect = null, gatePort = GATE_PORT } = {}) {
   const prov = client || createClient({ socket, tokenFile, token });
@@ -175,9 +185,19 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
         return true;
       }
 
+      // deps.claudeFirst(me): null to go on, or the refusal to send instead (people.mjs).
+      const refused = async (b) => {
+        if (!deps.claudeFirst || !startsGhost(p, b)) return false;
+        const no = await deps.claudeFirst(me);
+        if (!no) return false;
+        deps.send(res, no.status, no.json);
+        return true;
+      };
       if (req.method === 'GET' && PASS_GET.has(p)) { await api.relay(req, res, me, p + q); return true; }
       if (req.method === 'POST' && GHOST_VERB.test(p)) {
-        await api.relay(req, res, me, p + q, { body: Buffer.from(JSON.stringify(await deps.body(req))) });
+        const b = await deps.body(req);
+        if (await refused(b)) return true;
+        await api.relay(req, res, me, p + q, { body: Buffer.from(JSON.stringify(b)) });
         return true;
       }
       if (req.method === 'POST' && PASS_POST.has(p)) {
@@ -189,6 +209,7 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
       // Team's shared-fleet ideas and mean nothing in a space of one.
       if (p === '/api/act' && req.method === 'POST') {
         const b = await deps.body(req);
+        if (await refused(b)) return true;
         const out = Buffer.from(JSON.stringify({ tool: String(b.tool || ''), args: b.args && typeof b.args === 'object' ? b.args : {} }));
         await api.relay(req, res, me, '/api/verb', { method: 'POST', body: out });
         return true;

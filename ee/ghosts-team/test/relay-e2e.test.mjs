@@ -15,7 +15,8 @@ import { spacesServer } from '../../team/test/helpers/spaces-rig.mjs';
 const listen = (srv, ...a) => new Promise((r) => srv.listen(...a, r));
 
 // One gate per space: it answers only to the token its provisioner gave it, and says whose it is.
-async function fakeGate(id, gateToken, seen) {
+// Its Claude login is `logins.get(id)`, connected unless a row says otherwise.
+async function fakeGate(id, gateToken, seen, logins) {
   const srv = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -24,6 +25,7 @@ async function fakeGate(id, gateToken, seen) {
       const out = (st, o) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
       if (req.headers.authorization !== `Bearer ${gateToken}`) return out(401, { ok: false });
       if (req.url === '/gate/usage') return out(200, { days: {}, lastTurnAt: 0 });
+      if (req.url === '/gate/login/status') return logins.get(id) === 'down' ? out(503, { ok: false }) : out(200, logins.get(id) || { state: 'connected', account: `${id}@acme.example` });
       out(200, { ok: true, space: id, url: req.url, ghosts: [{ slug: `${id}-ghost` }] });
     });
   });
@@ -38,7 +40,7 @@ async function fakeProvisioner(t) {
   const socket = path.join(dir, 'p.sock'), tokenFile = path.join(dir, 'p.token');
   const token = crypto.randomBytes(32).toString('hex');
   fs.writeFileSync(tokenFile, token, { mode: 0o600 });
-  const spaces = new Map(), calls = [], seen = [];
+  const spaces = new Map(), calls = [], seen = [], logins = new Map();
   let uid = 20001;
   const view = (id, s) => ({ id, state: s.state, uid: s.uid, gateToken: s.gateToken, archivedAt: s.archivedAt,
     address: s.state === 'running' ? `127.0.0.1:${s.gate.address().port}` : null });
@@ -54,7 +56,7 @@ async function fakeProvisioner(t) {
     if (verb === 'create') {
       if (s) return out(409, { ok: false, text: 'exists' });
       const gateToken = crypto.randomBytes(32).toString('hex');
-      const n = { state: 'running', uid: uid++, gateToken, archivedAt: null, gate: await fakeGate(id, gateToken, seen) };
+      const n = { state: 'running', uid: uid++, gateToken, archivedAt: null, gate: await fakeGate(id, gateToken, seen, logins) };
       spaces.set(id, n);
       return out(201, view(id, n));
     }
@@ -68,7 +70,7 @@ async function fakeProvisioner(t) {
   });
   await listen(srv, socket);
   t.after(() => { srv.close(); for (const s of spaces.values()) s.gate.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return { env: { GFW_PROVISIONER_SOCKET: socket, GFW_PROVISIONER_TOKEN_FILE: tokenFile }, spaces, calls, seen };
+  return { env: { GFW_PROVISIONER_SOCKET: socket, GFW_PROVISIONER_TOKEN_FILE: tokenFile }, spaces, calls, seen, logins };
 }
 
 // Two people, each signed up with a passkey and each with a space of their own: bob, the first
@@ -153,4 +155,64 @@ test('a deactivated person is stopped, their passkey refused, and the relay neve
   assert.equal(prov.seen.filter((x) => x.space === alice.id).length, before, 'a request reached a deactivated space');
   // bob's own space is untouched.
   assert.equal((await s.call('GET', '/api/ghosts', undefined, bob.login)).body.space, bob.id);
+});
+
+// No ghost is made or started in a space whose Claude is not connected: the relay refuses it with a
+// code the page knows and the words its New ghost button says, before anything reaches the space,
+// instead of the space starting a session that stops at Claude's sign-in and reporting a raw
+// 30-second timeout. What decides is the space's own login, asked at the moment of each request.
+//   Watched red: the guard taken out of the ghost-verb branch (the create reaches the space), out of
+// /api/act (Wake reaches it), and the answer read from the account's mark instead of the space (a
+// login that lapsed after the stepper goes through).
+test('a ghost is not made or started without Claude: a clear code and the words, and nothing reaches the space', async (t) => {
+  const { s, prov, alice } = await company(t);
+  prov.logins.set(alice.id, { state: 'idle' });
+  const relayed = () => prov.seen.filter((x) => x.space === alice.id && x.url !== '/gate/login/status' && x.url !== '/api/health').map((x) => x.url);
+  const before = relayed().length;
+  const me = await s.call('GET', '/api/me/space', undefined, alice.login);
+  assert.equal(me.body.onboarded, null, 'the stepper opens by itself');
+
+  const starts = [
+    ['/api/ghosts/new', { name: 'Scout' }],
+    ['/api/ghosts/start', { ghost: 'scout' }],
+    ['/api/ghosts/setup', {}],
+    ['/api/ghosts/setup', { slug: 'scout', answer: { step: 'role', value: 'Research' } }],
+    ['/api/act', { tool: 'fleet_wake', args: { project: 'ghosts', session: 'scout' } }],
+    ['/api/act', { tool: 'fleet_reopen', args: { project: 'ghosts', session: 'scout' } }],
+    ['/api/me/onboarded', {}],
+  ];
+  for (const [route, body] of starts) {
+    const r = await s.call('POST', route, body, alice.login);
+    assert.equal(r.status, 409, `${route} ${JSON.stringify(body)}: ${r.text}`);
+    assert.deepEqual(r.body, { ok: false, code: 'claude-not-connected', text: 'Connect Claude first' }, route);
+  }
+  const es = await s.call('POST', '/api/ghosts/new', { name: 'Scout' }, alice.login, { 'X-GFW-Lang': 'es' });
+  assert.deepEqual(es.body, { ok: false, code: 'claude-not-connected', text: 'Conecta Claude primero' });
+  assert.deepEqual(relayed().slice(before), [], 'a refused create or start reached the space');
+  assert.equal(s.answers.some((a) => /showed no prompt|Syntax theme/.test(a)), false);
+
+  // What starts nothing passes: the list, an intro's name, a message to a ghost that is running.
+  for (const [m, route, body] of [['GET', '/api/ghosts'], ['POST', '/api/ghosts/setup', { slug: 'scout', answer: { step: 'name', value: 'Scout' } }],
+    ['POST', '/api/act', { tool: 'fleet_send', args: { project: 'ghosts', session: 'scout', prompt: 'hi' } }]])
+    assert.equal((await s.call(m, route, body, alice.login)).status, 200, route);
+
+  // Connected in another tab since the page loaded: it goes through at once, and the mark is set.
+  prov.logins.set(alice.id, { state: 'connected', account: 'alice@acme.example' });
+  const made = await s.call('POST', '/api/ghosts/new', { name: 'Scout' }, alice.login);
+  assert.equal(made.status, 200, made.text);
+  assert.equal(made.body.url, '/api/ghosts/new');
+  const after = await s.call('GET', '/api/me/space', undefined, alice.login);
+  assert.equal(typeof after.body.onboarded, 'number', 'the first sight of the login marks the stepper done');
+  // And a login that lapses later is refused again, mark or no mark: nothing here is remembered.
+  prov.logins.set(alice.id, { state: 'idle' });
+  const lapsed = await s.call('POST', '/api/ghosts/start', { ghost: 'scout' }, alice.login);
+  assert.equal(lapsed.status, 409);
+  assert.equal(lapsed.body.code, 'claude-not-connected');
+  assert.equal((await s.call('GET', '/api/me/space', undefined, alice.login)).body.onboarded, after.body.onboarded, 'the mark is never unset');
+  // A gate that does not answer is the space's error, not a reason to start a ghost.
+  prov.logins.set(alice.id, 'down');
+  const n = relayed().length;
+  const down = await s.call('POST', '/api/ghosts/new', { name: 'Scout' }, alice.login);
+  assert.equal(down.status, 502, down.text);
+  assert.equal(relayed().length, n, 'a create reached a space whose login could not be read');
 });

@@ -1,78 +1,175 @@
-// Settings → Claude account, in spaces mode: the person's own Claude subscription, signed in
-// inside their space (ee/ghosts-team/space/login.mjs) without a terminal. The sheet walks the
-// states that file reports: starting, waiting-code, checking, connected, failed.
+// The person's own Claude subscription, signed in inside their space (ee/ghosts-team/space/login.mjs)
+// without a terminal, in spaces mode. ONE FLOW, drawn in two places: Settings → Claude account
+// (ConnectClaude, a sheet), and the first-run stepper's second step (first-run.jsx). Both run
+// claudeLogin() over the states that file reports (starting, waiting-code, checking, connected,
+// failed), and both draw them with ClaudeSteps as three steps: open Claude's sign-in, paste the
+// code, connected.
 //
 // THE CODE the sign-in page shows is the one secret on this screen. It lives in the input until
 // Connect is pressed, is taken out of it in the same handler, goes up once in a request body, and
 // is not kept anywhere on this side: no state after the send, no storage, no toast that repeats it.
+// claudeLogin() is handed it as an argument and keeps nothing of it.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api } from './api.js';
 import { Btn, Modal } from '../../../../web/ui/ui.jsx';
+import { Icon } from '../../../../web/ui/icon.jsx';
 import { t } from './i18n.js';
 
 const HOST = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 const safe = (url) => /^https:\/\//.test(url || '');
+// Said on the window whenever a sign-in here ends connected, for what waits on it: New ghost
+// (first-run.jsx) and the Settings panel's line.
+export const CLAUDE_EVENT = 'gfw-claude-connected';
 
-export function ConnectClaude({ onClose, onConnected }) {
-  const [v, setV] = useState({ state: 'starting' });
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const gen = useRef(0);
-  const start = async () => {
-    const my = ++gen.current;
-    setErr(''); setV({ state: 'starting' });
-    try { const r = await api.claudeStart(); if (my === gen.current) setV(r); }
-    catch (e) { if (my === gen.current) setV({ state: 'failed', error: e.message }); }
+// THE FLOW, WITH NO SCREEN: what the sheet and the stepper both run, and what the suite drives
+// against the real relay (ee/team/test/connect-claude.test.mjs), so a change here is a change to
+// what that row runs. `emit` is handed every new view. While Claude is starting or checking it
+// asks again, once a second, then every 1.5 s for the check; a read that fails is asked again
+// rather than leaving the wait standing still. A newer start() retires an older one's answers.
+export function claudeLogin(api, emit, { every = 1000, checkEvery = 1500 } = {}) {
+  let gen = 0, timer = 0;
+  let v = { state: 'starting', url: null, account: null, error: '', codeError: '', busy: false };
+  const put = (o) => { v = { ...v, ...o }; emit(v); };
+  const take = (r, my) => {
+    put({ state: r.state, url: r.url || null, account: r.account || null, error: r.error || '' });
+    clearTimeout(timer);
+    if (v.state !== 'starting' && v.state !== 'checking') return;
+    timer = setTimeout(async () => {
+      let next = null;
+      try { next = await api.claudeStatus(); } catch {}
+      if (my !== gen) return;
+      take(!next || next.state === 'idle' ? v : next, my);
+    }, v.state === 'checking' ? checkEvery : every);
   };
-  useEffect(() => { start(); return () => { gen.current++; }; }, []);
-  // While Claude is starting or checking, ask again: once a second, then every 1.5 s for the check.
+  return {
+    get: () => v,
+    async start() {
+      const my = ++gen;
+      clearTimeout(timer);
+      put({ state: 'starting', url: null, account: null, error: '', codeError: '', busy: false });
+      let r;
+      try { r = await api.claudeStart(); } catch (e) { r = { state: 'failed', error: e.message }; }
+      if (my === gen) take(r, my);
+    },
+    async send(code) {
+      const my = gen;
+      put({ busy: true, codeError: '' });
+      let r;
+      try { r = await api.claudeCode(code); }
+      catch (e) { if (my === gen) put({ busy: false, codeError: e.message }); return; }
+      finally { code = ''; }
+      if (my !== gen) return;
+      // A code Claude's prompt would not take: said under the input, and the step stays open.
+      const wrong = !!r.error && r.state === 'waiting-code';
+      put({ busy: false, codeError: wrong ? r.error : '' });
+      take(wrong ? { ...r, error: '' } : r, my);
+    },
+    stop() { gen++; clearTimeout(timer); },
+  };
+}
+
+function useClaudeLogin(onConnected) {
+  const flow = useRef(null);
+  const [v, setV] = useState(null);
+  if (!flow.current) flow.current = claudeLogin(api, setV);
+  useEffect(() => { flow.current.start(); return () => flow.current.stop(); }, []);
+  const view = v || flow.current.get();
   useEffect(() => {
-    if (v.state !== 'starting' && v.state !== 'checking') return undefined;
-    const my = gen.current;
-    const id = setTimeout(async () => {
-      try { const r = await api.claudeStatus(); if (my === gen.current) setV(r.state === 'idle' ? { state: v.state } : r); } catch {}
-    }, v.state === 'checking' ? 1500 : 1000);
-    return () => clearTimeout(id);
-  }, [v]);
-  useEffect(() => { if (v.state === 'connected') onConnected?.(v.account || null); }, [v.state]);
-  const send = async (e) => {
+    if (view.state !== 'connected') return;
+    onConnected?.(view.account);
+    dispatchEvent(new CustomEvent(CLAUDE_EVENT, { detail: { account: view.account } }));
+  }, [view.state]);
+  return [view, flow.current];
+}
+
+// A step's mark: its number, or a check once it is done. What it is is said in words too.
+export function StepDot({ n, mark, cls }) {
+  return <span class={cls} aria-hidden="true">{mark === 'done' ? <Icon name="check" /> : n}</span>;
+}
+
+// The flow as its three steps, one primary at a time: Open while the sign-in page has not been
+// opened, Connect once it has (or a code is in), then `done` (Done in Settings, Continue in the
+// stepper); Start again when it failed, under what to do next. `cancel` is the sheet's way out.
+export function ClaudeSteps({ done, cancel = null, onConnected }) {
+  const [v, flow] = useClaudeLogin(onConnected);
+  const [code, setCode] = useState('');
+  const [opened, setOpened] = useState(false);
+  useEffect(() => { if (v.state === 'starting') setOpened(false); }, [v.state]);
+  const send = (e) => {
     e.preventDefault();
     let c = code.trim();
-    setCode(''); setErr(''); setBusy(true);
-    try { const r = await api.claudeCode(c); c = ''; if (r.error && r.state === 'waiting-code') setErr(r.error); setV(r.error && r.state === 'waiting-code' ? { ...r, error: undefined } : r); }
-    catch (x) { c = ''; setErr(x.message); }
-    finally { setBusy(false); }
+    setCode('');
+    flow.send(c);
+    c = '';
   };
   const s = v.state;
+  if (s === 'failed') {
+    return (
+      <div class="cc">
+        <div class="cc-failed" role="alert">
+          <p><b>{t('spaces.cc.failed')}</b></p>
+          {v.error ? <p class="err">{v.error}</p> : null}
+          <p class="muted">{t('spaces.cc.next')}</p>
+        </div>
+        <footer>{cancel ? <Btn onClick={cancel.onClick}>{cancel.label}</Btn> : null}<Btn kind="primary" onClick={() => flow.start()}>{t('spaces.cc.again')}</Btn></footer>
+      </div>
+    );
+  }
+  const typed = !!code.trim();
+  // Which step is current: 0 open the sign-in, 1 paste the code, 2 connected; 3 once all are done.
+  const at = s === 'starting' ? 0 : s === 'waiting-code' ? (opened || typed ? 1 : 0) : s === 'checking' ? 2 : 3;
+  const mark = (i) => (i < at ? 'done' : i === at ? 'now' : 'todo');
+  const item = (i, title, body) => (
+    <li class={mark(i)} aria-current={mark(i) === 'now' ? 'step' : undefined}>
+      <StepDot n={i + 1} mark={mark(i)} cls="cc-dot" />
+      <div class="cc-step">
+        <h3>{title}{mark(i) === 'done' ? <span class="sr"> · {t('spaces.first.done')}</span> : null}</h3>
+        {body}
+      </div>
+    </li>
+  );
+  const wait = (words) => <><p class="muted">{words}</p><div class="space-up" role="progressbar" aria-label={words}><i /></div></>;
+  return (
+    <div class="cc" aria-live="polite">
+      <ol class="cc-steps">
+        {item(0, t('spaces.cc.open'), s === 'starting' ? wait(t('spaces.cc.starting')) : <>
+          <p class="muted">{t('spaces.cc.step1')}</p>
+          {s === 'waiting-code' && safe(v.url) ? (
+            <div class="row wrap cc-open">
+              <a class={`btn${at === 0 ? ' primary' : ''}`} href={v.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+                 onClick={() => setOpened(true)} onAuxClick={() => setOpened(true)}>
+                {opened ? t('spaces.cc.opened') : t('spaces.cc.open')}
+              </a>
+              <small class="muted">{t('spaces.cc.opens', { host: HOST(v.url) })}</small>
+            </div>
+          ) : null}
+        </>)}
+        {item(1, t('spaces.cc.pasteTitle'), <>
+          <p class="muted">{t('spaces.cc.step2')}</p>
+          {s === 'waiting-code' ? (
+            <form class="row wrap" onSubmit={send}>
+              <input class="grow mono" value={code} onInput={(e) => setCode(e.currentTarget.value)} aria-label={t('spaces.cc.code')} placeholder={t('spaces.cc.code')}
+                     autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="go" />
+              <Btn kind={at === 1 ? 'primary' : ''} type="submit" disabled={v.busy || !typed}>{v.busy ? t('common.wait') : t('spaces.cc.send')}</Btn>
+            </form>
+          ) : null}
+          {v.codeError ? <p class="err" role="alert">{v.codeError}</p> : null}
+        </>)}
+        {item(2, s === 'connected' && v.account ? t('spaces.cc.done', { account: v.account }) : t('spaces.cc.doneTitle'),
+          s === 'checking' ? wait(t('spaces.cc.checking')) : null)}
+      </ol>
+      {s === 'connected' ? <footer><Btn kind="primary" onClick={done.onClick}>{done.label}</Btn></footer> : null}
+    </div>
+  );
+}
+
+// Settings → Claude account's sheet: the same steps, to connect for the first time or again.
+export function ConnectClaude({ onClose, onConnected }) {
   return (
     <Modal sheet title={t('spaces.cc.title')} onClose={onClose}>
-      <div class="modal-body stack cc" aria-live="polite">
-        {s === 'starting' ? <><p class="muted">{t('spaces.cc.starting')}</p><div class="space-up" role="progressbar" aria-label={t('spaces.cc.starting')}><i /></div></> : null}
-        {s === 'waiting-code' ? (
-          <ol class="cc-steps">
-            <li>
-              <p>{t('spaces.cc.step1')}</p>
-              {safe(v.url) ? <a class="btn primary" href={v.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('spaces.cc.open')}</a> : null}
-              {safe(v.url) ? <small class="muted">{t('spaces.cc.opens', { host: HOST(v.url) })}</small> : null}
-            </li>
-            <li>
-              <p>{t('spaces.cc.step2')}</p>
-              <form class="row wrap" onSubmit={send}>
-                <input class="grow mono" value={code} onInput={(e) => setCode(e.currentTarget.value)} aria-label={t('spaces.cc.code')} placeholder={t('spaces.cc.code')}
-                       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck={false} enterkeyhint="go" />
-                <Btn kind="primary" type="submit" disabled={busy || !code.trim()}>{busy ? t('common.wait') : t('spaces.cc.send')}</Btn>
-              </form>
-              {err ? <p class="err" role="alert">{err}</p> : null}
-            </li>
-          </ol>
-        ) : null}
-        {s === 'checking' ? <><p class="muted">{t('spaces.cc.checking')}</p><div class="space-up" role="progressbar" aria-label={t('spaces.cc.checking')}><i /></div></> : null}
-        {s === 'connected' ? <p class="ok">{t('spaces.cc.done', { account: v.account || '' })}</p> : null}
-        {s === 'failed' ? <><p>{t('spaces.cc.failed')}</p>{v.error ? <p class="err" role="alert">{v.error}</p> : null}</> : null}
+      <div class="modal-body">
+        <ClaudeSteps onConnected={onConnected} done={{ label: t('common.done'), onClick: onClose }} cancel={{ label: t('common.cancel'), onClick: onClose }} />
       </div>
-      {s === 'connected' ? <footer><Btn kind="primary" onClick={onClose}>{t('common.done')}</Btn></footer> : null}
-      {s === 'failed' ? <footer><Btn onClick={onClose}>{t('common.cancel')}</Btn><Btn kind="primary" onClick={start}>{t('spaces.cc.again')}</Btn></footer> : null}
     </Modal>
   );
 }

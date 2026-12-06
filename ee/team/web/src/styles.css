@@ -214,13 +214,46 @@
 .space-up i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--cyan); animation: space-up 1.6s ease-in-out infinite; }
 @keyframes space-up { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 @media (prefers-reduced-motion: reduce) { .space-up i { animation: none; width: 100%; opacity: .45; } }
-.cc-steps { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 18px; }
-.cc-steps li > * { margin: 0; }
-.cc-steps li > * + * { margin-top: 8px; }
-.cc-steps small { display: block; }
+/* The first-run stepper (first-run.jsx) and Connect Claude's own steps (connect-claude.jsx). A
+   step is a numbered square, a check once done; the current one is the accent, filled, and the
+   rest wait in the dim colour. Nothing moves the page: each step's room is there from the start. */
+.fr { display: flex; flex-direction: column; gap: 18px; }
+.fr-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
+.fr-steps li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0 4px;
+  text-align: center; font-size: 12px; line-height: 1.3; color: var(--dim); }
+.fr-steps li + li::before { content: ''; position: absolute; top: 12px; left: calc(-50% + 18px); right: calc(50% + 18px); height: 1px; background: var(--line); }
+.fr-steps li.done + li::before { background: var(--green); }
+.fr-steps li.now { color: var(--fg); font-weight: 600; }
+.fr-dot, .cc-dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--panel); color: var(--dim); font: 600 12px/1 var(--mono); }
+.fr-steps li.now .fr-dot, .cc-steps li.now .cc-dot { background: var(--cyan); border-color: var(--cyan); color: var(--gf-teal-ink); }
+.fr-steps li.done .fr-dot, .cc-steps li.done .cc-dot { border-color: var(--green); color: var(--green); }
+.fr-body { display: flex; flex-direction: column; gap: 10px; }
+.fr-body > * { margin: 0; }
+.fr-body > p, .cc-step > p { text-wrap: pretty; }
+.fr-body > h1, .fr-body > h2 { font-size: 20px; }
+.fr-body > p + .cc { margin-top: 6px; }
+.fr footer, .cc > footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 0; }
+.fr-foot { margin-top: 4px; }
+.cc { display: flex; flex-direction: column; gap: 14px; }
+.cc-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cc-steps > li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; padding-bottom: 18px; }
+.cc-steps > li:last-child { padding-bottom: 0; }
+.cc-steps > li:not(:last-child)::before { content: ''; position: absolute; left: 12px; top: 30px; bottom: 6px; width: 1px; background: var(--line); }
+.cc-steps > li.done:not(:last-child)::before { background: var(--green); }
+.cc-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 3px; }
+.cc-step > * { margin: 0; }
+.cc-step h3 { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.cc-steps li.todo h3 { color: var(--dim); font-weight: 500; }
+.cc-step small { display: block; }
+.cc-open { gap: 10px; }
 /* A link drawn as a button, as connect.css does for its own: the global link underline is not a button's. */
 .cc-steps a.btn { text-decoration: none; }
 .cc-steps input { flex: 1 1 12em; min-width: 0; }
+.cc-failed { display: flex; flex-direction: column; gap: 6px; }
+.cc-failed > * { margin: 0; }
+/* Said to a screen reader, not drawn: a step's "done", which the check already shows. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .invite-link { font-size: 14px; letter-spacing: 0; }
 .people-nums .people-last { font-size: 15px; line-height: 1.5; }
 /* A phone draws a tile as one line (usage.css); the cap's note is longer than that line has room

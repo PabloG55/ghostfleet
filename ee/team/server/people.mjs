@@ -336,6 +336,32 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     return keyView();
   }
 
+  // ── no ghost is made or started without Claude (the first-run stepper's step 2) ─────────
+  // A space with no Claude login stops every `claude` at Claude's own sign-in and the ghost never
+  // reaches a prompt: the screen showed fleet-companion's raw 30-second timeout. So a create or
+  // start is refused before it is relayed, with a code the page knows and the words its button says.
+  //   THE SIGNAL IS THE SPACE'S OWN `claude auth status`, asked through its gate (login.mjs status())
+  // at the moment of the request: the binary the ghost would run, reading the credentials it would
+  // read. Nothing is kept here between requests, so it cannot be stale in either direction; a login
+  // that expired since the page loaded is refused, and one made in another tab goes through.
+  //   With the company's key the space needs no login of its own, and nothing is asked.
+  //   `onboarded` on the account is the stepper's own mark: the first time the server sees the
+  // person's Claude connected (or, with the company's key, finishes the stepper), and never unset.
+  // It decides only whether the stepper opens BY ITSELF; the refusal above never reads it.
+  const CLAUDE_FIRST = 'claude-not-connected';
+  function onboarded(me) {
+    if (me.onboarded) return;
+    me.onboarded = now(); store.save();
+  }
+  const sawLogin = (me, json) => { if (json && json.state === 'connected') onboarded(me); };
+  async function claudeFirst(me) {
+    if (aiMode() === 'company-key') return null;
+    const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch(() => null);
+    if (!r || r.status !== 200) return { status: 502, json: { ok: false, text: t('people.err.space') } };
+    if (r.json?.state === 'connected') { onboarded(me); return null; }
+    return { status: 409, json: { ok: false, code: CLAUDE_FIRST, text: t('spaces.claudeFirst') } };
+  }
+
   // ── routes; true when answered ───────────────────────────────────────────────────────────
   async function route(req, res, url, { ip }) {
     const p = url.pathname, m = req.method;
@@ -428,7 +454,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     }
 
     // Everything below is a signed-in person's.
-    const mine = p === '/api/me/space' || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
+    const mine = p === '/api/me/space' || p === '/api/me/onboarded' || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
       p.startsWith('/api/admin/invites') || p === '/api/admin/company-key' ||
       ['/api/admin/users', '/api/admin/users/reset', '/api/admin/users/update'].includes(p);
     if (!mine) return false;
@@ -438,7 +464,17 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     asUser(me);
 
     // Which account Claude works on is said here too, so Settings can say "nothing to connect".
-    if (p === '/api/me/space' && m === 'GET') { send(res, 200, { ok: true, ...(await ensureSpace(me)), ai: aiMode() }); return true; }
+    // `onboarded`: when the first-run stepper was done, or null (it opens by itself).
+    if (p === '/api/me/space' && m === 'GET') { send(res, 200, { ok: true, ...(await ensureSpace(me)), ai: aiMode(), onboarded: me.onboarded || null }); return true; }
+    // The stepper's last step, handed over. With the person's own Claude it is refused until that
+    // Claude is connected, as a ghost is: closing the stepper is no way past its second step.
+    if (p === '/api/me/onboarded' && m === 'POST') {
+      const no = await claudeFirst(me);
+      if (no) { send(res, no.status, no.json); return true; }
+      onboarded(me);
+      send(res, 200, { ok: true, onboarded: me.onboarded });
+      return true;
+    }
 
     // The setting-up screen's question, in --demo only. On a real server the relay answers it
     // (spaces.mjs route(), ready = the space's gate answered its health check); the demo has no
@@ -456,6 +492,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     if (p === '/api/space/login/start' && m === 'POST') {
       const r = await spaces.gate(me.id, '/gate/login/start', { method: 'POST', body: {} }).catch(() => null);
       audited({ user: me.id, verb: 'claude_login', subject: 'start', result: r?.status === 200 ? 'ran' : 'refused' });
+      if (r?.status === 200) sawLogin(me, r.json);
       send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
       return true;
     }
@@ -468,12 +505,14 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       try { r = await spaces.gate(me.id, '/gate/login/code', { method: 'POST', body: { code } }); } catch {}
       const view = r ? loginView(r.json, code) : { state: 'failed', error: t('people.err.space') };
       code = '';
+      if (r?.status === 200) sawLogin(me, view);
       audited({ user: me.id, verb: 'claude_login', subject: 'code', result: r?.status === 200 ? 'ran' : 'refused', output: 'login code relayed' });
       send(res, r?.status === 200 ? 200 : 502, view);
       return true;
     }
     if (p === '/api/space/login/status' && m === 'GET') {
       const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch(() => null);
+      if (r?.status === 200) sawLogin(me, r.json);
       send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
       return true;
     }
@@ -561,5 +600,5 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     throw err(404, 'err.noPath', { path: p });
   }
 
-  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, rpId: keys.rpId };
+  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, claudeFirst, CLAUDE_FIRST, rpId: keys.rpId };
 }

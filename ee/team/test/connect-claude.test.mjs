@@ -8,6 +8,11 @@
 // not be: every file the run wrote, every answer the server gave, everything the server printed,
 // and the audit log. No assertion here prints the code, the half before its '#', or any line
 // that could hold them: a failure names the file or the source, never the value.
+//
+// THE SCREEN'S FLOW (web/src/connect-claude.jsx claudeLogin) is lifted out of the file that ships
+// and driven against the same routes: it is what the Settings sheet and the first run's second
+// step both run, so the reconnect row proves the Settings sheet still does its job after the
+// stepper took the same flow.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -45,6 +50,13 @@ function login(t, s, stubEnv = {}) {
     env: { PATH: process.env.PATH, TMUX_TMPDIR: s.tmuxDir, LANG: 'C.UTF-8', STUB_CLAUDE_RECORD: s.record, TEST_TMUX_LOG: s.tmuxLog, TEST_REAL_TMUX: REAL_TMUX, ...stubEnv } });
   t.after(() => l.close());
   return { l, home };
+}
+// One top-level function of a shipped file, as spaces-client.test.mjs lifts them: up to the first
+// line that is a lone `}`. `export` is dropped.
+function lift(file, name) {
+  const f = fs.readFileSync(here(file), 'utf8').match(new RegExp(`^(?:export )?function ${name}\\([^]*?^}$`, 'm'));
+  assert.ok(f, `${name} is defined at the top level of ${file}`);
+  return f[0].replace(/^export /, '');
 }
 // After the code was typed: no read of the pane, and the history cleared.
 function typedThenCleared(calls) {
@@ -164,4 +176,56 @@ test('a code Claude refuses ends in failed, with a way forward', { skip: !REAL_T
   assert.equal(s.received().length, 1);
   // And it can start over.
   assert.equal((await l.start()).state, 'waiting-code');
+});
+
+test('the Settings sheet still connects, and connects again: one flow, the one the first run uses too', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s0 = scratch(t);
+  const s = await spacesServer(t, { env: { TEST_STUB_CLAUDE: STUB, TEST_SPACE_HOMES: path.join(s0.root, 'spaces'), TEST_TMUX_TMPDIR: s0.tmuxDir,
+    STUB_CLAUDE_RECORD: s0.record, TEST_LOGIN_TMUX: SHIM, TEST_TMUX_LOG: s0.tmuxLog, TEST_REAL_TMUX: REAL_TMUX } });
+  const admin = (await s.firstAdmin()).login;
+  const sam = (await s.join((await s.invite(admin, 'Sam Rivera')).token, 'Sam Rivera')).login;
+  // The browser's api.js for these three: an answer over 399 is thrown with the server's words.
+  const ok = (r) => { if (r.status >= 400) throw Object.assign(new Error(r.body?.text || `HTTP ${r.status}`), { body: r.body }); return r.body; };
+  const api = {
+    claudeStart: async () => ok(await s.call('POST', '/api/space/login/start', {}, sam)),
+    claudeStatus: async () => ok(await s.call('GET', '/api/space/login/status', undefined, sam)),
+    claudeCode: async (code) => ok(await s.call('POST', '/api/space/login/code', { code }, sam)),
+  };
+  const claudeLogin = new Function(`${lift('../web/src/connect-claude.jsx', 'claudeLogin')}\nreturn claudeLogin;`)();
+  // One sheet opened from Settings: start, the address, the code, connected.
+  async function sheet() {
+    const views = [];
+    const flow = claudeLogin(api, (v) => views.push(v), { every: 50, checkEvery: 50 });
+    t.after(() => flow.stop());
+    await flow.start();
+    const open = flow.get();
+    assert.equal(open.state, 'waiting-code', open.error);
+    assert.match(open.url, /^https:\/\/claude\.ai\/oauth\/authorize\?z-[A-Za-z0-9_-]{43}$/);
+    const CODE = sentinel();
+    await flow.send(CODE);
+    const end = await wait(() => ['connected', 'failed'].includes(flow.get().state) && flow.get());
+    assert.equal(end.state, 'connected', end.error);
+    assert.equal(end.account, 'sam@acme.example');
+    assert.equal(end.codeError, '');
+    assert.deepEqual([...new Set(views.map(v => v.state))], ['starting', 'waiting-code', 'checking', 'connected']);
+    return { url: open.url, sha: sha(CODE) };
+  }
+  const first = await sheet();
+  const me = await s.call('GET', '/api/me/space', undefined, sam);
+  assert.equal(typeof me.body.onboarded, 'number', 'the first connect marks the account, so the stepper does not open by itself again');
+
+  // Connect again, from the same sheet: a new sign-in, a new address, and connected again.
+  const again = await sheet();
+  assert.notEqual(again.url, first.url, 'a fresh sign-in, not the last one\'s address');
+  assert.deepEqual(s0.received().map(r => r.sha256), [first.sha, again.sha], 'each code reached Claude once, in order');
+  assert.deepEqual((await s.call('GET', '/api/space/login/status', undefined, sam)).body, { state: 'connected', account: 'sam@acme.example' });
+
+  // And it is one flow: both screens draw it with the same component, and nothing else starts one.
+  const web = here('../web/src');
+  const jsx = (f) => fs.readFileSync(path.join(web, f), 'utf8');
+  assert.match(jsx('connect-claude.jsx'), /export function ConnectClaude\([^]*?<ClaudeSteps /, 'the Settings sheet draws ClaudeSteps');
+  assert.match(jsx('first-run.jsx'), /<ClaudeSteps /, 'the first run draws ClaudeSteps');
+  const starters = fs.readdirSync(web, { recursive: true }).filter(f => /\.jsx?$/.test(f) && f !== 'api.js')
+    .filter(f => /\bapi\.claude(Start|Code)\b|\bclaudeLogin\(/.test(jsx(f)));
+  assert.deepEqual(starters, ['connect-claude.jsx'], 'a second copy of the sign-in flow');
 });
