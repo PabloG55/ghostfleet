@@ -181,7 +181,7 @@ ledger_node() { node --no-warnings --input-type=module -e '
       // As every write by the mod does: a step whose request this change moved on closes with it.
       r.ledger = L.settleSteps(r.ledger, now)
       const tmp = `${dir}/.${id}.ledger.cli.${process.pid}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(r.ledger))
+      fs.writeFileSync(tmp, JSON.stringify(L.scrubLedger(r.ledger)))
       let now2 = null
       try { now2 = fs.readFileSync(file, "utf8") } catch {}
       if (now2 === before) { fs.renameSync(tmp, file); know(before, r.ledger); return r }

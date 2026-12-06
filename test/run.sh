@@ -37502,6 +37502,52 @@ else
   skip "a held PR does not go in" "git, jq or node missing"
 fi
 
+# ── the ledger keeps no pasted secret ────────────────────────────────────────
+# The owner's ask is stored verbatim and the prompt hook replays it as an open item in every
+# later turn, so a pasted sign-in callback, connect token or key outlived its turn in a file and
+# in every prompt after. The writer scrubs and every reader scrubs again (lib/secret-scrub.mjs),
+# so a row written before the scrub reads clean without a rewrite. The bytes on disk are read
+# here, not only what the CLI prints; the ordinary URL is the row that proves it is not a blanket.
+group "the ledger: a pasted callback, connect token or key is never stored or replayed"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  LS="$(cd "$(mktemp -d "$TEST_RUNS.$$.lscrubXXXXXX")" && pwd -P)"
+  LS_CB='http://localhost:8123/callback?code=4%2F0AbCdEfGh1234&state=zQ9xK2mP7vLw'
+  LS_TOK="gfapp_$(printf 'A%.0s' $(seq 1 43))"
+  LS_KEY="sk-$(printf 'k%.0s' $(seq 1 30))"
+  LS_URL='https://example.com/docs?page=2&q=ledger'
+  # An old row, written the way every writer did before the scrub: raw.
+  node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    import fs from 'node:fs'
+    let l = L.addItem(L.emptyLedger(), { text: 'finish sign-in with $LS_CB please', at: Date.now() - 60000, source: 'user', prompt: 1 })
+    fs.writeFileSync('$LS/old.ledger', JSON.stringify(l))" 2>&1
+  lsl() { env -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_DIR="$LS" CLAUDE_FLEET_KNOW=0 "$ROOT/bin/fleet-ledger" old "$@" 2>&1; }
+  raw="$(grep -c 'state=zQ9xK2mP7vLw' "$LS/old.ledger")"
+  is "ledger scrub: the old fixture really holds the raw callback (the row below is not vacuous)" "1" "$raw"
+  out="$(lsl list)"
+  [ "$(grep -c 'finish sign-in' <<< "$out")" -ge 1 ] && ok "ledger scrub: the old row is in the open list at all (the next row is not vacuous)" || bad "ledger scrub: old row listed" "finish sign-in" "$out"
+  is "ledger scrub: an old raw row is LISTED redacted (read side, no rewrite)" "0" "$(grep -c 'zQ9xK2mP7vLw\|4%2F0AbCdEfGh1234' <<< "$out")"
+  [ "$(grep -c 'localhost:8123/callback' <<< "$out")" -ge 1 ] && ok "ledger scrub: the callback's host and path survive, so the row still says a sign-in ran" || bad "ledger scrub: host and path kept" "present" "$out"
+  is "ledger scrub: the old file was not rewritten by a read" "1" "$(grep -c 'state=zQ9xK2mP7vLw' "$LS/old.ledger")"
+  lsl add "paste: $LS_CB and $LS_TOK and $LS_KEY and see $LS_URL" >/dev/null
+  disk="$(cat "$LS/old.ledger")"
+  for s in zQ9xK2mP7vLw "$LS_TOK" "$LS_KEY"; do
+    is "ledger scrub: the BYTES ON DISK hold no '${s:0:12}…' after a write" "0" "$(grep -cF -- "$s" <<< "$disk")"
+  done
+  is "ledger scrub: the write also cleaned the old row's callback (stored redacted)" "0" "$(grep -c '4%2F0AbCdEfGh1234' <<< "$disk")"
+  out="$(lsl all)"
+  is "ledger scrub: connect token, key and callback are all absent from the listing" "0" "$(grep -cF -e "$LS_TOK" -e "$LS_KEY" -e zQ9xK2mP7vLw <<< "$out")"
+  is "ledger scrub: an ordinary URL with no secret parameters stays intact on disk" "1" "$(grep -cF -- "$LS_URL" <<< "$disk")"
+  [ "$(grep -c '<redacted>' <<< "$out")" -ge 1 ] && ok "ledger scrub: the placeholder is the existing <redacted>" || bad "ledger scrub: placeholder" "<redacted>" "$out"
+  # The memory: its prompt events go through the same function, connect token included.
+  ks="$(node --no-warnings --input-type=module -e "
+    import { scrubSecrets } from '$ROOT/lib/secret-scrub.mjs'
+    import { redact } from '$ROOT/lib/know.mjs'
+    const a = scrubSecrets('x $LS_TOK y $LS_KEY z $LS_CB w $LS_URL')
+    console.log([a.includes('gfapp_'), a.includes('$LS_KEY'), a.includes('zQ9xK2mP7vLw'), a.includes('$LS_URL'), scrubSecrets(a) === a, redact('t $LS_TOK').includes('gfapp_')].join(','))" 2>&1)"
+  is "scrub: callback, token and key gone, ordinary URL kept, idempotent, and the memory's own redact covers the token" "false,false,false,true,true,false" "$ks"
+fi
+
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the
 # last group, which made the n/a list below part of whichever group happened to be last — so
