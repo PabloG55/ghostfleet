@@ -317,6 +317,65 @@ run something when it loads. The routes that change a switch, answer a box or co
 a request from a ghost. And if the hook fails in any way, or fleet-serve does not answer it, the
 call does not run.
 
+## Use the screen
+
+A ghost on a Windows PC can work a desktop app the way a person does: it looks at the screen, reads
+what is on it, clicks and types. It is for an app with no other way in, such as a Windows desktop
+accounting app where issuing an invoice is a button. This first slice is the same PC: the ghost runs
+in WSL on the computer whose screen it uses.
+
+**Off for every ghost, and only the owner turns it on**, one ghost at a time: in the ghost's
+**Edit**, under **Ask me first**, the **Use the screen** switch right under **Use this computer**
+(**Usar la pantalla**, in Spanish), or `fleet-ghost screen <ghost> on|off`. Turning it on asks in a
+sheet first and takes a fresh passkey; off is at once. A ghost cannot turn it on, for itself or
+another: the route refuses a request from a ghost, and the guard refuses `fleet-ghost screen` in any
+ghost's command. It works only while **Use this computer** is on too, and each switch is an audit
+row. On, the ghost has its screen tools from its next start; off, every call is refused at once,
+whatever its session has loaded.
+
+**It can be turned on only where it can work.** The machine says so: Windows itself, or a WSL that
+can start Windows PowerShell. On a Mac, a Linux box or a container, and in a WSL with interop off,
+the switch looks shut, and a tap opens a sheet saying why and what to do; the route refuses it there
+too, so `fleet-ghost screen <ghost> on` gets the same answer. It is shut, with its own sheet, while
+Use this computer is off. Off is taken anywhere. A ghost on a paired machine is changed on that
+machine: its Edit here is a sheet saying its settings, Use the screen among them, stay there.
+
+**It takes the screen only while it works on a request.** Its first look or press puts a banner
+across the top of the screen, "Steady Heron is using the screen — move the mouse to stop" ("… está
+usando la pantalla — mueve el mouse para detenerlo" on a Windows in Spanish), and it lets go when it
+says it is done, or after 20 seconds without a call. The banner is never in the ghost's own
+pictures, and never stands between a click and its target.
+
+**Move the mouse or touch a key, and it stops.** Not by idle time: a low-level hook sees every
+input, and Windows marks what the ghost sends as injected, so a person's own hand is told apart
+exactly. From then on every call answers "paused: the person took the screen", the ghost is told to
+stop and say in one line what it was doing, and it does not take the screen back until the person's
+next message. Before every press the helper proves the hook is still listening (Windows drops a
+slow one without a word); if it is not, nothing is pressed.
+
+**Ask me first, on the screen.** Before a press the helper reads what is at the target (its name,
+its tooltip, its kind), and the guard decides from that, never from what the ghost says it is
+pressing. The helper reads it again just before the press, and if something else is there by
+then, nothing is pressed. Held, each a switch of its own, all on:
+
+| Switch | What it holds |
+|---|---|
+| Issues, authorizes or sends | a button that issues, authorizes, sends or submits (Emitir, Autorizar, Enviar, Issue, Send) |
+| Deletes, voids or cancels a record | one that deletes, voids or annuls, and a Cancel beside a record (Anular factura, Cancel invoice); a bare Cancel on a dialog is not held |
+| Can't be checked first | something with no name (an icon-only button with no tooltip), a click at a point with nothing readable under it, Enter or a shortcut typed into a field |
+
+A held press is a box like any other: Allow once (that press, on that element, in that window),
+Always, Don't. The owner's own rules name a button as the app shows it: `fleet-ghost rule <id>
+--click "Print*"`.
+
+**What it types is audited**: which ghost, which window, which field, how many characters, and the
+text, except into a password field, where only the length is kept and the text never leaves the
+PC's side.
+
+The Windows half is built when it starts from Windows' own parts (PowerShell 5.1 and .NET), so
+nothing is installed. It runs as the signed-in person and can do what they can and no more: an app
+running as administrator refuses its input.
+
 ## Skills
 
 A ghost keeps what it learns as **skills**. When it works out a procedure it will repeat, such as

@@ -738,7 +738,11 @@
 /* Use this computer: its own row over the four it covers, which keep their values under it, dimmed
    and still. Its two lead lines share one cell and only one is seen, so the cell is the longer's
    height at every width, and turning it on or off moves no row of the sheet. */
-.ghost-form .ghost-computer { border-bottom-color: var(--line); }
+/* Use the screen sits under it, and the two take the line that sets them apart from the four. Where
+   the screen cannot be turned on, its switch is dimmed and the row still takes a tap, which opens a
+   sheet saying why; its words stay at full strength, since they are what the tap is about. */
+.ghost-form .ghost-screen { border-bottom-color: var(--line); }
+.ghost-form .ghost-screen.is-shut .switch { opacity: .45; }
 .ghost-form .ghost-guard-lead > span { grid-area: 1 / 1; }
 .ghost-form .ghost-guard-lead > span[aria-hidden] { visibility: hidden; }
 .ghost-form .ghost-switches.is-covered .ghost-switch-row { cursor: default; }

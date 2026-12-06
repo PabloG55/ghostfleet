@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 47c336c02f9c
+// CLIENT-HASH: f5aff5369587
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -622,7 +622,11 @@
 // answered on its own machine, and a sheet in place of Edit for a ghost on the other machine, whose
 // settings and Use this computer stay there. A phone on v158 sees this machine's ghosts only until
 // it is relaunched.
-const VERSION = 'ghostfleet-v159';
+// v160 puts Use the screen in a ghost's Edit, right under Use this computer, on top of v159: the same
+// switch, asking in a sheet before it is on, shut where it cannot work (no Windows screen on the
+// machine, Windows out of WSL's reach, or Use this computer off), where a tap says why in a sheet.
+// A phone on v159 has no such switch until it is relaunched.
+const VERSION = 'ghostfleet-v160';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

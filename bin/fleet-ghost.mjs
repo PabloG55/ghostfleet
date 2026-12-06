@@ -11,7 +11,8 @@
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
 //   fleet-ghost ask [--key "friendly name" | --choice "…" …] "question"   (from a ghost: a box in its chat)
-//   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME)   (a rule's exact form)
+//   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME | --click NAME)   (a rule's exact form)
+//   fleet-ghost screen <ghost> on|off                (the owner only: lets it use this computer's screen)
 //   fleet-ghost allows [<ghost>]                     (what it may do without asking; from a ghost: its own, each with an id)
 //   fleet-ghost hand <ghost> <id>                    (from a ghost: a copy of one of those to a ghost it made, in its first half hour)
 //
@@ -38,7 +39,7 @@ import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 21).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 22).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
@@ -234,11 +235,18 @@ async function main() {
     // ASK ME FIRST: the owner wrote a rule in words, and the ghost asked to make it exact answers
     // with its form. The owner sees that form and confirms it; until then it holds nothing.
     case 'rule': {
-      if (!a1) die('fleet-ghost rule <id> --method DELETE --host 127.0.0.1:8899 --path "/orders/*"  (or --program NAME, or --tool NAME)', 2);
+      if (!a1) die('fleet-ghost rule <id> --method DELETE --host 127.0.0.1:8899 --path "/orders/*"  (or --program NAME, or --tool NAME, or --click NAME)', 2);
       if (!by() && !opt.ghost) die('which ghost\'s rule? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
-      const rule = opt.program ? { program: opt.program } : opt.tool ? { tool: opt.tool } : { method: opt.method || '*', host: opt.host, path: opt.path };
+      const rule = opt.program ? { program: opt.program } : opt.tool ? { tool: opt.tool } : opt.click ? { click: opt.click } : { method: opt.method || '*', host: opt.host, path: opt.path };
       const j = await post('rule-propose', { id: a1, rule, ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
       say(j.text);
+      return;
+    }
+    // The route refuses any ghost, this one's own session included (its `by`), so only the owner,
+    // from a terminal of their own, throws it.
+    case 'screen': {
+      if (!a1 || !['on', 'off'].includes(a2)) die('fleet-ghost screen <ghost> on|off', 2);
+      say((await post('screen', { slug: await slugOf(a1), on: a2 === 'on' })).text);
       return;
     }
     default: die(`unknown command '${cmd}'\n${USAGE}`, 2);
