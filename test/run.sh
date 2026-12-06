@@ -25394,6 +25394,44 @@ if command -v node >/dev/null 2>&1; then
      "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/on.json")"
+  # ── profiles NOT set up for switching: one account each, read from its sessions' records ──
+  # A profile on one Claude sign-in has no accounts.json, so `list` has nothing to say of it and the
+  # sheet used to leave it out. The same fixture HOME plus two such profiles (solo: two records, the
+  # newer 4m old and carrying decoy login fields; quiet: no record). One that the phone hides stays
+  # out, listed by the same rule as every other.
+  node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW" singles
+  urep "$UNOW" > "$UA/singles.json"
+  urepx() { uenv "$1" node --no-warnings --input-type=module -e "
+    import { usageReport } from '$ROOT/bin/fleet-serve.mjs'; import { projects } from '$ROOT/lib/projects.mjs';
+    process.stdout.write(JSON.stringify(usageReport(projects().filter(t => $2))))" 2>&1; }
+  urepx "$UNOW" "t.profile !== 'solo'" > "$UA/hidden.json"
+  sprof() { node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(u.profiles.map(p => p.profile).join(",")) } catch { console.log("unparsed") }' "$1"; }
+  is "a profile with no switching set up appears beside the managed ones, in the fleet's order" "work,personal,solo,quiet" "$(sprof "$UA/singles.json")"
+  is "...with its newest live figures where a reading exists, and none where it has not" \
+     "solo:single,active,28,35,4m ago | quiet:single,none,-,-" \
+     "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        console.log(u.profiles.filter(p => p.single).map(p => `${p.profile}:single,${p.kind},${p.five_hour ? p.five_hour.pct : "-"},${p.seven_day ? p.seven_day.pct : "-"}${p.five_hour ? "," + p.five_hour.read : ""}`).join(" | ")) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  is "a profile the phone hides stays out" "work,personal,quiet" "$(sprof "$UA/hidden.json")"
+  is "the managed profiles are what they were: same accounts, no single flag" "7 0" \
+     "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const m = u.profiles.filter(p => !p.single);
+        console.log(m.reduce((n, p) => n + p.accounts.length, 0), m.filter(p => "single" in p).length) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  is "no address, organization, token or login in the bytes of the answer, of the profiles that carry a decoy" "0 of 2 profiles" \
+     "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|@|sk-ant|email|'"$UA" "$UA/singles.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.filter(p => p.single).length) } catch { console.log(0) }' "$UA/singles.json") profiles"
+  is "...and no key beyond the ones named, the single's own among them" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,workers" \
+     "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
+        walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/singles.json")"
+  # The paired machine answers with its own list; the sheet gets this machine's profiles first, then
+  # the pair's, each named for its machine, singles and all (mergeUsage, the fan-out's last step).
+  is "the paired machine's profiles follow this one's, a single among them with its figures" \
+     "solo|vm · solo|28|vm · quiet" \
+     "$(uenv "$UNOW" node --no-warnings --input-type=module -e "
+        import { mergeUsage } from '$ROOT/bin/fleet-serve.mjs'; import { readFileSync } from 'node:fs';
+        const j = JSON.parse(readFileSync('$UA/singles.json', 'utf8')), self = j.profiles.map(p => ({ ...p }));
+        const m = mergeUsage(j, [{ peer: { label: 'vm' }, r: { status: 200, json: j } }]).profiles;
+        const at = (n) => m.findIndex(p => p.profile.endsWith(' · ' + n) && p.profile.startsWith('vm'));
+        console.log([m[2].profile.split(' · ')[1], m[at('solo')].profile, m[at('solo')].five_hour.pct, m[at('quiet')].profile].join('|'))" 2>&1)"
+  node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW"
   urep "$((UNOW + 23400))" > "$UA/later.json"
   node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW" off
   urep "$UNOW" > "$UA/off.json"
@@ -25402,15 +25440,15 @@ if command -v node >/dev/null 2>&1; then
      "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log([u.enabled, u.off, u.profiles.length].join("|")) } catch { console.log("unparsed") }' "$UA/off.json")"
   node "$ROOT/test/helpers/usage-fixture.mjs" "$UA/home" "$UNOW"
   rm -rf "${UA:?}/home/.claude/fleet" "${UA:?}/home/.claude-personal" "${UA:?}/home/.claude-side"
-  urep "$UNOW" > "$UA/none.json"
+  urepx "$UNOW" "false" > "$UA/none.json"
   is "on, with no profile holding an account: on, and an empty list" "true|0" \
      "$(node -e 'try { const u = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log([u.enabled, u.profiles.length].join("|")) } catch { console.log("unparsed") }' "$UA/none.json")"
   # ── drawn: test/helpers/usage-check.mjs, headless Chrome at 390x844 and at 1280x800 ──
   # The four payloads above, as the page's own fetch answers them. Watched red on staging (no
   # line), and its overflow row watched red on this branch's first CSS, which cut "workers
   # paused" off the personal line on a phone while an earlier version of the row passed.
-  printf '{"on":%s,"later":%s,"off":%s,"none":%s}\n' "$(cat "$UA/on.json")" "$(cat "$UA/later.json")" \
-    "$(cat "$UA/off.json")" "$(cat "$UA/none.json")" > "$UA/variants.json"
+  printf '{"on":%s,"later":%s,"off":%s,"none":%s,"singles":%s}\n' "$(cat "$UA/on.json")" "$(cat "$UA/later.json")" \
+    "$(cat "$UA/off.json")" "$(cat "$UA/none.json")" "$(cat "$UA/singles.json")" > "$UA/variants.json"
   node "$ROOT/test/helpers/usage-check.mjs" "$UA/variants.json" > "$UA/out" 2> "$UA/err"
   ucrc=$?
   if grep -q 'no chrome' "$UA/out" 2>/dev/null; then

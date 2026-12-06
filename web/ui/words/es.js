@@ -438,6 +438,7 @@ export default {
   'acct.profUnsaved': ' — CON UN INICIO DE SESIÓN QUE NO PUEDE IDENTIFICAR, cambio automático en pausa hasta que pueda',
   'acct.profExhausted': ' — TODAS AGOTADAS{until}, {workers}',
   'acct.noAccounts': '(sin cuentas)',
+  'acct.single': 'una sola cuenta, sin cambio — corre con un solo inicio de sesión de Claude',
   'acct.one': 'una sola cuenta: todavía no hay a cuál cambiar — agrega otra',
   'acct.pin': "en '{account}' a mano — se queda ahí hasta que llegue al umbral o se agote",
   'acct.readOnly': 'solo lectura — la cuenta se cambia en la computadora: fleet-accounts use <perfil> <nombre>',

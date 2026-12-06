@@ -440,6 +440,7 @@ export default {
   'acct.profUnsaved': ' — ON A LOGIN IT CANNOT IDENTIFY, failover paused until it can',
   'acct.profExhausted': ' — ALL EXHAUSTED{until}, {workers}',
   'acct.noAccounts': '(no accounts)',
+  'acct.single': 'one account, not switched — it runs on one Claude sign-in',
   'acct.one': 'one account: nothing to fail over to yet — add another',
   'acct.pin': "on '{account}' by hand — held there until it reaches the threshold or runs out",
   'acct.readOnly': 'read only — an account is switched at the desk: fleet-accounts use <profile> <name>',
