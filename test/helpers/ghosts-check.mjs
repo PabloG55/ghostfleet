@@ -1007,17 +1007,29 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const need = sp.getBoundingClientRect().width; sp.remove();
     return { text: ta.placeholder, need, room: ta.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), coarse };
   });
+  // GHOSTS_CHECK_LATE=<ms> makes the composer's re-fit late by that long, as a starved runner does:
+  // the placeholder follows the box through a ResizeObserver (session.jsx useFitted), so delaying
+  // its callbacks puts the re-render after any fixed wait shorter than that. A read that does not
+  // wait for the state it needs is then red on every machine, not only on a loaded one. (CPU
+  // throttling does not do this: the read queues behind the slow render on the same thread.)
+  if (Number(process.env.GHOSTS_CHECK_LATE) > 0) await browser.evaluate((ms) => {
+    const RO = window.ResizeObserver;
+    window.ResizeObserver = class extends RO { constructor(cb) { super((...a) => setTimeout(() => cb(...a), ms)); } };
+  }, Number(process.env.GHOSTS_CHECK_LATE));
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true });
   await browser.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .composer textarea')));
-  await sleep(400);
+  // Wait for the state the row reads, not for a time: the placeholder follows the box through a
+  // ResizeObserver, so how long it takes is the runner's. On timeout the read below still runs and
+  // the row fails with its own message.
+  await until(async () => { const h = await hintFits(); return h.coarse && h.text.length > 0 && h.need <= h.room; }, 6000);
   const narrow = await hintFits();
   is("a ghost's composer on a 393 phone: its placeholder fits the box on one line", [true, true, true],
      [narrow.coarse, narrow.text.length > 0, narrow.need <= narrow.room]);
   await browser.call('Emulation.setTouchEmulationEnabled', { enabled: false });
   await browser.viewport(1280, 800);
-  await sleep(400);
+  await until(async () => { const h = await hintFits(); return !h.coarse && /Steady Heron/.test(h.text) && h.need <= h.room; }, 6000);
   const roomy = await hintFits();
   is('...and on a desk, with room, it still names the ghost', [true, true], [/Steady Heron/.test(roomy.text), roomy.need <= roomy.room]);
   await browser.viewport(393, 852); await browser.evaluate(() => { location.hash = '#/ghosts'; }); await shot('ghosts-only-phone'); await browser.viewport(1280, 800);
