@@ -79,8 +79,12 @@ No request is made while there is no key stored, and none in the demo.
 
 ## The npm package
 
-The npm package does not ship `ee/`. `package.json` leaves it out of `files`, and it stays that
-way. If you install ghostfleet from npm, you get the MIT core only.
+The npm package ships both licenses, so its `license` field reads `SEE LICENSE IN LICENSE`
+(npm's form for a license that is not one SPDX id), and the root [`LICENSE`](../LICENSE) states the
+split. The core is MIT. `ee/` is in the package too, under the Team License in `ee/LICENSE`, which
+ships beside it, and the same rules apply: ghostfleet team is free for up to 2 accounts and checks
+a key before a third. The tests under `ee/` stay out of the package. Third-party notices are in
+[`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) and in `web/fonts/`.
 
 ## Contributing
 
