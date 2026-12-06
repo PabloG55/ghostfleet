@@ -35738,6 +35738,26 @@ AGENT
   settled t "$T1"
   is "a session that went away is not worth retrying"    "failed:false:the agent is gone" \
      "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
+  # The row above is a race: the dispatcher's probe (fleet-send --would-queue) finds the session
+  # standing, the session is killed and its record removed while the probe is still reading,
+  # and the probe answers `idle` for a session that is no longer there. The turn was then
+  # handed to fleet-send, which refused in its own words ("not delivered: no session ...")
+  # instead of "the agent is gone". A tmux shim holds the probe, after its has-session and
+  # for that one session, so the kill always lands inside it.
+  tmux -L cf-personal-acme-web new-session -d -s vanished -c "$FH/acme-web" "sleep 600" 2>/dev/null
+  CTD mint acme-app cf-personal-acme-web vanished personal "$CT/tok.v" > "$CT/id.v"; tokfile v
+  rm -f "$CT/probe-in"
+  printf '#!/bin/sh\ncase "$*" in *"has-session -t vanished") %s "$@"; rc=$?; : > "%s"; sleep 2; exit $rc ;; esac\nexec %s "$@"\n' \
+    "$(command -v tmux)" "$CT/probe-in" "$(command -v tmux)" > "$CT/bin/tmux"; chmod +x "$CT/bin/tmux"
+  post v "$(msg v-1 'anyone there')" >/dev/null & VPOST=$!
+  until_ok 40 test -e "$CT/probe-in"
+  tmux -L cf-personal-acme-web kill-session -t '=vanished' 2>/dev/null
+  wait "$VPOST" 2>/dev/null || true
+  rm -f "$CT/bin/tmux"
+  V1="$(jq -r .turn.id "$CR")"
+  settled v "$V1"
+  is "a session that goes while it is being probed is the agent gone" "failed:false:the agent is gone" \
+     "$(body '.turn.state + ":" + (.turn.error.retryable | tostring) + ":" + .turn.error.message')"
 
   # The same, with the record left behind: a session that disappears never rewrites it, so it
   # goes on saying need-you, and the turn parked on it has to look for the session itself.
@@ -35914,15 +35934,23 @@ ev() { jq -nc --arg e "$1" --arg s "$SID" --arg tr "$TR" --arg d "$PWD" --arg x 
        | "$HOOK" >/dev/null 2>&1; }
 # The sign-in prompt, drawn with the callback wrapped at 100 columns, until a key answers it.
 # What answered it lands in $ASKED: yes, no (Enter on No) or esc.
-asks() { local srv="$1" cb="$2" sel=No k r told=''
+asks() { local srv="$1" cb="$2" sel=No k r told='' draw=1
   while :; do
-    printf '\033[2J\033[H⏺ Calling %s…\n%s%s\n Tool use\n %s — Complete Authentication Tool: (MCP)\n%s\n callback_url:\n' \
+    # Drawn when the selection changes, not on every read timeout: the timeout is also when the
+    # Notification below fires, so a redraw there (clear, then the lines) was on the pane at the
+    # very moment a row that waits for that need-you looks at it. `redraw-gap` holds the lines back
+    # after the clear, to make that window as long as a loaded runner can: a row that looks at the
+    # pane then sees it empty on every run, on a stub that redraws, and never on one that does not.
+    if [ -n "$draw" ]; then
+    printf '\033[2J\033[H'; [ -e "$L/redraw-gap" ] && sleep "$(cat "$L/redraw-gap")"
+    { printf '⏺ Calling %s…\n%s%s\n Tool use\n %s — Complete Authentication Tool: (MCP)\n%s\n callback_url:\n' \
       "$srv" "$rule" "$rule" "$srv" "$dash"
     fold -w 100 <<< "$cb" | sed 's/^/   │ /'
     printf '%s\n About the %s — Complete Authentication Tool:\n │ Complete an in-progress OAuth flow.\n\n Do you want to proceed?\n' "$dash" "$srv"
     if [ "$sel" = No ]; then printf ' ❯ No\n   Yes\n'; else printf '   No\n ❯ Yes\n'; fi
-    printf ' Esc to cancel · Tab to amend\n'
-    if IFS= read -rsn1 -t 3 k; then
+    printf ' Esc to cancel · Tab to amend\n'; }
+    draw=''; fi
+    if IFS= read -rsn1 -t 3 k; then draw=1
       case "$k" in
         $'\e') r=''; IFS= read -rsn2 -t 1 r
                case "$r" in '[B') sel=Yes ;; '[A') sel=No ;; '') ASKED=esc; return ;; esac ;;
@@ -36190,11 +36218,16 @@ AGENT
   # Off, which is how every connection starts: the prompt is a need-you, as before §11.
   is "a new connection's switch is off"                  "false" "$(RAD tokens | jq -r --arg id "$TKA" '.[] | select(.id == $id) | .approve_signin.on')"
   stubx
+  echo 2 > "$RA/s/redraw-gap"
   T8="$(rturn a m-8 'use-stub for the acme-api check, at the desk')"
   rstate a "$T8" needs_auth; held; rauth a "$AID" "$(approve "$AU")" >/dev/null
   leftalone
+  # RA_READ_LAG=<s>: this process looks late, as one starved on a loaded runner does; with the
+  # stub's redraw held (above) a look that late finds the pane cleared on every run.
+  [ -z "${RA_READ_LAG:-}" ] || sleep "$RA_READ_LAG"
   is "switch off: the sign-in prompt stays on the pane, a need-you" "need-you|1|" \
      "$(needyou)|$(grep -c 'Do you want to proceed?' <<< "$(pane)" || true)|$(said "$T8")"
+  rm -f "$RA/s/redraw-gap"
   is "...unanswered, unclaimed, and no approval logged"  "0|0" "$(claims "$T8")|$(approvals "$T8")"
   desk
   rstate a "$T8" answered
