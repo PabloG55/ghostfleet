@@ -369,6 +369,9 @@ export async function phoneFit({ b, is, shots = '' }) {
   // own swipe read the gesture as a step to the next session. Raw touch points pan a page and
   // scroll a box on Linux and macOS alike, and the browser cancels the pointer as a real pan does.
   // The end may lie past the screen's edge: a finger leaving the screen is tracked on both.
+  // PHONE_FIT_HURRIED=1: the waits after a lift and between two swipes are none, as on a runner
+  // whose fling and frames outlast them.
+  const wait = (ms) => (process.env.PHONE_FIT_HURRIED ? null : sleep(ms));
   const swipe = async (x, y, dx, dy) => {
     const n = 12;
     await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -377,8 +380,9 @@ export async function phoneFit({ b, is, shots = '' }) {
       await sleep(16);
     }
     await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await sleep(250);
+    await wait(250);
   };
+  const drawn = () => b.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))));
   // Where the page is, read by the browser rather than the page: phone-check stands its own
   // visualViewport in for the platform's, and under mobile emulation a page wider than the screen
   // is panned by moving the VISUAL viewport while window.scrollX stays 0, as a zoomed iPhone's is.
@@ -408,6 +412,11 @@ export async function phoneFit({ b, is, shots = '' }) {
   // ...and the measurement is not blind: the same swipes on a page that CAN move say it moved, on
   // each axis, each from a page measured still first. This is the row that found the swipes blind
   // on Linux; without it the rows above read green there on any code.
+  //   NOTHING OF ONE SWIPE IS CARRIED INTO THE NEXT. A lifted finger flings the page, which goes
+  // on moving after it is measured, and a page panned down stays so when the big box is taken out
+  // and put back with no frame drawn between. The second swipe then starts from a panned page
+  // ("seen 0,9 → seen 214,9" on a macOS runner): both axes seen moving, and red for where one began.
+  // So the undone page is drawn, which is what un-pans it, before it is built again.
   await open('#/');
   const saw = [];
   for (const [label, x, y, dx, dy] of [['up on the top bar', 200, 24, 0, -300], ['left on the page', 200, 420, -250, 0]]) {
@@ -426,7 +435,8 @@ export async function phoneFit({ b, is, shots = '' }) {
     if (from !== STILL || to === STILL) saw.push(`${label}: ${from} → ${to}`);
     await b.evaluate(() => { document.getElementById('fit-undo')?.remove(); document.getElementById('fit-big')?.remove(); scrollTo(0, 0); });
     await b.call('Emulation.setPageScaleFactor', { pageScaleFactor: 1 }).catch(() => {});
-    await sleep(150);
+    await drawn();
+    await wait(150);
   }
   is('...and a swipe on a page that can move is seen moving it, on each axis', '', saw.join('; '));
 
