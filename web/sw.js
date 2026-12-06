@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: d09fd55eeff8
+// CLIENT-HASH: a514c8582ed9
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -569,7 +569,11 @@
 // before v145 still draws the chart, and its wheel pans the camera; the reads are the same.
 // v147 lists a profile that runs on one sign-in in the Claude accounts sheet: one account, its 5h and
 // 7d figures or a dash, and a note that it is not switched. A client on v146 or older leaves it out.
-const VERSION = 'ghostfleet-v147';
+// v148 draws the sign-in switch of an app connected on a paired machine, and flips it there over the
+// pairing; where that machine does not let this one act on it, the switch is dimmed and a tap says
+// why and where to allow it. A setup link whose app never came up is answered with a sheet. A phone
+// on v147 shows no switch on such a token, as before, and says nothing when a setup link opens nothing.
+const VERSION = 'ghostfleet-v148';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

@@ -617,6 +617,9 @@ vm$ fleet-serve pair --agents on laptop     # the laptop's sessions may now act 
 vm$ fleet-serve pairs                       # AGENTS: act / read
 ```
 
+The same switch is what lets the laptop's Settings turn on a connected app's sign-in switch on the
+vm, with a passkey touched for it on the laptop ([CONNECT.md §11](CONNECT.md)). Off needs neither.
+
 Project sharing applies unchanged: a hidden project does not exist for these tools either. What
 the phone may not do across, a lead may not do either: adding a project, choosing a folder and any
 passkey verb stay on their own machine. Stopping, the queue and wake stay there too. The worked

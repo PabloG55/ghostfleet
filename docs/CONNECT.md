@@ -31,7 +31,11 @@ fleet-connect client remove toolbox      # also revokes every token it was issue
   is a different redirect and is refused.
 - `--setup` is optional. With it, Settings → Connected apps shows a **Connect Toolbox**
   button that opens `<setup>?base_url=<this server>`, so the app learns where to sign in
-  without anyone typing an address.
+  without anyone typing an address. If the page has not hidden two seconds after the tap, the
+  app did not come up, and a sheet says so: Toolbox did not open its Connect screen, it may not
+  be installed or may be an older version without one, update it and try again. A page that
+  hid in those two seconds gets no sheet. At a desk, a browser's own "Open Toolbox?" prompt
+  does not hide the page, so a desk left on that prompt sees the sheet too.
 - `--mcp`, `--deny`, `--read` and `--skill` are the scope. They are copied into each token
   when it is issued, and the turn's own guard enforces them (section 9). A `--read` root is stored
   resolved (`realpath`), so a symlink cannot later point it somewhere else. The consent
@@ -576,6 +580,12 @@ Those two modes are skipped on a machine with no transcoder or no player. The pe
 checked in `"connected apps: turns queue and reply"`, which runs the real guard hook against the
 mark a photo turn writes.
 
+`./test/run.sh "connected apps: Settings' switch on a paired machine and the setup link, in a real browser"`
+runs `test/helpers/connect-settings-check.mjs` on the fixture backend, at a phone's width and a
+desk's. It covers the paired machine's switch with and without the pairing's permission, a
+refusal and a machine that does not answer, and the setup link's sheet, with and without the
+page hiding. The daemon's half of the remote switch is in the `pair` run above.
+
 ## 11. When an MCP server needs a sign-in
 
 A turn an app started may find that an MCP server in its scope needs a login. At the desk,
@@ -687,15 +697,42 @@ and stays a need-you.
    naming the first. The owner turns it on in one of two ways:
    - **Settings → Connected apps → the app's row → "Approve its sign-in prompt"**, confirmed,
      then a passkey touched for it (`POST /api/connect/apps/approve-signin`). Local trust does
-     not stand in for the passkey here. A token on a paired host is set at that host.
+     not stand in for the passkey here. A token on a paired host is flipped from here, over the
+     pairing (below).
    - **`fleet-connect approve-signin <token id> on`**, which asks at its own terminal
      (`/dev/tty`, never stdin) for the app's id to be typed. With no terminal it refuses.
    - Turning it **off** takes neither: `fleet-connect approve-signin <token id> off`, or the
      same switch in Settings.
 
    The app's own bearer cannot reach the route, cannot read the switch, and gets nothing that
-   names it. The fleet guard refuses an agent's attempt to turn it on, or to write
-   `tokens.json` by hand (`hooks/fleet-guard.sh`).
+   names it. The fleet guard refuses an agent's attempt to turn it on, by either route, or to
+   write `tokens.json` by hand (`hooks/fleet-guard.sh`).
+
+   **A token on a paired machine.** The phone signs in on the box (`scratch`), and the token
+   lives on the machine its agent runs on (`billing-svc`). Settings on the box lists it, and its
+   switch is flipped there over the one signed hop that revoke also uses:
+   - **On** is checked for a passkey on the box, which is the machine it was enrolled on, and
+     only then sent, as a signed `POST /api/connect/signin-switch {id, on, passkey}` that says
+     the passkey was checked there. Without a fresh passkey the box answers `400` with
+     `needs: "passkey"` and sends nothing.
+   - `billing-svc` takes an on only from a pairing it lets act on it: the same per-pairing
+     switch that lets the box's fleet tools send, interrupt and spawn there, off by default, and
+     turned on **on `billing-svc`** with `fleet-serve pair --agents on scratch`. Without it the
+     answer is `403` with `needs: "agents"` and that command, and the box passes both on.
+     Settings reads the permission before any tap: where it is off, the switch is drawn off and
+     dimmed, and a tap opens a sheet with the command and where to run it. An on that does not
+     say a passkey was checked is refused there too.
+   - **Off** crosses with neither a passkey nor the permission.
+   - The route is for a paired host only. The signed-in owner, an unsigned or forged request, and
+     a session's fleet tools on the box (`agent:` on-behalf) are all refused.
+   - Both ends audit, as `connect_signin_switch`. The box's row carries `via: "proxy"`, the
+     machine's key as `host`, and `confirmed: "passkey"` for an on. The row on `billing-svc`
+     carries `via: "proxy"`, the box as `origin_host`, the asking client as `origin_client`, and
+     `confirmed: "passkey@scratch"` for an on, which says where the passkey was checked.
+   - A machine that does not answer, or one that refuses, is said in a toast (the pairing's
+     refusal opens the sheet instead), and the switch goes back to what the list reads. The box
+     answers `502` with `unreached: true` for a machine that does not answer, never a `401`,
+     which would sign the phone out.
 2. **It is the step's own dialog.** `lib/permission-dialog.mjs`, `signinDialog`, reads the
    pane. It must find this dialog and no other: the kind line `Tool use`, the heading
    `<server> — Complete Authentication Tool: (MCP)`, exactly one argument, `callback_url`, and

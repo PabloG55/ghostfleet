@@ -481,6 +481,16 @@ var en_default = {
 	"connect.signinOn": "On for {name}",
 	"connect.signinOff": "Off for {name}",
 	"connect.signinFailed": "Could not change it: {why}",
+	"connect.signinShut": "{host} lets this machine read, not turn this on. Tap to see where to allow it.",
+	"connect.signinOld": "{host} runs an older ghostfleet that cannot take this from here. Tap to see more.",
+	"connect.shutTitle": "{host} does not allow this from here",
+	"connect.shutPairing": "{host} lets this machine read its fleet, not act on it, so {name}’s sign-in switch there cannot be turned on from here.",
+	"connect.shutRun": "To allow it, run this on {host}, at its terminal:",
+	"connect.shutAlso": "That also lets this machine’s fleet tools send, interrupt and spawn on {host}.",
+	"connect.shutThere": "Or turn it on at {host} itself: in its Settings, or with fleet-connect approve-signin at its desk.",
+	"connect.shutOld": "{host} runs an older ghostfleet that cannot take this switch from another machine. Update ghostfleet on {host}.",
+	"connect.setupNoneTitle": "{name} did not open",
+	"connect.setupNoneBody": "{name} did not open its Connect screen. It may not be installed, or it may be an older version without one. Update {name} and try again.",
 	"connect.page.title": "Connect {name}",
 	"connect.page.sub": "{name} wants to talk to one of your sessions.",
 	"connect.page.signIn": "Sign in with your passkey to choose which one.",
@@ -1552,6 +1562,16 @@ var es_default = {
 	"connect.signinOn": "Activado para {name}",
 	"connect.signinOff": "Desactivado para {name}",
 	"connect.signinFailed": "No se pudo cambiar: {why}",
+	"connect.signinShut": "{host} deja que esta máquina lea, no que lo active. Toca para ver dónde permitirlo.",
+	"connect.signinOld": "{host} tiene un ghostfleet más antiguo que no lo acepta desde aquí. Toca para ver más.",
+	"connect.shutTitle": "{host} no lo permite desde aquí",
+	"connect.shutPairing": "{host} deja que esta máquina lea su flota, no que actúe en ella, así que el interruptor de inicio de sesión de {name} allí no se puede activar desde aquí.",
+	"connect.shutRun": "Para permitirlo, ejecuta esto en {host}, en su terminal:",
+	"connect.shutAlso": "Eso también deja que las herramientas de la flota de esta máquina envíen, interrumpan e inicien sesiones en {host}.",
+	"connect.shutThere": "O actívalo en {host} mismo: en sus Ajustes, o con fleet-connect approve-signin en su escritorio.",
+	"connect.shutOld": "{host} tiene un ghostfleet más antiguo que no acepta este interruptor desde otra máquina. Actualiza ghostfleet en {host}.",
+	"connect.setupNoneTitle": "{name} no se abrió",
+	"connect.setupNoneBody": "{name} no abrió su pantalla Connect. Puede que no esté instalada, o que sea una versión anterior que no la tiene. Actualiza {name} e inténtalo de nuevo.",
 	"connect.neverUsed": "sin usar todavía",
 	"connect.expired": "vencido: 90 días sin uso",
 	"connect.revoke": "Revocar",
@@ -14647,6 +14667,7 @@ function FleetMap({ projects }) {
 }
 //#endregion
 //#region web/ui/connect.jsx
+var SETUP_WAIT_MS = 2e3;
 var since = (iso) => {
 	const at = Date.parse(iso || "");
 	return at ? ago((Date.now() - at) / 1e3) : "";
@@ -14664,34 +14685,78 @@ var clock = (iso) => {
 	})} ${hm}`;
 };
 var used = (tk) => tk.expired ? t("connect.expired") : tk.last_used ? t("connect.lastUsed", { when: since(tk.last_used) }) : t("connect.neverUsed");
+var mayTurnOn = (tk) => !tk.host_key || tk.remote_switch === "allowed";
 function ConnectSettings({ part }) {
 	const { data, error, reload } = usePoll(() => part.list(), 15e3, [part]);
 	const [asking, setAsking] = d(null);
 	const [turning, setTurning] = d(null);
+	const [blocked, setBlocked] = d(null);
+	const [noApp, setNoApp] = d(null);
 	const [want, setWant] = d({});
 	const [busy, setBusy] = d("");
+	const keyOf = (tk) => `${tk.host_key || ""}/${tk.id}`;
+	const shutNext = A(null);
 	const flip = async (tk, on) => {
-		setBusy(tk.id);
+		const k = keyOf(tk);
+		setBusy(k);
 		setWant((w) => ({
 			...w,
-			[tk.id]: on
+			[k]: on
 		}));
 		try {
-			await part.approveSignin(tk.id, on);
+			await part.approveSignin(tk.id, on, tk.host_key || "");
 			toast(t(on ? "connect.signinOn" : "connect.signinOff", { name: tk.name }), "good");
 		} catch (e) {
-			toast(t("connect.signinFailed", { why: e.message }), "bad");
+			if (e && e.needs === "agents") {
+				const why = {
+					...tk,
+					remote_switch: "pairing",
+					...e.cmd ? { remote_cmd: e.cmd } : {},
+					...e.host ? { host: e.host } : {}
+				};
+				if (on) shutNext.current = why;
+				else setBlocked(why);
+			} else toast(t("connect.signinFailed", { why: e.message }), "bad");
 		}
 		setBusy("");
 		await reload();
 		setWant((w) => {
 			const n = { ...w };
-			delete n[tk.id];
+			delete n[k];
 			return n;
 		});
 	};
+	const watch = A(null);
+	const watchSetup = (c) => {
+		watch.current?.();
+		let hid = document.visibilityState === "hidden";
+		const seen = () => {
+			if (document.visibilityState === "hidden") hid = true;
+		};
+		const gone = () => {
+			hid = true;
+		};
+		const stop = () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", seen);
+			removeEventListener("pagehide", gone);
+			watch.current = null;
+		};
+		const timer = setTimeout(() => {
+			stop();
+			if (!hid && document.visibilityState !== "hidden") setNoApp(c);
+		}, SETUP_WAIT_MS);
+		document.addEventListener("visibilitychange", seen);
+		addEventListener("pagehide", gone);
+		watch.current = stop;
+	};
+	h(() => () => watch.current?.(), []);
 	const clients = data?.clients || [], tokens = data?.tokens || [];
 	const setups = clients.filter((c) => c.setup);
+	const last = (tk) => t("connect.signinLast", {
+		time: clock(tk.approve_signin.last.at),
+		server: tk.approve_signin.last.server
+	});
 	return /* @__PURE__ */ u("section", {
 		class: "panel",
 		children: [
@@ -14722,6 +14787,7 @@ function ConnectSettings({ part }) {
 					class: "btn",
 					href: c.setup,
 					rel: "noopener noreferrer",
+					onClick: () => watchSetup(c),
 					.../^https?:/.test(c.setup) ? { target: "_blank" } : {},
 					children: t("connect.connectApp", { name: c.name })
 				}, `${c.host_key}/${c.id}`))
@@ -14732,71 +14798,99 @@ function ConnectSettings({ part }) {
 			}) : null,
 			tokens.length ? /* @__PURE__ */ u("div", {
 				class: "rows",
-				children: tokens.map((tk) => /* @__PURE__ */ u("div", {
-					class: "row-item static connect-app-row",
-					children: [/* @__PURE__ */ u("div", {
-						class: "connect-app-head",
-						children: [/* @__PURE__ */ u("span", {
-							class: "grow",
-							children: [/* @__PURE__ */ u("b", { children: [
-								tk.name,
-								" · ",
-								tk.session
-							] }), /* @__PURE__ */ u("small", {
-								class: "muted",
-								children: [
-									tk.project,
-									tk.host_key ? ` · ${tk.host}` : "",
+				children: tokens.map((tk) => {
+					const k = keyOf(tk), on = !!(want[k] ?? tk.approve_signin?.on);
+					const shut = !on && !mayTurnOn(tk);
+					return /* @__PURE__ */ u("div", {
+						class: "row-item static connect-app-row",
+						children: [/* @__PURE__ */ u("div", {
+							class: "connect-app-head",
+							children: [/* @__PURE__ */ u("span", {
+								class: "grow",
+								children: [/* @__PURE__ */ u("b", { children: [
+									tk.name,
 									" · ",
-									used(tk)
-								]
+									tk.session
+								] }), /* @__PURE__ */ u("small", {
+									class: "muted",
+									children: [
+										tk.project,
+										tk.host_key ? ` · ${tk.host}` : "",
+										" · ",
+										used(tk)
+									]
+								})]
+							}), /* @__PURE__ */ u(Btn, {
+								kind: "danger sm",
+								onClick: () => setAsking(tk),
+								children: t("connect.revoke")
 							})]
-						}), /* @__PURE__ */ u(Btn, {
-							kind: "danger sm",
-							onClick: () => setAsking(tk),
-							children: t("connect.revoke")
-						})]
-					}), !tk.host_key && !tk.expired ? /* @__PURE__ */ u("label", {
-						class: "set-row connect-signin",
-						children: [/* @__PURE__ */ u("span", {
-							class: "grow",
-							children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
-								class: "muted",
-								children: tk.approve_signin?.last ? t("connect.signinLast", {
-									time: clock(tk.approve_signin.last.at),
-									server: tk.approve_signin.last.server
-								}) : t("connect.signinHint", { name: tk.name })
+						}), !tk.expired ? /* @__PURE__ */ u("label", {
+							class: "set-row connect-signin",
+							children: [/* @__PURE__ */ u("span", {
+								class: "grow",
+								children: [/* @__PURE__ */ u("span", { children: t("connect.signin") }), /* @__PURE__ */ u("small", {
+									class: "muted",
+									children: tk.approve_signin?.last ? last(tk) : shut ? t(tk.remote_switch === "pairing" ? "connect.signinShut" : "connect.signinOld", { host: tk.host }) : t("connect.signinHint", { name: tk.name })
+								})]
+							}), /* @__PURE__ */ u("span", {
+								class: "switch",
+								children: [/* @__PURE__ */ u("input", {
+									type: "checkbox",
+									checked: on,
+									disabled: busy === k,
+									...shut ? { "aria-disabled": "true" } : {},
+									onClick: (e) => {
+										if (shut) {
+											e.preventDefault();
+											setBlocked(tk);
+										}
+									},
+									onChange: (e) => {
+										if (e.currentTarget.checked) {
+											e.currentTarget.checked = false;
+											setTurning(tk);
+										} else flip(tk, false);
+									}
+								}), /* @__PURE__ */ u("i", {})]
 							})]
-						}), /* @__PURE__ */ u("span", {
-							class: "switch",
-							children: [/* @__PURE__ */ u("input", {
-								type: "checkbox",
-								checked: !!(want[tk.id] ?? tk.approve_signin?.on),
-								disabled: busy === tk.id,
-								onChange: (e) => {
-									if (e.currentTarget.checked) {
-										e.currentTarget.checked = false;
-										setTurning(tk);
-									} else flip(tk, false);
-								}
-							}), /* @__PURE__ */ u("i", {})]
-						})]
-					}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
-						class: "muted",
-						children: t("connect.signinLast", {
-							time: clock(tk.approve_signin.last.at),
-							server: tk.approve_signin.last.server
-						})
-					}) : null]
-				}, `${tk.host_key}/${tk.id}`))
+						}) : tk.approve_signin?.last ? /* @__PURE__ */ u("small", {
+							class: "muted",
+							children: last(tk)
+						}) : null]
+					}, k);
+				})
 			}) : null,
 			turning ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
 				title: t("connect.signinOnTitle", { name: turning.name }),
 				action: t("connect.signinTurnOn"),
 				body: t("connect.signinOnBody", { name: turning.name }),
-				onClose: () => setTurning(null),
+				onClose: () => {
+					setTurning(null);
+					if (shutNext.current) {
+						setBlocked(shutNext.current);
+						shutNext.current = null;
+					}
+				},
 				onYes: () => flip(turning, true)
+			}) : null,
+			blocked ? /* @__PURE__ */ u(SigninShut, {
+				tk: blocked,
+				onClose: () => setBlocked(null)
+			}) : null,
+			noApp ? /* @__PURE__ */ u(Modal, {
+				sheet: true,
+				title: t("connect.setupNoneTitle", { name: noApp.name }),
+				onClose: () => setNoApp(null),
+				children: [/* @__PURE__ */ u("div", {
+					class: "modal-body connect-why",
+					children: /* @__PURE__ */ u("p", { children: t("connect.setupNoneBody", { name: noApp.name }) })
+				}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+					kind: "primary",
+					onClick: () => setNoApp(null),
+					children: t("common.ok")
+				}) })]
 			}) : null,
 			asking ? /* @__PURE__ */ u(Confirm, {
 				sheet: true,
@@ -14819,6 +14913,45 @@ function ConnectSettings({ part }) {
 				}
 			}) : null
 		]
+	});
+}
+function SigninShut({ tk, onClose }) {
+	const pairing = tk.remote_switch === "pairing";
+	return /* @__PURE__ */ u(Modal, {
+		sheet: true,
+		title: t("connect.shutTitle", { host: tk.host }),
+		onClose,
+		children: [/* @__PURE__ */ u("div", {
+			class: "modal-body connect-why",
+			children: [
+				/* @__PURE__ */ u("p", { children: t(pairing ? "connect.shutPairing" : "connect.shutOld", {
+					host: tk.host,
+					name: tk.name
+				}) }),
+				pairing && tk.remote_cmd ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("connect.shutRun", { host: tk.host })
+					}),
+					/* @__PURE__ */ u("pre", {
+						class: "connect-cmd",
+						children: tk.remote_cmd
+					}),
+					/* @__PURE__ */ u("p", {
+						class: "muted small",
+						children: t("connect.shutAlso", { host: tk.host })
+					})
+				] }) : null,
+				/* @__PURE__ */ u("p", {
+					class: "muted small",
+					children: t("connect.shutThere", { host: tk.host })
+				})
+			]
+		}), /* @__PURE__ */ u("footer", { children: /* @__PURE__ */ u(Btn, {
+			kind: "primary",
+			onClick: onClose,
+			children: t("common.ok")
+		}) })]
 	});
 }
 //#endregion
@@ -19542,7 +19675,7 @@ function phoneAdapter({ lock, go, place }) {
 		connect: {
 			list: () => guard(api$1.connectApps()),
 			revoke: (id, host) => guard(api$1.connectRevoke(id, host)),
-			approveSignin: async (id, on) => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null))
+			approveSignin: async (id, on, host = "") => guard(api$1.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host))
 		},
 		...Object.fromEntries(Object.entries(adapterExtras).map(([k, v]) => [k, typeof v === "function" ? (...a) => guard(Promise.resolve().then(() => v(...a)).catch(k === "automations" ? noted("automations") : (e) => {
 			throw e;

@@ -236,8 +236,10 @@ try {
     is('the owner\'s session alone is refused: 400, needs passkey', [400, 'passkey', was], [bare.status, bare.json?.needs, switchOf(idA)]);
     const forged = await phone.api(h.base, 'POST', SW, { id: idA, on: true }, { headers: { 'x-fleet-assertion': JSON.stringify({ ...JSON.parse(await touch()), signature: b64u(crypto.randomBytes(64)) }) } });
     is('...so is a tampered assertion', [400, was], [forged.status, switchOf(idA)]);
-    is('...and a token on a paired host is set at that host', [400, true],
-       (r => [r.status, /at its desk/.test(r.json?.text || '')])(await phone.api(h.base, 'POST', SW, { id: idA, on: true, host: 'peer' }, { headers: { 'x-fleet-assertion': await touch() } })));
+    // A token on a paired host is flipped there over the pairing (the pair run below); one this
+    // machine is not paired with is not found, and nothing here changes.
+    is('...and a host this machine is not paired with is 404', [404, true, was],
+       (r => [r.status, /no paired host/.test(r.json?.text || ''), switchOf(idA)])(await phone.api(h.base, 'POST', SW, { id: idA, on: true, host: 'peer' }, { headers: { 'x-fleet-assertion': await touch() } })));
     const on = await phone.api(h.base, 'POST', SW, { id: idA, on: true }, { headers: { 'x-fleet-assertion': await touch() } });
     is('with a passkey touched for it the owner turns it on', [200, true, true], [on.status, on.json?.approve_signin?.on, json(tfS).tokens.find(t => t.id === idA)?.approve_signin?.on]);
     is('...and Settings shows it on', true, (await phone.api(h.base, 'GET', '/api/connect/apps')).json?.tokens?.find(t => t.id === idA)?.approve_signin?.on);
@@ -398,6 +400,89 @@ try {
     is('...and revokes it there', 200, (await phone.api(box.base, 'POST', '/api/connect/apps/revoke', { id: remote?.id, host: 'billing-svc' })).status);
     is('...which is 401 through the box', [401, 'auth_revoked'], err(await via(tok2)));
 
+    // ── the sign-in switch across the pairing (docs/CONNECT.md §11) ──
+    // The phone signed in on the box flips the switch of a token that lives on the agent's host.
+    // The box checks the passkey, since that is the machine it was enrolled on, and forwards over
+    // the one signed hop; the agent's host takes an ON only from a pairing it lets act on it (its
+    // agents switch, `fleet-serve pair --agents on`, run there). Off crosses with neither. Both ends
+    // audit. Its own block: the names below are this section's.
+    {
+    const SW = '/api/connect/apps/approve-signin', tfAh = path.join(ah.store, 'tokens.json');
+    const tokS = (await connected(phone, box.base, { host: 'billing-svc', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;
+    const idS = idOf(tokS);
+    const switchThere = () => JSON.stringify(json(tfAh)?.tokens.find(t => t.id === idS)?.approve_signin?.on ?? null);
+    const rowsOf = (h) => read(h.env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } })
+      .filter(r => r.verb === 'connect_signin_switch' && r.subject === idS);
+    const touch = async () => JSON.stringify(await phone.fresh(box.base, 'approve-signin'));
+    const flipThere = async (on, assertion = null) => phone.api(box.base, 'POST', SW, { id: idS, on, host: 'billing-svc' }, assertion ? { headers: { 'x-fleet-assertion': assertion } } : {});
+    const listed = async () => ((await phone.api(box.base, 'GET', '/api/connect/apps')).json?.tokens || []).find(t => t.host_key === 'billing-svc' && t.id === idS);
+    const agentsThere = (v) => cli('fleet-serve', ['pair', '--agents', v, 'scratch'], ah.env);
+    is('a paired host\'s token starts with its switch off', 'null', switchThere());
+    const shut = await listed();
+    is('Settings says the paired host does not let this machine turn it on, and what allows it, before any tap',
+       ['pairing', 'fleet-serve pair --agents on scratch'], [shut?.remote_switch, shut?.remote_cmd]);
+
+    // ON with the pairing's permission off: the box checked the passkey and forwarded it; the
+    // agent's host refused it. Both chains have the refusal, and the agent's says where the
+    // passkey was checked.
+    const off1 = await flipThere(true, await touch());
+    is('ON without the pairing\'s permission is refused AT THE AGENT\'S HOST, naming the command, run there', [403, 'agents', 'fleet-serve pair --agents on scratch', 'billing-svc', 'null'],
+       [off1.status, off1.json?.needs, off1.json?.cmd, off1.json?.host, switchThere()]);
+    const ahRefused = rowsOf(ah).filter(r => r.result === 'refused');
+    is('...audited there: via the proxy, from the box, with the passkey checked on the box', [1, 'proxy', 'scratch', 'passkey@scratch'],
+       [ahRefused.length, ahRefused[0]?.via, ahRefused[0]?.origin_host, ahRefused[0]?.confirmed]);
+    const boxRefused = rowsOf(box).filter(r => r.result === 'refused');
+    is('...and on the box, with its own row', [1, 'proxy', 'billing-svc', 'passkey'], [boxRefused.length, boxRefused[0]?.via, boxRefused[0]?.host, boxRefused[0]?.confirmed]);
+
+    // The owner allows it, on the agent's host.
+    agentsThere('on');
+    is('with the permission on there, Settings offers the switch', 'allowed', (await listed())?.remote_switch);
+
+    // ON with no fresh passkey: refused on the box and never sent. Asked with the permission ON,
+    // so the box's check is the only thing between the request and the switch.
+    const ahBefore = rowsOf(ah).length;
+    const bare = await flipThere(true);
+    is('ON with no fresh passkey is refused at the box: 400, needs passkey', [400, 'passkey', 'null'], [bare.status, bare.json?.needs, switchThere()]);
+    const forgedA = await flipThere(true, JSON.stringify({ ...JSON.parse(await touch()), signature: b64u(crypto.randomBytes(64)) }));
+    is('...and so is a tampered assertion', [400, 'null'], [forgedA.status, switchThere()]);
+    is('...and neither was forwarded: the agent\'s host has no row for them', ahBefore, rowsOf(ah).length);
+    is('...while the box audited both', 2, rowsOf(box).filter(r => r.result === 'refused' && !r.confirmed).length);
+
+    // A forged, unsigned or wrongly-addressed hop, with the permission on: nothing but the
+    // signature and who it is from stands between it and the switch.
+    const hopBody = { id: idS, on: true, passkey: { checked: true, client: 'phone' } };
+    const unsignedHop = await request(ah.base, 'POST', '/api/connect/signin-switch', { body: hopBody });
+    is('an unsigned hop is refused', [true, 'null'], [[401, 403].includes(unsignedHop.status), switchThere()]);
+    const forgedHop = await request(ah.base, 'POST', '/api/connect/signin-switch', { body: hopBody, headers: { 'x-fleet-pair': peerBox.id, 'x-fleet-on-behalf': 'phone',
+      'x-fleet-pair-ts': String(Math.floor(Date.now() / 1000)), 'x-fleet-pair-nonce': b64u(crypto.randomBytes(18)), 'x-fleet-pair-sig': crypto.randomBytes(32).toString('hex') } });
+    is('a hop with a forged signature is refused', [401, 'null'], [forgedHop.status, switchThere()]);
+    const agentHop = await P.peerRequest(peerBox, { method: 'POST', pathq: '/api/connect/signin-switch', body: hopBody, onBehalf: 'agent:cf-personal-scratch/playground', timeout: 15000 });
+    is('a signed hop on behalf of a session\'s fleet tools is refused', [403, 'null'], [agentHop.status, switchThere()]);
+    const noClaim = await P.peerRequest(peerBox, { method: 'POST', pathq: '/api/connect/signin-switch', body: { id: idS, on: true }, onBehalf: 'phone', timeout: 15000 });
+    is('a signed ON that does not say a passkey was touched for it is refused there too', [403, 'passkey', 'null'], [noClaim.status, noClaim.json?.needs, switchThere()]);
+    const ownerHop = await phone.api(box.base, 'POST', '/api/connect/signin-switch', { id: idS, on: true });
+    is('the hop\'s route is for a paired host only, not the signed-in owner', [403, 'null'], [ownerHop.status, switchThere()]);
+
+    // ON with a fresh passkey and the permission: on, at the agent's host.
+    const on1 = await flipThere(true, await touch());
+    const stored = json(tfAh)?.tokens.find(t => t.id === idS)?.approve_signin;
+    is('ON with a fresh passkey and the permission turns it on at the agent\'s host', [200, true, true, true],
+       [on1.status, on1.json?.approve_signin?.on, stored?.on, /^passkey@scratch\//.test(stored?.by || '')]);
+    const ahRan = rowsOf(ah).filter(r => r.result === 'ran'), boxRan = rowsOf(box).filter(r => r.result === 'ran');
+    is('...audited there via the proxy, from the box, with the passkey checked on the box', [1, 'proxy', 'scratch', 'passkey@scratch'],
+       [ahRan.length, ahRan[0]?.via, ahRan[0]?.origin_host, ahRan[0]?.confirmed]);
+    is('...and on the box', [1, 'proxy', 'billing-svc', 'passkey'], [boxRan.length, boxRan[0]?.via, boxRan[0]?.host, boxRan[0]?.confirmed]);
+    is('...and Settings on the box shows it on', true, (await listed())?.approve_signin?.on);
+
+    // OFF takes no passkey, and not the permission either.
+    agentsThere('off');
+    const off2 = await flipThere(false);
+    is('OFF crosses with no passkey, and with the permission off', [200, false, 'false'], [off2.status, off2.json?.approve_signin?.on, switchThere()]);
+    const ahOff = rowsOf(ah).filter(r => r.result === 'ran' && !r.confirmed);
+    is('...audited at both ends', [1, 'proxy', 1], [ahOff.length, ahOff[0]?.via, rowsOf(box).filter(r => r.result === 'ran' && !r.confirmed).length]);
+    is('a host this machine is not paired with is 404', 404, (await phone.api(box.base, 'POST', SW, { id: idS, on: false, host: 'no-such' })).status);
+    }
+
     // base_url through the box: no trailing '/' from an origin typed with one, and a doubled
     // slash after /host/<key> forwarded as a single one.
     const box0 = json(box.config);
@@ -417,6 +502,11 @@ try {
     ah.kid.kill('SIGTERM'); await until(() => ah.kid.exitCode !== null || ah.kid.signalCode !== null, 5000);
     const off = await via(tok3);
     is('the agent\'s host offline is 503 agent_offline, retryable', [503, 'agent_offline', true], [off.status, off.json?.error?.code, off.json?.error?.retryable]);
+    // ...and a sign-in switch flipped there from the box says so, never as a 401 that would lock the phone.
+    const idOff = idOf(tok3);
+    const offSw = await phone.api(box.base, 'POST', '/api/connect/apps/approve-signin', { id: idOff, on: false, host: 'billing-svc' });
+    is('a switch flipped on a host that does not answer is 502, saying so', [502, true, true], [offSw.status, offSw.json?.unreached, /did not answer/.test(offSw.json?.text || '')]);
+    is('...and the box audits it', true, read(box.env.GHOSTFLEET_SERVE_AUDIT).split('\n').some(l => l.includes('"connect_signin_switch"') && l.includes(idOff) && l.includes('"refused"')));
   } else throw new Error(`unknown connect check '${mode}'`);
 } catch (e) { console.error(`connect-check: ${e.name}: ${e.message}`); bad = true; }
 finally {

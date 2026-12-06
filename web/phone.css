@@ -2817,3 +2817,11 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .connect-clients { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A setup link drawn as a button: the skin underlines links, and a button is not a link in prose. */
 .connect-clients a.btn { text-decoration: none; }
+/* A switch this machine may not turn on (a paired machine's, connect.jsx): drawn off and dimmed as a
+ * disabled one is, and still a tap target, because the tap opens the sheet that says why. */
+.connect-signin .switch input[aria-disabled=true] + i { opacity: .45; }
+/* Its sheet, and the setup link's: words, then the one command to run, whole and selectable. */
+.connect-why { display: flex; flex-direction: column; gap: 10px; }
+.connect-why p { margin: 0; }
+.connect-cmd { margin: 0; padding: 10px 12px; border: 1px solid var(--hair); border-radius: var(--r); background: #12171d;
+               font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
