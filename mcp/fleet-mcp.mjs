@@ -18,6 +18,19 @@ import { TOOLS, callTool } from './fleet-dispatch.mjs';
 
 function send(msg) { process.stdout.write(JSON.stringify(msg) + '\n'); }
 
+// A CALL TO A PAIRED MACHINE IS ASYNC (fleet-remote.mjs): callTool hands back a promise, and the
+// answer is written when it settles. `pending` counts those, because stdin's end used to exit at
+// once — which, for a client that writes its last call and closes the pipe, would kill the
+// signed request mid-flight and answer nothing, with the call possibly run on the other side.
+let pending = 0, ended = false;
+const reply = (id, r) => {
+  const out = typeof r === 'string' ? { text: r } : r;
+  send({ jsonrpc: '2.0', id, result: {
+    content: [{ type: 'text', text: String(out.text).slice(0, 8000) }],
+    ...(out.isError ? { isError: true } : {}),
+  }});
+};
+
 function handle(line) {
   let m;
   try { m = JSON.parse(line); } catch { return; }
@@ -36,11 +49,12 @@ function handle(line) {
     // failure is its own output, and flagging that would misreport the several commands
     // here which write to stderr on success (fleet-answer echoes the pane).
     const r = callTool(params?.name, params?.arguments || {});
-    const out = typeof r === 'string' ? { text: r } : r;
-    return send({ jsonrpc: '2.0', id, result: {
-      content: [{ type: 'text', text: String(out.text).slice(0, 8000) }],
-      ...(out.isError ? { isError: true } : {}),
-    }});
+    if (r && typeof r.then === 'function') {
+      pending++;
+      return r.then((x) => reply(id, x), (e) => reply(id, { isError: true, text: `error: ${e && e.message || e}` }))
+        .finally(() => { pending--; if (ended && !pending) bye(); });
+    }
+    return reply(id, r);
   }
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method && method.startsWith('notifications/')) return;   // no response for notifications
@@ -57,4 +71,7 @@ process.stdin.on('data', (d) => {
     if (line.trim()) handle(line);
   }
 });
-process.stdin.on('end', () => process.exit(0));
+// Exit once what was written has been handed over: a pipe on macOS is asynchronous, so an exit
+// straight after the last answer's write can drop it.
+function bye() { process.stdout.write('', () => process.exit(0)); }
+process.stdin.on('end', () => { ended = true; if (!pending) bye(); });

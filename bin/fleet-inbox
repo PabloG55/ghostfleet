@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fleet-inbox [-s SOCKET] [--session NAME] [--all] [--clear]
+# fleet-inbox [-s SOCKET] [--session NAME] [--all | --peek] [--clear]
 #
 # The lead's ATTENTION feed. Workers can't push into a busy lead, and having the
 # lead poll every sibling (fleet-read × N) burns the shared budget. So instead,
@@ -14,6 +14,10 @@
 #
 #   (default)  show entries you haven't seen yet, then mark them seen
 #   --all      show the whole inbox (doesn't change what's "seen")
+#   --peek     show what is new, and leave it unseen — for a reader who is not this inbox's
+#              lead: a session on a PAIRED machine reading this one through fleet-serve
+#              (mcp/fleet-remote.mjs). The default would mark the items seen as it showed them,
+#              and the lead they were for would find "nothing new"
 #   --clear    empty the inbox
 #   --session  read NAME's inbox instead of the caller's (see "WHOSE INBOX" below)
 #
@@ -31,6 +35,7 @@ while [ $# -gt 0 ]; do
     -s)      SOCK="${2:-}"; shift 2 ;;
     --session) READER="${2:-}"; shift 2 ;;
     --all)   MODE=all;   shift ;;
+    --peek)  MODE=peek;  shift ;;
     --clear) MODE=clear; shift ;;
     *) echo "fleet-inbox: unknown arg $1" >&2; exit 1 ;;
   esac
@@ -360,12 +365,13 @@ total="$(wc -l < "$INBOX" | tr -d ' ')"
 seen="$(cat "$SEEN" 2>/dev/null || echo 0)"; case "$seen" in ''|*[!0-9]*) seen=0 ;; esac
 pinned
 if [ "$total" -le "$seen" ]; then
-  [ "$seen" -gt "$total" ] && printf '%s\n' "$total" > "$SEEN" 2>/dev/null   # inbox was cleared/rotated
+  [ "$seen" -gt "$total" ] && [ "$MODE" != peek ] && printf '%s\n' "$total" > "$SEEN" 2>/dev/null   # inbox was cleared/rotated
   echo "inbox: nothing new"
   reclaim_hints
   exit 0
 fi
-echo "inbox — $((total - seen)) new:"
+if [ "$MODE" = peek ]; then echo "inbox — $((total - seen)) new (peeked: still unseen by this fleet's lead):"
+else echo "inbox — $((total - seen)) new:"; fi
 awk -F'\037' -v from="$((seen + 1))" '$1 + 0 >= from' <<< "$ANN" | fold_resumed | fmt
-printf '%s\n' "$total" > "$SEEN" 2>/dev/null || true
+[ "$MODE" = peek ] || printf '%s\n' "$total" > "$SEEN" 2>/dev/null || true
 reclaim_hints

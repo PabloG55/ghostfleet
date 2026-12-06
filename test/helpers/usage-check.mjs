@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// usage-check — the Claude accounts line at the top of the first page, and the dialog behind it
+// usage-check — the Claude accounts line in the menu (and its mark on ☰), and the dialog behind it
 // (web/ui/accounts.jsx), drawn by a real browser at a phone's size and at a desk's.
 //
 //     node test/helpers/usage-check.mjs <variants.json> [<shots dir>]   # "name <US> want <US> got" rows
@@ -88,14 +88,22 @@ try {
         if (e) e.click();
         return !!document.querySelector('.app .main .page.home');
       }));
-      return until(() => b.evaluate(() => !!document.querySelector('.main .usage')), 8000);
+      return until(() => b.evaluate(() => !!document.querySelector('.side .usage')), 8000);
     };
-    // The first page is the same at every width: web/ui's main column, the sidebar beside it at a
-    // desk and a drawer on a phone.
-    const line = () => b.evaluate(() => {
-      const u = document.querySelector('.main .usage');
+    // The line is the menu's, under the pages it lists: the sidebar beside every page at a desk,
+    // the ☰ drawer on a phone, opened here as a person opens it before the line is measured. (It
+    // was the first page's top line until that page became the sea, which leaves no column for it.)
+    const reveal = async () => {
+      if (size !== 'phone') return;
+      await b.evaluate(() => { if (!document.querySelector('.side.open')) document.querySelector('.topbar .menu-btn')?.click(); return null; });
+      await until(() => b.evaluate(() => !!document.querySelector('.side.open')), 4000);
+      await sleep(350);                     // the drawer's slide, so "in view" is asked of where it stops
+    };
+    const line = async () => { await reveal(); return b.evaluate(() => {
+      const u = document.querySelector('.side .usage');
       if (!u) return null;
-      const r = u.getBoundingClientRect(), list = u.parentElement, first = list && list.firstElementChild;
+      const r = u.getBoundingClientRect();
+      const under = !!u.closest('nav.side') && !!u.previousElementSibling?.matches('a') && !!u.nextElementSibling?.matches('.side-sec');
       return {
         tag: u.tagName.toLowerCase(),
         lines: [...u.querySelectorAll('.u-line')].map(l => ({
@@ -107,11 +115,20 @@ try {
           // whose last words were an ellipsis on the phone.
           cut: (t => t.scrollWidth > t.clientWidth + 1)(l.querySelector('.u-text')),
         })),
-        first: first === u,
+        under,
         inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth,
         pageScrollsSideways: document.documentElement.scrollWidth > innerWidth,
         palette: Object.fromEntries(['--green', '--yellow', '--red', '--grey'].map(k => [k, getComputedStyle(document.documentElement).getPropertyValue(k).trim()])),
       };
+    }); };
+    // WHAT CANNOT WAIT FOR THE DRAWER: a limit or a sign-in is a mark on ☰ itself, which a phone
+    // always shows, and a mark that never changes the bar's size. Asked with the drawer shut.
+    const mark = () => b.evaluate(() => {
+      const m = document.querySelector('.topbar .menu-btn');
+      if (!m) return null;
+      return { badge: !!m.querySelector('.menu-badge'), label: m.getAttribute('aria-label') || '',
+               bar: Math.round(document.querySelector('.topbar').getBoundingClientRect().height * 10) / 10,
+               btn: (r => `${Math.round(r.width)}x${Math.round(r.height)}`)(m.getBoundingClientRect()) };
     });
     const sheetText = () => b.evaluate(() => { const s = document.querySelector('.scrim > .modal'); return s ? s.textContent : ''; });
     const shot = async (name) => {
@@ -122,11 +139,12 @@ try {
     const rgb = (hex) => { const n = parseInt(hex.replace('#', ''), 16); return `rgb(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255})`; };
 
     // ── on: one line per profile, each in its state's colour ─────────────────────────
-    is(`${size}: the line is drawn at the top of Projects`, true, await open('on'));
+    is(`${size}: the line is drawn`, true, await open('on'));
+    const markOn = size === 'phone' ? await mark() : null;
     let l = await line();
     await shot('on');
-    is(`${size}: ...first on the page, above the assistant and the board`, true, !!l && l.first);
-    is(`${size}: ...and in view without scrolling`, true, !!l && l.inView);
+    is(`${size}: ...in the menu, right under the pages it lists`, true, !!l && l.under);
+    is(`${size}: ...and in view without scrolling it`, true, !!l && l.inView);
     is(`${size}: one line per profile, each named, in the brief's shape`,
        ['work | main · 5h 37% (2h10m) · 7d 42% (Sat)', 'personal | all accounts exhausted until 17:00 — workers paused'],
        l && l.lines.map(x => x.text));
@@ -166,7 +184,7 @@ try {
     }
 
     // ── the dialog: every account of every profile, in `fleet-accounts list`'s words ────
-    await b.evaluate(() => { const u = document.querySelector('.main .usage'); if (u) u.click(); return null; });
+    await b.evaluate(() => { const u = document.querySelector('.side .usage'); if (u) u.click(); return null; });
     const st = await until(sheetText, 4000);
     await shot('sheet');
     const want = ['switch at 97% of the 5h or 7d limit, spending the week that ends first',
@@ -205,6 +223,7 @@ try {
 
     // ── a reading older than six hours is said, in yellow ────────────────────────────
     await open('later');
+    const markLater = size === 'phone' ? await mark() : null;
     l = await line();
     const lw = acct(V.later, 'work', 'main');
     is(`${size}: a stale active account says how old its reading is, in yellow`,
@@ -214,6 +233,10 @@ try {
     // ── the active account cannot run: its state, in red ──────────────────────────────
     for (const [v, name] of [['out-active', 'spare'], ['login-active', 'extra'], ['blocked-active', 'old']]) {
       await open(v);
+      if (size === 'phone') {
+        const m = await mark();
+        is(`phone: active on '${name}': ☰ is marked, and says why to a reader`, 'true true', m && `${m.badge} ${/Claude accounts: work: /.test(m.label)}`);
+      }
       l = await line();
       is(`${size}: active on '${name}': the line says ${acct(V.on, 'work', name).state.split(' ')[0]}, in red`,
          [`work | ${name} · ${acct(V.on, 'work', name).state}`, 'red'], l && [l.lines[0].text, l.lines[0].hue]);
@@ -221,12 +244,13 @@ try {
 
     // ── off: the sentence, and nothing else ──────────────────────────────────────────
     await open('off');
+    const markOff = size === 'phone' ? await mark() : null;
     l = await line();
     await shot('off');
     is(`${size}: with the experiment off, the line says so and nothing else`,
        [[V.off.off], 'grey'], l && [l.lines.map(x => x.text), l.lines.map(x => x.hue).join(',')]);
     is(`${size}: ...and is not a control`, 'div', l && l.tag);
-    const tapped = await b.evaluate(() => { const u = document.querySelector('.main .usage'); if (u) u.click(); return !!u; });
+    const tapped = await b.evaluate(() => { const u = document.querySelector('.side .usage'); if (u) u.click(); return !!u; });
     await sleep(400);
     is(`${size}: ...so a tap on it opens nothing`, 'tapped|', `${tapped ? 'tapped' : 'no line'}|${await sheetText()}`);
 
@@ -234,6 +258,20 @@ try {
     await open('none');
     l = await line();
     is(`${size}: on with no accounts yet, the line says that`, ['accounts: no profile has an account yet'], l && l.lines.map(x => x.text));
+
+    // ── ☰'s mark, read back against the variants above (phone: the desk has no ☰) ────
+    // Four answers, so a mark that is always there, or never, or that grows the bar, each fails
+    // a different row.
+    if (size === 'phone') {
+      is('phone: a profile with every account out marks ☰', 'true', markOn && String(markOn.badge));
+      is('...and ☰ names it to a reader', true, !!markOn && /^Menu\. Claude accounts: personal: all accounts exhausted/.test(markOn.label) || (markOn && markOn.label));
+      // The later report is the same fleet read 6.5 hours on: personal is still out, so ☰ stays
+      // marked for it, and the stale reading of work adds nothing, being yellow, not a stop.
+      is('...a stale reading is yellow in the drawer and adds nothing to the mark', 'true personal-only',
+         markLater && `${markLater.badge} ${/personal: /.test(markLater.label) && !/work: /.test(markLater.label) ? 'personal-only' : markLater.label}`);
+      is('...the experiment off is no mark either', 'false', markOff && String(markOff.badge));
+      is('...and the mark changes neither the bar nor ☰', markOff && `${markOff.bar} ${markOff.btn}`, markOn && `${markOn.bar} ${markOn.btn}`);
+    }
 
     await b.close(); b = null;
   }

@@ -197,10 +197,14 @@ POST <base_url>/api/connect/attachments
 ```
 POST <base_url>/api/connect/hear
 Content-Type: audio/wav
-<RIFF/WAVE: 16 kHz, mono, 16-bit PCM, at most 60 s>
+<RIFF/WAVE: 16 kHz, mono, 16-bit PCM, at most 600 s>
 → 200 { "text": "…" }
 ```
 
+- A note is at most ten minutes, the same ten minutes the phone's own recorder stops at and a
+  Telegram voice note may be (one constant, `NOTE_MAX_S` in `lib/transcribe.mjs`). The body is
+  at most 19,204,096 bytes: 600 s × 32,000 bytes a second, plus 4,096 for the header. A note
+  over 600 s that still fits the byte cap is `413` by its length.
 - `text` is `""` when nothing was heard.
 - It is the phone's own `/api/voice/hear`, behind the app's token: the same function, the
   same queue and the same whisper.cpp call. A note waits behind one the phone is having heard.
@@ -208,6 +212,87 @@ Content-Type: audio/wav
 - One note at a time per token. A second note while the first is being heard is
   `429 rate_limited`.
 - A machine with no whisper.cpp, or no model, answers `503 no_transcriber`, not retryable.
+
+### A spoken answer
+
+A turn the owner spoke is answered out loud, the way the Telegram channel answers a voice note,
+with the same voice. The app asks for it with `voice: true` on the turn:
+
+```json
+POST <base_url>/api/connect/turns
+{ "client_msg_id": "m-42", "text": "is the acme-web deploy done", "voice": true }
+```
+
+- `voice` is `true` or `false`, or absent. Anything else (`"yes"`, `1`, `null`) is
+  `400 bad_request`, and nothing is queued.
+- The agent is told what a Telegram voice note's turn is told, in the same words (one constant,
+  `HEARD` in `lib/speak-reply.mjs`): the answer will be heard, so it is written to be heard, in
+  the language the owner spoke, with no markdown.
+- A turn without `voice: true` is exactly what it was before: the same prompt, no `speaking`
+  state, and no `audio` key in its reply.
+
+**The states.** A turn goes `queued` (and `waking`, for an asleep session), then `running`,
+then `answered` or `failed`. A voice turn has one more, between `running` and `answered`:
+
+| state      | the turn                                                                         |
+|------------|----------------------------------------------------------------------------------|
+| `speaking` | is answered in words, and its clip is being made. `reply.text` is already there; `reply.audio` is not |
+| `answered` | has its words, and `reply.audio` is the clip, or `null` with `reply.audio_error` |
+
+`speaking` ends in `answered` either way: with a clip, or with `audio: null` and the code that
+says why (§7). The text is always there, so the app shows the bubble as soon as the turn is
+`speaking` and adds the player when it is `answered`. `speaking` lasts at most 270 seconds after
+the answer (the speaker's 180, the transcoder's 60, and 30 to spare). Past that the turn is
+`answered` with `speak_timeout`. A long-poll (`?wait=`) wakes on the change, like every other one.
+
+**Who speaks it, on the agent's machine.** The first of these that is there:
+
+1. **The owner's speak command**, the `speak_cmd` the Telegram channel uses, read from the same
+   config by the same loader. It is given the same 180 seconds and the same 50 MB, and it must
+   write Ogg/Opus, as it must for Telegram.
+2. **The built-in voice**, the Kokoro that reads replies aloud on the phone, with the same
+   voice: `af_heart` for English and `ef_dora` for Spanish, at speed 1.05.
+
+With neither, the turn is `answered` with `no_speaker`. What is spoken is the answer with its
+links taken out, as Telegram does it. The links stay in `reply.text`.
+
+**The clip** is AAC in an MP4 container (`.m4a`, `audio/mp4`), one channel. It is transcoded on
+the agent's machine: with `afconvert` on a Mac, otherwise with `ffmpeg`. A machine with neither
+answers `no_transcoder`. `duration_ms` is the length of the speech. A player may read the
+container as about 0.1 s longer, which is AAC's start-up padding. A clip is at most 50 MB.
+
+```json
+GET <base_url>/api/connect/turns/t_…?wait=25
+→ 200 { "turn": { "id": "t_…", "state": "answered", "created_at": "…",
+                  "reply": { "text": "Yes. The acme-web deploy finished at 09:12.", "created_at": "…",
+                             "audio": { "id": "au_…", "mime": "audio/mp4", "duration_ms": 2840, "bytes": 18211 } } } }
+```
+
+or, when it could not be spoken:
+
+```json
+"reply": { "text": "Yes. The acme-web deploy finished at 09:12.", "created_at": "…",
+           "audio": null, "audio_error": "speak_failed" }
+```
+
+**`GET /api/connect/audio/<id>`** serves the clip:
+
+```
+GET <base_url>/api/connect/audio/au_…
+Authorization: Bearer <token>
+Range: bytes=0-                                  (optional)
+→ 200  Content-Type: audio/mp4, Content-Length, Accept-Ranges: bytes, Cache-Control: private, no-store
+→ 206  with Content-Range: bytes 0-18210/18211, for a Range
+→ 416  with Content-Range: bytes */18211, for a range past the end
+```
+
+- The clip belongs to the token whose turn made it. Another token, even of the same app, gets
+  `404 audio_gone`, the very answer an unknown id gets.
+- It is kept for 24 hours, as a photo is, and deleted at expiry, when the token is revoked, or
+  when the app signs out. A revoked token is `401 auth_revoked` at once, and its clips are
+  already gone.
+- It is made and kept on the agent's machine only. Through a paired box (§6), the box carries
+  it and keeps no copy.
 
 ## 5. Signing out and revoking
 
@@ -238,7 +323,7 @@ runs decides**. The box carries requests and decides nothing.
   hash. `base_url` is `https://scratch…/host/billing-svc`.
 - **Every later request** arrives at the box as `/host/billing-svc/api/connect/…`. The box
   checks only that a token is present, then forwards ONE signed
-  `POST /api/connect/hop {method, path, query, body, bearer}` to `billing-svc`.
+  `POST /api/connect/hop {method, path, query, body, bearer, range}` to `billing-svc`.
   `billing-svc` checks the signature, then the bearer against its own store, then serves the
   route. The answer goes back to the app unchanged.
 - **The hop is one hop.** The forwarded path must be an app route on the receiving machine;
@@ -246,14 +331,24 @@ runs decides**. The box carries requests and decides nothing.
   with a pairing or on-behalf header of its own is refused. A token exchange under `/host/`
   is refused. The hop's timeout is 40 seconds, longer than a turn's 25-second long-poll.
 - **A photo or a voice note is checked for size at the box.** A photo over 6 MB decoded or a
-  body over 9 MB, and a note over 60 seconds or a body over a minute of WAV, are `413` at the
+  body over 9 MB, and a note over 600 seconds or a body over 19,204,096 bytes, are `413` at the
   box and never forwarded. The type is checked on the agent's machine, and its `415` comes back
   through the box unchanged. A note crosses the hop as base64 inside the JSON.
 - **The hop is sized for them.** A signed request is otherwise held to 1 MB. A hop from a
   pairing the machine holds may carry up to 9 MB, and the route's own cap still applies to the
   body inside it, so a turn that arrives by hop is still held to 32 KB. A photo's hop waits as
-  long as the phone's own forwarded photo does: 30 seconds plus one per 256 KB of base64. A
-  note's hop waits that long for its transfer, plus the time its hearing is given.
+  long as the phone's own forwarded photo does: 30 seconds plus one per 256 KB of base64.
+- **A note has a hop of its own**, `POST /api/connect/hop?for=hear`. It may carry 25,671,000
+  bytes, a ten-minute note as base64 plus room, and it carries `POST /api/connect/hear` and
+  nothing else: any other route inside it is `400 bad_request`. Every other signed request keeps
+  its cap. It waits for the note's transfer, plus the time its hearing is given (60 s, plus the
+  note's own length). For a ten-minute note that is 128 + 660 = 788 seconds, about 13 minutes.
+  That is the ceiling, not the expected time: on the machine this was built on, whisper.cpp
+  heard a ten-minute note in 15 seconds.
+- **A spoken answer's clip comes back through the hop.** `GET /api/connect/audio/<id>` is served
+  on the agent's machine, `Range` included, and its bytes cross back as base64 inside the JSON
+  with only their content headers. The box decodes them and answers the app with the same
+  status (`200`, `206` or `416`) and headers. It keeps no copy.
 - **A machine that does not answer** is `503 agent_offline`, which is retryable: the token
   stays good. A machine no longer paired is `410 agent_gone`.
 
@@ -276,12 +371,13 @@ prose:
 | status | code              | meaning                                             | the app should                       |
 |--------|-------------------|-----------------------------------------------------|--------------------------------------|
 | 400    | `invalid_grant`   | the code is wrong, used, expired or bound elsewhere | start the sign-in again              |
-| 400    | `bad_request`     | the request is malformed; more than 4 attachment ids; a `kind` other than `photo` | fix the request |
+| 400    | `bad_request`     | the request is malformed; more than 4 attachment ids; a `kind` other than `photo`; a `voice` that is not `true` or `false` | fix the request |
 | 401    | `auth_revoked`    | no token, or one that was revoked or idle 90 days   | drop the token and offer to connect  |
 | 403    | `bad_request`     | an identity header, or a hop that is not one hop    | nothing: this is never a normal call |
+| 404    | `audio_gone`      | an audio id that is unknown, another token's, past its 24 hours, or deleted | show the text; the clip is gone |
 | 410    | `agent_gone`      | the session, project or pairing no longer exists    | connect again and pick another       |
 | 410    | `attachment_expired` | an attachment id that is unknown, another token's, past its 24 hours, or deleted | upload the photo again |
-| 413    | `too_large`       | a body over its route's cap: 32 KB; a photo of 6 MB decoded or a 9 MB body; a note of 60 s | send less; `limit_bytes` is the cap |
+| 413    | `too_large`       | a body over its route's cap: 32 KB; a photo of 6 MB decoded or a 9 MB body; a note over 600 s or 19,204,096 bytes | send less; `limit_bytes` is the cap |
 | 415    | `bad_type`        | a photo that is not a JPEG, PNG, HEIC or WebP, or not what `mime` says; a note that is not 16 kHz mono 16-bit PCM WAV | send another encoding |
 | 429    | `rate_limited`    | too many requests or refused exchanges              | wait `retry_after_ms`                |
 | 501    | `not_implemented` | the route's handlers are not installed here         | say so; do not retry                 |
@@ -290,6 +386,19 @@ prose:
 
 A whisper.cpp run that fails on a machine that has one is `503 agent_offline`, retryable: it
 is a failure of that run, not of the note.
+
+A voice turn that was answered and could not be spoken is not an error status. It is
+`answered`, with its text, `reply.audio: null`, and `reply.audio_error` set to one of these:
+
+| `audio_error`     | meaning                                                                 |
+|-------------------|-------------------------------------------------------------------------|
+| `no_speaker`      | no speak command is set and the built-in voice is not installed         |
+| `speak_failed`    | the speaker exited with an error, wrote nothing, or wrote something that is not Ogg/Opus; or the transcoder failed |
+| `no_transcoder`   | the agent's machine has no `afconvert` (a Mac) and no `ffmpeg`          |
+| `audio_too_large` | the speaker's file, or the clip, is over 50 MB                           |
+| `speak_timeout`   | the speaker took over 180 s, the transcoder over 60 s, or the whole over 270 s |
+
+None of them is worth asking again for the same turn: the app shows the text.
 
 A turn that was accepted and then failed carries the same `code`, `message` and `retryable` in
 its `error`, with `code` `turn_failed`. `retryable` is `false` when sending the message again
@@ -458,7 +567,12 @@ machine the agent runs on.
 `./test/run.sh "connected apps: photos and voice notes"` runs
 `test/helpers/connect-media-check.mjs` the same way, `local` and then `pair`, over every route
 and error code in §4 and §7. Its whisper-cli is a stub that writes a marker word, so the rows can
-search every file afterwards for the word and for the audio's bytes. The per-turn `read` is
+search every file afterwards for the word and for the audio's bytes. Its notes are generated
+tones, a ten-minute one among them, never a recording. Then `voice` and `voice-pair` do the
+same for a spoken answer, on one machine and through a box. The speaker is a stub that writes a
+real one-second Ogg/Opus, and the built-in voice is a stub worker that writes a tone. The clip is
+made by the machine's real transcoder and read back by a real player (`ffprobe` or `afinfo`).
+Those two modes are skipped on a machine with no transcoder or no player. The per-turn `read` is
 checked in `"connected apps: turns queue and reply"`, which runs the real guard hook against the
 mark a photo turn writes.
 
@@ -611,8 +725,11 @@ and stays a need-you.
    `fleet-answer` still refuses to approve a permission dialog for an agent, as before. For this
    dialog it refuses every key to everyone (an agent, `--human-approved`, the phone): the general
    reader knows it as a sign-in prompt (`lib/permission-dialog.mjs`, exit 13), and its refusal, the
-   phone's card and the inbox's line all say it is answered at the desk or by this switch. Only the
-   dispatcher's own three steps below send it a key.
+   phone's card and the inbox's line all say it is answered at the desk or by this switch. That
+   includes the bottom of one the pane is too small to show whole, which is how a detached
+   session (80×24) draws it: read as a sign-in it cannot name, with no server and no callback,
+   and refused the same way. Only the dispatcher's own three steps below send it a key, and they
+   read the whole prompt, never the cut one.
 
 **Never blind.** The keys go the way `fleet-answer` sends them, to the session's own pane, and
 only after reading it:
@@ -629,7 +746,7 @@ why: `a prompt for mcp__acme_kb__complete_authentication`, `answered once`, `win
 `not this connection`.
 
 `./test/run.sh "the MCP sign-in prompt"` proves the detector against captures of the real
-dialog, at full width and at 56 columns, in both directions. `./test/run.sh "connected apps: MCP
+dialog, at full width, at 56 columns and cut off by a pane too small for it, in both directions. `./test/run.sh "connected apps: MCP
 re-auth"` runs the dialog in the scripted session against these cases:
 - the switch off;
 - the switch on, which goes through the expirable login;

@@ -18,6 +18,16 @@
 //   signin <token id> on|off                 the token's sign-in switch (docs/CONNECT.md §11), as the
 //                                            desk sets it; prints what setSigninSwitch answered
 //   tokens                                   the token rows as Settings lists them, as JSON
+//   step <token id> <client> <sock> <session> <server> <redirect> <fleet dir>
+//                                            a re-auth step already handed and started, as the
+//                                            dispatcher and the prompt hook leave it (§7, §11):
+//                                            the turn, its sign-in, its active entry, and the
+//                                            session's .app mark and .armed record; the turn id to
+//                                            stdout. For rows about the approver alone, with no
+//                                            session behind it to run the step's prompt.
+//   passes <turn id> <most> [gap ms]         the dispatcher's own passes (tick()), one at a time,
+//                                            until the turns log says that turn's prompt was
+//                                            approved: prints how many it took, or "none"
 // With GHOSTFLEET_TEST_AUDIT set, `serve` appends each audit row the turns module hands
 // fleet-serve's audit chain to that file, one JSON line each, so a row can read what it logged.
 import fs from 'node:fs';
@@ -116,7 +126,40 @@ switch (cmd) {
     }
     break;
   }
+  case 'step': {
+    const [tid, client, sock, session, server, redirect, fleetDir] = a;
+    const dir = path.join(turns.turnsDir(), tid), now = Date.now();
+    const id = `t_${now.toString(36).padStart(9, '0')}${crypto.randomBytes(8).toString('hex')}`;
+    const aid = `a_${crypto.randomBytes(16).toString('hex')}`;
+    fs.mkdirSync(path.join(turns.turnsDir(), 'active'), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, `${id}.auth.json`), JSON.stringify({ id: aid, server, expires: now + 600000 }) + '\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, token: tid, client, agent: { sock, session, profile: '' },
+      client_msg_id: `step-${now}`, text: 'a turn that needed a sign-in', context: null, state: 'queued', created: now,
+      created_at: new Date(now).toISOString(), auth_used: [aid], step: { auth: aid, server, at: now, redirect }, handed: now }) + '\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, `${id}.handed`), '', { mode: 0o600 });
+    fs.writeFileSync(path.join(turns.turnsDir(), 'active', id), tid + '\n', { mode: 0o600 });
+    const mark = path.join(fleetDir, `${sock}.${session}.app`);
+    fs.mkdirSync(fleetDir, { recursive: true });
+    fs.writeFileSync(mark, JSON.stringify({ client, turn: id, kind: 'auth', auth: aid, dir,
+      allow: { tools: [`mcp__${server}__complete_authentication`], deny: [], read: [], skills: [] } }) + '\n');
+    fs.writeFileSync(`${mark}.armed`, ['0', id, dir, `auth:${aid}`].join('\x1f') + '\n');
+    console.log(id);
+    break;
+  }
+  case 'passes': {
+    const [id, most, gap] = [a[0], Number(a[1]) || 1, Number(a[2]) || 0];
+    const log = path.join(turns.turnsDir(), 'log');
+    const said = () => { try { return fs.readFileSync(log, 'utf8').split('\n').some(l => l.includes(` turn=${id} `) && / approved .*'s sign-in prompt /.test(l)); } catch { return false; } };
+    let n = 0;
+    for (; n < most && !said(); n++) {
+      if (n && gap) await new Promise(r => setTimeout(r, gap));
+      await turns.tick();
+    }
+    console.log(said() ? String(n) : 'none');
+    break;
+  }
   default:
-    console.error('usage: connect-turns-driver.mjs serve|client|mint|revoke|seed|signin|tokens …');
+    console.error('usage: connect-turns-driver.mjs serve|client|mint|revoke|seed|signin|tokens|step|passes …');
     process.exit(2);
 }

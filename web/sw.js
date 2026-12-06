@@ -6,14 +6,12 @@
 //     fleet-serve is redeployed, never between one glance and the next, and it must
 //     paint on a train. Revalidated in the background so the next open is current.
 //
-//   /api/* — NETWORK FIRST, falling back to the last successful response. A stale
-//     grid with a timestamp beside it (the app's top bar draws that) beats an error page: the
-//     question this app answers is "is anything blocked on me", and the answer from
-//     ten minutes ago is still worth something. A stale answer presented as LIVE
-//     would be the lie, and that is the app's job to label, not this file's.
-//
-// Never caches a POST: /api/verb changes the fleet, and a replayed verb is a second
-// spawn or a second stop.
+//   /api/* — THE NETWORK'S, AND NOTHING OF IT IS KEPT. It used to be network first with the
+//     last good answer kept in Cache Storage as a fallback, a choice made before the app had a
+//     lock: every list, grid and transcript the phone had read sat there in plain text, readable
+//     on a locked phone until the next version. What survives a launch now is the last project
+//     list, sealed under a key only a live session is given (web/src/listcache.js); what an open
+//     screen keeps while the network is gone is kept in memory (web/ui usePoll), and says so.
 
 // BUMPED WHEN THE CLIENT CHANGES — v20 can send a photo: a camera beside the composer,
 // the original bytes up to the Mac, and the path it comes back with dropped into the box
@@ -83,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: 530cc5e38f2f
+// CLIENT-HASH: 1176410cba9e
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -602,7 +600,21 @@
 // v153 is v151 and v152: ghosts limited by memory and one that dies coming back (#254), and a server that offers Ghosts only.
 // v156 (Ghosts for companies' branch) is v153 and New ghost waiting on what the app says comes first (ghostGate): drawn blocked
 // with why and opening where that is done, and a refusal the app already said is not toasted again. Solo has no gate.
-const VERSION = 'ghostfleet-v156';
+// v138 paints the last list this phone saw right after the unlock (sealed, web/src/listcache.js) and
+// reads every row's sessions in the list's one read: an unbumped deploy keeps the grid-per-project start.
+// It also stops keeping /api answers in Cache Storage, and its activate is what deletes the copies
+// an older version left there.
+// v139 takes the floating Requests chip and assistant button off every page: both are rows in the
+// menu, the menu button counts what waits on the owner, and the lock shows the server's address
+// alone. A phone on v138 keeps the two over its lists and its chat; nothing it asks for changed.
+// v140 opens on a sea of fleets instead of the list of projects, and moves the accounts line into
+// the menu, an account's "!" on its button while no request waits; what Jarvis waits on a yes for
+// still opens there by itself. A phone on v139 still draws the list, from the same reads.
+// v157 is staging's v140 on top of v156: the sea of fleets, the menu's Requests, assistant and accounts
+// rows and the sealed list from staging; Ghosts, Ghosts-only and its gate from here. Ghosts-only keeps
+// none of the menu's assistant, Requests or accounts rows: it has none of those. A phone on either
+// runs the half it has until it is relaunched.
+const VERSION = 'ghostfleet-v157';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',
@@ -835,23 +847,8 @@ self.addEventListener('fetch', e => {
   if (req.headers.has('range') || url.pathname === '/api/shots/media' || url.pathname.includes('/fixtures/shots/')) return;
   const isApi = url.pathname.startsWith('/api/');
 
-  if (isApi) {
-    e.respondWith((async () => {
-      const c = await caches.open(VERSION);
-      try {
-        const fresh = await fetch(req);
-        // Only a real answer is worth keeping. Caching a 401 would hand the app a
-        // stale rejection every time it went offline.
-        if (fresh.ok) c.put(req, fresh.clone());
-        return fresh;
-      } catch (err) {
-        const hit = await c.match(req);
-        if (hit) return hit;
-        throw err;                                     // api.js turns this into an OfflineError
-      }
-    })());
-    return;
-  }
+  // Left to the browser: a failed fetch is api.js's OfflineError, as it always was underneath.
+  if (isApi) return;
 
   // A PLACE IN THE ADDRESS IS THE PAGE'S, NOT THE SERVER'S. The app keeps its place in the hash
   // (v103 and before: in the query, `?screen=session&p=…`, which a v103 tab can still reload on);

@@ -8,7 +8,12 @@
 //   below, foot(close)  under the project list, and the sidebar's last row
 //   topEnd(open)  the right end of the phone's top bar, before the needs-you badge
 //   banner        above the page, inside .main
-//   after         after .main: panels and launchers that float over the page
+//   after         after .main: the panels beside the page
+//   menuBadge     a count on the menu button: what waits on the owner behind it
+//   menuAlert     a warning that lives in the drawer (an account at its limit, accounts.jsx): the
+//                 same badge says "!" and its words are the button's name, while no count is there.
+//                 A count wins: it already says to open the menu, where the warning is written.
+//   live          controls for something going on, drawn over the top bar's wordmark
 //   class         extra classes on .app
 //   settings      the route `,` opens, the desk's settings key (keyboard.jsx); none, no key
 // `close` shuts the phone's drawer (a link inside it has been followed); `open` opens it.
@@ -197,7 +202,7 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
 // chat (the ghost's row is the top of the screen, ghosts.jsx), so its menu button opens this.
 export const MenuOpen = createContext(null);
 
-export function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, lean = false, class: extra = '', children }) {
+export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
@@ -205,8 +210,11 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, be
   return (
     <div class={`app${extra}`}>
       <div class="topbar">
-        <button class="icon-btn" aria-label={t('nav.menu')} onClick={open}><Icon name="menu" /></button>
-        <div class="brand"><Logo size={22} /><b>{name}</b></div>
+        <button class="icon-btn menu-btn" aria-label={menuBadge ? t('nav.menuWaiting', { n: menuBadge }) : menuAlert ? t('nav.menuAlert', { what: menuAlert }) : t('nav.menu')} onClick={open}>
+          <Icon name="menu" />{menuBadge ? <span class="badge bad menu-badge">{menuBadge > 9 ? '9+' : menuBadge}</span>
+            : menuAlert ? <span class="badge bad menu-badge" aria-hidden="true">!</span> : null}
+        </button>
+        <div class="topbar-mid"><div class="brand"><Logo size={22} /><b>{name}</b></div>{live}</div>
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
       {/* Always there, so its dark can fade out as the drawer slides away as well as in (ui.css). */}

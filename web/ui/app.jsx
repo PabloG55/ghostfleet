@@ -33,9 +33,9 @@ import { Queue } from './queue.jsx';
 import { Held } from './held.jsx';
 import { SignIns } from './sign-ins.jsx';
 import { Search } from './search.jsx';
-import { Assistant, HomeAgent, Launcher } from './assistant.jsx';
-import { AccountsLine } from './accounts.jsx';
-import { TaskRail, TaskChip } from './tasks.jsx';
+import { Assistant, AssistantLink, LiveControls } from './assistant.jsx';
+import { AccountsLine, useUsage, usageAlert } from './accounts.jsx';
+import { TaskRail, TaskChip, TaskLink, useWaiting } from './tasks.jsx';
 import { bind, unbind, useAgent } from './agent.js';
 import { go } from './history.js';
 import { Icon } from './icon.jsx';
@@ -149,14 +149,19 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   useEffect(() => keep('gfw.asOpen', asOpen), [asOpen]);
   const S = useAgent();
   const tasked = !only && (S.tasks.some(x => !x.hidden) || S.deciding.length > 0);
-  const rail = tasked && railOpen;
-  // On the home page the card is the assistant, so neither the panel nor its button is there:
-  // a card that talks and a button that opens a second place to talk read as two assistants.
-  // Going home closes the panel, and the card goes on with the same conversation (agent.js).
-  // The panel is not a page: opening and closing it never adds a history entry.
+  // Opened from the menu with nothing asked, the rail is there and says so; on its own it opens
+  // only once something is asked. Ghosts-only has neither the rail nor its row in the menu.
+  const [peek, setPeek] = useState(false);
+  const rail = !only && railOpen && (tasked || peek);
+  const waiting = useWaiting();
+  // The home page is the sea and nothing else (sea.jsx), so the assistant is there as it is on
+  // every other page: its row in the menu, and the panel it opens. The panel is not a page:
+  // opening and closing it never adds a history entry. Ghosts-only has no assistant: its page is
+  // a chat already, and a second place to talk reads as two assistants.
   const home = route.view === 'home';
-  const panel = asOpen && !home && !only;
-  useEffect(() => { if (home) setAsOpen(false); }, [home]);
+  const panel = asOpen && !only;
+  // What each Claude account has left: one read, for the line in the menu and the menu button's badge.
+  const usage = useUsage(fleet);
   // The assistant lives above the pages; it needs to know where the person is.
   bind({ go, me, projects: projects || [], route, fleet, app: name });
   useEffect(() => () => unbind(), []);
@@ -174,23 +179,34 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
-  else if (home) main = <Home projects={projects}><AccountsLine /><HomeAgent projects={projects} /></Home>;
+  else if (home) main = <Home projects={projects} hosts={hosts} />;
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
   else main = SCREENS[route.view](route, { projects });
+
+  const hideRail = () => { setRailOpen(false); setPeek(false); };
+  const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };
+  // The menu's row opens the panel on every page, the sea's included: there is no card on it.
+  const toAssistant = (close) => { close(); setAsOpen(o => !o); };
 
   return (
     // Ghosts-only is called Ghosts wherever the app says its name: the bar, the drawer, the tab.
     <Frame name={only ? 'Ghosts' : name} sub={only ? t('ghosts.tagline') : sub} route={route} projects={only ? [] : projects} hosts={hosts} settings="/settings" lean={only}
+           // Nothing of the assistant's or the rail's on Ghosts-only's bar: it has neither.
+           menuBadge={only ? null : waiting} live={only ? null : <LiveControls />}
            class={`${frame.class || ''}${panel ? ' with-as' : ''}${rail ? ' with-rail' : ''}${only ? ' ghosts-only' : ''}`}
            // Ghosts-only's drawer is its ghosts, New ghost and Settings (ghosts.jsx GhostsDrawer).
            nav={(close, open) => only ? <GhostsDrawer open={open} close={close} id={route.view === 'ghosts' ? route.id : null} /> : <>
+             <div class="as-row-nav"><AssistantLink open={panel} onClick={() => toAssistant(close)} /><LiveControls /></div>
+             <TaskLink open={rail} onClick={() => toggleRail(close)} />
              {VIEWS.filter(v => v.nav && offers(v.view)).map(v => (
                <NavLink key={v.view} to={`/${v.view}`} active={route.view === v.view || VIEWS.find(x => x.view === route.view)?.under === v.view} onClick={close}>
                  <Icon name={v.nav[0]} /> {t(v.nav[1])} {badges[v.view] ? <span class="badge warn">{badges[v.view]}</span> : null}
                </NavLink>
              ))}
              {extra?.nav && !only ? extra.nav(route, close) : null}
+             <AccountsLine u={usage} />
            </>}
+           menuAlert={only ? null : usageAlert(usage)}
            below={frame.below}
            foot={frame.foot || ((close) => only ? (
              // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
@@ -206,13 +222,10 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            topEnd={frame.topEnd}
            banner={frame.banner}
            after={<>
-             {rail ? <TaskRail projects={projects} onClose={() => setRailOpen(false)} /> : null}
+             {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
                ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={tasked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />
-               : <>{tasked && !rail ? <TaskChip floating onClick={() => setRailOpen(true)} /> : null}
-                   {/* Not over the Ghosts page either: it is a chat already, and a second assistant
-                       floating over its composer reads as two places to talk. */}
-                   {home || only || route.view === 'ghosts' ? null : <Launcher onOpen={() => setAsOpen(true)} />}</>}
+               : null}
            </>}>
       {main}
     </Frame>

@@ -7822,7 +7822,12 @@ if command -v node >/dev/null 2>&1; then
   # each capture's own, read from it by signinDialog above.
   #   BOTH LOCALES: a glyph in a C-locale regex is three bytes (CLAUDE.md), and "❯", "—", "╌" and
   # "│" are what this prompt is read by. The list rows name the captures that disagree.
-  sg_caps="claude-permission-mcp-signin-56col.txt claude-permission-mcp-signin-connector.txt claude-permission-mcp-signin-other.txt claude-permission-mcp-signin-yes.txt claude-permission-mcp-signin.txt"
+  #   AND CUT OFF BY THE PANE, which is how a detached session (80×24 until a client attaches) shows
+  # it. The cut captures used to read as no dialog at all, so fleet-answer sent Down and Enter, the
+  # keys that approve it. They are a sign-in too now, one with no server, tool or callback, since
+  # those are out of sight: nothing in any copy that leaves the detector comes from the pane, which
+  # may still show part of the callback (at 80 and 220 columns, and all of it at 30x50).
+  sg_caps="claude-permission-mcp-signin-56col.txt claude-permission-mcp-signin-connector.txt claude-permission-mcp-signin-cut-220x24.txt claude-permission-mcp-signin-cut-30x24.txt claude-permission-mcp-signin-cut-56x24.txt claude-permission-mcp-signin-cut-80x24.txt claude-permission-mcp-signin-grown-100x33-yes.txt claude-permission-mcp-signin-grown-100x33.txt claude-permission-mcp-signin-grown-100x36.txt claude-permission-mcp-signin-grown-100x44.txt claude-permission-mcp-signin-grown-220x30.txt claude-permission-mcp-signin-other.txt claude-permission-mcp-signin-short-30x50.txt claude-permission-mcp-signin-yes.txt claude-permission-mcp-signin.txt"
   sgj() { LC_ALL="$1" node "$PD" --fingerprint < "$ROOT/test/fixtures/$2" 2>/dev/null \
             | jq -r 'if . == null then "null" else [.kind, ((.signin // false) | tostring), ([.options[] | "\(.n)=\(.label)"] | join(",")), .server, .command] | join("|") end' 2>/dev/null; }
   sgu="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
@@ -7837,6 +7842,15 @@ if command -v node >/dev/null 2>&1; then
     is "...and there were captures to ask"       "1" "$([ "$sgn" -ge 100 ] && echo 1 || echo 0)"
     sgbad=''; sgleak=''
     for f in $sg_caps; do
+      case "$f" in *-cut-*|*-short-*)
+        sum="$(sgj "$loc" "$f")"; ask="$(LC_ALL="$loc" node "$PD" --ask < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+        out="$(LC_ALL="$loc" node "$PD" --text 1 < "$ROOT/test/fixtures/$f" 2>/dev/null)"
+        case "$sum" in "permission|true|=No,=Yes||") ;; *) sgbad="$sgbad $f:summary" ;; esac
+        case "$ask" in "permission · an MCP server's sign-in, too big for the pane to show whole so its server is not read, answered only by the owner at the desk") ;; *) sgbad="$sgbad $f:ask" ;; esac
+        case "$out" in *"which server, and the callback it was given, are not read."*'Settings → Connected apps → "Approve its sign-in prompt".') ;; *) sgbad="$sgbad $f:printout" ;; esac
+        case "$sum$ask$out" in *code=*|*state=*|*callback_url*|*localhost*|*06ad2fd1*|*vNp57SqW*|*acme_stub*) sgleak="$sgleak $f" ;; esac
+        continue ;;
+      esac
       cb="$(sdk "$f" callback)"; c="$(sed -nE 's/.*[?&]code=([^&]*).*/\1/p' <<< "$cb")"; s="$(sed -nE 's/.*[?&]state=([^&]*).*/\1/p' <<< "$cb")"
       sum="$(sgj "$loc" "$f")"; ask="$(LC_ALL="$loc" node "$PD" --ask < "$ROOT/test/fixtures/$f" 2>/dev/null)"
       out="$(LC_ALL="$loc" node "$PD" --text 1 < "$ROOT/test/fixtures/$f" 2>/dev/null)"
@@ -7849,6 +7863,16 @@ if command -v node >/dev/null 2>&1; then
     is "$loc: each is a permission prompt, No and Yes with no number, its server, its redacted callback" "" "$sgbad"
     is "...and no code or state of theirs in the JSON, the ask line or the printout" "" "$sgleak"
   done
+  # The other direction of the cut rows' leak check: those panes DO carry the callback, so a reading
+  # that quoted the pane would be caught by it, and the empty list above is the reading's own doing.
+  sgv=0; for f in cut-80x24 cut-220x24 short-30x50; do
+    grep -q 'code=code_06ad' "$ROOT/test/fixtures/claude-permission-mcp-signin-$f.txt" && grep -q 'state=vNp57SqW' "$ROOT/test/fixtures/claude-permission-mcp-signin-$f.txt" && sgv=$((sgv + 1))
+  done
+  is "...and three of the cut captures do show a code and a state on the pane" "3" "$sgv"
+  # The phone drew the shortened heading's form as a menu, two number keys the prompt ignores.
+  is "30x50, the heading shortened: a sign-in to the phone, not a menu of 1=No and 2=Yes" "permission|true|=No,=Yes|true" \
+     "$(node "$PD" --fingerprint < "$ROOT/test/fixtures/claude-permission-mcp-signin-short-30x50.txt" 2>/dev/null \
+        | jq -r '[.kind, ((.signin // false) | tostring), ([.options[] | "\(.n)=\(.label)"] | join(",")), ((.cut // false) | tostring)] | join("|")' 2>/dev/null)"
   # The highlight is not a different prompt, another server is, and so is another sign-in to the same one.
   sgf() { node "$PD" --fingerprint < "$ROOT/test/fixtures/$1" 2>/dev/null | jq -r '.fingerprint' 2>/dev/null; }
   is "the phone's fingerprint: the same with Yes highlighted" "$(sgf claude-permission-mcp-signin.txt)" "$(sgf claude-permission-mcp-signin-yes.txt)"
@@ -7856,8 +7880,274 @@ if command -v node >/dev/null 2>&1; then
   sed 's/code_1220a5/code_9990a5/' "$ROOT/test/fixtures/claude-permission-mcp-signin.txt" > "$PQ"
   is "...and another for another callback to the same one" "no" "$([ "$(sgf claude-permission-mcp-signin.txt)" = "$(node "$PD" --fingerprint < "$PQ" 2>/dev/null | jq -r .fingerprint)" ] && echo yes || echo no)"
   rm -f "$PQ"
+
+  # CUT TO FIT THE PANE. Claude Code 2.1.336 on the alternate screen, with a 140-character
+  # callback: a pane too short for the dialog loses lines from the TOP and says how many with
+  # "↑ N more lines", and a pane too narrow for the heading shortens it. Captured from one prompt
+  # in a detached scratch session (the callback since replaced by a made-up one of the same
+  # length, so every line still wraps where it did), at tmux's detached default and the widths
+  # around it, then at the size the approver grows each of them to. The cut ones must stay
+  # UNREAD: what is gone is the tool's name and "callback_url:", and nothing may be answered
+  # without them. signinCut only says how much is missing.
+  scut() { node --input-type=module -e "import { signinCut } from '$PD'; import fs from 'node:fs';
+    process.stdout.write(JSON.stringify(signinCut(fs.readFileSync(0, 'utf8'))))" < "$ROOT/test/fixtures/$1" 2>/dev/null; }
+  SGCB='http://localhost:53063/callback?code=code_06ad2fd1d6afdc82ec5e21480975b5c7a294b0cbf60bbfcf&state=vNp57SqW-8LTo92P_eUCsZiAdMvKU9E9UDHCZGpSvjU'
+  for c in 80x24:5 56x24:8 220x24:2 30x24:16; do
+    is "cut at ${c%:*}: not read as the prompt"        "null" "$(sdk "claude-permission-mcp-signin-cut-${c%:*}.txt" tool)"
+    is "...but seen as one cut off, ${c#*:} lines out of sight" "{\"hidden\":${c#*:}}" "$(scut "claude-permission-mcp-signin-cut-${c%:*}.txt")"
+  done
+  is "30x50, whole but the heading shortened: not read" "null" "$(sdk claude-permission-mcp-signin-short-30x50.txt tool)"
+  is "...seen as shortened"                     '{"hidden":0,"short":true}' "$(scut claude-permission-mcp-signin-short-30x50.txt)"
+  # The sizes the approver grows those to: rows plus what was hidden plus 4, at least 100 columns.
+  for g in 100x33 100x36 220x30 100x44; do
+    is "grown to $g: the tool"                  "mcp__acme_stub__complete_authentication" "$(sdk "claude-permission-mcp-signin-grown-$g.txt" tool)"
+    is "...the callback, whole"                 "$SGCB" "$(sdk "claude-permission-mcp-signin-grown-$g.txt" callback)"
+    is "...and nothing cut"                     "null" "$(scut "claude-permission-mcp-signin-grown-$g.txt")"
+  done
+  is "grown, on Yes: the same fingerprint"      "Yes|$(sdk claude-permission-mcp-signin-grown-100x33.txt fingerprint)" \
+     "$(sdk claude-permission-mcp-signin-grown-100x33-yes.txt choice)|$(sdk claude-permission-mcp-signin-grown-100x33-yes.txt fingerprint)"
+  # And the other direction: a cut-off sign-in is all it ever sees, not any dialog that scrolled.
+  sct=''
+  for f in "$ROOT"/test/fixtures/*.txt; do
+    case "${f##*/}" in claude-permission-mcp-signin-cut-*|claude-permission-mcp-signin-short-*) continue ;; esac
+    [ "$(scut "${f##*/}")" = null ] || sct="$sct ${f##*/}"
+  done
+  is "no other capture reads as a cut-off prompt" "" "$sct"
 else
   skip "MCP sign-in prompt detector" "node missing"
+fi
+
+# ── the sign-in prompt in a pane too small for it ──────────────────────────────────────────
+# Claude Code fits its dialog to the pane, so at tmux's detached default of 80×24 the approver
+# was shown the BOTTOM of the sign-in prompt, never the tool's name or "callback_url:" above it,
+# and a re-auth step with the switch on waited 37 s, then 3 min, until somebody opened the
+# session and the redraw at the larger size was read at once (the group above holds the real
+# captures). lib/connect-approve.mjs now grows a window nobody can see, reads the prompt whole
+# with the same checks, and puts the window back, size and automatic sizing, even when the
+# process doing it dies in between.
+#   The pane is a program that fits the dialog the way those captures show it (below) and
+# redraws on a resize, as Claude Code does. The step is laid down as the dispatcher and the
+# prompt hook leave one (connect-turns-driver.mjs `step`), and the passes are the dispatcher's
+# own tick(), counted: a pass is what the promise of "about a second" is made of, so the rows
+# count passes, not seconds. Each size in both locales, because the approver's reads of tmux
+# (list-clients, list-windows, display-message) are -F records, and a C-locale client is where
+# those stop splitting (CLAUDE.md).
+group "the sign-in prompt in a pane too small for it: grown, read, approved, put back"
+SGU="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && [ -n "$SGU" ] \
+   && SG0="$(mktemp -d "$TEST_RUNS.$$.sgfit.XXXXXX")" && [ -d "$SG0" ]; then
+  SG="$(cd "$SG0" && pwd -P)"
+  SGH="$SG/home"; SGF="$SGH/.claude-personal/fleet"; SGN="$(command -v node)"
+  mkdir -p "$SGF" "$SGH/.config/ghostfleet" "$SGH/acme-web"
+  printf 'acme-web\t%s\tpersonal\n' "$SGH/acme-web" > "$SGH/.config/ghostfleet/projects"
+  cat > "$SG/dialog.mjs" <<'DIALOG'
+// The sign-in prompt as Claude Code 2.1.336 fits it to its pane, on the alternate screen like
+// Claude Code: the dialog gets the pane's height less 7 rows; when it needs more, lines go from
+// the TOP and " ↑ N more lines" sits between Yes and "Esc to cancel"; a heading wider than the
+// pane is shortened in the middle. Redrawn on every resize unless <dir>/noredraw exists. Down and
+// Up move the highlight, Enter takes it, Escape declines; the answer lands in <dir>/said.
+//
+// NODE, LIKE CLAUDE CODE, AND NOT A SHELL SCRIPT. The first fake was bash 3.2, whose WINCH trap
+// runs inside the `read` it interrupts, and that read could come back empty and take the first
+// byte of the next key with it: a Down sent just after the window grew arrived as `[` and `B`,
+// two keys of no meaning, so the highlight never moved (2 runs in 10), and once the empty read
+// itself was taken for Enter. Claude Code reads its keys raw and loses none to a resize; a fake
+// that does is testing itself.
+import fs from 'node:fs';
+const [srv, cb, D] = process.argv.slice(2);
+let sel = 'No', said = '';
+function draw() {
+  const rows = process.stdout.rows || 24, cols = process.stdout.columns || 80, area = rows - 7;
+  const L = ['─'.repeat(cols), ' Tool use',
+    srv.length + 39 < cols ? ` ${srv} — Complete Authentication Tool: (MCP)` : ` ${srv} — Complete … (MCP)`,
+    '╌'.repeat(cols), ' callback_url:'];
+  for (let i = 0; i < cb.length; i += cols - 6) L.push(`   │ ${cb.slice(i, i + cols - 6)}`);
+  L.push('╌'.repeat(cols), ` About the ${srv} — Complete Authentication Tool:`, ' │ Complete an in-progress OAuth flow.',
+    ' (ctrl+o to expand description)', '', ' │ Claude submitted this URL.', '', ' Do you want to proceed?',
+    ...(sel === 'No' ? [' ❯ No', '   Yes'] : ['   No', ' ❯ Yes']));
+  const hid = Math.max(0, L.length + 2 - area);
+  let o = '\x1b[2J\x1b[H';
+  if (!hid) {
+    let pad = area - L.length - 2;
+    if (pad > 0) { o += `⏺ Calling ${srv}…\r\n`; pad--; }
+    o += '\r\n'.repeat(Math.max(0, pad));
+  }
+  o += L.slice(hid).map(l => l + '\r\n').join('') + (hid ? ` ↑ ${hid} more lines\r\n` : '\r\n');
+  o += ` Esc to cancel · Tab to amend\r\n${'─'.repeat(cols - 18)} acme-web/master ─`;
+  process.stdout.write(o);
+}
+function answer(w) {
+  said = w; fs.writeFileSync(`${D}/said`, w + '\n');
+  process.stdin.pause();
+  process.stdout.write(`\x1b[2J\x1b[H⏺ ${w}\r\n`);
+  setTimeout(() => {}, 600000);
+}
+process.stdout.write('\x1b[?1049h');
+process.stdout.on('resize', () => { if (!said && !fs.existsSync(`${D}/noredraw`)) draw(); });
+process.stdin.setRawMode(true);
+process.stdin.on('data', b => {
+  const k = b.toString('latin1');
+  for (let i = 0; i < k.length && !said;) {
+    const t = k.slice(i, i + 3);
+    if (t === '\x1b[B' || t === '\x1bOB') { sel = 'Yes'; draw(); i += 3; }
+    else if (t === '\x1b[A' || t === '\x1bOA') { sel = 'No'; draw(); i += 3; }
+    else if (k[i] === '\r' || k[i] === '\n') { answer(sel === 'Yes' ? 'yes' : 'no'); i++; }
+    else if (k[i] === '\x1b') { answer('esc'); i++; }
+    else i++;
+  }
+});
+draw();
+DIALOG
+
+  SGL=C        # the dispatcher's locale, per leg
+  SGD() { env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT \
+              -u XDG_CONFIG_HOME -u LANG -u LC_CTYPE HOME="$SGH" GHOSTFLEET_CONNECT_DIR="$SG/connect" LC_ALL="$SGL" \
+              node "$ROOT/test/helpers/connect-turns-driver.mjs" "$@"; }
+  # The same, as the process itself, for a run in the background whose $! must be the approver
+  # (a function run with & is a subshell, and killing that leaves node running).
+  SGX() { exec env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT \
+              -u XDG_CONFIG_HOME -u LANG -u LC_CTYPE HOME="$SGH" GHOSTFLEET_CONNECT_DIR="$SG/connect" LC_ALL="$SGL" \
+              node "$ROOT/test/helpers/connect-turns-driver.mjs" "$@"; }
+  SGT() { tmux -u -L cf-personal-acme-web "$@"; }
+  SGO() { tmux -L sg-desk -f /dev/null "$@"; }
+  SGCB='http://localhost:47123/callback?code=c_fixture_8d3f0a6b2e914c7d5a1f6e0b9c2d4a7e3b5f1c8d0e6a2b4f&state=st_fixture_Q2xvc2VkLWxvb3AtZml4dHVyZS1zdGF0ZQ'
+  SGLOG="$SG/connect/turns/log"
+  sgwait() { local i; for i in $(seq 1 40); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+  sgsize() { SGT display-message -p -t master '#{window_width}x#{window_height}' 2>/dev/null; }
+  sgmode() { SGT show-options -w -v -t master window-size 2>/dev/null; }
+  sggrown() { ls "$SG"/connect/turns/*/*.grown 2>/dev/null | grep -c . || true; }
+  # Log lines since the last sgmark, that contain $1. `|| true`: none is an answer, not an error.
+  sgmark() { SGM="$(wc -l < "$SGLOG" 2>/dev/null || echo 0)"; }
+  since()  { tail -n +"$((SGM + 1))" "$SGLOG" 2>/dev/null | grep -c -- "$1" || true; }
+  # A session at that size showing the prompt, and a step for it; the last step's turn is ended
+  # first, so there is one step out on this agent as there is in a fleet.
+  fresh() {
+    SGO kill-server 2>/dev/null; SGT kill-server 2>/dev/null
+    rm -f "$SG/said" "$SG/noredraw" "$SG"/connect/turns/active/t_*
+    SGT new-session -d -s master -x "${1%x*}" -y "${1#*x}" -c "$SGH/acme-web" "'$SGN' '$SG/dialog.mjs' acme_stub '$SGCB' '$SG'" 2>/dev/null
+    sgwait 'grep -q "Do you want to proceed?" <<< "$(SGT capture-pane -p -t master 2>/dev/null)"'
+    T="$(SGD step "$TK" acme-app cf-personal-acme-web master acme_stub "$SGCB" "$SGF")"; sgmark
+  }
+  # A person looking: a client in another tmux's pane, on that session (or on $1).
+  desk() {
+    SGO new-session -d -s desk -x "${2:-80}" -y "${3:-24}" \
+      "exec env -u TMUX TMUX_TMPDIR='$TMUX_TMPDIR' tmux -L cf-personal-acme-web attach -t ${1:-master}" 2>/dev/null
+    sgwait '[ "$(SGT list-clients -F "#{client_name}" 2>/dev/null | grep -c .)" -ge 1 ]'
+  }
+  # The person leaves: their tmux goes, and the session's server has let go of the client.
+  nodesk() { SGO kill-server 2>/dev/null; sgwait '[ "$(SGT list-clients -F "#{client_name}" 2>/dev/null | grep -c .)" -eq 0 ]'; }
+  said() { sgwait '[ -s "$SG/said" ]'; cat "$SG/said" 2>/dev/null; }
+  # Within three passes; when not, the approver's last word on the step, so a red row says why.
+  why() { grep "turn=$T " "$SGLOG" 2>/dev/null | sed -n 's/.*left alone: //p' | paste -sd '>' -; }
+  within3() { case "$1" in [123]) echo yes ;; *) echo "no: $1, $(why)" ;; esac; }
+
+  SGD client acme-app "Acme App" 'mcp__acme_stub__*'
+  TK="$(SGD mint acme-app cf-personal-acme-web master personal "$SG/tok")"
+  SGD signin "$TK" on > /dev/null
+
+  for SGL in C "$SGU"; do
+    lc="$([ "$SGL" = C ] && echo 'C locale' || echo UTF-8)"
+    # The prompt cut off: grown, read whole, approved, put back, in one pass. Exactly one grow
+    # line each: two would mean the first grown read failed and a second pass had to try again.
+    for sz in 80x24 56x24 220x24; do
+      fresh "$sz"
+      n="$(SGD passes "$T" 10 300)"
+      is "$lc, $sz: approved within 3 passes of the prompt appearing" "yes" "$(within3 "$n")"
+      is "...the pane took it as Yes"            "yes" "$(said)"
+      is "...after growing the window, one line"  "1" "$(since "turn=$T token=$TK sign-in prompt cut off at $sz")"
+      is "...then put back: $sz, sized by its clients again, logged, no marker left" "$sz||1|0" \
+         "$(sgsize)|$(sgmode)|$(since "window @0 put back to $sz, window-size inherited")|$(sggrown)"
+    done
+    # Whole already: nothing to grow.
+    fresh 220x40
+    n="$(SGD passes "$T" 10 300)"
+    is "$lc, 220x40, a prompt that fits: approved in one pass, the window not touched" "1|yes|0|220x40|" \
+       "$n|$(said)|$(since 'cut off at')|$(sgsize)|$(sgmode)"
+
+    # SOMEBODY IS LOOKING: the window is theirs. A client on the session itself, then one on a
+    # session GROUPED with it, which shows the same windows; in neither case is anything resized,
+    # and the step waits for the person, saying why.
+    fresh 80x24; desk; was="$(sgsize)"
+    n="$(SGD passes "$T" 3 300)"
+    is "$lc, a client on the session: not grown, not approved" "none|$was|0|0" "$n|$(sgsize)|$(since 'cut off at')|$(sggrown)"
+    is "...and the log says the prompt does not fit the pane" "1" "$(since "turn=$T token=$TK sign-in prompt left alone: the prompt does not fit the pane")"
+    nodesk; SGT new-session -d -t master -s viewer 2>/dev/null; desk viewer; was="$(sgsize)"; sgmark
+    n="$(SGD passes "$T" 3 300)"
+    is "$lc, a client on a grouped session: not grown either" "none|$was|0|1" \
+       "$n|$(sgsize)|$(since 'cut off at')|$(since 'left alone: the prompt does not fit the pane')"
+    # Nobody left (the grouped session stays, with no client): the next pass takes it.
+    nodesk; sgmark
+    n="$(SGD passes "$T" 3 300)"
+    is "...and once nobody is looking, the next pass grows it and approves" "1|yes" "$n|$(said)$([ "$n" = 1 ] || echo ", $(why)")"
+
+    # KILLED BETWEEN THE RESIZE AND THE RESTORE. The pane does not redraw here, so the approver
+    # sits in its grown read; it is killed there, by pid, and reaped (a zombie still answers
+    # kill -0). The switch is then turned off, so the next pass has nothing to approve and only
+    # its sweep of markers can put the window back.
+    fresh 80x24; : > "$SG/noredraw"
+    SGX passes "$T" 1 > /dev/null 2>&1 & SGP=$!
+    sgwait '[ "$(sggrown)" -ge 1 ] && [ "$(sgsize)" != 80x24 ]'
+    kill -9 "$SGP" 2>/dev/null; wait "$SGP" 2>/dev/null
+    is "$lc, an approver killed mid-read leaves the window grown, fixed in size, and its marker" "100x30|manual|1|dead" \
+       "$(sgsize)|$(sgmode)|$(sggrown)|$(kill -0 "$SGP" 2>/dev/null && echo alive || echo dead)"
+    SGD signin "$TK" off > /dev/null; sgmark
+    SGD passes "$T" 1 > /dev/null
+    is "...the next pass puts it back: 80x24, sized by its clients, logged once, marker gone" "80x24||1|0" \
+       "$(sgsize)|$(sgmode)|$(since "turn=$T token=$TK window @0 put back to 80x24, window-size inherited")|$(sggrown)"
+    desk master 120 30
+    is "...so a client that opens it sizes it again" "120" "$(sgsize | cut -dx -f1)"
+    nodesk
+    SGD signin "$TK" on > /dev/null
+  done
+
+  # EVERY REASON IS LOGGED, ONCE PER CHANGE, the expected ones too. The three that were kept out
+  # of the log (off, step not started, no sign-in prompt) are the ones that held through the
+  # 37 s and the 3 min, and a log without them could not say which, nor whether a pass ran.
+  SGL="$SGU"; fresh 80x24; SGT send-keys -t master Escape 2>/dev/null
+  sgwait '[ -s "$SG/said" ]'; sgmark
+  SGD passes "$T" 2 > /dev/null
+  is "a step with no prompt on its pane: logged, once over two passes" "1" "$(since "turn=$T token=$TK sign-in prompt left alone: no sign-in prompt")"
+  mv "$SGF/cf-personal-acme-web.master.app.armed" "$SG/armed"; sgmark
+  SGD passes "$T" 2 > /dev/null
+  is "...one whose prompt hook has not run: logged, once"         "1" "$(since "turn=$T token=$TK sign-in prompt left alone: step not started")"
+  SGD signin "$TK" off > /dev/null; sgmark
+  SGD passes "$T" 2 > /dev/null
+  is "...the switch off: logged, once"                           "1" "$(since "turn=$T token=$TK sign-in prompt left alone: off")"
+  SGD signin "$TK" on > /dev/null; mv "$SG/armed" "$SGF/cf-personal-acme-web.master.app.armed"
+
+  # A window with sizing of its own gets that back, not the default.
+  fresh 80x24; SGT set-option -w -t master window-size smallest 2>/dev/null
+  n="$(SGD passes "$T" 10 300)"
+  is "a window set to size by its smallest client gets that back" "yes|80x24|smallest" \
+     "$(within3 "$n")|$(sgsize)|$(sgmode)"
+  # ANOTHER PASS IS IN ITS GROWN READ: the window is grown already, so the prompt reads WHOLE
+  # here, and its marker is young and its pid alive. This pass neither answers that prompt nor
+  # puts the window back from under it. Two dispatchers once did both: one grew the window, the
+  # other read the whole prompt and pressed Down, the first put the window back, and the step's
+  # one answer was spent on a prompt nobody approved.
+  fresh 80x24; SGT resize-window -t master -x 100 -y 33 2>/dev/null
+  sgwait 'grep -q "Tool use" <<< "$(SGT capture-pane -p -t master 2>/dev/null)"'
+  printf '{"turn":"%s","token":"%s","sock":"cf-personal-acme-web","session":"master","created":0,"window":"@0","cols":80,"rows":24,"mode":"","pid":%s,"at":%s}\n' \
+    "$T" "$TK" "$$" "$(($(date +%s) * 1000))" > "$SG/connect/turns/$TK/$T.grown"
+  n="$(SGD passes "$T" 2 300)"
+  is "a prompt another live pass grew: not answered, its marker kept, its window left grown" "none||1|0|100x33" \
+     "$n|$(cat "$SG/said" 2>/dev/null)|$(sggrown)|$(since 'put back')|$(sgsize)"
+  is "...and the log says so, once" "1" "$(since "turn=$T token=$TK sign-in prompt left alone: another pass is reading the prompt")"
+  rm -f "$SG/connect/turns/$TK/$T.grown"
+
+  # A prompt that still does not read whole when grown is left alone, twice at most, and the
+  # window put back each time: nothing is answered from a pane that was not read whole.
+  fresh 80x24; : > "$SG/noredraw"
+  n="$(SGD passes "$T" 3 300)"
+  is "a grown pane that never reads whole: not approved, the window put back each time" "none|80x24||2|0" \
+     "$n|$(sgsize)|$(sgmode)|$(since 'put back to 80x24')|$(sggrown)"
+  is "...and the log says so"                   "1" "$(since 'left alone: the prompt did not read whole when grown')"
+  is "no callback, code or pane text in the log" "0" "$(grep -c 'c_fixture\|st_fixture\|callback\|Do you want' "$SGLOG" 2>/dev/null || true)"
+
+  SGO kill-server 2>/dev/null; SGT kill-server 2>/dev/null
+  rm -rf "${SG0:?}"
+else
+  skip "the sign-in prompt in a pane too small for it" "tmux or node missing, no UTF-8 locale, or mktemp not available"
 fi
 
 # ── claude's question picker (AskUserQuestion) ──────────────────────────────
@@ -8045,6 +8335,41 @@ SH
   # The other direction: this replay does see a key when one is sent, so the 0s above are a count.
   tmux -L cfansdlg send-keys -t s1 x
   is "...and the pane does report a key that reaches it" "1" "$(sleep 0.3; fa_keyed s1)"
+  # CUT OFF BY THE PANE, at the size it was captured at. A detached session is 80×24 until a client
+  # attaches, and the top of this prompt does not fit: the tool's name and "callback_url:" are what is
+  # dropped, so fleet-answer used to find no dialog and pass --check (rc 0) and the keys that approve.
+  # Drawn with its trailing newline dropped, so a capture as tall as the pane does not scroll its own
+  # top line away. Both locales, since the glyphs the cut form is read by are multi-byte.
+  cat > "$FA/onekeyfit.sh" <<'SH'
+#!/usr/bin/env bash
+clear; printf '%s' "$(cat "$1")"; IFS= read -rsn1 k; clear; printf 'A KEY ARRIVED\n'; sleep 600
+SH
+  chmod +x "$FA/onekeyfit.sh"
+  fau="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
+  [ -n "$fau" ] || skip "the cut sign-in prompt in a UTF-8 locale" "a UTF-8 locale is not available here"
+  fa_cut() { tmux -L cfansdlg kill-session -t "$1" 2>/dev/null
+    tmux -L cfansdlg new-session -d -s "$1" -x "$3" -y "$4" "$FA/onekeyfit.sh $ROOT/test/fixtures/$2" 2>/dev/null
+    local i=0; while [ "$i" -lt 60 ] && ! grep -q 'Esc to cancel' <<< "$(tmux -L cfansdlg capture-pane -p -t "$1" 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done; sleep 0.2; }
+  for loc in C $fau; do
+    fcrc=''; fcsent=''
+    for c in cut-80x24:80:24 cut-56x24:56:24 cut-220x24:220:24 short-30x50:30:50; do
+      IFS=: read -r cf cw chh <<< "$c"
+      fa_cut c1 "claude-permission-mcp-signin-$cf.txt" "$cw" "$chh"
+      fcrc="$fcrc $cf:$(LC_ALL="$loc" TMUX= "$ROOT/bin/fleet-answer" -s cfansdlg --check c1 --key Down >/dev/null 2>&1; echo $?)"
+      fcrc="$fcrc,$(LC_ALL="$loc" TMUX= "$ROOT/bin/fleet-answer" -s cfansdlg c1 --key Escape >/dev/null 2>&1; echo $?)"
+      sleep 0.3; [ "$(fa_keyed c1)" = 0 ] || fcsent="$fcsent $cf"
+    done
+    is "$loc: cut off by the pane, --check --key Down and --key Escape are refused (rc 3 each)" \
+       " cut-80x24:3,3 cut-56x24:3,3 cut-220x24:3,3 short-30x50:3,3" "$fcrc"
+    is "...and not one key reached those panes"  "" "$fcsent"
+  done
+  fa_cut c2 claude-permission-mcp-signin-cut-80x24.txt 80 24
+  out="$(fa c2 --key Down --key Enter)"
+  is "at 80×24, Down then Enter: refused as a sign-in prompt" "1" \
+     "$([ "$(grep -c "showing an MCP server's SIGN-IN prompt" <<< "$out" || true)" -ge 1 ] && grep -q 'rc=3' <<< "$out" && echo 1 || echo 0)"
+  is "...saying it is cut off, and quoting none of the callback the pane still shows" "1 0" \
+     "$([ "$(grep -c 'cut off by the pane, 5 lines out of sight above it' <<< "$out" || true)" -ge 1 ] && echo 1 || echo 0) $(grep -cE 'code=|state=|06ad2fd1|vNp57SqW' <<< "$out" || true)"
+  is "...and nothing reached it"               "0" "$(sleep 0.3; fa_keyed c2)"
   tmux -L cfansdlg kill-server 2>/dev/null
   rm -rf "$FA"
 else
@@ -8257,8 +8582,10 @@ if command -v node >/dev/null 2>&1; then
   is "the handoff carries owner and nudge, nothing else" "owner nudge - -" \
      "$(for i in 1-a 1-b 1-c 1-d; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
   # the phone's daemon is the door that passes it, for every verb it runs; an automation goes
-  # through the same function with nobody there, and it is the one caller that does not pass it
-  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation" "yes" "$(grep -qF 'callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
+  # through the same function with nobody there, and so does a lead session on a paired machine
+  # (client.agent): neither is the owner typing, so those two are the callers that do not pass it
+  # (pair-tools-check shows the mark absent from a send that crossed)
+  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation or another machine's session" "yes" "$(grep -qF 'callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
   rm -rf "${MO:?}"
 else
   skip "fleet_send owner mark" "node missing"
@@ -24828,6 +25155,39 @@ else
   skip "an asleep session woken from the phone, through a pairing" "node missing"
 fi
 
+# THE PHONE'S START, TIMED, AND THE LOCK AROUND IT (test/helpers/startup-check.mjs: two real daemons
+# paired the way a phone reaches a machine through another, real tmux fleets under this run's
+# $TMUX_TMPDIR, a real passkey in headless Chrome, and a proxy in front of the phone's daemon that
+# holds one kind of read on demand). It was slow to open because the list was a read of the projects
+# and then a grid read per project on the paired machine, six at a time, waited on to the last; the
+# first list after an unlock is the slowest read there is; and every list read ran fleet-agent seven
+# times, synchronously, because its minute-long cache was made anew by each request. Rows: with grid
+# reads held 6 s the list paints within 3 s of the unlock, and no grid read precedes it; three list
+# reads run fleet-agent four times, not twelve; a cold relaunch with the list's own read held 6 s
+# paints last time's list within 1.5 s, says how old it is in the top bar, and gives way to the fresh
+# one. And the lock: the kept list is ciphertext under a per-client key that no request without a
+# session gets and a revoke drops; before the passkey no fleet name is in the page or in either
+# storage, and no answer from the daemon is in Cache Storage, which on staging held the list, the
+# grids and the secrets. Watched red against staging (13 of 24 rows: every timing, the one read,
+# the key, the sealed copy and the cache), and the name row red against a tree whose page wrote a
+# fleet name into localStorage. Three rows pass on staging by having nothing to say, and are guards.
+group "phone: the list paints soon after the unlock, and nothing of the fleet is readable before it"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  STC="$(mktemp -d "$TEST_RUNS.$$.startup.XXXXXX")"
+  node "$ROOT/test/helpers/startup-check.mjs" > "$STC/out" 2> "$STC/err"
+  stcrc=$?
+  is "startup-check ran"              "0" "$stcrc"
+  is "...without complaining"         ""  "$(head -2 "$STC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(grep -c "$US" "$STC/out")" -ge 12 ] && echo yes || echo "no: $(wc -l < "$STC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$STC/out"
+  rm -rf "$STC"
+else
+  skip "the phone's start, timed and locked" "node or tmux missing"
+fi
+
 group "fleet-serve: two machines, paired — proxied, scoped, audited on both, unpaired on both"
 if command -v node >/dev/null 2>&1; then
   PRC="$(mktemp -d "$TEST_RUNS.$$.pair.XXXXXX")"
@@ -24842,6 +25202,32 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$PRC"
 else
   skip "two paired machines" "node missing"
+fi
+
+# A SESSION'S TOOLS ACROSS THE PAIRING (mcp/fleet-remote.mjs): the real stdio MCP server, run as
+# a lead on the laptop, addresses `toolbox@vm` and the vm's daemon decides. A read crosses with no
+# switch; a send, a spawn and an interrupt are refused, naming `fleet-serve pair --agents on`, until
+# the vm turns it on, and then land in the vm's pane and fleet, never marked as the owner speaking.
+# A hidden project answers as one that never was. A forged, replayed or re-labelled signature is a
+# 401; the phone's proxy gains no spawn. A bare name stays on this machine though the vm has the
+# same project. Both chains audit and verify. Watched red: 45 of its rows against staging's tree,
+# and each of 25 deliberate breaks (switch check gone, no peek, owner mark kept, nonce table
+# dropped, on-behalf unsigned, the MCP server exiting before its answer is written, ...) turns at
+# least one row red for its own reason.
+group "fleet tools: a session works the paired machine — read, send, spawn, switched, scoped, audited on both"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  PTC="$(mktemp -d "$TEST_RUNS.$$.pairtools.XXXXXX")"
+  node "$ROOT/test/helpers/pair-tools-check.mjs" > "$PTC/out" 2> "$PTC/err"
+  ptcrc=$?
+  is "pair-tools-check ran"           "0" "$ptcrc"
+  is "...without complaining"         ""  "$(head -2 "$PTC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PTC/out"
+  rm -rf "$PTC"
+else
+  skip "a session's tools on the paired machine" "node or tmux missing"
 fi
 
 # REVIEWS ACROSS THE PAIRING (lib/shots.mjs "PAIRED HOSTS"): the laptop's list carries the
@@ -24891,7 +25277,10 @@ fi
 # rows — the press's own log showed the mousedown landing on the section's <h2>. Still is not
 # enough on its own: a read landing after the last measure moves the target just the same (a
 # macOS runner, Connected apps' list growing the panel 244 px), so a press also waits for no read
-# to be out, and says on stderr what it hit when the click did not reach its target.
+# to be out, and says on stderr what it hit when the click did not reach its target. Nor is still
+# and quiet enough: a section that lands between the scroll and the first measure leaves the
+# button still and below the fold, where a tap makes no click at all, so a press also waits for
+# its target to be what is under the point.
 group "phone client: one app for every paired machine"
 PDC="$(mktemp -d "$TEST_RUNS.$$.paired.XXXXXX")"
 node "$ROOT/test/helpers/paired-check.mjs" > "$PDC/out" 2> "$PDC/err"
@@ -24901,8 +25290,9 @@ if grep -q 'no chrome' "$PDC/out" 2>/dev/null; then
 else
   is "paired-check ran"               "0" "$pdcrc"
   is "...without complaining"         ""  "$(head -2 "$PDC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # 54 browser rows: the server-backed terminal gate is exercised by local-trust.mjs.
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PDC/out")" -ge 54 ] && echo yes || echo "no: $(wc -l < "$PDC/out") rows")"
+  # 58 browser rows, 53 when settings' first press misses (it has its own red row): the
+  # server-backed terminal gate is exercised by local-trust.mjs.
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PDC/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PDC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
     is "$name" "$want" "$got"
@@ -26128,7 +26518,8 @@ if [ -d "$ROOT/web" ]; then
   #   The old client's own features that were rebuilt in web/ui are checked here too, and each
   # was broken on purpose and watched going red:
   #   - Jarvis's proposals on the first page: the list taken out of the home card turned its 4
-  #     rows red; a No that sent a yes turned "what was sent is a no" red — the toast follows the
+  #     rows red (the first page is the sea now, and the rows read the list in the assistant's
+  #     panel, opened from its button); a No that sent a yes turned "what was sent is a no" red — the toast follows the
   #     button, so only the row that reads what the fixture backend recorded can see that one.
   #   - a draft per session (web/ui/drafts.js): the draft not read back when the box mounts
   #     turned 3 rows red, and a send that left the stored draft behind turned 2.
@@ -26146,7 +26537,7 @@ if [ -d "$ROOT/web" ]; then
   #     "Conversation" and "Agent's screen" turned it red at 390 and 320 ("36 px past the edge",
   #     "106 px"); the narrow padding taken out turned 320 red ("es: 0 px of room"); and the bar's
   #     no-shrink rule taken out turned all three widths red ("squashed to 12 of 37 px" at 390).
-  #   - the chat at its end, clear of the Assistant button: the chat that only went to its end when
+  #   - the chat at its end: the chat that only went to its end when
   #     a message arrived turned the cold-opened session red ("29 px short of its end") and the
   #     keyboard rows at 390 and 1280 ("44 px", "120 px").
   #   - the project's header keeping its height when the lead's button lands: its phone rule taken
@@ -26266,12 +26657,15 @@ if [ -d "$ROOT/web" ]; then
   #   swipes a page built to move said so, on the Linux leg. Measured on both since: the client
   #   before this change is red on the same 18 rows under Debian's Chromium 156 and macOS's Chrome
   #   157, the three swipe rows among them.
-  #   The Assistant button's rows (section 5 of phone-fit.mjs): on the client before the button
+  #   The Assistant button's rows (section 5 of phone-fit.mjs, while it floated): on the client before the button
   #   measured, it sat 24 px into the text box on every session at 320 and 390 (the words being
   #   typed ran under it), on the stack's Speak mode and Send, and at a desk on the right column's
   #   mic; with the keyboard up it stayed by the screen's foot, 437 px below the composer. The
   #   newest-message rows were green there, the button being low; a chat that leaves 20 px under
   #   its list turned 12 of them red ("under the button by 21 px").
+  #   Nothing floats now: section 5 is phone-chrome.mjs (the lock's one line, the menu's rows and
+  #   badge, a live talk's Done and Stop). Against the client before it: red on the lock, on the
+  #   floating chip and button on every page at both widths, on the badge, the menu rows and Stop.
   #   The box at rest (2c of phone-fit.mjs), reported as "the chat button is taller than the mic
   #   attach and send": on the client before it, 14 rows red at 320, 390 and 430 in both
   #   languages, "box 66, buttons 46", and a box that never grew ("66 -> 66 -> 66 -> 66 (scrolls
@@ -26288,13 +26682,83 @@ if [ -d "$ROOT/web" ]; then
     is "...without complaining"         ""  "$(head -2 "$PFIT/err" | tr '\n' ' ' | sed 's/ *$//')"
     # A floor: a browser that fails to start emits a row or two. 140 rows when it was written, 194
     # with the Assistant button's, 212 with the keyboard-up strip, the hint and the box's inset,
-    # 238 with the box at rest in both languages.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PFIT/out")" -ge 230 ] && echo yes || echo "no: $(wc -l < "$PFIT/out") rows")"
+    # 238 with the box at rest in both languages, 205 with the floating button and its rows gone.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PFIT/out")" -ge 200 ] && echo yes || echo "no: $(wc -l < "$PFIT/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PFIT/out"
   fi
   rm -rf "$PFIT"
+else
+  skip "phone client" "web/ not present"
+fi
+
+group "phone client: the first page is a sea, and every session is on it"
+if [ -d "$ROOT/web" ]; then
+  # ── the sea (web/ui/sea.jsx, sea-layout.js): the project list it replaced, asked of again ─────
+  # test/helpers/sea-check.mjs says what each row is for. The fixture fleet at a phone's size and a
+  # desk's: every project a fleet and every session a named link from the whole sea, boats big
+  # enough to tell apart from there, places that a reload, a project more or a turned phone do not
+  # move, the camera in by a tap or Enter and out by Esc or back, the search (a project, a session,
+  # an accent typed without it, several), the states' counts that keep their words and light and
+  # dim without moving anything, an idle sea that stops in flight, when hidden and under reduced
+  # motion, and what Jarvis waits on a yes for: opened as a sheet by itself over the whole screen,
+  # put away to a button beside the counts that opens it again, and gone with nothing waiting; and
+  # a sleeping boat whose wake fails, saying why in a sheet over the whole screen too. On a phone
+  # the button is short (how many, a word, in the yellow) and the counts' row runs on under a fade:
+  # no count's words cut square, by the row's edge or by the button.
+  #   Watched red, each on a copy of the built client broken one way (sea-check --web <copy>),
+  #   rows red of 117 (of 131, 133, 141 and 143 for the last ones):
+  #   - a boat left undrawn: 14 (every session, the reader's, the Tab stops, the counts).
+  #   - the cell memory ignored: 4 ("...every fleet that was there keeps its cell", and "no fleet
+  #     or boat moves for it": a project more re-settles the rest by hash order).
+  #   - a fleet's offset by chance: 13 (the reload rows, and every row that compares the world).
+  #   - Esc not handled: 2. A zoom with no history entry of its own: 3, and then the helper stops,
+  #     the app having left its own page, which "sea-check ran" below reports.
+  #   - the search folding no accent: 4; a state dimming its own boats: 4; boats in the Tab order
+  #     from far: 2; a boat named without its fleet: 2; a need-you fleet with no glow: 2; a hidden
+  #     page that keeps running: 2; a reduced-motion rule that never matches: 2.
+  #   - a cleared search that leaves the camera on the matches: 2.
+  #   - the flight marked with a class the render rewrites: 6, the sea reading as still mid-flight.
+  #   - the in-flight pause without !important: 2 (the ships' own rule, later, wins).
+  #   - an upright phone laid out wide: 2 ("boats 11px"); the counts without their words: 2; a
+  #     turned phone that keeps the old camera close up: 1.
+  #   - the first page without the proposals (the build before they came back): 10, all of theirs
+  #     but the one with nothing waiting. The page made a paint container: 2, the sheet's scrim
+  #     then covering the page alone ("0,70 393x782", "260,25 1180x875"). The counts not stepping
+  #     aside for the button: 1, on the phone, where the line is full; the desk's has room. The
+  #     wake's sheet drawn inside the sea, where it was first: 2, the same box ("0,70 393x782").
+  #   - the build with the long button on a phone and no fade: 3 ("2 Just finished" cut square at
+  #     the button, "4 Open" at the row's end, and the button's own words, grey, 168 px). The fade
+  #     alone taken away: 1 ("4 Open" cut square); beside the short button the row holds exactly
+  #     two counts, so nothing reaches its end there. The slot as wide as what is in it: 2 ("116
+  #     116 0": with nothing waiting it shrank to nothing). The counts not stepping aside: 2.
+  #   - the places kept under the fleets' names: 2 ("6 kept, names acme-web acme-api ..."), the
+  #     names in storage before the passkey, which the startup group refuses too. No place kept at
+  #     all: 4 ("0 kept", and a desk's reload moving two fleets), so the row cannot pass on an
+  #     empty memory.
+  #   Two breaks never went red, and what that taught is in the helper. A reduced-motion rule
+  #   misspelt "rEduce" still matched (CSS keywords ignore case). The row itself was reading a page
+  #   an earlier row had marked hidden: an open of the address already open differs only after the
+  #   #, which Chrome takes as a jump within the page, so every open now loads a fresh document.
+  #   A list of matches set in the flow pushes nothing at all: the sea is a contained, clipped box
+  #   whose every child is placed absolutely. Its row stays, as the guard on that.
+  #   SKIPPED where there is no Chrome.
+  SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
+  node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
+  searc=$?
+  if grep -q '^#SKIP' "$SEA/out" 2>/dev/null; then
+    skip "the sea" "no chrome to draw it in"
+  else
+    is "sea-check ran"                  "0" "$searc"
+    is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
+    # A floor: a browser that fails to start emits a row or two. 143 rows when it was written.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 125 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$SEA/out"
+  fi
+  rm -rf "$SEA"
 else
   skip "phone client" "web/ not present"
 fi
@@ -35329,6 +35793,27 @@ AGENT
   is "the turn is told to answer plainly, for a bubble read aloud" "yes" \
      "$(yn grep -qF 'in the language of the question, with no markdown and no links' "$P2")"
 
+  # ── a voice turn (docs/CONNECT.md §4) ──
+  # Told what Telegram tells a voice note's turn, in the same words (lib/speak-reply.mjs HEARD),
+  # and answered with its text whether or not the answer could be spoken. This fleet has no
+  # speaker at all (no speak_cmd under its HOME, no Kokoro), so the reply says so: audio null and
+  # why. A turn that did not ask for voice is exactly what it was, prompt line and reply both.
+  CTD mint acme-app cf-personal-acme-api master personal "$CT/tok.v" > "$CT/id.v"; tokfile v
+  st="$(post v "$(jq -nc '{client_msg_id:"m-v1",text:"is the acme-web deploy done",voice:true}')")"; IDV="$(body .turn.id)"
+  is "a voice turn is taken: 202"                        "202" "$st"
+  settled v "$IDV"
+  is "...answered with its text, and audio null with the reason, on a machine that cannot speak" \
+     "answered|answer to: [app:acme-app $IDV] is the acme-web deploy done|null|no_speaker" \
+     "$(body '.turn.state + "|" + .turn.reply.text + "|" + (.turn.reply.audio | tostring) + "|" + .turn.reply.audio_error')"
+  PV="$(grep -lF -- "$IDV" "$CT"/s/prompt.* 2>/dev/null | head -n 1)"
+  is "...and its prompt says, in Telegram's words, that the answer will be heard" "yes:yes" \
+     "$(yn grep -qF 'your answer will reach the owner as a voice note, so write it to be heard' "$PV"):$(yn grep -qF 'played to the owner as audio' "$PV")"
+  is "a turn without voice is not told so, and its last line is the one it always had" \
+     "no:[fleet] The owner sent this from the Acme App app. Answer in a few plain sentences, in the language of the question, with no markdown and no links: your final message is shown in the app as a chat bubble and may be read aloud." \
+     "$(yn grep -qF 'reach the owner as a voice note' "$P2"):$(tail -n 1 "$P2" 2>/dev/null)"
+  get a "/api/connect/turns/$ID2" >/dev/null
+  is "...and its answer carries no audio field"          '["created_at","text"]' "$(body '.turn.reply | keys | tojson')"
+
   # ── the mark the guard holds the turn to: there while it runs, gone after its Stop ──
   MK="$FF/cf-personal-acme-api.master.app"
   st="$(post a "$(msg m-3 'slow: check the billing-svc invoices')")"; ID3="$(body .turn.id)"
@@ -37034,19 +37519,45 @@ fi
 # sending one while the phone's is being heard. And nothing of a note is kept: its words and its
 # bytes are looked for in every file the host and its temp dir hold. The per-turn read of a
 # photo is in "connected apps: turns queue and reply", where the real hook writes the mark.
+#   A note is up to ten minutes (lib/transcribe.mjs NOTE_MAX_S), and a ten-minute one is sent
+# whole, directly and through the box, beside the 600.1 s and 601 s ones that are refused at both.
+#   THE VOICE MODES are a voice turn's spoken answer: the owner's speak_cmd (a stub that writes a
+# real Ogg/Opus) or the built-in Kokoro (a stub worker), the clip read back as AAC, and served by
+# GET /api/connect/audio/:id, ranges included, on the machine and through the box. They need a
+# transcoder, ffmpeg or a Mac's afconvert, as the feature does; a player's reading of the clip
+# needs ffprobe or afinfo.
 group "connected apps: photos and voice notes"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
-  for CMMODE in local pair; do
+  CMMODES="local pair"
+  if { command -v ffmpeg >/dev/null 2>&1 || [ -x /usr/bin/afconvert ]; } \
+     && { command -v ffprobe >/dev/null 2>&1 || command -v afinfo >/dev/null 2>&1; }; then
+    CMMODES="$CMMODES voice voice-pair"
+  else
+    skip "connected apps: a voice turn answered out loud" "no ffmpeg or afconvert, or no ffprobe or afinfo"
+  fi
+  for CMMODE in $CMMODES; do
     CMOUT="$TMUX_TMPDIR/connect-media-$CMMODE.out"
     node "$ROOT/test/helpers/connect-media-check.mjs" "$CMMODE" > "$CMOUT" 2> "$CMOUT.err"
     is "connect media $CMMODE: harness completed" "0" "$?"
     is "connect media $CMMODE: no harness errors" "" "$(cat "$CMOUT.err")"
     # A floor: a harness that dies early prints the rows it reached, and every row that did not
     # print is a row that did not fail.
+    case "$CMMODE" in local) CMFLOOR=46 ;; pair) CMFLOOR=27 ;; voice) CMFLOOR=27 ;; *) CMFLOOR=11 ;; esac
     is "connect media $CMMODE: assertions ran" "yes" \
-       "$([ "$(wc -l < "$CMOUT")" -ge "$([ "$CMMODE" = local ] && echo 45 || echo 21)" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
+       "$([ "$(wc -l < "$CMOUT")" -ge "$CMFLOOR" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CMOUT"
   done
+  # ONE TEN MINUTES (lib/transcribe.mjs NOTE_MAX_S): where the phone's recorder stops, what an
+  # app's /api/connect/hear takes, and what Telegram's 20 MB download holds. The app's cap is
+  # that constant by import, not a number of its own: it was a minute of its own, and a note the
+  # phone and Telegram both took was refused from an app.
+  is "the phone's recorder, an app's hear and Telegram's download are one ten minutes, from one constant" "600000:600000:600:yes:0" \
+     "$(cd "$ROOT" && node --input-type=module -e "
+        import fs from 'node:fs';
+        const ms = Function('return ' + (fs.readFileSync('web/ui/voice.js', 'utf8').match(/export const NOTE_MAX_MS = ([^;]+);/) || [, 'NaN'])[1])();
+        const T = await import('./lib/transcribe.mjs'), M = await import('./lib/connect-media.mjs'), A = await import('./lib/attach.mjs');
+        const own = (fs.readFileSync('lib/connect-media.mjs', 'utf8').match(/HEAR_MAX_S = [0-9]/g) || []).length;
+        console.log([ms, T.NOTE_MAX_S * 1000, M.HEAR_MAX_S, T.NOTE_MAX_S * 32000 + 44 <= A.ATTACH_FILE_MAX_BYTES ? 'yes' : 'no', own].join(':'));" 2>&1)"
 else
   skip "connected apps: photos and voice notes" "node or tmux missing"
 fi

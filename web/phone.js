@@ -550,6 +550,8 @@ var en_default = {
 	"nav.search": "Search…",
 	"nav.searchProject": "Search project",
 	"nav.menu": "Menu",
+	"nav.menuWaiting": "Menu, requests waiting: {n}",
+	"nav.menuAlert": "Menu. Claude accounts: {what}",
 	"auth.name": "Name",
 	"light.work": "Working",
 	"light.start": "Starting",
@@ -575,14 +577,28 @@ var en_default = {
 	"look.warn": "Out of quota / cut off",
 	"look.open": "Open",
 	"look.off": "Idle",
-	"board.open": "Open {name}",
 	"tip.agent": "Agent",
 	"tip.owner": "Owner",
 	"tip.label": "Label",
 	"tip.moved": "Moved",
 	"tip.said": "Said",
-	"board.none": "No fleet is working right now.",
-	"board.quiet": "{n} quiet",
+	"sea.label": "Your fleets",
+	"sea.search": "Search projects and sessions",
+	"sea.searchLabel": "Search projects and sessions",
+	"sea.states": "Light the sessions in one state",
+	"sea.boats": "{n} sessions",
+	"sea.boats.one": "{n} session",
+	"sea.noBoats": "no sessions",
+	"sea.needs": "{n} need you",
+	"sea.needs.one": "{n} needs you",
+	"sea.all": "All fleets",
+	"sea.open": "Project page",
+	"sea.project": "project",
+	"sea.found": "{n} matches",
+	"sea.found.one": "{n} match",
+	"sea.none": "Nothing matches “{q}”.",
+	"sea.more": "{n} more. Keep typing to narrow it down.",
+	"sea.empty": "No projects on the sea yet.",
 	"group.need.title": "Need you",
 	"group.need.hint": "Waiting for an answer or a permission",
 	"group.work.title": "Working",
@@ -863,6 +879,7 @@ var en_default = {
 	"sess.drop": "Drop the files here…",
 	"sess.pendingAbove": "There is a pending request above; what you write is queued until it is answered.",
 	"sess.answerRequest": "Answer the request",
+	"sess.answerShort": "Answer",
 	"sess.viewRequest": "View the request",
 	"sess.viewLimit": "View usage limit",
 	"sess.requestReadonly": "You can view this request. A project member must answer it.",
@@ -961,6 +978,7 @@ var en_default = {
 	"task.tickAria": "Mark as done: {title}",
 	"task.tick": "Done, take it off the list",
 	"task.title": "Requests",
+	"task.none": "Nothing asked yet.",
 	"task.clear": "Clear replied",
 	"task.hide": "Hide requests",
 	"task.deciding": "Working out where it goes…",
@@ -1009,7 +1027,6 @@ var en_default = {
 	"as.auto": "Auto",
 	"as.leadOf": "{project} lead",
 	"as.leadLater": "{project} lead (not open yet)",
-	"as.today": "What are we doing today?",
 	"as.proposals": "Waiting on your yes",
 	"as.proposal": "Jarvis asks: {summary}?",
 	"as.proposalGranted": "Yes given: {summary}",
@@ -1830,6 +1847,8 @@ var es_default = {
 	"nav.search": "Buscar…",
 	"nav.searchProject": "Buscar proyecto",
 	"nav.menu": "Menú",
+	"nav.menuWaiting": "Menú, pedidos en espera: {n}",
+	"nav.menuAlert": "Menú. Cuentas de Claude: {what}",
 	"auth.name": "Nombre",
 	"light.work": "Trabajando",
 	"light.start": "Arrancando",
@@ -1860,9 +1879,23 @@ var es_default = {
 	"tip.label": "Etiqueta",
 	"tip.moved": "Se movió",
 	"tip.said": "Dijo",
-	"board.open": "Abrir {name}",
-	"board.none": "Ninguna flota está trabajando ahora.",
-	"board.quiet": "{n} quietas",
+	"sea.label": "Tus flotas",
+	"sea.search": "Buscar proyectos y sesiones",
+	"sea.searchLabel": "Buscar proyectos y sesiones",
+	"sea.states": "Iluminar las sesiones en un estado",
+	"sea.boats": "{n} sesiones",
+	"sea.boats.one": "{n} sesión",
+	"sea.noBoats": "sin sesiones",
+	"sea.needs": "{n} te necesitan",
+	"sea.needs.one": "{n} te necesita",
+	"sea.all": "Todas las flotas",
+	"sea.open": "Página del proyecto",
+	"sea.project": "proyecto",
+	"sea.found": "{n} resultados",
+	"sea.found.one": "{n} resultado",
+	"sea.none": "Nada coincide con «{q}».",
+	"sea.more": "{n} más. Sigue escribiendo para acotar.",
+	"sea.empty": "Todavía no hay proyectos en el mar.",
 	"group.need.title": "Te necesitan",
 	"group.need.hint": "Esperan una respuesta o un permiso",
 	"group.work.title": "Trabajando",
@@ -2143,6 +2176,7 @@ var es_default = {
 	"sess.drop": "Suelta aquí los archivos…",
 	"sess.pendingAbove": "Tiene un pedido pendiente arriba; lo que escribas queda en cola hasta responderlo.",
 	"sess.answerRequest": "Responder al pedido",
+	"sess.answerShort": "Responder",
 	"sess.viewRequest": "Ver el pedido",
 	"sess.viewLimit": "Ver límite de uso",
 	"sess.requestReadonly": "Puedes ver este pedido. Debe responderlo un miembro del proyecto.",
@@ -2241,6 +2275,7 @@ var es_default = {
 	"task.tickAria": "Marcar como lista: {title}",
 	"task.tick": "Ya está, sacarla de la lista",
 	"task.title": "Pedidos",
+	"task.none": "Todavía no hay pedidos.",
 	"task.clear": "Quitar respondidas",
 	"task.hide": "Ocultar pedidos",
 	"task.deciding": "Viendo a dónde va…",
@@ -2289,7 +2324,6 @@ var es_default = {
 	"as.auto": "Automático",
 	"as.leadOf": "líder de {project}",
 	"as.leadLater": "líder de {project} (aún sin abrir)",
-	"as.today": "¿Qué hacemos hoy?",
 	"as.proposals": "Esperan tu sí",
 	"as.proposal": "Jarvis pregunta: {summary}?",
 	"as.proposalGranted": "Sí dado: {summary}",
@@ -3135,6 +3169,7 @@ var PIXELS = (() => {
 	}));
 	return px;
 })();
+var PIXEL_PATH = PIXELS.map(([x, y]) => `M${x} ${y}h1v1h-1z`).join("");
 var MAST = [15, 0];
 //#endregion
 //#region web/ui/fleet.jsx
@@ -3182,12 +3217,7 @@ function Ship({ state, size = 46, title, hull }) {
 				"aria-hidden": "true",
 				children: [/* @__PURE__ */ u("g", {
 					class: "fship-body",
-					children: PIXELS.map(([x, y]) => /* @__PURE__ */ u("rect", {
-						x,
-						y,
-						width: "1",
-						height: "1"
-					}, `${x}-${y}`))
+					children: /* @__PURE__ */ u("path", { d: PIXEL_PATH })
 				}), /* @__PURE__ */ u("rect", {
 					class: "fship-lamp",
 					x: MAST[0] - 1,
@@ -3918,7 +3948,7 @@ function Icon({ name, size = 12, label, class: cls }) {
 //#endregion
 //#region web/ui/motion.js
 var reducedQ = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-var reduced = () => !!reducedQ?.matches;
+var reduced$1 = () => !!reducedQ?.matches;
 var narrow = () => typeof matchMedia === "function" && matchMedia("(max-width: 900px)").matches;
 var MODIFIERS$1 = /* @__PURE__ */ new Set([
 	"Shift",
@@ -3942,7 +3972,7 @@ if (typeof document !== "undefined") {
 		if (!MODIFIERS$1.has(e.key)) byKey = true;
 	}, true);
 }
-var canMove = () => typeof document !== "undefined" && typeof document.startViewTransition === "function" && !reduced() && !byKey;
+var canMove = () => typeof document !== "undefined" && typeof document.startViewTransition === "function" && !reduced$1() && !byKey;
 var ENTERS = /* @__PURE__ */ new Set([
 	"from-right",
 	"from-aside",
@@ -4024,7 +4054,7 @@ var ms = (v, d) => {
 };
 var token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 function settleHeight(node, from, fresh = null) {
-	if (!node?.isConnected || !(from > 0) || typeof node.animate !== "function" || reduced() || byKey) return false;
+	if (!node?.isConnected || !(from > 0) || typeof node.animate !== "function" || reduced$1() || byKey) return false;
 	const to = node.offsetHeight;
 	const dur = ms(token("--t-in"), 220), ease = token("--ease-out") || "ease-out";
 	if (Math.abs(to - from) >= 1) {
@@ -4235,7 +4265,71 @@ var toast = (text, kind = "", icon = null) => pushToast({
 	icon,
 	id: Math.random()
 });
+var GAP$1 = 8;
+function useAboveComposers(ref) {
+	_(() => {
+		const box = ref.current, app = box?.closest(".app");
+		if (!box || !app || typeof ResizeObserver === "undefined") return void 0;
+		const watched = /* @__PURE__ */ new WeakSet();
+		let frame = 0, last = null;
+		const put = (v) => {
+			if (last === v) return;
+			last = v;
+			if (v == null) app.style.removeProperty("--toast-b");
+			else app.style.setProperty("--toast-b", v);
+		};
+		const place = () => {
+			frame = 0;
+			if (document.documentElement.dataset.vtIn) return;
+			const d = box.getBoundingClientRect();
+			const under = [];
+			for (const c of app.querySelectorAll(".composer, .composer > .speak-state")) {
+				if (!watched.has(c)) {
+					watched.add(c);
+					ro.observe(c);
+				}
+				const r = c.getBoundingClientRect();
+				if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
+			}
+			if (!under.length) {
+				put(null);
+				return;
+			}
+			const now = parseFloat(getComputedStyle(box).bottom) || 0;
+			put(`${Math.round(now + d.bottom - (Math.min(...under) - GAP$1))}px`);
+		};
+		const soon = () => {
+			if (!frame) frame = requestAnimationFrame(place);
+		};
+		const ro = new ResizeObserver(soon);
+		ro.observe(box);
+		ro.observe(app);
+		const mo = new MutationObserver(soon);
+		mo.observe(app, {
+			childList: true,
+			subtree: true
+		});
+		const vv = globalThis.visualViewport;
+		addEventListener("resize", soon);
+		addEventListener("scroll", soon, true);
+		addEventListener("screen-still", soon);
+		vv?.addEventListener?.("resize", soon);
+		place();
+		return () => {
+			cancelAnimationFrame(frame);
+			ro.disconnect();
+			mo.disconnect();
+			removeEventListener("resize", soon);
+			removeEventListener("scroll", soon, true);
+			removeEventListener("screen-still", soon);
+			vv?.removeEventListener?.("resize", soon);
+			app.style.removeProperty("--toast-b");
+		};
+	}, []);
+}
 function Toasts() {
+	const ref = A(null);
+	useAboveComposers(ref);
 	const [list, setList] = d([]);
 	pushToast = (m) => {
 		setList((l) => [...l, m]);
@@ -4243,6 +4337,7 @@ function Toasts() {
 	};
 	return /* @__PURE__ */ u("div", {
 		class: "toasts",
+		ref,
 		children: list.map((m) => /* @__PURE__ */ u("div", {
 			class: `toast ${m.kind}`,
 			children: [m.icon ? /* @__PURE__ */ u(Icon, { name: m.icon }) : null, m.text]
@@ -5898,7 +5993,7 @@ var saveSoon = () => {
 	if (!saveTimer) saveTimer = setTimeout(flush, 300);
 };
 var nameOf = (el) => el?.classList?.contains("main") ? "main" : el?.dataset?.keepScroll || null;
-function where$2(el) {
+function where$3(el) {
 	const max = el.scrollHeight - el.clientHeight;
 	return {
 		top: Math.round(el.scrollTop),
@@ -5909,7 +6004,7 @@ function onScroll(e) {
 	const el = e.target;
 	const name = nameOf(el);
 	if (!name || !cur$3) return;
-	rec(cur$3.id).scroll[name] = where$2(el);
+	rec(cur$3.id).scroll[name] = where$3(el);
 	saveSoon();
 }
 var stopRestore = () => {
@@ -5951,7 +6046,7 @@ function restore(want) {
 		}
 		restoring = null;
 		if (!cur$3) return;
-		for (const name of Object.keys(targets)) if (els[name]) rec(cur$3.id).scroll[name] = where$2(els[name]);
+		for (const name of Object.keys(targets)) if (els[name]) rec(cur$3.id).scroll[name] = where$3(els[name]);
 		saveSoon();
 	};
 	requestAnimationFrame(step);
@@ -6293,7 +6388,7 @@ function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below,
 	});
 }
 var MenuOpen = X(null);
-function Frame({ name, sub, title = name, route, projects, hosts, nav, below, foot, topEnd, banner, after, settings, lean = false, class: extra = "", children }) {
+function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, banner, after, settings, lean = false, class: extra = "", children }) {
 	const [menu, setMenu] = d(false);
 	const need = needOf(projects);
 	h(() => {
@@ -6307,14 +6402,24 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 				class: "topbar",
 				children: [
 					/* @__PURE__ */ u("button", {
-						class: "icon-btn",
-						"aria-label": t("nav.menu"),
+						class: "icon-btn menu-btn",
+						"aria-label": menuBadge ? t("nav.menuWaiting", { n: menuBadge }) : menuAlert ? t("nav.menuAlert", { what: menuAlert }) : t("nav.menu"),
 						onClick: open,
-						children: /* @__PURE__ */ u(Icon, { name: "menu" })
+						children: [/* @__PURE__ */ u(Icon, { name: "menu" }), menuBadge ? /* @__PURE__ */ u("span", {
+							class: "badge bad menu-badge",
+							children: menuBadge > 9 ? "9+" : menuBadge
+						}) : menuAlert ? /* @__PURE__ */ u("span", {
+							class: "badge bad menu-badge",
+							"aria-hidden": "true",
+							children: "!"
+						}) : null]
 					}),
 					/* @__PURE__ */ u("div", {
-						class: "brand",
-						children: [/* @__PURE__ */ u(Logo, { size: 22 }), /* @__PURE__ */ u("b", { children: name })]
+						class: "topbar-mid",
+						children: [/* @__PURE__ */ u("div", {
+							class: "brand",
+							children: [/* @__PURE__ */ u(Logo, { size: 22 }), /* @__PURE__ */ u("b", { children: name })]
+						}), live]
 					}),
 					/* @__PURE__ */ u("span", {
 						class: "topbar-end",
@@ -6368,64 +6473,224 @@ function Frame({ name, sub, title = name, route, projects, hosts, nav, below, fo
 	});
 }
 //#endregion
-//#region web/ui/back.jsx
-function useEntry() {
-	const [, tick] = d(0);
-	h(() => onEntry(() => tick((n) => n + 1)), []);
-}
-function useKept(key, initial) {
-	const [v, setV] = d(() => kept$2(key, initial));
-	h(() => onEntry(() => setV(kept$2(key, initial))), [key]);
-	const set = (x) => setV((prev) => {
-		const n = typeof x === "function" ? x(prev) : x;
-		setKept(key, n);
-		return n;
-	});
-	return [v, set];
-}
-var SHARED_PLACES = {
-	activity: "nav.activity",
-	settings: "nav.settings"
-};
-function placeName(to, own) {
-	let parts;
-	try {
-		parts = String(to).replace(/^#?\/?/, "").split("/").map(decodeURIComponent);
-	} catch {
-		parts = [];
+//#region web/ui/board.jsx
+var FRESH_S = 900;
+var LOOKS = worded({
+	need: {
+		color: "yellow",
+		light: "wait"
+	},
+	work: {
+		color: "green",
+		light: "work"
+	},
+	fresh: {
+		color: "cyan",
+		light: "done"
+	},
+	warn: {
+		color: "red",
+		light: "error"
+	},
+	open: {
+		color: "white",
+		light: "idle"
+	},
+	off: {
+		color: "grey",
+		light: "off"
 	}
-	if (parts[0] === "p" && parts[1]) return parts[2] === "s" && parts[3] ? parts[3] : parts[1];
-	if (parts[0] === "map") return t("nav.map");
-	if (!parts[0]) return t("nav.home");
-	if (SHARED_PLACES[parts[0]]) return t(SHARED_PLACES[parts[0]]);
-	return own?.(to) || t("common.back");
+}, "look");
+function lookOf(s, now = Date.now() / 1e3) {
+	switch (s.status) {
+		case "need-you": return "need";
+		case "working":
+		case "starting": return "work";
+		case "ready": return s.ts && now - s.ts < FRESH_S ? "fresh" : "open";
+		case "limit":
+		case "interrupted":
+		case "unknown": return "warn";
+		case "idle": return "open";
+		default: return "off";
+	}
 }
-function BackLink({ parent, class: extra = "" }) {
-	useEntry();
-	const fleet = useFleet();
-	const to = backTo(parent);
-	const place = placeName(to, fleet?.place);
-	return /* @__PURE__ */ u("a", {
-		class: `back-link${extra ? ` ${extra}` : ""}`,
-		href: `#${to}`,
-		"aria-label": t("common.backTo", { place }),
-		onClick: (e) => {
-			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-			e.preventDefault();
-			back(parent);
-		},
-		children: [
-			/* @__PURE__ */ u("span", {
-				"aria-hidden": "true",
-				children: "←"
-			}),
-			" ",
-			/* @__PURE__ */ u("span", {
-				class: "back-place",
-				children: place
-			})
-		]
+//#endregion
+//#region web/ui/order.js
+function leadFirst(cards) {
+	const list = cards || [];
+	const i = list.findIndex((c) => c && c.lead);
+	return i <= 0 ? list : [
+		list[i],
+		...list.slice(0, i),
+		...list.slice(i + 1)
+	];
+}
+function sections(cards, groups, statusOf) {
+	const all = cards || [];
+	const lead = all.find((c) => c && c.lead) || null;
+	const taken = new Set(lead ? [lead.name] : []);
+	return {
+		lead,
+		groups: groups.map((gr) => {
+			const list = all.filter((c) => !taken.has(c.name) && gr.has(statusOf(c)));
+			for (const c of list) taken.add(c.name);
+			return {
+				gr,
+				list
+			};
+		})
+	};
+}
+var JX = 24;
+var JY = 16;
+var MAX_W = 248;
+var MAX_H = 168;
+function hash32(s) {
+	let h = 2166136261;
+	const str = String(s);
+	for (let i = 0; i < str.length; i++) {
+		h ^= str.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+var STEPS = [
+	[1, 0],
+	[1, -1],
+	[0, -1],
+	[-1, 0],
+	[-1, 1],
+	[0, 1]
+];
+var ringStart = (r) => r === 0 ? 0 : 1 + 3 * r * (r - 1);
+var ringSize = (r) => r === 0 ? 1 : 6 * r;
+function cellAxial(index) {
+	if (index === 0) return [0, 0];
+	let r = 1;
+	while (ringStart(r + 1) <= index) r++;
+	let i = index - ringStart(r);
+	let q = -r, s = r;
+	for (let side = 0; side < 6; side++) for (let j = 0; j < r; j++) {
+		if (i === 0) return [q, s];
+		q += STEPS[side][0];
+		s += STEPS[side][1];
+		i--;
+	}
+	return [q, s];
+}
+function cellCenter(index, tall = false) {
+	const [q, r] = cellAxial(index);
+	return tall ? [320 * r, 270 * (q + r / 2)] : [360 * (q + r / 2), 270 * r];
+}
+var rowH = (tall) => tall ? 135 : 270;
+function* wants(name) {
+	for (let r = 0; r < 64; r++) {
+		const n = ringSize(r), off = hash32(`${name}#${r}`) % n;
+		for (let i = 0; i < n; i++) yield ringStart(r) + (off + i) % n;
+	}
+}
+var byHash = (a, b) => hash32(a) - hash32(b) || (a < b ? -1 : a > b ? 1 : 0);
+function place$1(names, memory = {}) {
+	const order = [...new Set(names)].sort(byHash);
+	const taken = /* @__PURE__ */ new Set(), out = {};
+	for (const n of order) {
+		const c = memory[n];
+		if (Number.isInteger(c) && c >= 0 && !taken.has(c)) {
+			out[n] = c;
+			taken.add(c);
+		}
+	}
+	for (const n of order) {
+		if (n in out) continue;
+		for (const c of wants(n)) if (!taken.has(c)) {
+			out[n] = c;
+			taken.add(c);
+			break;
+		}
+	}
+	return out;
+}
+function anchorOf(name, cell, tall = false) {
+	const [x, y] = cellCenter(cell, tall);
+	const jx = hash32(`${name}~x`) % 49 - JX, jy = hash32(`${name}~y`) % 33 - JY;
+	return [Math.round(x + jx), Math.round(y + jy)];
+}
+var LEAD = {
+	w: 64,
+	h: 38
+};
+var BOAT = {
+	w: 32,
+	h: 19
+};
+function formation(count, hasLead) {
+	const n = Math.max(0, count - (hasLead ? 1 : 0));
+	const per = n <= 2 ? Math.max(n, 1) : n <= 9 ? 3 : n <= 20 ? 4 : 5;
+	const cols = Math.ceil(n / per);
+	let px = 50, py = 34;
+	const leadW = hasLead ? LEAD.w + 18 : 0;
+	if (cols * px + leadW > MAX_W) px = Math.max(12, (MAX_W - leadW) / cols);
+	if ((per + .5) * py > MAX_H) py = Math.max(10, MAX_H / (per + .5));
+	const spots = [];
+	if (hasLead) spots.push({
+		x: 0,
+		y: 0,
+		lead: true
 	});
+	for (let i = 0; i < n; i++) {
+		const c = Math.floor(i / per), row = i % per, inCol = Math.min(per, n - c * per);
+		const x = -(hasLead ? LEAD.w / 2 + 18 : 0) - BOAT.w / 2 - c * px;
+		const y = (row - (inCol - 1) / 2) * py + (c % 2 ? py / 2 : 0);
+		spots.push({
+			x,
+			y,
+			lead: false
+		});
+	}
+	const xs = spots.map((s) => [s.x - (s.lead ? LEAD.w : BOAT.w) / 2, s.x + (s.lead ? LEAD.w : BOAT.w) / 2]);
+	const ys = spots.map((s) => [s.y - (s.lead ? LEAD.h : BOAT.h) / 2, s.y + (s.lead ? LEAD.h : BOAT.h) / 2]);
+	if (!spots.length) return {
+		spots,
+		box: {
+			x: -20,
+			y: -12,
+			w: 40,
+			h: 24
+		}
+	};
+	const x0 = Math.min(...xs.map((a) => a[0])), x1 = Math.max(...xs.map((a) => a[1]));
+	const y0 = Math.min(...ys.map((a) => a[0])), y1 = Math.max(...ys.map((a) => a[1]));
+	const dx = -(x0 + x1) / 2, dy = -(y0 + y1) / 2;
+	for (const s of spots) {
+		s.x = Math.round(s.x + dx);
+		s.y = Math.round(s.y + dy);
+	}
+	return {
+		spots,
+		box: {
+			x: Math.round(x0 + dx),
+			y: Math.round(y0 + dy),
+			w: Math.round(x1 - x0),
+			h: Math.round(y1 - y0)
+		}
+	};
+}
+var fold$1 = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+function searchSea(fleets, q, leadWord = "") {
+	const k = fold$1(q).trim();
+	if (!k) return [];
+	const hit = (s) => !!s && fold$1(s).includes(k);
+	const out = [];
+	for (const f of fleets) if (hit(f.bare) || hit(f.machine)) out.push({
+		kind: "fleet",
+		fleet: f.name
+	});
+	for (const f of fleets) for (const b of f.boats) if (hit(b.name) || b.lead && hit(leadWord)) out.push({
+		kind: "boat",
+		fleet: f.name,
+		boat: b.name
+	});
+	return out;
 }
 //#endregion
 //#region web/ui/select.jsx
@@ -6498,7 +6763,7 @@ function useFollow(open, place, inside) {
 	}, [open]);
 }
 var EDGE$1 = 8;
-var GAP$1 = 4;
+var GAP = 4;
 function placeBy(anchor, box, { maxH = 320, align = "start", minWidth = 0, maxW = Infinity, prefer = "down" } = {}) {
 	const r = anchor.getBoundingClientRect();
 	const vw = document.documentElement.clientWidth, vh = innerHeight;
@@ -6507,11 +6772,11 @@ function placeBy(anchor, box, { maxH = 320, align = "start", minWidth = 0, maxW 
 	box.style.minWidth = `${Math.min(minWidth, vw - 16)}px`;
 	box.style.maxHeight = "none";
 	const full = box.offsetHeight;
-	const below = vh - r.bottom - GAP$1 - EDGE$1, above = r.top - GAP$1 - EDGE$1;
+	const below = vh - r.bottom - GAP - EDGE$1, above = r.top - GAP - EDGE$1;
 	const up = prefer === "up" ? !(full > above && below > above) : full > below && above > below;
 	const h = Math.min(full, maxH, Math.max(0, up ? above : below));
 	box.style.maxHeight = `${h}px`;
-	box.style.top = `${up ? r.top - GAP$1 - h : r.bottom + GAP$1}px`;
+	box.style.top = `${up ? r.top - GAP - h : r.bottom + GAP}px`;
 	const w = box.offsetWidth;
 	let left = align === "end" ? r.right - w : align === "center" ? r.left + (r.width - w) / 2 : r.left;
 	left = Math.max(EDGE$1, Math.min(left, vw - EDGE$1 - w));
@@ -6737,7 +7002,7 @@ var HOVER_MS = 150;
 var PRESS_MS = 500;
 var SWAP_MS = 300;
 var CROSS_MS = 150;
-var SLOP$1 = 10;
+var SLOP$2 = 10;
 var KEEP_MS = 1e4;
 var grids = /* @__PURE__ */ new Map();
 function gridOf(fleet, project) {
@@ -6916,7 +7181,7 @@ function useShipTips() {
 				}, PRESS_MS);
 			},
 			onPointerMove: (e) => {
-				if (s.press && Math.hypot(e.clientX - s.press.x, e.clientY - s.press.y) > SLOP$1) {
+				if (s.press && Math.hypot(e.clientX - s.press.x, e.clientY - s.press.y) > SLOP$2) {
 					clearTimeout(s.timer);
 					s.press = null;
 				}
@@ -7112,896 +7377,1132 @@ function WakeFailed({ name, why, onClose, onRetry }) {
 	});
 }
 //#endregion
-//#region web/ui/board.jsx
-var FRESH_S = 900;
-var LOOKS = worded({
-	need: {
-		color: "yellow",
-		light: "wait"
-	},
-	work: {
-		color: "green",
-		light: "work"
-	},
-	fresh: {
-		color: "cyan",
-		light: "done"
-	},
-	warn: {
-		color: "red",
-		light: "error"
-	},
-	open: {
-		color: "white",
-		light: "idle"
-	},
-	off: {
-		color: "grey",
-		light: "off"
-	}
-}, "look");
+//#region web/ui/sea.jsx
 var ORDER = Object.keys(LOOKS);
-function lookOf(s, now = Date.now() / 1e3) {
-	switch (s.status) {
-		case "need-you": return "need";
-		case "working":
-		case "starting": return "work";
-		case "ready": return s.ts && now - s.ts < FRESH_S ? "fresh" : "open";
-		case "limit":
-		case "interrupted":
-		case "unknown": return "warn";
-		case "idle": return "open";
-		default: return "off";
-	}
-}
+var NEAR = .8;
+var MIN_S = .1;
+var MAX_S = 3;
+var FLY_MS = 420;
+var SLOP$1 = 6;
+var LIST_MAX = 8;
+var HUD_H = 52;
+var MEMORY = "gf.sea.at";
+var reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+var mod = (a, n) => (a % n + n) % n;
 var sessionPath = (p, s) => `/p/${encodeURIComponent(p)}/s/${encodeURIComponent(s)}`;
-var sessionHref = (p, s) => `#${sessionPath(p, s)}`;
-var projectHref = (p) => `#/p/${encodeURIComponent(p)}`;
-function Board({ projects }) {
-	const ownerBadge = useSlot("ownerBadge");
+var keyOf$1 = (n) => `${hash32(n).toString(36)}.${hash32(`${n}~k`).toString(36)}`;
+var readCells = () => {
+	try {
+		const v = JSON.parse(localStorage.getItem(MEMORY) || "{}");
+		return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+	} catch {
+		return {};
+	}
+};
+var recall = (kept, names) => {
+	const out = {};
+	for (const n of names) {
+		const c = kept[keyOf$1(n)];
+		if (c !== void 0) out[n] = c;
+	}
+	return out;
+};
+function remember(cells, kept) {
+	const next = { ...kept };
+	for (const [n, c] of Object.entries(cells)) {
+		const k = keyOf$1(n);
+		for (const m of Object.keys(next)) if (m !== k && next[m] === c) delete next[m];
+		next[k] = c;
+	}
+	const keys = Object.keys(next);
+	if (keys.length > 400) {
+		const now = new Set(Object.keys(cells).map(keyOf$1));
+		for (const k of keys) if (!now.has(k)) delete next[k];
+	}
+	if (JSON.stringify(next) !== JSON.stringify(kept)) try {
+		localStorage.setItem(MEMORY, JSON.stringify(next));
+	} catch {}
+	return next;
+}
+function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall = false) {
+	const list = projects || [];
+	const multi = (hosts || []).length > 1;
+	const cells = place$1(list.map((p) => p.name), memory);
+	const fleets = list.map((p) => {
+		const [bare, addr] = splitAddr(p.name);
+		const host = multi ? hosts.find((h) => (h.self ? "" : h.key) === (p.host_key || "")) : null;
+		const machine = multi ? host?.label || host?.key || addr || p.host || "" : addr;
+		const sessions = leadFirst(p.sessions || []);
+		const hasLead = !!sessions[0]?.lead;
+		const f = formation(sessions.length, hasLead);
+		const [x, y] = anchorOf(p.name, cells[p.name], tall);
+		const boats = sessions.map((s, i) => {
+			const look = lookOf(waking(p.name, s.name) ? {
+				...s,
+				status: "starting"
+			} : s, now);
+			return {
+				s,
+				name: s.name,
+				lead: !!s.lead,
+				look,
+				big: f.spots[i].lead,
+				x: x + f.spots[i].x,
+				y: y + f.spots[i].y
+			};
+		});
+		const n = Object.fromEntries(ORDER.map((k) => [k, boats.filter((b) => b.look === k).length]));
+		return {
+			name: p.name,
+			bare,
+			machine: machine || "",
+			cell: cells[p.name],
+			x,
+			y,
+			box: {
+				x: x + f.box.x,
+				y: y + f.box.y,
+				w: f.box.w,
+				h: f.box.h
+			},
+			boats,
+			n,
+			top: ORDER.find((k) => n[k]) || "off"
+		};
+	});
+	const row = rowH(tall);
+	fleets.sort((a, b) => Math.round(a.y / row) - Math.round(b.y / row) || a.x - b.x);
+	return {
+		fleets,
+		cells
+	};
+}
+var flagWidth = (f) => Math.min(260, 40 + 7.6 * (f.bare.length + (f.machine ? f.machine.length + 3 : 0)) + 7.4 * String(f.n.need || f.boats.length).length);
+var union = (boxes) => {
+	if (!boxes.length) return {
+		x: -100,
+		y: -60,
+		w: 200,
+		h: 120
+	};
+	const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
+	const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+	return {
+		x: x0,
+		y: y0,
+		w: x1 - x0,
+		h: y1 - y0
+	};
+};
+function Sea$1({ projects, hosts }) {
 	const fleet = useFleet();
 	const wk = useWake();
 	const tips = useShipTips();
-	const room = useRoom("legend", projects == null);
-	const [showQuiet, setShowQuiet] = useKept("board.quiet", false);
-	const now = Date.now() / 1e3;
-	const fleets = (projects || []).map((p) => {
-		const boats = p.sessions.map((s) => ({
-			...s,
-			look: lookOf(wk.waking(p.name, s.name) ? {
-				...s,
-				status: "starting"
-			} : s, now)
-		})).sort((a, b) => ORDER.indexOf(a.look) - ORDER.indexOf(b.look) || Number(b.lead) - Number(a.lead));
-		const n = Object.fromEntries(ORDER.map((k) => [k, boats.filter((b) => b.look === k).length]));
-		const top = ORDER.find((k) => n[k]) || "off";
-		const last = Math.max(0, ...p.sessions.map((s) => s.ts || 0));
-		return {
-			name: p.name,
-			boats,
-			n,
-			top,
-			last
+	const ownerBadge = useSlot("ownerBadge");
+	const listId = g();
+	const [q, setQ] = d("");
+	const [look, setLook] = d(null);
+	const [at, setAt] = d(null);
+	const [near, setNear] = d(false);
+	const [found, setFound] = d(null);
+	const [listOpen, setListOpen] = d(false);
+	const sea = A(null), stage = A(null), world = A(null), water = A(null), bar = A(null), box = A(null), list = A(null), input = A(null);
+	const mem = A(null);
+	if (!mem.current) mem.current = readCells();
+	const cam = A({
+		s: 1,
+		x: 0,
+		y: 0,
+		user: false,
+		ready: false
+	});
+	const view = A({
+		w: 0,
+		h: 0,
+		top: 0
+	});
+	const tags = A([]);
+	const drift = A(null);
+	const raf = A(0);
+	const nearRef = A(false);
+	const ignorePop = A(0);
+	const chips = A(null);
+	_(() => {
+		const row = chips.current;
+		if (!row) return;
+		const mark = () => {
+			const more = row.scrollLeft + row.clientWidth < row.scrollWidth - 1, back = row.scrollLeft > 1;
+			const v = more && back ? "both" : more ? "right" : back ? "left" : "";
+			if ((row.getAttribute("data-fade") || "") !== v) {
+				if (v) row.setAttribute("data-fade", v);
+				else row.removeAttribute("data-fade");
+			}
 		};
+		mark();
+		row.addEventListener("scroll", mark, { passive: true });
+		const ro = new ResizeObserver(mark);
+		ro.observe(row);
+		const mo = new MutationObserver(mark);
+		mo.observe(row, {
+			childList: true,
+			subtree: true,
+			characterData: true
+		});
+		return () => {
+			row.removeEventListener("scroll", mark);
+			ro.disconnect();
+			mo.disconnect();
+		};
+	}, []);
+	const framed = A(false);
+	const [tall, setTall] = d(() => typeof innerWidth === "number" && innerHeight > innerWidth);
+	const refit = A(false);
+	const loaded = projects != null;
+	const { fleets, cells } = fleetsOf(projects, hosts, recall(mem.current, (projects || []).map((p) => p.name)), wk.waking, void 0, tall);
+	h(() => {
+		if (loaded) mem.current = remember(cells, mem.current);
+	}, [loaded, Object.entries(cells).join("|")]);
+	const byName = new Map(fleets.map((f) => [f.name, f]));
+	const results = searchSea(fleets, q, t("common.lead"));
+	const hits = q.trim() ? new Set(results.map((r) => r.kind === "fleet" ? r.fleet : `${r.fleet}/${r.boat}`)) : null;
+	const total = Object.fromEntries(ORDER.map((k) => [k, fleets.reduce((a, f) => a + f.n[k], 0)]));
+	const live = A({});
+	live.current = {
+		fleets,
+		byName,
+		at,
+		results,
+		q,
+		tall
+	};
+	const measure = () => {
+		const st = sea.current;
+		if (!st) return;
+		const r = st.getBoundingClientRect(), b = bar.current?.getBoundingClientRect();
+		view.current = {
+			w: r.width,
+			h: r.height,
+			top: b ? Math.max(0, b.bottom - r.top) : 0
+		};
+		const up = r.height > r.width;
+		if (r.width && up !== live.current.tall) {
+			refit.current = true;
+			setTall(up);
+		}
+	};
+	const apply = (c) => {
+		const k = cam.current;
+		k.s = c.s;
+		k.x = c.x;
+		k.y = c.y;
+		const w = world.current;
+		if (w) w.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.s})`;
+		const inv = String(1 / c.s);
+		for (const el of tags.current) el.style.setProperty("--k", inv);
+		if (!drift.current) drift.current = {
+			x: c.x,
+			y: c.y
+		};
+		const dx = (c.x - drift.current.x) * .3, dy = (c.y - drift.current.y) * .3;
+		if (water.current) water.current.style.transform = `translate3d(${mod(dx, 54) - 54}px, ${mod(dy, 27) - 27}px, 0)`;
+		const isNear = c.s >= NEAR;
+		if (isNear !== nearRef.current) {
+			nearRef.current = isNear;
+			setNear(isNear);
+		}
+	};
+	const fit = (b, { top = 0, min = MIN_S, max = 1.1 } = {}) => {
+		const v = view.current, padX = 16, flag = 48, padB = 30;
+		const aw = Math.max(60, v.w - 32), ah = Math.max(60, v.h - top - flag - padB);
+		const s = clamp(Math.min(aw / b.w, ah / b.h), min, max);
+		return {
+			s,
+			x: Math.round(padX + (aw - b.w * s) / 2 - b.x * s),
+			y: Math.round(top + flag + (ah - b.h * s) / 2 - b.y * s)
+		};
+	};
+	const fitFleets = (fs, opts) => {
+		let c = fit(union(fs.map((f) => f.box)), opts);
+		for (let i = 0; i < 4; i++) {
+			const s = c.s;
+			c = fit(union(fs.map((f) => {
+				const half = flagWidth(f) / 2 / s, cx = f.box.x + f.box.w / 2;
+				const x0 = Math.min(f.box.x, cx - half), x1 = Math.max(f.box.x + f.box.w, cx + half);
+				return {
+					x: x0,
+					y: f.box.y,
+					w: x1 - x0,
+					h: f.box.h
+				};
+			})), opts);
+			if (Math.abs(c.s - s) < .002) break;
+		}
+		return c;
+	};
+	const fitAll = () => fitFleets(live.current.fleets, {
+		top: view.current.top,
+		max: NEAR * .95
 	});
-	const live = fleets.filter((f) => f.top !== "off").sort((a, b) => ORDER.indexOf(a.top) - ORDER.indexOf(b.top) || b.n.need - a.n.need || b.n.work - a.n.work || b.last - a.last);
-	const quiet = fleets.filter((f) => f.top === "off").sort((a, b) => b.boats.length - a.boats.length || a.name.localeCompare(b.name));
-	const total = Object.fromEntries(ORDER.map((k) => [k, fleets.reduce((x, f) => x + f.n[k], 0)]));
-	if (projects == null) return /* @__PURE__ */ u("section", {
-		class: "board",
-		children: [/* @__PURE__ */ u("div", {
-			class: "legend",
-			ref: room.ref,
-			style: room.style,
-			children: /* @__PURE__ */ u("span", {
-				class: "lg",
-				children: /* @__PURE__ */ u(SkelLine, { w: "9em" })
-			})
-		}), /* @__PURE__ */ u(Skeleton, {
-			shape: "fleets",
-			box: "fleets",
-			n: 3
-		})]
+	const fitFleet = (f) => fit({
+		x: f.box.x - 10,
+		y: f.box.y - 4,
+		w: f.box.w + 20,
+		h: f.box.h + 26
+	}, {
+		top: view.current.top + HUD_H,
+		min: NEAR * 1.15,
+		max: 2.6
 	});
-	return /* @__PURE__ */ u("section", {
-		class: "board",
-		children: [
-			/* @__PURE__ */ u("div", {
-				class: "legend",
-				role: "list",
-				ref: room.ref,
-				children: ORDER.filter((k) => total[k]).map((k) => /* @__PURE__ */ u("span", {
-					role: "listitem",
-					class: `lg c-${LOOKS[k].color} lk-${k}`,
-					children: [
-						/* @__PURE__ */ u(Led, {
-							state: LOOKS[k].light,
-							hidden: true
-						}),
-						total[k],
-						" ",
-						/* @__PURE__ */ u("small", { children: LOOKS[k].label })
-					]
-				}, k))
-			}),
-			live.length ? /* @__PURE__ */ u("div", {
-				class: "fleets",
-				children: live.map((f) => /* @__PURE__ */ u("article", {
-					class: `fleet c-${LOOKS[f.top].color} lk-${f.top}`,
-					onPointerEnter: () => tips.warm(f.name),
-					children: [/* @__PURE__ */ u("a", {
-						class: "fleet-name",
-						href: projectHref(f.name),
-						title: t("board.open", { name: f.name }),
-						children: /* @__PURE__ */ u(ProjectName, { name: f.name })
-					}), /* @__PURE__ */ u("div", {
-						class: "fleet-sea",
-						children: f.boats.map((b) => {
-							const badge = ownerBadge(b, 15);
-							return /* @__PURE__ */ u("a", {
-								class: `fboat c-${LOOKS[b.look].color} lk-${b.look}`,
-								href: sessionHref(f.name, b.name),
-								...tips.bind({
-									project: f.name,
-									name: b.name,
-									lead: b.lead,
-									ts: b.ts,
-									session: b,
-									word: LOOKS[b.look].label,
-									light: LOOKS[b.look].light
-								}, b.status === "asleep" ? (e) => {
-									e.preventDefault();
-									wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name)));
-								} : null),
-								children: [
-									/* @__PURE__ */ u(Ship, {
-										size: b.lead ? 64 : 32,
-										state: LOOKS[b.look].light
-									}),
-									b.look === "need" ? /* @__PURE__ */ u("span", {
-										class: "fboat-name",
-										children: b.lead ? t("common.lead") : b.name
-									}) : null,
-									badge ? /* @__PURE__ */ u("span", {
-										class: "fboat-owner",
-										children: badge
-									}) : null
-								]
-							}, b.name);
-						})
-					})]
-				}, f.name))
-			}) : /* @__PURE__ */ u("p", {
-				class: "muted pad",
-				children: t("board.none")
-			}),
-			tips.card,
-			wk.sheet,
-			quiet.length ? /* @__PURE__ */ u("div", {
-				class: `quiet${showQuiet ? " open" : ""}`,
-				children: [/* @__PURE__ */ u("button", {
-					class: "quiet-toggle",
-					onClick: () => setShowQuiet((v) => !v),
-					"aria-expanded": showQuiet,
-					children: [
-						/* @__PURE__ */ u("i", { class: "qdot" }),
-						" ",
-						t("board.quiet", { n: quiet.length }),
-						" ",
-						showQuiet ? "▴" : "▾"
-					]
-				}), showQuiet ? quiet.map((f) => /* @__PURE__ */ u("a", {
-					class: "qchip",
-					href: projectHref(f.name),
-					children: /* @__PURE__ */ u(ProjectName, { name: f.name })
-				}, f.name)) : null]
-			}) : null
-		]
+	const fitSome = (names) => {
+		const fs = names.map((n) => live.current.byName.get(n)).filter(Boolean);
+		return fs.length === 1 ? fitFleet(fs[0]) : fitFleets(fs, {
+			top: view.current.top,
+			max: NEAR * .95
+		});
+	};
+	const bound = (c) => {
+		const b = union(live.current.fleets.map((f) => f.box)), v = view.current, m = 160;
+		const cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
+		const nx = clamp(cx, b.x - m, b.x + b.w + m), ny = clamp(cy, b.y - m, b.y + b.h + m);
+		return nx === cx && ny === cy ? c : {
+			s: c.s,
+			x: v.w / 2 - nx * c.s,
+			y: v.h / 2 - ny * c.s
+		};
+	};
+	const stop = () => {
+		cancelAnimationFrame(raf.current);
+		raf.current = 0;
+	};
+	const fly = (to, done) => {
+		stop();
+		const from = { ...cam.current }, v = view.current;
+		const end = () => {
+			apply({
+				s: to.s,
+				x: Math.round(to.x),
+				y: Math.round(to.y)
+			});
+			sea.current?.removeAttribute("data-moving");
+			settled();
+			done?.();
+		};
+		if (reduced() || document.hidden || !world.current) {
+			end();
+			return;
+		}
+		const c0 = [(v.w / 2 - from.x) / from.s, (v.h / 2 - from.y) / from.s], c1 = [(v.w / 2 - to.x) / to.s, (v.h / 2 - to.y) / to.s];
+		const l0 = Math.log(from.s), l1 = Math.log(to.s), t0 = performance.now();
+		sea.current?.setAttribute("data-moving", "");
+		const step = (now) => {
+			const p = Math.min(1, (now - t0) / FLY_MS), e = 1 - (1 - p) ** 3;
+			const s = Math.exp(l0 + (l1 - l0) * e), cx = c0[0] + (c1[0] - c0[0]) * e, cy = c0[1] + (c1[1] - c0[1]) * e;
+			apply({
+				s,
+				x: v.w / 2 - cx * s,
+				y: v.h / 2 - cy * s
+			});
+			if (p < 1) raf.current = requestAnimationFrame(step);
+			else {
+				raf.current = 0;
+				end();
+			}
+		};
+		raf.current = requestAnimationFrame(step);
+	};
+	const entry = (name, how) => {
+		try {
+			const st = { ...history.state || {} };
+			if (how === "push") history.pushState({
+				...st,
+				sea: name
+			}, "");
+			else if (how === "replace") {
+				if (name) st.sea = name;
+				else delete st.sea;
+				history.replaceState(st, "");
+			}
+		} catch {}
+	};
+	const zoomTo = (name, then) => {
+		const f = live.current.byName.get(name);
+		if (!f) return;
+		framed.current = false;
+		entry(name, history.state?.sea ? history.state.sea === name ? null : "replace" : "push");
+		setAt(name);
+		cam.current.user = true;
+		fly(fitFleet(f), then);
+	};
+	const leave = () => {
+		if (history.state?.sea) {
+			ignorePop.current++;
+			history.back();
+		}
+	};
+	const toAll = ({ focusFlag = false } = {}) => {
+		const was = live.current.at;
+		framed.current = false;
+		leave();
+		setAt(null);
+		cam.current.user = false;
+		fly(fitAll());
+		if (focusFlag && was) world.current?.querySelector(`.sea-flag[data-project="${CSS.escape(was)}"]`)?.focus({ preventScroll: true });
+	};
+	h(() => {
+		const on = () => {
+			if (ignorePop.current) {
+				ignorePop.current--;
+				return;
+			}
+			const name = history.state?.sea || null;
+			const f = name && live.current.byName.get(name);
+			if (f) {
+				setAt(name);
+				fly(fitFleet(f));
+			} else {
+				setAt(null);
+				cam.current.user = false;
+				fly(fitAll());
+			}
+		};
+		addEventListener("popstate", on);
+		return () => removeEventListener("popstate", on);
+	}, []);
+	const settled = () => {
+		const c = cam.current, v = view.current;
+		for (const el of tags.current) el.style.setProperty("--s", String(c.s));
+		setKept("sea.cam", {
+			s: c.s,
+			x: c.x,
+			y: c.y,
+			w: v.w,
+			h: v.h,
+			user: c.user
+		});
+		const isNear = c.s >= NEAR, cur = live.current.at;
+		if (!isNear && cur) {
+			leave();
+			setAt(null);
+		} else if (isNear) {
+			const cx = (v.w / 2 - c.x) / c.s, cy = (v.h / 2 - c.y) / c.s;
+			let best = null, bd = Infinity;
+			for (const f of live.current.fleets) {
+				const d = Math.hypot(f.x - cx, f.y - cy);
+				if (d < bd) {
+					bd = d;
+					best = f;
+				}
+			}
+			if (best && best.name !== cur) {
+				entry(best.name, cur ? "replace" : "push");
+				setAt(best.name);
+			}
+		}
+		requestAnimationFrame(declutter);
+	};
+	const declutter = () => {
+		const w = world.current;
+		if (!w || sea.current?.hasAttribute("data-moving")) return;
+		const flags = [...w.querySelectorAll(".sea-flag")];
+		for (const el of flags) el.classList.remove("crowd");
+		const items = flags.map((el) => ({
+			el,
+			r: el.getBoundingClientRect(),
+			pr: Number(el.dataset.pr || 0)
+		})).sort((a, b) => b.pr - a.pr);
+		const shown = [];
+		for (const it of items) {
+			const hit = shown.some((o) => !(it.r.right + 6 < o.r.left || o.r.right + 6 < it.r.left || it.r.bottom + 2 < o.r.top || o.r.bottom + 2 < it.r.top));
+			it.el.classList.toggle("crowd", hit);
+			if (!hit) shown.push(it);
+		}
+	};
+	_(() => {
+		if (!loaded) measure();
+	}, [loaded]);
+	_(() => {
+		if (!loaded || !world.current) return;
+		tags.current = [...world.current.querySelectorAll(".sea-flag, .fboat-name")];
+		{
+			const c = cam.current, inv = String(1 / c.s), sc = String(c.s);
+			for (const el of tags.current) {
+				el.style.setProperty("--k", inv);
+				el.style.setProperty("--s", sc);
+			}
+		}
+		if (!cam.current.ready) {
+			if (!view.current.w) measure();
+			cam.current.ready = true;
+			refit.current = false;
+			const k = kept$2("sea.cam", null), name = history.state?.sea, f = name && byName.get(name);
+			const v = view.current;
+			if (k && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) {
+				cam.current.user = !!k.user;
+				apply(k);
+				if (f) setAt(name);
+			} else if (f) {
+				setAt(name);
+				cam.current.user = true;
+				apply(fitFleet(f));
+			} else apply(fitAll());
+			requestAnimationFrame(declutter);
+			return;
+		}
+		if (refit.current) {
+			refit.current = false;
+			stop();
+			sea.current?.removeAttribute("data-moving");
+			const f = live.current.at && byName.get(live.current.at);
+			apply(f ? fitFleet(f) : fitAll());
+			settled();
+			return;
+		}
+		if (!cam.current.user && !live.current.at && !raf.current) {
+			const c = cam.current, v = view.current, b = union(fleets.map((x) => x.box));
+			if (b.x * c.s + c.x < 0 || b.y * c.s + c.y < v.top || (b.x + b.w) * c.s + c.x > v.w || (b.y + b.h) * c.s + c.y > v.h) fly(fitAll());
+		}
+		declutter();
 	});
-}
-//#endregion
-//#region web/ui/home.jsx
-var TILES = ".main .fleet-name, .main .qchip";
-var projectOf = (el) => {
-	const a = el?.closest?.(".fleet")?.querySelector(".fleet-name") || el?.closest?.(".qchip");
-	const m = /^#\/p\/([^/]+)/.exec(a?.getAttribute("href") || "");
-	return m ? decodeURIComponent(m[1]) : null;
-};
-function Home({ projects, children }) {
+	h(() => {
+		const st = stage.current;
+		if (!loaded || !st || typeof ResizeObserver !== "function") return void 0;
+		let w0 = 0, h0 = 0;
+		const ro = new ResizeObserver(() => {
+			const r = st.getBoundingClientRect();
+			if (!w0) {
+				w0 = r.width;
+				h0 = r.height;
+				return;
+			}
+			if (Math.abs(r.width - w0) < 1 && Math.abs(r.height - h0) < 1) return;
+			const c = cam.current, cx = (w0 / 2 - c.x) / c.s, cy = (h0 / 2 - c.y) / c.s;
+			w0 = r.width;
+			h0 = r.height;
+			measure();
+			if (refit.current) return;
+			const f = live.current.at && live.current.byName.get(live.current.at);
+			if (f) apply(fitFleet(f));
+			else if (!c.user) apply(fitAll());
+			else apply({
+				s: c.s,
+				x: r.width / 2 - cx * c.s,
+				y: r.height / 2 - cy * c.s
+			});
+			settled();
+		});
+		ro.observe(st);
+		return () => ro.disconnect();
+	}, [loaded]);
+	h(() => {
+		const on = () => sea.current?.classList.toggle("paused", document.hidden);
+		on();
+		document.addEventListener("visibilitychange", on);
+		return () => document.removeEventListener("visibilitychange", on);
+	}, []);
+	h(() => {
+		const el = stage.current;
+		if (!loaded || !el) return void 0;
+		const pts = /* @__PURE__ */ new Map();
+		let g = null, ate = false, rect = null, wheelEnd = 0;
+		const local = (p) => ({
+			x: p.x - rect.left,
+			y: p.y - rect.top
+		});
+		const base = () => {
+			const p = [...pts.values()];
+			rect = el.getBoundingClientRect();
+			if (p.length === 1) g = {
+				pinch: false,
+				a: p[0],
+				cam: { ...cam.current },
+				moved: g?.moved || false
+			};
+			else if (p.length >= 2) {
+				const m = local({
+					x: (p[0].x + p[1].x) / 2,
+					y: (p[0].y + p[1].y) / 2
+				});
+				g = {
+					pinch: true,
+					d0: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1,
+					m0: m,
+					cam: { ...cam.current },
+					moved: true
+				};
+			}
+		};
+		const begin = () => {
+			stop();
+			cam.current.user = true;
+			sea.current?.setAttribute("data-moving", "");
+		};
+		const down = (e) => {
+			if (e.pointerType === "mouse" && e.button !== 0) return;
+			if (e.target.closest?.("input, textarea, select")) return;
+			ate = false;
+			pts.set(e.pointerId, {
+				x: e.clientX,
+				y: e.clientY
+			});
+			base();
+			if (pts.size >= 2) {
+				begin();
+				try {
+					el.setPointerCapture(e.pointerId);
+				} catch {}
+			}
+		};
+		const move = (e) => {
+			if (!pts.has(e.pointerId) || !g) return;
+			pts.set(e.pointerId, {
+				x: e.clientX,
+				y: e.clientY
+			});
+			if (!g.pinch) {
+				const p = pts.get(e.pointerId), dx = p.x - g.a.x, dy = p.y - g.a.y;
+				if (!g.moved) {
+					if (Math.hypot(dx, dy) < SLOP$1) return;
+					g.moved = true;
+					begin();
+					try {
+						el.setPointerCapture(e.pointerId);
+					} catch {}
+				}
+				apply(bound({
+					s: g.cam.s,
+					x: g.cam.x + dx,
+					y: g.cam.y + dy
+				}));
+			} else {
+				const [a, b] = [...pts.values()];
+				const m = local({
+					x: (a.x + b.x) / 2,
+					y: (a.y + b.y) / 2
+				});
+				const s = clamp(g.cam.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0), MIN_S, MAX_S);
+				const wx = (g.m0.x - g.cam.x) / g.cam.s, wy = (g.m0.y - g.cam.y) / g.cam.s;
+				apply(bound({
+					s,
+					x: m.x - wx * s,
+					y: m.y - wy * s
+				}));
+			}
+		};
+		const up = (e) => {
+			if (!pts.has(e.pointerId)) return;
+			pts.delete(e.pointerId);
+			if (pts.size) {
+				base();
+				return;
+			}
+			if (g?.moved) {
+				ate = true;
+				sea.current?.removeAttribute("data-moving");
+				apply({
+					...cam.current,
+					x: Math.round(cam.current.x),
+					y: Math.round(cam.current.y)
+				});
+				settled();
+			}
+			g = null;
+		};
+		const click = (e) => {
+			if (ate) {
+				ate = false;
+				e.preventDefault();
+				e.stopPropagation();
+			}
+		};
+		const wheel = (e) => {
+			e.preventDefault();
+			if (!rect || !wheelEnd) rect = el.getBoundingClientRect();
+			begin();
+			const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+			const c = cam.current;
+			if (e.ctrlKey || e.metaKey) {
+				const p = local({
+					x: e.clientX,
+					y: e.clientY
+				});
+				const s = clamp(c.s * Math.exp(-e.deltaY * unit * .01), MIN_S, MAX_S);
+				const wx = (p.x - c.x) / c.s, wy = (p.y - c.y) / c.s;
+				apply(bound({
+					s,
+					x: p.x - wx * s,
+					y: p.y - wy * s
+				}));
+			} else apply(bound({
+				s: c.s,
+				x: c.x - e.deltaX * unit,
+				y: c.y - e.deltaY * unit
+			}));
+			clearTimeout(wheelEnd);
+			wheelEnd = setTimeout(() => {
+				wheelEnd = 0;
+				sea.current?.removeAttribute("data-moving");
+				apply({
+					...cam.current,
+					x: Math.round(cam.current.x),
+					y: Math.round(cam.current.y)
+				});
+				settled();
+			}, 160);
+		};
+		let gs = null;
+		const gStart = (e) => {
+			if (pts.size) return;
+			e.preventDefault();
+			rect = el.getBoundingClientRect();
+			gs = {
+				cam: { ...cam.current },
+				p: local({
+					x: e.clientX,
+					y: e.clientY
+				})
+			};
+			begin();
+		};
+		const gChange = (e) => {
+			if (!gs) return;
+			e.preventDefault();
+			const s = clamp(gs.cam.s * e.scale, MIN_S, MAX_S), wx = (gs.p.x - gs.cam.x) / gs.cam.s, wy = (gs.p.y - gs.cam.y) / gs.cam.s;
+			apply(bound({
+				s,
+				x: gs.p.x - wx * s,
+				y: gs.p.y - wy * s
+			}));
+		};
+		const gEnd = () => {
+			if (!gs) return;
+			gs = null;
+			sea.current?.removeAttribute("data-moving");
+			settled();
+		};
+		el.addEventListener("pointerdown", down);
+		el.addEventListener("pointermove", move);
+		el.addEventListener("pointerup", up);
+		el.addEventListener("pointercancel", up);
+		el.addEventListener("click", click, true);
+		el.addEventListener("wheel", wheel, { passive: false });
+		el.addEventListener("gesturestart", gStart);
+		el.addEventListener("gesturechange", gChange);
+		el.addEventListener("gestureend", gEnd);
+		return () => {
+			for (const [n, f] of [
+				["pointerdown", down],
+				["pointermove", move],
+				["pointerup", up],
+				["pointercancel", up],
+				["wheel", wheel],
+				["gesturestart", gStart],
+				["gesturechange", gChange],
+				["gestureend", gEnd]
+			]) el.removeEventListener(n, f);
+			el.removeEventListener("click", click, true);
+			clearTimeout(wheelEnd);
+		};
+	}, [loaded]);
+	h(() => {
+		if (!q.trim()) {
+			setFound(null);
+			if (framed.current && !live.current.at) toAll();
+			return;
+		}
+		const id = setTimeout(() => {
+			const r = live.current.results;
+			if (!r.length) return;
+			const names = [...new Set(r.map((x) => x.fleet))];
+			const one = r.length === 1 ? r[0] : null;
+			setFound(one && one.kind === "boat" ? `${one.fleet}/${one.boat}` : null);
+			if (names.length === 1) zoomTo(names[0]);
+			else {
+				leave();
+				setAt(null);
+				framed.current = true;
+				fly(fitSome(names));
+			}
+		}, 220);
+		return () => clearTimeout(id);
+	}, [q]);
+	const pick = (r) => {
+		setListOpen(false);
+		setFound(r.kind === "boat" ? `${r.fleet}/${r.boat}` : null);
+		zoomTo(r.fleet, () => {
+			const sel = r.kind === "boat" ? `a.fboat[data-project="${CSS.escape(r.fleet)}"][data-session="${CSS.escape(r.boat)}"]` : `.sea-flag[data-project="${CSS.escape(r.fleet)}"]`;
+			world.current?.querySelector(sel)?.focus({ preventScroll: true });
+		});
+	};
+	const several = q.trim() && results.length !== 1;
+	useLayer(listOpen && !!several, (n) => !!(list.current?.contains(n) || box.current?.contains(n)), () => setListOpen(false));
 	useKeys((key, e, layer) => {
 		const { k, lk, ctrl } = key;
 		if (ctrl) {
 			if (lk !== "s") return false;
-			const p = projectOf(document.activeElement);
+			const p = document.activeElement?.closest?.("[data-project]")?.dataset.project;
 			if (p) layer.go(projectTo(p));
+			return true;
+		}
+		if (k === "Escape") {
+			if (live.current.at) {
+				toAll({ focusFlag: true });
+				return true;
+			}
+			if (framed.current) {
+				toAll();
+				return true;
+			}
+			if (look) {
+				setLook(null);
+				return true;
+			}
+			return false;
+		}
+		if (key.alt) return false;
+		if (k === "/") {
+			input.current?.focus();
+			input.current?.select();
 			return true;
 		}
 		const d = dirOf(key);
 		if (d) {
-			moveFocus(TILES, d);
+			moveFocus(nearRef.current ? ".sea-map a.fboat" : ".sea-map .sea-flag", d);
 			return true;
 		}
-		if (!key.alt && /^[1-9]$/.test(k)) {
+		if (/^[1-9]$/.test(k)) {
 			const p = (projects || [])[Number(k) - 1];
 			if (p) layer.toLead(p.name);
 			return true;
 		}
 		return false;
 	});
-	return /* @__PURE__ */ u("div", {
-		class: "page home",
-		children: [children, /* @__PURE__ */ u(Board, { projects })]
-	});
-}
-//#endregion
-//#region \0vite/preload-helper.js
-var scriptRel = /* @__PURE__ */ (function detectScriptRel() {
-	const relList = typeof document !== "undefined" && document.createElement("link").relList;
-	return relList && relList.supports && relList.supports("modulepreload") ? "modulepreload" : "preload";
-})();
-var assetsURL = function(dep) {
-	return "/" + dep;
-};
-var seen = {};
-var __vitePreload = function preload(baseModule, deps, importerUrl) {
-	let promise = Promise.resolve();
-	if (deps && deps.length > 0) {
-		const links = document.getElementsByTagName("link");
-		const cspNonceMeta = document.querySelector("meta[property=csp-nonce]");
-		const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute("nonce");
-		function allSettled(promises) {
-			return Promise.all(promises.map((p) => Promise.resolve(p).then((value) => ({
-				status: "fulfilled",
-				value
-			}), (reason) => ({
-				status: "rejected",
-				reason
-			}))));
-		}
-		function importMetaResolve(specifier) {
-			if (import.meta.resolve) return import.meta.resolve(specifier);
-			return new URL(
-				specifier,
-				/** #__KEEP__ */
-				import.meta.url
-			).href;
-		}
-		promise = allSettled(deps.map((dep) => {
-			dep = assetsURL(dep, importerUrl);
-			dep = importMetaResolve(dep);
-			if (dep in seen) return;
-			seen[dep] = true;
-			const isCss = dep.endsWith(".css");
-			for (let i = links.length - 1; i >= 0; i--) {
-				const link = links[i];
-				if (link.href === dep && (!isCss || link.rel === "stylesheet")) return;
-			}
-			const link = document.createElement("link");
-			link.rel = isCss ? "stylesheet" : scriptRel;
-			if (!isCss) link.as = "script";
-			link.crossOrigin = "";
-			link.href = dep;
-			if (cspNonce) link.setAttribute("nonce", cspNonce);
-			document.head.appendChild(link);
-			if (isCss) return new Promise((res, rej) => {
-				link.addEventListener("load", res);
-				link.addEventListener("error", () => rej(/* @__PURE__ */ new Error(`Unable to preload CSS for ${dep}`)));
-			});
-		}).filter((p) => p !== void 0));
-	}
-	function handlePreloadError(err) {
-		const e = new Event("vite:preloadError", { cancelable: true });
-		e.payload = err;
-		window.dispatchEvent(e);
-		if (!e.defaultPrevented) throw err;
-	}
-	return promise.then((res) => {
-		for (const item of res || []) {
-			if (item.status !== "rejected") continue;
-			handlePreloadError(item.reason);
-		}
-		return baseModule().catch(handlePreloadError);
-	});
-};
-//#endregion
-//#region web/ui/terminal.jsx
-var TOOL_KINDS = ["term", "edit"];
-var baseTo = (project, session) => session ? sessionTo(project, session) : projectTo(project);
-var toolTo = (project, session, kind) => `${baseTo(project, session)}/${kind}`;
-var refused = /* @__PURE__ */ new Set();
-var offers = (fleet, project) => typeof fleet.canTerm === "function" && typeof fleet.termOpen === "function" && typeof fleet.termSocket === "function" && !refused.has(project) && !!fleet.canTerm(project);
-function ToolTabs({ project, session, tool, onPick = null }) {
-	const fleet = useFleet();
-	const on = A(null);
-	h(() => {
-		const a = on.current, bar = a && a.parentElement;
-		if (!bar) return;
-		const x = a.getBoundingClientRect(), y = bar.getBoundingClientRect();
-		if (x.right > y.right) bar.scrollLeft += x.right - y.right + 16;
-		else if (x.left < y.left) bar.scrollLeft -= y.left - x.left + 16;
-	}, [tool]);
-	if (!offers(fleet, project)) return null;
-	return TOOL_KINDS.map((k) => onPick ? /* @__PURE__ */ u("button", {
-		ref: tool === k ? on : null,
-		role: "tab",
-		class: `tool-tab${tool === k ? " on" : ""}`,
-		"aria-selected": tool === k,
-		onClick: () => onPick(k),
-		children: t(`term.tab.${k}`)
-	}, k) : /* @__PURE__ */ u("a", {
-		ref: tool === k ? on : null,
-		role: "tab",
-		class: `tool-tab${tool === k ? " on" : ""}`,
-		"aria-selected": tool === k,
-		href: `#${toolTo(project, session, k)}`,
-		children: t(`term.tab.${k}`)
-	}, k));
-}
-function ProjectTabs({ project, tool }) {
-	if (!offers(useFleet(), project)) return null;
-	return /* @__PURE__ */ u("div", {
-		class: "tabs page-tabs",
-		role: "tablist",
-		children: [/* @__PURE__ */ u("a", {
-			role: "tab",
-			class: tool ? "" : "on",
-			"aria-selected": !tool,
-			href: `#${projectTo(project)}`,
-			children: t("term.tab.sessions")
-		}), /* @__PURE__ */ u(ToolTabs, {
-			project,
-			session: null,
-			tool
-		})]
-	});
-}
-var FONT_KEY = "gfw.termFont";
-function startFont(T) {
-	if (!T.isTouch()) return 13;
-	let v = 0;
-	try {
-		v = Number(localStorage.getItem(FONT_KEY)) || 0;
-	} catch {}
-	return v >= T.FONT_MIN && v <= T.FONT_MAX ? v : T.defaultFont();
-}
-var keepFocus = (e) => e.preventDefault();
-function Notice({ n, kind, onAgain, fleet }) {
-	const title = {
-		idle: t("term.idle", { min: n.min }),
-		takeover: t(`term.takeover.${kind}`),
-		failed: t("term.failed"),
-		dropped: t("term.dropped"),
-		ended: t(`term.ended.${kind}`),
-		noEditor: t("term.noEditor"),
-		password: t("term.password"),
-		signedOut: t("term.signedOut"),
-		refused: t("term.refused"),
-		off: t("term.off")
-	}[n.kind] || t("term.failed");
-	const why = {
-		idle: t("term.idleWhy"),
-		takeover: t("term.takeoverWhy"),
-		password: t("term.passwordWhy"),
-		signedOut: t("term.signedOutWhy"),
-		failed: t("term.failedWhy"),
-		dropped: t("term.droppedWhy"),
-		ended: t("term.endedWhy"),
-		off: t("term.offWhy")
-	}[n.kind] || n.why || "";
-	let act = /* @__PURE__ */ u(Btn, {
-		kind: "primary sm",
-		onClick: onAgain,
-		children: t(n.kind === "idle" || n.kind === "takeover" ? "term.reconnect" : "term.openAgain")
-	});
-	if (n.kind === "password") act = fleet.changePassword ? /* @__PURE__ */ u(Btn, {
-		kind: "primary sm",
-		onClick: () => fleet.changePassword(),
-		children: t("term.changePassword")
-	}) : null;
-	if (n.kind === "signedOut") act = fleet.signIn ? /* @__PURE__ */ u(Btn, {
-		kind: "primary sm",
-		onClick: () => fleet.signIn(),
-		children: t("term.signIn")
-	}) : null;
-	if (n.kind === "off") act = /* @__PURE__ */ u(Btn, {
-		kind: "primary sm",
-		onClick: () => fleet.go("/settings"),
-		children: t("term.openSettings")
-	});
-	return /* @__PURE__ */ u("div", {
-		class: `tool-note n-${n.kind}`,
-		role: "status",
-		children: [/* @__PURE__ */ u("div", {
-			class: "tool-note-text",
-			children: [/* @__PURE__ */ u("b", { children: title }), why ? /* @__PURE__ */ u("span", { children: why }) : null]
-		}), act]
-	});
-}
-var away = (to) => location.replace(`#${to}`);
-function Away({ to }) {
-	h(() => {
-		away(to);
-	}, [to]);
-	return null;
-}
-function ToolPanel(props) {
-	if (!offers(useFleet(), props.project)) return props.onUnavailable ? null : /* @__PURE__ */ u(Away, { to: baseTo(props.project, props.session) });
-	if (props.quiet) return /* @__PURE__ */ u("section", {
-		class: `tool k-${props.kind}`,
-		tabIndex: 0,
-		children: /* @__PURE__ */ u("p", {
-			class: "muted",
-			children: t("term.columnPaused")
-		})
-	});
-	return /* @__PURE__ */ u(Panel, { ...props });
-}
-function Panel({ project, session, kind, onUnavailable }) {
-	const fleet = useFleet();
-	const panel = A(null), host = A(null), row = A(null);
-	const h$1 = A(null);
-	const live = A({
-		alive: true,
-		hello: false,
-		retried: false,
-		idle: 1800,
-		touch: false
-	});
-	const [phase, setPhase] = d("loading");
-	const [notice, setNotice] = d(null);
-	const [focused, setFocused] = d(false);
-	const [touch, setTouch] = d(false);
-	const [tab, setTab] = d(`_${kind}-${project}`);
-	const back = baseTo(project, session);
-	const say = (k, why = "") => {
-		if (!live.current.alive) return;
-		setPhase("closed");
-		setNotice({
-			kind: k,
-			why: String(why || ""),
-			min: Math.round(live.current.idle / 60)
-		});
-	};
-	const open = async (silent = false) => {
-		const L = live.current;
-		if (!h$1.current || !L.alive) return;
-		if (!silent) L.retried = false;
-		L.hello = false;
-		setNotice(null);
-		setPhase("opening");
-		let r;
-		try {
-			r = await fleet.termOpen(project, kind, h$1.current.size());
-		} catch (e) {
-			if (L.alive) await denied(e);
-			return;
-		}
-		if (!L.alive || !h$1.current) return;
-		if (r.session) setTab(r.session);
-		h$1.current.connect(r.ticket);
-	};
-	const denied = async (e) => {
-		const s = e && e.status;
-		if (s === 404) {
-			refused.add(project);
-			if (onUnavailable) onUnavailable();
-			else away(back);
-			return;
-		}
-		if (s === 401) return say("signedOut");
-		if (s === 403) {
-			let who;
-			try {
-				who = fleet.termAccount ? await fleet.termAccount() : void 0;
-			} catch {}
-			if (who === null) return say("signedOut");
-			return say(who && who.mustChange ? "password" : "refused", e.message);
-		}
-		if (s === 502 && kind === "edit" && /no editor/i.test(e.message || "")) return say("noEditor", e.message);
-		return say("failed", e && e.message || "");
-	};
-	const onState = ({ state, why, code }) => {
-		const L = live.current;
-		if (!L.alive) return;
-		if (state === "opening") return setPhase("opening");
-		if (state === "open") {
-			L.retried = false;
-			setNotice(null);
-			setPhase("open");
-			return;
-		}
-		if (!L.hello) {
-			if (!L.retried) {
-				L.retried = true;
-				open(true);
-				return;
-			}
-			return say("failed", why);
-		}
-		if (code === 4e3) return say("idle");
-		if (code === 4001) return say("takeover");
-		if (code === 4003 && !L.retried) {
-			L.retried = true;
-			open(true);
-			return;
-		}
-		if (code === 1e3) return say("ended", why);
-		return say("dropped", why);
-	};
-	const leave = () => {
-		if (h$1.current) h$1.current.blur();
-		if (panel.current) panel.current.focus({ preventScroll: true });
-	};
-	const enter = () => {
-		if (h$1.current) h$1.current.focus();
-	};
-	h(() => {
-		const L = live.current;
-		L.alive = true;
-		(async () => {
-			let T;
-			try {
-				T = await __vitePreload(() => import("./term.js"), []);
-			} catch (e) {
-				say("failed", e && e.message);
-				return;
-			}
-			if (!L.alive || !host.current) return;
-			L.touch = T.isTouch();
-			setTouch(L.touch);
-			h$1.current = T.mount(host.current, {
-				socket: fleet.termSocket,
-				onState,
-				onMessage: (o) => {
-					if (o.t === "hello") {
-						L.hello = true;
-						if (o.idle > 0) L.idle = o.idle;
-						if (o.session) setTab(o.session);
-					}
-				},
-				onLeave: leave,
-				onFocus: (up) => {
-					if (L.alive) setFocused(up);
-				},
-				onCopy: () => toast(t("term.copied"), "good"),
-				fontSize: startFont(T),
-				onFont: (px) => {
-					if (L.touch) try {
-						localStorage.setItem(FONT_KEY, String(px));
-					} catch {}
-				}
-			});
-			if (L.touch && row.current && !row.current.firstChild) T.keyRow(row.current, () => h$1.current);
-			if (!L.touch) h$1.current.focus();
-			open();
-		})();
-		return () => {
-			L.alive = false;
-			const x = h$1.current;
-			h$1.current = null;
-			if (x) try {
-				x.dispose();
-			} catch {}
-		};
-	}, []);
-	const onKeyDown = (e) => {
-		if (e.target !== panel.current) return;
-		if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+	const dimBoat = (f, b) => look && b.look !== look || hits && !hits.has(f.name) && !hits.has(`${f.name}/${b.name}`);
+	const dimFleet = (f) => look && !f.n[look] || hits && !hits.has(f.name) && !f.boats.some((b) => hits.has(`${f.name}/${b.name}`));
+	const atF = at ? byName.get(at) : null;
+	const words = (f) => [
+		f.machine ? `${f.bare} · ${f.machine}` : f.bare,
+		f.boats.length ? t("sea.boats", { n: f.boats.length }) : t("sea.noBoats"),
+		f.n.need ? t("sea.needs", { n: f.n.need }) : null
+	].filter(Boolean).join(", ");
+	const boatEl = (f, b) => {
+		const L = LOOKS[b.look];
+		const asleep = b.s.status === "asleep";
+		const bound = tips.bind({
+			project: f.name,
+			name: b.name,
+			lead: b.lead,
+			ts: b.s.ts,
+			session: b.s,
+			word: L.label,
+			light: L.light
+		}, asleep ? (e) => {
 			e.preventDefault();
-			e.stopPropagation();
-			enter();
-		}
+			wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name)));
+		} : null);
+		const badge = ownerBadge(b.s, 15);
+		const w = b.big ? 64 : 32, h = b.big ? 38 : 19;
+		const cls = `fboat c-${L.color} lk-${b.look}${b.big ? " big" : ""}${dimBoat(f, b) ? " dim" : look && b.look === look ? " lit" : ""}${found === `${f.name}/${b.name}` ? " found" : ""}`;
+		return /* @__PURE__ */ u("a", {
+			class: cls,
+			href: `#${sessionPath(f.name, b.name)}`,
+			"data-project": f.name,
+			"data-session": b.name,
+			tabIndex: near ? 0 : -1,
+			style: {
+				left: `${b.x - w / 2 - 6}px`,
+				top: `${b.y - h / 2 - 6}px`
+			},
+			...bound,
+			onFocus: (e) => {
+				bound.onFocus(e);
+				if (live.current.at !== f.name) zoomTo(f.name);
+			},
+			children: [
+				/* @__PURE__ */ u(Ship, {
+					size: w,
+					state: L.light
+				}),
+				/* @__PURE__ */ u("span", {
+					class: "fboat-name",
+					"aria-hidden": "true",
+					children: b.lead ? t("common.lead") : b.name
+				}),
+				badge ? /* @__PURE__ */ u("span", {
+					class: "fboat-owner",
+					children: badge
+				}) : null
+			]
+		}, b.name);
 	};
-	const tool = (label, aria, act, cls = "") => /* @__PURE__ */ u("button", {
-		type: "button",
-		class: `btn ghost tt${cls}`,
-		"aria-label": aria,
-		title: aria,
-		onPointerDown: keepFocus,
-		onMouseDown: keepFocus,
-		onClick: () => h$1.current && act(h$1.current),
-		children: label
-	});
-	const ready = phase === "open";
-	return /* @__PURE__ */ u("section", {
-		class: `tool k-${kind}${touch ? " touch" : ""}`,
-		ref: panel,
-		tabIndex: -1,
-		onKeyDown,
-		"aria-label": t(`term.tab.${kind}`),
+	const fleetEl = (f) => {
+		const L = LOOKS[f.top];
+		const need = f.n.need;
+		const pr = need * 1e4 + f.boats.length;
+		const cx = f.box.x + f.box.w / 2;
+		return /* @__PURE__ */ u("section", {
+			class: `sea-fleet c-${L.color} lk-${f.top}${need ? " need" : ""}${dimFleet(f) ? " dim" : ""}${at === f.name ? " at" : ""}`,
+			"data-project": f.name,
+			"data-cell": f.cell,
+			"aria-label": f.machine ? `${f.bare} · ${f.machine}` : f.bare,
+			onPointerEnter: () => tips.warm(f.name),
+			children: [
+				need ? /* @__PURE__ */ u("i", {
+					class: "sea-glow",
+					"aria-hidden": "true",
+					style: {
+						left: `${cx}px`,
+						top: `${f.box.y + f.box.h / 2}px`,
+						"--glow": `${Math.max(f.box.w, f.box.h) / 2 + 70}px`
+					}
+				}) : null,
+				/* @__PURE__ */ u("i", {
+					class: "sea-hull",
+					"aria-hidden": "true",
+					onClick: () => zoomTo(f.name),
+					style: {
+						left: `${f.box.x - 14}px`,
+						top: `${f.box.y - 10}px`,
+						width: `${f.box.w + 28}px`,
+						height: `${f.box.h + 20}px`
+					}
+				}),
+				/* @__PURE__ */ u("button", {
+					type: "button",
+					class: "sea-flag",
+					"data-project": f.name,
+					"data-pr": pr,
+					"aria-label": words(f),
+					"aria-current": at === f.name ? "location" : void 0,
+					style: {
+						left: `${cx}px`,
+						top: `${f.box.y - 6}px`
+					},
+					onClick: () => zoomTo(f.name),
+					onFocus: (e) => {
+						if (nearRef.current && live.current.at !== f.name && e.currentTarget.matches(":focus-visible")) zoomTo(f.name);
+					},
+					children: [
+						need ? /* @__PURE__ */ u("i", {
+							class: "flag-flare",
+							"aria-hidden": "true"
+						}) : null,
+						/* @__PURE__ */ u("span", {
+							class: "fleet-name",
+							children: [f.bare, f.machine ? /* @__PURE__ */ u("small", {
+								class: "at",
+								children: [" · ", f.machine]
+							}) : null]
+						}),
+						need ? /* @__PURE__ */ u("span", {
+							class: "badge need flag-need",
+							"aria-hidden": "true",
+							children: need
+						}) : /* @__PURE__ */ u("span", {
+							class: "flag-n",
+							"aria-hidden": "true",
+							children: [/* @__PURE__ */ u(Led, {
+								state: LOOKS[f.top].light,
+								hidden: true
+							}), f.boats.length]
+						})
+					]
+				}),
+				f.boats.map((b) => boatEl(f, b))
+			]
+		}, f.name);
+	};
+	return /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("section", {
+		class: `sea-map${near ? " near" : " far"}${look ? " filtered" : ""}`,
+		ref: sea,
+		"aria-label": t("sea.label"),
 		children: [
 			/* @__PURE__ */ u("div", {
-				class: "tool-bar",
-				children: [/* @__PURE__ */ u("p", {
-					class: "tool-cap",
-					children: [
-						t(`term.cap.${kind}`, { project }),
-						" ",
-						/* @__PURE__ */ u("code", { children: tab }),
-						phase === "opening" || phase === "loading" ? /* @__PURE__ */ u("span", {
-							class: "tool-st",
-							children: [" · ", t("term.opening")]
-						}) : null
-					]
-				}), /* @__PURE__ */ u("div", {
-					class: "tool-acts",
-					children: [touch ? /* @__PURE__ */ u("span", {
-						class: "tool-tools",
-						children: [
-							tool("A−", t("term.smaller"), (x) => x.zoom(-1)),
-							tool("A+", t("term.larger"), (x) => x.zoom(1)),
-							tool(/* @__PURE__ */ u(Icon, {
-								name: "keyboard",
-								size: 24
-							}), t("term.keyboard"), (x) => x.keyboard(), ` kbd${focused ? " on" : ""}`)
-						]
-					}) : null, /* @__PURE__ */ u(Btn, {
-						kind: "ghost sm tool-leave",
-						disabled: !ready,
-						onPointerDown: keepFocus,
-						onMouseDown: keepFocus,
-						onClick: () => focused ? leave() : enter(),
-						children: [t(`term.${focused ? "leave" : "enter"}.${kind}`), touch ? null : /* @__PURE__ */ u("kbd", { children: focused ? "⇧Esc" : "⏎" })]
+				class: "sea-sky",
+				"aria-hidden": "true",
+				children: [
+					/* @__PURE__ */ u("i", { class: "sea-stars" }),
+					/* @__PURE__ */ u("i", { class: "sea-stars twinkle" }),
+					/* @__PURE__ */ u("i", { class: "sea-moon" })
+				]
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "sea-water",
+				ref: water,
+				"aria-hidden": "true",
+				children: /* @__PURE__ */ u("i", { class: "sea-waves" })
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "sea-bar",
+				ref: bar,
+				role: "search",
+				children: [/* @__PURE__ */ u("label", {
+					class: "sea-find",
+					ref: box,
+					children: [/* @__PURE__ */ u(Icon, { name: "search" }), /* @__PURE__ */ u("input", {
+						ref: input,
+						type: "search",
+						class: "sea-search",
+						value: q,
+						placeholder: t("sea.search"),
+						"aria-label": t("sea.searchLabel"),
+						role: "combobox",
+						"aria-expanded": !!(listOpen && several),
+						"aria-controls": listId,
+						"aria-autocomplete": "list",
+						enterkeyhint: "search",
+						autocomplete: "off",
+						spellcheck: false,
+						onInput: (e) => {
+							setQ(e.currentTarget.value);
+							setListOpen(true);
+						},
+						onFocus: () => setListOpen(true),
+						onKeyDown: (e) => {
+							if (e.isComposing || e.keyCode === 229) return;
+							if (e.key === "Escape") {
+								e.preventDefault();
+								if (q) {
+									setQ("");
+									setListOpen(false);
+								} else e.currentTarget.blur();
+							} else if (e.key === "Enter" && results[0]) {
+								e.preventDefault();
+								pick(results[0]);
+							} else if (e.key === "ArrowDown" && several && results.length) {
+								e.preventDefault();
+								setListOpen(true);
+								requestAnimationFrame(() => list.current?.querySelector("button")?.focus());
+							}
+						}
 					})]
+				}), /* @__PURE__ */ u("div", {
+					class: "sea-chips",
+					ref: chips,
+					role: "group",
+					"aria-label": t("sea.states"),
+					children: loaded ? ORDER.filter((k) => total[k]).map((k) => /* @__PURE__ */ u("button", {
+						type: "button",
+						class: `lg c-${LOOKS[k].color} lk-${k}${look === k ? " on" : ""}`,
+						"aria-pressed": look === k,
+						"aria-label": `${total[k]} ${LOOKS[k].label}`,
+						onClick: () => setLook(look === k ? null : k),
+						children: [
+							/* @__PURE__ */ u(Led, {
+								state: LOOKS[k].light,
+								hidden: true
+							}),
+							/* @__PURE__ */ u("b", { children: total[k] }),
+							" ",
+							/* @__PURE__ */ u("small", { children: LOOKS[k].label })
+						]
+					}, k)) : null
 				})]
 			}),
-			notice ? /* @__PURE__ */ u(Notice, {
-				n: notice,
-				kind,
-				fleet,
-				onAgain: () => {
-					open();
-					if (!live.current.touch) enter();
-				}
+			atF ? /* @__PURE__ */ u("div", {
+				class: "sea-hud",
+				children: [
+					/* @__PURE__ */ u("button", {
+						type: "button",
+						class: "btn sm sea-back",
+						onClick: () => toAll({ focusFlag: true }),
+						children: [
+							/* @__PURE__ */ u(Icon, { name: "back" }),
+							" ",
+							t("sea.all")
+						]
+					}),
+					/* @__PURE__ */ u("p", {
+						class: "sea-hud-name",
+						children: [/* @__PURE__ */ u("span", {
+							class: "ellipsis",
+							children: [atF.bare, atF.machine ? /* @__PURE__ */ u("small", {
+								class: "at",
+								children: [" · ", atF.machine]
+							}) : null]
+						}), /* @__PURE__ */ u("small", {
+							class: "muted",
+							children: atF.boats.length ? t("sea.boats", { n: atF.boats.length }) : t("sea.noBoats")
+						})]
+					}),
+					/* @__PURE__ */ u("a", {
+						class: "btn sm sea-open",
+						href: `#${projectTo(atF.name)}`,
+						children: t("sea.open")
+					})
+				]
 			}) : null,
-			/* @__PURE__ */ u("div", {
-				class: `tool-host${ready ? "" : " off"}`,
-				ref: host
+			listOpen && several ? /* @__PURE__ */ u("div", {
+				class: "sea-found menu",
+				id: listId,
+				ref: list,
+				role: "region",
+				"aria-label": t("sea.found", { n: results.length }),
+				children: [results.length ? /* @__PURE__ */ u("ul", { children: results.slice(0, LIST_MAX).map((r) => {
+					const f = byName.get(r.fleet), b = r.kind === "boat" ? f.boats.find((x) => x.name === r.boat) : null;
+					return /* @__PURE__ */ u("li", { children: /* @__PURE__ */ u("button", {
+						type: "button",
+						class: "sea-hit",
+						onClick: () => pick(r),
+						onKeyDown: (e) => {
+							const items = [...list.current.querySelectorAll("button")], i = items.indexOf(e.currentTarget);
+							if (e.key === "ArrowDown") {
+								e.preventDefault();
+								items[Math.min(items.length - 1, i + 1)]?.focus();
+							} else if (e.key === "ArrowUp") {
+								e.preventDefault();
+								if (i > 0) items[i - 1].focus();
+								else box.current?.querySelector("input")?.focus();
+							}
+						},
+						children: [
+							/* @__PURE__ */ u(Led, {
+								state: LOOKS[b ? b.look : f.top].light,
+								hidden: true
+							}),
+							/* @__PURE__ */ u("span", {
+								class: "grow ellipsis",
+								children: b ? b.lead ? t("common.lead") : b.name : f.bare
+							}),
+							/* @__PURE__ */ u("small", {
+								class: "muted ellipsis",
+								children: b ? f.machine ? `${f.bare} · ${f.machine}` : f.bare : t("sea.project")
+							})
+						]
+					}) }, `${r.kind}:${r.fleet}/${r.boat || ""}`);
+				}) }) : /* @__PURE__ */ u("p", {
+					class: "muted sea-none",
+					children: t("sea.none", { q: q.trim() })
+				}), results.length > LIST_MAX ? /* @__PURE__ */ u("p", {
+					class: "muted small sea-more",
+					children: t("sea.more", { n: results.length - LIST_MAX })
+				}) : null]
+			}) : null,
+			loaded ? /* @__PURE__ */ u("div", {
+				class: "sea-stage",
+				ref: stage,
+				children: [/* @__PURE__ */ u("div", {
+					class: "sea-world",
+					ref: world,
+					children: fleets.map(fleetEl)
+				}), !fleets.length ? /* @__PURE__ */ u("p", {
+					class: "sea-empty muted",
+					children: t("sea.empty")
+				}) : null]
+			}) : /* @__PURE__ */ u(Skeleton, {
+				shape: "fleets",
+				box: "sea-stage",
+				n: 3
 			}),
-			/* @__PURE__ */ u("div", {
-				class: "tool-keys",
-				ref: row,
-				hidden: !touch
-			})
+			/* @__PURE__ */ u("p", {
+				class: "sea-sr",
+				role: "status",
+				"aria-live": "polite",
+				children: q.trim() ? t("sea.found", { n: results.length }) : ""
+			}),
+			tips.card
 		]
-	});
-}
-//#endregion
-//#region web/ui/transcript.js
-var LIVE_MS = 2e3;
-var IDLE_MS = 5e3;
-var FIRST_GIVEUP_MS = 8e3;
-var GIVEUP_MS = 3e4;
-var RETRY_MAX_MS = 15e3;
-var pageKey = (m) => `${m && m.role}|${m && m.ts}|${String(m && m.text || "").slice(0, 200)}`;
-function mergeNewest(cur, fresh) {
-	const ms = fresh && fresh.messages || [];
-	if (!cur || !ms.length) return {
-		...fresh,
-		pages: 1
-	};
-	const old = cur.messages || [], k = pageKey(ms[0]);
-	let at = -1;
-	for (let i = old.length - 1; i >= 0; i--) if (pageKey(old[i]) === k) {
-		at = i;
-		break;
-	}
-	if (at < 0) return {
-		...fresh,
-		pages: 1
-	};
-	return {
-		...fresh,
-		messages: [...old.slice(0, at), ...ms],
-		next_before: cur.next_before,
-		pages: cur.pages || 1
-	};
-}
-var why = (e) => e && e.status === 429 ? t("chat.slowDown") : e && e.name === "OfflineError" ? t("chat.offline") : String(e && e.message || e);
-var quiet = (e) => e && (e.status === 429 || e.name === "OfflineError" || e.name === "AuthError");
-function useTranscript(fleet, project, name, live) {
-	const [page, setPage] = d(null);
-	const [load, setLoad] = d({
-		tries: 0,
-		why: ""
-	});
-	const [older, setOlder] = d({
-		busy: false,
-		err: ""
-	});
-	const r = A(null);
-	const liveRef = A(live);
-	liveRef.current = live;
-	h(() => {
-		const st = {
-			seq: 0,
-			drawn: 0,
-			read: null,
-			timer: null,
-			cur: null,
-			tries: 0,
-			hiddenAt: 0,
-			gone: false,
-			err: "",
-			olderBusy: false
-		};
-		r.current = st;
-		setPage(null);
-		setLoad({
-			tries: 0,
-			why: ""
-		});
-		setOlder({
-			busy: false,
-			err: ""
-		});
-		const held = () => typeof fleet.heldFor === "function" ? fleet.heldFor() : 0;
-		const period = () => !st.cur ? Math.min(1e3 * 2 ** Math.max(0, st.tries - 1), RETRY_MAX_MS) : liveRef.current && liveRef.current() ? LIVE_MS : IDLE_MS;
-		const failed = (w) => {
-			if (st.cur) return false;
-			st.tries++;
-			setLoad({
-				tries: st.tries,
-				why: w
-			});
-			return true;
-		};
-		const read = ({ fresh = false } = {}) => {
-			if (st.read) {
-				const age = Date.now() - st.read.at;
-				const stale = st.read.at < st.hiddenAt || age > 3e3;
-				const dead = age > (st.cur ? GIVEUP_MS : FIRST_GIVEUP_MS);
-				if (!dead && (!fresh || !stale)) return st.read.p;
-				if (dead) failed(t("chat.noAnswer"));
-				try {
-					st.read.ctl && st.read.ctl.abort();
-				} catch {}
-			}
-			const ctl = typeof AbortController === "function" ? new AbortController() : null;
-			const me = {
-				seq: ++st.seq,
-				ctl,
-				at: Date.now(),
-				p: null
-			};
-			st.read = me;
-			me.p = (async () => {
-				try {
-					const got = await fleet.session(project, name, null, {
-						etag: st.cur && st.cur.etag || "",
-						signal: ctl ? ctl.signal : void 0
-					});
-					if (st.gone || ctl && ctl.signal.aborted) return;
-					if (st.cur && st.drawn > me.seq) return;
-					if (st.tries) {
-						st.tries = 0;
-						setLoad({
-							tries: 0,
-							why: ""
-						});
-					}
-					st.err = "";
-					if (got && got.notModified) {
-						if (st.cur) st.drawn = me.seq;
-						return;
-					}
-					st.cur = mergeNewest(st.cur, got);
-					st.drawn = me.seq;
-					setPage(st.cur);
-				} catch (e) {
-					if (st.gone || ctl && ctl.signal.aborted) return;
-					const w = why(e);
-					if (failed(w) || quiet(e)) return;
-					if (w !== st.err) {
-						st.err = w;
-						toast(w, "bad");
-					}
-				} finally {
-					if (st.read === me) st.read = null;
-				}
-			})();
-			return me.p;
-		};
-		const arm = (ms = period()) => {
-			clearTimeout(st.timer);
-			st.timer = null;
-			if (st.gone || document.hidden) return;
-			st.timer = setTimeout(() => {
-				st.timer = null;
-				if (st.gone || document.hidden) return;
-				read();
-				arm();
-			}, Math.max(ms, held()));
-		};
-		const resume = () => {
-			if (st.gone || document.hidden) return;
-			read({ fresh: true }).finally(() => arm());
-		};
-		const vis = () => {
-			if (document.hidden) {
-				st.hiddenAt = Date.now();
-				clearTimeout(st.timer);
-				st.timer = null;
-			} else resume();
-		};
-		const shown = (e) => {
-			if (e && e.persisted) resume();
-		};
-		st.read$ = read;
-		st.arm = arm;
-		read();
-		arm();
-		document.addEventListener("visibilitychange", vis);
-		addEventListener("pageshow", shown);
-		addEventListener("focus", resume);
-		return () => {
-			st.gone = true;
-			clearTimeout(st.timer);
-			try {
-				st.read && st.read.ctl && st.read.ctl.abort();
-			} catch {}
-			document.removeEventListener("visibilitychange", vis);
-			removeEventListener("pageshow", shown);
-			removeEventListener("focus", resume);
-		};
-	}, [
-		fleet,
-		project,
-		name
-	]);
-	const reload = () => {
-		const st = r.current;
-		if (st && st.read$) st.read$({ fresh: true }).finally(() => st.arm());
-	};
-	const loadOlder = async (before) => {
-		const st = r.current, s = st && st.cur;
-		if (!s || !s.next_before || st.olderBusy) return;
-		st.olderBusy = true;
-		setOlder({
-			busy: true,
-			err: ""
-		});
-		try {
-			const got = await fleet.session(project, name, s.next_before);
-			if (st.gone) return;
-			const cur = st.cur || s;
-			st.cur = mergeNewest({
-				...cur,
-				messages: [...got.messages || [], ...s.messages || []],
-				next_before: got.next_before ?? null,
-				pages: (s.pages || 1) + 1
-			}, cur);
-			if (before) before();
-			setPage(st.cur);
-			setOlder({
-				busy: false,
-				err: ""
-			});
-		} catch (e) {
-			if (!st.gone) setOlder({
-				busy: false,
-				err: why(e)
-			});
-		} finally {
-			st.olderBusy = false;
-		}
-	};
-	const retryOlder = (before) => {
-		setOlder({
-			busy: false,
-			err: ""
-		});
-		if (r.current) r.current.olderBusy = false;
-		return loadOlder(before);
-	};
-	return {
-		page,
-		load,
-		older,
-		loadOlder,
-		retryOlder,
-		reload
-	};
+	}), wk.sheet] });
 }
 //#endregion
 //#region web/ui/resolve.js
@@ -8647,6 +9148,1396 @@ function unbind() {
 	ctx = null;
 }
 //#endregion
+//#region web/ui/voices.jsx
+var hello = () => t("vp.hello");
+function VoicePicker() {
+	const api = useFleet();
+	const admin = !!(api.installVoice && api.deleteVoice);
+	const S = useAgent();
+	const [v, setV] = d(null);
+	const [playing, setPlaying] = d("");
+	const [bad, setBad] = d("");
+	const [note, setNote] = d("");
+	const load = () => api.voices().then(setV).catch((e) => setBad(e.message));
+	h(() => {
+		load();
+		return () => stopSpeaking();
+	}, []);
+	const job = v?.job && !v.job.error ? v.job : null;
+	h(() => {
+		if (!job) return void 0;
+		const timer = setTimeout(async () => {
+			const n = await api.voices().catch(() => null);
+			if (!n) return;
+			setV(n);
+			if (!n.job && n.voices.find((x) => x.key === job.key)?.installed) setOption("voice", `piper:${job.key}`);
+		}, 1e3);
+		return () => clearTimeout(timer);
+	}, [v]);
+	if (bad) return /* @__PURE__ */ u("p", {
+		class: "vp-bad small",
+		children: bad
+	});
+	if (!v) return /* @__PURE__ */ u("p", {
+		class: "muted small",
+		children: t("vp.loading")
+	});
+	const toggle = (id, start) => {
+		if (playing === id) {
+			stopSpeaking();
+			setPlaying("");
+			return;
+		}
+		setPlaying(id);
+		start(() => setPlaying((p) => p === id ? "" : p));
+	};
+	const hear = (id) => toggle(id, (end) => speak(hello(), end, id));
+	const sample = (x) => toggle(x.key, (end) => playSample(x.sample, end));
+	const done = (r) => {
+		setNote(r?.demo ? r.text : "");
+		return load();
+	};
+	const download = (key) => api.installVoice(key).then(done).catch((e) => setBad(e.message));
+	const erase = async (x) => {
+		const demo = await api.deleteVoice(x.key).catch((e) => {
+			setBad(e.message);
+			return null;
+		});
+		if (demo?.demo) {
+			setNote(demo.text);
+			return;
+		}
+		if (S.voice === `piper:${x.key}`) setOption("voice", "");
+		load();
+	};
+	const current = S.voice && [...v.kokoro.map((k) => k.id), ...v.voices.filter((x) => x.installed).map((x) => `piper:${x.key}`)].includes(S.voice) ? S.voice : v.kokoro.find((k) => k.default)?.id;
+	const Pick = ({ id, children }) => /* @__PURE__ */ u("label", {
+		class: "vp-pick",
+		children: [/* @__PURE__ */ u("input", {
+			type: "radio",
+			name: "gfw-voice",
+			checked: current === id,
+			onChange: () => setOption("voice", id)
+		}), /* @__PURE__ */ u("span", {
+			class: "vp-name",
+			children
+		})]
+	});
+	const Listen = ({ id, onClick, label }) => /* @__PURE__ */ u(Btn, {
+		kind: "sm",
+		"aria-label": label,
+		onClick,
+		children: /* @__PURE__ */ u(Icon, { name: playing === id ? "stop" : "play" })
+	});
+	const local = v.voices.filter((x) => x.installed), online = v.voices.filter((x) => !x.installed);
+	return /* @__PURE__ */ u("div", {
+		class: "vp",
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "vp-k small",
+				children: t("vp.title")
+			}),
+			v.kokoro.map((k) => /* @__PURE__ */ u("div", {
+				class: "vp-row",
+				children: [/* @__PURE__ */ u(Pick, {
+					id: k.id,
+					children: [k.name, /* @__PURE__ */ u("small", { children: k.who })]
+				}), /* @__PURE__ */ u(Listen, {
+					id: k.id,
+					label: t("vp.listen", { name: k.name }),
+					onClick: () => hear(k.id)
+				})]
+			}, k.id)),
+			local.map((x) => /* @__PURE__ */ u("div", {
+				class: "vp-row",
+				children: [
+					/* @__PURE__ */ u(Pick, {
+						id: `piper:${x.key}`,
+						children: [x.name, /* @__PURE__ */ u("small", { children: x.place })]
+					}),
+					/* @__PURE__ */ u(Listen, {
+						id: `piper:${x.key}`,
+						label: t("vp.listen", { name: x.name }),
+						onClick: () => hear(`piper:${x.key}`)
+					}),
+					admin ? /* @__PURE__ */ u(Btn, {
+						kind: "sm",
+						"aria-label": t("vp.delete", { name: x.name }),
+						onClick: () => erase(x),
+						children: "✕"
+					}) : null
+				]
+			}, x.key)),
+			online.length ? /* @__PURE__ */ u("div", {
+				class: "vp-k small",
+				children: t(admin ? "vp.online" : "vp.onlineView")
+			}) : null,
+			online.map((x) => /* @__PURE__ */ u("div", {
+				class: "vp-row",
+				children: [
+					/* @__PURE__ */ u("span", {
+						class: "vp-name grow",
+						children: [x.name, /* @__PURE__ */ u("small", { children: [
+							x.place,
+							" · ",
+							t("vp.quality", { q: x.quality }),
+							" · ",
+							x.mb,
+							" MB"
+						] })]
+					}),
+					/* @__PURE__ */ u(Listen, {
+						id: x.key,
+						label: t("vp.listen", { name: x.name }),
+						onClick: () => sample(x)
+					}),
+					job?.key === x.key ? /* @__PURE__ */ u("span", {
+						class: "muted small",
+						children: job.step === "runtime" ? t("vp.preparing") : `${job.pct}%`
+					}) : admin ? /* @__PURE__ */ u(Btn, {
+						kind: "sm",
+						disabled: !!job,
+						onClick: () => download(x.key),
+						children: t("vp.download")
+					}) : null
+				]
+			}, x.key)),
+			note ? /* @__PURE__ */ u("p", {
+				class: "vp-note muted small",
+				role: "status",
+				children: note
+			}) : null,
+			v.job?.error ? /* @__PURE__ */ u("p", {
+				class: "vp-bad small",
+				children: t("vp.failed", {
+					name: v.job.name,
+					why: v.job.error
+				})
+			}) : null
+		]
+	});
+}
+//#endregion
+//#region web/ui/assistant.jsx
+var STATE_WORDS = words$1([
+	"listening",
+	"hearing",
+	"routing",
+	"sending",
+	"starting",
+	"thinking",
+	"acting",
+	"speaking",
+	"idle",
+	"off"
+], "ship");
+var LIVE = [
+	"listening",
+	"hearing",
+	"routing",
+	"sending",
+	"starting",
+	"speaking"
+];
+var stateWord = (S, state) => `${STATE_WORDS[state]}${state === "acting" && S.focus ? ` ${t("as.in", { where: S.focus })}` : ""}`;
+var working = (state) => !["idle", "off"].includes(state);
+function shipStateOf(S) {
+	if (LIVE.includes(S.phase)) return S.phase;
+	const master = S.cards.find((c) => c.lead);
+	if (!master) return "off";
+	const st = statusOf(master);
+	if (st === "working") return S.focus !== master.name ? "acting" : "thinking";
+	return st === "need-you" ? "thinking" : "idle";
+}
+function rankedProjects(projects) {
+	const last = (p) => Math.max(0, ...p.sessions.map((s) => s.ts || 0));
+	return [...projects || []].sort((a, b) => b.counts.need_you - a.counts.need_you || last(b) - last(a) || a.name.localeCompare(b.name));
+}
+function TalkTo({ projects, compact }) {
+	const S = useAgent();
+	const list = T(() => rankedProjects(projects), [projects]);
+	const has = (name) => list.some((p) => p.name === name);
+	const options = [
+		{
+			value: "",
+			label: t("as.auto")
+		},
+		...projects == null && S.pin ? [{
+			value: S.pin,
+			label: t("as.leadOf", { project: S.pin })
+		}] : [],
+		...list.map((p) => ({
+			value: p.name,
+			label: t(p.sessions.some((s) => s.lead) ? "as.leadOf" : "as.leadLater", { project: p.name })
+		}))
+	];
+	return /* @__PURE__ */ u(Select, {
+		field: compact ? "talk-to small" : "field as-target",
+		label: t("as.talkingTo"),
+		value: projects == null || has(S.pin) ? S.pin : "",
+		onChange: setPin,
+		options
+	});
+}
+function Console({ projects, big, foot }) {
+	const S = useAgent();
+	const [typed, setTyped] = d("");
+	const listening = S.phase === "listening" || S.phase === "hearing";
+	const active = busy() || listening || LIVE.includes(S.phase);
+	const local = !!S.vs?.hear?.ready;
+	return /* @__PURE__ */ u("div", {
+		class: `console${big ? " big" : ""}`,
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "console-row",
+				children: [/* @__PURE__ */ u("button", {
+					class: `mic${listening ? " on" : ""}`,
+					disabled: !canHear() || S.phase === "hearing",
+					onClick: talk,
+					"aria-label": listening ? t("as.doneTalking") : t("as.talk"),
+					children: [
+						/* @__PURE__ */ u("span", {
+							class: "mic-ico",
+							children: S.phase === "hearing" ? "…" : /* @__PURE__ */ u(Icon, { name: listening ? "check" : "mic" })
+						}),
+						/* @__PURE__ */ u("span", { children: S.phase === "hearing" ? t("ship.hearing") : listening ? S.pause === "manual" ? t("as.listenManual") : t("as.listenAuto") : t("as.talk") }),
+						S.phase === "listening" && local ? /* @__PURE__ */ u("span", {
+							class: "meter",
+							children: /* @__PURE__ */ u("i", { style: { width: `${Math.round(S.level * 100)}%` } })
+						}) : null
+					]
+				}), active ? /* @__PURE__ */ u("button", {
+					class: "stop-all",
+					onClick: stop,
+					"aria-label": t("as.stopAll"),
+					children: [
+						/* @__PURE__ */ u(Icon, { name: "stop" }),
+						" ",
+						t("sess.stop")
+					]
+				}) : null]
+			}),
+			/* @__PURE__ */ u("form", {
+				class: "row",
+				onSubmit: (e) => {
+					e.preventDefault();
+					const said = typed;
+					setTyped("");
+					submit(said, false);
+				},
+				children: [/* @__PURE__ */ u("input", {
+					class: "grow",
+					value: typed,
+					onInput: (e) => setTyped(e.currentTarget.value),
+					placeholder: big ? t("as.typeBig") : t("as.type")
+				}), /* @__PURE__ */ u(SendBtn, { disabled: !typed.trim() })]
+			}),
+			foot ? /* @__PURE__ */ u("div", {
+				class: "console-foot",
+				children: [foot, voiceOpts(S, local)]
+			}) : voiceOpts(S, local)
+		]
+	});
+}
+function voiceOpts(S, local) {
+	return /* @__PURE__ */ u(Popover, {
+		class: "voice-opts-btn",
+		boxClass: "voice-opts",
+		icon: "gear",
+		label: t("as.voiceOpts"),
+		title: t("as.voiceOpts"),
+		children: [
+			/* @__PURE__ */ u("p", {
+				class: "voice-src muted small",
+				children: S.vs == null ? t("as.vsChecking") : local ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u(Icon, { name: "lock" }),
+					" ",
+					t("as.vsLocal")
+				] }) : browserCanHear ? t("as.vsBrowser") : t("as.vsNone")
+			}),
+			S.phase === "listening" ? /* @__PURE__ */ u("p", {
+				class: "listen-hint small",
+				children: S.pause === "manual" ? t("as.hintManual") : t("as.hintAuto", { s: S.pause === "larga" ? t("as.sLong") : t("as.sShort") })
+			}) : null,
+			/* @__PURE__ */ u(Select, {
+				field: "pause-pick small",
+				label: t("as.whenPause"),
+				value: S.pause,
+				options: Object.entries(PAUSES).map(([k, p]) => ({
+					value: k,
+					label: p.label
+				})),
+				onChange: (v) => setOption("pause", v)
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "toggles",
+				children: [
+					/* @__PURE__ */ u("label", { children: [
+						/* @__PURE__ */ u("input", {
+							type: "checkbox",
+							checked: S.voiceOut,
+							onChange: (e) => setOption("voiceOut", e.currentTarget.checked)
+						}),
+						" ",
+						t("as.voiceOut")
+					] }),
+					/* @__PURE__ */ u("label", { children: [
+						/* @__PURE__ */ u("input", {
+							type: "checkbox",
+							checked: S.handsFree,
+							onChange: (e) => setOption("handsFree", e.currentTarget.checked)
+						}),
+						" ",
+						t("as.handsFree")
+					] }),
+					/* @__PURE__ */ u("label", { children: [
+						/* @__PURE__ */ u("input", {
+							type: "checkbox",
+							checked: S.follow,
+							onChange: (e) => setOption("follow", e.currentTarget.checked)
+						}),
+						" ",
+						t("as.follow")
+					] })
+				]
+			})
+		]
+	});
+}
+function Feed({ limit, empty }) {
+	const S = useAgent();
+	const ref = A(null);
+	const rows = limit ? S.feed.slice(-limit) : S.feed;
+	const newest = rows.length ? rows[rows.length - 1].id : 0;
+	h(() => {
+		const n = ref.current;
+		if (n) n.scrollTop = n.scrollHeight;
+	}, [newest, S.interim]);
+	return /* @__PURE__ */ u("div", {
+		class: "as-feed",
+		ref,
+		children: [
+			!rows.length && !S.interim ? empty : null,
+			rows.map((e) => /* @__PURE__ */ u("div", {
+				class: `as-row ${e.kind}${e.bad ? " bad" : ""}${e.ask ? " ask-row" : ""}${e.session && e.project ? " go" : ""}`,
+				onClick: e.session && e.project ? () => go$1(`/p/${encodeURIComponent(e.project)}/s/${encodeURIComponent(e.session)}`) : void 0,
+				children: e.kind === "me" ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("span", {
+						class: "tag-me",
+						children: e.voice ? /* @__PURE__ */ u(S$1, { children: [
+							/* @__PURE__ */ u(Icon, { name: "mic" }),
+							" ",
+							t("settings.you")
+						] }) : t("settings.you")
+					}),
+					" ",
+					unframe(e.text)
+				] }) : e.kind === "ai" ? /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("span", {
+						class: "tag-ai",
+						children: e.project || t("common.lead")
+					}),
+					e.title ? /* @__PURE__ */ u("em", {
+						class: "tag-about",
+						children: [" ", e.title]
+					}) : null,
+					" ",
+					plainText(e.text)
+				] }) : /* @__PURE__ */ u(S$1, { children: [
+					/* @__PURE__ */ u("span", {
+						class: "tag-ev",
+						children: e.ask ? t("as.question") : t("as.live")
+					}),
+					" ",
+					e.text
+				] })
+			}, e.id)),
+			S.interim ? /* @__PURE__ */ u("div", {
+				class: "as-row me live",
+				children: [
+					/* @__PURE__ */ u("span", {
+						class: "tag-me",
+						children: /* @__PURE__ */ u(Icon, { name: "mic" })
+					}),
+					" ",
+					S.interim,
+					"…"
+				]
+			}) : null
+		]
+	});
+}
+function Sea({}) {
+	const S = useAgent();
+	const state = shipStateOf(S);
+	const lane = [...S.cards].sort((a, b) => Number(b.lead) - Number(a.lead));
+	const at = Math.max(0, lane.findIndex((c) => c.name === S.focus));
+	return /* @__PURE__ */ u("div", {
+		class: `sea st-${state}`,
+		children: [/* @__PURE__ */ u("div", {
+			class: "ship-track",
+			style: {
+				"--i": at,
+				"--n": Math.max(lane.length, 1)
+			},
+			children: [/* @__PURE__ */ u(GhostShip, {
+				size: 64,
+				state
+			}), /* @__PURE__ */ u("span", {
+				class: "ship-say",
+				children: stateWord(S, state)
+			})]
+		}), /* @__PURE__ */ u("div", {
+			class: "lane",
+			style: { "--n": Math.max(lane.length, 1) },
+			children: [!lane.length ? /* @__PURE__ */ u("span", {
+				class: "muted small lane-empty",
+				children: t("as.laneEmpty")
+			}) : null, lane.map((c) => {
+				const s = statusOf(c);
+				return /* @__PURE__ */ u("button", {
+					class: `buoy c-${(STATUS[s] || STATUS.unknown).color}${c.name === S.focus ? " on" : ""}`,
+					title: `${c.label || c.name} · ${(STATUS[s] || STATUS.unknown).label}`,
+					onClick: () => go$1(`/p/${encodeURIComponent(S.target)}/s/${encodeURIComponent(c.name)}`),
+					children: [/* @__PURE__ */ u("b", { children: /* @__PURE__ */ u(StatusMark, { status: s }) }), /* @__PURE__ */ u("span", { children: c.lead ? t("common.lead") : c.name })]
+				}, c.name);
+			})]
+		})]
+	});
+}
+var Hint = () => /* @__PURE__ */ u("div", {
+	class: "as-hint",
+	children: [
+		/* @__PURE__ */ u("p", { children: /* @__PURE__ */ u("b", { children: t("as.hint.title") }) }),
+		/* @__PURE__ */ u("p", {
+			class: "muted",
+			children: t("as.hint.examples")
+		}),
+		/* @__PURE__ */ u("p", {
+			class: "muted",
+			children: t("as.hint.how")
+		})
+	]
+});
+function Assistant({ projects, onClose, chip }) {
+	const [choosing, setChoosing] = d(false);
+	const voices = !!useFleet().voices;
+	return /* @__PURE__ */ u("aside", {
+		class: "assistant",
+		"aria-label": t("as.name"),
+		children: [
+			/* @__PURE__ */ u("header", {
+				class: "as-head",
+				children: [/* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: t("as.name") }), /* @__PURE__ */ u("small", { children: t("as.sub") })] }), /* @__PURE__ */ u("span", {
+					class: "as-head-end",
+					children: [
+						chip,
+						voices ? /* @__PURE__ */ u(Btn, {
+							kind: "sm",
+							"aria-expanded": choosing,
+							onClick: () => setChoosing(!choosing),
+							children: choosing ? t("common.back") : t("as.pickVoice")
+						}) : null,
+						/* @__PURE__ */ u("button", {
+							class: "x",
+							"aria-label": t("as.close"),
+							onClick: onClose,
+							children: "✕"
+						})
+					]
+				})]
+			}),
+			/* @__PURE__ */ u(TalkTo, { projects }),
+			/* @__PURE__ */ u(Proposals, {}),
+			choosing && voices ? /* @__PURE__ */ u("div", {
+				class: "as-voices",
+				children: /* @__PURE__ */ u(VoicePicker, {})
+			}) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Sea, {}), /* @__PURE__ */ u(Feed, { empty: /* @__PURE__ */ u(Hint, {}) })] }),
+			/* @__PURE__ */ u("div", {
+				class: "as-controls",
+				children: /* @__PURE__ */ u(Console, { projects })
+			})
+		]
+	});
+}
+function Proposals({ compact = false }) {
+	const fleet = useFleet();
+	const has = typeof fleet.proposals === "function";
+	const { data, reload } = usePoll(() => has ? fleet.proposals() : Promise.resolve([]), has ? 15e3 : 0, [has], { key: "proposals" });
+	const [busyId, setBusyId] = d("");
+	const list = Array.isArray(data) ? data : [];
+	const request = useRequest("proposals", data == null ? void 0 : list.map((p) => `${p.id}:${!!p.granted}`).join("|") || null);
+	const room = useRoom("proposals", has && data == null, !list.length);
+	if (!has) return null;
+	const answer = async (p, yes) => {
+		setBusyId(p.id);
+		try {
+			await fleet.answerProposal(p, yes);
+			request.close();
+			toast(t(yes ? "as.proposalYesDone" : "as.proposalNoDone", { summary: p.summary }), "good");
+		} catch (e) {
+			toast(String(e && e.message || e), "bad");
+		} finally {
+			setBusyId("");
+			reload();
+		}
+	};
+	return /* @__PURE__ */ u("div", {
+		class: "proposal-slot",
+		ref: room.ref,
+		style: room.style,
+		children: [list.length ? compact ? /* @__PURE__ */ u(Btn, {
+			kind: "sm proposal-return",
+			"aria-label": t("sess.answerRequest"),
+			onClick: request.show,
+			children: [/* @__PURE__ */ u("span", {
+				class: "ask-long",
+				children: t("sess.answerRequest")
+			}), /* @__PURE__ */ u("span", {
+				class: "ask-short",
+				children: [
+					/* @__PURE__ */ u("b", { children: list.length }),
+					" · ",
+					t("sess.answerShort")
+				]
+			})]
+		}) : /* @__PURE__ */ u(Btn, {
+			kind: "sm proposal-return",
+			onClick: request.show,
+			children: t("sess.answerRequest")
+		}) : null, request.open ? /* @__PURE__ */ u(Modal, {
+			sheet: true,
+			title: t("as.proposals"),
+			onClose: request.close,
+			children: /* @__PURE__ */ u("ul", {
+				class: "as-asks modal-body",
+				"aria-label": t("as.proposals"),
+				children: list.map((p) => /* @__PURE__ */ u("li", {
+					class: "as-ask",
+					children: [/* @__PURE__ */ u("span", {
+						class: "grow",
+						children: [
+							t(p.granted ? "as.proposalGranted" : "as.proposal", { summary: p.summary }),
+							" ",
+							/* @__PURE__ */ u("small", {
+								class: "muted",
+								children: p.id
+							})
+						]
+					}), p.granted ? null : /* @__PURE__ */ u("span", {
+						class: "as-ask-btns",
+						children: [/* @__PURE__ */ u(Btn, {
+							kind: "primary sm",
+							disabled: busyId === p.id,
+							onClick: () => answer(p, true),
+							children: t("as.proposalYes")
+						}), /* @__PURE__ */ u(Btn, {
+							kind: "sm",
+							disabled: busyId === p.id,
+							onClick: () => answer(p, false),
+							children: t("as.proposalNo")
+						})]
+					})]
+				}, p.id))
+			})
+		}) : null]
+	});
+}
+var isLive = (S) => LIVE.includes(S.phase) || S.conversing;
+function AssistantLink({ open, onClick }) {
+	const S = useAgent();
+	const state = shipStateOf(S);
+	const word = working(state) ? stateWord(S, state) : S.conversing ? t("as.conversing") : "";
+	return /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `nav as-entry st-${state}${open ? " on" : ""}`,
+		onClick,
+		title: t("as.open"),
+		"aria-label": word ? `${t("as.open")} · ${word}` : t("as.open"),
+		children: [
+			/* @__PURE__ */ u(Icon, { name: "mic" }),
+			" ",
+			t("as.name"),
+			" ",
+			/* @__PURE__ */ u("span", {
+				class: "as-say ellipsis",
+				"aria-live": "polite",
+				children: word
+			})
+		]
+	});
+}
+function LiveControls() {
+	const S = useAgent();
+	if (!isLive(S)) return null;
+	return /* @__PURE__ */ u("span", {
+		class: `as-live st-${shipStateOf(S)}`,
+		children: [
+			S.phase === "listening" ? /* @__PURE__ */ u("button", {
+				type: "button",
+				class: "as-live-btn done",
+				onClick: talk,
+				title: t("as.done"),
+				"aria-label": t("as.done"),
+				children: /* @__PURE__ */ u(Icon, { name: "check" })
+			}) : null,
+			/* @__PURE__ */ u("button", {
+				type: "button",
+				class: "as-live-btn stop",
+				onClick: stop,
+				title: t("as.stopAll"),
+				"aria-label": t("as.stopAll"),
+				children: /* @__PURE__ */ u(Icon, { name: "stop" })
+			}),
+			S.phase === "listening" && S.vs?.hear?.ready ? /* @__PURE__ */ u("span", {
+				class: "vb-meter",
+				children: /* @__PURE__ */ u("i", { style: { width: `${Math.round(S.level * 100)}%` } })
+			}) : null
+		]
+	});
+}
+//#endregion
+//#region web/ui/home.jsx
+function Home({ projects, hosts }) {
+	return /* @__PURE__ */ u("div", {
+		class: "page home sea-page",
+		children: [/* @__PURE__ */ u(Sea$1, {
+			projects,
+			hosts
+		}), /* @__PURE__ */ u(Proposals, { compact: true })]
+	});
+}
+//#endregion
+//#region \0vite/preload-helper.js
+var scriptRel = /* @__PURE__ */ (function detectScriptRel() {
+	const relList = typeof document !== "undefined" && document.createElement("link").relList;
+	return relList && relList.supports && relList.supports("modulepreload") ? "modulepreload" : "preload";
+})();
+var assetsURL = function(dep) {
+	return "/" + dep;
+};
+var seen = {};
+var __vitePreload = function preload(baseModule, deps, importerUrl) {
+	let promise = Promise.resolve();
+	if (deps && deps.length > 0) {
+		const links = document.getElementsByTagName("link");
+		const cspNonceMeta = document.querySelector("meta[property=csp-nonce]");
+		const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute("nonce");
+		function allSettled(promises) {
+			return Promise.all(promises.map((p) => Promise.resolve(p).then((value) => ({
+				status: "fulfilled",
+				value
+			}), (reason) => ({
+				status: "rejected",
+				reason
+			}))));
+		}
+		function importMetaResolve(specifier) {
+			if (import.meta.resolve) return import.meta.resolve(specifier);
+			return new URL(
+				specifier,
+				/** #__KEEP__ */
+				import.meta.url
+			).href;
+		}
+		promise = allSettled(deps.map((dep) => {
+			dep = assetsURL(dep, importerUrl);
+			dep = importMetaResolve(dep);
+			if (dep in seen) return;
+			seen[dep] = true;
+			const isCss = dep.endsWith(".css");
+			for (let i = links.length - 1; i >= 0; i--) {
+				const link = links[i];
+				if (link.href === dep && (!isCss || link.rel === "stylesheet")) return;
+			}
+			const link = document.createElement("link");
+			link.rel = isCss ? "stylesheet" : scriptRel;
+			if (!isCss) link.as = "script";
+			link.crossOrigin = "";
+			link.href = dep;
+			if (cspNonce) link.setAttribute("nonce", cspNonce);
+			document.head.appendChild(link);
+			if (isCss) return new Promise((res, rej) => {
+				link.addEventListener("load", res);
+				link.addEventListener("error", () => rej(/* @__PURE__ */ new Error(`Unable to preload CSS for ${dep}`)));
+			});
+		}).filter((p) => p !== void 0));
+	}
+	function handlePreloadError(err) {
+		const e = new Event("vite:preloadError", { cancelable: true });
+		e.payload = err;
+		window.dispatchEvent(e);
+		if (!e.defaultPrevented) throw err;
+	}
+	return promise.then((res) => {
+		for (const item of res || []) {
+			if (item.status !== "rejected") continue;
+			handlePreloadError(item.reason);
+		}
+		return baseModule().catch(handlePreloadError);
+	});
+};
+//#endregion
+//#region web/ui/terminal.jsx
+var TOOL_KINDS = ["term", "edit"];
+var baseTo = (project, session) => session ? sessionTo(project, session) : projectTo(project);
+var toolTo = (project, session, kind) => `${baseTo(project, session)}/${kind}`;
+var refused = /* @__PURE__ */ new Set();
+var offers = (fleet, project) => typeof fleet.canTerm === "function" && typeof fleet.termOpen === "function" && typeof fleet.termSocket === "function" && !refused.has(project) && !!fleet.canTerm(project);
+function ToolTabs({ project, session, tool, onPick = null }) {
+	const fleet = useFleet();
+	const on = A(null);
+	h(() => {
+		const a = on.current, bar = a && a.parentElement;
+		if (!bar) return;
+		const x = a.getBoundingClientRect(), y = bar.getBoundingClientRect();
+		if (x.right > y.right) bar.scrollLeft += x.right - y.right + 16;
+		else if (x.left < y.left) bar.scrollLeft -= y.left - x.left + 16;
+	}, [tool]);
+	if (!offers(fleet, project)) return null;
+	return TOOL_KINDS.map((k) => onPick ? /* @__PURE__ */ u("button", {
+		ref: tool === k ? on : null,
+		role: "tab",
+		class: `tool-tab${tool === k ? " on" : ""}`,
+		"aria-selected": tool === k,
+		onClick: () => onPick(k),
+		children: t(`term.tab.${k}`)
+	}, k) : /* @__PURE__ */ u("a", {
+		ref: tool === k ? on : null,
+		role: "tab",
+		class: `tool-tab${tool === k ? " on" : ""}`,
+		"aria-selected": tool === k,
+		href: `#${toolTo(project, session, k)}`,
+		children: t(`term.tab.${k}`)
+	}, k));
+}
+function ProjectTabs({ project, tool }) {
+	if (!offers(useFleet(), project)) return null;
+	return /* @__PURE__ */ u("div", {
+		class: "tabs page-tabs",
+		role: "tablist",
+		children: [/* @__PURE__ */ u("a", {
+			role: "tab",
+			class: tool ? "" : "on",
+			"aria-selected": !tool,
+			href: `#${projectTo(project)}`,
+			children: t("term.tab.sessions")
+		}), /* @__PURE__ */ u(ToolTabs, {
+			project,
+			session: null,
+			tool
+		})]
+	});
+}
+var FONT_KEY = "gfw.termFont";
+function startFont(T) {
+	if (!T.isTouch()) return 13;
+	let v = 0;
+	try {
+		v = Number(localStorage.getItem(FONT_KEY)) || 0;
+	} catch {}
+	return v >= T.FONT_MIN && v <= T.FONT_MAX ? v : T.defaultFont();
+}
+var keepFocus = (e) => e.preventDefault();
+function Notice({ n, kind, onAgain, fleet }) {
+	const title = {
+		idle: t("term.idle", { min: n.min }),
+		takeover: t(`term.takeover.${kind}`),
+		failed: t("term.failed"),
+		dropped: t("term.dropped"),
+		ended: t(`term.ended.${kind}`),
+		noEditor: t("term.noEditor"),
+		password: t("term.password"),
+		signedOut: t("term.signedOut"),
+		refused: t("term.refused"),
+		off: t("term.off")
+	}[n.kind] || t("term.failed");
+	const why = {
+		idle: t("term.idleWhy"),
+		takeover: t("term.takeoverWhy"),
+		password: t("term.passwordWhy"),
+		signedOut: t("term.signedOutWhy"),
+		failed: t("term.failedWhy"),
+		dropped: t("term.droppedWhy"),
+		ended: t("term.endedWhy"),
+		off: t("term.offWhy")
+	}[n.kind] || n.why || "";
+	let act = /* @__PURE__ */ u(Btn, {
+		kind: "primary sm",
+		onClick: onAgain,
+		children: t(n.kind === "idle" || n.kind === "takeover" ? "term.reconnect" : "term.openAgain")
+	});
+	if (n.kind === "password") act = fleet.changePassword ? /* @__PURE__ */ u(Btn, {
+		kind: "primary sm",
+		onClick: () => fleet.changePassword(),
+		children: t("term.changePassword")
+	}) : null;
+	if (n.kind === "signedOut") act = fleet.signIn ? /* @__PURE__ */ u(Btn, {
+		kind: "primary sm",
+		onClick: () => fleet.signIn(),
+		children: t("term.signIn")
+	}) : null;
+	if (n.kind === "off") act = /* @__PURE__ */ u(Btn, {
+		kind: "primary sm",
+		onClick: () => fleet.go("/settings"),
+		children: t("term.openSettings")
+	});
+	return /* @__PURE__ */ u("div", {
+		class: `tool-note n-${n.kind}`,
+		role: "status",
+		children: [/* @__PURE__ */ u("div", {
+			class: "tool-note-text",
+			children: [/* @__PURE__ */ u("b", { children: title }), why ? /* @__PURE__ */ u("span", { children: why }) : null]
+		}), act]
+	});
+}
+var away = (to) => location.replace(`#${to}`);
+function Away({ to }) {
+	h(() => {
+		away(to);
+	}, [to]);
+	return null;
+}
+function ToolPanel(props) {
+	if (!offers(useFleet(), props.project)) return props.onUnavailable ? null : /* @__PURE__ */ u(Away, { to: baseTo(props.project, props.session) });
+	if (props.quiet) return /* @__PURE__ */ u("section", {
+		class: `tool k-${props.kind}`,
+		tabIndex: 0,
+		children: /* @__PURE__ */ u("p", {
+			class: "muted",
+			children: t("term.columnPaused")
+		})
+	});
+	return /* @__PURE__ */ u(Panel, { ...props });
+}
+function Panel({ project, session, kind, onUnavailable }) {
+	const fleet = useFleet();
+	const panel = A(null), host = A(null), row = A(null);
+	const h$1 = A(null);
+	const live = A({
+		alive: true,
+		hello: false,
+		retried: false,
+		idle: 1800,
+		touch: false
+	});
+	const [phase, setPhase] = d("loading");
+	const [notice, setNotice] = d(null);
+	const [focused, setFocused] = d(false);
+	const [touch, setTouch] = d(false);
+	const [tab, setTab] = d(`_${kind}-${project}`);
+	const back = baseTo(project, session);
+	const say = (k, why = "") => {
+		if (!live.current.alive) return;
+		setPhase("closed");
+		setNotice({
+			kind: k,
+			why: String(why || ""),
+			min: Math.round(live.current.idle / 60)
+		});
+	};
+	const open = async (silent = false) => {
+		const L = live.current;
+		if (!h$1.current || !L.alive) return;
+		if (!silent) L.retried = false;
+		L.hello = false;
+		setNotice(null);
+		setPhase("opening");
+		let r;
+		try {
+			r = await fleet.termOpen(project, kind, h$1.current.size());
+		} catch (e) {
+			if (L.alive) await denied(e);
+			return;
+		}
+		if (!L.alive || !h$1.current) return;
+		if (r.session) setTab(r.session);
+		h$1.current.connect(r.ticket);
+	};
+	const denied = async (e) => {
+		const s = e && e.status;
+		if (s === 404) {
+			refused.add(project);
+			if (onUnavailable) onUnavailable();
+			else away(back);
+			return;
+		}
+		if (s === 401) return say("signedOut");
+		if (s === 403) {
+			let who;
+			try {
+				who = fleet.termAccount ? await fleet.termAccount() : void 0;
+			} catch {}
+			if (who === null) return say("signedOut");
+			return say(who && who.mustChange ? "password" : "refused", e.message);
+		}
+		if (s === 502 && kind === "edit" && /no editor/i.test(e.message || "")) return say("noEditor", e.message);
+		return say("failed", e && e.message || "");
+	};
+	const onState = ({ state, why, code }) => {
+		const L = live.current;
+		if (!L.alive) return;
+		if (state === "opening") return setPhase("opening");
+		if (state === "open") {
+			L.retried = false;
+			setNotice(null);
+			setPhase("open");
+			return;
+		}
+		if (!L.hello) {
+			if (!L.retried) {
+				L.retried = true;
+				open(true);
+				return;
+			}
+			return say("failed", why);
+		}
+		if (code === 4e3) return say("idle");
+		if (code === 4001) return say("takeover");
+		if (code === 4003 && !L.retried) {
+			L.retried = true;
+			open(true);
+			return;
+		}
+		if (code === 1e3) return say("ended", why);
+		return say("dropped", why);
+	};
+	const leave = () => {
+		if (h$1.current) h$1.current.blur();
+		if (panel.current) panel.current.focus({ preventScroll: true });
+	};
+	const enter = () => {
+		if (h$1.current) h$1.current.focus();
+	};
+	h(() => {
+		const L = live.current;
+		L.alive = true;
+		(async () => {
+			let T;
+			try {
+				T = await __vitePreload(() => import("./term.js"), []);
+			} catch (e) {
+				say("failed", e && e.message);
+				return;
+			}
+			if (!L.alive || !host.current) return;
+			L.touch = T.isTouch();
+			setTouch(L.touch);
+			h$1.current = T.mount(host.current, {
+				socket: fleet.termSocket,
+				onState,
+				onMessage: (o) => {
+					if (o.t === "hello") {
+						L.hello = true;
+						if (o.idle > 0) L.idle = o.idle;
+						if (o.session) setTab(o.session);
+					}
+				},
+				onLeave: leave,
+				onFocus: (up) => {
+					if (L.alive) setFocused(up);
+				},
+				onCopy: () => toast(t("term.copied"), "good"),
+				fontSize: startFont(T),
+				onFont: (px) => {
+					if (L.touch) try {
+						localStorage.setItem(FONT_KEY, String(px));
+					} catch {}
+				}
+			});
+			if (L.touch && row.current && !row.current.firstChild) T.keyRow(row.current, () => h$1.current);
+			if (!L.touch) h$1.current.focus();
+			open();
+		})();
+		return () => {
+			L.alive = false;
+			const x = h$1.current;
+			h$1.current = null;
+			if (x) try {
+				x.dispose();
+			} catch {}
+		};
+	}, []);
+	const onKeyDown = (e) => {
+		if (e.target !== panel.current) return;
+		if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+			e.preventDefault();
+			e.stopPropagation();
+			enter();
+		}
+	};
+	const tool = (label, aria, act, cls = "") => /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `btn ghost tt${cls}`,
+		"aria-label": aria,
+		title: aria,
+		onPointerDown: keepFocus,
+		onMouseDown: keepFocus,
+		onClick: () => h$1.current && act(h$1.current),
+		children: label
+	});
+	const ready = phase === "open";
+	return /* @__PURE__ */ u("section", {
+		class: `tool k-${kind}${touch ? " touch" : ""}`,
+		ref: panel,
+		tabIndex: -1,
+		onKeyDown,
+		"aria-label": t(`term.tab.${kind}`),
+		children: [
+			/* @__PURE__ */ u("div", {
+				class: "tool-bar",
+				children: [/* @__PURE__ */ u("p", {
+					class: "tool-cap",
+					children: [
+						t(`term.cap.${kind}`, { project }),
+						" ",
+						/* @__PURE__ */ u("code", { children: tab }),
+						phase === "opening" || phase === "loading" ? /* @__PURE__ */ u("span", {
+							class: "tool-st",
+							children: [" · ", t("term.opening")]
+						}) : null
+					]
+				}), /* @__PURE__ */ u("div", {
+					class: "tool-acts",
+					children: [touch ? /* @__PURE__ */ u("span", {
+						class: "tool-tools",
+						children: [
+							tool("A−", t("term.smaller"), (x) => x.zoom(-1)),
+							tool("A+", t("term.larger"), (x) => x.zoom(1)),
+							tool(/* @__PURE__ */ u(Icon, {
+								name: "keyboard",
+								size: 24
+							}), t("term.keyboard"), (x) => x.keyboard(), ` kbd${focused ? " on" : ""}`)
+						]
+					}) : null, /* @__PURE__ */ u(Btn, {
+						kind: "ghost sm tool-leave",
+						disabled: !ready,
+						onPointerDown: keepFocus,
+						onMouseDown: keepFocus,
+						onClick: () => focused ? leave() : enter(),
+						children: [t(`term.${focused ? "leave" : "enter"}.${kind}`), touch ? null : /* @__PURE__ */ u("kbd", { children: focused ? "⇧Esc" : "⏎" })]
+					})]
+				})]
+			}),
+			notice ? /* @__PURE__ */ u(Notice, {
+				n: notice,
+				kind,
+				fleet,
+				onAgain: () => {
+					open();
+					if (!live.current.touch) enter();
+				}
+			}) : null,
+			/* @__PURE__ */ u("div", {
+				class: `tool-host${ready ? "" : " off"}`,
+				ref: host
+			}),
+			/* @__PURE__ */ u("div", {
+				class: "tool-keys",
+				ref: row,
+				hidden: !touch
+			})
+		]
+	});
+}
+//#endregion
+//#region web/ui/back.jsx
+function useEntry() {
+	const [, tick] = d(0);
+	h(() => onEntry(() => tick((n) => n + 1)), []);
+}
+function useKept(key, initial) {
+	const [v, setV] = d(() => kept$2(key, initial));
+	h(() => onEntry(() => setV(kept$2(key, initial))), [key]);
+	const set = (x) => setV((prev) => {
+		const n = typeof x === "function" ? x(prev) : x;
+		setKept(key, n);
+		return n;
+	});
+	return [v, set];
+}
+var SHARED_PLACES = {
+	activity: "nav.activity",
+	settings: "nav.settings"
+};
+function placeName(to, own) {
+	let parts;
+	try {
+		parts = String(to).replace(/^#?\/?/, "").split("/").map(decodeURIComponent);
+	} catch {
+		parts = [];
+	}
+	if (parts[0] === "p" && parts[1]) return parts[2] === "s" && parts[3] ? parts[3] : parts[1];
+	if (parts[0] === "map") return t("nav.map");
+	if (!parts[0]) return t("nav.home");
+	if (SHARED_PLACES[parts[0]]) return t(SHARED_PLACES[parts[0]]);
+	return own?.(to) || t("common.back");
+}
+function BackLink({ parent, class: extra = "" }) {
+	useEntry();
+	const fleet = useFleet();
+	const to = backTo(parent);
+	const place = placeName(to, fleet?.place);
+	return /* @__PURE__ */ u("a", {
+		class: `back-link${extra ? ` ${extra}` : ""}`,
+		href: `#${to}`,
+		"aria-label": t("common.backTo", { place }),
+		onClick: (e) => {
+			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+			e.preventDefault();
+			back(parent);
+		},
+		children: [
+			/* @__PURE__ */ u("span", {
+				"aria-hidden": "true",
+				children: "←"
+			}),
+			" ",
+			/* @__PURE__ */ u("span", {
+				class: "back-place",
+				children: place
+			})
+		]
+	});
+}
+//#endregion
+//#region web/ui/transcript.js
+var LIVE_MS = 2e3;
+var IDLE_MS = 5e3;
+var FIRST_GIVEUP_MS = 8e3;
+var GIVEUP_MS = 3e4;
+var RETRY_MAX_MS = 15e3;
+var pageKey = (m) => `${m && m.role}|${m && m.ts}|${String(m && m.text || "").slice(0, 200)}`;
+function mergeNewest(cur, fresh) {
+	const ms = fresh && fresh.messages || [];
+	if (!cur || !ms.length) return {
+		...fresh,
+		pages: 1
+	};
+	const old = cur.messages || [], k = pageKey(ms[0]);
+	let at = -1;
+	for (let i = old.length - 1; i >= 0; i--) if (pageKey(old[i]) === k) {
+		at = i;
+		break;
+	}
+	if (at < 0) return {
+		...fresh,
+		pages: 1
+	};
+	return {
+		...fresh,
+		messages: [...old.slice(0, at), ...ms],
+		next_before: cur.next_before,
+		pages: cur.pages || 1
+	};
+}
+var why = (e) => e && e.status === 429 ? t("chat.slowDown") : e && e.name === "OfflineError" ? t("chat.offline") : String(e && e.message || e);
+var quiet = (e) => e && (e.status === 429 || e.name === "OfflineError" || e.name === "AuthError");
+function useTranscript(fleet, project, name, live) {
+	const [page, setPage] = d(null);
+	const [load, setLoad] = d({
+		tries: 0,
+		why: ""
+	});
+	const [older, setOlder] = d({
+		busy: false,
+		err: ""
+	});
+	const r = A(null);
+	const liveRef = A(live);
+	liveRef.current = live;
+	h(() => {
+		const st = {
+			seq: 0,
+			drawn: 0,
+			read: null,
+			timer: null,
+			cur: null,
+			tries: 0,
+			hiddenAt: 0,
+			gone: false,
+			err: "",
+			olderBusy: false
+		};
+		r.current = st;
+		setPage(null);
+		setLoad({
+			tries: 0,
+			why: ""
+		});
+		setOlder({
+			busy: false,
+			err: ""
+		});
+		const held = () => typeof fleet.heldFor === "function" ? fleet.heldFor() : 0;
+		const period = () => !st.cur ? Math.min(1e3 * 2 ** Math.max(0, st.tries - 1), RETRY_MAX_MS) : liveRef.current && liveRef.current() ? LIVE_MS : IDLE_MS;
+		const failed = (w) => {
+			if (st.cur) return false;
+			st.tries++;
+			setLoad({
+				tries: st.tries,
+				why: w
+			});
+			return true;
+		};
+		const read = ({ fresh = false } = {}) => {
+			if (st.read) {
+				const age = Date.now() - st.read.at;
+				const stale = st.read.at < st.hiddenAt || age > 3e3;
+				const dead = age > (st.cur ? GIVEUP_MS : FIRST_GIVEUP_MS);
+				if (!dead && (!fresh || !stale)) return st.read.p;
+				if (dead) failed(t("chat.noAnswer"));
+				try {
+					st.read.ctl && st.read.ctl.abort();
+				} catch {}
+			}
+			const ctl = typeof AbortController === "function" ? new AbortController() : null;
+			const me = {
+				seq: ++st.seq,
+				ctl,
+				at: Date.now(),
+				p: null
+			};
+			st.read = me;
+			me.p = (async () => {
+				try {
+					const got = await fleet.session(project, name, null, {
+						etag: st.cur && st.cur.etag || "",
+						signal: ctl ? ctl.signal : void 0
+					});
+					if (st.gone || ctl && ctl.signal.aborted) return;
+					if (st.cur && st.drawn > me.seq) return;
+					if (st.tries) {
+						st.tries = 0;
+						setLoad({
+							tries: 0,
+							why: ""
+						});
+					}
+					st.err = "";
+					if (got && got.notModified) {
+						if (st.cur) st.drawn = me.seq;
+						return;
+					}
+					st.cur = mergeNewest(st.cur, got);
+					st.drawn = me.seq;
+					setPage(st.cur);
+				} catch (e) {
+					if (st.gone || ctl && ctl.signal.aborted) return;
+					const w = why(e);
+					if (failed(w) || quiet(e)) return;
+					if (w !== st.err) {
+						st.err = w;
+						toast(w, "bad");
+					}
+				} finally {
+					if (st.read === me) st.read = null;
+				}
+			})();
+			return me.p;
+		};
+		const arm = (ms = period()) => {
+			clearTimeout(st.timer);
+			st.timer = null;
+			if (st.gone || document.hidden) return;
+			st.timer = setTimeout(() => {
+				st.timer = null;
+				if (st.gone || document.hidden) return;
+				read();
+				arm();
+			}, Math.max(ms, held()));
+		};
+		const resume = () => {
+			if (st.gone || document.hidden) return;
+			read({ fresh: true }).finally(() => arm());
+		};
+		const vis = () => {
+			if (document.hidden) {
+				st.hiddenAt = Date.now();
+				clearTimeout(st.timer);
+				st.timer = null;
+			} else resume();
+		};
+		const shown = (e) => {
+			if (e && e.persisted) resume();
+		};
+		st.read$ = read;
+		st.arm = arm;
+		read();
+		arm();
+		document.addEventListener("visibilitychange", vis);
+		addEventListener("pageshow", shown);
+		addEventListener("focus", resume);
+		return () => {
+			st.gone = true;
+			clearTimeout(st.timer);
+			try {
+				st.read && st.read.ctl && st.read.ctl.abort();
+			} catch {}
+			document.removeEventListener("visibilitychange", vis);
+			removeEventListener("pageshow", shown);
+			removeEventListener("focus", resume);
+		};
+	}, [
+		fleet,
+		project,
+		name
+	]);
+	const reload = () => {
+		const st = r.current;
+		if (st && st.read$) st.read$({ fresh: true }).finally(() => st.arm());
+	};
+	const loadOlder = async (before) => {
+		const st = r.current, s = st && st.cur;
+		if (!s || !s.next_before || st.olderBusy) return;
+		st.olderBusy = true;
+		setOlder({
+			busy: true,
+			err: ""
+		});
+		try {
+			const got = await fleet.session(project, name, s.next_before);
+			if (st.gone) return;
+			const cur = st.cur || s;
+			st.cur = mergeNewest({
+				...cur,
+				messages: [...got.messages || [], ...s.messages || []],
+				next_before: got.next_before ?? null,
+				pages: (s.pages || 1) + 1
+			}, cur);
+			if (before) before();
+			setPage(st.cur);
+			setOlder({
+				busy: false,
+				err: ""
+			});
+		} catch (e) {
+			if (!st.gone) setOlder({
+				busy: false,
+				err: why(e)
+			});
+		} finally {
+			st.olderBusy = false;
+		}
+	};
+	const retryOlder = (before) => {
+		setOlder({
+			busy: false,
+			err: ""
+		});
+		if (r.current) r.current.olderBusy = false;
+		return loadOlder(before);
+	};
+	return {
+		page,
+		load,
+		older,
+		loadOlder,
+		retryOlder,
+		reload
+	};
+}
+//#endregion
 //#region web/ui/chatvoice.js
 var cur$2 = "";
 var subs$3 = /* @__PURE__ */ new Set();
@@ -8828,7 +10719,7 @@ function useSpeakMode({ scope, send, page, status }) {
 }
 //#endregion
 //#region web/ui/drafts.js
-var LS$1 = "gfw.drafts";
+var LS$2 = "gfw.drafts";
 var DAYS$1 = 30;
 var drafts = null;
 var lost = /* @__PURE__ */ new Map();
@@ -8838,7 +10729,7 @@ function load$3() {
 	if (drafts) return drafts;
 	drafts = /* @__PURE__ */ new Map();
 	try {
-		const o = JSON.parse(localStorage.getItem(LS$1) || "{}") || {};
+		const o = JSON.parse(localStorage.getItem(LS$2) || "{}") || {};
 		const old = Date.now() / 1e3 - DAYS$1 * 86400;
 		for (const [k, v] of Object.entries(o)) {
 			if (!v || typeof v.text !== "string" || (v.at || 0) < old) continue;
@@ -8850,7 +10741,7 @@ function load$3() {
 }
 function persist() {
 	try {
-		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(drafts)));
+		localStorage.setItem(LS$2, JSON.stringify(Object.fromEntries(drafts)));
 	} catch {}
 }
 function draftText(key) {
@@ -8886,7 +10777,7 @@ function sentDraft(key) {
 }
 //#endregion
 //#region web/ui/outbox.js
-var LS = "gfw.outbox";
+var LS$1 = "gfw.outbox";
 var DAYS = 30;
 var box = null;
 var subs$2 = /* @__PURE__ */ new Set();
@@ -8899,7 +10790,7 @@ function load$2() {
 	if (box) return box;
 	box = /* @__PURE__ */ new Map();
 	try {
-		const o = JSON.parse(localStorage.getItem(LS) || "{}") || {};
+		const o = JSON.parse(localStorage.getItem(LS$1) || "{}") || {};
 		const old = Date.now() - DAYS * 864e5;
 		for (const [k, list] of Object.entries(o)) {
 			const keep = (Array.isArray(list) ? list : []).filter((i) => i && typeof i.message === "string" && i.at > old && i.state !== "sent" && (i.message || !i.voice)).map((i) => {
@@ -8916,7 +10807,7 @@ function load$2() {
 }
 function changed() {
 	try {
-		localStorage.setItem(LS, JSON.stringify(Object.fromEntries(box)));
+		localStorage.setItem(LS$1, JSON.stringify(Object.fromEntries(box)));
 	} catch {}
 	for (const f of [...subs$2]) f();
 }
@@ -10221,7 +12112,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
 			return;
 		}
 		if (ship === "off" || ship === "leaving") return;
-		if (reduced()) {
+		if (reduced$1()) {
 			setShip("off");
 			return;
 		}
@@ -12120,33 +14011,6 @@ function SessionView({ project, name, card, waiting = false, onChanged, onGone, 
 	});
 }
 //#endregion
-//#region web/ui/order.js
-function leadFirst(cards) {
-	const list = cards || [];
-	const i = list.findIndex((c) => c && c.lead);
-	return i <= 0 ? list : [
-		list[i],
-		...list.slice(0, i),
-		...list.slice(i + 1)
-	];
-}
-function sections(cards, groups, statusOf) {
-	const all = cards || [];
-	const lead = all.find((c) => c && c.lead) || null;
-	const taken = new Set(lead ? [lead.name] : []);
-	return {
-		lead,
-		groups: groups.map((gr) => {
-			const list = all.filter((c) => !taken.has(c.name) && gr.has(statusOf(c)));
-			for (const c of list) taken.add(c.name);
-			return {
-				gr,
-				list
-			};
-		})
-	};
-}
-//#endregion
 //#region web/ui/project.jsx
 var GROUPS = Object.values(worded({
 	need: {
@@ -14037,7 +15901,7 @@ function SettingsIndex({ body }) {
 		setOn(i);
 		p.scrollIntoView({
 			block: "start",
-			behavior: reduced() ? "auto" : "smooth"
+			behavior: reduced$1() ? "auto" : "smooth"
 		});
 	};
 	_(() => {
@@ -14074,7 +15938,7 @@ function SettingsIndex({ body }) {
 		const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
 			if (aim.current?.isConnected) aim.current.scrollIntoView({
 				block: "start",
-				behavior: reduced() ? "auto" : "smooth"
+				behavior: reduced$1() ? "auto" : "smooth"
 			});
 		});
 		ro?.observe(box);
@@ -14377,14 +16241,14 @@ function describeTrigger(tr) {
 	});
 }
 var everyWords = (m) => m % 1440 === 0 ? t("phone.auto.every.days", { n: m / 1440 }) : m % 60 === 0 ? `${m / 60} h` : `${m} min`;
-var where$1 = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
+var where$2 = (s) => `${s.session === "{sesion}" ? t("phone.auto.step.eventSession") : s.session || "?"}${s.project && s.project !== "{proyecto}" ? ` (${s.project})` : ""}`;
 var clip = (x) => `${String(x || "").slice(0, 60)}${String(x || "").length > 60 ? "…" : ""}`;
 function describeStep(s) {
 	const d = ACTIONS$1[s.action];
 	if (!d) return s.action;
 	switch (s.action) {
 		case "send": return t("phone.auto.step.send", {
-			where: where$1(s),
+			where: where$2(s),
 			prompt: clip(s.prompt)
 		});
 		case "spawn": return t(s.prompt ? "phone.auto.step.spawnTask" : "phone.auto.step.spawn", {
@@ -14395,10 +16259,10 @@ function describeStep(s) {
 		case "wait": return t("phone.auto.step.wait", { minutes: s.minutes });
 		case "summary": return t("phone.auto.step.summary");
 		case "check": return t("phone.auto.step.check", {
-			where: where$1(s),
+			where: where$2(s),
 			states: (s.status || []).map((x) => STATES$2[x] || x).join(t("phone.auto.or")) || "?"
 		});
-		default: return `${d.label} ${where$1(s)}`;
+		default: return `${d.label} ${where$2(s)}`;
 	}
 }
 var TEMPLATES = worded({
@@ -16957,12 +18821,12 @@ var READS = /* @__PURE__ */ new Set([
 	"HEAD",
 	"OPTIONS"
 ]);
-var where = (a) => `${a.host || ""}${a.path || ""}`;
+var where$1 = (a) => `${a.host || ""}${a.path || ""}`;
 function actWords(a) {
 	if (!a) return "";
-	if (a.kind === "http") return READS.has(a.method) ? t("ghosts.hold.open", { where: where(a) }) : t("ghosts.hold.send", {
+	if (a.kind === "http") return READS.has(a.method) ? t("ghosts.hold.open", { where: where$1(a) }) : t("ghosts.hold.send", {
 		method: a.method,
-		where: where(a)
+		where: where$1(a)
 	});
 	if (a.kind === "file") return t(a.op === "delete" ? "ghosts.hold.delete" : "ghosts.hold.change", { name: baseName(a.path) });
 	if (a.kind === "program") return a.program === "email" ? t("ghosts.hold.email") : t("ghosts.hold.run", { name: a.program });
@@ -18864,737 +20728,6 @@ function Search({ query = "" }) {
 	});
 }
 //#endregion
-//#region web/ui/voices.jsx
-var hello = () => t("vp.hello");
-function VoicePicker() {
-	const api = useFleet();
-	const admin = !!(api.installVoice && api.deleteVoice);
-	const S = useAgent();
-	const [v, setV] = d(null);
-	const [playing, setPlaying] = d("");
-	const [bad, setBad] = d("");
-	const [note, setNote] = d("");
-	const load = () => api.voices().then(setV).catch((e) => setBad(e.message));
-	h(() => {
-		load();
-		return () => stopSpeaking();
-	}, []);
-	const job = v?.job && !v.job.error ? v.job : null;
-	h(() => {
-		if (!job) return void 0;
-		const timer = setTimeout(async () => {
-			const n = await api.voices().catch(() => null);
-			if (!n) return;
-			setV(n);
-			if (!n.job && n.voices.find((x) => x.key === job.key)?.installed) setOption("voice", `piper:${job.key}`);
-		}, 1e3);
-		return () => clearTimeout(timer);
-	}, [v]);
-	if (bad) return /* @__PURE__ */ u("p", {
-		class: "vp-bad small",
-		children: bad
-	});
-	if (!v) return /* @__PURE__ */ u("p", {
-		class: "muted small",
-		children: t("vp.loading")
-	});
-	const toggle = (id, start) => {
-		if (playing === id) {
-			stopSpeaking();
-			setPlaying("");
-			return;
-		}
-		setPlaying(id);
-		start(() => setPlaying((p) => p === id ? "" : p));
-	};
-	const hear = (id) => toggle(id, (end) => speak(hello(), end, id));
-	const sample = (x) => toggle(x.key, (end) => playSample(x.sample, end));
-	const done = (r) => {
-		setNote(r?.demo ? r.text : "");
-		return load();
-	};
-	const download = (key) => api.installVoice(key).then(done).catch((e) => setBad(e.message));
-	const erase = async (x) => {
-		const demo = await api.deleteVoice(x.key).catch((e) => {
-			setBad(e.message);
-			return null;
-		});
-		if (demo?.demo) {
-			setNote(demo.text);
-			return;
-		}
-		if (S.voice === `piper:${x.key}`) setOption("voice", "");
-		load();
-	};
-	const current = S.voice && [...v.kokoro.map((k) => k.id), ...v.voices.filter((x) => x.installed).map((x) => `piper:${x.key}`)].includes(S.voice) ? S.voice : v.kokoro.find((k) => k.default)?.id;
-	const Pick = ({ id, children }) => /* @__PURE__ */ u("label", {
-		class: "vp-pick",
-		children: [/* @__PURE__ */ u("input", {
-			type: "radio",
-			name: "gfw-voice",
-			checked: current === id,
-			onChange: () => setOption("voice", id)
-		}), /* @__PURE__ */ u("span", {
-			class: "vp-name",
-			children
-		})]
-	});
-	const Listen = ({ id, onClick, label }) => /* @__PURE__ */ u(Btn, {
-		kind: "sm",
-		"aria-label": label,
-		onClick,
-		children: /* @__PURE__ */ u(Icon, { name: playing === id ? "stop" : "play" })
-	});
-	const local = v.voices.filter((x) => x.installed), online = v.voices.filter((x) => !x.installed);
-	return /* @__PURE__ */ u("div", {
-		class: "vp",
-		children: [
-			/* @__PURE__ */ u("div", {
-				class: "vp-k small",
-				children: t("vp.title")
-			}),
-			v.kokoro.map((k) => /* @__PURE__ */ u("div", {
-				class: "vp-row",
-				children: [/* @__PURE__ */ u(Pick, {
-					id: k.id,
-					children: [k.name, /* @__PURE__ */ u("small", { children: k.who })]
-				}), /* @__PURE__ */ u(Listen, {
-					id: k.id,
-					label: t("vp.listen", { name: k.name }),
-					onClick: () => hear(k.id)
-				})]
-			}, k.id)),
-			local.map((x) => /* @__PURE__ */ u("div", {
-				class: "vp-row",
-				children: [
-					/* @__PURE__ */ u(Pick, {
-						id: `piper:${x.key}`,
-						children: [x.name, /* @__PURE__ */ u("small", { children: x.place })]
-					}),
-					/* @__PURE__ */ u(Listen, {
-						id: `piper:${x.key}`,
-						label: t("vp.listen", { name: x.name }),
-						onClick: () => hear(`piper:${x.key}`)
-					}),
-					admin ? /* @__PURE__ */ u(Btn, {
-						kind: "sm",
-						"aria-label": t("vp.delete", { name: x.name }),
-						onClick: () => erase(x),
-						children: "✕"
-					}) : null
-				]
-			}, x.key)),
-			online.length ? /* @__PURE__ */ u("div", {
-				class: "vp-k small",
-				children: t(admin ? "vp.online" : "vp.onlineView")
-			}) : null,
-			online.map((x) => /* @__PURE__ */ u("div", {
-				class: "vp-row",
-				children: [
-					/* @__PURE__ */ u("span", {
-						class: "vp-name grow",
-						children: [x.name, /* @__PURE__ */ u("small", { children: [
-							x.place,
-							" · ",
-							t("vp.quality", { q: x.quality }),
-							" · ",
-							x.mb,
-							" MB"
-						] })]
-					}),
-					/* @__PURE__ */ u(Listen, {
-						id: x.key,
-						label: t("vp.listen", { name: x.name }),
-						onClick: () => sample(x)
-					}),
-					job?.key === x.key ? /* @__PURE__ */ u("span", {
-						class: "muted small",
-						children: job.step === "runtime" ? t("vp.preparing") : `${job.pct}%`
-					}) : admin ? /* @__PURE__ */ u(Btn, {
-						kind: "sm",
-						disabled: !!job,
-						onClick: () => download(x.key),
-						children: t("vp.download")
-					}) : null
-				]
-			}, x.key)),
-			note ? /* @__PURE__ */ u("p", {
-				class: "vp-note muted small",
-				role: "status",
-				children: note
-			}) : null,
-			v.job?.error ? /* @__PURE__ */ u("p", {
-				class: "vp-bad small",
-				children: t("vp.failed", {
-					name: v.job.name,
-					why: v.job.error
-				})
-			}) : null
-		]
-	});
-}
-//#endregion
-//#region web/ui/assistant.jsx
-var STATE_WORDS = words$1([
-	"listening",
-	"hearing",
-	"routing",
-	"sending",
-	"starting",
-	"thinking",
-	"acting",
-	"speaking",
-	"idle",
-	"off"
-], "ship");
-var LIVE = [
-	"listening",
-	"hearing",
-	"routing",
-	"sending",
-	"starting",
-	"speaking"
-];
-var stateWord = (S, state) => `${STATE_WORDS[state]}${state === "acting" && S.focus ? ` ${t("as.in", { where: S.focus })}` : ""}`;
-var working = (state) => !["idle", "off"].includes(state);
-function shipStateOf(S) {
-	if (LIVE.includes(S.phase)) return S.phase;
-	const master = S.cards.find((c) => c.lead);
-	if (!master) return "off";
-	const st = statusOf(master);
-	if (st === "working") return S.focus !== master.name ? "acting" : "thinking";
-	return st === "need-you" ? "thinking" : "idle";
-}
-function rankedProjects(projects) {
-	const last = (p) => Math.max(0, ...p.sessions.map((s) => s.ts || 0));
-	return [...projects || []].sort((a, b) => b.counts.need_you - a.counts.need_you || last(b) - last(a) || a.name.localeCompare(b.name));
-}
-function TalkTo({ projects, compact }) {
-	const S = useAgent();
-	const list = T(() => rankedProjects(projects), [projects]);
-	const has = (name) => list.some((p) => p.name === name);
-	const options = [
-		{
-			value: "",
-			label: t("as.auto")
-		},
-		...projects == null && S.pin ? [{
-			value: S.pin,
-			label: t("as.leadOf", { project: S.pin })
-		}] : [],
-		...list.map((p) => ({
-			value: p.name,
-			label: t(p.sessions.some((s) => s.lead) ? "as.leadOf" : "as.leadLater", { project: p.name })
-		}))
-	];
-	return /* @__PURE__ */ u(Select, {
-		field: compact ? "talk-to small" : "field as-target",
-		label: t("as.talkingTo"),
-		value: projects == null || has(S.pin) ? S.pin : "",
-		onChange: setPin,
-		options
-	});
-}
-function Console({ projects, big, foot }) {
-	const S = useAgent();
-	const [typed, setTyped] = d("");
-	const listening = S.phase === "listening" || S.phase === "hearing";
-	const active = busy() || listening || LIVE.includes(S.phase);
-	const local = !!S.vs?.hear?.ready;
-	return /* @__PURE__ */ u("div", {
-		class: `console${big ? " big" : ""}`,
-		children: [
-			/* @__PURE__ */ u("div", {
-				class: "console-row",
-				children: [/* @__PURE__ */ u("button", {
-					class: `mic${listening ? " on" : ""}`,
-					disabled: !canHear() || S.phase === "hearing",
-					onClick: talk,
-					"aria-label": listening ? t("as.doneTalking") : t("as.talk"),
-					children: [
-						/* @__PURE__ */ u("span", {
-							class: "mic-ico",
-							children: S.phase === "hearing" ? "…" : /* @__PURE__ */ u(Icon, { name: listening ? "check" : "mic" })
-						}),
-						/* @__PURE__ */ u("span", { children: S.phase === "hearing" ? t("ship.hearing") : listening ? S.pause === "manual" ? t("as.listenManual") : t("as.listenAuto") : t("as.talk") }),
-						S.phase === "listening" && local ? /* @__PURE__ */ u("span", {
-							class: "meter",
-							children: /* @__PURE__ */ u("i", { style: { width: `${Math.round(S.level * 100)}%` } })
-						}) : null
-					]
-				}), active ? /* @__PURE__ */ u("button", {
-					class: "stop-all",
-					onClick: stop,
-					"aria-label": t("as.stopAll"),
-					children: [
-						/* @__PURE__ */ u(Icon, { name: "stop" }),
-						" ",
-						t("sess.stop")
-					]
-				}) : null]
-			}),
-			/* @__PURE__ */ u("form", {
-				class: "row",
-				onSubmit: (e) => {
-					e.preventDefault();
-					const said = typed;
-					setTyped("");
-					submit(said, false);
-				},
-				children: [/* @__PURE__ */ u("input", {
-					class: "grow",
-					value: typed,
-					onInput: (e) => setTyped(e.currentTarget.value),
-					placeholder: big ? t("as.typeBig") : t("as.type")
-				}), /* @__PURE__ */ u(SendBtn, { disabled: !typed.trim() })]
-			}),
-			foot ? /* @__PURE__ */ u("div", {
-				class: "console-foot",
-				children: [foot, voiceOpts(S, local)]
-			}) : voiceOpts(S, local)
-		]
-	});
-}
-function voiceOpts(S, local) {
-	return /* @__PURE__ */ u(Popover, {
-		class: "voice-opts-btn",
-		boxClass: "voice-opts",
-		icon: "gear",
-		label: t("as.voiceOpts"),
-		title: t("as.voiceOpts"),
-		children: [
-			/* @__PURE__ */ u("p", {
-				class: "voice-src muted small",
-				children: S.vs == null ? t("as.vsChecking") : local ? /* @__PURE__ */ u(S$1, { children: [
-					/* @__PURE__ */ u(Icon, { name: "lock" }),
-					" ",
-					t("as.vsLocal")
-				] }) : browserCanHear ? t("as.vsBrowser") : t("as.vsNone")
-			}),
-			S.phase === "listening" ? /* @__PURE__ */ u("p", {
-				class: "listen-hint small",
-				children: S.pause === "manual" ? t("as.hintManual") : t("as.hintAuto", { s: S.pause === "larga" ? t("as.sLong") : t("as.sShort") })
-			}) : null,
-			/* @__PURE__ */ u(Select, {
-				field: "pause-pick small",
-				label: t("as.whenPause"),
-				value: S.pause,
-				options: Object.entries(PAUSES).map(([k, p]) => ({
-					value: k,
-					label: p.label
-				})),
-				onChange: (v) => setOption("pause", v)
-			}),
-			/* @__PURE__ */ u("div", {
-				class: "toggles",
-				children: [
-					/* @__PURE__ */ u("label", { children: [
-						/* @__PURE__ */ u("input", {
-							type: "checkbox",
-							checked: S.voiceOut,
-							onChange: (e) => setOption("voiceOut", e.currentTarget.checked)
-						}),
-						" ",
-						t("as.voiceOut")
-					] }),
-					/* @__PURE__ */ u("label", { children: [
-						/* @__PURE__ */ u("input", {
-							type: "checkbox",
-							checked: S.handsFree,
-							onChange: (e) => setOption("handsFree", e.currentTarget.checked)
-						}),
-						" ",
-						t("as.handsFree")
-					] }),
-					/* @__PURE__ */ u("label", { children: [
-						/* @__PURE__ */ u("input", {
-							type: "checkbox",
-							checked: S.follow,
-							onChange: (e) => setOption("follow", e.currentTarget.checked)
-						}),
-						" ",
-						t("as.follow")
-					] })
-				]
-			})
-		]
-	});
-}
-function Feed({ limit, empty }) {
-	const S = useAgent();
-	const ref = A(null);
-	const rows = limit ? S.feed.slice(-limit) : S.feed;
-	const newest = rows.length ? rows[rows.length - 1].id : 0;
-	h(() => {
-		const n = ref.current;
-		if (n) n.scrollTop = n.scrollHeight;
-	}, [newest, S.interim]);
-	return /* @__PURE__ */ u("div", {
-		class: "as-feed",
-		ref,
-		children: [
-			!rows.length && !S.interim ? empty : null,
-			rows.map((e) => /* @__PURE__ */ u("div", {
-				class: `as-row ${e.kind}${e.bad ? " bad" : ""}${e.ask ? " ask-row" : ""}${e.session && e.project ? " go" : ""}`,
-				onClick: e.session && e.project ? () => go$1(`/p/${encodeURIComponent(e.project)}/s/${encodeURIComponent(e.session)}`) : void 0,
-				children: e.kind === "me" ? /* @__PURE__ */ u(S$1, { children: [
-					/* @__PURE__ */ u("span", {
-						class: "tag-me",
-						children: e.voice ? /* @__PURE__ */ u(S$1, { children: [
-							/* @__PURE__ */ u(Icon, { name: "mic" }),
-							" ",
-							t("settings.you")
-						] }) : t("settings.you")
-					}),
-					" ",
-					unframe(e.text)
-				] }) : e.kind === "ai" ? /* @__PURE__ */ u(S$1, { children: [
-					/* @__PURE__ */ u("span", {
-						class: "tag-ai",
-						children: e.project || t("common.lead")
-					}),
-					e.title ? /* @__PURE__ */ u("em", {
-						class: "tag-about",
-						children: [" ", e.title]
-					}) : null,
-					" ",
-					plainText(e.text)
-				] }) : /* @__PURE__ */ u(S$1, { children: [
-					/* @__PURE__ */ u("span", {
-						class: "tag-ev",
-						children: e.ask ? t("as.question") : t("as.live")
-					}),
-					" ",
-					e.text
-				] })
-			}, e.id)),
-			S.interim ? /* @__PURE__ */ u("div", {
-				class: "as-row me live",
-				children: [
-					/* @__PURE__ */ u("span", {
-						class: "tag-me",
-						children: /* @__PURE__ */ u(Icon, { name: "mic" })
-					}),
-					" ",
-					S.interim,
-					"…"
-				]
-			}) : null
-		]
-	});
-}
-function Sea({}) {
-	const S = useAgent();
-	const state = shipStateOf(S);
-	const lane = [...S.cards].sort((a, b) => Number(b.lead) - Number(a.lead));
-	const at = Math.max(0, lane.findIndex((c) => c.name === S.focus));
-	return /* @__PURE__ */ u("div", {
-		class: `sea st-${state}`,
-		children: [/* @__PURE__ */ u("div", {
-			class: "ship-track",
-			style: {
-				"--i": at,
-				"--n": Math.max(lane.length, 1)
-			},
-			children: [/* @__PURE__ */ u(GhostShip, {
-				size: 64,
-				state
-			}), /* @__PURE__ */ u("span", {
-				class: "ship-say",
-				children: stateWord(S, state)
-			})]
-		}), /* @__PURE__ */ u("div", {
-			class: "lane",
-			style: { "--n": Math.max(lane.length, 1) },
-			children: [!lane.length ? /* @__PURE__ */ u("span", {
-				class: "muted small lane-empty",
-				children: t("as.laneEmpty")
-			}) : null, lane.map((c) => {
-				const s = statusOf(c);
-				return /* @__PURE__ */ u("button", {
-					class: `buoy c-${(STATUS[s] || STATUS.unknown).color}${c.name === S.focus ? " on" : ""}`,
-					title: `${c.label || c.name} · ${(STATUS[s] || STATUS.unknown).label}`,
-					onClick: () => go$1(`/p/${encodeURIComponent(S.target)}/s/${encodeURIComponent(c.name)}`),
-					children: [/* @__PURE__ */ u("b", { children: /* @__PURE__ */ u(StatusMark, { status: s }) }), /* @__PURE__ */ u("span", { children: c.lead ? t("common.lead") : c.name })]
-				}, c.name);
-			})]
-		})]
-	});
-}
-var Hint = () => /* @__PURE__ */ u("div", {
-	class: "as-hint",
-	children: [
-		/* @__PURE__ */ u("p", { children: /* @__PURE__ */ u("b", { children: t("as.hint.title") }) }),
-		/* @__PURE__ */ u("p", {
-			class: "muted",
-			children: t("as.hint.examples")
-		}),
-		/* @__PURE__ */ u("p", {
-			class: "muted",
-			children: t("as.hint.how")
-		})
-	]
-});
-function Assistant({ projects, onClose, chip }) {
-	const [choosing, setChoosing] = d(false);
-	const voices = !!useFleet().voices;
-	return /* @__PURE__ */ u("aside", {
-		class: "assistant",
-		"aria-label": t("as.name"),
-		children: [
-			/* @__PURE__ */ u("header", {
-				class: "as-head",
-				children: [/* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("b", { children: t("as.name") }), /* @__PURE__ */ u("small", { children: t("as.sub") })] }), /* @__PURE__ */ u("span", {
-					class: "as-head-end",
-					children: [
-						chip,
-						voices ? /* @__PURE__ */ u(Btn, {
-							kind: "sm",
-							"aria-expanded": choosing,
-							onClick: () => setChoosing(!choosing),
-							children: choosing ? t("common.back") : t("as.pickVoice")
-						}) : null,
-						/* @__PURE__ */ u("button", {
-							class: "x",
-							"aria-label": t("as.close"),
-							onClick: onClose,
-							children: "✕"
-						})
-					]
-				})]
-			}),
-			/* @__PURE__ */ u(TalkTo, { projects }),
-			/* @__PURE__ */ u(Proposals, {}),
-			choosing && voices ? /* @__PURE__ */ u("div", {
-				class: "as-voices",
-				children: /* @__PURE__ */ u(VoicePicker, {})
-			}) : /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Sea, {}), /* @__PURE__ */ u(Feed, { empty: /* @__PURE__ */ u(Hint, {}) })] }),
-			/* @__PURE__ */ u("div", {
-				class: "as-controls",
-				children: /* @__PURE__ */ u(Console, { projects })
-			})
-		]
-	});
-}
-function Proposals() {
-	const fleet = useFleet();
-	const has = typeof fleet.proposals === "function";
-	const { data, reload } = usePoll(() => has ? fleet.proposals() : Promise.resolve([]), has ? 15e3 : 0, [has], { key: "proposals" });
-	const [busyId, setBusyId] = d("");
-	const list = Array.isArray(data) ? data : [];
-	const request = useRequest("proposals", data == null ? void 0 : list.map((p) => `${p.id}:${!!p.granted}`).join("|") || null);
-	const room = useRoom("proposals", has && data == null, !list.length);
-	if (!has) return null;
-	const answer = async (p, yes) => {
-		setBusyId(p.id);
-		try {
-			await fleet.answerProposal(p, yes);
-			request.close();
-			toast(t(yes ? "as.proposalYesDone" : "as.proposalNoDone", { summary: p.summary }), "good");
-		} catch (e) {
-			toast(String(e && e.message || e), "bad");
-		} finally {
-			setBusyId("");
-			reload();
-		}
-	};
-	return /* @__PURE__ */ u("div", {
-		class: "proposal-slot",
-		ref: room.ref,
-		style: room.style,
-		children: [list.length ? /* @__PURE__ */ u(Btn, {
-			kind: "sm proposal-return",
-			onClick: request.show,
-			children: t("sess.answerRequest")
-		}) : null, request.open ? /* @__PURE__ */ u(Modal, {
-			sheet: true,
-			title: t("as.proposals"),
-			onClose: request.close,
-			children: /* @__PURE__ */ u("ul", {
-				class: "as-asks modal-body",
-				"aria-label": t("as.proposals"),
-				children: list.map((p) => /* @__PURE__ */ u("li", {
-					class: "as-ask",
-					children: [/* @__PURE__ */ u("span", {
-						class: "grow",
-						children: [
-							t(p.granted ? "as.proposalGranted" : "as.proposal", { summary: p.summary }),
-							" ",
-							/* @__PURE__ */ u("small", {
-								class: "muted",
-								children: p.id
-							})
-						]
-					}), p.granted ? null : /* @__PURE__ */ u("span", {
-						class: "as-ask-btns",
-						children: [/* @__PURE__ */ u(Btn, {
-							kind: "primary sm",
-							disabled: busyId === p.id,
-							onClick: () => answer(p, true),
-							children: t("as.proposalYes")
-						}), /* @__PURE__ */ u(Btn, {
-							kind: "sm",
-							disabled: busyId === p.id,
-							onClick: () => answer(p, false),
-							children: t("as.proposalNo")
-						})]
-					})]
-				}, p.id))
-			})
-		}) : null]
-	});
-}
-function HomeAgent({ projects }) {
-	const S = useAgent();
-	const state = shipStateOf(S);
-	return /* @__PURE__ */ u("section", {
-		class: "home-agent",
-		children: [
-			/* @__PURE__ */ u("div", {
-				class: "home-agent-head",
-				children: [/* @__PURE__ */ u(GhostShip, {
-					size: 64,
-					state
-				}), /* @__PURE__ */ u("div", { children: [/* @__PURE__ */ u("h2", { children: t("as.today") }), /* @__PURE__ */ u("p", {
-					class: "home-say",
-					"aria-live": "polite",
-					children: working(state) ? stateWord(S, state) : ""
-				})] })]
-			}),
-			/* @__PURE__ */ u(Proposals, {}),
-			/* @__PURE__ */ u(Console, {
-				projects,
-				big: true,
-				foot: /* @__PURE__ */ u(TalkTo, {
-					projects,
-					compact: true
-				})
-			}),
-			S.feed.length || S.interim ? /* @__PURE__ */ u(Feed, { limit: 8 }) : null
-		]
-	});
-}
-var GAP = 8;
-function useAboveComposers(ref) {
-	_(() => {
-		const dock = ref.current, app = dock?.closest(".app");
-		if (!dock || !app || typeof ResizeObserver === "undefined") return void 0;
-		const watched = /* @__PURE__ */ new WeakSet(), last = {};
-		const put = (k, v) => {
-			if (last[k] === v) return;
-			last[k] = v;
-			if (v == null) app.style.removeProperty(k);
-			else app.style.setProperty(k, v);
-		};
-		let frame = 0;
-		const place = () => {
-			frame = 0;
-			if (document.documentElement.dataset.vtIn) return;
-			const d = dock.getBoundingClientRect();
-			if (!d.height) return;
-			put("--launch-h", `${Math.round(d.height)}px`);
-			const under = [];
-			for (const c of app.querySelectorAll(".composer, .composer > .speak-state")) {
-				if (!watched.has(c)) {
-					watched.add(c);
-					ro.observe(c);
-				}
-				const r = c.getBoundingClientRect();
-				if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
-			}
-			if (!under.length) {
-				put("--launch-b", null);
-				return;
-			}
-			const now = parseFloat(getComputedStyle(dock).bottom) || 0;
-			put("--launch-b", `${Math.round(now + d.bottom - (Math.min(...under) - GAP))}px`);
-		};
-		const soon = () => {
-			if (!frame) frame = requestAnimationFrame(place);
-		};
-		const ro = new ResizeObserver(soon);
-		ro.observe(dock);
-		ro.observe(app);
-		const mo = new MutationObserver(soon);
-		mo.observe(app, {
-			childList: true,
-			subtree: true
-		});
-		const vv = globalThis.visualViewport;
-		addEventListener("resize", soon);
-		addEventListener("scroll", soon, true);
-		addEventListener("screen-still", soon);
-		vv?.addEventListener?.("resize", soon);
-		place();
-		return () => {
-			cancelAnimationFrame(frame);
-			ro.disconnect();
-			mo.disconnect();
-			removeEventListener("resize", soon);
-			removeEventListener("scroll", soon, true);
-			removeEventListener("screen-still", soon);
-			vv?.removeEventListener?.("resize", soon);
-			app.style.removeProperty("--launch-b");
-			app.style.removeProperty("--launch-h");
-		};
-	}, []);
-}
-function Launcher({ onOpen }) {
-	const S = useAgent();
-	const dock = A(null);
-	useAboveComposers(dock);
-	const state = shipStateOf(S);
-	const live = LIVE.includes(S.phase) || S.conversing;
-	const doing = working(state);
-	const word = doing ? stateWord(S, state) : S.conversing ? `${t("as.name")} · ${t("as.conversing")}` : t("as.name");
-	return /* @__PURE__ */ u("div", {
-		class: `as-dock st-${state}`,
-		ref: dock,
-		children: [
-			S.phase === "listening" && S.vs?.hear?.ready ? /* @__PURE__ */ u("span", {
-				class: "vb-meter",
-				children: /* @__PURE__ */ u("i", { style: { width: `${Math.round(S.level * 100)}%` } })
-			}) : null,
-			S.phase === "listening" ? /* @__PURE__ */ u("button", {
-				class: "vb-btn",
-				onClick: talk,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "check" }),
-					" ",
-					t("as.done")
-				]
-			}) : null,
-			live ? /* @__PURE__ */ u("button", {
-				class: "vb-stop",
-				onClick: stop,
-				children: [
-					/* @__PURE__ */ u(Icon, { name: "stop" }),
-					" ",
-					t("sess.stop")
-				]
-			}) : null,
-			/* @__PURE__ */ u("button", {
-				class: `as-launch${doing || live ? " busy" : ""}`,
-				onClick: onOpen,
-				title: t("as.open"),
-				"aria-label": doing || S.conversing ? `${t("as.open")} · ${word}` : t("as.open"),
-				children: [
-					/* @__PURE__ */ u(GhostShip, {
-						size: 32,
-						state: doing ? state : "idle"
-					}),
-					" ",
-					/* @__PURE__ */ u("span", {
-						class: "as-say",
-						"aria-live": "polite",
-						children: word
-					})
-				]
-			})
-		]
-	});
-}
-//#endregion
 //#region web/ui/accounts.jsx
 var POLL_MS = 45e3;
 var FLOOR_MS = 1e4;
@@ -19717,9 +20850,12 @@ function useUsage(fleet) {
 	}, [fleet]);
 	return u;
 }
-function AccountsLine() {
+function usageAlert(u) {
+	const l = usageLines(u).find((x) => x.color === "red");
+	return l ? l.profile ? `${l.profile}: ${l.text}` : l.text : null;
+}
+function AccountsLine({ u: u$1 }) {
 	const fleet = useFleet();
-	const u$1 = useUsage(fleet);
 	const [open, setOpen] = d(false);
 	const lines = usageLines(u$1);
 	const waiting = u$1 === null && !!fleet.usage;
@@ -19977,38 +21113,76 @@ function TaskRail({ projects, onClose }) {
 			]
 		}), /* @__PURE__ */ u("ul", {
 			class: "tk-list",
-			children: [list.map((x) => /* @__PURE__ */ u(Task, {
-				task: x,
-				projects
-			}, x.id)), S.deciding.map((d) => /* @__PURE__ */ u("li", {
-				class: "tk c-grey deciding",
-				children: [/* @__PURE__ */ u("span", {
-					class: "tk-state",
-					children: t("task.deciding")
-				}), /* @__PURE__ */ u("p", {
-					class: "tk-said",
-					children: [
-						"“",
-						d.text,
-						"”"
-					]
-				})]
-			}, d.id))]
+			children: [
+				list.map((x) => /* @__PURE__ */ u(Task, {
+					task: x,
+					projects
+				}, x.id)),
+				!list.length && !S.deciding.length ? /* @__PURE__ */ u("li", {
+					class: "tk-none muted small",
+					children: t("task.none")
+				}) : null,
+				S.deciding.map((d) => /* @__PURE__ */ u("li", {
+					class: "tk c-grey deciding",
+					children: [/* @__PURE__ */ u("span", {
+						class: "tk-state",
+						children: t("task.deciding")
+					}), /* @__PURE__ */ u("p", {
+						class: "tk-said",
+						children: [
+							"“",
+							d.text,
+							"”"
+						]
+					})]
+				}, d.id))
+			]
 		})]
 	});
 }
-function TaskChip({ onClick, floating }) {
+var waitingOf = (list) => list.filter((x) => STATES$1[x.status].rank < 2).length;
+function useWaiting() {
+	return waitingOf(shown(useAgent()));
+}
+function TaskChip({ onClick }) {
 	const S = useAgent();
 	const list = shown(S);
-	const waiting = list.filter((x) => STATES$1[x.status].rank < 2).length;
+	const waiting = waitingOf(list);
 	return /* @__PURE__ */ u("button", {
-		class: `tk-chip${floating ? " floating" : ""}`,
+		class: "tk-chip",
 		onClick,
 		"aria-label": t("task.see", { n: list.length }),
 		children: [
 			t("task.title"),
 			" ",
 			list.length + S.deciding.length,
+			waiting ? /* @__PURE__ */ u("span", {
+				class: "badge bad",
+				children: waiting
+			}) : null
+		]
+	});
+}
+function TaskLink({ open, onClick }) {
+	const S = useAgent();
+	const list = shown(S);
+	const n = list.length + S.deciding.length;
+	const waiting = waitingOf(list);
+	return /* @__PURE__ */ u("button", {
+		type: "button",
+		class: `nav tk-entry${open ? " on" : ""}`,
+		onClick,
+		"aria-label": t("task.see", { n }),
+		children: [
+			/* @__PURE__ */ u(Icon, { name: "chat" }),
+			" ",
+			t("task.title"),
+			" ",
+			/* @__PURE__ */ u("span", { class: "grow" }),
+			n ? /* @__PURE__ */ u("span", {
+				class: "n",
+				children: n
+			}) : null,
 			waiting ? /* @__PURE__ */ u("span", {
 				class: "badge bad",
 				children: waiting
@@ -20187,12 +21361,12 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	h(() => keep("gfw.asOpen", asOpen), [asOpen]);
 	const S = useAgent();
 	const tasked = !only && (S.tasks.some((x) => !x.hidden) || S.deciding.length > 0);
-	const rail = tasked && railOpen;
+	const [peek, setPeek] = d(false);
+	const rail = !only && railOpen && (tasked || peek);
+	const waiting = useWaiting();
 	const home = route.view === "home";
-	const panel = asOpen && !home && !only;
-	h(() => {
-		if (home) setAsOpen(false);
-	}, [home]);
+	const panel = asOpen && !only;
+	const usage = useUsage(fleet);
 	bind({
 		go: go$1,
 		me,
@@ -20222,10 +21396,26 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 	if (own) main = own(route);
 	else if (home) main = /* @__PURE__ */ u(Home, {
 		projects,
-		children: [/* @__PURE__ */ u(AccountsLine, {}), /* @__PURE__ */ u(HomeAgent, { projects })]
+		hosts
 	});
 	else if (SHARED.includes(route.view) && !offers(route.view)) main = /* @__PURE__ */ u(NotHere, { view: route.view });
 	else main = SCREENS[route.view](route, { projects });
+	const hideRail = () => {
+		setRailOpen(false);
+		setPeek(false);
+	};
+	const toggleRail = (close) => {
+		close();
+		if (rail) hideRail();
+		else {
+			setRailOpen(true);
+			setPeek(true);
+		}
+	};
+	const toAssistant = (close) => {
+		close();
+		setAsOpen((o) => !o);
+	};
 	return /* @__PURE__ */ u(Frame, {
 		name: only ? "Ghosts" : name,
 		sub: only ? t("ghosts.tagline") : sub,
@@ -20234,26 +21424,44 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		hosts,
 		settings: "/settings",
 		lean: only,
+		menuBadge: only ? null : waiting,
+		live: only ? null : /* @__PURE__ */ u(LiveControls, {}),
 		class: `${frame.class || ""}${panel ? " with-as" : ""}${rail ? " with-rail" : ""}${only ? " ghosts-only" : ""}`,
 		nav: (close, open) => only ? /* @__PURE__ */ u(GhostsDrawer, {
 			open,
 			close,
 			id: route.view === "ghosts" ? route.id : null
-		}) : /* @__PURE__ */ u(S$1, { children: [VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
-			to: `/${v.view}`,
-			active: route.view === v.view || VIEWS.find((x) => x.view === route.view)?.under === v.view,
-			onClick: close,
-			children: [
-				/* @__PURE__ */ u(Icon, { name: v.nav[0] }),
-				" ",
-				t(v.nav[1]),
-				" ",
-				badges[v.view] ? /* @__PURE__ */ u("span", {
-					class: "badge warn",
-					children: badges[v.view]
-				}) : null
-			]
-		}, v.view)), extra?.nav && !only ? extra.nav(route, close) : null] }),
+		}) : /* @__PURE__ */ u(S$1, { children: [
+			/* @__PURE__ */ u("div", {
+				class: "as-row-nav",
+				children: [/* @__PURE__ */ u(AssistantLink, {
+					open: panel,
+					onClick: () => toAssistant(close)
+				}), /* @__PURE__ */ u(LiveControls, {})]
+			}),
+			/* @__PURE__ */ u(TaskLink, {
+				open: rail,
+				onClick: () => toggleRail(close)
+			}),
+			VIEWS.filter((v) => v.nav && offers(v.view)).map((v) => /* @__PURE__ */ u(NavLink, {
+				to: `/${v.view}`,
+				active: route.view === v.view || VIEWS.find((x) => x.view === route.view)?.under === v.view,
+				onClick: close,
+				children: [
+					/* @__PURE__ */ u(Icon, { name: v.nav[0] }),
+					" ",
+					t(v.nav[1]),
+					" ",
+					badges[v.view] ? /* @__PURE__ */ u("span", {
+						class: "badge warn",
+						children: badges[v.view]
+					}) : null
+				]
+			}, v.view)),
+			extra?.nav && !only ? extra.nav(route, close) : null,
+			/* @__PURE__ */ u(AccountsLine, { u: usage })
+		] }),
+		menuAlert: only ? null : usageAlert(usage),
 		below: frame.below,
 		foot: frame.foot || ((close) => only ? /* @__PURE__ */ u("div", {
 			class: "side-foot",
@@ -20282,18 +21490,118 @@ function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = 
 		banner: frame.banner,
 		after: /* @__PURE__ */ u(S$1, { children: [rail ? /* @__PURE__ */ u(TaskRail, {
 			projects,
-			onClose: () => setRailOpen(false)
+			onClose: hideRail
 		}) : null, panel ? /* @__PURE__ */ u(Assistant, {
 			route,
 			projects,
 			onClose: () => setAsOpen(false),
 			chip: tasked && !rail ? /* @__PURE__ */ u(TaskChip, { onClick: () => setRailOpen(true) }) : null
-		}) : /* @__PURE__ */ u(S$1, { children: [tasked && !rail ? /* @__PURE__ */ u(TaskChip, {
-			floating: true,
-			onClick: () => setRailOpen(true)
-		}) : null, home || only || route.view === "ghosts" ? null : /* @__PURE__ */ u(Launcher, { onOpen: () => setAsOpen(true) })] })] }),
+		}) : null] }),
 		children: main
 	});
+}
+//#endregion
+//#region web/src/listcache.js
+var LS = "gf.list";
+var REWRITE_MS = 6e4;
+var where = () => api$1.mode() === "server" && api$1.baseUrl() ? `${LS}:${api$1.baseUrl()}` : "";
+var subtle = () => globalThis.crypto && globalThis.crypto.subtle || null;
+var enc = (bytes) => {
+	const u = new Uint8Array(bytes);
+	let s = "";
+	for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768));
+	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+var dec = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+var key = null;
+var keyAt = "";
+var asking = null;
+var wrote = {
+	text: "",
+	at: 0
+};
+async function theKey() {
+	const at = where();
+	if (!at || !subtle()) return null;
+	if (key && keyAt === at) return key;
+	if (!asking) asking = (async () => {
+		const raw = await api$1.getListKey().catch(() => null);
+		if (!raw) return null;
+		const k = await subtle().importKey("raw", dec(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+		key = k;
+		keyAt = at;
+		return k;
+	})().catch(() => null).finally(() => {
+		asking = null;
+	});
+	return asking;
+}
+async function open() {
+	const at = where();
+	if (!at) return null;
+	let rec = null;
+	try {
+		rec = JSON.parse(localStorage.getItem(at) || "null");
+	} catch {}
+	if (!rec || rec.v !== 1 || typeof rec.iv !== "string" || typeof rec.ct !== "string") return null;
+	const k = await theKey();
+	if (!k) return null;
+	try {
+		const plain = await subtle().decrypt({
+			name: "AES-GCM",
+			iv: dec(rec.iv)
+		}, k, dec(rec.ct));
+		const j = JSON.parse(new TextDecoder().decode(plain));
+		return j && j.data ? {
+			data: j.data,
+			at: Number(j.at) || 0
+		} : null;
+	} catch {
+		forget();
+		return null;
+	}
+}
+async function seal(data) {
+	const at = where();
+	if (!at || !data) return;
+	const text = JSON.stringify(data);
+	const now = Date.now();
+	if (text === wrote.text && now - wrote.at < REWRITE_MS) return;
+	const k = await theKey();
+	if (!k) return;
+	const iv = crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(12));
+	const ct = await subtle().encrypt({
+		name: "AES-GCM",
+		iv
+	}, k, new TextEncoder().encode(JSON.stringify({
+		data,
+		at: now
+	})));
+	try {
+		localStorage.setItem(at, JSON.stringify({
+			v: 1,
+			iv: enc(iv),
+			ct: enc(ct)
+		}));
+		wrote = {
+			text,
+			at: now
+		};
+	} catch {}
+}
+function drop() {
+	key = null;
+	keyAt = "";
+	wrote = {
+		text: "",
+		at: 0
+	};
+}
+function forget() {
+	const at = where();
+	try {
+		if (at) localStorage.removeItem(at);
+	} catch {}
 }
 //#endregion
 //#region web/src/tasks.js
@@ -20875,17 +22183,24 @@ function phoneAdapter({ lock, go, place }) {
 		});
 	});
 	async function projects() {
-		const [j, digest] = await Promise.all([guard(api$1.getProjects({ rollup: false })), within(api$1.getDigest(), null)]);
+		const j = await guard(api$1.getProjects({
+			rollup: false,
+			sessions: true
+		}));
+		const all = j.projects || [];
+		const listed = (p) => Array.isArray(p.session_list);
+		const digest = all.some((p) => !p.host_key && !listed(p)) ? await within(api$1.getDigest(), null) : null;
 		const local = new Map((digest?.projects || []).map((p) => [p.name, p]));
+		const pick = (list) => list.map((s) => ({
+			name: s.name,
+			status: s.status,
+			ts: s.ts,
+			lead: !!s.lead
+		}));
 		return {
-			projects: await Promise.all((j.projects || []).map(async (p) => {
-				const d = !p.host_key && local.get(p.name);
-				const sessions = d ? (d.sessions || []).map((s) => ({
-					name: s.name,
-					status: s.status,
-					ts: s.ts,
-					lead: !!s.lead
-				})) : p.host_key ? await peerSessions(p.name) : fromCards((await within(api$1.getGrid(p.name), { cards: [] })).cards);
+			projects: await Promise.all(all.map(async (p) => {
+				const d = !p.host_key && !listed(p) && local.get(p.name);
+				const sessions = listed(p) ? pick(p.session_list) : d ? pick(d.sessions || []) : p.host_key ? await peerSessions(p.name) : fromCards((await within(api$1.getGrid(p.name), { cards: [] })).cards);
 				return {
 					name: p.name,
 					path: p.path,
@@ -21066,6 +22381,7 @@ function phoneAdapter({ lock, go, place }) {
 					kind: "danger",
 					run: () => {
 						passkey.forget();
+						forget();
 						lock();
 					}
 				}] : []]
@@ -21155,6 +22471,7 @@ function Lock({ onIn, connection }) {
 		}
 	};
 	const dev = passkey.device(), kind = devKind();
+	const origin = r.base || (/^https?:$/.test(location.protocol) ? location.origin : "");
 	return /* @__PURE__ */ u(Gate, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
@@ -21163,10 +22480,10 @@ function Lock({ onIn, connection }) {
 			/* @__PURE__ */ u("div", {
 				class: "gate-notes",
 				children: [
-					/* @__PURE__ */ u("p", {
-						class: "muted small",
-						children: r.detail
-					}),
+					origin ? /* @__PURE__ */ u("p", {
+						class: "muted small gate-origin",
+						children: origin
+					}) : null,
 					!probing && !passkey.available() ? /* @__PURE__ */ u("p", {
 						class: "warn",
 						children: t("lock.unavailable", { why: passkey.unavailableReason() })
@@ -21376,9 +22693,32 @@ function PushOffer() {
 		})]
 	});
 }
+function AsOfLast({ at }) {
+	const s = Math.max(0, (Date.now() - at) / 1e3);
+	return /* @__PURE__ */ u("span", {
+		class: "muted small as-of",
+		role: "status",
+		"data-refreshing": true,
+		children: s < 60 ? t("skel.asOfNow") : t("skel.asOf", { n: Math.round(s / 60) })
+	});
+}
 function Phone() {
 	const fleet = useFleet();
-	const { data, error } = usePoll(() => fleet.projects(), 5e3, []);
+	const { data, error } = usePoll(async () => {
+		const d = await fleet.projects();
+		seal(d).catch(() => {});
+		return d;
+	}, 5e3, []);
+	const [last, setLast] = d(null);
+	h(() => {
+		let live = true;
+		open().then((x) => {
+			if (live && x) setLast(x);
+		}, () => {});
+		return () => {
+			live = false;
+		};
+	}, []);
 	const okAt = A(0);
 	h(() => {
 		if (data) okAt.current = Date.now();
@@ -21386,15 +22726,20 @@ function Phone() {
 	h(() => {
 		sync();
 	}, []);
+	const shown = data || last?.data;
+	const old = !data && last ? last.at : 0;
 	return /* @__PURE__ */ u(FleetApp, {
 		name: "ghostfleet",
 		sub: t("lock.tagline"),
-		projects: data?.projects,
-		hosts: data?.hosts,
-		frame: { banner: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Bar, {
-			error,
-			okAt: okAt.current
-		}), /* @__PURE__ */ u(PushOffer, {})] }) }
+		projects: shown?.projects,
+		hosts: shown?.hosts,
+		frame: {
+			banner: /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u(Bar, {
+				error,
+				okAt: okAt.current || old
+			}), /* @__PURE__ */ u(PushOffer, {})] }),
+			topEnd: old ? () => /* @__PURE__ */ u(AsOfLast, { at: old }) : void 0
+		}
 	});
 }
 function Root() {
@@ -21403,6 +22748,7 @@ function Root() {
 	const [ver, setVer] = d(0);
 	const lock = () => {
 		api$1.clearToken();
+		drop();
 		unbind();
 		setLocked(true);
 	};

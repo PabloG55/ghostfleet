@@ -1,3 +1,248 @@
+/* web/ui/sea.css — the first page's sea (sea.jsx).
+ *
+ * The entry screen's harbour (ui.css .harbor), widened to the whole page: the same night, the
+ * abyss going to sea, starlight, the same dashed pixel water and the same boats, in the skin's
+ * colours only. The lines of water are a repeating tile, drawn once and moved (transform), so
+ * the water costs the compositor and not the page; it drifts with the camera at a third of its
+ * pace, which is what makes a drag read as moving over the sea. The stars do not move at all:
+ * a sky is that far away.
+ *
+ * A FLEET'S FLAG AND A BOAT'S NAME ARE THE ONLY THINGS THAT KEEP THEIR SIZE as the camera zooms:
+ * they sit in the world, at the world's scale undone (`scale(var(--k))`, set with the camera),
+ * so a flag reads the same from the whole sea and from beside the fleet. Everything else on the
+ * sea is drawn once, where its fleet is, and only the camera's one transform moves it. */
+
+/* the page gives the sea all of itself: no margins, no scroll (the camera is the scroll). The bar's
+   measures are the page's, so the proposals' button beside the sea (home.jsx) lines up with it. */
+.main > .page.sea-page { flex: 1 1 0; min-height: 0; max-width: none; padding: 0; display: flex; overflow: clip;
+  position: relative; --bar-x: 24px; --bar-y: 14px; --find-h: 40px; --chips-h: 32px; --ask-w: 168px; }
+
+.sea-map {
+  --hud-h: 44px;
+  --hud-top: calc(var(--bar-y) + var(--find-h) + 8px);
+  position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: clip; isolation: isolate;
+  contain: layout paint;
+  background: linear-gradient(180deg, var(--gf-abyss), var(--gf-sea));
+}
+@media (max-width: 900px) {
+  .main > .page.sea-page { --bar-x: 12px; --bar-y: 10px; --ask-w: 116px; }
+  .sea-map { --hud-top: calc(var(--bar-y) + var(--find-h) + 8px + var(--chips-h) + 8px); }
+}
+
+/* ── the night ─────────────────────────────────────────────────────────────────────────────── */
+.sea-sky, .sea-water { position: absolute; pointer-events: none; }
+.sea-sky { inset: 0; z-index: 0; }
+/* starlight: two tiles of different sizes, so the pattern never lines up into rows */
+.sea-stars { position: absolute; inset: 0; opacity: .55;
+  background:
+    radial-gradient(1px 1px at 23px 41px, var(--gf-white) 50%, transparent 51%),
+    radial-gradient(1px 1px at 97px 13px, var(--gf-teal) 50%, transparent 51%),
+    radial-gradient(1px 1px at 61px 79px, var(--gf-white) 50%, transparent 51%),
+    radial-gradient(1px 1px at 118px 66px, color-mix(in srgb, var(--gf-teal) 60%, var(--gf-white)) 50%, transparent 51%);
+  background-size: 131px 97px; }
+.sea-stars.twinkle { opacity: .4;
+  background:
+    radial-gradient(1px 1px at 41px 27px, var(--gf-white) 50%, transparent 51%),
+    radial-gradient(1px 1px at 150px 88px, var(--gf-teal) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 92px 131px, var(--gf-white) 50%, transparent 51%);
+  background-size: 173px 149px;
+  animation: sea-twinkle 5.2s steps(2, jump-none) infinite; }
+/* a pixel crescent, 9 × 9 sprite pixels at 2 px each, in the skin's own white */
+.sea-moon { position: absolute; right: 44px; top: calc(var(--hud-top) + 22px); width: 18px; height: 18px; opacity: .7;
+  background: color-mix(in srgb, var(--gf-white) 88%, var(--gf-teal));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h4v1H2zM1 1h4v1H1zM0 2h4v1H0zM0 3h3v3H0zM0 6h4v1H0zM1 7h4v1H1zM2 8h4v1H2z'/%3E%3C/svg%3E") 0 0 / 100% 100%;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h4v1H2zM1 1h4v1H1zM0 2h4v1H0zM0 3h3v3H0zM0 6h4v1H0zM1 7h4v1H1zM2 8h4v1H2z'/%3E%3C/svg%3E") 0 0 / 100% 100%; }
+
+/* the water: the skin's 8 px grid and lines of dashed pixel swell every 27 px, a tile wider than
+   the view so the camera's drift and the swell's own never show an edge */
+.sea-water { inset: -54px -108px; z-index: 0; will-change: transform; transform: translate3d(-54px, -27px, 0);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 8px 8px; }
+.sea-waves { position: absolute; inset: 0; background: var(--gf-teal); opacity: .16;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='108' height='54' shape-rendering='crispEdges'%3E%3Cpath d='M4 25h6v2H4zM30 25h3v2h-3zM60 25h8v2h-8zM88 25h4v2h-4zM17 52h5v2h-5zM44 52h7v2h-7zM75 52h3v2h-3zM97 52h6v2h-6z'/%3E%3C/svg%3E") 0 0 / 108px 54px repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='108' height='54' shape-rendering='crispEdges'%3E%3Cpath d='M4 25h6v2H4zM30 25h3v2h-3zM60 25h8v2h-8zM88 25h4v2h-4zM17 52h5v2h-5zM44 52h7v2h-7zM75 52h3v2h-3zM97 52h6v2h-6z'/%3E%3C/svg%3E") 0 0 / 108px 54px repeat;
+  animation: sea-swell 18s steps(36) infinite; }
+@keyframes sea-swell { to { transform: translateX(108px); } }
+@keyframes sea-twinkle { 50% { opacity: .15; } }
+
+/* ── the camera's stage ────────────────────────────────────────────────────────────────────── */
+.sea-stage { position: absolute; inset: 0; z-index: 1; overflow: clip; touch-action: none; cursor: grab;
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.sea-map[data-moving] .sea-stage { cursor: grabbing; }
+.sea-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; --k: 1; --s: 1; }
+.sea-fleet { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.sea-empty { position: absolute; left: 0; right: 0; top: 45%; text-align: center; margin: 0; }
+/* while the camera moves, the boats hold still: a flight repaints nothing it does not have to */
+/* !important, like the hidden page's pause below: a ship's own `animation:` shorthand (ui.css, which
+   loads after this file) is as specific as this rule and sets the play state back to running, so
+   without it no boat ever held still in flight. */
+.sea-map[data-moving] .fship * { animation-play-state: paused !important; }
+
+/* where the fleets will be, while they are read: three flags' worth, over the water */
+.sk.sea-stage { display: flex; align-items: center; justify-content: center; gap: 28px; padding-top: var(--hud-top); cursor: default; }
+.sk.sea-stage .sk-item { width: 128px; }
+.sk.sea-stage .sk-fleet { min-height: 72px; padding: 0; background: none; border: 0; align-items: center; gap: 14px; }
+.sk.sea-stage .sk-sea { flex: none; width: 100%; height: 30px; margin: 0; border-radius: var(--r); }
+
+/* ── a fleet ───────────────────────────────────────────────────────────────────────────────── */
+/* a need for the owner, from anywhere: amber on the water around the fleet */
+.sea-glow { position: absolute; z-index: 0; width: calc(var(--glow) * 2); height: calc(var(--glow) * 2);
+  margin: calc(var(--glow) * -1) 0 0 calc(var(--glow) * -1); border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--yellow) 30%, transparent), color-mix(in srgb, var(--yellow) 10%, transparent) 55%, transparent);
+  animation: sea-glow 2.2s steps(2, jump-none) infinite; }
+@keyframes sea-glow { 50% { opacity: .6; } }
+/* the water the fleet sails on is a target too: a tap on it flies the camera there */
+.sea-hull { position: absolute; z-index: 0; cursor: pointer; }
+
+/* THE FLAG: the fleet's name and its count, on a short mast over the leading boats */
+.sea-flag { position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 7px; margin: 0;
+  padding: 5px 9px; min-height: 28px; max-width: 260px; white-space: nowrap; cursor: pointer;
+  font: 600 12.5px/1.2 var(--mono); color: var(--white);
+  background: color-mix(in srgb, var(--gf-abyss) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c) 38%, var(--line)); border-radius: var(--r);
+  transform: translate(-50%, calc(-100% - 7px)) scale(var(--k)); transform-origin: 50% calc(100% + 7px); }
+/* the mast, and a thumb's worth of target round the flag */
+.sea-flag::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 7px; background: color-mix(in srgb, var(--c) 45%, var(--line)); }
+.sea-flag::before { content: ''; position: absolute; inset: -9px -6px; }
+.sea-flag:hover { border-color: color-mix(in srgb, var(--c) 70%, var(--line)); }
+.sea-flag .fleet-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sea-flag .at, .sea-hud .at { color: var(--dim); font-weight: 500; }
+.flag-n { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--dim); font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; }
+.flag-n .led { --led: 7px; }
+.sea-fleet.need .sea-flag { border-color: var(--yellow); box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 30%, transparent); }
+.sea-flag .flag-need { font-size: 12px; line-height: 18px; min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+/* the flare: a signal lamp over the mast, in the light that means "waiting on you" */
+.flag-flare { position: absolute; left: 50%; top: -15px; width: 6px; height: 6px; margin-left: -3px; background: var(--yellow);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yellow) 28%, transparent), 0 0 10px 1px var(--yellow); animation: fs-flare 1.1s steps(1) infinite; }
+/* two flags that would cover each other from far: the less urgent shows its count only, until
+   the camera comes closer or the keyboard reaches it */
+.sea-flag.crowd:not(:focus-visible) .fleet-name { display: none; }
+.sea-flag.crowd:not(:focus-visible) { gap: 0; }
+.sea-fleet.at .sea-flag { border-color: color-mix(in srgb, var(--c) 70%, var(--line)); }
+
+/* ── a boat ────────────────────────────────────────────────────────────────────────────────── */
+.sea-world .fboat { position: absolute; z-index: 1; display: block; padding: 6px; line-height: 0; color: var(--c);
+  text-decoration: none; border-radius: var(--r); transition: opacity .2s; }
+.sea-world .fboat:hover { background: color-mix(in srgb, var(--gf-white) 6%, transparent); }
+/* from far a boat is too small to aim at: the fleet under it takes the tap */
+.sea-map.far .sea-world .fboat { pointer-events: none; }
+/* its name, under it, from close up only */
+.sea-world .fboat-name { position: absolute; left: 50%; top: calc(100% - 3px); max-width: calc(58px * var(--s)); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font: 500 11px/1.3 var(--mono); color: color-mix(in srgb, var(--fg) 88%, transparent);
+  text-shadow: 0 1px 0 var(--gf-abyss), 0 0 3px var(--gf-abyss);
+  transform: translateX(-50%) scale(var(--k)); transform-origin: 50% 0; opacity: 0; pointer-events: none; }
+.sea-world .fboat.big .fboat-name { max-width: calc(96px * var(--s)); }
+.sea-map.near .sea-world .fboat-name { opacity: 1; }
+.sea-world .fboat.lk-need .fboat-name { color: var(--yellow); font-weight: 600; }
+
+/* a state lit from the counts: its boats keep their light, the others step back. Nothing moves. */
+.sea-world .fboat.dim { opacity: .2; }
+.sea-fleet.dim .sea-flag { opacity: .35; }
+.sea-world .fboat.lit::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 26%, transparent), transparent); }
+/* the boat a search found: one ring round the boat and the name under it. Drawn round the boat
+   alone, the ring's lower edge ran through the middle of the name it was pointing at. The name
+   is counter-scaled (--k), so the ring reaches as far below as the name does at this zoom. */
+.sea-world .fboat.found::after { content: ''; position: absolute; top: 0; left: -8px; right: -8px; bottom: calc(-15px * var(--k));
+  border: 1px solid var(--cyan); border-radius: var(--r); pointer-events: none; }
+
+/* ── over the sea: the search, the counts, the fleet the camera is at ─────────────────────── */
+.sea-bar { position: absolute; z-index: 4; top: var(--bar-y); left: var(--bar-x); right: var(--bar-x);
+  display: flex; align-items: center; gap: 10px; pointer-events: none; }
+.sea-bar > * { pointer-events: auto; }
+/* the box keeps its width when the counts arrive beside it; the counts scroll if they want more */
+.sea-find { position: relative; display: flex; align-items: center; flex: 0 0 min(360px, 48%); min-width: 0; height: var(--find-h); }
+.sea-find .px-ico { position: absolute; left: 12px; width: 12px; height: 12px; color: var(--dim); pointer-events: none; }
+.sea-search { width: 100%; height: 100%; padding: 0 12px 0 33px; font-size: 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); color: var(--white); }
+.sea-search::-webkit-search-cancel-button { filter: grayscale(1); }
+.sea-chips { display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--chips-h); overflow-x: auto; scrollbar-width: none; }
+.sea-chips::-webkit-scrollbar { display: none; }
+/* where the row runs on it fades (sea.jsx marks which end), so a count past the edge reads as more
+   this way, never as a word cut by a box */
+.sea-chips { --fade-w: 28px; }
+.sea-chips[data-fade="right"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-w)), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-w)), transparent); }
+.sea-chips[data-fade="left"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-w));
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-w)); }
+.sea-chips[data-fade="both"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-w), #000 calc(100% - var(--fade-w)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-w), #000 calc(100% - var(--fade-w)), transparent); }
+.sea-chips .lg { flex: none; height: var(--chips-h); padding: 0 11px 0 9px; font-size: 14px; cursor: pointer;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); font-variant-numeric: tabular-nums; }
+.sea-chips .lg:hover { border-color: color-mix(in srgb, var(--c) 70%, transparent); }
+.sea-chips .lg.on { background: color-mix(in srgb, var(--c) 22%, var(--panel)); border-color: var(--c); }
+.sea-chips .lg.on small { color: var(--white); }
+@media (max-width: 900px) {
+  .sea-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .sea-find { flex: none; }
+  .sea-search { font-size: 16px; }                    /* under 16 px a phone zooms the page to type */
+  /* the counts keep their words, and the row scrolls sideways when they want more than the
+     screen: a light and a number alone left nothing on the phone saying what each colour meant */
+}
+
+/* WHAT JARVIS WAITS ON A YES FOR, raised on the first page (home.jsx): its sheet opens by itself
+   over the whole screen, and once put away a button opens it again. The button sits at the right
+   end of the counts' line (the search's own on a desk, the line under it on a phone), and the
+   counts end where it starts, so it covers none of them and the search keeps its width. A fixed
+   width, so the counts know where to stop; its words end in an ellipsis before they would wrap.
+   The slot is the button's size before it comes, so a button that lands moves nothing, the slot's
+   own edge included; while empty it lets a tap through to the sea under it. */
+.sea-page > .proposal-slot { position: absolute; top: var(--bar-y); right: var(--bar-x); height: var(--find-h);
+  width: var(--ask-w); display: flex; align-items: center; pointer-events: none; }
+.sea-page > .proposal-slot > * { pointer-events: auto; }
+.sea-page > .proposal-slot .proposal-return { width: var(--ask-w); height: var(--chips-h); justify-content: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sea-page:has(> .proposal-slot .proposal-return) .sea-chips { margin-right: calc(var(--ask-w) + 10px); }
+/* the list of several matches opens over the counts' line on a phone: the button steps aside for
+   it rather than lie across its first rows, and is back when the list goes */
+.sea-page:has(.sea-found) > .proposal-slot .proposal-return { visibility: hidden; }
+/* two faces (assistant.jsx Proposals compact): the words where the line has room for them, and on
+   a phone how many wait and one word, in the yellow of needing the owner, in a fixed width that
+   leaves the counts most of their line. Its name is the words either way. */
+.sea-page > .proposal-slot .ask-short { display: none; }
+.sea-page > .proposal-slot .ask-short b { font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .sea-page > .proposal-slot { top: calc(var(--bar-y) + var(--find-h) + 8px); height: var(--chips-h); }
+  .sea-page > .proposal-slot .proposal-return { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 55%, transparent); }
+  .sea-page > .proposal-slot .ask-long { display: none; }
+  .sea-page > .proposal-slot .ask-short { display: inline; }
+}
+
+.sea-hud { position: absolute; z-index: 4; top: var(--hud-top); left: var(--bar-x); right: var(--bar-x); height: var(--hud-h);
+  display: flex; align-items: center; gap: 10px; padding: 0 6px; max-width: 640px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: var(--r); }
+.sea-hud .btn { flex: none; text-decoration: none; }
+.sea-hud-name { flex: 1 1 auto; min-width: 0; margin: 0; display: flex; align-items: baseline; gap: 8px; font: 600 13px/1.2 var(--mono); color: var(--white); }
+.sea-hud-name > small { flex: none; font: 500 12px var(--sans); }
+@media (max-width: 900px) { .sea-hud-name > small { display: none; } }
+
+/* MORE THAN ONE MATCH: a short list over the map, under the box. It covers, it never pushes. */
+/* scoped to the map: the shared .menu (ui.css) is one class too and loads after, and its
+   `top: 100%` put the list below the screen */
+.sea-map .sea-found { position: absolute; z-index: 6; top: calc(var(--bar-y) + var(--find-h) + 4px); left: var(--bar-x); right: auto;
+  width: min(360px, calc(100% - 2 * var(--bar-x))); min-width: 0; max-height: min(60vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.sea-found ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sea-hit { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; background: none; border: 0;
+  text-align: left; cursor: pointer; color: var(--fg); border-radius: 0; font: inherit; }
+.sea-hit:hover, .sea-hit:focus-visible { background: #222a33; }
+.sea-hit .grow { font: 600 13px var(--mono); color: var(--white); }
+.sea-hit small { flex: 0 1 auto; max-width: 45%; font-size: 12px; }
+.sea-none, .sea-more { margin: 0; padding: 10px; }
+.sea-more { border-top: 1px solid var(--hair); }
+@media (max-width: 900px) { .sea-map .sea-found { width: auto; right: var(--bar-x); } }
+
+/* what a screen reader is told about the search, and nobody sees */
+.sea-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* The page hidden, nothing on the sea runs. */
+.sea-map.paused *, .sea-map.paused *::before, .sea-map.paused *::after { animation-play-state: paused !important; }
+
+/* Reduced motion: the sea is a still picture, and only what a tap asks for changes it, as a cut.
+   Every light keeps its colour and every boat its pose; the flare keeps its ring, so a fleet that
+   needs the owner still differs from one that does not. The skeleton's wait is not motion and stays. */
+@media (prefers-reduced-motion: reduce) {
+  .sea-map *:not(.sk), .sea-map *::before, .sea-map *::after { animation: none !important; transition: none !important; }
+}
 /* ── automatizaciones ─────────────────────────────────────────────────────────────── */
 .autos .auto-list { display: flex; flex-direction: column; gap: 10px; }
 .autos .templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-bottom: 14px; }
@@ -1072,8 +1317,7 @@ textarea { resize: vertical; }
      `~`, not `+`: the request's sheet and the quota's are drawn between the two while they are open. */
   .sess-head:not(.embedded) ~ .tabs { padding-top: 0; }
   /* And the conversation's own margins, which with the keyboard up are a share of a strip about
-     125 px tall: the 18 px under the newest message was most of another line. The launcher's
-     room (below) still wins while the keyboard is down. */
+     125 px tall: the 18 px under the newest message was most of another line. */
   .sess-head:not(.embedded) ~ .chat { padding-top: 12px; padding-bottom: 10px; }
 }
 .more-ico, .menu-info { display: none; }
@@ -1409,7 +1653,6 @@ textarea { resize: vertical; }
    tip leans left from it: centred, it ran past the edge at 1440. */
 /* The Assistant's button floats where the lock rises and the tip shows: it steps aside while a
    note records, and for the tip's moment. */
-.app:has(.vn-strip, .vn-tip) .as-dock { visibility: hidden; opacity: 0; }
 /* A note's mark beside its time, and the line its bubble holds until its words are back. */
 .note-mark { display: inline-flex; align-items: center; color: var(--dim); }
 .note-wait { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
@@ -1751,43 +1994,32 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
   .free-row .row { grid-column: 3 / -1; }
 }
 
-/* ── home: the fleet as a picture ─────────────────────────────────────────────────────── */
+/* ── the states' counts (sea.jsx): a light, a number, the word; a tap lights those boats ── */
 .c-white { --c: var(--white); }
-.home { gap: 18px; }
-.board { display: flex; flex-direction: column; gap: 14px; }
-.legend { display: flex; flex-wrap: wrap; gap: 8px; }
 .lg { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px 5px 9px; border-radius: var(--r);
       background: color-mix(in srgb, var(--c) 10%, transparent); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
       color: var(--c); font-weight: 700; font-size: 15px; }
 .lg small { font-weight: 500; font-size: 12.5px; color: var(--dim); }
 .lg.lk-off { opacity: .7; }
 
-.fleets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-.fleet { position: relative; border-radius: var(--r); padding: 10px 12px 0; overflow: hidden;
-         background: linear-gradient(180deg, color-mix(in srgb, var(--c) 9%, #0f1318), #0d1014);
-         border: 1px solid color-mix(in srgb, var(--c) 30%, var(--hair)); display: flex; flex-direction: column; min-height: 108px; }
-.fleet.lk-need { box-shadow: 0 0 0 1px color-mix(in srgb, var(--yellow) 50%, transparent), 0 0 22px -6px var(--yellow); }
-.fleet.lk-work { box-shadow: 0 0 22px -10px var(--green); }
-.fleet-name { font-family: var(--mono); font-weight: 700; font-size: 14px; color: var(--white); text-decoration: none;
-              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fleet-name:hover { color: var(--c); }
-.fleet-sea { flex: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 10px; padding: 12px 2px 12px;
-             background: repeating-linear-gradient(90deg, transparent 0 10px, color-mix(in srgb, var(--c) 18%, transparent) 10px 16px) bottom / 24px 1px repeat-x; }
-.fboat { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--c);
-         text-decoration: none; border-radius: var(--r); padding: 2px; }
-.fboat:hover { background: rgba(255,255,255,.05); }
-.fboat-name { font-size: 10.5px; font-weight: 600; color: var(--yellow); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-
-.quiet { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.quiet-toggle { background: none; border: 1px solid var(--hair); color: var(--dim); border-radius: var(--r); padding: 4px 12px; cursor: pointer; font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
-.quiet-toggle:hover { color: var(--white); }
-.qdot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); opacity: .6; }
-.qchip { font-family: var(--mono); font-size: 12px; color: var(--dim); text-decoration: none; border: 1px solid var(--hair); border-radius: var(--r); padding: 3px 10px; }
-.qchip:hover { color: var(--white); border-color: var(--grey); }
-
 /* ── usage: what is left of each Claude account, always on screen ─────────────────────── */
-.topbar-end { display: inline-flex; align-items: center; gap: 8px; }
+.topbar-end { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+/* Last time's list, said to be (phone.jsx AsOfLast): out of the flow, for the reason the slot
+   below gives. In the flow it widened the right part by its own width and the logo slid left
+   by half of it, then back when the fresh list landed: 45px at 390, twice, in the first second.
+   It sits in the gap left of the badge slot and wraps onto two lines before it reaches the logo
+   (half the bar, less the logo's half and the slot's 28px, the padding and two gaps). */
+.topbar-end .as-of { position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); margin: 0;
+  width: max-content; max-width: calc(50vw - 100px); text-align: right; line-height: 1.15; }
+/* The menu button's count sits on its corner, out of the bar's flow: the bar keeps its size. An
+   account's "!" takes the same place while no count is there (shell.jsx menuAlert). */
+.menu-btn { position: relative; }
+.menu-badge { position: absolute; top: 0; right: -3px; min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; text-align: center; pointer-events: none; }
+/* The wordmark and, while a conversation is live, its Done and Stop in the same place: one cell,
+   as wide and tall with them as without, so nothing in the bar moves or is covered. */
+.topbar-mid { display: grid; place-items: center; min-width: 92px; height: 28px; flex: 0 1 auto; }
+.topbar-mid > * { grid-area: 1 / 1; }
+.topbar-mid:has(> .as-live) > .brand { visibility: hidden; }
 /* The needs-you count has a place of its own, as wide as the menu button on the other side
    (28px, skin.css), drawn whether or not there is a count. The bar spaces its three parts
    between the edges, so a count that arrived as a bare child widened the right part and the
@@ -1966,27 +2198,29 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .toggles { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--dim); }
 .toggles label { display: flex; gap: .5em; align-items: center; cursor: pointer; }
 .toggles input { width: auto; accent-color: var(--cyan); }
-/* The floating launcher's height above the bottom edge, which the page lifts over a composer;
-   the task chip and the toasts stack above it from the same number. */
-.app { --launch-b: 20px; }
-/* The dock holds the button's place; while a conversation is live, Done and Stop sit to its left
-   (assistant.jsx Launcher), in the colours the bar they came from had. */
-.as-dock { position: fixed; right: 20px; bottom: var(--launch-b); z-index: 40; display: flex; align-items: center; gap: 8px;
-  max-width: calc(100vw - 40px); }
-.as-launch { display: flex; align-items: center; gap: .55em; cursor: pointer; min-width: 0;
-  background: var(--panel2); color: var(--white); border: 1px solid #2c5560; border-radius: var(--r); padding: .55em 1.1em .55em .8em;
-  font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 0 1px rgba(95,215,215,.15); }
-.as-launch:hover { border-color: var(--cyan); }
-.as-say { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.as-launch.busy { border-color: rgba(95,215,215,.45); }
-.as-dock.st-listening .as-launch { border-color: rgba(255,95,95,.6); }
+/* The menu's Assistant and Requests rows are buttons drawn as the links around them. */
+button.nav { width: 100%; background: none; border: 0; font-family: inherit; text-align: left; cursor: pointer; }
+button.nav:hover { background: var(--panel2); }
+.as-row-nav { display: flex; align-items: center; gap: 6px; }
+.as-row-nav .as-entry { flex: 1; min-width: 0; }
+.as-say { flex: 1; min-width: 0; text-align: right; color: var(--cyan); font-size: 12px; }
+.as-entry.st-listening .as-say { color: var(--red); }
+/* Beside Done and Stop there is no room for the state word, and cut to "Liste…" it says nothing:
+   the buttons say it. It stays in the page for a screen reader. */
+.as-row-nav:has(> .as-live) .as-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Done and Stop of a live conversation. 28px tall, the menu button's height, so neither the top
+   bar nor the sidebar's row changes size when they come; the press area reaches 8px further up
+   and down. */
+.as-live { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.as-live-btn { position: relative; display: inline-grid; place-items: center; width: 40px; height: 28px; padding: 0; border-radius: var(--r); cursor: pointer; }
+.as-live-btn::after { content: ''; position: absolute; inset: -8px 0; }
+.as-live-btn .px-ico { width: 12px; height: 12px; }
+.as-live-btn.done { background: var(--panel2); border: 1px solid var(--line); color: var(--fg); }
+.as-live-btn.stop { background: var(--red); border: 0; color: var(--gf-red-ink); }
 @media (max-width: 1200px) { .app.with-as { grid-template-columns: 220px 1fr 360px; } }
 @media (max-width: 900px) {
   .app.with-as { grid-template-columns: minmax(0, 1fr); }
   .assistant { position: fixed; inset: 0; z-index: 70; }
-  .app { --launch-b: 14px; }
-  .as-dock { right: 14px; max-width: calc(100vw - 28px); }
-  .as-say { max-width: 16ch; }
 }
 
 .help { position: relative; background: linear-gradient(180deg, rgba(95,215,215,.07), rgba(95,215,215,.02)); border: 1px solid rgba(95,215,215,.3);
@@ -2001,42 +2235,13 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .meter i { display: block; height: 100%; background: var(--gf-white); transition: width .08s linear; }
 .voice-src { margin: -4px 0 0; }
 
-/* Where the button starts over a composer, until it has measured one (assistant.jsx Launcher puts
-   its bottom edge 8px above the composer's real top, keyboard up or down, and sets both itself). */
-.app:has(.composer) { --launch-b: 96px; }
-.app:has(.att-list) { --launch-b: 150px; }
-/* A toast used to land on the launcher, where the next click often goes, and hide it for as long
-   as it showed; it stacks above the launcher and the chip instead. */
-.app:has(.as-launch) .toasts { bottom: calc(var(--launch-b) + 56px); }
-.app:has(.as-launch):has(.tk-chip.floating) .toasts { bottom: calc(var(--launch-b) + 104px); }
-/* The home page has no button (main.jsx): the chip takes its corner, and a toast stacks over it. */
-.app:not(:has(.as-launch)) .tk-chip.floating { bottom: var(--launch-b); }
-.app:not(:has(.as-launch)):has(.tk-chip.floating) .toasts { bottom: calc(var(--launch-b) + 48px); }
-/* A page clears the floating button with its bottom padding; the chat scrolls on its own, so it
-   needs the same, or its newest message ends under the button even scrolled to the end. The
-   button floats 8px over the composer, which is the chat's foot, so the room is its measured
-   height (--launch-h, from the Launcher), those 8px, and 8 more. */
-html:not(.kb) .app:has(.as-launch) .chat { padding-bottom: calc(var(--launch-h, 50px) + 16px); }
-/* NOT WHILE A KEYBOARD IS UP. With the on-screen keyboard the chat that stays visible is a strip
-   about 140pt tall, and the button, 50pt and floating over its foot, covered a third of it. So it
-   goes while the keyboard is up (html.kb, viewport.js) and comes back when the keyboard goes, and
-   the chat's room for it goes with it (above), leaving the room the chat has on a page with no
-   button at all. The same step moves the reader: viewport.js puts a reader who was at the end back
-   at the end, in the same call that swaps the class, so the newest message does not jump. A
-   reader up the conversation sees nothing move: the room is below what they are reading. */
-html.kb .as-dock { display: none; }
-/* A Terminal or Editor tab (web/ui/terminal.css) fills the column to its foot, so the button
-   sat over its last row and, on a phone, over half the key row. Cleared the way the chat is:
-   the button's bottom offset plus its height, and a gap. */
-.app:has(.as-launch) .tool { padding-bottom: 62px; }
-@media (max-width: 900px) { .app:has(.as-launch) .tool { padding-bottom: 56px; } }
+/* Where the toasts start over a composer, until they have measured one (ui.jsx Toasts puts their
+   bottom edge 8px above the composer's real top, keyboard up or down). */
+.app:has(.composer) { --toast-b: 96px; }
+.app:has(.att-list) { --toast-b: 150px; }
+.app .toasts { bottom: var(--toast-b, 18px); }
 
 /* ── phase 3: home agent, console, picker, tree ──────── */
-.home-agent { background: linear-gradient(180deg, rgba(95,215,215,.07), rgba(95,215,215,.015)); border: 1px solid rgba(95,215,215,.28);
-  border-radius: var(--r); padding: 18px 20px; margin-bottom: 18px; display: flex; flex-direction: column; gap: 12px; }
-.home-agent-head { display: flex; gap: 14px; align-items: center; }
-.home-agent-head h2 { font-size: 20px; }
-.home-agent-head p { margin: 2px 0 0; }
 /* Jarvis's calls waiting on a yes (assistant.jsx Proposals): one row each, the buttons kept
  * together so a narrow card wraps the words and never splits Yes from No. */
 .as-asks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -2047,7 +2252,6 @@ html.kb .as-dock { display: none; }
   border: 1px solid var(--line); border-left: 3px solid var(--yellow); background: var(--panel); }
 .as-ask .grow { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
 .as-ask-btns { display: inline-flex; gap: 6px; }
-.home-agent .as-feed { max-height: 260px; border-top: 1px solid var(--hair); margin-top: 0; padding: 10px 0 0; }
 .console { display: flex; flex-direction: column; gap: 10px; }
 .console-row { display: flex; gap: 8px; }
 .console-row .mic { flex: 1 1 auto; }
@@ -2068,11 +2272,9 @@ html.kb .as-dock { display: none; }
 .pchip.more { font-family: var(--sans); color: var(--dim); }
 .as-row.ask-row { color: var(--yellow); }
 .lane-empty { grid-column: 1 / -1; text-align: center; padding: .4em; }
-.vb-meter { width: 60px; height: 5px; background: var(--line); border-radius: var(--r); overflow: hidden; }
+/* Under the live controls' buttons, out of their flow. */
+.vb-meter { position: absolute; left: 0; right: 0; bottom: -5px; height: 3px; background: var(--line); border-radius: var(--r); overflow: hidden; }
 .vb-meter i { display: block; height: 100%; background: var(--cyan); transition: width .08s linear; }
-.vb-btn { background: var(--panel2); border: 1px solid var(--line); color: var(--fg); border-radius: var(--r); padding: .4em .9em; cursor: pointer; font-weight: 600; }
-.vb-stop { background: var(--red); color: var(--gf-red-ink); border: 0; border-radius: var(--r); padding: .45em 1.1em; cursor: pointer; font-weight: 800; }
-.as-dock .vb-btn, .as-dock .vb-stop { flex: none; align-self: stretch; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
 
 /* ── home: the fleet as a picture ─────────────────────────────────────────────────────── */
 
@@ -2082,8 +2284,6 @@ html.kb .as-dock { display: none; }
 .voice-opts { font-size: 12.5px; }
 /* The card's "talking to", the panel's picker on one line beside Voice options, as the pause
    picker sits inside them */
-.home-say { margin: .2em 0 0; color: var(--cyan); font-size: 13px; font-weight: 600; min-height: 1.3em; }
-.home-say:empty { display: none; }
 .console-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .talk-to { display: flex; flex-wrap: wrap; gap: .5em; align-items: center; color: var(--dim); min-width: 0; }
 .talk-to .select { width: auto; max-width: 100%; font-size: 12.5px; }
@@ -2127,7 +2327,7 @@ html.kb .as-dock { display: none; }
 .tk-places { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .tk-chip { display: inline-flex; align-items: center; gap: .45em; cursor: pointer; background: var(--panel2); color: var(--white); border: 1px solid var(--line);
   border-radius: var(--r); padding: .4em .85em; font-size: 12.5px; font-weight: 600; }
-.tk-chip.floating { position: fixed; right: 20px; bottom: calc(var(--launch-b) + 56px); z-index: 40; }
+.tk-none { list-style: none; padding: 4px 2px; }
 .as-head-end { display: flex; align-items: center; gap: 8px; }
 .tag-about { color: var(--dim); font-size: 12px; }
 @media (max-width: 1200px) {
@@ -2138,7 +2338,6 @@ html.kb .as-dock { display: none; }
 @media (max-width: 900px) {
   .app.with-rail, .app.with-rail.with-as { grid-template-columns: minmax(0, 1fr); }
   .rail, .app.with-rail.with-as .rail { position: fixed; inset: 0; width: auto; z-index: 75; }
-  .tk-chip.floating { right: 14px; }
 }
 @keyframes alarm-dot { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 25%, transparent); } }
 
@@ -2194,7 +2393,7 @@ html.kb .as-dock { display: none; }
    Both apps' pages say viewport-fit=cover, so on an iPhone the page runs under the home
    indicator and a composer pinned to the bottom sits beneath it. env() reads 0 on everything
    without one, so none of this moves a desk. The floating pieces take the inset as a MARGIN:
-   each already has a `bottom` that other rules raise (over a composer, over the launcher), and
+   each already has a `bottom` that other rules raise (over a composer), and
    a margin adds to all of them without restating any. */
 :root { --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
         --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
@@ -2202,7 +2401,7 @@ html.kb .as-dock { display: none; }
    it put 46 px under the box in an installed iPhone app, beside 12 over it. */
 .composer { padding-bottom: max(12px, var(--safe-b)); }
 .as-controls { padding-bottom: calc(14px + var(--safe-b)); }
-.as-dock, .toasts, .tk-chip.floating, .keyprompt { margin-bottom: var(--safe-b); }
+.toasts, .keyprompt { margin-bottom: var(--safe-b); }
 /* ...and while a keyboard is up (viewport.js: the on-screen one, or a connected one's bar after iOS
    panned for it), the app is the VISIBLE area and not the screen: pinned to the visual viewport's top and sized to its height, so nothing overflows
    and iOS has nothing to scroll. The bottom inset is spent on the home indicator, which the
@@ -2537,12 +2736,12 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .pill.sm { font-size: 11.5px; }
 .badge { border-radius: var(--r); font-family: var(--mono); }
 .tag { border-radius: var(--r); font-family: var(--mono); }
-.chips button, .quiet-toggle, .chip-label, .chip-sched, .lg { border-radius: var(--r); }
+.chips button, .chip-label, .chip-sched, .lg { border-radius: var(--r); }
 .tabs button { font-weight: 500; }
 .att-ico { color: var(--dim); }
 
 /* ── surfaces: flat, hairline, no soft gradients ────── */
-.card, .stat, .row-item, .free, .opt, .island, .fleet, .att, .bubble, .ask, .empty, .ocean, .menu, .toast, .tools ul, .md pre, .md .md-code, .ask-cmd {
+.card, .stat, .row-item, .free, .opt, .island, .att, .bubble, .ask, .empty, .ocean, .menu, .toast, .tools ul, .md pre, .md .md-code, .ask-cmd {
   border-radius: var(--r);
 }
 .card:hover, :where(:root:not(.by-pointer)) .card:focus-visible, .row-item:hover { background: var(--panel2); border-color: #34404c; }
@@ -2554,9 +2753,6 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .ask.limit { background: color-mix(in srgb, var(--red) 5%, var(--panel)); }
 .ask-head b { display: inline-flex; align-items: center; gap: .45em; }
 .empty { border-style: dashed; }
-.fleet { border-radius: var(--r); background: var(--panel); border-color: color-mix(in srgb, var(--c) 28%, var(--line)); }
-.fleet.lk-need { box-shadow: inset 0 2px 0 var(--yellow); }
-.fleet.lk-work { box-shadow: inset 0 2px 0 var(--green); }
 .ocean { background:
   repeating-linear-gradient(0deg, transparent 0 23px, rgba(95,215,215,.04) 23px 24px),
   repeating-linear-gradient(90deg, transparent 0 23px, rgba(95,215,215,.025) 23px 24px), var(--gf-sea); border-color: var(--line); }
@@ -2629,26 +2825,15 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 
 /* ══ the assistant, the task rail, Activity, and the wordmark ═══════════════════════════
  * Once the team app's skin alone; both apps show them now. */
-.home-agent-head h2 { font-family: var(--px); font-weight: 400; letter-spacing: .02em; text-transform: none; }
-.home-agent, .assistant, .rail { border-radius: 0; border: 1px solid var(--line); background: var(--panel); box-shadow: none; }
+.assistant, .rail { border-radius: 0; border: 1px solid var(--line); background: var(--panel); box-shadow: none; }
 .log-row, .tk, .buoy, .as-row, .help, .picker.asking, .sea, .log-out { border-radius: var(--r); }
 .as-head .x, .rail-head .x, .help .x { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r); }
 .as-head .x:hover, .rail-head .x:hover, .help .x:hover { color: var(--white); background: var(--panel2); }
-.home-agent-head h2 { font-size: 16px; color: var(--white); }
-/* the home console: a window whose bar is the ship and the question */
-.home-agent { padding: 0 20px 18px; gap: 14px; }
-.home-agent-head { margin: 0 -20px; padding: 8px 16px; background: var(--bar); border-bottom: 1px dashed var(--line); gap: 12px; }
-.home-agent .as-feed { border-top: 1px dashed var(--line); }
 .mic .px-ico { color: inherit; }
 .pchip { border-radius: var(--r); }
 .mic { border-radius: var(--r); font: 600 15px var(--sans); }
 .mic.on { animation: none; box-shadow: 0 0 0 2px var(--gf-bg), 0 0 0 3px var(--red); }
 .stop-all { border-radius: var(--r); display: inline-flex; align-items: center; gap: .5em; }
-.as-launch { border-radius: var(--r); border-color: var(--line); box-shadow: var(--gf-shadow-2); font: 600 13.5px var(--sans); }
-.as-launch:hover { border-color: var(--cyan); }
-.vb-btn, .vb-stop { border-radius: var(--r); }
-.vb-btn, .vb-stop { display: inline-flex; align-items: center; gap: .45em; }
-.as-launch.busy { border-color: var(--teal-edge, var(--gf-teal-edge)); }
 .help { background: color-mix(in srgb, var(--cyan) 4%, var(--panel)); }
 .sea { background: var(--gf-sea); border-color: var(--line); }
 .log-out { background: var(--gf-abyss); }

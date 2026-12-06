@@ -210,12 +210,12 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .pill.sm { font-size: 11.5px; }
 .badge { border-radius: var(--r); font-family: var(--mono); }
 .tag { border-radius: var(--r); font-family: var(--mono); }
-.chips button, .quiet-toggle, .chip-label, .chip-sched, .lg { border-radius: var(--r); }
+.chips button, .chip-label, .chip-sched, .lg { border-radius: var(--r); }
 .tabs button { font-weight: 500; }
 .att-ico { color: var(--dim); }
 
 /* ── surfaces: flat, hairline, no soft gradients ────── */
-.card, .stat, .row-item, .free, .opt, .island, .fleet, .att, .bubble, .ask, .empty, .ocean, .menu, .toast, .tools ul, .md pre, .md .md-code, .ask-cmd {
+.card, .stat, .row-item, .free, .opt, .island, .att, .bubble, .ask, .empty, .ocean, .menu, .toast, .tools ul, .md pre, .md .md-code, .ask-cmd {
   border-radius: var(--r);
 }
 .card:hover, :where(:root:not(.by-pointer)) .card:focus-visible, .row-item:hover { background: var(--panel2); border-color: #34404c; }
@@ -227,9 +227,6 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 .ask.limit { background: color-mix(in srgb, var(--red) 5%, var(--panel)); }
 .ask-head b { display: inline-flex; align-items: center; gap: .45em; }
 .empty { border-style: dashed; }
-.fleet { border-radius: var(--r); background: var(--panel); border-color: color-mix(in srgb, var(--c) 28%, var(--line)); }
-.fleet.lk-need { box-shadow: inset 0 2px 0 var(--yellow); }
-.fleet.lk-work { box-shadow: inset 0 2px 0 var(--green); }
 .ocean { background:
   repeating-linear-gradient(0deg, transparent 0 23px, rgba(95,215,215,.04) 23px 24px),
   repeating-linear-gradient(90deg, transparent 0 23px, rgba(95,215,215,.025) 23px 24px), var(--gf-sea); border-color: var(--line); }
@@ -302,26 +299,15 @@ input:is([type=checkbox], [type=radio]):not(.switch > input):disabled { cursor: 
 
 /* ══ the assistant, the task rail, Activity, and the wordmark ═══════════════════════════
  * Once the team app's skin alone; both apps show them now. */
-.home-agent-head h2 { font-family: var(--px); font-weight: 400; letter-spacing: .02em; text-transform: none; }
-.home-agent, .assistant, .rail { border-radius: 0; border: 1px solid var(--line); background: var(--panel); box-shadow: none; }
+.assistant, .rail { border-radius: 0; border: 1px solid var(--line); background: var(--panel); box-shadow: none; }
 .log-row, .tk, .buoy, .as-row, .help, .picker.asking, .sea, .log-out { border-radius: var(--r); }
 .as-head .x, .rail-head .x, .help .x { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r); }
 .as-head .x:hover, .rail-head .x:hover, .help .x:hover { color: var(--white); background: var(--panel2); }
-.home-agent-head h2 { font-size: 16px; color: var(--white); }
-/* the home console: a window whose bar is the ship and the question */
-.home-agent { padding: 0 20px 18px; gap: 14px; }
-.home-agent-head { margin: 0 -20px; padding: 8px 16px; background: var(--bar); border-bottom: 1px dashed var(--line); gap: 12px; }
-.home-agent .as-feed { border-top: 1px dashed var(--line); }
 .mic .px-ico { color: inherit; }
 .pchip { border-radius: var(--r); }
 .mic { border-radius: var(--r); font: 600 15px var(--sans); }
 .mic.on { animation: none; box-shadow: 0 0 0 2px var(--gf-bg), 0 0 0 3px var(--red); }
 .stop-all { border-radius: var(--r); display: inline-flex; align-items: center; gap: .5em; }
-.as-launch { border-radius: var(--r); border-color: var(--line); box-shadow: var(--gf-shadow-2); font: 600 13.5px var(--sans); }
-.as-launch:hover { border-color: var(--cyan); }
-.vb-btn, .vb-stop { border-radius: var(--r); }
-.vb-btn, .vb-stop { display: inline-flex; align-items: center; gap: .45em; }
-.as-launch.busy { border-color: var(--teal-edge, var(--gf-teal-edge)); }
 .help { background: color-mix(in srgb, var(--cyan) 4%, var(--panel)); }
 .sea { background: var(--gf-sea); border-color: var(--line); }
 .log-out { background: var(--gf-abyss); }

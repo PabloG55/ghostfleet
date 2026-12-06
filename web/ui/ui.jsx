@@ -157,10 +157,65 @@ export function Markdown({ text }) {
 // ── modal, confirm, toast: one of each at a time, driven from anywhere ─────────────────
 let pushToast = () => {};
 export const toast = (text, kind = '', icon = null) => pushToast({ text, kind, icon, id: Math.random() });
+// A TOAST STACKS ABOVE A COMPOSER, NEVER ON IT. A number in the stylesheet was a guess at the
+// composer's height, and the taller box a touch screen gets outgrew it. So the stack measures: its
+// bottom edge goes GAP px above the top of the highest composer under it. `bottom` counts from the
+// foot of the box a fixed element is placed in, which is read back from where the stack IS rather
+// than taken to be the window's: with a keyboard up #app is pinned to the visible area.
+const GAP = 8;
+function useAboveComposers(ref) {
+  useLayoutEffect(() => {
+    const box = ref.current, app = box?.closest('.app');
+    if (!box || !app || typeof ResizeObserver === 'undefined') return undefined;
+    const watched = new WeakSet();
+    let frame = 0, last = null;
+    const put = (v) => {
+      if (last === v) return;
+      last = v;
+      if (v == null) app.style.removeProperty('--toast-b'); else app.style.setProperty('--toast-b', v);
+    };
+    const place = () => {
+      frame = 0;
+      // Not while a screen is still coming in (motion.js): its composer is moved by a transform.
+      if (document.documentElement.dataset.vtIn) return;
+      const d = box.getBoundingClientRect();
+      const under = [];
+      // Voice mode's pill floats over its composer, out of the box's flow: it is measured too.
+      for (const c of app.querySelectorAll('.composer, .composer > .speak-state')) {
+        if (!watched.has(c)) { watched.add(c); ro.observe(c); }
+        const r = c.getBoundingClientRect();
+        if (r.height > 0 && r.left < d.right && r.right > d.left) under.push(r.top);
+      }
+      if (!under.length) { put(null); return; }
+      const now = parseFloat(getComputedStyle(box).bottom) || 0;
+      put(`${Math.round(now + d.bottom - (Math.min(...under) - GAP))}px`);
+    };
+    const soon = () => { if (!frame) frame = requestAnimationFrame(place); };
+    const ro = new ResizeObserver(soon);
+    ro.observe(box); ro.observe(app);
+    const mo = new MutationObserver(soon);
+    mo.observe(app, { childList: true, subtree: true });
+    const vv = globalThis.visualViewport;
+    addEventListener('resize', soon);
+    addEventListener('scroll', soon, true);
+    addEventListener('screen-still', soon);
+    vv?.addEventListener?.('resize', soon);
+    place();
+    return () => {
+      cancelAnimationFrame(frame); ro.disconnect(); mo.disconnect();
+      removeEventListener('resize', soon); removeEventListener('scroll', soon, true); removeEventListener('screen-still', soon);
+      vv?.removeEventListener?.('resize', soon);
+      app.style.removeProperty('--toast-b');
+    };
+  }, []);
+}
+
 export function Toasts() {
+  const ref = useRef(null);
+  useAboveComposers(ref);
   const [list, setList] = useState([]);
   pushToast = (m) => { setList(l => [...l, m]); setTimeout(() => setList(l => l.filter(x => x.id !== m.id)), m.kind === 'bad' ? 7000 : 3500); };
-  return <div class="toasts">{list.map(m => <div key={m.id} class={`toast ${m.kind}`}>{m.icon ? <Icon name={m.icon} /> : null}{m.text}</div>)}</div>;
+  return <div class="toasts" ref={ref}>{list.map(m => <div key={m.id} class={`toast ${m.kind}`}>{m.icon ? <Icon name={m.icon} /> : null}{m.text}</div>)}</div>;
 }
 
 // ANOTHER MACHINE'S PROJECT is addressed `<name>@<key>` (fleet-serve mergeProjects), the key a slug

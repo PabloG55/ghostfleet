@@ -131,7 +131,7 @@ try {
     is('the lock is drawn once the probe answers', true, !!card);
     const notes = (await texts('.gate-notes p')).join(' | ');
     is('...naming the server it found', true, notes.includes(served.replace(/\/$/, '')));
-    is('...and that a 401 is what proved it', true, /\(401\)/.test(notes));
+    is('...and nothing else on that line: not the status, not why', served.replace(/\/$/, ''), (await texts('.gate-notes .gate-origin')).join(' | '));
     is('...and not claiming demo data', false, /Demo data/.test(notes));
     const btns = (await texts('.auth-card button')).join(' | ');
     is('it does NOT offer the fixture bypass', false, /without a passkey/i.test(btns));
@@ -213,16 +213,13 @@ try {
       ['queue', '#/queue'], ['held', '#/held'], ['reviews', '#/reviews'], ['one review', '#/reviews/-/work/2026-03-05_14-02-11'],
       ['stack picker', '#/stack-picker'], ['stack', `#/stack/${encodeURIComponent(STACK)}`], ['automations', '#/automations'],
       ['sign-ins', '#/sign-ins'], ['search', '#/search?q=api']];
-    // Is the newest chat message clear of the Assistant button, with the page at its end? (below)
+    // Is the chat at its end, with the page at its end? (below)
     const clear = () => b.evaluate(() => {
-      const c = document.querySelector('.chat'), fab = document.querySelector('.as-launch'), main = document.querySelector('.main');
-      const msgs = c ? c.querySelectorAll('.msg') : [];
-      if (!c || !fab || !msgs.length) return 'no chat, message or button';
+      const c = document.querySelector('.chat'), main = document.querySelector('.main');
+      if (!c || !c.querySelectorAll('.msg').length) return 'no chat or message';
       if (main) main.scrollTop = main.scrollHeight;
-      const L = msgs[msgs.length - 1].getBoundingClientRect(), B = fab.getBoundingClientRect();
       const short = Math.round(c.scrollHeight - c.clientHeight - c.scrollTop);
-      const hit = L.right > B.left && L.left < B.right && L.bottom > B.top && L.top < B.bottom;
-      return short > 1 ? `${short} px short of its end` : hit ? `under the button by ${Math.round(L.bottom - B.top)} px` : 'clear';
+      return short > 1 ? `${short} px short of its end` : 'clear';
     });
     // A phone, a narrow phone, and a desk: the same screens at 1280 draw the sidebar beside them.
     for (const [w, h] of [[390, 844], [320, 700], [1280, 900]]) {
@@ -291,7 +288,7 @@ try {
         if (name === 'session') {
           await b.evaluate(() => document.fonts.ready.then(() => 0));
           await sleep(300);
-          is(`${w} session: the newest message clears the Assistant button, as opened`, 'clear', await clear());
+          is(`${w} session: the chat is at its end, as opened`, 'clear', await clear());
           await b.viewport(w, h - 120);
           await sleep(600);
           is(`${w} session: ...and with the screen 120 px shorter, as a keyboard makes it`, 'clear', await clear());
@@ -581,18 +578,19 @@ try {
     // Back to the shipped fixture, so no later row reads a lead the switch moved.
     await b.evaluate(async () => (await import('./api.js')).resetOverlay());
 
-    // ── what Jarvis is waiting on a yes for, answered from the assistant ─────
-    // The old Jarvis screen's list, which the one assistant draws now (assistant.jsx Proposals).
+    // ── what Jarvis is waiting on a yes for, answered from the first page ─────
+    // The old Jarvis screen's list, which the one assistant draws now (assistant.jsx Proposals): on
+    // the first page beside the sea (home.jsx), where the home card drew it, and in the panel.
     // The fixture holds one proposal. A No costs no passkey, so it can be pressed here; the Yes is
     // the adapter's assertFor, the same path as every passkey verb.
     await b.evaluate(() => { location.hash = '#/'; });
-    await until(() => !!document.querySelector('.home-agent .proposal-return'));
-    await clickText('.home-agent .proposal-return', '');
-    const ask = await until(() => { const r = document.querySelector('.home-agent .as-ask'); return r && [r.querySelector('.grow'), ...r.querySelectorAll('button')].map(n => n.textContent.replace(/\s+/g, ' ').trim()).join(' | '); });
-    is('the home card lists what Jarvis waits on a yes for', 'Jarvis asks: stop acme-api/docs-pass and remove its worktree? K7Q2 | Yes | No', ask);
-    is('...in the app dialog', true, await b.evaluate(() => !!document.querySelector('.home-agent [role=dialog] .as-asks')));
-    await clickText('.home-agent .as-ask button', '^No$');
-    is('...a No answers it, and it leaves the list', true, !!(await until(() => !document.querySelector('.home-agent .as-ask'))));
+    await until(() => !!document.querySelector('.sea-page .proposal-return'));
+    await clickText('.sea-page .proposal-return', '');
+    const ask = await until(() => { const r = document.querySelector('.sea-page .as-ask'); return r && [r.querySelector('.grow'), ...r.querySelectorAll('button')].map(n => n.textContent.replace(/\s+/g, ' ').trim()).join(' | '); });
+    is('the first page lists what Jarvis waits on a yes for', 'Jarvis asks: stop acme-api/docs-pass and remove its worktree? K7Q2 | Yes | No', ask);
+    is('...in the app dialog', true, await b.evaluate(() => !!document.querySelector('.sea-page [role=dialog] .as-asks')));
+    await clickText('.sea-page .as-ask button', '^No$');
+    is('...a No answers it, and it leaves the list', true, !!(await until(() => !document.querySelector('.sea-page .as-ask'))));
     is('...saying what will not happen', true, !!(await until(() => /Jarvis will not stop acme-api\/docs-pass/.test(document.querySelector('.toasts')?.textContent || ''))));
     // The toast follows the button; what was SENT is the fixture's own record of the call, read
     // from the module instance the app runs (the same URL, so the same module).
@@ -823,7 +821,7 @@ try {
     // As a notification opens one: the app loads on the session's address and lands there past the
     // lock. Reached by its hash the chat was short of its end only some of the time (the picture in
     // docs/mobile/session.png was one); opened cold it sat 29 px short every time, the newest
-    // message's last line under the Assistant button. After every screen above, because the load
+    // message's last line short of its end. After every screen above, because the load
     // locks the app again.
     //   COLD MEANS A NEW DOCUMENT, and a navigate is not one when only the fragment differs. From
     // `/#/` to `/#/p/acme-api/s/api-fix` Chrome moves within the page it has: no loader, no lock,
@@ -840,10 +838,10 @@ try {
     is('390 session, opened cold from its link: a page of its own, come up locked', 'yes yes',
        `${await b.evaluate(() => (window.__warm ? 'no' : 'yes'))} ${coldLock ? 'yes' : 'no'}`);
     await clickText('.auth-card button', 'without a passkey');
-    await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.as-launch'));
+    await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.composer'));
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await sleep(300);
-    is('390 session, opened cold from its link: the newest message clears the Assistant button', 'clear', await clear());
+    is('390 session, opened cold from its link: the chat is at its end', 'clear', await clear());
 
     // ── waiting is a skeleton, where the data will be (web/ui/skeleton.jsx) ───────────────
     // Every fixture read is held back two seconds, by a wrapper put in before the page's own code
@@ -870,6 +868,10 @@ try {
       const kept = {};
       for (const el of page.querySelectorAll(':scope > *, :scope > * > *, :scope > * > * > *')) {
         if (el.closest('.sk') || !el.getClientRects().length) continue;
+        // A layer that moves by its own transform animation (the sea's swell drifts 3 px every
+        // half second) is motion, not the data pushing it: a layout shift is a box moved by
+        // layout, and this read sees transforms too, so it read the swell as a shift.
+        if (el.getAnimations().some(a => a.playState === 'running' && a.effect?.getKeyframes?.().some(k => 'transform' in k))) continue;
         const r = el.getBoundingClientRect();
         el.dataset.mid = String(i);
         kept[i++] = [Math.round(r.top), Math.round(r.left), el.className || el.tagName];
@@ -890,7 +892,7 @@ try {
                sk: !!document.querySelector('.main .sk:not(.sk-line)') };
     }, dataSel);
     // [name, address, the data's first block, the box the skeleton stands in for]
-    const WAITS = [['home', '#/', '.board .fleets', true], ['project', '#/p/acme-api', '.main .group .cards', false],
+    const WAITS = [['home', '#/', '.sea-map .sea-stage:not(.sk)', true], ['project', '#/p/acme-api', '.main .group .cards', false],
                    ['queue', '#/queue', '.main .extra-grid .card, .main .page > .empty', false], ['search', '#/search?q=api', '.main .extra-grid', false],
                    ['reviews', '#/reviews', '.main .extra-grid .card', false]];
     for (const [w, h] of [[390, 844], [1280, 900]]) {

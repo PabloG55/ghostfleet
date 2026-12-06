@@ -1,0 +1,24 @@
+ (ctrl+o to expand
+ description)
+
+ │ Claude submitted this URL.
+ │ Approve only if you
+ │ started this sign-in and
+ │ just copied it from your
+ │ own browser. A URL from
+ │ anywhere else can connect
+ │ this server to someone
+ │ else's account.
+
+ Do you want to proceed?
+ ❯ No
+   Yes
+ ↑ 16 more lines
+ Esc to cancel · Tab to amend
+─── personal-acme-api/master ─
+
+
+
+
+
+

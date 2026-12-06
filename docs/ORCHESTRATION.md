@@ -458,3 +458,78 @@ agent, without the lead needing to know where any of that lives.
 stalls at the ceiling together. A **governor** (a dumb non-Claude loop, auto-started per fleet)
 parks the newest workers as usage nears the ceiling and resumes them when the window resets; those
 events show up in `fleet-inbox`. Opt out with `CLAUDE_FLEET_GOVERNOR=off`, watch-only with `=dry`.
+
+### The other machine — `<project>@<machine>`
+
+With two machines paired (`fleet-serve pair`, [mobile.md](mobile.md#several-machines-one-app-fleet-serve-pair)),
+a lead on one can work the other. Seven MCP tools take an address in `project`, the same
+`<name>@<machine>` the phone's screens use. A bare name always means this machine, so every call
+that worked before pairing means exactly what it did.
+
+| tool | across | needs the switch |
+|---|---|---|
+| `fleet_projects` | one merged list, a `MACHINE` column, the other machine's rows as `<name>@<machine>` | no |
+| `fleet_list`, `fleet_read` | that machine's fleet and conversations | no |
+| `fleet_inbox` | that machine's new items, **read without marking them seen**, so its own lead still gets them | no |
+| `fleet_send`, `fleet_interrupt` | to a session there | yes |
+| `fleet_spawn` | a new worker in a project that machine registers and shares, in a new worktree of its own checkout | yes |
+
+A worked example. A lead in `acme-api` on the laptop needs the `toolbox` fleet on the vm:
+
+```
+fleet_projects                                                  # … toolbox@vm  vm  work  cf-toolbox  2 …
+fleet_read  { project: "toolbox@vm", session: "search-index" }  # on vm (toolbox@vm): …its last message
+fleet_send  { project: "toolbox@vm", session: "search-index",
+              prompt: "rebuild the index with the new tokenizer", why: "acme-api search ranks stale docs" }
+# → error: vm refused fleet_send: fleet_send from a session on 'laptop' is switched off on 'vm': its
+#   sessions may read here, not act. To let them send, interrupt and spawn, run on 'vm' (this
+#   machine): fleet-serve pair --agents on laptop
+```
+
+and once the owner has run that line **on the vm**:
+
+```
+fleet_send  { project: "toolbox@vm", session: "search-index", prompt: "…", why: "…" }   # on vm (toolbox@vm): …
+fleet_spawn { project: "toolbox@vm", name: "cli-flags", prompt: "…", why: "…" }          # a worker on the vm
+fleet_inbox { project: "toolbox@vm" }                                                    # its done, when it lands
+```
+
+**The switch is off until the machine being acted on says otherwise.** `fleet-serve pair --agents
+on|off [<machine>]`, run on that machine, names the pairing whose sessions may act there (the
+machine can be left out when there is only one pairing). It is one switch per direction: the vm
+letting the laptop's sessions act says nothing about the laptop letting the vm's. `fleet-serve
+pairs` shows it as `act` or `read`. Reads never need it. A refusal names the switch, the machine
+and the command, never a bare 403.
+
+**What does not cross, by name.** Every other tool given an address is refused before anything is
+signed, and the other machine refuses it again if something else asks: stopping, renaming,
+pausing, waking, the queue, answering a dialog, adding a project, choosing a folder (`reuse`), and
+anything that needs a passkey. A send's `reply_to` does not cross either: a reply is relayed on one
+fleet's socket on one machine, so read the answer with `fleet_read` on the same address. The
+`fleet-*` shell commands stay on this machine. A project the other machine keeps from paired
+machines (`fleet-project set <name> pair hide` there) does not exist for these tools: it is not in
+the list, and a read, send or spawn aimed at it gets the answer a project it never had gets.
+
+**Who did it, on the record twice.** Every call goes over the pairing's signed hop, never SSH, and
+carries the calling session (`agent:cf-acme-api/master`) inside the signature. Both machines write
+it into their audit logs: this one that the session sent it (`via: tool`), the other that it ran
+(`via: pair`, `origin_host`, `origin_session`). A read is recorded by its size, not its content. A
+send from another machine is never marked as the owner's own words, and each act lands in the
+other machine's inbox as a `REMOTE` row, so its own lead sees what was done to its fleet. A worker
+spawned across reports `done` to **its own** machine's lead, so read it with `fleet_inbox` on the
+address.
+
+**The secret stays in the pairing file.** The tool process reads the pairing secret from
+`serve-peers.json` (0600, beside `serve.json`) and puts it into an HMAC, nowhere else: not an
+argument, the environment, a log line or an error. It is read here rather than by asking this
+machine's `fleet-serve` to sign, so a call does not depend on a daemon running on the calling side.
+
+**The switch is a policy, not a sandbox.** It decides what a session's tools may do on the other
+machine. Any process running as the owner on the calling machine can read the same pairing file,
+and the pairing already lets the phone's proxy send. It does not keep a hostile local process in.
+
+**A session started before this keeps the old tools.** A stdio MCP server lives as long as its
+session, so a session that predates the update answers `toolbox@vm` with "unknown project". Start
+a new session, or move it to the shared server (`bin/fleet-mcp`, [OPERATIONS.md](OPERATIONS.md)),
+which reloads its code itself. The other machine needs this version too; an older one refuses a
+session's calls, and the error says to update it.

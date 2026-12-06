@@ -6,8 +6,32 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A lead works the paired machine too.** With two machines paired, a lead session's tools take
+`project: "toolbox@vm"`: `fleet_projects` lists both machines, and list, read and inbox reach the
+other one straight away. Send, interrupt and spawn are off until the machine being acted on runs
+`fleet-serve pair --agents on <machine>`. A refusal says so, naming the command. Both machines
+audit every call with the session that made it. A session started before the update keeps the old
+tools until it is restarted (docs/ORCHESTRATION.md, "The other machine").
+
+**Nothing floats over the phone's screens.** The Requests chip and the assistant's button sat on
+the project list and on a chat's last message. Both are rows in the menu now (the sidebar on a
+desk), the menu button counts the requests waiting on you, and a live talk's Done and Stop take
+the wordmark's place in the top bar. The lock screen shows the server's address and nothing else.
+
 **Search on the sign-in picker.** When a connected app asks which session it may talk to, there
 is now a field above the list that filters by session or project name, project leads included.
+
+**The phone's first page is a sea.** Every project is a fleet on a night sea, its lead the big
+boat and each session a boat in the colour of what it is doing. A fleet that needs you glows,
+flares and shows its count from the whole view. Tap a fleet (or press Enter on it) and the camera
+flies there; close up, a boat opens its chat, and Esc, back, "All fleets" or a pinch out returns.
+The search at the top finds projects and sessions as you type, in any case and with or without
+accents, and the counts beside it light one state's boats. A fleet keeps its place on the sea, and
+a new project takes a free one. The assistant is its row in the menu, as on every other page.
+What it waits on a yes for still opens over the first page by itself, and once put away a button
+beside the counts opens it again (on a phone: how many wait and "Answer"). The Claude accounts
+line moved into the menu, and while no request waits the menu button is marked "!" when an account
+is out or needs a sign-in.
 
 **A fleet started from inside a session no longer inherits that session.** The new lead was handed
 the caller's conversation id, tried to resume a conversation that was open elsewhere, and its pane

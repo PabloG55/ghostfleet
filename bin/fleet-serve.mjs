@@ -56,6 +56,7 @@ import * as X from '../lib/experimental.mjs';
 import * as shots from '../lib/shots.mjs';
 import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
+import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
@@ -302,94 +303,28 @@ function funnelState() {
 // a JSONL row here, and a row in the TARGET fleet's inbox, which is the feed a lead
 // already drains with fleet-inbox and which the grid already shows.
 //
-// The chain is what makes "append-only" more than a filename: each row carries the
-// digest of the line before it, so a deletion or an edit in the middle breaks the chain
-// at that point and `fleet-serve audit --verify` says where. It cannot stop a root user
-// rewriting the file, and does not pretend to; it makes doing so detectable.
-//
-// THERE IS MORE THAN ONE WRITER, and the first cut of this forgot it. The daemon appends
-// on every mutating request; `fleet-serve revoke` and `enroll` append from a separate
-// process. Caching the tail digest in memory made the daemon chain its next row onto the
-// row it last wrote ITSELF, skipping the CLI's — so an ordinary `revoke` broke the chain
-// and the log started accusing the user of tampering. Measured: 15 rows, verify red, no
-// tampering at all. A control that cries wolf is worse than no control, so the tail is
-// read from disk inside a lock on every append, and the lock is what stops two writers
-// computing the same `prev` and both using it.
-function auditTail() {
-  let fd;
-  try { fd = fs.openSync(AUDIT, 'r'); } catch { return 'genesis'; }
-  try {
-    const size = fs.fstatSync(fd).size;
-    if (!size) return 'genesis';
-    const want = Math.min(size, 65536);            // the last line, not the whole log
-    const buf = Buffer.alloc(want);
-    fs.readSync(fd, buf, 0, want, size - want);
-    const lines = buf.toString('utf8').split('\n').filter(Boolean);
-    // A partial first line is possible when we started mid-file; it is never the LAST
-    // one, which is all we need.
-    return lines.length ? sha256(lines[lines.length - 1]) : 'genesis';
-  } finally { try { fs.closeSync(fd); } catch {} }
-}
-function withAuditLock(fn) {
-  const lock = `${AUDIT}.lock`;
-  for (let i = 0; i < 20; i++) {
-    let fd;
-    try { fd = fs.openSync(lock, 'wx'); }
-    catch (e) {
-      if (e.code !== 'EEXIST') break;
-      // A lock nobody released belongs to a writer that died; five seconds is far longer
-      // than an append takes and far shorter than anyone would wait for one.
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.unlinkSync(lock); } catch {}
-      const until = Date.now() + 10; while (Date.now() < until);   // sync: so is the write
-      continue;
-    }
-    try { return fn(); } finally { try { fs.closeSync(fd); fs.unlinkSync(lock); } catch {} }
-  }
-  return fn();      // never lose a row to a stuck lock: an unchained row is still evidence
-}
-// A SIGN-IN CALLBACK IS NOT KEPT HERE EITHER. A message sent from the phone is a verb's argument,
-// and one that carried a pasted callback was written down whole, `code` and `state` and all, the
-// only copy left of it outside the agent's own transcript (lib/connect-reauth.mjs). Every row is
-// scrubbed as one line, before its digest is taken, so the chain is the chain of what was
-// written: the pattern stops at a quote and a backslash, so the JSON stays JSON. A row already
-// on disk is left as it is; rewriting one is what the chain exists to catch.
-function auditAppend(row) {
-  fs.mkdirSync(path.dirname(AUDIT), { recursive: true });
-  return withAuditLock(() => {
-    const line = redactCallback(JSON.stringify({ ...row, prev: auditTail() }));
-    fs.appendFileSync(AUDIT, line + '\n', { mode: 0o600 });
-    return line;
-  });
-}
-export function auditVerify(file = AUDIT) {
-  let lines = [];
-  // A log with no rows yet is intact, not broken. Reporting ENOENT as a broken chain
-  // would cry wolf on every fresh install, and an alarm that is always on is an alarm
-  // nobody reads — which is the same failure §12 is about.
-  try { lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean); }
-  catch (e) { return e.code === 'ENOENT' ? { ok: true, n: 0 } : { ok: false, at: 0, n: 0, why: e.message }; }
-  let prev = 'genesis';
-  for (let i = 0; i < lines.length; i++) {
-    let o; try { o = JSON.parse(lines[i]); } catch { return { ok: false, at: i + 1, why: 'not JSON' }; }
-    if (o.prev !== prev) return { ok: false, at: i + 1, n: lines.length, why: `chain broken: row ${i + 1} follows ${o.prev}, previous row hashes to ${prev}` };
-    prev = sha256(lines[i]);
-  }
-  return { ok: true, n: lines.length };
-}
+// The chain and its lock live in lib/audit.mjs, because this daemon is not the file's only
+// writer: `enroll`, `revoke` and `pair` append from a terminal, and a session's fleet tools
+// append when they act on a paired machine (mcp/fleet-remote.mjs). Each of them computing
+// `prev` its own way is how an ordinary call would break the chain.
+function auditAppend(row) { return appendAudit(AUDIT, row); }
+export function auditVerify(file = AUDIT) { return verifyAudit(file); }
 
 // The inbox is TSV: <ts>\t<session>\t<event>\t<detail>, read by fleet-inbox with
 // IFS=$'\t'. Tab is IFS-whitespace, so an EMPTY field there collapses and shifts every
 // later column left (CLAUDE.md's oldest trap) — hence the '-' fallbacks below. And the
 // row goes to the TARGET's fleet dir and socket, not ours: another profile is another
 // directory, and a row written to the wrong one is invisible with nothing to grep.
-function inboxRow(t, session, detail) {
+// `remote` for a session on a paired machine (pairAuth's client.agent): MOBILE over a lead's
+// send from the other machine told this fleet's lead a phone had done it.
+function inboxRow(t, session, detail, event = 'mobile') {
   if (!t) return;
   const dir = path.join(t.cfg, 'fleet');
   const clean = (s, n) => (String(s ?? '').replace(/[\t\r\n]+/g, ' ').trim() || '-').slice(0, n);
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(path.join(dir, `${t.sock}.inbox`),
-      `${now()}\t${clean(session, 40)}\tmobile\t${clean(detail, 300)}\n`);
+      `${now()}\t${clean(session, 40)}\t${event}\t${clean(detail, 300)}\n`);
   } catch (e) { log('audit: could not write inbox row:', e.message); }
 }
 
@@ -757,7 +692,9 @@ const TOOLS_ALLOWED = {
   fleet_know:            { fields: ['about', 'waiting', 'touched', 'find', 'history', 'since', 'until', 'at', 'json'], noProject: true },
   // after_turn: the composer's "send after this turn" — held until the running turn ends.
   // Without it a send to a working session goes into that turn (bin/fleet-send, "the queue").
-  fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn'], write: true, subject: 'session' },
+  // why and anyway are a lead's (a session's tools on a paired machine, AGENT_ACTS below): the
+  // brief's reason, and the follow-up on a task that shipped. The phone sends neither.
+  fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway'], write: true, subject: 'session' },
   fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session' },
   fleet_pause:           { fields: ['project', 'session'],                     write: true, subject: 'session' },
   // The Escape the desk presses, and nothing else — the lead takes it too (see the planner).
@@ -783,7 +720,7 @@ const TOOLS_ALLOWED = {
   // The class of a wake or a reopen, minus the conversation: and so it refuses a lead that one
   // of those would bring back (see the check in runVerb), rather than starting a new one over it.
   fleet_lead_start:      { fields: ['project'],                                write: true, subject: 'project' },
-  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'model', 'reuse', 'force_new'],
+  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'reuse', 'force_new'],
                            write: true, passkey: true, subject: 'name' },
   fleet_stop:            { fields: ['project', 'session', 'reclaim', 'force'], write: true, passkey: true, subject: 'session' },
   fleet_rename:          { fields: ['project', 'session', 'new_name'],         write: true, passkey: true, subject: 'session' },
@@ -856,7 +793,7 @@ const NOT_YET = {
   fleet_ghost: 'ghosts have their own routes, /api/ghosts (lib/ghosts.mjs) — the ones this tool\'s command calls',
 };
 
-const BOOLS = new Set(['all', 'no_enter', 'force_new', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn']);
+const BOOLS = new Set(['all', 'no_enter', 'force_new', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn', 'anyway']);
 
 // Turn a request body into the arguments the shared planner takes, refusing anything the
 // tool does not declare. Returns {args, t, v} or {error}.
@@ -946,14 +883,35 @@ export function unslashPhotoPrompt(prompt) {
 }
 
 async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
+  // A SESSION ON THE PAIRED MACHINE (client.agent, set by pairAuth from the signed on-behalf
+  // name). pairAuth already held it to AGENT_READS/AGENT_ACTS and the pairing's switch; asked
+  // again here because this is where a verb actually runs, and a second caller of runVerb that
+  // forgot the first check must not be the one that lets an agent past it.
+  if (client.agent) {
+    const why = agentRefuses('POST', '/api/verb', { tool }, client.pair);
+    if (why) return { status: 403, json: { ok: false, text: why } };
+  }
   const built = buildArgs(tool, rawArgs, scopeOfClient(client));
   if (built.error) return { status: built.status || 400, json: { ok: false, text: built.error } };
   const { args, t, v } = built;
+  // CHOOSING A FOLDER STAYS ON THIS MACHINE: a worker started from the other one gets a new
+  // worktree of the project's own checkout, never a folder that machine names.
+  if (client.agent && tool === 'fleet_spawn' && args.reuse)
+    return { status: 403, json: { ok: false, text: 'fleet_spawn: reuse names a folder on this machine, and choosing a folder does not cross — a worker started from another machine gets a new worktree of the project\'s own checkout' } };
+  // THE PEER'S INBOX IS READ, NOT DRAINED. fleet-inbox moves this fleet's "seen" mark as it
+  // prints, and that mark is this machine's lead's: a session on the other machine reading it
+  // would take the items out from under the lead they were for. --peek shows what is new without
+  // moving it (and --all never moved it).
+  if (client.agent && tool === 'fleet_inbox' && !args.all) args.peek = true;
 
   // §7: a biometric prompt at the moment of action, so a phone in someone else's hand is
   // not the same as a phone plus its owner. Enforced here, on the tool name.
+  //   A SPAWN FROM A SESSION ON THE PAIRED MACHINE takes no passkey: there is no phone in that
+  // call to hold one, and a passkey is bound to the machine it was made on. Its gate is the
+  // pairing's agents switch, which only someone at THIS machine turns on (fleet-serve pair
+  // --agents on), and the audit row says that was the gate (`confirmed: 'agents-switch'`).
   let forcing = null;
-  if (v.passkey) {
+  if (v.passkey && !(client.agent && AGENT_ACTS.has(tool))) {
     if (!assertion)
       return { status: 401, json: { ok: false, text: `${tool} needs a fresh passkey assertion in X-Fleet-Assertion (§7: at the moment of action, not at the last unlock)`, needs: 'passkey' } };
     if (assertion.error) return { status: 401, json: { ok: false, text: assertion.error, needs: 'passkey' } };
@@ -1016,7 +974,9 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // delivered: the audit row, the inbox and the quiet-heartbeat test below read the prompt as saved.
   const sendArgs = tool === 'fleet_send' && client.automation && t && t.name === ghosts.projectName()
     ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
-  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation,
+  // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the
+  // other machine wrote the words, and nobody is holding a phone. Its send arrives as a brief.
+  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,
                                                status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits
@@ -1054,27 +1014,32 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // words, because one word is what an open microphone hears in noise.
   // An automation's send is the owner's words written in advance, not said now: it is not
   // recorded as something he told Jarvis.
-  if (!refused && tool === 'fleet_send' && args.session === 'master' && !client.automation) {
+  if (!refused && tool === 'fleet_send' && args.session === 'master' && !client.automation && !client.agent) {
     try {
       const jm = jarvis.readMarker();
       if (jm && (args.project === jm.name || args.project === jm.sock)) jarvis.recordSaid(String(args.prompt || ''), 'phone');
     } catch {}
   }
 
-  if (v.write) {
+  // A session on the paired machine is audited on its READS too: what it looked at on this
+  // machine is part of what it did here, and the owner asked for every call on both sides.
+  if (v.write || client.agent) {
     auditAppend({ ts: now(), client: client.id, ip, verb: tool, project: args.project || null, subject,
                   // A PAIRED HOST ACTED: which host, and which of its clients — the host from
                   // this side's own record of the pairing, the client from its signature.
                   ...(client.pair ? { via: 'pair', origin_host: client.pair.label, origin_client: client.onBehalf || 'host' } : {}),
+                  // ...and for a session's tools, which session: `<fleet socket>/<session>` there.
+                  ...(client.agent ? { origin_session: `${client.agent.sock}/${client.agent.sess}` } : {}),
                   // Scrubbed before the cut, not only after (auditAppend): a callback cut at 500
                   // can lose the `&state=` that makes a URL on another host count as one.
                   args: Object.fromEntries(Object.entries(args).map(([k, val]) =>
                     [k, typeof val === 'string' ? redactCallback(val).slice(0, 500) : val])),
                   // §7 again: the log says what the fingerprint was FOR, not merely that
                   // one happened. `purpose` is the client's own word for the tap.
-                  confirmed: client.local ? 'local' : v.passkey ? `passkey:${assertion?.purpose || 'unnamed'}` : null,
+                  confirmed: client.local ? 'local' : (v.passkey && client.agent) ? 'agents-switch' : v.passkey ? `passkey:${assertion?.purpose || 'unnamed'}` : null,
                   result: undelivered ? 'not delivered' : decided?.refusal ? 'refused' : (unwoken || unstarted) ? 'failed' : refused ? 'refused' : 'ran',
-                  output: redactCallback(text).slice(0, 500) });
+                  // A read's answer is a conversation or a list: the log keeps its size, not a copy.
+                  output: v.write ? redactCallback(text).slice(0, 500) : `${refused ? 'refused: ' + text.slice(0, 200) : `${text.length} chars`}` });
     // A GHOST'S HEARTBEAT IS SILENT WHEN NOTHING NEEDS DOING, and this row was the one sound it
     // still made. Measured in a live run: the turn answered HEARTBEAT_OK and the hook filed it with
     // no row, as designed, and the send that started it left a `mobile` row here: every half hour,
@@ -1084,7 +1049,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     // the hook files as a turn.
     const quietBeat = !!client.automation && !refused && tool === 'fleet_send'
       && String(args.prompt ?? '').trim() === HEARTBEAT_PROMPT;
-    if (!quietBeat) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`);
+    if (v.write && !quietBeat) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`, client.agent ? 'remote' : 'mobile');
   }
 
   if (!args.force && (tool === 'fleet_stop' ? args.reclaim : tool === 'fleet_worktree_remove')) {
@@ -1494,14 +1459,19 @@ function send(res, status, obj, extra = {}) {
 }
 async function readBody(req, cap = 1024 * 1024, { raw = false } = {}) {
   return new Promise((resolve, reject) => {
-    let n = 0; const parts = [];
+    let n = 0, over = false; const parts = [];
     req.on('data', (d) => {
+      // REFUSED, THE REST IS DRAINED, NOT PAUSED AGAIN. A caller that answers and then resumes
+      // the request (pairAuth does, so the connection lives on) got one more chunk and then a
+      // pause from this same check, since every later chunk is over the cap too: the body never
+      // finished, and the next request on that kept-alive socket waited out its whole timeout.
+      if (over) return;
       n += d.length;
       // PAUSED, NOT DESTROYED. Killing the socket here means the caller's 413 never
       // reaches anybody: the client sees a connection reset and has to guess why, which
       // for an upload that is one megabyte over a limit is the least useful answer there
       // is. The handler answers and then hangs up (see the catch around readBody).
-      if (n > cap) { req.pause(); reject(Object.assign(new Error(`body larger than ${cap} bytes`), { tooBig: true, cap })); return; }
+      if (n > cap) { over = true; parts.length = 0; req.pause(); reject(Object.assign(new Error(`body larger than ${cap} bytes`), { tooBig: true, cap })); return; }
       parts.push(d);
     });
     req.on('end', () => {
@@ -2838,6 +2808,39 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
 const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
                             '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop']);
+// A SESSION'S TOOLS, FROM THE OTHER MACHINE (mcp/fleet-remote.mjs; the on-behalf name is
+// `agent:<socket>/<session>`, peers.mjs AGENT_OK). The owner's ask: the master on either machine
+// works the other. It is its OWN allowlist, not PAIR_VERBS widened, because the two answer
+// different questions — the phone's proxy forwards what a person tapped, and this is what a lead
+// may do unattended:
+//   AGENT_READS  list, read, inbox — and GET /api/projects and the other PAIR_READS — as a paired
+//                host's reads always were: no switch
+//   AGENT_ACTS   send, interrupt, spawn — only while THIS machine's pairing with that one has its
+//                agents switch on (`fleet-serve pair --agents on <host>`, stored as `agents: true`
+//                on the peer record; absent is off). Run on the machine being acted on, so the
+//                machine that would be worked decides whether it can be
+// Everything else is refused by name — adding a project, choosing a folder (spawn's reuse, in
+// runVerb), and every passkey verb but spawn, whose gate here is the switch. A refusal names the
+// switch, so the lead that hits one can tell the owner exactly what to type, and where.
+//   THE SWITCH IS POLICY, NOT A SANDBOX. A process running as the owner on the other machine can
+// read the pairing secret, and with it sign as the phone's proxy instead of as a session; what
+// the switch governs is what the fleet's own tools do, which is the ask. Said in docs/mobile.md.
+const AGENT_READS = new Set(['fleet_list', 'fleet_read', 'fleet_inbox']);
+const AGENT_ACTS = new Set(['fleet_send', 'fleet_interrupt', 'fleet_spawn']);
+const AGENT_WORDS = 'list, projects, read and inbox to read; send, interrupt and spawn to act, while this machine allows it';
+// null when a session's tools may make this request, or the words that say why not.
+export function agentRefuses(method, p, body, peer) {
+  if (method === 'GET') return PAIR_READS.has(p) ? null : `GET ${p} is not something a paired machine's session may ask for — its tools cross with ${AGENT_WORDS}`;
+  const tool = method === 'POST' && p === '/api/verb' ? String(body?.tool || '') : '';
+  if (!tool) return `${method} ${p} does not cross for a session's tools — they cross with ${AGENT_WORDS}`;
+  if (AGENT_READS.has(tool)) return null;
+  if (AGENT_ACTS.has(tool)) {
+    if (peer && peer.agents === true) return null;
+    return `${tool} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${P.selfLabel(peers())}': its sessions may read here, not act. `
+      + `To let them send, interrupt and spawn, run on '${P.selfLabel(peers())}' (this machine): fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
+  }
+  return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
+}
 const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; and for a connected app, its registration, a token for a session the owner picked, a revoke, and the app\'s own requests';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
@@ -3067,9 +3070,11 @@ async function pairAuth(req, res, p, url, ip) {
   // holds gets the photo-sized cap; anybody else is held to the 1 MB every other POST is.
   const pid = String(req.headers['x-fleet-pair'] || '');
   const known = pid && peers().peers.some(x => x.id === pid);
-  // ...and a connected app's photo or voice note, carried in the one signed hop (§6). The hop
-  // handler holds each app route to its own cap again once the signature is good.
-  const cap = !known ? undefined : p === '/api/attach' ? ATTACH_BODY_CAP : p === '/api/connect/hop' ? CONNECT_HOP_BODY_CAP : undefined;
+  // ...and a connected app's photo or voice note, carried in the one signed hop (§6): a note's hop
+  // says so in its signed path and gets the note's cap. The hop handler holds each app route to
+  // its own cap again once the signature is good.
+  const cap = !known ? undefined : p === '/api/attach' ? ATTACH_BODY_CAP
+    : p === '/api/connect/hop' ? (url.searchParams.get('for') === CONNECT_HEAR_HOP ? CONNECT_HEAR_HOP_CAP : CONNECT_HOP_BODY_CAP) : undefined;
   try { raw = req.method === 'POST' ? await readBody(req, cap, { raw: true }) : Buffer.alloc(0); }
   catch (e) { send(res, e.tooBig ? 413 : 400, { ok: false, text: e.message }); try { req.resume(); } catch {} return null; }
   const v = peers();
@@ -3081,7 +3086,25 @@ async function pairAuth(req, res, p, url, ip) {
   }
   let body = {};
   if (raw.length) { try { body = JSON.parse(raw.toString('utf8')); } catch { send(res, 400, { ok: false, text: 'body is not JSON' }); return null; } }
-  if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
+  // A SESSION'S TOOLS (AGENT_READS/AGENT_ACTS above) are held to their own list INSTEAD of the
+  // phone's: both directions matter. An agent must not reach what the phone's proxy may (a photo,
+  // a login, a secret's answer), and the phone's proxy must not gain spawn because an agent may.
+  // A refusal is audited here, before anything runs: "both machines audit every call" includes
+  // the ones this machine said no to.
+  const agent = P.agentOf(r.onBehalf);
+  const whoAmI = { client: `${r.peer.label}/${r.onBehalf}`, via: 'pair', origin_host: r.peer.label, origin_client: r.onBehalf,
+                   ...(agent ? { origin_session: `${agent.sock}/${agent.sess}` } : {}) };
+  if (agent) {
+    const why = agentRefuses(req.method, p, body, r.peer);
+    if (why) {
+      const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80) : null;
+      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : `${req.method} ${p}`,
+                    project: named, subject: named || '-', result: 'refused', output: why });
+      log(`pair: refused ${r.peer.label}'s session ${agent.sock}/${agent.sess}: ${String(body.tool || p)}`);
+      send(res, 403, { ok: false, text: why });
+      return null;
+    }
+  } else if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
     send(res, 403, { ok: false, text: req.method === 'POST' && p === '/api/verb'
       ? `${String(body.tool || 'that')} does not cross machines — the pairing covers ${PAIR_SCOPE_WORDS}. Do it from this host's own app`
       : `${req.method} ${p} is not something a paired host may ask for — the pairing covers ${PAIR_SCOPE_WORDS}` });
@@ -3092,9 +3115,14 @@ async function pairAuth(req, res, p, url, ip) {
   // pairings can be walked and two hosts can never bounce one request between them.
   const named = url.searchParams.get('project') || (body.args && body.args.project) || ((p === '/api/attach' || p === '/api/term/open') && body.project) || '';
   if (P.splitAddr(named)) { send(res, 403, { ok: false, text: 'a paired host asks about this host\'s own projects; a request is never forwarded a second time' }); return null; }
-  req.client = { id: `${r.peer.label}/${r.onBehalf || 'host'}`, pair: r.peer, onBehalf: r.onBehalf || '' };
+  req.client = { id: `${r.peer.label}/${r.onBehalf || 'host'}`, pair: r.peer, onBehalf: r.onBehalf || '', ...(agent ? { agent } : {}) };
   req.session = { exp: now(), purpose: 'pair' };
   markPeer(r.peer, true);
+  // A session's READ over GET (fleet_projects) is audited when it has been answered; its verbs
+  // are audited in runVerb, beside the phone's.
+  if (agent && req.method === 'GET')
+    res.on('finish', () => { try { auditAppend({ ts: now(), ...whoAmI, ip, verb: `GET ${p}`, project: url.searchParams.get('project') || null,
+                                                 subject: url.searchParams.get('project') || '-', result: res.statusCode < 400 ? 'ran' : 'refused', output: `HTTP ${res.statusCode}` }); } catch {} });
   if (!rateOk(req.method === 'POST' ? 'write' : 'read', `id:${req.client.id}`, res)) { send(res, 429, { ok: false, text: 'rate limited' }); return null; }
   return { body };
 }
@@ -3330,7 +3358,7 @@ async function voiceRequest(req, res, url, ip, bearer) {
 // Only the junction, and only before the app's own routes and its sign-in page: every other
 // path on this server is served as written.
 const CONNECT_SLASHES = /^(\/host\/[a-z0-9][a-z0-9-]{0,23})?\/{2,}(api\/connect\/|connect(?=[?#]|$))/;
-const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth|attachments|hear)$/;
+const CONNECT_APP = /^\/api\/connect\/(?:token|agent|turns|turns\/[A-Za-z0-9_-]{1,64}|mcp-auth|attachments|hear|audio\/[A-Za-z0-9_-]{1,64})$/;
 const CONNECT_VIA = /^\/host\/([a-z0-9][a-z0-9-]{0,23})(\/api\/connect\/.*)$/;
 const CONNECT_BODY_CAP = 32 * 1024;            // 4000 chars of text and 8 KB of context, with room
 // The forwarded hop outlasts the longest call the app makes: a 25 s long-poll on a turn, plus
@@ -3338,22 +3366,32 @@ const CONNECT_BODY_CAP = 32 * 1024;            // 4000 chars of text and 8 KB of
 const CONNECT_HOP_TIMEOUT = 40000;
 const CONNECT_ON_BEHALF = 'connect';
 // A PHOTO AND A VOICE NOTE ARE THE TWO BIG APP BODIES (§4): a photo is JSON under the cap
-// /api/attach has always had, a voice note is the WAV itself under a minute of 16 kHz mono. Every
-// other app route keeps the 32 KB above. Read by route, on the agent's machine and on a box
-// alike, and a box checks the photo's decoded size and the note's length too before it forwards
-// anything (lib/connect-media.mjs, the one set of checks for both).
+// /api/attach has always had, a voice note is the WAV itself under ten minutes of 16 kHz mono
+// (lib/connect-media.mjs HEAR_BODY_CAP, about 19.2 MB). Every other app route keeps the 32 KB
+// above. Read by route, on the agent's machine and on a box alike, and a box checks the photo's
+// decoded size and the note's length too before it forwards anything (lib/connect-media.mjs, the
+// one set of checks for both).
 const CONNECT_PHOTO_PATH = '/api/connect/attachments';
 const CONNECT_HEAR_PATH = '/api/connect/hear';
-// The signed hop that carries one: the photo's JSON or the note's base64, and the envelope.
+// The signed hop that carries one: the photo's JSON, and the envelope.
 const CONNECT_HOP_BODY_CAP = ATTACH_BODY_CAP + 64 * 1024;
+// ...and the note's, which is the one hop bigger than a photo's: ten minutes of WAV is 19.2 MB, and
+// 25.6 MB as the base64 the signed JSON carries. The box asks for it by name (`?for=hear`, inside
+// the signed path), and the agent's machine holds a hop that asked for it to the note's route
+// alone, so the bigger cap carries nothing else: every other hop keeps the photo's, and every
+// other signed request the 1 MB it always had.
+const CONNECT_HEAR_HOP = 'hear';
+const CONNECT_HEAR_HOP_CAP = Math.ceil(media.HEAR_BODY_CAP / 3) * 4 + 64 * 1024;
 function connectReadBody(req, p) {
   if (p === CONNECT_HEAR_PATH) return readBody(req, media.HEAR_BODY_CAP, { raw: true });
   return readBody(req, p === CONNECT_PHOTO_PATH ? ATTACH_BODY_CAP : CONNECT_BODY_CAP);
 }
 // THE TIME A BOX GIVES THE HOP. A turn's is the 40 s above. A photo's grows with it as
 // /api/attach's does, and never drops below the 40 s; a voice note's is its transfer plus the
-// time whisper is given for it (lib/jarvis.mjs hearTimeout), so a minute's note is not cut off
-// at 40 s while the agent's machine is still hearing it.
+// time whisper is given for it (lib/jarvis.mjs hearTimeout), so a long note is not cut off at
+// 40 s while the agent's machine is still hearing it. That is a ceiling, not an expectation: ten
+// minutes of speech was heard in 15 s on the machine this was measured on, and at the 600 s cap
+// the ceiling is about 13 minutes (2 min of transfer at 256 KB/s, and whisper's own 11).
 export function connectForwardTimeout(pathname, body) {
   if (pathname === CONNECT_PHOTO_PATH) return Math.max(CONNECT_HOP_TIMEOUT, attachForwardTimeout(String(body?.data || '').length));
   if (pathname === CONNECT_HEAR_PATH && Buffer.isBuffer(body)) return attachForwardTimeout(Math.ceil(body.length / 3) * 4) + jarvis.hearTimeout(body);
@@ -3367,6 +3405,8 @@ function connectTooBig(p, e) {
 
 const appSend = (res, r) => {
   if (r.status === 204) { res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return; }
+  // Bytes, not JSON: a voice turn's clip (GET /api/connect/audio/:id), whole or as a range.
+  if (r.binary) { res.writeHead(r.status, { ...r.binary.headers, 'content-length': r.binary.buf.length }); res.end(r.binary.buf); return; }
   const ra = r.json?.error?.retry_after_ms;
   send(res, r.status, r.json, ra ? { 'Retry-After': String(Math.ceil(ra / 1000)) } : {});
 };
@@ -3531,8 +3571,9 @@ const TURN_ROUTES = [
 const MEDIA_ROUTES = [
   ['POST', /^\/api\/connect\/attachments$/, 'attachments'],
   ['POST', /^\/api\/connect\/hear$/, 'hear'],
+  ['GET', /^\/api\/connect\/audio\/([A-Za-z0-9_-]{1,64})$/, 'audio'],
 ];
-async function connectLocal({ method, path: p, query, body, bearer, signal, scope = null, origin = '', ip, who }) {
+async function connectLocal({ method, path: p, query, body, bearer, signal, scope = null, origin = '', ip, who, range = '' }) {
   if (p === '/api/connect/token') {
     if (method === 'POST') return connectExchange(body, { origin, ip });
     if (method !== 'DELETE') return appFail(405, 'bad_request', 'POST to exchange a code, DELETE to sign out');
@@ -3555,6 +3596,8 @@ async function connectLocal({ method, path: p, query, body, bearer, signal, scop
   if (route[2] === 'agent') return connectAgent(token, t);
   if (route[2] === 'attachments') return connectAttach(token, t, body, { ip, who });
   if (route[2] === 'hear') return connectHear(token, body);
+  // A voice turn's clip: this token's own, by id, as lib/connect-media.mjs keeps it (§5).
+  if (route[2] === 'audio') return media.serveAudio({ token, id: route[1].exec(p)?.[1], range });
   const fn = (await connectTurnHandlers())?.[route[2]];
   if (typeof fn !== 'function') return appFail(501, 'not_implemented', `${route[2]} is not available on this host yet`);
   const id = route[1].exec(p)?.[1];
@@ -3580,7 +3623,7 @@ function connectAttach(token, t, body, { ip, who }) {
 
 // POST /api/connect/hear, after the bearer: heard(), the function behind /api/voice/hear, with
 // its queue and its one whisper call. What is the app's alone is the contract around it: the
-// format and the minute, one note at a time per token, and the §7 shape. Nothing is kept: the
+// format and the ten minutes, one note at a time per token, and the §7 shape. Nothing is kept: the
 // WAV is the request body, whisper's temp dir is removed by lib/transcribe.mjs, and the line
 // heard() logs has the sizes and the time, never the words. No audit row: it writes nothing.
 const connectHearing = new Set();      // token ids with a note being heard
@@ -3630,7 +3673,7 @@ async function connectDirect(req, res, url, ip, bearer) {
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
   const r = await connectLocal({ method: req.method, path: url.pathname, query: url.searchParams, body, bearer, signal: ac.signal,
-                                 origin: (scopeOf(loadConfig(), req.ls).origins || [])[0] || '', ip });
+                                 origin: (scopeOf(loadConfig(), req.ls).origins || [])[0] || '', ip, range: String(req.headers.range || '').slice(0, 200) });
   if (!res.writableEnded && !res.destroyed) appSend(res, r);
 }
 
@@ -3658,7 +3701,7 @@ async function connectVia(req, res, url, ip, key, pathname) {
     try { body = await connectReadBody(req, pathname); }
     catch (e) { try { req.resume(); } catch {} return appSend(res, e.tooBig ? connectTooBig(pathname, e) : appFail(400, 'bad_request', 'the body is not JSON')); }
   }
-  // THE CAPS ARE THE BOX'S TOO: a photo over 6 MB decoded or a note over a minute is refused
+  // THE CAPS ARE THE BOX'S TOO: a photo over 6 MB decoded or a note over ten minutes is refused
   // here, before a byte of it crosses to the agent's machine. Its type is that machine's call.
   const timeout = req.method === 'POST' ? connectForwardTimeout(pathname, body) : CONNECT_HOP_TIMEOUT;
   if (req.method === 'POST' && pathname === CONNECT_PHOTO_PATH) {
@@ -3670,11 +3713,22 @@ async function connectVia(req, res, url, ip, key, pathname) {
     // Carried as base64 inside the signed JSON.
     body = { wav: body.toString('base64') };
   }
-  const r = await callPeer(peer, { method: 'POST', pathq: '/api/connect/hop', onBehalf: CONNECT_ON_BEHALF, timeout,
-                                   body: { method: req.method, path: pathname, query: url.search.slice(0, 2048), ...(body !== undefined ? { body } : {}), bearer } });
+  const hearing = req.method === 'POST' && pathname === CONNECT_HEAR_PATH;
+  const range = req.method === 'GET' && req.headers.range ? String(req.headers.range).slice(0, 200) : '';
+  const r = await callPeer(peer, { method: 'POST', pathq: `/api/connect/hop${hearing ? `?for=${CONNECT_HEAR_HOP}` : ''}`, onBehalf: CONNECT_ON_BEHALF, timeout,
+                                   body: { method: req.method, path: pathname, query: url.search.slice(0, 2048), ...(body !== undefined ? { body } : {}), ...(range ? { range } : {}), bearer } });
   if (res.writableEnded || res.destroyed) return;
   if (!r.status) return appSend(res, appFail(503, 'agent_offline', `${peer.label} did not answer (${r.error})`, { retryable: true, retry_after_ms: 5000 }));
   if (r.status === 204) return appSend(res, { status: 204 });
+  // A CLIP CROSSES AS BASE64 IN THE SIGNED ANSWER, the way a photo crossed the other way (§6), and
+  // leaves here as the bytes, under the status and the headers the agent's machine gave them.
+  const bin = r.json?.binary;
+  if (bin && typeof bin.data === 'string' && [200, 206, 416].includes(r.status)) {
+    const h = bin.headers && typeof bin.headers === 'object' ? bin.headers : {};
+    const headers = Object.fromEntries(['content-type', 'content-range', 'accept-ranges', 'cache-control']
+      .filter(k => typeof h[k] === 'string').map(k => [k, h[k].slice(0, 200)]));
+    return appSend(res, { status: r.status, binary: { buf: Buffer.from(bin.data, 'base64'), headers } });
+  }
   // The turn host's own §8 answer goes back as it is. Anything else — its pairing refusal, a
   // 5xx with no envelope — is about the hop, not about the app's token, and must not arrive as
   // a status that makes the app throw its token away.
@@ -3704,6 +3758,10 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (!['GET', 'POST', 'DELETE'].includes(e.method) || typeof e.path !== 'string' || !CONNECT_APP.test(e.path))
       return appSend(res, appFail(403, 'bad_request', 'a forwarded request names one app route on this host, and is never forwarded again'));
     let q; try { q = new URLSearchParams(typeof e.query === 'string' ? e.query.replace(/^\?/, '') : ''); } catch { q = new URLSearchParams(); }
+    // The note-sized cap was read for a hop that asked for it, and it carries a note or nothing.
+    const forHear = url.searchParams.get('for') === CONNECT_HEAR_HOP;
+    if (forHear && !(e.path === CONNECT_HEAR_PATH && e.method === 'POST'))
+      return appSend(res, appFail(400, 'bad_request', 'a hop sized for a voice note carries POST /api/connect/hear and nothing else'));
     // The signed body may be photo-sized (pairAuth); each route's own cap still holds here.
     let inner = e.body ?? {};
     if (e.path === CONNECT_HEAR_PATH && e.method === 'POST') {
@@ -3718,8 +3776,12 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     const r = await connectLocal({ method: e.method, path: e.path, query: q, body: inner, bearer: String(e.bearer || ''), signal: ac.signal,
-                                   scope: peerScope(req), origin: (c.origins || [])[0] || '', ip, who });
-    if (!res.writableEnded && !res.destroyed) appSend(res, r);
+                                   scope: peerScope(req), origin: (c.origins || [])[0] || '', ip, who,
+                                   range: typeof e.range === 'string' ? e.range.slice(0, 200) : '' });
+    if (res.writableEnded || res.destroyed) return;
+    // A clip goes back inside the signed JSON answer; the box turns it into bytes again.
+    if (r.binary) return send(res, r.status, { binary: { data: r.binary.buf.toString('base64'), headers: r.binary.headers } });
+    appSend(res, r);
     return;
   }
   // THE PICKER. A project's lead runs the whole project, so it is left out unless the page asks
@@ -3828,6 +3890,37 @@ async function connectCheck(req, res, url, ip) {
   if (m.problem) return send(res, 400, { ok: false, text: m.problem });
   return send(res, 200, { ok: true, client: { id: m.id, name: m.name },
     cancel: connect.redirectWith(m.redirect, { error: 'access_denied', state: url.searchParams.get('state') }) });
+}
+
+// WHICH AGENTS THE PHONE MAY OFFER, asked of the machine rather than listed here. The
+// names come from `fleet-agent list`, the presence from `fleet-agent installed`, and the
+// warning from `fleet-agent caveat` — so a fourth agent appears in the picker, with its
+// own caveat, without a line changing in this file or in the client. Hardcoding the three
+// names here would put the list in a fourth place and guarantee it drifts.
+//
+// ONLY WHAT IS INSTALLED IS OFFERED. An option that cannot run is worse than a missing
+// one: picking it would leave the next master dead at `exec agent-here` with nothing on
+// screen to say why.
+//
+// Cached for a minute, not for the process lifetime: this daemon runs for days, somebody
+// installing codex should not have to restart it to see the option, and re-running six
+// subprocesses on every 5s poll is not the alternative.
+//   AT THE TOP OF THE MODULE, NOT INSIDE api(). It sat in api()'s body, where the `let` is made
+// afresh by every request, so the minute never started: each /api/projects ran fleet-agent seven
+// times, one after another and synchronously, about 80 ms with the whole daemon blocked. That was
+// on every 5 s poll of every open client, and on every forwarded read from a paired machine.
+let agentCache = { at: 0, list: [] };
+function agentCatalogue() {
+  const now = Date.now();
+  if (now - agentCache.at < 60000) return agentCache.list;
+  const ask = (args) => { try { return execFileSync(path.join(BIN, 'fleet-agent'), args,
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim(); } catch { return ''; } };
+  const installed = new Set(ask(['installed']).split('\n').filter(Boolean));
+  const list = ask(['list']).split('\n').filter(Boolean)
+    .filter(a => installed.has(a))
+    .map(a => ({ name: a, caveat: ask(['caveat', a]) }));
+  agentCache = { at: now, list };
+  return list;
 }
 
 async function api(req, res, url, ip) {
@@ -4097,32 +4190,6 @@ async function api(req, res, url, ip) {
   // A project address with an `@` is a peer's: forwarded, or refused here with the reason.
   if (!req.client.pair && await proxyRemote(req, res, p, url, body, ip)) return;
 
-// WHICH AGENTS THE PHONE MAY OFFER, asked of the machine rather than listed here. The
-// names come from `fleet-agent list`, the presence from `fleet-agent installed`, and the
-// warning from `fleet-agent caveat` — so a fourth agent appears in the picker, with its
-// own caveat, without a line changing in this file or in the client. Hardcoding the three
-// names here would put the list in a fourth place and guarantee it drifts.
-//
-// ONLY WHAT IS INSTALLED IS OFFERED. An option that cannot run is worse than a missing
-// one: picking it would leave the next master dead at `exec agent-here` with nothing on
-// screen to say why.
-//
-// Cached for a minute, not for the process lifetime: this daemon runs for days, somebody
-// installing codex should not have to restart it to see the option, and re-running six
-// subprocesses on every 5s poll is not the alternative.
-let agentCache = { at: 0, list: [] };
-function agentCatalogue() {
-  const now = Date.now();
-  if (now - agentCache.at < 60000) return agentCache.list;
-  const ask = (args) => { try { return execFileSync(path.join(BIN, 'fleet-agent'), args,
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim(); } catch { return ''; } };
-  const installed = new Set(ask(['installed']).split('\n').filter(Boolean));
-  const list = ask(['list']).split('\n').filter(Boolean)
-    .filter(a => installed.has(a))
-    .map(a => ({ name: a, caveat: ask(['caveat', a]) }));
-  agentCache = { at: now, list };
-  return list;
-}
 
   // ── reads ─────────────────────────────────────────────────────────────────
   if (p === '/api/projects' && req.method === 'GET') {
@@ -4136,8 +4203,20 @@ function agentCatalogue() {
     // the Projects screen would be the summary line lying at a glance, which is the one
     // place docs/mobile.md says it must not.
     const rollup = url.searchParams.get('rollup') !== '0' && gridSupportsJson();
+    // EVERY ROW'S SESSIONS, IN THIS ONE READ (`sessions=1`), from the digest: the boats the phone
+    // draws. Without it the phone asked each row's grid on its own, and for a paired machine's
+    // rows that was one fleet-grid run there per project, through this machine, before the list
+    // could paint at all: 25-30 reads in waves of six (Safari's connection limit) on every
+    // launch, measured at 1-6 s between the unlock and the first list. The peer is asked for the
+    // same thing, so its rows arrive with their sessions in the same hop. The digest is the
+    // one already shared and kept (digestOnce), and it reads only fleets this host keeps; a row
+    // left without a list (a digest that failed, a peer too old to know the flag) is read the
+    // old way by the client, one grid at a time.
+    const withSessions = url.searchParams.get('sessions') === '1';
+    const q = [rollup ? '' : 'rollup=0', withSessions ? 'sessions=1' : ''].filter(Boolean).join('&');
     // Asked of every peer at the same moment this host counts its own, not after.
-    const fan = fanOut(`/api/projects${rollup ? '' : '?rollup=0'}`, req);
+    const fan = fanOut(`/api/projects${q ? '?' + q : ''}`, req);
+    const digest = withSessions ? digestOnce().then((out) => JSON.parse(typeof out === 'string' ? out : String(out.text)), () => null) : null;
     // JARVIS SWITCHED OFF IS GONE FROM THE PHONE, its own project included: that project is
     // Jarvis's home, and a card for it would be a way to start its master with the contract
     // and none of the switch. `jarvis_enabled` is how the client learns the switch — from
@@ -4149,10 +4228,13 @@ function agentCatalogue() {
     // no name, no path and no count — and this machine's own phone still gets every one.
     const sc = peerScope(req);
     const all = projects().filter(t => !(jHide && t.name === jHide.name && t.profile === jHide.profile) && (!sc || sc.sees(t)));
+    // Each fleet's count is its own tmux server, asked together and without blocking: one
+    // execFileSync per project after another held the whole daemon for ~6 ms a project, every
+    // read, while every other request waited behind it.
+    const liveOf = (t) => new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'list-sessions', '-F', '#{session_name}'],
+      { encoding: 'utf8', timeout: 5000 }, (err, out) => resolve(err ? 0 : String(out).split('\n').filter(Boolean).length)));
     const counted = await Promise.all(all.map(async (t) => {
-      let live = 0;
-      try { live = execFileSync('tmux', ['-u', '-L', t.sock, 'list-sessions', '-F', '#{session_name}'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean).length; } catch {}
+      const live = await liveOf(t);
       const row = { name: t.name, profile: t.profile, path: t.path, agent: t.agent || 'claude', model: projectModel(t), sock: t.sock, live };
       if (!rollup) return row;
       const g = await gridJson(t);
@@ -4172,8 +4254,35 @@ function agentCatalogue() {
     // `automations_enabled` is that switch's twin, and `automations_unseen` (null when off) is
     // what the Projects screen counts on its entry to the automations screen.
     const aUnseen = automations.unseen();
+    if (digest) {
+      // Matched on the profile and the socket together: a socket name is unique on a machine,
+      // and the profile keeps a work project called `personal-x` off a personal one called `x`.
+      const d = await digest;
+      const by = new Map((d?.projects || []).map(x => [`${x.profile}\0${x.sock}`, x]));
+      for (const row of counted) {
+        const x = by.get(`${row.profile}\0${row.sock}`);
+        if (x) row.session_list = (x.sessions || []).map(s => ({ name: s.name, status: s.status, ts: s.ts, lead: !!s.lead }));
+      }
+    }
     return send(res, 200, await mergeProjects({ home: HOME, projects: counted, agents: agentCatalogue(), jarvis_enabled: jOn, speak: speech.status(),
                                                 automations_enabled: aUnseen !== null, automations_unseen: aUnseen }, await fan, peers()));
+  }
+
+  // THE KEY TO THIS PHONE'S LAST LIST (web/src/listcache.js). After an unlock the phone paints the
+  // list it saw last while the fresh one is read, and that copy is kept on the device SEALED with
+  // this key: AES-GCM, the key here, handed out only on a live token. So the lock is what it was:
+  // before the passkey there is no token, no key and nothing on the phone that reads as a fleet,
+  // and a revoked client's copy is noise. One random key per enrolled client, made on first ask
+  // and kept on its record the way its push subscriptions are. Never to a paired machine (it has
+  // no list of its own on that phone) and never to a desk on local trust (it has no record); both
+  // get a 404, which the client reads as "keep nothing", where a 403 would end the session.
+  if (p === '/api/list-key' && req.method === 'GET') {
+    if (req.client.pair || req.localTrust) return send(res, 404, { ok: false, text: 'only an enrolled client keeps a sealed list' });
+    const cc = loadConfig();
+    const cl = cc.clients.find(x => x.id === req.client.id && !x.revoked);
+    if (!cl) return send(res, 401, { ok: false, text: 'that client is gone' });
+    if (!cl.list_key) { cl.list_key = crypto.randomBytes(32).toString('base64url'); saveConfig(cc); }
+    return send(res, 200, { ok: true, key: cl.list_key });
   }
 
   if (p === '/api/grid' && req.method === 'GET') {
@@ -5451,7 +5560,11 @@ async function serve(argv) {
   }
   setInterval(sweep, 30000).unref();
   // A connected app's photo goes at its 24 hours even if nothing asks for it again (§4).
-  setInterval(() => { try { media.sweepAttachments(); } catch (e) { log(`connect: attachment sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
+  // A voice turn's clip has the same life, and the same sweep.
+  setInterval(() => {
+    try { media.sweepAttachments(); } catch (e) { log(`connect: attachment sweep failed: ${e.message}`); }
+    try { media.sweepAudio(); } catch (e) { log(`connect: audio sweep failed: ${e.message}`); }
+  }, 10 * 60 * 1000).unref();
   armPushWatch();
   automations.start();
   armGhostKeeper();
@@ -5504,7 +5617,13 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
   fleet-serve pair <URL> <CODE> [--as LABEL] [--label LABEL] [--url THIS-URL]
                                            pair with the machine that printed the code: each
                                            then shows the other's projects in its web client
-  fleet-serve pairs                        the paired machines, and when each was last heard from
+  fleet-serve pair --agents on|off [<host>]
+                                           let a paired machine's sessions send, interrupt and
+                                           spawn HERE through their fleet tools (off by default;
+                                           their reads need no switch). <host> may be left out
+                                           when there is only one pairing
+  fleet-serve pairs                        the paired machines, when each was last heard from,
+                                           and whether its sessions may act here
   fleet-serve unpair <host>                revoke a pairing, on both machines if the other answers
   fleet-serve relabel <host|self> <LABEL>  rename how a machine is shown here
   fleet-serve check                        preflight: bind, funnel, config — no listen
@@ -5643,6 +5762,9 @@ async function main() {
     // surface too. allSubs() skips revoked clients as well, so this holds even if a row
     // survives somewhere.
     if ((x.push || []).length) { log(`fleet-serve: dropping ${x.push.length} push endpoint(s) with '${id}'`); delete x.push; }
+    // AND THE KEY ITS LAST LIST IS SEALED WITH (/api/list-key). The lost phone's copy is then noise
+    // for good, even if this id is enrolled again on another device.
+    delete x.list_key;
     saveConfig(c);
     const gone = dropPersistedSessions(id);
     auditAppend({ ts: now(), client: id, ip: 'cli', verb: 'revoke', subject: id, result: 'ran', output: 'token and passkeys removed' });
@@ -5722,6 +5844,35 @@ async function main() {
   // `pair` with nothing after it OPENS a window here and prints a code; `pair <url> <code>`
   // on the other machine JOINS it. One explicit act on each machine, and nothing ever pairs
   // by being reachable.
+  // THE AGENTS SWITCH (AGENT_ACTS): one per pairing, run on the machine being ACTED ON, because
+  // that is the machine whose fleet would be worked. Off is the absence of the field, so every
+  // pairing made before the switch existed is off, and a file edited by hand back to no field is
+  // off too. Branched before the open/join below, which would read `--agents` as "no target" and
+  // open a pairing window instead.
+  if (cmd === 'pair' && argv.includes('--agents')) {
+    const val = flag('--agents');
+    if (val !== 'on' && val !== 'off') { console.error('fleet-serve: pair --agents on|off [<host>] — on lets that machine\'s sessions send, interrupt and spawn here; off leaves them reading'); process.exitCode = 2; return; }
+    const rest = argv.slice(1).filter((x, i, all) => x !== '--agents' && all[i - 1] !== '--agents');
+    const v = P.loadPeers(PEERS, { force: true });
+    const peer = rest[0] ? P.findPeer(v, rest[0]) : v.peers.length === 1 ? v.peers[0] : null;
+    if (!peer) {
+      console.error(rest[0] ? `fleet-serve: no paired host '${rest[0]}' (see: fleet-serve pairs)`
+        : v.peers.length ? `fleet-serve: this machine has ${v.peers.length} pairings — name one: ${v.peers.map(x => x.key).join(', ')}` : 'fleet-serve: this machine is not paired with anything (fleet-serve pair)');
+      process.exitCode = 1; return;
+    }
+    const was = peer.agents === true;
+    if (val === 'on') peer.agents = true; else delete peer.agents;
+    P.savePeers(PEERS, v);
+    const said = val === 'on'
+      ? `sessions on '${peer.label}' may now send, interrupt and spawn on '${P.selfLabel(v)}' through their fleet tools`
+      : `sessions on '${peer.label}' may read '${P.selfLabel(v)}' but not act on it`;
+    auditAppend({ ts: now(), client: 'cli', ip: 'cli', verb: 'pair_agents', subject: peer.key, args: { agents: val }, result: 'ran',
+                  output: `${said}${was === (val === 'on') ? ' (it already was)' : ''}` });
+    console.log(`fleet-serve: ${said}${was === (val === 'on') ? ' (it already was)' : ''}.`);
+    if (val === 'on') console.log(`  Every such call is in this machine's audit log (fleet-serve audit) with the session that made it. Turn it off: fleet-serve pair --agents off ${peer.key}`);
+    return;
+  }
+
   if (cmd === 'pair') {
     const c = loadConfig();
     const v = P.loadPeers(PEERS, { force: true });
@@ -5776,8 +5927,10 @@ async function main() {
     console.log(`this machine: '${P.selfLabel(v)}'`);
     if (v.open && v.open.exp > now()) console.log(`pairing open (${v.open.exp - now()}s left)`);
     if (!v.peers.length) { console.log('(no paired machines — fleet-serve pair)'); return; }
-    console.log(`${'HOST'.padEnd(12)} ${'LABEL'.padEnd(18)} ${'URL'.padEnd(36)} LAST SEEN`);
-    for (const x of v.peers) console.log(`${x.key.padEnd(12)} ${x.label.padEnd(18)} ${x.url.padEnd(36)} ${A.ago(Number(seen[x.key]) || x.created)}`);
+    // AGENTS: whether that machine's sessions may act HERE (pair --agents). `read` when off,
+    // because reading is what they can still do, and a bare `off` read as "cut off".
+    console.log(`${'HOST'.padEnd(12)} ${'LABEL'.padEnd(18)} ${'URL'.padEnd(36)} ${'AGENTS'.padEnd(7)} LAST SEEN`);
+    for (const x of v.peers) console.log(`${x.key.padEnd(12)} ${x.label.padEnd(18)} ${x.url.padEnd(36)} ${(x.agents === true ? 'act' : 'read').padEnd(7)} ${A.ago(Number(seen[x.key]) || x.created)}`);
     return;
   }
 
