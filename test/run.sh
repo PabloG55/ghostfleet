@@ -37680,6 +37680,51 @@ else
   skip "Ghosts keeper" "node or tmux missing"
 fi
 
+# ── Ghosts across a pairing: one screen, both machines' ghosts ──
+# Two real fleet-serves on loopback, paired (laptop and vm), each with its own HOME, serve.json,
+# audit log and scratch ghosts fleet; the phone talks to the laptop. What it holds:
+#   with one machine the roster's answer is what it was, with no field added; paired, it lists
+#   this machine's ghosts first and the vm's after them, each with its machine, a vm ghost
+#   addressed as the vm's ghosts project, and nothing of where the vm keeps them on its disk;
+#   a message, Start, Stop, Allow once / Always / Don't on a held call, an answer to a question,
+#   and New ghost (its last answer passkey-checked here, before the hop) all land on the vm and
+#   run nothing here; Always allows that one call there and nothing wider;
+#   each machine reads its own memory (a captured fixture apiece): the vm out of memory is shown
+#   full here while this machine is not, New ghost there is refused in the vm's words, and with
+#   its memory back it is shown with room again;
+#   every setting of a vm ghost (Ask me first, Use this computer, its rules, skills, routines,
+#   check-in, name, remove) is refused HERE by name, "change this on vm", the vm never asked, and the vm refuses
+#   the same thing asked of it directly with a signed request: neither side alone can widen it;
+#   both machines audit each write that crossed, and a refused setting is audited as refused;
+#   the vm's ghosts project hidden from paired machines is answered, word for word, as a route
+#   the pairing never covered, and nothing can be answered or sent across;
+#   the vm stopped is ONE entry, offline since when, the same on the next read, and a verb for
+#   one of its ghosts says it is offline;
+#   in a real browser: a heading per machine over its own ghosts (the vm's saying what room it
+#   has, the memory line under them naming this machine and counting only the ghosts Working
+#   there, each of which has a real session, while the vm has one up too), a vm ghost's chat with its
+#   held call answered by a tap, its composer reaching the vm, Edit as a sheet naming where its
+#   settings live, New ghost asking which machine (this one picked) and making it there, and
+#   the vm going offline as one row under its heading with nothing above it moving.
+# Watched red against origin/feat/agents-mode's runtime, which refused every ghost route from a
+# pair, and against copies broken one row at a time (listed in the PR).
+group "Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home"
+if command -v node >/dev/null 2>&1; then
+  GPK="$(mktemp -d "$TEST_RUNS.$$.gpair.XXXXXX")"
+  node "$ROOT/test/helpers/ghosts-pair-check.mjs" > "$GPK/rows" 2> "$GPK/err"
+  is "ghosts-pair helper exits cleanly" "0" "$?"
+  is "...without complaining"            ""  "$(head -2 "$GPK/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 38 rows without a browser (its one #SKIP counted), 49 with one, when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GPK/rows")" -ge 38 ] && echo yes || echo "no: $(grep -c "$US" "$GPK/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GPK/rows"
+  rm -rf "$GPK"
+else
+  skip "Ghosts across a pairing" "node missing"
+fi
+
 group "a file's mtime is one epoch, under a GNU-shaped stat too"
 # bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right
 # on macOS and wrong on GNU/Linux: there `-f` is --file-system, %m is read as a second file,

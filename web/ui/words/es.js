@@ -1157,6 +1157,13 @@ export default {
   "ghosts.mem.what": "Detén o quita un ghost que no estés usando, o dale más memoria a {where}. Los ghosts que ya están en marcha siguen funcionando.",
   "ghosts.mem.capWhat": "Quita un ghost para crear otro, o sube CLAUDE_FLEET_GHOSTS_MAX en esta máquina.",
   "ghosts.mem.keep": "Se dejan {reserve} libres para el resto de {where}, para que nunca se quede sin memoria.",
+  // A paired machine's ghosts (ghosts.jsx NewGhost, OfflineRow, PeerSettings, GhostAway)
+  "ghosts.host.offline": "sin conexión · visto {ago}",
+  "ghosts.host.where": "Dónde corre",
+  "ghosts.host.make": "Crearlo",
+  "ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
+  "ghosts.host.changeThere": "Cámbialo en {host}.",
+  "ghosts.host.away": "{name} corre en {host}, que no responde.",
   "ghosts.intro.hi": "Hola, soy {name}. ¿Quieres llamarme de otra forma?",
   "ghosts.intro.keep": "Mantener {name}",
   "ghosts.intro.namePh": "O escribe otro nombre",
