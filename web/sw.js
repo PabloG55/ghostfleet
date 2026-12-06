@@ -573,7 +573,12 @@
 // pairing; where that machine does not let this one act on it, the switch is dimmed and a tap says
 // why and where to allow it. A setup link whose app never came up is answered with a sheet. A phone
 // on v147 shows no switch on such a token, as before, and says nothing when a setup link opens nothing.
-const VERSION = 'ghostfleet-v148';
+// v149 changes no byte of the client: the server's policy now lets a data: image in, which the sea's
+// water is drawn from. The shell is cache-first and a cached page keeps the policy header it was
+// cached with, so a client that already held v148 drew the flat, blinking water on its next launch
+// too (measured: the first launch after the fix still ran under the old header, the second did not).
+// A new name makes install() refetch the shell with the new header and the page reload under it.
+const VERSION = 'ghostfleet-v149';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

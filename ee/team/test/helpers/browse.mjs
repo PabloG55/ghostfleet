@@ -19,7 +19,7 @@ export async function browse(t, { user = 'admin', lang = 'en', width = 1280, hei
   const cookie = await r.login(user);
   await r.call('POST', '/api/lang', { lang }, cookie);
   const base = `http://127.0.0.1:${r.port}`;
-  const b = await launch({ width, height, scale: 1 });
+  const b = await launch({ width, height, scale: 1, cspRow: false });
   t.after(() => b.close());
   const [name, value] = cookie.split('=');
   await b.call('Network.setCookie', { name, value, url: base });

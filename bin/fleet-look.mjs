@@ -165,13 +165,13 @@ let url = target, srv = null;
 if (!isUrl) {
   const p = path.resolve(target);
   if (!fs.existsSync(p)) await die(`no such file: ${p}`);
-  srv = await serveDir(path.dirname(p), path.basename(p));
+  srv = await serveDir(path.dirname(p), path.basename(p), { csp: false });
   CLOSERS.push(() => srv.close());
   url = `${srv.base}/${path.basename(p)}`;
 }
 
 let b;
-try { b = await launch({ width: WIDTH, height: HEIGHT }); }
+try { b = await launch({ width: WIDTH, height: HEIGHT, cspRow: false }); }
 catch (e) {
   // A BROWSER THAT NEVER CAME UP IS THE SAME FAILURE, IN THE SAME WORDS: nothing was observed.
   // This path printed the bare cause, so a Chrome whose page never answered during set-up
