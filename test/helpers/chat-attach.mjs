@@ -10,6 +10,7 @@
 // The upload is the fixture backend's stand-in (api.js, gf.fixture.attach): a path that names
 // nothing, in order. What was delivered is read back from the fixture's record of each call.
 import { sleep } from '../../lib/browser.mjs';
+import { press } from './press.mjs';
 
 const DIR = '/home/you/.claude/fleet/attach/demo';
 
@@ -378,6 +379,12 @@ export async function chatAttach({ b, is }) {
   const wheel = async (dy) => { const [x, y] = await b.evaluate(() => { const r = document.querySelector('.page.settings section.panel').getBoundingClientRect(), m = document.querySelector('.main').getBoundingClientRect();
     return [Math.round(r.left + r.width / 2), Math.round(m.top + m.height / 2)]; });
     await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy }); };
+  // SETTINGS_LATE_FRAME=<ms>: Settings is drawn and its first frame held back that long, as on a
+  // runner slow to draw it. A press that does not wait for its target makes no click there.
+  if (process.env.SETTINGS_LATE_FRAME) await b.evaluate((ms) => {
+    const start = Document.prototype.startViewTransition;
+    document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ms)); });
+  }, Number(process.env.SETTINGS_LATE_FRAME));
   for (const [w, h] of [[1440, 900], [1920, 1000]]) {
     await b.viewport(w, h);
     await b.evaluate(() => { location.hash = '#/p/acme-api/s/api-fix'; });
@@ -390,7 +397,9 @@ export async function chatAttach({ b, is }) {
     is(`${w}: ...with an index of its sections beside them`, true, !!got && got.index.length >= 3 && got.index[0] === 'Language' && got.beside ? true : got && got.index.join(' / '));
     await b.evaluate(() => { document.querySelector('.main').scrollTop = 0; });
     for (let i = 0; i < 100 && !held.length; i++) await sleep(40);
-    await pressAt('.settings-index button', 'About', false);
+    // press.mjs, not pressAt above: that one is for pressing WHILE something moves, and this tap
+    // has to wait until it can reach its button. A missed tap is its own row.
+    is(`${w}: ...the tap on About lands`, true, await press(b, '.settings-index button', 'About', { scroll: false }));
     const moving = await until(() => document.querySelector('.main').scrollTop > 0, null, 3000);
     const n = held.length, tall = await b.evaluate(() => document.querySelector('.main').scrollHeight);
     letGo();
@@ -401,7 +410,7 @@ export async function chatAttach({ b, is }) {
     is(`${w}: ...a tap on one takes the page to it, and marks it`, 'About', about.on === 'About' && about.seen.includes('About') ? 'About' : JSON.stringify(about));
     await b.evaluate(() => { document.querySelector('.main').scrollTop = 0; });
     await settled();
-    await pressAt('.settings-index button', 'Notifications', false);
+    is(`${w}: ...the tap on Notifications lands`, true, await press(b, '.settings-index button', 'Notifications', { scroll: false }));
     await sleep(100); await settled();
     const note = await index();
     is(`${w}: ...a tap on one the page cannot bring to the top marks that one, not the last`, 'Notifications',
@@ -414,6 +423,7 @@ export async function chatAttach({ b, is }) {
     is(`${w}: ...and a scroll to the very end marks the last section`, 'About', foot.end ? foot.on : JSON.stringify(foot));
   }
   off(); letGo();
+  await b.evaluate(() => { delete document.startViewTransition; });
   await b.call('Fetch.disable');
   await b.call('Network.setBypassServiceWorker', { bypass: false });
   await b.viewport(390, 844);

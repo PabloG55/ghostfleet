@@ -27,6 +27,7 @@ import { launch, sleep, serveDir } from '../../lib/browser.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { press as pressOn } from './press.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -101,68 +102,10 @@ try {
     };
   });
   const settle = async (pred, ms = 5000) => { await until(async () => pred(await look()), ms); return look(); };
-  // A real press on the element found by its text: a tap with touch, a click with a mouse.
+  // A real press on the element found by its text (press.mjs): a tap with touch, a click with a mouse.
   let touch = false;
-  const press = async (sel, text) => {
-    const p = await b.evaluate((s, tx) => {
-      const n = [...document.querySelectorAll(s)].find(x => x.textContent.replace(/\s+/g, ' ').trim().startsWith(tx));
-      if (!n) return null;
-      n.scrollIntoView({ block: 'center', behavior: 'instant' });
-      n.setAttribute('data-pp', '1');
-      return true;
-    }, sel, text) && await (async () => {
-      // Measured once it has stopped moving: settings draws its sections as their reads land, so
-      // a section above can push this one down between the measure and the press — which then
-      // lands on a heading, and the row reads as a button that does nothing.
-      // ...and NOTHING IT ASKED FOR IS STILL OUT. Still alone left the press's own round trips (the
-      // last measure, then the mouse's events) as a window, and a read landing in it moved the
-      // target all the same: on a macOS runner Connected apps' list came in there, the panel grew
-      // 244 px, and the press meant for Unpair… landed on Connected apps (PAIRED_LATE_READ=1).
-      // ...and it is WHAT IS UNDER THE POINT. A section landing between the scroll and the first
-      // measure leaves the target still and below the fold (y=1031 in an 844 px phone): a tap
-      // there reaches nothing and makes no click.
-      const at = () => b.evaluate(() => {
-        const n = document.querySelector('[data-pp]'); if (!n) return null;
-        const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-        return r.width && r.height ? { x, y, on: n.contains(document.elementFromPoint(x, y)), out: window.__out || 0 } : null;
-      });
-      let was = await at(), now = was;
-      for (let i = 0; i < 20; i++) {
-        await sleep(120); now = await at();
-        if (now && was && now.x === was.x && now.y === was.y && now.on && !now.out && !was.out) break;
-        await b.evaluate(() => { document.querySelector('[data-pp]')?.scrollIntoView({ block: 'center', behavior: 'instant' }); return null; });
-        was = await at();
-      }
-      return now;
-    })();
-    if (!p) return false;
-    if (late.on && late.held.length) { await letGo(); await sleep(150); }
-    // Where the press went, kept for after it: a miss is said on stderr, which the suite shows as
-    // "...without complaining", so the rows that fail after it are not left to explain it.
-    await b.evaluate(() => {
-      window.__hit = null;
-      addEventListener('click', (e) => {
-        const n = document.querySelector('[data-pp]'), x = e.target;
-        const sec = x.closest && x.closest('section, .panel, header, nav, aside');
-        window.__hit = n && n.contains(x) ? '' : `${x.tagName.toLowerCase()} "${(x.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)}"${sec && sec.querySelector('h2') ? ` in ${sec.querySelector('h2').textContent.trim()}` : ''}`;
-      }, { capture: true, once: true });
-      return null;
-    });
-    if (touch) {
-      await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] });
-      await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    } else {
-      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
-      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', clickCount: 1 });
-      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
-    }
-    await sleep(300);
-    await until(() => b.evaluate(() => window.__hit !== null), 3000);
-    const hit = await b.evaluate(() => { document.querySelector('[data-pp]')?.removeAttribute('data-pp'); return window.__hit; });
-    if (hit === null) console.error(`press "${text}" made no click`);
-    else if (hit) console.error(`press "${text}" landed on ${hit}, not on what it was aimed at`);
-    return hit === '';
-  };
+  const press = (sel, text) => pressOn(b, sel, text, { touch,
+    measured: async () => { if (late.on && late.held.length) { await letGo(); await sleep(150); } } });
   // A project in the list, by machine: on a phone the drawer is opened first, as a thumb would.
   const openProject = async (host, name) => {
     if (touch) { await press('.topbar .icon-btn', ''); await until(() => b.evaluate(() => !!document.querySelector('.side.open'))); await sleep(250); }

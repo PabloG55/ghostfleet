@@ -11398,6 +11398,19 @@ HTML
   is "an unreachable page is an error"     "1" "$UNRERC"
   is "...and says why, in those words"     "1" "$(printf '%s' "$UNRE" | grep -c 'not an observation' || true)"
 
+  # ...and so is a browser that starts and then cannot be driven. This is the path a CI runner
+  # took, 61 s into the row above, with the cause alone for a message. The stand-in writes the
+  # port file Chrome would and has nothing listening on it, so the failure is this one every time.
+  cat > "$LK/deaf-chrome" <<'SH'
+#!/bin/sh
+for a in "$@"; do case "$a" in --user-data-dir=*) printf '9\n/devtools/browser/none\n' > "${a#*=}/DevToolsActivePort" ;; esac; done
+exec sleep 30
+SH
+  chmod +x "$LK/deaf-chrome"
+  DEAF="$(CHROME="$LK/deaf-chrome" node "$ROOT/bin/fleet-look.mjs" 'http://127.0.0.1:9/nope' 2>&1)"; DEAFRC=$?
+  is "a browser that cannot be driven fails" "1" "$DEAFRC"
+  is "...in the same words"                 "1" "$(printf '%s' "$DEAF" | grep -c 'could not be observed.*not an observation' || true)"
+
   # An image needs no renderer, and saying "rendered by nothing" is more honest than
   # silently re-encoding it through a browser.
   printf '\211PNG\r\n\032\n' > "$LK/x.png"
