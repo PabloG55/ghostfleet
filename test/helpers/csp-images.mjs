@@ -49,7 +49,7 @@ const save = (name, data) => { fs.mkdirSync(SHOTS, { recursive: true }); fs.writ
 
 try {
   if (!BASE) throw new Error('usage: csp-images.mjs <base>');
-  b = await launch({ width: 1280, height: 800, scale: 2, mobile: false });
+  b = await launch({ width: 1280, height: 800, scale: 2, mobile: false, cspRow: false });
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });
@@ -126,7 +126,9 @@ try {
   }), kind);
   const verdict = (p, directive) => p.how === 'loaded' || p.ran ? `loaded (${p.csp || 'no violation'})`
     : new RegExp(`^${directive}\\b`).test(p.csp) ? 'refused by the policy' : `${p.how}, with no violation reported (${p.csp})`;
-  is('a data: image is still refused', 'refused by the policy', verdict(await probe('data'), 'img-src'));
+  // data: is let in for the sea's water (SVG data: masks, web/ui/sea.css); an image runs no script
+  // and fetches nothing. Refused here it painted the sea as flat fills and a blinking white pool.
+  is('a data: image loads: the sea draws its water from them', 'loaded (no violation)', verdict(await probe('data'), 'img-src'));
   is("an image from another origin is still refused", 'refused by the policy', verdict(await probe('elsewhere'), 'img-src'));
   is("a blob: script is still refused: script is 'self' alone", 'refused by the policy', verdict(await probe('script'), 'script-src(-elem)?'));
 
