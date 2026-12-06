@@ -26,10 +26,10 @@ const LOOK = (BACK) => {
   const q = (s) => document.querySelector(s);
   return {
     hash: location.hash,
-    main: Math.round(q('.main').scrollTop),
+    main: q('.main') ? Math.round(q('.main').scrollTop) : null,
     chat: q('.chat') ? Math.round(q('.chat').scrollTop) : null,
     idle: q('.toggle-inline input')?.checked ?? null,
-    quiet: q('.quiet-toggle')?.getAttribute('aria-expanded') ?? null,
+    fleet: q('.sea-map.near .sea-flag[aria-current=location]')?.dataset.project ?? null,   // the fleet the sea's camera is at
     chip: q('.main .chips button.on')?.textContent ?? null,
     search: q('.side .search').value,
     listed: document.querySelectorAll('.side-list .nav').length,
@@ -63,13 +63,28 @@ async function driver(t, opts) {
   };
   // a softer `at`, for a check that records a miss rather than stopping the run on it
   const soon = async (h, ms = 4000) => { for (let i = 0; i < ms / 100; i++) { if (await b.evaluate(() => location.hash) === h) return true; await sleep(100); } return false; };
-  return { ...d, look, nav, scroll, pick, at, soon, step, settle: () => sleep(700) };
+  // The sidebar's project search, typed into and entered. The sidebar is taller than these short
+  // windows (831 px of menu rows, projects and usage in a 520 px one) and does not scroll, so its
+  // search is below the fold there, and a press at that y goes nowhere. The window is made as tall
+  // as the sidebar for the search, as a person would, and put back to the short one after: the
+  // scroll checks are about the page, which needs the short window to have something to scroll.
+  const resize = (h) => b.call('Emulation.setDeviceMetricsOverride', { width: opts.width, height: h, deviceScaleFactor: 1, mobile: false });
+  const search = async (word = 'bill') => {
+    await resize(900);
+    await click('.side .search');
+    for (const ch of word) await d.press(ch);
+    await d.press('Enter');
+    await at('#/p/billing-svc');
+    await until('its cards', () => !!document.querySelector('.cards .card'));
+    await resize(opts.height);
+  };
+  return { ...d, look, nav, scroll, pick, at, soon, step, search, resize, settle: () => sleep(700) };
 }
 
 test('back from a session goes to the screen it was opened from, as it was, by the app, the browser and the key', { timeout: 300000 }, async (t) => {
   if (!findChrome()) { t.skip('no Chrome on this machine'); return; }
   const d = await driver(t, { width: 1280, height: 520 });
-  const { b, r, cookie, click, press, until, go, look, nav, scroll, pick, at, soon, step, settle } = d;
+  const { b, r, cookie, click, press, until, go, look, nav, scroll, pick, at, soon, step, search, resize, settle } = d;
   await fill(r, cookie);
   const session = (from) => until('a session', (f) => location.hash !== f && /#\/p\/[^/]+\/s\//.test(location.hash) && !!document.querySelector('.sess-head'), from);
   const chord = async () => { await press('Ctrl+f'); await press('1'); await press('1'); };
@@ -85,8 +100,12 @@ test('back from a session goes to the screen it was opened from, as it was, by t
   const ORIGINS = [
     { name: 'the live map', start: '/map', ready: '.ocean .boat', label: 'Live map',
       arrange: async () => { await click('.toggle-inline input'); await scroll('.main', 60); }, open: () => pick('.ocean .boat') },
+    // The first page is a sea with no scroll and no toggles: what it keeps is where the camera is.
+    // A boat takes a press only up close, so the camera is flown to the fleet first, and a back
+    // from the session lands at that fleet, not on the whole sea.
     { name: 'home', start: '/', ready: '.fboat', label: 'Home',
-      arrange: async () => { await click('.quiet-toggle'); await scroll('.main', 60); }, open: () => pick('.fboat') },
+      arrange: async () => { await click('.sea-flag[data-project="acme-web"]'); await until('the camera at acme-web', () => !!document.querySelector('.sea-map.near .sea-flag[aria-current=location]')); },
+      open: () => click('a.fboat[href="#/p/acme-web/s/onboarding"]') },
     { name: "a project's sessions", start: '/p/acme-web', ready: '.cards .card', label: 'acme-web',
       arrange: async () => { await chipWithMost(); await scroll('.main', 120); }, open: () => pick('.cards .card') },
     { name: 'activity', start: '/activity', ready: '.log-row', label: 'Activity',
@@ -95,19 +114,18 @@ test('back from a session goes to the screen it was opened from, as it was, by t
       arrange: () => scroll('.main', 120), open: chord },
     { name: 'the sidebar search', start: '/map', ready: '.side .search', label: 'billing-svc',
       arrange: async () => {
-        await click('.side .search');
-        for (const ch of 'bill') await press(ch);
-        await press('Enter');
-        await at('#/p/billing-svc');
-        await until('its cards', () => !!document.querySelector('.cards .card'));
+        await search();
       }, open: () => pick('.cards .card') },
-    { name: 'another session', start: '/p/acme-web/s/stripe-billing', ready: '.chat .bubble', label: 'stripe-billing',
-      arrange: () => scroll('.chat', 40), open: () => pick('.split-list .card:not(.active)') },
+    // A session that is working, not one that needs the owner (that one opens its request sheet over
+    // the page by itself). The demo's conversations are short now that a turn's tool calls are one
+    // row, so the window is made short enough for this one to have something to scroll.
+    { name: 'another session', start: '/p/acme-web/s/onboarding', ready: '.chat .bubble', label: 'onboarding',
+      arrange: async () => { await resize(380); await scroll('.chat', 40); }, open: () => pick('.split-list .card:not(.active)') },
   ];
 
   const problems = [];
   const same = (where, was, now) => {
-    const keys = ['hash', 'idle', 'quiet', 'chip', 'search', 'listed'];
+    const keys = ['hash', 'idle', 'fleet', 'chip', 'search', 'listed'];
     for (const k of keys) if (was[k] !== now[k]) problems.push(`${where}: ${k} was ${JSON.stringify(was[k])}, came back ${JSON.stringify(now[k])}`);
     for (const k of ['main', 'chat']) if (was[k] != null && Math.abs((now[k] ?? -99) - was[k]) > 2) problems.push(`${where}: ${k} scroll was ${was[k]}, came back ${now[k]}`);
   };
@@ -119,7 +137,8 @@ test('back from a session goes to the screen it was opened from, as it was, by t
     await settle();
     await o.arrange();
     const was = await look();
-    if (['the live map', 'home', "a project's sessions", 'activity', 'automations'].includes(o.name)) assert.ok(was.main > 0, `${o.name} is scrolled before the session is opened`);
+    if (['the live map', "a project's sessions", 'activity', 'automations'].includes(o.name)) assert.ok(was.main > 0, `${o.name} is scrolled before the session is opened`);
+    if (o.name === 'home') assert.equal(was.fleet, 'acme-web', 'the sea is flown in to acme-web before the session is opened');
     if (o.name === 'another session') assert.ok(was.chat > 0, 'the chat is scrolled before the next session is opened');
     await o.open();
     await session(was.hash);
@@ -168,7 +187,7 @@ test('back from a session goes to the screen it was opened from, as it was, by t
 test('a screen entered while it was still loading comes back where it was left, not at its end', { timeout: 120000 }, async (t) => {
   if (!findChrome()) { t.skip('no Chrome on this machine'); return; }
   const d = await driver(t, { width: 1280, height: 520 });
-  const { b, click, press, until, go, look, scroll, pick, at, settle } = d;
+  const { b, click, search, until, go, look, scroll, pick, at, settle } = d;
   const slow = async (ms) => {
     await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api/*' }] });
     const off = b.onEvent((m, p) => { if (m === 'Fetch.requestPaused') setTimeout(() => b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}), ms); });
@@ -178,11 +197,7 @@ test('a screen entered while it was still loading comes back where it was left, 
   await settle();
   await scroll('.main', 60);
   const fast = await slow(1500);
-  await click('.side .search');
-  for (const ch of 'bill') await press(ch);
-  await press('Enter');
-  await at('#/p/billing-svc');
-  await until('its cards', () => !!document.querySelector('.cards .card'));
+  await search();
   await fast();
   await settle();
   const was = await look();
