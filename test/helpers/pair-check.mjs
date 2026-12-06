@@ -227,7 +227,7 @@ is('...and the hosts list has both, the vm online', 'laptop:self vm:true',
     .map(s => s.trim()).find(s => /^img-src\b/.test(s))) || '(none)';
   const [pgA, pgB] = [await request(A.base, 'GET', '/').catch(() => null), await request(B.base, 'GET', '/').catch(() => null)];
   is("the page, from either machine, is the app's", '200 200', `${pgA?.status} ${pgB?.status}`);
-  is("...and each machine's page lets a picture the page made be shown", "img-src 'self' blob: | img-src 'self' blob:", `${imgSrc(pgA)} | ${imgSrc(pgB)}`);
+  is("...and each machine's page lets a picture the page made be shown", "img-src 'self' blob: data: | img-src 'self' blob: data:", `${imgSrc(pgA)} | ${imgSrc(pgB)}`);
 }
 r = await pb.api(B.base, 'GET', '/api/projects');
 is('from the vm: the same, the other way round', 'acme-api acme-api@laptop scratch@laptop toolbox', names(r));

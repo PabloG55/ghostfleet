@@ -23291,7 +23291,7 @@ if sv_start csp; then
   is "...and data: only in img-src, once"                         "1" "$(grep -o 'data:' <<< "$cspv" | wc -l | tr -d ' ')"
   # ONE SPELLING. The daemon and the browser checks' static server read lib/csp.mjs, so a check sees
   # the page under the header a person gets. Asked of both, in bytes.
-  is "the daemon sends lib/csp.mjs's policy, byte for byte"       "yes" "$(node --input-type=module -e "import(process.argv[1]).then(m => process.stdout.write(m.contentSecurityPolicy(process.argv[2]) === process.argv[3] ? 'yes' : 'no'))" "$ROOT/lib/csp.mjs" "127.0.0.1:$PORT" "$cspv")"
+  is "the daemon sends lib/csp.mjs's policy, byte for byte"       "yes" "$(node --input-type=module -e "import(process.argv[1]).then(m => process.stdout.write(m.contentSecurityPolicy(process.argv[2]) === process.argv[3] ? 'yes' : 'no'))" "$ROOT/lib/csp.mjs" "${BASE#http://}" "$cspv")"
   is "...and so does the static server the browser checks use"    "yes" "$(node --input-type=module -e "import('$ROOT/lib/browser.mjs').then(async m => { const s = await m.serveDir('$ROOT/web'); const r = await fetch(s.base + '/'); const c = (await import('$ROOT/lib/csp.mjs')).contentSecurityPolicy(); process.stdout.write(r.headers.get('content-security-policy') === c ? 'yes' : 'no'); s.close(); })")"
   is "default-src is still this origin alone"                     "'self'" "$(cspd default-src)"
   is "script is not named, so it is default-src's: 'self' alone"  "" "$(cspd script-src)$(cspd script-src-elem)"
@@ -37391,7 +37391,7 @@ rm -rf "$SC"
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
 node "$ROOT/test/helpers/secret-screen.mjs" > "$SS/rows" 2> "$SS/err"
-is "secret screen helper emits every row" "5" "$(wc -l < "$SS/rows" | tr -d ' ')"
+is "secret screen helper emits every row" "6" "$(wc -l < "$SS/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SS/rows"
@@ -37402,7 +37402,7 @@ SR="$(mktemp -d "$TEST_RUNS.$$.secret-review.XXXXXX")"
 for sr_mode in lifetime pair keychain; do
   node "$ROOT/test/helpers/secret-review.mjs" "$sr_mode" >> "$SR/rows" 2>> "$SR/err"
 done
-is "secret review helper emits every row" "13" "$(wc -l < "$SR/rows" | tr -d ' ')"
+is "secret review helper emits every row" "14" "$(wc -l < "$SR/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SR/rows"
