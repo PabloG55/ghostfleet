@@ -73,6 +73,13 @@ try {
   if (+process.env.CONNECT_LATE_FRAME) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     const start = Document.prototype.startViewTransition;
     if (start) document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ${+process.env.CONNECT_LATE_FRAME})); });` });
+  // CONNECT_REDUCED_MOTION=1: the page is asked for less motion, as a macOS runner's Chrome asks
+  // (chat-lands-check), so a change of screen is not drawn as one. CONNECT_SLOW_FRAMES=<ms>: every
+  // animation frame comes that much late, as on a runner slow to draw.
+  if (process.env.CONNECT_REDUCED_MOTION) await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  if (+process.env.CONNECT_SLOW_FRAMES) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf(() => setTimeout(() => raf(cb), ${+process.env.CONNECT_SLOW_FRAMES}));` });
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push(((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text) || '').split('\n')[0]);
   });
@@ -95,7 +102,7 @@ try {
       await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     }
   };
-  const centre = (fn) => b.evaluate(fn).catch(() => null);
+  const centre = (fn, ...args) => b.evaluate(fn, ...args).catch(() => null);
   // Pressed once it is still: a list that is still settling, or a sheet still on its way in, moves
   // what was measured out from under the press.
   //   ...AND ONCE IT IS WHAT IS UNDER THE POINT (`on`, from elementFromPoint; press.mjs asks the
@@ -105,23 +112,59 @@ try {
   // screen for 2.5 s, nothing under it, then at 327. Still alone pressed there, the tap went
   // nowhere, and the rows read no sheet: the refusal's [null,null,null] and the Spanish title
   // `undefined` (CONNECT_LATE_FRAME=1500).
+  //   ...AND STILL THERE WHEN THE PAGE IS LEFT TO ITSELF. A target below the fold is scrolled to,
+  // and a screen just arrived holds its own scroll at the top for a moment (web/ui/history.js
+  // restore, SETTLE), putting back any scroll that is not a person's hand. The scroll used to be
+  // inside the measure, so both measures of a pair were taken a moment after a scroll of their
+  // own, agreed every time, and the press came after the page had taken it back: the switch at
+  // y=928 in an 852 px screen, the tap on the bare panel where it had been, and a sheet that
+  // never came read as "the tap reached its target and nothing opened".
+  // So the measure that agrees is never one that scrolled: `fn(true)` scrolls, `fn(false)` reads,
+  // and what is returned when they never agree is the page as it was left, not as it was scrolled.
+  //   ...AND ONLY ONCE A FRAME HAS BEEN DRAWN SINCE. The hold runs on animation frames, and on a
+  // runner slow to draw, none came in the 120 ms between the two measures: the page had not yet
+  // had its turn, both agreed, and the hold's first step put the scroll back just before the
+  // press. With reduced motion (a macOS runner's) and every frame 500 ms late, that was the Spanish
+  // tap 8 runs in 10, and still 9 in 10 with the scroll taken out of the measure. Two frames: the
+  // first runs whatever the page had waiting for a frame, the second comes after it was drawn,
+  // which is what a person tapping saw.
+  const drawn = () => b.evaluate(() => new Promise((r) => {
+    const t = setTimeout(r, 3000, 0);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(0); }));
+  })).catch(() => null);
   const steady = async (fn) => {
-    let c = await centre(fn);
+    let c = await centre(fn, true), again = null;
     for (let i = 0; c && i < 20; i++) {
       await sleep(120);
-      const again = await centre(fn);
+      await drawn();
+      again = await centre(fn, false);
       if (again && again.on && Math.abs(again.x - c.x) < 0.5 && Math.abs(again.y - c.y) < 0.5) return again;
-      c = again;
+      c = await centre(fn, true);
     }
-    return c;
+    return again || c;
   };
   // A tap that could not reach its target is not made, and the first one since settings() says
   // why, for the rows that then read no sheet (noSheet below), rather than a null to puzzle over.
+  //   ...and one that was made says where its click went. "The tap reached its target" used to be
+  // what a missing sheet was assumed to mean, and under the delay that gives CI's failure it was
+  // not true: the click had gone to the panel.
   let missed = '';
   const tapAt = async (fn) => {
     const c = await steady(fn);
     if (!c?.on) { missed ||= c ? `${fn.what} was never under the point: ${c.under} at ${c.x},${c.y}` : `no ${fn.what} on the page`; return false; }
-    await press(c.x, c.y); await sleep(250); return true;
+    await b.evaluate(() => {
+      window.__tapHit = null;
+      addEventListener('click', (e) => {
+        const n = document.querySelector('[data-tap]'), x = e.target;
+        window.__tapHit = n && n.contains(x) ? '' : x.tagName.toLowerCase() + [...x.classList].map(k => '.' + k).join('');
+      }, { capture: true, once: true });
+      return null;
+    });
+    await press(c.x, c.y); await sleep(250);
+    const hit = await until(() => (window.__tapHit === null ? null : { at: window.__tapHit }), 3000);
+    if (!hit) missed ||= `the tap on ${fn.what} at ${c.x},${c.y} made no click`;
+    else if (hit.at) missed ||= `the tap on ${fn.what} at ${c.x},${c.y} landed on ${hit.at}`;
+    return !!hit && !hit.at;
   };
   const noSheet = () => `no sheet: ${missed || 'the tap reached its target and nothing opened'}`;
   const shot = async (name) => {
@@ -144,13 +187,16 @@ try {
   }, REMOTE);
   // Where a target's centre is, whether it is what a press there would reach (the switch's input
   // lies over its drawing, so the switch is the span that holds both), and if not, what is there.
+  // It is marked `data-tap`, for tapAt to say whether the click went to it.
   const AT = `const r = el.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
     const top = document.elementFromPoint(x, y);
+    for (const n of document.querySelectorAll('[data-tap]')) if (n !== el) n.removeAttribute('data-tap');
+    el.setAttribute('data-tap', '');
     return { x, y, on: el.contains(top), under: top ? top.tagName.toLowerCase() + [...top.classList].map(c => '.' + c).join('') : 'nothing, off the ' + innerWidth + 'x' + innerHeight + ' screen' };`;
-  const switchOf = (name) => Object.assign(new Function(`
+  const switchOf = (name) => Object.assign(new Function('scroll', `
     const row = [...document.querySelectorAll('.connect-app-row')].find(r => r.querySelector('b')?.textContent === ${JSON.stringify(name)});
     const el = row?.querySelector('.connect-signin .switch'); if (!el) return null;
-    el.scrollIntoView({ block: 'center', behavior: 'instant' }); ${AT}`), { what: `${name}'s switch` });
+    if (scroll) el.scrollIntoView({ block: 'center', behavior: 'instant' }); ${AT}`), { what: `${name}'s switch` });
   const dialog = () => b.evaluate(() => {
     const d = document.querySelector('[role=dialog]');
     return d ? { title: d.getAttribute('aria-label'), text: d.querySelector('.modal-body')?.textContent || '', cmd: d.querySelector('.connect-cmd')?.textContent || '',
