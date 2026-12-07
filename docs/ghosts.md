@@ -411,13 +411,15 @@ and its target.
 - **A click** is tried first the way the app itself says the thing works (UI Automation: Invoke,
   Toggle, ExpandCollapse, Select, then the accessibility default action), then as a message to its
   window (a button's own click message, then a click posted at the spot inside the window). A
-  single click on an item of a list, a tree or a set of tabs selects it, since opening it is a
-  double click's job. A right click, and a double click on anything but an item, go straight to
-  the posted click.
-- **Typing** sets the field's value, or puts the text into it as a message: replaced, or added at
-  its end. Enter, Tab, the arrows, Delete and the F-keys are posted to the field. A shortcut (Ctrl,
-  Alt or Win with a key) cannot be: an app reads those keys as held down only when a real keyboard
-  holds them.
+  control Windows draws itself (Win32, WinForms) skips the first four: Windows answers them for it
+  by bringing the app to the front, so its default action is the first way it gets. A single click
+  on an item of a list, a tree or a set of tabs selects it, since opening it is a double click's
+  job. A right click, and a double click on anything but an item, go straight to the posted click.
+- **Typing** puts the text into the field as a message to its window: replaced, or added at its
+  end. A field the app draws itself has no window to send it to, so its value is set instead. A
+  field Windows draws never has its value set: that brought the app to the front. Enter, Tab, the
+  arrows, Delete and the F-keys are posted to the field. A shortcut (Ctrl, Alt or Win with a key)
+  cannot be: an app reads those keys as held down only when a real keyboard holds them.
 - **Each way is read again after it is tried.** If the window changed, that way worked and the
   next is not tried. If it surely did nothing (not offered, refused, or a state that can be read and
   did not move), the next way is tried. If it was delivered and nothing readable changed, the ghost

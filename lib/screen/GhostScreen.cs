@@ -1273,6 +1273,23 @@ namespace GhostScreen
         {
             return Native.PostMessage(h, msg, new IntPtr(w), l);
         }
+        // WINDOWS' OWN ACCESSIBILITY LAYER TAKES THE FOREGROUND. For a control Windows draws itself (a
+        // Win32 or WinForms one) and for an app only the old accessibility interface describes, the
+        // UI Automation patterns are answered inside this process by providers Windows ships, and those
+        // set the focus before an Invoke, a Toggle, a Select or a combo box's Expand. Their SetFocus is
+        // SetForegroundWindow, and when Windows refuses it they register a hotkey and press it to be
+        // allowed. Measured on the windows-latest stand-in, with nothing else sent between: Invoke on a
+        // WinForms button moved the foreground from the person's window to the app, and so did SetValue
+        // on its text field. Such an element says so by its framework (Win32 or WinForm, or none for one
+        // only the old interface describes). An app that serves its own patterns (WPF, a browser, XAML)
+        // names itself and keeps them. The default action asked of the element's own window and the
+        // messages never pass through those providers, so they are the ways for the rest.
+        const string ProxyTakesFront = "Windows' own accessibility layer would bring the app to the front to do it";
+        static bool ProxyServed(AutomationElement.AutomationElementInformation c)
+        {
+            string f = c.FrameworkId ?? "";
+            return f.Length == 0 || f == "Win32" || f == "WinForm";
+        }
         static bool Deliver(string route, AutomationElement el, IntPtr top, Dictionary<string, object> req, bool password, string own0, out string why)
         {
             why = "";
@@ -1286,6 +1303,7 @@ namespace GhostScreen
                 case "invoke":
                 {
                     if (!el.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { why = "it offers no Invoke"; return false; }
+                    if (ProxyServed(c)) { why = ProxyTakesFront; return false; }
                     InvokePattern ip = (InvokePattern)p;
                     err = Run(delegate { ip.Invoke(); });
                     break;
@@ -1293,6 +1311,7 @@ namespace GhostScreen
                 case "toggle":
                 {
                     if (!el.TryGetCurrentPattern(TogglePattern.Pattern, out p)) { why = "it offers no Toggle"; return false; }
+                    if (ProxyServed(c)) { why = ProxyTakesFront; return false; }
                     TogglePattern tp = (TogglePattern)p;
                     err = Run(delegate { tp.Toggle(); });
                     break;
@@ -1303,12 +1322,14 @@ namespace GhostScreen
                     ExpandCollapsePattern ep = (ExpandCollapsePattern)p;
                     ExpandCollapseState s = ep.Current.ExpandCollapseState;
                     if (s == ExpandCollapseState.LeafNode) { why = "it has nothing to expand"; return false; }
+                    if (ProxyServed(c)) { why = ProxyTakesFront; return false; }
                     err = Run(delegate { if (s == ExpandCollapseState.Expanded) ep.Collapse(); else ep.Expand(); });
                     break;
                 }
                 case "select":
                 {
                     if (!el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) { why = "it offers no SelectionItem"; return false; }
+                    if (ProxyServed(c)) { why = ProxyTakesFront; return false; }
                     SelectionItemPattern sp = (SelectionItemPattern)p;
                     err = Run(delegate { sp.Select(); });
                     break;
@@ -1362,6 +1383,7 @@ namespace GhostScreen
                     if (!el.TryGetCurrentPattern(ValuePattern.Pattern, out p)) { why = "it offers no Value"; return false; }
                     ValuePattern vp = (ValuePattern)p;
                     if (vp.Current.IsReadOnly) { why = "it is read-only"; return false; }
+                    if (ProxyServed(c)) { why = ProxyTakesFront; return false; }
                     string now = text;
                     if (!replace)
                     {

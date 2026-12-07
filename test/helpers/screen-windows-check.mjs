@@ -46,7 +46,7 @@ const R = {
   tree: 'tree: the fields and buttons by name, the password field marked, the button with no text as one with no name, not by the label Windows lends it',
   typed: 'typed into Cliente and Monto in the background, by name: each allowed, each into the field the guard was shown',
   password: 'typed into Clave: the guard is told how long, never what, and the helper gets it to type',
-  saved: 'Guardar in the background: it writes what the fields say (accents intact, the password only by its length), and the answer says which way',
+  saved: 'Guardar in the background: it writes what the fields say (accents intact, the password only by its length), by its own default action and not by Invoke, and the answer says which way',
   untouched: 'through all of it the person\'s window kept the foreground and the cursor never moved',
   emitHeld: 'Emitir is held as one that issues: the ghost is told, nothing is pressed in any way, nothing is written',
   emitOff: 'with Issues switched off, Emitir is pressed and it runs',
@@ -206,9 +206,11 @@ async function main() {
   gone('saved.txt');
   const n2 = ops.length;
   const g = await call('click', { name: 'Guardar', window: TITLE });
-  is(R.saved, [false, SAVED, true, 'background', []],
-     [!!g.isError, (await until(() => file('saved.txt'))) || `${text(g)} / nothing written`, /in the background, by pattern Invoke/.test(text(g)),
-      dids.at(-1)?.did?.way, opsSince(n2, 'click', 'type')], text(g));
+  // Invoke is asked first and passed over: on a WinForms button Windows' own provider sets the focus
+  // to do it, which brought the app to the front. Its default action, asked of its window, does not.
+  is(R.saved, [false, SAVED, true, 'background', [], ['invoke', 'toggle', 'expand', 'select', 'default']],
+     [!!g.isError, (await until(() => file('saved.txt'))) || `${text(g)} / nothing written`, /in the background, by pattern LegacyIAccessible\.DoDefaultAction/.test(text(g)),
+      dids.at(-1)?.did?.way, opsSince(n2, 'click', 'type'), opsSince(n2, 'bg').map(o => o.route)], text(g));
   await mark('Guardar');
   is(R.untouched, untouched.map(u => ({ what: u.what, front: true, cursor: true })), untouched, JSON.stringify({ foreground: fgs, cover: cw.handle, app: w.handle }));
 
@@ -292,7 +294,9 @@ async function main() {
   is(R.pausedCall, [true, S.PAUSED, [], null], [!!pz.isError, text(pz), opsSince(n7, 'bg', 'click', 'type'), file('saved.txt')]);
   const guardar = await helper.request('resolve', { name: 'Guardar', window: TITLE });
   const direct = await helper.request('click', { x: guardar.point?.[0], y: guardar.point?.[1], expect: guardar.target?.runtimeId });
-  const directBg = await helper.request('bg', { route: 'invoke', expect: guardar.target?.runtimeId, handle: w.handle });
+  // The way that does press Guardar in the background (its default action), so a pause that let it
+  // through would write the file.
+  const directBg = await helper.request('bg', { route: 'default', expect: guardar.target?.runtimeId, handle: w.handle });
   await wait(1000);
   is(R.pausedHelper, [false, 'paused', false, 'paused', null], [direct.ok, direct.error, directBg.ok, directBg.error, file('saved.txt')]);
   const pz2 = await call('click', { name: 'Guardar', window: TITLE });

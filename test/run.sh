@@ -37907,8 +37907,10 @@ fi
 # every character of a request back as it went, nothing but ASCII on the wire), the helper's
 # protocol when it hangs or dies, and mcp/ghost-screen.mjs driving test/helpers/screen-helper-stub.mjs
 # against a stand-in server: a held press never reaches the helper, a password's text never reaches
-# the server. Every press is tried in the background first (UI Automation patterns, then messages,
-# each read back: `none` goes on, `unclear` stops and asks the ghost), and only when every way failed
+# the server. Every press is tried in the background first (UI Automation patterns, then messages;
+# typing the other way round, since Value brought a Windows field's window to the front, and no
+# pattern but the default action on a control Windows draws itself, whose Invoke did the same; each
+# read back: `none` goes on, `unclear` stops and asks the ghost), and only when every way failed
 # is the owner asked for the person's mouse and keyboard (Allow once is this request, Always is the
 # program). With them in use a move of the person's mouse is fought, not obeyed, their typing is
 # waited out (1.5 s after the last key), and one Esc of theirs pauses everything until their next
