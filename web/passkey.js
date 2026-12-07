@@ -407,6 +407,7 @@ export function open({ auto = false, anyKey = false } = {}) {
 // itself hides and re-shows the page, and a resume handler that re-tried on that would be a
 // loop that only a tap could break. arm() during a ceremony is that exact event, ignored.
 let autoArmed = false;
+let trying = 0;             // automatic attempts under way, challenge fetch included (pending, below)
 export function arm() { if (!busy()) autoArmed = true; }
 // 'ok' | 'skipped' (not armed, or nothing to try with) | 'refused' (WebKit wanted a tap, or
 // the sheet was dismissed — said nowhere, the button is the answer) | an Error to show.
@@ -414,14 +415,28 @@ export async function autoUnlock() {
   if (!autoArmed) return 'skipped';
   autoArmed = false;
   if (!available() || !registered() || inflight) return 'skipped';
-  try { await prepare(); } catch (e) { return e; }
-  if (api.haveToken()) return 'skipped';         // a stored session got there first
-  try { await open({ auto: true }); return 'ok'; }
-  catch (e) {
-    if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError' || e.name === 'NotReady')) return 'refused';
-    return e;
-  }
+  trying++;
+  try {
+    try { await prepare(); } catch (e) { return e; }
+    if (api.haveToken()) return 'skipped';         // a stored session got there first
+    try { await open({ auto: true }); return 'ok'; }
+    catch (e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError' || e.name === 'NotReady')) return 'refused';
+      return e;
+    }
+  } finally { trying--; }
 }
+// ── WHAT A RELOAD HAS TO WAIT FOR ─────────────────────────────────────────
+// The app reloads itself to take a new client (web/src/phone.jsx), and a reload in the middle
+// of Face ID throws the ceremony away with the page: the sheet the owner is looking at, or the
+// assertion it just signed on its way to the server. The new page has no token, so it asks
+// again. A deploy's first open did exactly that, because the new worker takes control a second
+// or two into a cold launch, which is when the automatic attempt is up.
+//   busy() is the sheet and the round trip after it. The automatic attempt also spends a
+// challenge fetch BEFORE its sheet, and a reload begun there is not gone yet when the sheet
+// comes up: location.reload() returns at once and the page runs on until the new one commits.
+// So this counts the attempt from its first await, and the reload waits on both.
+export function pending() { return busy() || trying > 0; }
 
 // WHAT HAPPENED, IN WORDS FOR THE LOCK SCREEN. The old screen showed nothing at all on a
 // failure (a toast that was never drawn), so a refused ceremony and a button that does

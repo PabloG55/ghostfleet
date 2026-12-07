@@ -359,8 +359,11 @@ is('the worker answers which version it is', true,
 is('...and the client asks it', true, /export (async )?function askShellVersion\(/.test(SRC.push) && /push\.askShellVersion\(\)/.test(SRC.phone));
 is('the worker claims open pages', true, /clients\.claim\(\)/.test(SW));
 is('...and the client reloads when it is claimed', true,
-   /addEventListener\('controllerchange'[\s\S]{0,400}location\.reload\(\)/.test(SRC.phone));
+   /addEventListener\('controllerchange'[\s\S]{0,600}location\.reload\(\)/.test(SRC.phone));
 is('...but not while something is being typed', true, /if \(typing\(\)\) \{ setTimeout\(swap, 5000\); return; \}/.test(SRC.phone));
+// The behaviour is proved in a browser (test/helpers/swap-unlock-check.mjs); this only keeps the
+// rule from being dropped in a rewrite of the swap that nothing else would notice.
+is('...nor while Face ID is up', true, /if \(pk\.pending\(\)\) \{ setTimeout\(swap, \d+\); return; \}/.test(SRC.phone));
 is('...and the reloaded page takes its session back before it asks for a passkey', true,
    /api\.ready\(\)\.then\(\(\) => api\.localTrusted\(\) \? 'ok' : pk\.resume\(\)\)\.then\(\(r\) => \{\s*if \(r === 'ok'\)/.test(SRC.phone));
 
@@ -566,7 +569,9 @@ is('a fleet that stopped answering stays on screen, dated', true,
 // §5's rule about the token, checked as CODE and not as prose. It is kept for the life of the
 // PAGE PROCESS: sessionStorage, which a kill from the iOS app switcher empties and the app's own
 // reload keeps. ONE write, under a key scoped to the daemon's origin, and every 401 the client
-// can receive clears it.
+// can receive clears it IF IT IS THE TOKEN THAT REQUEST CARRIED. Clearing whatever the page held
+// when a refusal LANDED is what asked for Face ID twice after a deploy: the reloaded page's first
+// reads went with no token, and their 401s, landing after resume() had restored one, cleared it.
 const API = JS['api.js'];
 const stores = [...API.matchAll(/(?:localStorage|sessionStorage)\.setItem\(([^)]*)\)/g)].map(m => m[1]);
 is('exactly one storage write carries the token', 1, stores.filter(a => /token/i.test(a)).length);
@@ -576,13 +581,20 @@ is('...in sessionStorage, under the per-origin key', true,
 is('...and never in localStorage (it outlives a kill, and the app stays unlocked)', false,
    /localStorage\.setItem\(k, JSON\.stringify\(\{ t: token/.test(API));
 const on401 = API.split('\n').filter(l => /if \(r\.status === 401/.test(l));
-is('every 401 branch clears the token', '', on401.filter(l => !/clearToken\(\)/.test(l)).join(' | '));
+is('every 401 branch refuses the token it sent', '', on401.filter(l => !/refused\(sent\)/.test(l)).join(' | '));
 is('...and there are 401 branches to check', true, on401.length >= 4);
+is('...which is cleared only if the page still holds it', true,
+   /function refused\(sent\) \{\s*if \(sent\) \{ if \(sent === token\) clearToken\(\); return; \}/.test(API));
+// One road to clearToken() on a response, so the next 401 branch cannot pick the wrong token.
+is('...and nothing else clears it on a response', '',
+   API.split('\n').filter(l => /clearToken\(\)/.test(l) && !/export function clearToken\(\)|function refused\(sent\)|if \(sent === token\) clearToken\(\)/.test(l)).join(' | '));
 is('clearToken removes the stored copy', true,
    /export function clearToken\(\) \{[\s\S]{0,100}token = null; tokenExp = 0; storeToken\(\);\s*\}/.test(API));
 // ...and a refused token locks the app: the adapter turns an AuthError into the lock screen
-// rather than a page of red errors behind a session that is already gone.
-is('a refused session locks the app', true, /e instanceof api\.AuthError\) lock\(\)/.test(SRC.adapter));
+// rather than a page of red errors behind a session that is already gone. Only when it IS gone:
+// a refusal for a token the page has since replaced is an error for that read, not a lock.
+is('a refused session locks the app, once access is gone', true,
+   /e instanceof api\.AuthError && !api\.haveAccess\(\)\) lock\(\)/.test(SRC.adapter));
 
 // ── 9. the probe asks a route the server really has ───────────────────────
 // api.js decides between the daemon and the bundled fixtures by asking ONE endpoint, and reads a

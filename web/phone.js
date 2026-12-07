@@ -23644,7 +23644,7 @@ function counted(sessions) {
 }
 function phoneAdapter({ lock, go, place }) {
 	const guard = (p) => p.catch((e) => {
-		if (e instanceof api$1.AuthError) lock();
+		if (e instanceof api$1.AuthError && !api$1.haveAccess()) lock();
 		throw e;
 	});
 	const OFF_KEY = "gf.off";
@@ -24354,6 +24354,11 @@ if ("serviceWorker" in navigator) {
 				setTimeout(swap, 5e3);
 				return;
 			}
+			if (passkey.pending()) {
+				setTimeout(swap, 250);
+				return;
+			}
+			passkey.release();
 			location.reload();
 		};
 		swap();

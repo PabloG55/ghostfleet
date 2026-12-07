@@ -25209,6 +25209,42 @@ else
   skip "the phone's start, timed and locked" "node or tmux missing"
 fi
 
+# A NEW CLIENT TAKES OVER WITHOUT A SECOND FACE ID (test/helpers/swap-unlock-check.mjs: its own
+# daemon from a copy of the tree, the real client in headless Chrome, a real passkey, and a REAL
+# service-worker swap — sw.js rewritten on that daemon's disk and an update asked for, so the page's
+# own controllerchange handler is what reloads it; a proxy in front holds one kind of read on demand,
+# and the page's credentials.get() is wrapped so the sheet can be held up). The first open after a
+# deploy asked for Face ID twice, two ways:
+#   A. the reload kept its token and resume() proved it with a 200, but a read the new page made
+#      before the restore went with no token, and its 401, landing after, cleared the restored one.
+#   B. the reload landed while the first Face ID was still up: two sheets for one assert.
+# Rows: B holds the sheet across a swap and wants no reload under it, the reload after the assert,
+# one sheet and one assert in the daemon's own log (and a dismissed sheet still reloads after); A
+# holds the bare reads until the kept session has been proved and wants the app still unlocked on
+# the same token with no sheet and no assert; a 401 for a token the app has since replaced locks
+# nothing. Both directions: a kill and a relaunch still starts at the lock, and a 401 for the token
+# the app holds still clears it and locks. Watched red with the fix reverted three ways: the whole
+# of it (B: 2 sheets for 1 assert; A: the kept session lost), web/api.js alone (A: 1 sheet and 1
+# assert after the swap) and the bundled client alone (every B row, and the replaced-token rows).
+group "phone: a new client takes over without asking for Face ID again"
+if command -v node >/dev/null 2>&1; then
+  SWU="$(mktemp -d "$TEST_RUNS.$$.swap.XXXXXX")"
+  node "$ROOT/test/helpers/swap-unlock-check.mjs" "$ROOT" > "$SWU/out" 2> "$SWU/err"
+  swurc=$?
+  is "swap-unlock-check ran"          "0" "$swurc"
+  is "...without complaining"         ""  "$(head -2 "$SWU/err" | tr '\n' ' ' | sed 's/ *$//')"
+  if grep -q '^#SKIP' "$SWU/out"; then :; else
+    is "...and produced its checks"   "yes" "$([ "$(grep -c "$US" "$SWU/out")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$SWU/out") rows")"
+  fi
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$SWU/out"
+  rm -rf "$SWU"
+else
+  skip "a new client taking over, in a browser" "node missing"
+fi
+
 group "fleet-serve: two machines, paired — proxied, scoped, audited on both, unpaired on both"
 if command -v node >/dev/null 2>&1; then
   PRC="$(mktemp -d "$TEST_RUNS.$$.pair.XXXXXX")"

@@ -75,6 +75,58 @@ const exp = JSON.parse(session.m.get(KEY) || '{}').exp;
 is('...whose stored deadline is the server\'s', true, Number.isFinite(exp) && exp > Date.now() / 1000);
 is('...and it is never written where a kill would leave it', null, local.m.get(KEY) ?? null);
 
+// ── a read the reloaded page sent BEFORE its token was back ────────────────
+// The new page makes reads at load that do not wait for resume(), so they go out with no
+// token; on a slow link their 401 lands after resume() has put the kept token back. That
+// 401 used to clear whatever the page held when it LANDED — the restored token, and its
+// stored copy — and the app locked a second after it had resumed, so the owner was asked
+// for Face ID again. A refusal is about what the refused request carried. Held here at
+// fetch, so "it landed after" is arranged rather than raced.
+const realFetch = globalThis.fetch;
+let gate = null;
+const carried = [];
+globalThis.fetch = (u, init) => {
+  if (!gate || !/\/api\/automations$/.test(String(u))) return realFetch(u, init);
+  carried.push(!!(init && init.headers && init.headers.Authorization));
+  return gate.then(() => realFetch(u, init));
+};
+const outcome = (p) => p.then(() => 'answered', (e) => (e instanceof api.AuthError ? 'AuthError' : String((e && e.message) || e)));
+const storedIs = (t) => { try { return JSON.parse(session.m.get(KEY) || 'null')?.t === t; } catch { return false; } };
+const kept = session.m.get(KEY);
+api.clearToken(); session.m.set(KEY, kept);   // reloaded: the copy is stored, memory is empty
+let letGo;
+gate = new Promise((r) => { letGo = r; });
+const early = outcome(api.getAutomations());
+is('a reload resumes while a read it made first is still out', 'ok', await pk.resume());
+is('...a read that went with no token', [false], carried);
+letGo();
+is('...and is refused when it lands, after the restore', 'AuthError', await early);
+is('...which leaves the restored token held', true, api.haveToken());
+is('...and its stored copy for the next reload', true, storedIs(tok));
+is('...and the session alive on the server', 200, await asks(tok));
+// The same refusal landing BEFORE the restore must not take the stored copy with it either,
+// or the reload's resume() finds nothing and the app starts locked.
+gate = null;
+api.clearToken(); session.m.set(KEY, kept);
+is('a read with no token refused before the restore', 'AuthError', await outcome(api.getAutomations()));
+is('...still leaves resume() its session', 'ok', await pk.resume());
+// A token the app has since REPLACED (a relock and a new unlock with reads still out): the
+// old one's refusal is not about the new one.
+carried.length = 0;
+api.setToken('a-token-this-page-has-since-replaced', Date.now() / 1000 + 600);
+gate = new Promise((r) => { letGo = r; });
+const stale = outcome(api.getAutomations());
+await new Promise((r) => setTimeout(r, 0));
+api.setToken(tok, Date.now() / 1000 + 600);
+letGo();
+is('a read refused for a token the app has since replaced', 'AuthError', await stale);
+is('...went with that older token', [true], carried);
+is('...and leaves the new one held', true, api.haveToken());
+is('...and stored', true, storedIs(tok));
+gate = null;
+globalThis.fetch = realFetch;
+is('...still without the sensor', 0, sensor);
+
 // ── the copy an older client kept in localStorage ──────────────────────────
 // The live token, exactly where the previous version stored it, and a cold launch.
 api.clearToken();

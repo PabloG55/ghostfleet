@@ -267,7 +267,7 @@ export function setFixtureName(f) { try { localStorage.setItem(LS.fixture, f); }
 // they never asked for.
 //   What did not change: the server decides. The token dies after the idle window
 // (session_ttl, 15 minutes without a request) and on `fleet-serve revoke` whatever this
-// file believes, and the first 401 clears the stored copy (clearToken).
+// file believes, and the first 401 FOR THAT TOKEN clears the stored copy (refused, below).
 //   Scoped by ORIGIN, as the credential is (passkey.js credKey): a token belongs to the
 // daemon that minted it. Server mode only — a fixture stub is not worth keeping.
 let token = null, tokenExp = 0;
@@ -282,6 +282,24 @@ export function haveToken() { return !!token && Date.now() / 1000 < tokenExp; }
 export function clearToken() {
   if (resolved) resolved.localTrust = false;
   token = null; tokenExp = 0; storeToken();
+}
+// A REFUSAL IS ABOUT WHAT THE REFUSED REQUEST CARRIED, and nothing else. Every 401 used to
+// clear whatever this page held when the answer LANDED, which need not be what the request
+// went out with. The app's own reload is where that bit: the new page makes a couple of reads
+// before resume() has put the session back, those go out with no token, and their 401s land
+// after the restore. The first one wiped the session resume() had just proved good, every read
+// after it went out bare, and the lock came back for a second Face ID a few seconds after the
+// first, on most days, because a deploy is what reloads the app. A token replaced while a slow
+// read was out (a relock, then a new unlock) is the same mistake later in the day.
+//   `sent` is the bearer the request was built with. The current token is cleared only if it
+// is that one. A request with no bearer carried local trust if this page had any, so that is
+// what its 401 takes away, and it leaves the stored copy alone: a bare 401 landing BEFORE the
+// restore used to delete it, which made the reload start locked the other way round. Every
+// caller still throws its AuthError: the refusal is news, just not this session's death.
+// EVERY 401 AND 403 IN THIS FILE COMES HERE, so the next one cannot pick the wrong token.
+function refused(sent) {
+  if (sent) { if (sent === token) clearToken(); return; }
+  if (resolved) resolved.localTrust = false;
 }
 // The reload half: whatever this page process minted before the app reloaded itself, if it
 // has not visibly expired. Nothing is trusted from it but the string — passkey.resume()
@@ -381,13 +399,14 @@ function held(pathAndQuery, local = false) {
 async function get(pathAndQuery, { etag = '', signal } = {}) {
   if (heldFor() > 0) throw held(pathAndQuery, true);
   const url = baseUrl() + pathAndQuery;
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const sent = token;
+  const headers = sent ? { Authorization: `Bearer ${sent}` } : {};
   if (etag) headers['If-None-Match'] = etag;
   let r;
   try {
     r = await fetch(url, { headers, cache: 'no-store', signal });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-  if (r.status === 401 || r.status === 403) { clearToken(); throw new AuthError('the server rejected the session token'); }
+  if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
   if (r.status === 304) return { notModified: true };
   if (r.status === 429) { hold(r); throw held(pathAndQuery); }
@@ -620,13 +639,14 @@ export async function getShotsRun(profile, id, host = '') {
 export async function postShotsVerdict(body) {
   if ((await ready()).mode === 'server') {
     if (!haveAccess()) throw new AuthError('no live session token');
+    const sent = token;
     let r;
     try {
       r = await fetch(baseUrl() + '/api/shots/verdict', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` }, body: JSON.stringify(body),
       });
     } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-    if (r.status === 401 || r.status === 403) { clearToken(); throw new AuthError('the server refused the verdict'); }
+    if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the verdict'); }
     slid(r);
     const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
     record('shots_verdict', { profile: body.profile, run: body.run }, j.ok ? `ok: ${j.state && j.state.label}` : `refused: ${j.text || r.status}`);
@@ -1032,12 +1052,13 @@ export async function getAutomations() {
 async function autoPost(kind, path, body, assertion = null) {
   if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
   if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
   const r = await authFetch(kind, path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`,
                ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
     body: JSON.stringify(body || {}),
-  }).catch((e) => { if (e.status === 401 || e.status === 403) clearToken(); throw e; });
+  }).catch((e) => { if (e.status === 401 || e.status === 403) refused(sent); throw e; });
   record(kind, body && (body.id || body.slug || (body.automation && body.automation.name) || (body.ghost && body.ghost.name)) || '', 'ok');
   return r;
 }
@@ -1099,10 +1120,10 @@ export async function getVoice() {
 //   /api/voice/hear first; a 404 there is a daemon from before the split, which only hears
 // under Jarvis's name — so that is asked next, and with Jarvis off it 404s as well, which
 // is said as what it is rather than as "hearing failed".
-async function postHear(path, wav) {
+async function postHear(path, wav, sent) {
   try {
     return await fetch(baseUrl() + path, { method: 'POST',
-      headers: { 'Content-Type': 'audio/wav', Authorization: `Bearer ${token}` }, body: wav });
+      headers: { 'Content-Type': 'audio/wav', Authorization: `Bearer ${sent}` }, body: wav });
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
 }
 export async function hear(wav) {
@@ -1119,9 +1140,10 @@ export async function hear(wav) {
     return { ok: true, text: words, ms: 1 };
   }
   if (!haveAccess()) throw new AuthError('no live session token');
-  let r = await postHear('/api/voice/hear', wav);
-  if (r.status === 404) r = await postHear('/api/jarvis/hear', wav);
-  if (r.status === 401) { clearToken(); throw new AuthError('the server rejected the session token'); }
+  const sent = token;
+  let r = await postHear('/api/voice/hear', wav, sent);
+  if (r.status === 404) r = await postHear('/api/jarvis/hear', wav, sent);
+  if (r.status === 401) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   // `needs: 'voice'` is the machine saying it cannot hear at all, which the caller explains in a
@@ -1142,13 +1164,14 @@ export class SpeechOff extends Error {}
 export async function speakPlan(text, { more = false, plan = '', total = 0 } = {}) {
   if ((await ready()).mode !== 'server') throw new SpeechOff('fixtures have no Kokoro');
   if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
   let r;
   try {
     r = await fetch(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` },
       body: JSON.stringify(more ? { text, more: true, plan } : total ? { text, total } : { text }) });
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
-  if (r.status === 401) { clearToken(); throw new AuthError('the server rejected the session token'); }
+  if (r.status === 401) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   // 404 too: a daemon from before /api/speak existed is a machine without Kokoro.
@@ -1167,9 +1190,10 @@ export async function speakStop(plan) {
 export async function speakAudio(id, plan = '') {
   let r;
   const q = plan ? `?plan=${encodeURIComponent(plan)}` : '';
-  try { r = await fetch(baseUrl() + '/api/speak/' + encodeURIComponent(id) + q, { headers: { Authorization: `Bearer ${token}` } }); }
+  const sent = token;
+  try { r = await fetch(baseUrl() + '/api/speak/' + encodeURIComponent(id) + q, { headers: { Authorization: `Bearer ${sent}` } }); }
   catch (e) { throw new OfflineError(String((e && e.message) || e)); }
-  if (r.status === 401) { clearToken(); throw new AuthError('the server rejected the session token'); }
+  if (r.status === 401) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
@@ -1217,14 +1241,15 @@ export async function attach(project, session, file) {
     fr.readAsDataURL(file);
   });
   let r;
+  const sent = token;
   try {
     r = await fetch(baseUrl() + '/api/attach', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` },
       body: JSON.stringify({ project, session, data }),
     });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-  if (r.status === 401 || r.status === 403) { clearToken(); throw new AuthError('the server refused the upload'); }
+  if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the upload'); }
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   record('attach', { project, session, bytes: file.size }, j.ok ? `ok: ${j.path}` : `refused: ${j.text || r.status}`);
@@ -1242,11 +1267,12 @@ export class TermRefused extends Error {}
 async function termCall(path, method, body, assertion) {
   if ((await ready()).mode !== 'server') throw new TermRefused('the terminal needs the fleet server — fixtures have no shell to open');
   if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
   let r;
   try {
     r = await fetch(baseUrl() + path, {
       method, cache: 'no-store',
-      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}),
+      headers: { Authorization: `Bearer ${sent}`, ...(body ? { 'Content-Type': 'application/json' } : {}),
                  ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -1255,7 +1281,7 @@ async function termCall(path, method, body, assertion) {
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   // A 401 that asks for a PASSKEY is about the fresh assertion, not the session: the token
   // is fine and clearing it would lock the app over a cancelled Face ID.
-  if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
+  if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
   if (!j.ok) throw Object.assign(new TermRefused(j.text || `HTTP ${r.status}`), { status: r.status, needs: j.needs || '' });
   return j;
 }
@@ -1278,12 +1304,13 @@ export function termSocket(ticket) {
 // pairing file rather than a fleet, and a paired host can ask for neither.
 async function postPairs(path, body) {
   if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
   let r;
   try {
     r = await fetch(baseUrl() + path, { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` }, body: JSON.stringify(body) });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-  if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
+  if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   if (!j.ok) throw new Error(j.text || `HTTP ${r.status}`);
@@ -1296,14 +1323,15 @@ async function postPairs(path, body) {
 // so it is pinned to its own origin for this load, and nothing is stored.
 export async function pinToPage() { resolving = null; resolved = await detect(pageOrigin()); return resolved; }
 async function connectFetch(path, { method = 'GET', body, assertion = null } = {}) {
+  const sent = token;
   let r;
   try {
     r = await fetch(baseUrl() + path, { method, cache: 'no-store',
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(sent ? { Authorization: `Bearer ${sent}` } : {}),
                  ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-  if (r.status === 401) { clearToken(); throw new AuthError('the server refused the session'); }
+  if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
   slid(r);
   const j = await r.json().catch(() => null);
   // A refusal keeps what it says beyond its words (`needs`, and for a paired machine's sign-in
@@ -1381,19 +1409,20 @@ export async function relabelHost(host, label) {
 export async function verb(tool, args, assertion = null) {
   if ((await ready()).mode === 'server') {
     if (!haveAccess()) throw new AuthError('no live session token');
+    const sent = token;
     let r;
     try {
       r = await fetch(baseUrl() + '/api/verb', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${sent}`,
           ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}),
         },
         body: JSON.stringify({ tool, args }),
       });
     } catch (e) { throw new OfflineError(String(e && e.message || e)); }
-    if (r.status === 401 || r.status === 403) { clearToken(); throw new AuthError('the server refused the verb'); }
+    if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the verb'); }
     slid(r);
     const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
     record(tool, args, j.ok ? 'ok' : `refused: ${j.text || r.status}`);

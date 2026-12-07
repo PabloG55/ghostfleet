@@ -176,6 +176,16 @@ function Root() {
 // THE SHELL IS CACHE-FIRST, so a deploy reaches a phone that already has the app only when
 // something re-navigates. When a new worker takes control, reload — never mid-sentence: a draft
 // lives in memory, so a reload waits until nothing is being typed.
+//   AND NEVER IN THE MIDDLE OF FACE ID. The new worker takes control a second or two into the
+// first open after a deploy, which is while the automatic attempt has its sheet up, and the
+// reload threw that ceremony away: the new page had no token yet, so it asked again, and the
+// owner saw the sheet twice for one unlock. So the swap waits for any ceremony in flight (the
+// automatic one, an unlock tap, a destructive verb's fresh assertion; passkey.js pending) and
+// reloads once it has ended, however it ended. Ended with a token, the reload keeps it
+// (api.js, sessionStorage) and resume() lands without a sensor. The check is a short poll, not
+// an event: it is the typing rule's shape, and a ceremony lasts at most the sheet's timeout.
+//   Disarmed as it goes, so the page on its way out does not start a sheet of its own in the
+// moment between location.reload() and the new page committing.
 if ('serviceWorker' in navigator) {
   let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -187,7 +197,12 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) { hadController = true; return; }
     const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && !!a.value; };
-    const swap = () => { if (typing()) { setTimeout(swap, 5000); return; } location.reload(); };
+    const swap = () => {
+      if (typing()) { setTimeout(swap, 5000); return; }
+      if (pk.pending()) { setTimeout(swap, 250); return; }
+      pk.release();
+      location.reload();
+    };
     swap();
   });
 }
