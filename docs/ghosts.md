@@ -337,8 +337,8 @@ HANDS):
 |---|---|
 | A program whose only job is input or capture | by its name, in any folder: `xdotool`, `ydotool`, `wtype`, `xte`, `dotool`, `scrot`, `grim`, `maim`, `import`, `gnome-screenshot`, `spectacle`, `flameshot`, `cliclick`, `screencapture`, `nircmd`, AutoHotkey, AutoIt |
 | The marks of it, in what a program is handed | Windows: `SendInput`, `keybd_event`, `mouse_event`, `SetCursorPos`, `SendKeys`/`SendWait`, the Forms cursor, `CopyFromScreen`, `PrintWindow`, `BitBlt`, UI Automation's `InvokePattern` and `ValuePattern.SetValue`, WScript.Shell's `AppActivate`; macOS: System Events' `keystroke`, `key code` and `click`, Quartz's event posts and screen grabs; Linux: the programs above, XTest, `/dev/uinput`; from Python or Node: `pyautogui`, `pynput`, `ImageGrab`, `robotjs`, nut-js |
-| The script file a program runs | read when the call is checked, PowerShell's UTF-16 included, and the scripts it names in turn: `powershell.exe -File click.ps1`, `cscript say.vbs`, `cmd.exe /c run` (finding `run.bat`), `osascript paste.applescript`, `sh grab.sh`, `./grab.sh`, `python3 shot.py`. A Windows path is read where WSL mounts it, and `\\wsl.localhost\<distro>\…` as this machine's own |
-| The script being made | a Write or an Edit that adds a mark, a heredoc or an `echo` into a file that carries one, and any AutoHotkey or AutoIt file |
+| The script file a program runs | the file in the script's place, read when the call is checked (PowerShell's UTF-16 included), and the scripts it runs in turn: `powershell.exe -File click.ps1`, `cscript say.vbs`, `cmd.exe /c run` (finding `run.bat`), `osascript paste.applescript`, `sh grab.sh`, `./grab.sh`, `python3 shot.py`, and a heredoc given to `python3 -`. What follows the script is its data and is not read: `python3 - session.jsonl`, `node count.mjs export.csv`. A Windows path is read where WSL mounts it, and `\\wsl.localhost\<distro>\…` as this machine's own |
+| The script being made | a Write, an Edit that adds a mark, or a heredoc, `echo` or `tee` into a file that can run: a script or source extension (`.ps1`, `.vbs`, `.bat`, `.py`, `.sh`, `.js`, `.applescript` …), a shell's startup file, or no extension and a first line starting `#!`; and any AutoHotkey or AutoIt file. A document that names a mark (`.md`, `.txt`, `.json`, `.csv`, `.log`, `.html`) is written as before, since running a file is read when it runs |
 
 The ghost is told "Ghostfleet never lets you click, type or take a screenshot with a script or a
 program of your own (CopyFromScreen in shot.ps1). Another program's window is worked only with the
@@ -350,9 +350,10 @@ program or a script host (`powershell`, `pwsh`, `cmd`, `wscript`, `cscript`, `ms
 `osascript`) is handed it: `-EncodedCommand` in any of its short forms, `Invoke-Expression` or
 `iex`, a script block it builds or a command it decodes, a command named by a variable (`& $x`,
 `%X%`), a script it downloads or reads from a pipe, a script file it cannot open (not written yet,
-or on a share it cannot see). Every other Windows program runs as before (`notepad.exe`,
-`powershell.exe Get-Date`): an `.exe` as such is not held, and a Python or Node script the guard
-cannot read is an unreadable call like any other.
+or on a share it cannot see). Every other Windows program runs as before (`powershell.exe
+Get-Date`; `notepad.exe click.ps1` opens the file and runs nothing, so it is not read; `explorer.exe`
+and `wslview` run what they open, so theirs is): an `.exe` as such is not held, and a Python or
+Node script the guard cannot read is an unreadable call like any other.
 
 ## Use the screen
 

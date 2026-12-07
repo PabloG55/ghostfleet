@@ -861,9 +861,22 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     fs.writeFileSync(path.join(HD, 'paste.applescript'), 'tell application "System Events" to keystroke "v" using command down\n');
     fs.writeFileSync(path.join(HD, 'grab.sh'), '#!/bin/sh\nscrot /tmp/screen.png\n');
     fs.writeFileSync(path.join(HD, 'now.ps1'), 'Get-Date | Out-File "$env:TEMP\\now.txt"\r\n');
-    const unc = `\\\\wsl.localhost\\Ubuntu${HD.replace(/\//g, '\\')}\\click.ps1`;
-    const heldWhy = async (slug, tool, input) => { const r = call(slug, tool, input); const why = r === 'held' ? openHolds(slug).at(-1)?.acts?.map(a => a.reasons) : null; await sayNo(slug); return [r, why]; };
     const B = (command) => ['Bash', { command }];
+    const unc = `\\\\wsl.localhost\\Ubuntu${HD.replace(/\//g, '\\')}\\click.ps1`;
+    // What is NOT its hands, from real calls a first version refused: a data file handed to an
+    // interpreter after its script (here a transcript that quotes a keystroke), and a document that
+    // names a mark. Only the script position is a script, and only a file that can run is one being made.
+    fs.writeFileSync(path.join(HD, 'session.jsonl'), `${JSON.stringify({ type: 'tool_use', input: { command: `osascript -e 'tell application "System Events" to keystroke "v" using command down'` } })}\n`);
+    fs.writeFileSync(path.join(HD, 'count.mjs'), "import fs from 'node:fs';\nconsole.log(fs.readFileSync(process.argv[2], 'utf8').split('\\n').length);\n");
+    const PY = (body) => `python3 - hands/session.jsonl <<'PYEOF'\n${body}\nPYEOF`;
+    const DATA = [B(PY('import json, sys\nn = sum(1 for _ in open(sys.argv[1]))\nprint(n)')), B('node hands/count.mjs hands/session.jsonl'),
+      B('powershell.exe -File hands/now.ps1 hands/session.jsonl')];
+    const DOCS = [['Write', { file_path: path.join(GH, AM, 'docs', 'PLAY_CONSOLE_AUTOMATION.md'), content: '# Play Console\n\nThe old way drove the browser with cliclick c:640,400; the screen tools replace it.\n' }],
+      ['Write', { file_path: path.join(HD, 'pr-body.md'), content: '## Why\n\nIt sent System Events keystrokes (keystroke "v" using command down) to the front window.\n' }],
+      B("cat > hands/FINDINGS.md <<'EOF'\n# Findings\n\ncliclick c:10,10 clicked whatever was under the pointer.\nEOF")];
+    const STILL = [B(PY('import pyautogui\npyautogui.click(10, 10)')), B("cat > hands/k.ps1 <<'EOF'\n[System.Windows.Forms.SendKeys]::SendWait(\"x\")\nEOF"),
+      ['Write', { file_path: path.join(HD, 'tap'), content: '#!/bin/sh\nxdotool type hello\n' }]];
+    const heldWhy = async (slug, tool, input) => { const r = call(slug, tool, input); const why = r === 'held' ? openHolds(slug).at(-1)?.acts?.map(a => a.reasons) : null; await sayNo(slug); return [r, why]; };
     const WIN = [B("powershell.exe -ExecutionPolicy Bypass -File 'hands\\shot.ps1'"), B('powershell.exe -File ./hands/click.ps1 -x 640 -y 400 -text hello'),
       B(`powershell.exe -File '${unc}'`), B(`powershell.exe -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("hello")'`),
       B('cat hands/click.ps1 | powershell.exe -Command -'), ['Write', { file_path: path.join(HD, 'again.ps1'), content: CLICK }]];
@@ -879,7 +892,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await switchesTo([]);
     const off = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN) };
     await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
-    const on = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN), card: await words(HELD[0]) };
+    const on = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN), card: await words(HELD[0]),
+      data: await each(DATA), docs: await each(DOCS), still: await each(STILL) };
     await api('POST', '/api/ghosts/computer', { slug: AM, on: false });
     const own = (n) => Array(n).fill('own hands');
     const U = ['held', [['unknown']]];
@@ -892,6 +906,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [[U, U, U], [U, U, U], 'Run something that can\'t be checked first (powershell.exe with an encoded command) (can\'t be checked first)'], [off.held, on.held, on.card]);
     is('what clicks nothing (powershell.exe Get-Date, a script that writes the date, a notification) is held as before with it off, and runs with it on',
        [[U, U, U], ['runs', 'runs', 'runs']], [off.plain, on.plain]);
+    is('with it on, a data file after an interpreter\'s script is data: a transcript quoting a keystroke, handed to a heredoc script, to node and to powershell -File, runs',
+       ['runs', 'runs', 'runs'], on.data);
+    is('with it on, a document that names a mark is written as before: a Write of two .md files and a heredoc into one run', ['runs', 'runs', 'runs'], on.docs);
+    is('...while the heredoc that is the script, a heredoc into a .ps1 and a file with a shebang are still refused', own(STILL.length), on.still);
     fs.rmSync(HD, { recursive: true, force: true });
     await switchesTo([]);
   }
