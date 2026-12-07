@@ -81,7 +81,7 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: da9d7e219974
+// CLIENT-HASH: 9f748d9b7bfc
 // ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
 // any of them and the suite goes red with the hash to paste here — which is the moment to
 // bump VERSION, so the two can never drift apart again.
@@ -668,7 +668,8 @@
 // v165: a ghost that restarts on its own chat to load a change keeps its chat on screen and says so
 // in one line where it was asked for. A client on v164 shows the not-running box for those seconds
 // and no line; what it reads is the same.
-const VERSION = 'ghostfleet-v166';
+// v167 draws every fleet's lead on the sea, asleep where none runs, and a tap starts it; a v166 phone shows a bare flag saying 0.
+const VERSION = 'ghostfleet-v167';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

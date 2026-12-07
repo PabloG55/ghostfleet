@@ -26871,6 +26871,15 @@ if [ -d "$ROOT/web" ]; then
   #   and the reduced-motion rule taken out, the crest's teal at 60 %): 10, every row about those
   #   and no other: "frames drawn", 23 animations running hidden and 10 under reduced motion, and a
   #   name at 2.32:1 over the brighter crest.
+  #   Every fleet has its lead: a fleet with no lead session drawn its lead, asleep, as a hibernated
+  #   lead is drawn, counted as one asleep session, and a tap on it starting the lead with the
+  #   project page's own start and opening it, here and on a paired machine. Watched red, of 230.
+  #   The build on staging: 32, 16 a size, every row about a drawn lead and the three that count
+  #   the boats ("every session is a boat", "...each named for a reader", "...and dims the rest"):
+  #   scratch's flag said "0 | scratch, no sessions" and a tap found nothing to tap. The tap wired
+  #   to the wake instead of the start: 10, the start look, the verb asked ("fleet_wake scratch"),
+  #   the paired verb, and the failure sheet, which never came, because the fixture's wake says yes
+  #   to anything. The failure sheet's "Try again" wired to the wake: 2, the retry row a size.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
@@ -26881,8 +26890,8 @@ if [ -d "$ROOT/web" ]; then
     is "sea-check ran"                  "0" "$searc"
     is "...without complaining"         ""  "$(head -2 "$SEA/err" | tr '\n' ' ' | sed 's/ *$//')"
     # A floor: a browser that fails to start emits a row or two. 143 rows when it was written, 181
-    # with the water and the hand, 191 with the waves and the flags.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 160 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
+    # with the water and the hand, 191 with the waves and the flags, 230 with every fleet's lead.
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SEA/out")" -ge 200 ] && echo yes || echo "no: $(wc -l < "$SEA/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$SEA/out"
