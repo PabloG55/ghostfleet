@@ -385,7 +385,19 @@ else {
   await typeText(':wq'); await key('Enter');
   const saved = await until(() => { try { return fs.readFileSync(`${REPO}/${FILE}`, 'utf8'); } catch { return ''; } }, 8000);
   is('term-ui: insert, Esc from the key row, :wq — and the file is written', 'hello from nvim\n', saved);
-  is('...and the shell is back', true, !!(await until(() => screenText().then(t => /\$ *$/m.test(t) && !/^~\s*$/m.test(t)), 6000)));
+  // This row has gone red on one runner OS only, three times, each time green on a rerun
+  // and with the file already written, and 61 local runs under slower frames, a slower
+  // browser and the runner's tmux never once reproduced it. So a red says what both ends
+  // held: what the page drew, and what tmux holds for the same pane. One answers the other:
+  // a prompt in the pane and nvim on the page is the page behind; nvim in both is nvim
+  // still running.
+  const back = await until(() => screenText().then(t => /\$ *$/m.test(t) && !/^~\s*$/m.test(t)), 6000);
+  if (!back) {
+    const tail = (s) => JSON.stringify(s.split('\n').filter(Boolean).slice(-6));
+    console.error(`back to the shell: the screen held ${tail(await screenText())}, ` +
+      `the pane ${tail(capture())} (${tmux('-u', 'display-message', '-p', '-t', TAB, 'alternate #{alternate_on}, running #{pane_current_command}').trim()})`);
+  }
+  is('...and the shell is back', true, !!back);
 
   // ── 7b. A FINGER IS A MOUSE ────────────────────────────────────────────────────────
   // nvim --clean has mouse=nvi, as LazyVim's mouse=a does for these: a click moves the
