@@ -1556,6 +1556,7 @@ var en_default = {
 	"ghosts.lastLines": "The last lines it showed",
 	"ghosts.restartingSay": "{name} stopped unexpectedly and is coming back on its own conversation.",
 	"ghosts.restartingBtn": "Coming back…",
+	"ghosts.reloadingSay": "{name} is restarting on the same chat to take in a change. It is back in a few seconds.",
 	"ghosts.memorySay": "{name} stopped, and there is not enough memory to bring it back yet.",
 	"ghosts.needsSignin": "Needs sign-in",
 	"ghosts.signinSay": "{name} cannot work: Claude is not signed in on this machine. It is not restarted while it waits.",
@@ -1664,9 +1665,11 @@ var en_default = {
 	"ghosts.screen.title": "Let {name} use the screen?",
 	"ghosts.screen.body": "{name} can see this PC's screen and click and type in its apps, as you would.",
 	"ghosts.screen.holds": "A banner says so while it does, and moving the mouse stops it. It asks you first before anything that issues, sends, deletes or voids, and before pressing something it cannot read.",
-	"ghosts.screen.kept": "What it types is recorded, except into a password field. It gets the screen at its next start. Turn it off here at any time.",
+	"ghosts.screen.kept": "What it types is recorded, except into a password field. If it is running, it restarts on the same chat to get the screen, once it is free. Turn it off here at any time.",
 	"ghosts.screen.yes": "Turn on",
-	"ghosts.screen.onDone": "{name} can use the screen from its next start",
+	"ghosts.screen.onDone": "{name} can use the screen when it next starts",
+	"ghosts.screen.onRestart": "{name} restarts on the same chat to load the screen, once it is free",
+	"ghosts.screen.offRestart": "{name} restarts on the same chat without the screen, once it is free",
 	"ghosts.screen.offDone": "{name} no longer uses the screen",
 	"ghosts.screen.notWindows.title": "No Windows screen here",
 	"ghosts.screen.notWindows.body": "{name} can use the screen of a Windows PC when it runs on that PC, in WSL. This machine is not one.",
@@ -1746,6 +1749,13 @@ var en_default = {
 	"ghosts.skills.dropDone": "Skill removed",
 	"ghosts.skills.dropBody": "{name} forgets these steps, and won't make them again unless you ask.",
 	"ghosts.event.learned": "Learned a new skill: {name}",
+	"ghosts.event.reloadSoon": "Will restart without losing the chat · {what}",
+	"ghosts.event.reloading": "Restarting without losing the chat · {what}",
+	"ghosts.event.reloaded": "Restarted without losing the chat · {what}",
+	"ghosts.reload.screen": "Use the screen",
+	"ghosts.reload.name": "new name",
+	"ghosts.reload.role": "what it does",
+	"ghosts.reload.principal": "its place in the team",
 	"ghosts.hold.q": "Can I do this?",
 	"ghosts.hold.open": "Open {where}",
 	"ghosts.hold.send": "Send a {method} to {where}",
@@ -2956,6 +2966,7 @@ var es_default = {
 	"ghosts.lastLines": "Las últimas líneas que mostró",
 	"ghosts.restartingSay": "{name} se detuvo sin aviso y está volviendo con su propia conversación.",
 	"ghosts.restartingBtn": "Volviendo…",
+	"ghosts.reloadingSay": "{name} se está reiniciando en el mismo chat para aplicar un cambio. Vuelve en unos segundos.",
 	"ghosts.memorySay": "{name} se detuvo, y todavía no hay memoria suficiente para traerlo de vuelta.",
 	"ghosts.needsSignin": "Falta iniciar sesión",
 	"ghosts.signinSay": "{name} no puede trabajar: Claude no tiene sesión iniciada en esta máquina. No se reinicia mientras espera.",
@@ -3064,9 +3075,11 @@ var es_default = {
 	"ghosts.screen.title": "¿Dejar que {name} use la pantalla?",
 	"ghosts.screen.body": "{name} podrá ver la pantalla de esta PC y hacer clic y escribir en sus apps, como tú.",
 	"ghosts.screen.holds": "Mientras lo hace, un aviso lo indica, y mover el mouse lo detiene. Te pregunta antes de cualquier cosa que emita, envíe, borre o anule, y antes de pulsar algo que no puede leer.",
-	"ghosts.screen.kept": "Lo que escribe queda registrado, salvo en un campo de contraseña. Tiene la pantalla desde su próximo inicio. Puedes desactivarlo aquí cuando quieras.",
+	"ghosts.screen.kept": "Lo que escribe queda registrado, salvo en un campo de contraseña. Si está en marcha, se reinicia en el mismo chat para tener la pantalla, cuando quede libre. Puedes desactivarlo aquí cuando quieras.",
 	"ghosts.screen.yes": "Activar",
-	"ghosts.screen.onDone": "{name} podrá usar la pantalla desde su próximo inicio",
+	"ghosts.screen.onDone": "{name} podrá usar la pantalla cuando vuelva a iniciar",
+	"ghosts.screen.onRestart": "{name} se reinicia en el mismo chat para cargar la pantalla, cuando quede libre",
+	"ghosts.screen.offRestart": "{name} se reinicia en el mismo chat sin la pantalla, cuando quede libre",
 	"ghosts.screen.offDone": "{name} ya no usa la pantalla",
 	"ghosts.screen.notWindows.title": "Aquí no hay pantalla de Windows",
 	"ghosts.screen.notWindows.body": "{name} puede usar la pantalla de una PC con Windows cuando corre en esa PC, en WSL. Esta máquina no es una.",
@@ -3146,6 +3159,13 @@ var es_default = {
 	"ghosts.skills.dropDone": "Habilidad quitada",
 	"ghosts.skills.dropBody": "{name} olvida estos pasos y no los vuelve a guardar a menos que se lo pidas.",
 	"ghosts.event.learned": "Aprendió una habilidad nueva: {name}",
+	"ghosts.event.reloadSoon": "Se reiniciará sin perder el chat · {what}",
+	"ghosts.event.reloading": "Reiniciando sin perder el chat · {what}",
+	"ghosts.event.reloaded": "Se reinició sin perder el chat · {what}",
+	"ghosts.reload.screen": "Usar la pantalla",
+	"ghosts.reload.name": "nombre nuevo",
+	"ghosts.reload.role": "lo que hace",
+	"ghosts.reload.principal": "su lugar en el equipo",
 	"ghosts.hold.q": "¿Puedo hacer esto?",
 	"ghosts.hold.open": "Abrir {where}",
 	"ghosts.hold.send": "Enviar un {method} a {where}",
@@ -18192,6 +18212,10 @@ var KEPT = {
 		ship: "starting",
 		color: "green"
 	},
+	reloading: {
+		ship: "starting",
+		color: "green"
+	},
 	memory: {
 		ship: "need-you",
 		color: "yellow"
@@ -18206,7 +18230,12 @@ var KEPT = {
 	}
 };
 var shipState = (status) => status === "stopped" || status === "new" ? "idle" : KEPT[status] ? KEPT[status].ship : status;
-var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : status === "signin" ? t("ghosts.needsSignin") : (STATUS[status] || STATUS.unknown).label;
+var statusWord = (status, g = null) => status === "new" ? t("ghosts.intro.status") : status === "stopped" ? t("ghosts.stopped") : status === "need-you" ? t("ghosts.waiting") : status === "restarting" || status === "reloading" ? t("ghosts.restarting") : status === "memory" ? t("ghosts.waitMemory") : status === "crashed" ? t("ghosts.crashedN", { n: g?.crashed?.n || 3 }) : status === "signin" ? t("ghosts.needsSignin") : (STATUS[status] || STATUS.unknown).label;
+var RELOAD_LINES = [
+	"ghosts.event.reloadSoon",
+	"ghosts.event.reloading",
+	"ghosts.event.reloaded"
+];
 var statusColor = (status) => status === "stopped" || status === "new" ? "grey" : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color;
 var gb = (bytes) => {
 	const b = Number(bytes) || 0, mb = Math.round(b / 2 ** 20 / 10) * 10;
@@ -19020,8 +19049,12 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 	h(() => {
 		if (g.card) setWaking(0);
 	}, [!!g.card]);
+	const lastCard = A(null);
+	if (g.card) lastCard.current = g.card;
+	else if (g.status !== "reloading") lastCard.current = null;
+	const card = g.card || lastCard.current;
 	const intro = introducing(g);
-	const showIntro = !g.card && (intro || g.status === "starting" || g.status === "working" || g.setup && waking && Date.now() - waking < 6e4);
+	const showIntro = !card && (intro || g.status === "starting" || g.status === "working" || g.setup && waking && Date.now() - waking < 6e4);
 	const status = showIntro && !intro ? g.setup?.role ? "working" : "starting" : stateOf(g);
 	const start = async () => {
 		setBusy(true);
@@ -19051,7 +19084,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			setBusy(false);
 		}
 	};
-	const control = !g.card ? null : status === "working" ? ["stop", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
+	const control = !card ? null : status === "working" ? ["stop", t("sess.stopTurn")] : status === "lost" ? ["fleet_reopen", t("sess.reopen")] : null;
 	const answer = async (ans) => {
 		if (busy) return false;
 		setBusy(true);
@@ -19149,6 +19182,26 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 			})
 		});
 	}
+	const what = (why) => why.map((w) => t(`ghosts.reload.${w}`)).join(", ");
+	const reloads = new Map((g.reloaded || []).map((r) => [r.at, "ghosts.event.reloaded"]));
+	if (g.reload) reloads.set(g.reload.at, g.reload.now ? "ghosts.event.reloading" : "ghosts.event.reloadSoon");
+	for (const r of [...g.reloaded || [], ...g.reload ? [g.reload] : []]) {
+		const k = `reload-${r.at}`;
+		if (cards.some((c) => c.key === k)) continue;
+		cards.push({
+			key: k,
+			at: r.at,
+			event: true,
+			node: /* @__PURE__ */ u("p", {
+				"data-k": k,
+				class: "start event muted center ghost-reload",
+				children: RELOAD_LINES.map((w) => /* @__PURE__ */ u("span", {
+					"aria-hidden": w === reloads.get(r.at) ? void 0 : "true",
+					children: t(w, { what: what(r.why) })
+				}, w))
+			})
+		});
+	}
 	const sd = g.setup && g.setup.step === "done" && g.setup.role ? g.setup : null;
 	const sdAt = sd ? sd.at.at(-1) || 0 : 0;
 	const hideMsg = (m) => m.role === "user" && (asks.some((x) => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || "").trim() === x.said.trim()) || sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || "").trim() === sd.role.trim());
@@ -19212,12 +19265,12 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 					})
 				})
 			]
-		}), g.card ? /* @__PURE__ */ u(SessionView, {
+		}), card ? /* @__PURE__ */ u(SessionView, {
 			project,
 			name: g.slug,
 			speaker: g.name,
 			simple: true,
-			card: g.card,
+			card,
 			embedded: true,
 			keepName: true,
 			onChanged,
@@ -19261,7 +19314,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 						class: "muted small",
 						children: t("ghosts.crashedHint")
 					})
-				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "signin" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.signinSay", { name: g.name }) }), /* @__PURE__ */ u("p", {
+				] }) : status === "restarting" ? /* @__PURE__ */ u("p", { children: t("ghosts.restartingSay", { name: g.name }) }) : status === "reloading" ? /* @__PURE__ */ u("p", { children: t("ghosts.reloadingSay", { name: g.name }) }) : status === "signin" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.signinSay", { name: g.name }) }), /* @__PURE__ */ u("p", {
 					class: "muted small",
 					children: t("ghosts.signinHint")
 				})] }) : status === "memory" ? /* @__PURE__ */ u(S$1, { children: [/* @__PURE__ */ u("p", { children: t("ghosts.memorySay", { name: g.name }) }), g.waitingFor ? /* @__PURE__ */ u("p", {
@@ -19272,9 +19325,9 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
 					kind: "primary",
 					icon: "play",
 					onClick: start,
-					disabled: busy || status === "restarting",
-					"aria-busy": busy || status === "restarting" ? "true" : void 0,
-					children: status === "restarting" ? t("ghosts.restartingBtn") : busy ? t("ghosts.starting") : t("ghosts.start")
+					disabled: busy || KEPT[status]?.ship === "starting",
+					"aria-busy": busy || KEPT[status]?.ship === "starting" ? "true" : void 0,
+					children: KEPT[status]?.ship === "starting" ? t("ghosts.restartingBtn") : busy ? t("ghosts.starting") : t("ghosts.start")
 				})
 			]
 		})]
@@ -20300,11 +20353,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
 		setScrBusy(true);
 		setScr(on);
 		try {
-			await fleet.ghostVerb("screen", {
+			toast(t((await fleet.ghostVerb("screen", {
 				slug: ghost.slug,
 				on
-			});
-			toast(t(on ? "ghosts.screen.onDone" : "ghosts.screen.offDone", { name: g.name }), "good");
+			}))?.restarting ? on ? "ghosts.screen.onRestart" : "ghosts.screen.offRestart" : on ? "ghosts.screen.onDone" : "ghosts.screen.offDone", { name: g.name }), "good");
 			onChanged?.();
 		} catch (x) {
 			setScr(null);

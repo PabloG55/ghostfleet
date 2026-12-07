@@ -45,17 +45,20 @@ const stateOf = (g) => (introducing(g) ? 'new' : g.status);
 // DEAD AND WANTED (lib/ghosts.mjs keep): coming back on its own, waiting for memory to come back,
 // or crashed three times and left stopped for the owner. Each is drawn as the fleet status it is
 // closest to, so the ship and the light say the same thing the words do. Needing a sign-in is the
-// owner's to do, up or not, so it is drawn as the need-you it is.
-const KEPT = { restarting: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' }, crashed: { ship: 'interrupted', color: 'red' },
-               signin: { ship: 'need-you', color: 'yellow' } };
+// owner's to do, up or not, so it is drawn as the need-you it is. Restarting on its own chat to load
+// a change (`reloading`) is coming back too, by choice rather than after a crash.
+const KEPT = { restarting: { ship: 'starting', color: 'green' }, reloading: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' },
+               crashed: { ship: 'interrupted', color: 'red' }, signin: { ship: 'need-you', color: 'yellow' } };
 const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
 // A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
 // or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.
 const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
-  : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' ? t('ghosts.restarting')
+  : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' || status === 'reloading' ? t('ghosts.restarting')
   : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
   : status === 'signin' ? t('ghosts.needsSignin')
   : (STATUS[status] || STATUS.unknown).label);
+// A restart to load a change, as its chat line says it: coming, under way, done (GhostChat).
+const RELOAD_LINES = ['ghosts.event.reloadSoon', 'ghosts.event.reloading', 'ghosts.event.reloaded'];
 const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
 
 // ── ROOM FOR ANOTHER GHOST (lib/ghost-capacity.mjs) ──────────────────────────────────────────
@@ -568,8 +571,15 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   // rather than "not running" for the seconds that takes. A start that never shows gives up.
   const [waking, setWaking] = useState(0);
   useEffect(() => { if (g.card) setWaking(0); }, [!!g.card]);
+  // RESTARTING TO LOAD A CHANGE (lib/ghosts.mjs keep) it is the same conversation before and after,
+  // so the chat stays, on the card it had, for the seconds its session is replaced: not the
+  // not-running box and then the chat again, which would be a page lost and found for nothing.
+  const lastCard = useRef(null);
+  if (g.card) lastCard.current = g.card;
+  else if (g.status !== 'reloading') lastCard.current = null;
+  const card = g.card || lastCard.current;
   const intro = introducing(g);
-  const showIntro = !g.card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
+  const showIntro = !card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
   // Told what to help with, it is at work on it from the answer on (lib/ghosts.mjs setup sends it).
   const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
   const start = async () => {
@@ -594,7 +604,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     catch (e) { said(e); }
     finally { setBusy(false); }
   };
-  const control = !g.card ? null
+  const control = !card ? null
     : status === 'working' ? ['stop', t('sess.stopTurn')]
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
   const answer = async (ans) => {
@@ -644,6 +654,21 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     const k = `skill-${s.dir}-${s.at}`;
     cards.push({ key: k, at: s.at, event: true, node: <p data-k={k} class="start event muted center">{t('ghosts.event.learned', { name: s.title })}</p> });
   }
+  // A RESTART TO LOAD A CHANGE is one line, the same kind, where it was asked for (lib/ghosts.mjs
+  // askReload): that it restarts once it is free, then that it is restarting, then that it did,
+  // in that one place. So the chat says why the ghost has what it has now, and that nothing of the
+  // conversation went with the old session. All three wordings are drawn and one is seen
+  // (ghosts.css .ghost-reload), so a state that wraps where the last did not moves no message.
+  const what = (why) => why.map(w => t(`ghosts.reload.${w}`)).join(', ');
+  const reloads = new Map((g.reloaded || []).map(r => [r.at, 'ghosts.event.reloaded']));
+  if (g.reload) reloads.set(g.reload.at, g.reload.now ? 'ghosts.event.reloading' : 'ghosts.event.reloadSoon');
+  for (const r of [...(g.reloaded || []), ...(g.reload ? [g.reload] : [])]) {
+    const k = `reload-${r.at}`;
+    if (cards.some(c => c.key === k)) continue;
+    cards.push({ key: k, at: r.at, event: true, node: (
+      <p data-k={k} class="start event muted center ghost-reload">
+        {RELOAD_LINES.map(w => <span key={w} aria-hidden={w === reloads.get(r.at) ? undefined : 'true'}>{t(w, { what: what(r.why) })}</span>)}</p>) });
+  }
   // The owner's message that carried an answer is the answer the box already shows.
   // So is what it was asked to help with, which is also its first message (lib/ghosts.mjs setup):
   // the question shows it as the answer, in the minute after the introduction ended.
@@ -677,8 +702,8 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
             places to say the same thing. */}
         {intro ? null : <Btn kind="ghost-edit" icon="gear" onClick={onEdit}><span class="ghost-edit-word">{t('ghosts.edit')}</span></Btn>}
       </header>
-      {g.card ? (
-        <SessionView project={project} name={g.slug} speaker={g.name} simple card={g.card} embedded keepName onChanged={onChanged} onGone={onChanged}
+      {card ? (
+        <SessionView project={project} name={g.slug} speaker={g.name} simple card={card} embedded keepName onChanged={onChanged} onGone={onChanged}
                      prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
                      eventOf={(m, next) => eventOf(m, next, { g, team })} />
       ) : showIntro ? (
@@ -697,6 +722,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
               <p class="muted small">{t('ghosts.crashedHint')}</p>
             </>
           ) : status === 'restarting' ? <p>{t('ghosts.restartingSay', { name: g.name })}</p>
+            : status === 'reloading' ? <p>{t('ghosts.reloadingSay', { name: g.name })}</p>
             : status === 'signin' ? (
               <>
                 <p>{t('ghosts.signinSay', { name: g.name })}</p>
@@ -709,8 +735,8 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
                 {g.waitingFor ? <p class="muted small">{locale() === 'es' ? g.waitingFor.es : g.waitingFor.en}</p> : null}
               </>
             ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
-          <Btn kind="primary" icon="play" onClick={start} disabled={busy || status === 'restarting'} aria-busy={busy || status === 'restarting' ? 'true' : undefined}>
-            {status === 'restarting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
+          <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>
+            {KEPT[status]?.ship === 'starting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
         </div>
       )}
     </div>
@@ -1363,8 +1389,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     if (scrBusy) return;
     setScrBusy(true); setScr(on);
     try {
-      await fleet.ghostVerb('screen', { slug: ghost.slug, on });
-      toast(t(on ? 'ghosts.screen.onDone' : 'ghosts.screen.offDone', { name: g.name }), 'good');
+      const r = await fleet.ghostVerb('screen', { slug: ghost.slug, on });
+      // Running, it restarts on its own chat to load the change (lib/ghosts.mjs askReload); stopped,
+      // or where nothing keeps it, it has it when it next starts.
+      toast(t(r?.restarting ? (on ? 'ghosts.screen.onRestart' : 'ghosts.screen.offRestart') : on ? 'ghosts.screen.onDone' : 'ghosts.screen.offDone', { name: g.name }), 'good');
       onChanged?.();
     } catch (x) { setScr(null); toast(x.message || String(x), 'bad'); }
     finally { setScrBusy(false); }

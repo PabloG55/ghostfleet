@@ -23,6 +23,7 @@ const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts'), MEM = path.join(tmp, 'mem');
 const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids'), MODES = path.join(tmp, 'modes');
+const LOADED = path.join(tmp, 'loaded'), GOT = path.join(tmp, 'got'), CHAT = path.join(tmp, 'chat.sh');
 const FIX = path.join(root, 'test/fixtures/memory');
 
 for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
@@ -55,6 +56,7 @@ printf '%s\\n' "$$" >> '${PIDS}'
 me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
+  chat) exec bash '${CHAT}' ;;
   signin|signin-exit|firstrun|loggedout)
     case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
@@ -63,6 +65,37 @@ case "$mode" in
 esac
 printf '%s\\n' " Welcome" "" "Reading the weekly numbers for billing-svc" "Error: the connection to acme-api was reset" "" "${rule}" "❯ " "${rule}"
 exec sleep 300
+`, { mode: 0o755 });
+// A CLAUDE THAT TAKES MESSAGES (modes/<slug> chat), for USE THE SCREEN RESTARTS IT, below. As it
+// starts it writes down whether the screen's server is in the config it loaded (.mcp.json and
+// enabledMcpjsonServers, the two halves guardSettings writes), and each line it is sent, with its
+// pid and that config: so "the next message is answered by a session with the screen loaded" is
+// a row. modes/<slug>.busy draws Claude's spinner while it exists. The cursor waits inside the box,
+// as Claude's does, so a paste shows there until Enter. `read -t` takes whole seconds: macOS's bash
+// is 3.2, which refuses a fraction and fails every read at once.
+fs.writeFileSync(CHAT, `#!/usr/bin/env bash
+me="$(basename "$PWD")"
+loaded=none
+grep -q '"ghost-screen"' .mcp.json 2>/dev/null && grep -q '"ghost-screen"' .claude/settings.json 2>/dev/null && loaded=screen
+printf '%s %s %s\\n' "$me" "$$" "$loaded" >> '${LOADED}'
+said=()
+draw() {
+  printf '\\033[2J\\033[H%s\\n\\n' " Welcome back"
+  for l in "\${said[@]}"; do printf '%s\\n' "> $l" "⏺ Noted." ""; done
+  [ -f '${MODES}/'"$me.busy" ] && printf '%s\\n\\n' "✻ Working… (3s · esc to interrupt)"
+  printf '%s\\n' "${rule}" "❯ " "${rule}"
+  printf '\\033[2A\\033[3G'
+}
+was=""
+while :; do
+  now=idle; [ -f '${MODES}/'"$me.busy" ] && now=busy
+  [ "$now" != "$was" ] && { draw; was="$now"; }
+  if IFS= read -r -t 1 line; then
+    [ -n "$line" ] || continue
+    printf '%s\\037%s\\037%s\\n' "$$" "$loaded" "$line" >> '${GOT}'
+    said+=("$line"); draw
+  fi
+done
 `, { mode: 0o755 });
 const setMemory = (name) => { fs.rmSync(MEM, { recursive: true, force: true }); fs.cpSync(path.join(FIX, name), MEM, { recursive: true }); };
 setMemory('linux-host');
@@ -408,6 +441,75 @@ try {
   if (release) release();
   is('when its start answers, it is recorded as its own', [{ slug: 'steady-heron', restarted: true, why: 'gone', n: 1 }],
      await Promise.race([heron, sleep(30000).then(() => 'never answered')]));
+
+  // ── USE THE SCREEN RESTARTS IT, ON THE SAME CHAT ──
+  // Turning Use the screen on wrote the ghost's .mcp.json and said it had its tools "from its next
+  // start", and nothing ever started it again: the session that went on answering had no screen
+  // tools. Now the keeper restarts it with --resume once its turn is over, holds what is sent
+  // meanwhile, and hands that to the new session. Measured here end to end: the real route, the
+  // real keeper and its looks (fleet-agent busy against a pane drawing Claude's spinner), the real
+  // fleet-send queue and drain, and the stand-in above saying what config it loaded.
+  const SCR = path.join(tmp, 'screen-machine');
+  fs.cpSync(path.join(root, 'test/fixtures/screen/wsl'), SCR, { recursive: true });
+  process.env.GHOSTFLEET_SCREEN_ROOT = SCR;
+  const loadedOf = (slug) => { try { return fs.readFileSync(LOADED, 'utf8').split('\n').filter(l => l.startsWith(`${slug} `)).map(l => ({ pid: Number(l.split(' ')[1]), what: l.split(' ')[2] })); } catch { return []; } };
+  const got = (re) => { try { return fs.readFileSync(GOT, 'utf8').split('\n').filter(Boolean).map(l => l.split('\x1f')).map(([pid, what, line]) => ({ pid: Number(pid), what, line })).filter(x => re.test(x.line)); } catch { return []; } };
+  const ofCrane = (out) => out.filter(d => d.slug === 'sage-crane');
+  const sendTo = (slug, words) => spawnSync(path.join(RT, 'bin/fleet-send'), ['-s', SOCK, slug, words], { encoding: 'utf8', timeout: 60000,
+    env: { ...process.env, PATH: `${path.join(RT, 'bin')}${path.delimiter}${process.env.PATH || ''}`, CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } });
+  const pane = (slug) => tmux('capture-pane', '-p', '-t', `=${slug}:`).stdout || '';
+  const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await sleep(100); return fn(); };
+  const busyFlag = path.join(MODES, 'sage-crane.busy');
+  const reloadMark = path.join(FLEET, `${SOCK}.sage-crane.reload`);
+  mode('sage-crane', 'chat');
+  const crane = await G.create({ name: 'Sage Crane', color: 'teal', role: 'Fills in the forms' });
+  is('a ghost that takes messages is up, with no screen server in the config it loaded', [true, ['none']], [crane.started, loadedOf('sage-crane').map(x => x.what)]);
+  fs.writeFileSync(busyFlag, '');
+  is('...and is mid-turn: its pane draws the spinner', true, await until(() => /esc to interrupt/.test(pane('sage-crane'))));
+  const on = await G.route({ method: 'POST', p: '/api/ghosts/screen', body: { slug: 'sage-crane', on: true }, deps });
+  is('turning Use the screen on says it restarts on the same chat, and never "from its next start"', [200, true, true, false],
+     [on.status, on.json.restarting, /restarts on the same chat/.test(on.json.text || ''), /next start/.test(on.json.text || '')]);
+  const craneView = () => G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: {} }).then(v => v.json.ghosts.find(x => x.slug === 'sage-crane'));
+  const asked = (await craneView())?.reload?.at;
+  is('...and is waiting, not under way', [['screen'], false, true], await craneView().then(g => [g?.reload?.why, g?.reload?.now, asked > 0]));
+  is('mid-turn it is not restarted', [[], 1], [[...ofCrane(await keep3(5)), ...ofCrane(await keep3(5)), ...ofCrane(await keep3(5))], loadedOf('sage-crane').length]);
+  const held = sendTo('sage-crane', 'Remember the word lantern');
+  is('a message sent while the restart waits is queued, and not typed into the session that is going', [0, true, []],
+     [held.status, /queued #1 — it is restarting on the same conversation/.test(held.stdout), got(/lantern/)]);
+  fs.rmSync(busyFlag);
+  await until(() => !/esc to interrupt/.test(pane('sage-crane')));
+  is('its turn over, one idle look is not enough to restart it', [], ofCrane(await keep3(5)));
+  is('...the next one restarts it', [{ slug: 'sage-crane', reloaded: true, why: ['screen'], drain: true }], ofCrane(await keep3(5)));
+  const both = loadedOf('sage-crane');
+  is('...on the same conversation (--resume), as a new session', ['resume', 2, true], [startsOf('sage-crane').at(-1), both.length, both[1]?.pid !== both[0]?.pid]);
+  is('...which has the screen\'s server in the config it loaded', 'screen', both.at(-1)?.what);
+  await until(() => got(/lantern/).length);
+  is('the message sent meanwhile is answered by the new session, the one with the screen loaded', [true, ['screen']],
+     [got(/lantern/).length > 0 && got(/lantern/).every(x => x.pid === both.at(-1)?.pid), [...new Set(got(/lantern/).map(x => x.what))]]);
+  is('...and nothing is held for it any more', [false, null], [fs.existsSync(reloadMark), meta('sage-crane')?.reload ?? null]);
+  // The chat's line that said it restarts says it restarted, in the same place: when it was asked for.
+  is('...and the chat keeps a line for it, where it said it was coming', [{ at: asked, why: ['screen'] }], await craneView().then(g => g?.reloaded));
+  const ar = audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'sage-crane').at(-1);
+  is('...the restart is audited, naming what it loaded', [true, true], [ar?.ok, /restarted on its own conversation to load Use the screen on/.test(ar?.output || '')]);
+  // OFF RESTARTS IT TOO: calls are refused the moment it is off; the restart takes the tools off its list.
+  const off = await G.route({ method: 'POST', p: '/api/ghosts/screen', body: { slug: 'sage-crane', on: false }, deps });
+  is('turning it off restarts it as well, to drop the tools', [200, true], [off.status, off.json.restarting]);
+  is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['screen'], drain: true }], [...ofCrane(await keep3(5)), ...ofCrane(await keep3(5))]);
+  is('...and the new session loaded no screen server', ['resume', 'none'], [startsOf('sage-crane').at(-1), loadedOf('sage-crane').at(-1)?.what]);
+  // ITS ROLE is in its CLAUDE.md, which a running session does not read again.
+  const ed = await G.route({ method: 'POST', p: '/api/ghosts/edit', body: { slug: 'sage-crane', patch: { role: 'Fills in the forms and files them' } }, deps });
+  is('a new role restarts it too', [200, ['role'], true], [ed.status, meta('sage-crane')?.reload?.why, /restarts on the same chat/.test(ed.json.text || '')]);
+  is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['role'], drain: true }], [...ofCrane(await keep3(5)), ...ofCrane(await keep3(5))]);
+  // A colour is on the screen only: nothing to restart for.
+  await G.route({ method: 'POST', p: '/api/ghosts/edit', body: { slug: 'sage-crane', patch: { color: 'amber' } }, deps });
+  is('a new colour restarts nothing', null, meta('sage-crane')?.reload ?? null);
+  // THE GAP: from the kill until the new session exists there is no session at all, and a send then
+  // is queued for the one coming back rather than refused as "no session".
+  tmux('kill-session', '-t', '=sage-crane');
+  fs.writeFileSync(reloadMark, 'screen\n');
+  const gap = sendTo('sage-crane', 'Are you back?');
+  is('a message sent in the moment it has no session is queued for the one coming back', [0, true], [gap.status, /queued #\d+ — it is restarting/.test(gap.stdout)]);
+  fs.rmSync(reloadMark, { force: true });
 } catch (e) {
   is('the check ran to the end', 'no error', String(e && e.stack || e));
 } finally {
