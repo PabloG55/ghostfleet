@@ -47,7 +47,7 @@ import { callToolAsync, projects, BIN, TOOLS } from '../mcp/fleet-dispatch.mjs';
 import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
 import { current as currentModel } from '../lib/session-model.mjs';
-import { redactCallback } from '../lib/connect-reauth.mjs';
+import { redactCallback } from '../lib/secret-shape.mjs';
 import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';

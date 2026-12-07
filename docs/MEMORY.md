@@ -625,15 +625,18 @@ A prompt and a turn's text are stored as written, and the log crosses pairings. 
 any depth of the event (a deploy's command, a PR's title, a file path), and before the text cap,
 because half a token cut by the cap no longer matches its shape and is still a leak.
 
-The shapes are one table, `SECRET_SHAPES` in `lib/know.mjs`: private-key blocks, JWTs, Telegram
-bot tokens, GitHub tokens, `sk-…` keys, AWS keys, Slack tokens, `Bearer <long>`, and
+The shapes are one table, `SECRET_SHAPES` in `lib/secret-shape.mjs`, which `lib/know.mjs`
+re-exports. The mod's ledger scrubs with it too, from a copy in the mod's own folder (the mod can
+import nothing outside it) that the suite holds to the source byte for byte. The table covers
+private-key blocks, JWTs, Telegram bot tokens, GitHub tokens, `sk-…` keys, AWS keys, Slack
+tokens, `Bearer <long>`, and
 `password=`/`token=`/`secret=` pairs with a long value. Adding a row is the whole change; the
 suite goes red until the row has a sample, which also proves it matches. A value that is a
 reference (`$DB_PASSWORD`, `<token>`) or short (`token=abc123`) stays, because a shape that eats
 prose would cost more than it saves.
 
 One row is not a token but a URL: an OAuth **sign-in callback**, the redirect that carries a
-one-time `code` and a `state` (`lib/connect-reauth.mjs`, `scrubCallback`). It reaches the log three
+one-time `code` and a `state` (`scrubCallback`, in the same file). It reaches the log three
 ways: in the prompt of a connected app's re-auth step, pasted at the desk for a server signed in
 to by hand, and quoted back in a turn's answer. It counts when its query or fragment names `code`
 or `state` on this machine's loopback address, or names both on any host. Every value of its query
