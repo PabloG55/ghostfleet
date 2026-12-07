@@ -6737,6 +6737,53 @@ else
   skip "answered need-you" "tmux missing"
 fi
 
+# ── a compaction does not mark a working session idle ────────────────────────
+# Claude Code compacts when the context fills, in the middle of a turn as often as not, and
+# fires SessionStart with `source: "compact"` under the same session id. The hook wrote
+# `idle` for it like for any SessionStart, nothing wrote `working` again before that turn's
+# Stop, and a session 1h20m into one turn was listed as idle. The payloads below carry the
+# fields a real claude 2.1.336 sent (captured with a recording hook).
+group "a compaction mid-turn does not mark a working session idle"
+if command -v jq >/dev/null 2>&1; then
+  CO="$(mktemp -d)" && CO="$(cd "${CO:?}" && pwd -P)"
+  cohook() { env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR CLAUDE_FLEET_DIR="$CO" CLAUDE_FLEET_SOCK=cfcompacttest \
+      CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off \
+      "$ROOT/hooks/fleet-event.sh" <<< "$1" >/dev/null 2>&1; }
+  coev() { jq -nc --arg e "$1" --arg c "$CO" --argjson x "$2" \
+      '{session_id:"c1", transcript_path:"", cwd:$c, hook_event_name:$e} + $x'; }
+  costart() { local x; x="$(jq -nc --arg s "$1" '{source:$s, model:"claude-haiku-5-5"}')"; cohook "$(coev SessionStart "$x")"; }
+  coprompt() { cohook "$(coev UserPromptSubmit '{"permission_mode":"default","prompt":"run the suite"}')"; }
+  costop() { cohook "$(coev Stop '{"permission_mode":"default","stop_hook_active":false}')"; }
+  cost() { jq -r '.status' "$CO/c1.json" 2>/dev/null; }
+  coreset() { rm -f "${CO:?}/c1.json" "${CO:?}/c1.task"; }
+
+  coreset; costart startup; coprompt; costart compact
+  is "compact: mid-turn, the session stays working" "working" "$(cost)"
+  costop
+  is "compact: ...and that turn's Stop still ends it" "ready" "$(cost)"
+  costart compact
+  is "compact: after a finished turn it stays ready" "ready" "$(cost)"
+  coreset; costart startup; costart compact
+  is "compact: while idle it stays idle" "idle" "$(cost)"
+  coreset; costart compact
+  is "compact: with no record to keep, idle" "idle" "$(cost)"
+  for src in startup resume clear; do
+    coreset; coprompt; costart "$src"
+    is "compact: a SessionStart from $src still writes idle" "idle" "$(cost)"
+  done
+  # A need-you outlives the answer to it (nothing writes before the Stop), so a compaction
+  # keeps the word in the record and must not raise the question a second time.
+  coreset; rm -f "${CO:?}"/cfcompacttest.*
+  coprompt; cohook "$(coev Notification '{"message":"Claude needs your permission to use Bash"}')"
+  conys() { grep -c 'need-you' "$CO/cfcompacttest.inbox" 2>/dev/null || true; }
+  cobefore="$(conys)"; costart compact
+  is "compact: a need-you stays in the record" "need-you" "$(cost)"
+  is "compact: ...and is not filed to the lead again" "1 1" "$cobefore $(conys)"
+  rm -rf "${CO:?}"
+else
+  skip "compaction status" "jq missing"
+fi
+
 # ── the Claude Code mod: the session's own word, and when to believe it ──────
 # mods/ghostfleet writes a Claude session's state and budget into its status record from
 # INSIDE Claude Code. Four things have to hold for that to be worth anything, and each is
