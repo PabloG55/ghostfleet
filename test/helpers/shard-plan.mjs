@@ -8,6 +8,12 @@
 //     shard-plan.mjs cover <N> <ran>...     the groups the shards REALLY ran are the plan
 //     shard-plan.mjs times <ran>...         a fresh timing table from the shards' records
 //
+// $CF_PLAN NARROWS ALL OF IT TO ONE RUN'S PLAN: the group numbers a pull request runs
+// (test/helpers/affected.mjs), space- or newline-separated. Unset or empty is the whole suite,
+// which is what a push runs, so a lost plan widens a run and can never narrow one. pick, plan,
+// check and cover then answer for the plan's groups, not the file's: a shard is a slice of the
+// plan, and the verdict holds the records against the plan.
+//
 // ONE TABLE PER PLATFORM: test/shard-times.tsv for Linux, test/shard-times.macos.tsv for macOS,
 // whose groups take longer and not by one factor, so a shard balanced on the other's numbers
 // runs far past its estimate. CF_OS (a runner label) picks one; without it, this machine does.
@@ -61,7 +67,10 @@ function dq(src) {
 // The same segmentation cf_only does in awk: a group is a `group "` line at column 0 and runs
 // to the line before the next one; the summary is the epilogue marker and everything after it.
 export function segment(file = SUITE) {
-  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  return segmentText(fs.readFileSync(file, 'utf8'));
+}
+export function segmentText(text) {
+  const lines = text.split('\n');
   const groups = [];
   let epi = -1;
   lines.forEach((l, i) => {
@@ -83,27 +92,40 @@ export function segment(file = SUITE) {
 
 const parses = (text) => spawnSync('bash', ['-n'], { input: text, stdio: ['pipe', 'ignore', 'ignore'] }).status === 0;
 
-// Units: runs of groups that parse only together, then joined across every `# needs:` edge.
-export function units({ lines, groups }) {
-  const parent = groups.map((_, k) => k);
-  const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
-  const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b); };
+// Runs of consecutive groups that parse only together, as [first, last] indexes. A group
+// lifted out of one alone is a syntax error, so whatever selects groups has to take a run whole.
+export function parseRuns({ lines, groups }) {
+  const runs = [];
   for (let k = 0; k < groups.length;) {
     let j = k;
     while (!parses(lines.slice(groups[k].start, groups[j].end).join('\n'))) {
       if (++j >= groups.length) die(`run.sh: the groups from "${groups[k].name}" to the end do not parse`, 4);
     }
-    for (let m = k + 1; m <= j; m++) join(k, m);
+    runs.push([k, j]);
     k = j + 1;
   }
-  // The need is matched the way cf_only matches it, as a substring of the provider's name.
-  groups.forEach((g, k) => {
-    for (const need of g.needs) {
-      const prov = groups.findIndex((p) => p.name.includes(need));
-      if (prov < 0) die(`run.sh: "${g.name}" needs "${need}", which no group is called`, 4);
-      groups.forEach((p, m) => { if (p.name.includes(need)) join(k, m); });
-    }
-  });
+  return runs;
+}
+
+// The providers a group needs, by index: matched the way cf_only matches a need, as a substring
+// of the provider's name. A need no group answers is the file's error, not one run's.
+export function providersOf(groups, k) {
+  const out = [];
+  for (const need of groups[k].needs) {
+    const prov = groups.flatMap((p, m) => (p.name.includes(need) ? [m] : []));
+    if (!prov.length) die(`run.sh: "${groups[k].name}" needs "${need}", which no group is called`, 4);
+    out.push(...prov);
+  }
+  return out;
+}
+
+// Units: runs of groups that parse only together, then joined across every `# needs:` edge.
+export function units({ lines, groups }) {
+  const parent = groups.map((_, k) => k);
+  const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+  const join = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b); };
+  for (const [k, j] of parseRuns({ lines, groups })) for (let m = k + 1; m <= j; m++) join(k, m);
+  groups.forEach((_, k) => { for (const m of providersOf(groups, k)) join(k, m); });
   const by = new Map();
   groups.forEach((g, k) => { const r = find(k); if (!by.has(r)) by.set(r, []); by.get(r).push(g); });
   return [...by.values()];
@@ -121,11 +143,40 @@ export function readTimes(file = TIMES) {
   return t;
 }
 
-export function plan(N, seg = segment(), times = readTimes()) {
-  if (!(Number.isInteger(N) && N >= 1)) die(`a shard count is a whole number of at least 1, not "${N}"`);
+// The run's plan from $CF_PLAN: a Set of group numbers, or null for the whole suite. A number
+// that names no group is refused rather than dropped, because a plan that silently shrank is
+// the one failure the verdict exists to catch.
+export function planFromEnv(seg, raw = process.env.CF_PLAN) {
+  const toks = String(raw || '').split(/[\s,]+/).filter(Boolean);
+  if (!toks.length) return null;
+  const keep = new Set();
+  for (const t of toks) {
+    const n = Number(t);
+    if (!(Number.isInteger(n) && n >= 1 && n <= seg.groups.length)) die(`CF_PLAN: "${t}" is not a group of this suite (1..${seg.groups.length})`);
+    keep.add(n);
+  }
+  return keep;
+}
+
+export function median(times) {
   const known = [...times.values()].sort((a, b) => a - b);
-  const median = known.length ? known[Math.floor(known.length / 2)] : 1;
-  const us = units(seg).map((gs) => ({ gs, w: gs.reduce((s, g) => s + (times.has(g.name) ? times.get(g.name) : median), 0) }));
+  return known.length ? known[Math.floor(known.length / 2)] : 1;
+}
+
+// Seconds the platform's table says these groups take; a group it has never seen is charged
+// the median, as the packing below charges it.
+export function weigh(gs, times = readTimes()) {
+  const m = median(times);
+  return gs.reduce((s, g) => s + (times.has(g.name) ? times.get(g.name) : m), 0);
+}
+
+export function plan(N, seg = segment(), times = readTimes(), keep = planFromEnv(seg)) {
+  if (!(Number.isInteger(N) && N >= 1)) die(`a shard count is a whole number of at least 1, not "${N}"`);
+  const m = median(times);
+  // A unit narrowed to the plan's groups. The plan is closed under needs and parse runs
+  // (affected.mjs adds both, and `check` proves it), so what is left of a unit still runs.
+  const us = units(seg).map((gs) => gs.filter((g) => !keep || keep.has(g.n))).filter((gs) => gs.length)
+    .map((gs) => ({ gs, w: weigh(gs, times) }));
   us.sort((a, b) => b.w - a.w || a.gs[0].n - b.gs[0].n);
   const shards = Array.from({ length: N }, () => ({ w: 0, gs: [] }));
   for (const u of us) {
@@ -135,7 +186,7 @@ export function plan(N, seg = segment(), times = readTimes()) {
     shards[best].gs.push(...u.gs);
   }
   for (const s of shards) s.gs.sort((a, b) => a.n - b.n);
-  return { shards, median, unknown: seg.groups.filter((g) => !times.has(g.name)).map((g) => g.name) };
+  return { shards, keep, median: m, unknown: seg.groups.filter((g) => !times.has(g.name)).map((g) => g.name) };
 }
 
 // A shard's record: one `<seconds>\t<group>` line per group() call, then `<seconds>\t#end`.
@@ -146,7 +197,10 @@ function readRan(file) {
   });
 }
 
-const [cmd, ...args] = process.argv.slice(2);
+// Run as a command, not when imported: test/helpers/affected.mjs reads the same segmentation.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+
+function main([cmd, ...args]) {
 const shardArgs = () => {
   const i = Number(args[0]), N = Number(args[1]);
   if (!(Number.isInteger(N) && N >= 1 && Number.isInteger(i) && i >= 1 && i <= N)) die(`a shard is i/N with 1 <= i <= N, not "${args[0]}/${args[1]}"`);
@@ -165,6 +219,7 @@ if (cmd === 'pick') {
   });
   for (const u of units(segment()).filter((gs) => gs.length > 1))
     console.log(`\nkept together (${u.length}): ${u.map((g) => g.n).join(' ')}`);
+  if (p.keep) console.log(`\nthe plan ($CF_PLAN): ${p.keep.size} of ${segment().groups.length} groups`);
   if (p.unknown.length) console.log(`\nnot in the timing table, charged the median ${p.median}s: ${p.unknown.join(' | ')}`);
 } else if (cmd === 'names') {
   for (const g of segment().groups) console.log(g.name);
@@ -180,7 +235,22 @@ if (cmd === 'pick') {
   const bad = [];
   for (const g of seg.groups) {
     const at = seen.get(g.n) || [];
-    if (at.length !== 1) bad.push(`"${g.name}" is in ${at.length ? 'shards ' + at.join(', ') : 'no shard'}`);
+    const want = !p.keep || p.keep.has(g.n) ? 1 : 0;
+    if (at.length !== want) bad.push(`"${g.name}" is in ${at.length ? 'shards ' + at.join(', ') : 'no shard'}${want ? '' : ', and the plan does not hold it'}`);
+  }
+  // A PLAN THAT CANNOT RUN AS GIVEN. Whatever wrote $CF_PLAN had to take every provider a
+  // group needs and every run of groups that parses only together; one that did not would be
+  // refused by cf_only in one shard, which reads as one red shard and not as a bad plan.
+  if (p.keep) {
+    seg.groups.forEach((g, k) => {
+      if (!p.keep.has(g.n)) return;
+      for (const m of providersOf(seg.groups, k))
+        if (!p.keep.has(m + 1)) bad.push(`the plan holds "${g.name}" without "${seg.groups[m].name}", which it needs`);
+    });
+    for (const [a, b] of parseRuns(seg)) {
+      const held = seg.groups.slice(a, b + 1).filter((g) => p.keep.has(g.n)).length;
+      if (held && held !== b - a + 1) bad.push(`the plan holds part of groups ${a + 1}..${b + 1}, which parse only together`);
+    }
   }
   p.shards.forEach((s, k) => {
     const names = s.gs.map((g) => g.name);
@@ -190,8 +260,8 @@ if (cmd === 'pick') {
     if (s.gs.length && !parses(text)) bad.push(`shard ${k + 1}: its extract does not parse`);
   });
   const ws = p.shards.map((s) => Math.round(s.w));
-  if (bad.length) die(`the ${N}-shard plan does not cover the suite:\n  ${bad.join('\n  ')}`, 1);
-  console.log(`${seg.groups.length} groups in ${N} shards, each exactly once; estimated seconds ${ws.join(' / ')}`);
+  if (bad.length) die(`the ${N}-shard plan does not cover ${p.keep ? 'its groups' : 'the suite'}:\n  ${bad.join('\n  ')}`, 1);
+  console.log(`${p.keep ? `${p.keep.size} of ${seg.groups.length}` : seg.groups.length} groups in ${N} shards, each exactly once; estimated seconds ${ws.join(' / ')}`);
 } else if (cmd === 'cover') {
   // WHAT RAN, NOT WHAT WAS PLANNED. A shard that exits 0 having stopped half way — a bash
   // that died on a construct, an `exit` somebody left in a group — passes every check about
@@ -218,10 +288,13 @@ if (cmd === 'pick') {
   });
   for (const g of seg.groups) {
     const c = count.get(g.name) || 0;
-    if (c !== 1) bad.push(`"${g.name}" ran ${c} times across the shards`);
+    const want = !p.keep || p.keep.has(g.n) ? 1 : 0;
+    if (c !== want) bad.push(`"${g.name}" ran ${c} times across the shards${want ? '' : ', and the plan does not hold it'}`);
   }
-  if (bad.length) die(`the shards did not run the suite:\n  ${bad.join('\n  ')}`, 1);
-  console.log(`${seg.groups.length} groups, each run exactly once across ${N} shards`);
+  if (bad.length) die(`the shards did not run ${p.keep ? 'the plan' : 'the suite'}:\n  ${bad.join('\n  ')}`, 1);
+  console.log(p.keep
+    ? `${p.keep.size} of ${seg.groups.length} groups (this run's plan), each run exactly once across ${N} shards`
+    : `${seg.groups.length} groups, each run exactly once across ${N} shards`);
 } else if (cmd === 'times') {
   // Seconds per group from shard records of ONE platform: the gap to the next record. Where
   // several runs name a group the median is kept (the upper one of two), so one slow runner
@@ -244,4 +317,5 @@ if (cmd === 'pick') {
   }
 } else {
   die('usage: shard-plan.mjs pick <i> <N> | plan <N> | check <N> | names | cover <N> <ran>... | times <ran>...');
+}
 }
