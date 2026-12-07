@@ -109,13 +109,23 @@ function remember(cells, kept) {
 // the flag would say a light and a count and nothing else, and nothing could find it or tell it
 // from its neighbour. The machine's part goes first: "@vm" is an address with no project before it,
 // and splitAddr, which wants a name before the @, would hand it back whole, as if "@vm" were one.
+//   EVERY FLEET HAS ITS LEAD. A lead that was closed, or never opened on that machine, is in no
+// list, and a boat is drawn for each entry in one: a project with no sessions was a bare flag
+// saying 0 over empty water, beside fleets whose hibernated lead sat asleep at their head. So a fleet with no lead session is given one here, drawn as that asleep
+// lead: the same ship and z, the same name, at the lead's place in the formation, and counted as
+// one asleep session wherever the sea counts (its flag, the counts, a reader's words, the search,
+// the fit). It is drawn and nothing more: the fleet is not changed and nothing starts until a
+// tap, which starts the lead as the project page does (wake.jsx start) and then opens it.
+export const LEAD = 'master';            // the lead's name in every fleet (fleet-project start)
+const drawnLead = () => ({ name: LEAD, lead: true, status: 'asleep', drawn: true });
 export function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1000, tall = false) {
   const list = (projects || []).filter(p => String(p?.name || '').replace(/@[^@]*$/, '').trim());
   const multi = (hosts || []).length > 1;
   const cells = place(list.map(p => p.name), memory);
   const laid = list.map((p) => {
-    const sessions = leadFirst(p.sessions || []);
-    const hasLead = !!sessions[0]?.lead;
+    const listed = leadFirst(p.sessions || []);
+    const sessions = listed[0]?.lead ? listed : [drawnLead(), ...listed];
+    const hasLead = true;
     const chars = Math.max(0, ...sessions.filter(s => !s.lead).map(s => [...String(s.name)].length));
     const f = formation(sessions.length, hasLead, { chars, tall });
     const [x, y] = anchorOf(p.name, cells[p.name], tall);
@@ -710,11 +720,16 @@ export function Sea({ projects, hosts }) {
     f.n.need ? t('sea.needs', { n: f.n.need }) : null,
   ].filter(Boolean).join(', ');
 
+  // A tap on an asleep boat wakes it and then opens it (wake.jsx). The lead drawn for a fleet that
+  // has none (fleetsOf) is not there to wake: it is started, and opened under the name the start
+  // answers with. Both are called in the tap's own turn.
   const boatEl = (f, b) => {
     const L = LOOKS[b.look];
     const asleep = b.s.status === 'asleep';
-    const bound = tips.bind({ project: f.name, name: b.name, lead: b.lead, ts: b.s.ts, session: b.s, word: L.label, light: L.light },
-      asleep ? (e) => { e.preventDefault(); wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name))) ; } : null);
+    const tap = b.s.drawn
+      ? (e) => { e.preventDefault(); wk.start(f.name, b.name, (r) => fleet.go(sessionPath(f.name, r?.session || r?.lead || b.name))); }
+      : asleep ? (e) => { e.preventDefault(); wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name))); } : null;
+    const bound = tips.bind({ project: f.name, name: b.name, lead: b.lead, ts: b.s.ts, session: b.s, word: L.label, light: L.light }, tap);
     const badge = ownerBadge(b.s, 15);
     const w = b.big ? 64 : 32, h = b.big ? 38 : 19;
     const cls = `fboat c-${L.color} lk-${b.look}${b.big ? ' big' : ''}${dimBoat(f, b) ? ' dim' : look && b.look === look ? ' lit' : ''}${found === `${f.name}/${b.name}` ? ' found' : ''}`;

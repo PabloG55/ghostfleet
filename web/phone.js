@@ -6852,7 +6852,7 @@ function anchorOf(name, cell, tall = false) {
 	const jx = hash32(`${name}~x`) % 49 - JX, jy = hash32(`${name}~y`) % 33 - JY;
 	return [Math.round(x + jx), Math.round(y + jy)];
 }
-var LEAD = {
+var LEAD$1 = {
 	w: 64,
 	h: 38
 };
@@ -6894,7 +6894,7 @@ function formation(count, hasLead, { chars = 0, tall = false } = {}) {
 		cells: []
 	};
 	const nw = Math.ceil(Math.min(18, Math.max(4, chars)) * CH) + 2;
-	const cell = cellOf(BOAT, nw), lead = cellOf(LEAD, Math.ceil(6 * CH));
+	const cell = cellOf(BOAT, nw), lead = cellOf(LEAD$1, Math.ceil(6 * CH));
 	const px = cell.w + GAP_X, py = cell.h + GAP_Y;
 	const leadW = hasLead ? lead.w + GAP_X : 0;
 	const want = tall ? ASPECT.tall : ASPECT.wide;
@@ -7676,19 +7676,16 @@ function useWake() {
 	const [waking, setWaking] = d(null);
 	const [failed, setFailed] = d(null);
 	const out = A(null);
-	const wake = async (project, name, then) => {
+	const run = async (project, name, call, then) => {
 		if (out.current) return false;
 		const key = `${project}\0${name}`;
 		out.current = key;
 		setWaking(key);
 		try {
-			await fleet.act("fleet_wake", {
-				project,
-				session: name
-			});
+			const r = await call();
 			out.current = null;
 			setWaking(null);
-			then?.();
+			then?.(r);
 			return true;
 		} catch (e) {
 			out.current = null;
@@ -7697,19 +7694,28 @@ function useWake() {
 				project,
 				name,
 				why: e.message,
-				then
+				then,
+				call
 			});
 			return false;
 		}
 	};
+	const wakeCall = (project, name) => () => fleet.act("fleet_wake", {
+		project,
+		session: name
+	});
+	const wake = (project, name, then) => run(project, name, wakeCall(project, name), then);
+	const start = (project, name, then) => run(project, name, () => fleet.lead(project), then);
 	const fail = (project, name, why, then) => setFailed({
 		project,
 		name,
 		why,
-		then
+		then,
+		call: wakeCall(project, name)
 	});
 	return {
 		wake,
+		start,
 		fail,
 		sheet: failed ? /* @__PURE__ */ u(WakeFailed, {
 			name: failed.name,
@@ -7718,7 +7724,7 @@ function useWake() {
 			onRetry: () => {
 				const f = failed;
 				setFailed(null);
-				wake(f.project, f.name, f.then);
+				run(f.project, f.name, f.call, f.then);
 			}
 		}) : null,
 		waking: (project, name) => waking === `${project}\0${name}`
@@ -7798,13 +7804,21 @@ function remember(cells, kept) {
 	} catch {}
 	return next;
 }
+var LEAD = "master";
+var drawnLead = () => ({
+	name: LEAD,
+	lead: true,
+	status: "asleep",
+	drawn: true
+});
 function fleetsOf(projects, hosts, memory, waking, now = Date.now() / 1e3, tall = false) {
 	const list = (projects || []).filter((p) => String(p?.name || "").replace(/@[^@]*$/, "").trim());
 	const multi = (hosts || []).length > 1;
 	const cells = place$1(list.map((p) => p.name), memory);
 	const laid = list.map((p) => {
-		const sessions = leadFirst(p.sessions || []);
-		const hasLead = !!sessions[0]?.lead;
+		const listed = leadFirst(p.sessions || []);
+		const sessions = listed[0]?.lead ? listed : [drawnLead(), ...listed];
+		const hasLead = true;
 		const chars = Math.max(0, ...sessions.filter((s) => !s.lead).map((s) => [...String(s.name)].length));
 		const f = formation(sessions.length, hasLead, {
 			chars,
@@ -8661,6 +8675,13 @@ function Sea$1({ projects, hosts }) {
 	const boatEl = (f, b) => {
 		const L = LOOKS[b.look];
 		const asleep = b.s.status === "asleep";
+		const tap = b.s.drawn ? (e) => {
+			e.preventDefault();
+			wk.start(f.name, b.name, (r) => fleet.go(sessionPath(f.name, r?.session || r?.lead || b.name)));
+		} : asleep ? (e) => {
+			e.preventDefault();
+			wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name)));
+		} : null;
 		const bound = tips.bind({
 			project: f.name,
 			name: b.name,
@@ -8669,10 +8690,7 @@ function Sea$1({ projects, hosts }) {
 			session: b.s,
 			word: L.label,
 			light: L.light
-		}, asleep ? (e) => {
-			e.preventDefault();
-			wk.wake(f.name, b.name, () => fleet.go(sessionPath(f.name, b.name)));
-		} : null);
+		}, tap);
 		const badge = ownerBadge(b.s, 15);
 		const w = b.big ? 64 : 32, h = b.big ? 38 : 19;
 		const cls = `fboat c-${L.color} lk-${b.look}${b.big ? " big" : ""}${dimBoat(f, b) ? " dim" : look && b.look === look ? " lit" : ""}${found === `${f.name}/${b.name}` ? " found" : ""}`;

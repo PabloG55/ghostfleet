@@ -1446,7 +1446,7 @@ export async function verb(tool, args, assertion = null) {
 const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), queue: new Map(), replied: new Map(),
                   explain: new Map(), ledgerAnswered: new Set(), explainBusy: new Set(),
                   shots: new Map(), unpaired: false, relabel: new Map(), woke: new Set(), agent: new Map(), switching: new Map(),
-                  signin: new Map() };
+                  signin: new Map(), leads: new Set() };
 // What each card's FIXTURE says it is, before any tap: a send to a session the shipped
 // fixture shows mid-turn is queued, as bin/fleet-send queues it — and keyed on the fixture
 // rather than on the overlay, so a send that merely set a card working does not start
@@ -1472,6 +1472,13 @@ function applyOverlay(g) {
       ...(overlay.switching.has(c.name) ? { switching: overlay.switching.get(c.name) } : null),
     }));
   for (const c of overlay.added) if (!cards.some(x => x.name === c.name)) cards.push(c);
+  // A lead started on a project that had none (fleet_lead_start) is that project's, and only its:
+  // overlay.added is every grid's, and a master put there would head every fleet at once. It
+  // comes up ready, as fleet-project start leaves one, so the start that waits for it (web/src/
+  // lead.js) finds it on its first look, as it does on a daemon.
+  if (g.project && overlay.leads.has(g.project) && !cards.some(c => c.lead))
+    cards.unshift({ name: 'master', label: null, status: 'ready', folder: bareName(g.project), branch: 'main', agent: 'claude',
+                    msg: '', age: 0, attached: false, sched: null, limit_at: null, lead: true });
   for (const c of cards) { lastStatus.set(c.name, c.status); lastAgent.set(c.name, c.agent || 'claude'); }
   // applyOrder(), same rule as the TUI: the names the order file knows, in its order,
   // then anything it has not heard of — a new session appears at the end rather than
@@ -1615,7 +1622,7 @@ function fixtureVerb(tool, a) {
     case 'fleet_project_order':  return ok('project order saved');
     case 'fleet_project_remove': return ok(`removed '${a.name}' from the projects list (its sessions and history are untouched)`);
     case 'fleet_project_add':    return ok(`registered '${a.name || a.path}'`);
-    case 'fleet_lead_start':     return ok(`fleet-project: started master of '${a.project}'`);
+    case 'fleet_lead_start':     overlay.leads.add(a.project); return ok(`fleet-project: started master of '${a.project}'`);
     // The picker is a WRITE, so fixtures have to make it stick or the sheet reads as a
     // control that does nothing — the same reason every other verb here has an overlay.
     // An empty agent stores '' rather than deleting the key: '' is the real answer (back
@@ -1668,5 +1675,5 @@ export function resetOverlay() {
   overlay.status.clear(); overlay.gone.clear(); overlay.sched.clear();
   overlay.label.clear(); overlay.freeGone.clear(); overlay.added.length = 0; overlay.order.length = 0;
   overlay.sent.clear(); overlay.answered.clear(); overlay.queue.clear(); overlay.woke.clear();
-  overlay.agent.clear(); overlay.switching.clear();
+  overlay.agent.clear(); overlay.switching.clear(); overlay.leads.clear();
 }

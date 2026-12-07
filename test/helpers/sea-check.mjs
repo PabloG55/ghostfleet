@@ -72,6 +72,8 @@ const INJECT = `(() => {
   const LONG = ${JSON.stringify(LONG)}, LOTS = ${JSON.stringify(LOTS)}, EDGE = ${JSON.stringify(EDGE)};
   // The fixture where acme-api's sessions are asleep, and one's wake fails (api.js fleet_wake).
   if (v === 'asleep') { try { localStorage.setItem('gf.fixture', 'grid-asleep.json'); } catch {} }
+  // A second machine, online, whose billing-svc has no session (api.js pairedFixture).
+  if (v === 'paired') { try { localStorage.setItem('gf.fixture.paired', 'online'); } catch {} }
   const real = window.fetch.bind(window);
   const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
   window.fetch = async (u, o) => {
@@ -101,6 +103,15 @@ const INJECT = `(() => {
       j.cards = [j.cards[0]].concat(LONG.map((n, i) => ({ ...t, name: n, lead: false, status: st[i % st.length], age: 60 * i })));
       return json(j);
     }
+    // 'nolead': acme-api's lead hibernated, to hold a drawn lead up against. 'leadfail': the read
+    // a lead's start begins with fails for the fleets with no session (the sea's own read of them
+    // falls back to none, adapter.js within), so the start says why.
+    if (/fixtures\\/grid-acme-api\\.json/.test(s) && v === 'nolead') {
+      const j = await (await real(u, o)).json();
+      j.cards[0].asleep = true;
+      return json(j);
+    }
+    if (/fixtures\\/grid-empty\\.json/.test(s) && v === 'leadfail') return new Response('', { status: 500 });
     if (/fixtures\\/grid-acme-api\\.json/.test(s) && (v === 'accent' || v === 'need')) {
       const j = await (await real(u, o)).json();
       if (v === 'accent') j.cards[j.cards.length - 1].name = 'diseño-api';
@@ -217,7 +228,12 @@ try {
        await b.evaluate(() => [...document.querySelectorAll('.sea-world .sea-fleet')].every(f => f.querySelectorAll('a.fboat').length ===
          Number((/(\d+) sessions?/.exec(f.querySelector('.sea-flag').getAttribute('aria-label')) || [0, 0])[1])) ? 'yes' : 'no'));
     is(`${size}: the data has sessions to draw`, true, want.boats.length >= 10);
-    is(`${size}: every session is a boat`, sorted(want.boats.map(x => `${x.project}/${x.name}`)),
+    // Every fleet has its lead (sea.jsx fleetsOf): one with no lead session is drawn one, asleep,
+    // so the sea's boats are the data's and a lead for each fleet the data gives none.
+    const noLead = want.projects.filter(p => !want.boats.some(x => x.project === p && x.lead));
+    is(`${size}: the data has fleets with no lead (the rows about a drawn lead ask of something)`, true, noLead.length >= 2);
+    const drawn = [...want.boats, ...noLead.map(p => ({ project: p, name: 'master', lead: true }))];
+    is(`${size}: every session is a boat, and every fleet with no lead session has its lead drawn`, sorted(drawn.map(x => `${x.project}/${x.name}`)),
        sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat')].map(n => `${n.dataset.project}/${n.dataset.session}`))));
     is(`${size}: ...each a link to its own chat`, [],
        await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat')]
@@ -229,7 +245,7 @@ try {
          if (!n) return true;
          const l = n.getAttribute('aria-label') || '', cs = getComputedStyle(n);
          return !l.startsWith(x.lead ? 'lead' : x.name) || !l.includes(x.project) || n.closest('[aria-hidden="true"]') || cs.visibility === 'hidden' || cs.display === 'none' || !n.getClientRects().length;
-       }).map(x => x.name), want.boats));
+       }).map(x => `${x.project}/${x.name}`), drawn));
     is(`${size}: from the whole sea the camera is far, and a boat takes no Tab stop`, 'far 0',
        await b.evaluate(() => `${document.querySelector('.sea-map').classList.contains('far') ? 'far' : 'near'} ${[...document.querySelectorAll('a.fboat')].filter(a => a.tabIndex >= 0).length}`));
     // From the whole sea a boat is big enough to tell its colour from its neighbour's, and no fleet
@@ -383,7 +399,7 @@ try {
     is(`${size}: there are states to count`, true, chips.length >= 2);
     is(`${size}: each state's count is its boats`, chips.map(c => `${c.look} ${c.boats}`), chips.map(c => `${c.look} ${c.n}`));
     const pick = chips.find(c => c.look === 'work') || chips[0];
-    const total = want.boats.length;
+    const total = drawn.length;
     const pAt = await places(), camAt = await b.evaluate(() => document.querySelector('.sea-world').style.transform);
     await b.evaluate((lk) => { document.querySelector(`.sea-chips button.lk-${lk}`).click(); return null; }, pick.look);
     await sleep(300);
@@ -711,8 +727,12 @@ try {
     const k3 = await camera();
     is(`${size}: + zooms in, - back out, and 0 is the whole sea again`, '1.50 1.00 whole far',
        `${(k1.s / k0.s).toFixed(2)} ${(k2.s / k0.s).toFixed(2)} ${k3.s.toFixed(4) === sea0.s.toFixed(4) ? 'whole' : `scale ${k3.s}`} ${(await state()).near ? 'near' : 'far'}`);
-    // THE LIMITS: out, no farther than the whole sea; in, no nearer than a tap on the smallest
-    // fleet flies to (scratch: no sessions, so its close-up is the closest there is).
+    // THE LIMITS: out, no farther than the whole sea; in, no nearer than 2.6 (sea.jsx FLEET_MAX,
+    // one small fleet filling the window). That was read off a tap on scratch, a fleet with no
+    // sessions, whose close-up the fit capped at exactly that. Every fleet now has its lead, and a
+    // lead's ship and name are wider than a fleet with nothing in it: a desk still fits scratch's
+    // lone lead at the cap, a phone a little farther out (2.44). So the cap is asked for by its
+    // number, and the tap only for not going past it.
     await wheel(pt, 300, 20);
     const lo = (await camera()).s;
     await wheel(pt, -300, 30);
@@ -721,7 +741,8 @@ try {
     await flag('scratch');
     await settle();
     const tapped = (await camera()).s;
-    is(`${size}: zoomed all the way out the sea is whole, and all the way in a small fleet fills the window`, `${sea0.s.toFixed(3)} to ${tapped.toFixed(3)}`, `${lo.toFixed(3)} to ${hi.toFixed(3)}`);
+    is(`${size}: zoomed all the way out the sea is whole, and all the way in it stops at one small fleet filling the window`, `${sea0.s.toFixed(3)} to 2.600`, `${lo.toFixed(3)} to ${hi.toFixed(3)}`);
+    is(`${size}: ...which a tap on the smallest fleet never flies past`, 'within', tapped <= hi + 1e-6 ? 'within' : `tapped ${tapped.toFixed(3)} past ${hi.toFixed(3)}`);
 
     // ── a fleet is its name ────────────────────────────────────────────────────────────────
     // A row with no name (empty, blank, a paired machine's address with nothing before its @) is
@@ -872,6 +893,92 @@ try {
     // or goes: with the sheet open, with the button, and with nothing waiting.
     slotWs.push(await slotW());
     is(`${size}: ...and the slot keeps its width, the sheet open, the button there, or nothing waiting`, `${slotWs[1]} ${slotWs[1]} ${slotWs[1]}`, slotWs.join(' '));
+
+    // ── every fleet has its lead, drawn asleep when it is not running ─────────────────────────
+    // A lead that was closed, or never opened on that machine, is in no list, and the sea drew a
+    // fleet with no session as a bare flag saying 0 over empty water. Now it draws that fleet's
+    // lead as a hibernated lead is drawn (sea.jsx fleetsOf), counts it as one asleep session, and a
+    // tap starts it with the project page's own start (wake.jsx start, fleet.lead) and opens it.
+    // 'nolead' hibernates acme-api's lead, the one a drawn lead must not be told apart from.
+    const verbs = () => b.evaluate(async () => ((await (await import('./api.js')).getAudit()).rows || []).map(r => `${r.verb} ${r.project}`));
+    const boatSig = (p) => b.evaluate((x) => {
+      const a = document.querySelector(`.sea-world a.fboat[data-project="${x}"][data-session="master"]`);
+      if (!a) return 'no lead boat';
+      return `${[...a.classList].sort().join(' ')} | ${a.querySelector('.fship')?.outerHTML || 'no ship'} | ${a.querySelector('.fboat-name')?.textContent || ''} | ${a.querySelector('.fship-z') ? 'z' : 'no z'}`;
+    }, p);
+    await open('nolead');
+    is(`${size}: the hibernated lead a drawn one is held up against is drawn asleep, with its z`, 'z', (await boatSig('acme-api')).split(' | ').pop());
+    is(`${size}: a fleet with no session has one boat, its lead, big at the head of it`, 'master big',
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat[data-project="scratch"]')].map(a => `${a.dataset.session}${a.classList.contains('big') ? ' big' : ''}`).join(', ')));
+    is(`${size}: ...drawn exactly as a hibernated lead: the same ship, the same z, the same name`, await boatSig('acme-api'), await boatSig('scratch'));
+    is(`${size}: ...its flag says 1, and a reader hears one session`, '1 | scratch, 1 session',
+       await b.evaluate(() => { const f = document.querySelector('.sea-flag[data-project="scratch"]'); return `${f?.querySelector('.flag-n')?.textContent.trim()} | ${f?.getAttribute('aria-label')}`; }));
+    // toolbox has workers and no lead: its lead is drawn where a lead stands, in front of them.
+    is(`${size}: a fleet with workers and no lead has its lead drawn in front of them`, 'master, in front',
+       await b.evaluate(() => {
+         const bs = [...document.querySelectorAll('.sea-world a.fboat[data-project="toolbox"]')], big = bs.filter(a => a.classList.contains('big'));
+         if (big.length !== 1) return `${big.length} big boats`;
+         const r = big[0].getBoundingClientRect();
+         return `${big[0].dataset.session}, ${bs.every(a => a === big[0] || a.getBoundingClientRect().right <= r.left + 1) ? 'in front' : 'among them'}`;
+       }));
+    // Asked of the data, not of the boats: a count that only matched the boats drawn would pass
+    // with the leads left out of both.
+    const offWant = await b.evaluate(async (nl) => {
+      const api = await import('./api.js');
+      let n = nl;
+      for (const p of (await api.getProjects()).projects) for (const c of (await api.getGrid(p.name)).cards || [])
+        if (c.lost || c.asleep || !['need-you', 'working', 'starting', 'ready', 'limit', 'interrupted', 'unknown', 'idle'].includes(c.status)) n++;
+      return n;
+    }, noLead.length);
+    is(`${size}: the asleep count counts each drawn lead`, offWant,
+       await b.evaluate(() => Number((/^\d+/.exec(document.querySelector('.sea-chips button.lk-off')?.getAttribute('aria-label') || '') || [0])[0])));
+    is(`${size}: ...and drawing them starts nothing`, [], await verbs());
+    is(`${size}: ...the whole sea frames every flag and boat, the drawn leads with them`, 'boats big enough, all on screen', await wholeSea());
+    is(`${size}: ...every flag whole, 15 px or more inside the stage`, [], await framed());
+    await type('master');
+    is(`${size}: the search finds every fleet's lead, the drawn ones too`, sorted(want.projects).map(p => `lead ${p}`),
+       sorted(await b.evaluate(() => [...document.querySelectorAll('.sea-found .sea-hit')].map(n => `${n.querySelector('.grow')?.textContent.trim()} ${n.querySelector('small')?.textContent.trim()}`))));
+    // The tap: in close, as a person would, then on the drawn lead. It starts, in the starting look
+    // a woken session has; the start asked is the lead's, for that project; and then it opens.
+    await open('nolead');
+    await flag('scratch');
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    const tapLead = (p) => b.evaluate(async (x) => {
+      document.querySelector(`.sea-world a.fboat[data-project="${x}"][data-session="master"]`)?.click();
+      await new Promise(r => setTimeout(r, 150));
+      const a = document.querySelector(`.sea-world a.fboat[data-project="${x}"][data-session="master"]`);
+      return a ? ([...a.classList].find(k => k.startsWith('lk-')) || 'no look') : 'gone';
+    }, p);
+    is(`${size}: a tap on a drawn lead starts it, in the look a session starting has`, 'lk-work', await tapLead('scratch'));
+    is(`${size}: ...then opens it`, '#/p/scratch/s/master', await until(() => location.hash === '#/p/scratch/s/master' && location.hash, 8000));
+    is(`${size}: ...having asked the project page's start for that project, and no wake`, ['fleet_lead_start scratch'], await verbs());
+    // On a paired machine the same: the start is by the project's name, which the other machine
+    // looks up (web/src/lead.js), and the session opened is that machine's.
+    await open('paired');
+    is(`${size}: a paired machine's fleet with no session has its lead drawn too`, 'master big',
+       await b.evaluate(() => [...document.querySelectorAll('.sea-world a.fboat[data-project="billing-svc@vm"]')].map(a => `${a.dataset.session}${a.classList.contains('big') ? ' big' : ''}`).join(', ') || 'no boat'));
+    await flag('billing-svc@vm');
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    await tapLead('billing-svc@vm');
+    is(`${size}: ...and a tap starts it there, by name, and opens it`, `#/p/billing-svc%40vm/s/master fleet_lead_start billing-svc@vm`,
+       `${await until(() => /\/s\//.test(location.hash) && location.hash, 8000)} ${(await verbs()).join(', ')}`);
+    // A start that fails says why in the wake's own sheet, over the whole screen, and its "Try
+    // again" starts the lead again. A retry that woke instead would wake a session that is not
+    // there: the fixture's wake says yes to anything, so that retry would open the session.
+    await open('leadfail');
+    await flag('scratch');
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    await tapLead('scratch');
+    const sheetAt = () => until(() => {
+      const d = [...document.querySelectorAll('[role=dialog]')].find(n => /master/.test(n.textContent) && /grid-empty/.test(n.textContent));
+      const r = d?.closest('.scrim')?.getBoundingClientRect();
+      return r && `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+    }, 6000);
+    is(`${size}: a drawn lead whose start fails says why in a sheet over the whole screen`, screen, await sheetAt());
+    await b.evaluate(() => { [...document.querySelectorAll('[role=dialog] button')].find(n => /try again/i.test(n.textContent))?.click(); return null; });
+    await sleep(300);
+    is(`${size}: ...and its "Try again" starts it again, not a wake`, `${screen} #/ none`,
+       `${await sheetAt()} ${await b.evaluate(() => location.hash)} ${(await verbs()).join(', ') || 'none'}`);
 
     // ── a wake that fails says why, over the whole screen too ─────────────────────────────────
     // A sleeping boat wakes before it opens (wake.jsx), and one whose wake fails says why in a
