@@ -317,6 +317,43 @@ run something when it loads. The routes that change a switch, answer a box or co
 a request from a ghost. And if the hook fails in any way, or fleet-serve does not answer it, the
 call does not run.
 
+**Use this computer** is the owner's one switch that asks about nothing. It is off for every ghost,
+and only the owner turns it on, one ghost at a time (the route refuses a ghost). On, only the
+owner's own confirmed rules still hold a call; what a switch, or "it could not check", would have
+held runs, and each is one audit row in words, never the command line. Two things it never
+loosens: everything in the paragraph above is still refused, and so are a ghost's own clicks, keys
+and screenshots.
+
+**A ghost's own clicks, keys and screenshots are refused, on every OS, whatever the switches say.**
+Seen on the first Windows PC: a ghost with Use this computer on, whose screen tools had not loaded
+yet, wrote a screenshot script and a click script and ran them with `powershell.exe`, and its keys
+went to whatever window was in front. Everything Use the screen promises (the banner, the stop when
+the person moves, the target read before a press, the hold on what issues or deletes) lives in the
+screen tools, and a script of the ghost's own skips all of it. So it is refused the way the guard's
+own files are, never a box, Use this computer included (`lib/ghost-guard.mjs`, THE ACCOUNT'S OWN
+HANDS):
+
+| Refused | How the guard sees it |
+|---|---|
+| A program whose only job is input or capture | by its name, in any folder: `xdotool`, `ydotool`, `wtype`, `xte`, `dotool`, `scrot`, `grim`, `maim`, `import`, `gnome-screenshot`, `spectacle`, `flameshot`, `cliclick`, `screencapture`, `nircmd`, AutoHotkey, AutoIt |
+| The marks of it, in what a program is handed | Windows: `SendInput`, `keybd_event`, `mouse_event`, `SetCursorPos`, `SendKeys`/`SendWait`, the Forms cursor, `CopyFromScreen`, `PrintWindow`, `BitBlt`, UI Automation's `InvokePattern` and `ValuePattern.SetValue`, WScript.Shell's `AppActivate`; macOS: System Events' `keystroke`, `key code` and `click`, Quartz's event posts and screen grabs; Linux: the programs above, XTest, `/dev/uinput`; from Python or Node: `pyautogui`, `pynput`, `ImageGrab`, `robotjs`, nut-js |
+| The script file a program runs | read when the call is checked, PowerShell's UTF-16 included, and the scripts it names in turn: `powershell.exe -File click.ps1`, `cscript say.vbs`, `cmd.exe /c run` (finding `run.bat`), `osascript paste.applescript`, `sh grab.sh`, `./grab.sh`, `python3 shot.py`. A Windows path is read where WSL mounts it, and `\\wsl.localhost\<distro>\…` as this machine's own |
+| The script being made | a Write or an Edit that adds a mark, a heredoc or an `echo` into a file that carries one, and any AutoHotkey or AutoIt file |
+
+The ghost is told "Ghostfleet never lets you click, type or take a screenshot with a script or a
+program of your own (CopyFromScreen in shot.ps1). Another program's window is worked only with the
+screen tools … Use the screen must be on; ask the owner.", and the audit row reads "refused, its
+own clicks or keys: …".
+
+**What the guard cannot read is still asked, even with Use this computer on**, when a Windows
+program or a script host (`powershell`, `pwsh`, `cmd`, `wscript`, `cscript`, `mshta`, `rundll32`,
+`osascript`) is handed it: `-EncodedCommand` in any of its short forms, `Invoke-Expression` or
+`iex`, a script block it builds or a command it decodes, a command named by a variable (`& $x`,
+`%X%`), a script it downloads or reads from a pipe, a script file it cannot open (not written yet,
+or on a share it cannot see). Every other Windows program runs as before (`notepad.exe`,
+`powershell.exe Get-Date`): an `.exe` as such is not held, and a Python or Node script the guard
+cannot read is an unreadable call like any other.
+
 ## Use the screen
 
 A ghost on a Windows PC can work a desktop app the way a person does: it looks at the screen, reads
@@ -332,6 +369,12 @@ another: the route refuses a request from a ghost, and the guard refuses `fleet-
 ghost's command. It works only while **Use this computer** is on too, and each switch is an audit
 row. On, the ghost has its screen tools from its next start; off, every call is refused at once,
 whatever its session has loaded.
+
+**Only through these tools.** A click, a key or a screenshot of the ghost's own, by a script or a
+program, is refused on every machine (Ask me first, above), so a ghost whose screen tools are not
+loaded yet asks instead of reaching for PowerShell; its CLAUDE.md says so in one line, whatever
+its switches. The tools' own Windows half (`lib/screen/GhostScreen.cs`) is started by the screen's
+MCP server (`mcp/ghost-screen.mjs`), never by a call of the ghost's, so the guard never sees it.
 
 **It can be turned on only where it can work.** The machine says so: Windows itself, or a WSL that
 can start Windows PowerShell. On a Mac, a Linux box or a container, and in a WSL with interop off,

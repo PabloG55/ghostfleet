@@ -69,7 +69,8 @@ const ctx = contextOf({ dir: DIR, home: path.dirname(DIR), cwd: typeof call.cwd 
 // Read here first only to spare the round trip; a guard this cannot read is every switch on.
 const first = decide(call.tool_name, call.tool_input, meta ? meta.guard : null, ctx);
 if (first.verdict === 'allow') process.exit(0);
-if (first.verdict === 'deny') out(`This would change what keeps you safe (${first.protected}), so it is never allowed. ${NOTHING_RAN} Do not try it another way; tell the owner in one line what you wanted to do.`);
+// Refused here, never asked: the guard's own files, and a click or a key of the ghost's own (decide).
+if (first.verdict === 'deny') out(first.reason);
 if (!port) out(`Ghostfleet could not reach the owner to ask (fleet-serve is not set up here), so this did not run. ${NOTHING_RAN}`);
 const by = process.env.CLAUDE_FLEET_SOCK && process.env.CLAUDE_FLEET_SLOT ? { sock: process.env.CLAUDE_FLEET_SOCK, slot: process.env.CLAUDE_FLEET_SLOT } : undefined;
 const r = await post(port, { dir: DIR, tool_name: call.tool_name, tool_input: call.tool_input ?? {}, cwd: ctx.cwd, by });
