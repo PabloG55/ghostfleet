@@ -873,9 +873,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       B('powershell.exe -File hands/now.ps1 hands/session.jsonl')];
     const DOCS = [['Write', { file_path: path.join(GH, AM, 'docs', 'PLAY_CONSOLE_AUTOMATION.md'), content: '# Play Console\n\nThe old way drove the browser with cliclick c:640,400; the screen tools replace it.\n' }],
       ['Write', { file_path: path.join(HD, 'pr-body.md'), content: '## Why\n\nIt sent System Events keystrokes (keystroke "v" using command down) to the front window.\n' }],
-      B("cat > hands/FINDINGS.md <<'EOF'\n# Findings\n\ncliclick c:10,10 clicked whatever was under the pointer.\nEOF")];
+      B("cat > hands/FINDINGS.md <<'EOF'\n# Findings\n\ncliclick c:10,10 clicked whatever was under the pointer.\nEOF"),
+      // As it was really written: into a folder held in a variable, whose name says nothing until it runs.
+      B("S=hands; cat > $S/NOTES.md <<'EOF'\n# Notes\n\ncliclick c:10,10 clicked whatever was under the pointer.\nEOF")];
     const STILL = [B(PY('import pyautogui\npyautogui.click(10, 10)')), B("cat > hands/k.ps1 <<'EOF'\n[System.Windows.Forms.SendKeys]::SendWait(\"x\")\nEOF"),
-      ['Write', { file_path: path.join(HD, 'tap'), content: '#!/bin/sh\nxdotool type hello\n' }]];
+      ['Write', { file_path: path.join(HD, 'tap'), content: '#!/bin/sh\nxdotool type hello\n' }], B("S=hands; cat > \"$S/tap.sh\" <<'EOF'\nxdotool type hello\nEOF")];
     const heldWhy = async (slug, tool, input) => { const r = call(slug, tool, input); const why = r === 'held' ? openHolds(slug).at(-1)?.acts?.map(a => a.reasons) : null; await sayNo(slug); return [r, why]; };
     const WIN = [B("powershell.exe -ExecutionPolicy Bypass -File 'hands\\shot.ps1'"), B('powershell.exe -File ./hands/click.ps1 -x 640 -y 400 -text hello'),
       B(`powershell.exe -File '${unc}'`), B(`powershell.exe -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("hello")'`),
@@ -908,8 +910,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        [[U, U, U], ['runs', 'runs', 'runs']], [off.plain, on.plain]);
     is('with it on, a data file after an interpreter\'s script is data: a transcript quoting a keystroke, handed to a heredoc script, to node and to powershell -File, runs',
        ['runs', 'runs', 'runs'], on.data);
-    is('with it on, a document that names a mark is written as before: a Write of two .md files and a heredoc into one run', ['runs', 'runs', 'runs'], on.docs);
-    is('...while the heredoc that is the script, a heredoc into a .ps1 and a file with a shebang are still refused', own(STILL.length), on.still);
+    is('with it on, a document that names a mark is written as before: a Write of two .md files, and a heredoc into one by its name and by a folder in a variable, run', ['runs', 'runs', 'runs', 'runs'], on.docs);
+    is('...while the heredoc that is the script, a heredoc into a .ps1 or a .sh (by name or in a variable folder) and a file with a shebang are still refused', own(STILL.length), on.still);
     fs.rmSync(HD, { recursive: true, force: true });
     await switchesTo([]);
   }
