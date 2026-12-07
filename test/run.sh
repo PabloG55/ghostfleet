@@ -614,7 +614,12 @@ SV_BEFORE=" $(pgrep -f 'fleet-serve' 2>/dev/null | tr '\n' ' ')"
 #   A build that fails is ONE red row, named, here — not a scatter of red rows about whatever
 # read the file it did not write. It is never a skip: every group after it would be testing a
 # client that does not exist. CI builds before this (suite-shard.yml), so there it is a no-op.
-if [ -f "$ROOT/web/src/phone.jsx" ] && [ -f "$ROOT/lib/client-build.mjs" ]; then
+#   The guard names the build's library and NOT the client's entry. A revision from before the
+# build left git has no library, and runs as it always did. And test/helpers/affected.mjs reads
+# a preamble line that spells a file from $ROOT as something every group runs: naming
+# web/src/phone.jsx here made its imports, which are the whole client, machinery, and every
+# client change ran the whole suite. The groups that load the client reach it through builtOf there.
+if [ -f "$ROOT/lib/client-build.mjs" ]; then
   if ! cf_client="$(node "$ROOT/lib/client-build.mjs" --fresh "$ROOT" 2>&1)"; then
     printf '%sthe phone client is not current (%s): building it%s\n' "$D" "$cf_client" "$N"
     if ! cf_client="$(cd "$ROOT" && node scripts/build-client.mjs 2>&1)"; then

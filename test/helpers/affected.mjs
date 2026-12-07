@@ -87,7 +87,33 @@ export const FULL = [
   ['package.json', "the package's dependencies"],
   ['pnpm-lock.yaml', "the package's dependencies"],
   ['vite.config.mjs', "the client's build, which every browser group loads"],
+  ['scripts/build-client.mjs', "the client's build, which every browser group loads"],
 ];
+// THE BUILT CLIENT: what lib/client-build.mjs writes and git does not hold. A group that serves,
+// loads or precaches web/phone.js reads it all the same, so each output stands in the map as what
+// it is made of (see withBuilt). When the build was committed, every client change brought a
+// rebuilt phone.js and a re-pinned sw.js into its diff, and those two were what reached the groups
+// that load the page; without them a change to web/src/adapter.js reached none.
+//   READ FROM THE TREE'S lib/client-build.mjs, NEVER SPELLED HERE. run.sh's preamble runs this
+// file, and a path it names is one every group runs: a table of the client's sources written
+// here made every client change the whole suite. `check` holds the reading to the module's own
+// exports, so a rename there cannot leave this reading nothing.
+export function builtOf(files) {
+  const src = files.get('lib/client-build.mjs');
+  if (src == null) return [];                                // a revision from before the build left git
+  const str = (n) => (new RegExp(`^export const ${n} = '([^']+)';`, 'm').exec(src) || [])[1];
+  const arr = (n) => { const m = new RegExp(`^export const ${n} = \\[([^\\]]*)\\];`, 'm').exec(src); return m && [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]); };
+  const entry = str('ENTRY'), worker = str('SW_SOURCE'), bundles = arr('VITE_OUTPUTS');
+  if (!entry || !worker || !bundles) return null;
+  const at = (f) => `web/${f}`;
+  const served = path.posix.basename(worker);
+  // What the bundle names when it runs is what its entry names as a sibling output ('./sw.js').
+  const named = [...bundles, served].filter((o) => new RegExp(`['"]\\./${o.replace(/\./g, '\\.')}['"]`).test(files.get(at(entry)) || ''));
+  return [
+    ...bundles.map((o) => [at(o), [at(entry), ...named.filter((n) => n !== o).map(at)]]),
+    [at(served), [at(worker)], at(worker)],                  // the worker: its source, read from web/
+  ];
+}
 // A changed file reached by this share of the groups or more runs everything.
 export const WIDE_FRACTION = 0.5;
 // Prose: when nothing but the sweeps reads it, the smoke set is its whole test.
@@ -378,7 +404,24 @@ export class Index {
 // ── the suite ────────────────────────────────────────────────────────────────
 // run.sh as groups, each with the files it exercises. An old run.sh (replay) may predate the
 // epilogue marker; its last group then runs to the end of the file.
+// The tree as a group reads it: plus each built file the tree does not hold (see builtOf). Its
+// text names the files it is made of, as imports, so each is a strong edge and a group that
+// reaches the output reaches them and what they import. The worker is its source with one line
+// stamped, so it is that source's text, read from web/ where it is served: there its precache
+// list's './api.js' is web/api.js, and from web/src/ it named nothing at all.
+export function withBuilt(files) {
+  const built = builtOf(files) || [];
+  if (!built.length) return files;
+  const out = new Map(files);
+  for (const [f, from, as] of built) {
+    if (out.has(f)) continue;
+    out.set(f, `${as ? `${files.get(as) || ''}\n` : ''}${from.map((p) => `import '${p}';`).join('\n')}\n`);
+  }
+  return out;
+}
+
 export function analyse(files) {
+  files = withBuilt(files);
   let text = files.get(SUITE);
   if (text == null) die(`${SUITE} is not in this tree`);
   if (!/^# ── epilogue/m.test(text)) text += '\n# ── epilogue (none in this revision)\n';
@@ -630,6 +673,24 @@ function main([cmd, ...args]) {
       if (c !== 1) bad.push(`the smoke set names "${nm}", which is ${c ? `${c} groups` : 'no group'}`);
     }
     for (const [p] of FULL) if (!(p.endsWith('/') ? [...a.idx.paths].some((f) => f.startsWith(p)) : a.idx.paths.has(p))) bad.push(`FULL names ${p}, which is not in the tree`);
+    // The built client as read (builtOf) is what the build writes, all of it, and is made of
+    // files the tree holds; the outputs themselves the tree must not hold.
+    const tree = readTree();
+    const built = builtOf(tree);
+    const wrote = spawnSync(process.execPath, ['--input-type=module', '-e', "import('./lib/client-build.mjs').then((m) => console.log(m.OUTPUTS.map((f) => 'web/' + f).join(' ')))"], { cwd: ROOT, encoding: 'utf8' });
+    const outs = wrote.status === 0 ? wrote.stdout.trim().split(/\s+/).filter(Boolean) : null;
+    if (built === null) bad.push('lib/client-build.mjs no longer reads as ENTRY, SW_SOURCE and VITE_OUTPUTS: builtOf reads it, and now reads nothing');
+    else if (tree.has('lib/client-build.mjs')) {
+      if (!outs) bad.push(`lib/client-build.mjs did not say what it writes: ${String(wrote.stderr || '').trim().split('\n')[0]}`);
+      else {
+        for (const f of outs) if (!built.some(([o]) => o === f)) bad.push(`the build writes ${f}, which builtOf does not read`);
+        for (const [o] of built) if (!outs.includes(o)) bad.push(`builtOf reads ${o}, which the build does not write`);
+      }
+      for (const [o, from] of built) {
+        if (tree.has(o)) bad.push(`${o} is built, and git holds it or does not ignore it: a built file is never committed`);
+        for (const p of from) if (!tree.has(p) && !built.some(([x]) => x === p)) bad.push(`builtOf says ${o} is made of ${p}, which is not in the tree`);
+      }
+    }
     const smoke = smokeOf(a).map((k) => a.groups[k]);
     const mac = readTimes(path.join(ROOT, 'test', 'shard-times.macos.tsv'));
     const w = weigh(smoke, mac);
