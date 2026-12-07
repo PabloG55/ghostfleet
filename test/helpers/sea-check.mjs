@@ -610,11 +610,35 @@ try {
     // Two pictures of the sea a moment apart: idle they differ (the water, the boats), and under
     // reduced motion or with the page hidden they are the same picture. Asked of the pixels, not of
     // the animations' list, so a moving thing that is no CSS animation is caught too.
-    const frames = async (ms = 2000) => {
+    // A STILL PICTURE THAT IS NOT ONE SAYS WHERE IT CHANGED, and what is drawn there. "frames drawn"
+    // alone came back twice from one runner and never from a desk that ran the same rows, with no
+    // picture kept by either: nothing to tell a light that blinked from a boat that came in late,
+    // or a camera that moved. So the two frames are compared in the page, and the row names the
+    // box the change fills, how many pixels, and the elements at its centre.
+    const changed = (a0, a1, r) => b.evaluate(async (p0, p1, rr) => {
+      const img = async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode(); return i; };
+      const [i0, i1] = [await img(p0), await img(p1)];
+      const w = i0.width, h = i0.height, k = w / rr.width;
+      const px = (i) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, w, h).data; };
+      const d0 = px(i0), d1 = px(i1);
+      let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4;
+        if (d0[o] !== d1[o] || d0[o + 1] !== d1[o + 1] || d0[o + 2] !== d1[o + 2]) { n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      }
+      if (!n) return ' (the same pixels in different bytes)';
+      const L = Math.round(rr.x + x0 / k), T = Math.round(rr.y + y0 / k), W = Math.round((x1 - x0 + 1) / k), H = Math.round((y1 - y0 + 1) / k);
+      const at = document.elementsFromPoint(L + W / 2, T + H / 2).slice(0, 4).map((e) => {
+        const a = e.closest('[data-project]');
+        return `${e.tagName.toLowerCase()}${[...e.classList].map(c => `.${c}`).join('')}${a ? `[${a.dataset.project}${a.dataset.session ? `/${a.dataset.session}` : ''}]` : ''}`;
+      });
+      return `: ${n} px in ${W}x${H} at ${L},${T}, under ${at.join(' < ') || 'nothing'}`;
+    }, a0, a1, r).catch(e => ` (the change could not be read: ${String(e && e.message || e).slice(0, 80)})`);
+    const frames = async (ms = 2000, say = false) => {
       const r = await b.evaluate(() => { const q = document.querySelector('.sea-stage').getBoundingClientRect(); return { x: q.left, y: q.top + 60, width: q.width, height: q.height - 60 }; });
       const shot = async () => (await b.call('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } })).data;
       const a0 = await shot(); await sleep(ms); const a1 = await shot();
-      return a0 === a1 ? 'one still frame' : 'frames drawn';
+      return a0 === a1 ? 'one still frame' : `frames drawn${say ? await changed(a0, a1, r) : ''}`;
     };
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await open();
@@ -627,11 +651,11 @@ try {
       return null;
     });
     await sleep(200);
-    is(`${size}: ...hidden, it draws none`, 'one still frame', await frames());
+    is(`${size}: ...hidden, it draws none`, 'one still frame', await frames(2000, true));
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await open();
     await sleep(300);
-    is(`${size}: ...and under reduced motion the water is one still picture`, 'one still frame', await frames());
+    is(`${size}: ...and under reduced motion the water is one still picture`, 'one still frame', await frames(2000, true));
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 
     // ── the camera's hand: a wheel zooms, a drag pans ────────────────────────────────────────
