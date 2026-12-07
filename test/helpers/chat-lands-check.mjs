@@ -701,7 +701,7 @@ const SCENARIOS = [
     is('arrives: the conversation there when the chat opened stands still', 0,
        await b.evaluate(() => document.querySelectorAll('.chat > .enter').length));
     await b.evaluate(() => {
-      const log = window.__arrive = { reply: 0, gone: 0, leaving: 0, rows: [] };
+      const log = window.__arrive = { reply: 0, turn: 0, gone: 0, leaving: 0, rows: [] };
       const t0 = performance.now();
       new MutationObserver(() => {
         const now = performance.now() - t0;
@@ -712,22 +712,35 @@ const SCENARIOS = [
           const next = r.nextElementSibling;
           if (next?.classList.contains('msg')) { const n = getComputedStyle(next); log.rows.push({ cls: next.className, anim: n.animationName, delay: n.animationDelay }); }
         }
+        if (!document.querySelector('.chat .thinking .sr') && !log.turn) log.turn = now || 1;
         if (document.querySelector('.chat .thinking.leaving') && !log.leaving) log.leaving = now || 1;
         if (!document.querySelector('.chat .thinking-ship') && !log.gone) log.gone = now || 1;
       }).observe(document.querySelector('.chat'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
       return null;
     });
+    // CHAT_LANDS_SLOW_CARD=<ms>: from here on every read but the transcript's answers that much late,
+    // the card's (the one that says the turn is over) among them, as on a runner slow at them.
+    if (+process.env.CHAT_LANDS_SLOW_CARD) st.slowAll = +process.env.CHAT_LANDS_SLOW_CARD;
     st.cardStatus = 'ready';
     say(REPLY); say('Both legs of CI ran the new rows red first, then green.');
     is('arrives: the answer appears', true, !!(await until(() => has('ran the new rows red first'), 9000)));
-    await sleep(800);
+    // THE SHIP GOES WHEN THE TURN IS READ AS OVER, and that is the card's read (the project's grid,
+    // every 3 s), not the transcript's that brought the answer. Answer first, the ship rightly stays
+    // until that read. The rows used to look 800 ms after the answer, which only held when the two
+    // reads fell close together: a runner slow at the card's read had the ship still up and not yet
+    // sailing, both rows red, every time (CHAT_LANDS_SLOW_CARD=1200). So they wait for it to go,
+    // bounded by a card beat and the ship's own longest wait (4 s) with room, and then for the
+    // sailing to end; either running out says what was drawn.
+    const left = await until(() => b.evaluate(() => (window.__arrive.leaving || window.__arrive.gone ? true : null)), 9000);
+    const sailed = left && await until(() => b.evaluate(() => !document.querySelector('.chat .thinking-ship')), 3000);
     const log = await b.evaluate(() => window.__arrive);
+    const still = `the ship still up 9 s after the answer, the turn ${log.turn ? `drawn as over ${Math.round(log.turn - log.reply)} ms after it` : 'never drawn as over'}`;
     is('arrives: the answer comes in as an arrival', true, /\benter\b/.test(log.rows[0]?.cls || ''));
     is('arrives: ...moving', 'ai-in', log.rows[0]?.anim);
     is('arrives: ...and the message with it a step behind', ['ai-in', '0.04s'], [log.rows[1]?.anim, log.rows[1]?.delay]);
     is('arrives: the ship is still there when the answer comes', true, !!log.reply && (!log.gone || log.gone >= log.reply));
-    is('arrives: ...and sails off rather than vanishing', true, !!log.leaving);
-    is('arrives: ...and is gone once it has', false, await b.evaluate(() => !!document.querySelector('.chat .thinking-ship')));
+    is('arrives: ...and sails off rather than vanishing', true, left ? !!log.leaving : still);
+    is('arrives: ...and is gone once it has', false, !left ? still : sailed ? false : 'still drawn 3 s after it began to sail');
     is('arrives: the chat is still at its end', true, await b.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollHeight - c.scrollTop - c.clientHeight < 2; }));
   }],
   // ...and when the turn is read as over BEFORE its answer comes, which is the usual order on a
