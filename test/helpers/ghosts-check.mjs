@@ -2360,9 +2360,12 @@ try {
         SG in sfile(), 'ghost-screen' in (mcpj().mcpServers || {}), await hereIs()]);
     const on = await sv('screen', { slug: SG, on: true });
     const srv = mcpj().mcpServers?.['ghost-screen'];
+    // This ghost is a stub with no session behind it, so there is nothing to restart: its next start
+    // reads the switch, and the words say only what else it needs (ghost-keeper-check has the
+    // restart of one that is up, on a real session).
     is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, the person\'s messages marked',
-       [200, true, smeta().created, true, ['--dir', sdir], true, true, true],
-       [on.status, /has its screen tools from its next start, and they work once Use this computer is on too$/.test(on.json.text || ''), sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), !!turnHook()]);
+       [200, [false, true], smeta().created, true, ['--dir', sdir], true, true, true],
+       [on.status, [on.json.restarting, /^Use the screen: on\. Its tools work once Use this computer is on too$/.test(on.json.text || '')], sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), !!turnHook()]);
     is('Use the screen: its CLAUDE.md says how to use the screen, and the guard hook stays',
        [true, true], [(read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen'), JSON.stringify(sset().hooks?.PreToolUse || []).includes('fleet-ghost-guard')]);
     // The real start (fleet-companion is this check's stand-in), under a profile of its own.

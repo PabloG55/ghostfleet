@@ -330,8 +330,20 @@ in WSL on the computer whose screen it uses.
 sheet first and takes a fresh passkey; off is at once. A ghost cannot turn it on, for itself or
 another: the route refuses a request from a ghost, and the guard refuses `fleet-ghost screen` in any
 ghost's command. It works only while **Use this computer** is on too, and each switch is an audit
-row. On, the ghost has its screen tools from its next start; off, every call is refused at once,
-whatever its session has loaded.
+row. Off, every call is refused at once, whatever its session has loaded.
+
+**A running ghost restarts on its own to load it, on the same chat.** Its screen tools are an MCP
+server, which Claude Code connects only when a session starts, and its CLAUDE.md is read only
+then too. So a ghost that is up when the switch changes is restarted by the keeper with
+`--resume`: the same conversation, and what it remembers stays. Turning it off restarts it the
+same way, to take the tools off its list. The restart waits until its turn is over, never
+mid-turn, and a message sent meanwhile is queued and delivered to the new session. The chat shows
+one line where the switch was changed: it will restart, it is restarting, then it restarted.
+Changing its name, its role or whether it is the principal restarts it the same way, because those
+are written in its CLAUDE.md. Settings the guard reads on every call do not restart it: **Use this
+computer**, the **Ask me first** switches, rules and allows. A ghost that is not running is not
+started for any of this: whatever starts it next reads the change. With the keeper off
+(`CLAUDE_FLEET_GHOSTS_KEEP=off`), nothing restarts it, and the change waits for its next start.
 
 **It can be turned on only where it can work.** The machine says so: Windows itself, or a WSL that
 can start Windows PowerShell. On a Mac, a Linux box or a container, and in a WSL with interop off,

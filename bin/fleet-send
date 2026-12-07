@@ -223,6 +223,20 @@ if command -v node >/dev/null 2>&1 && [ -f "$FLEET_ENV" ] \
   [ -n "$_dir" ] && FLEET_DIR="$_dir"
 fi
 QUEUE="$FLEET_DIR/$SOCK.$SESSION.queue"
+# ── A SESSION ABOUT TO BE RESTARTED ON ITS OWN CONVERSATION ──────────────────
+# lib/ghosts.mjs (keep, RESTART TO LOAD A CHANGE) restarts a ghost whose setting only a new
+# session can load: Use the screen's tools are an MCP server and CLAUDE.md is read once, at
+# startup. It waits for the turn to end, kills the session and starts it again with --resume,
+# and from the moment it asks until the new session is up it leaves <sock>.<slot>.reload. A
+# prompt sent meanwhile must reach the NEW session: typed into the old one, it is answered
+# without the change, or lost in the kill when it lands between the keeper's last idle look and
+# the kill. So it is queued, and --dequeue holds it, until the marker goes; the keeper drains the
+# queue once the new session is at its prompt.
+#   FRESH, OR IT IS NOT HONOURED. The keeper touches the marker every few seconds while it waits,
+# so one older than two minutes was left by a daemon that died mid-restart, and holding prompts
+# behind it would hold them forever. Then the prompt goes in as it would have before.
+RELOAD="$FLEET_DIR/$SOCK.$SESSION.reload"
+_reloading() { [ -f "$RELOAD" ] && [ -n "$(find "$RELOAD" -mmin -2 2>/dev/null)" ]; }
 
 # ── A SESSION THE FLEET PUT TO SLEEP ─────────────────────────────────────────
 # Has no process (bin/fleet-hibernate), so it fails the check below — and a send to it used
@@ -244,7 +258,9 @@ if [ "$MODE" != stranded ] && [ "$MODE" != discard ] \
     *) ASLEEP=1 ;;
   esac
 elif [ "$MODE" != stranded ] && [ "$MODE" != discard ]; then
-  tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null \
+  # Between the kill and the new session (RELOAD, above) there is no session for a moment, and
+  # a prompt sent then is queued for the one coming back, not refused.
+  tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null || { [ "$MODE" = send ] && _reloading; } \
     || { echo "fleet-send: no session '$SESSION' on $SOCK (try: fleet-list)" >&2; exit 1; }
 fi
 
@@ -687,6 +703,7 @@ _cx_queued() {
 if [ "$MODE" = probe ]; then
   if { [ "$QUEUEABLE" = 1 ] || [ "$_a" = codex ]; } && busy; then
     if [ "$MOD_STATE" = need-you ]; then echo need-you; else echo working; fi
+  elif [ "$QUEUEABLE" = 1 ] && _reloading; then echo working
   elif [ "$QUEUEABLE" = 1 ] && { [ -s "$QUEUE" ] || _mod_backlog; }; then echo backlog
   else echo idle
   fi
@@ -701,6 +718,7 @@ if [ "$MODE" = dequeue ]; then
   _qrecover || exit 3
   [ -s "$QUEUE" ] || { rm -f "$QUEUE"; exit 0; }
   busy && exit 3
+  _reloading && exit 3
   IFS= read -r _line < "$QUEUE"
   IFS=$'\x1f' read -r _q_at _q_rs _q_rss _q_rd _q_msg _q_kind _q_extra <<< "$_line"
   _body="$(_unb64 "${_q_msg:-}")"
@@ -924,6 +942,8 @@ _say_queued() {                        # $1 = the reason from _hold_why
   # fleet-serve keys on "behind a question", and every reader on "queued #N".
   if [ "$1" = need-you ]; then
     echo "fleet-send: → $SESSION (queued #$_n behind a question — it is waiting on an answer in its pane, and this runs as its own turn only once that is answered and the turn ends)"
+  elif [ "$1" = reloading ]; then
+    echo "fleet-send: → $SESSION (queued #$_n — it is restarting on the same conversation to load a change, and this runs as its own turn once it is back)"
   else
     echo "fleet-send: → $SESSION (queued #$_n — it is mid-turn; $1)"
   fi
@@ -939,12 +959,15 @@ _say_queued() {                        # $1 = the reason from _hold_why
 JOIN=0
 if [ "$MODE" = send ] && [ "$QUEUEABLE" = 1 ]; then
   _qlock || { echo "fleet-send: queue for '$SESSION' is locked — not sent (retry, or --now)" >&2; exit 1; }
-  if busy || [ -s "$QUEUE" ] || _mod_backlog; then
+  if busy || [ -s "$QUEUE" ] || _mod_backlog || _reloading; then
     _why=""
-    if busy; then _why="$(_hold_why)"; [ -n "$_why" ] || JOIN=1; fi
+    # Never joined to a turn of the session that is about to go: that turn's answer is the
+    # last thing it says, and this is for the one that comes back.
+    if _reloading; then _why="reloading"
+    elif busy; then _why="$(_hold_why)"; [ -n "$_why" ] || JOIN=1; fi
     if [ "$JOIN" = 0 ]; then
       _enqueue
-      if busy || _mod_backlog; then
+      if busy || _mod_backlog || _reloading; then
         _say_queued "${_why:-it was busy when this arrived, so this runs as its own turn after that one ends}"
         exit 0
       fi

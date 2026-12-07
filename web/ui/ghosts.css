@@ -255,6 +255,12 @@
 .ghost-form .ghost-screen.is-shut .switch { opacity: .45; }
 .ghost-form .ghost-guard-lead > span { grid-area: 1 / 1; }
 .ghost-form .ghost-guard-lead > span[aria-hidden] { visibility: hidden; }
+/* A restart to load a change, in its chat (GhostChat): one line that says it will restart, is
+   restarting, then did. Its three wordings share one cell the same way and only one is seen, so the
+   line is the tallest's height at every width and its next state moves no message under it. */
+.ghost-chat .ghost-reload { display: grid; }
+.ghost-chat .ghost-reload > span { grid-area: 1 / 1; }
+.ghost-chat .ghost-reload > span[aria-hidden] { visibility: hidden; }
 .ghost-form .ghost-switches.is-covered .ghost-switch-row { cursor: default; }
 .ghost-form .ghost-switches.is-covered :is(.ghost-switch-text, .switch) { opacity: .45; }
 .ghost-form .ghost-switches { list-style: none; margin: 0; padding: 0; }
