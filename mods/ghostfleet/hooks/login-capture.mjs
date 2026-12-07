@@ -5,12 +5,10 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pendingLogin } from './login-shape.js';
-
-// A turn a connected app started sends its sign-in to the app (lib/connect-reauth.mjs). Loaded
-// by path from the checkout or runtime this mod lives in, and optional: a mod copied anywhere
-// else captures logins for the desk exactly as it did.
-let reauth = null;
-try { reauth = await import(new URL('../../../lib/connect-reauth.mjs', import.meta.url).href); } catch {}
+// A turn a connected app started sends its sign-in to the app. From this folder: it used to be
+// loaded from ../../../lib/ inside a try, so a mod anywhere but a checkout or the runtime lost
+// app sign-ins and said nothing.
+import { captureAppAuth } from './connect-reauth.js';
 
 export function captureLogin(input, env = process.env) {
   const dir = env.CLAUDE_FLEET_DIR || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude'), 'fleet');
@@ -19,7 +17,7 @@ export function captureLogin(input, env = process.env) {
   let rec;
   try { rec = JSON.parse(fs.readFileSync(path.join(dir, `${sid}.json`), 'utf8')); } catch { return null; }
   if (rec.nested_under) return null;
-  try { if (reauth && reauth.captureAppAuth(input, { dir, sock: rec.sock, slot: rec.slot, env })) return null; } catch {}
+  try { if (captureAppAuth(input, { dir, sock: rec.sock, slot: rec.slot, env })) return null; } catch {}
   const login = pendingLogin(input, { session_id: sid, session: rec.slot, sock: rec.sock, project: rec.project || rec.cwd || input.cwd });
   if (!login) return null;
   const store = path.join(dir, 'logins');

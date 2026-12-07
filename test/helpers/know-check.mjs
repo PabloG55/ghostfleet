@@ -715,7 +715,7 @@ const KEPT_SAMPLES = {
   credential: [`pass${'word'}=${R('hunter2', 14)}`, `to${'ken'}=${R('abc123', 18)}`, `client_sec${'ret'}=${R('def456', 18)}`, `GITHUB_TO${'KEN'}="${R('ghi789', 18)}"`, `{"api_${'key'}":"${R('jkl012', 18)}"}`, `https://example.test/cb?to${'ken'}=${R('mno345', 18)}&page=2`],
 };
 
-// THE ONE SHAPE THAT KEEPS MORE THAN A NAME (lib/connect-reauth.mjs, scrubCallback): an OAuth
+// THE ONE SHAPE THAT KEEPS MORE THAN A NAME (lib/secret-shape.mjs, scrubCallback): an OAuth
 // callback keeps its scheme, host and path, so the record still says a sign-in ran and where, and
 // every value of its query and fragment is replaced by `<redacted>`. Loopback with a `code`, loopback
 // with only a `state` (an error callback), and another host carrying BOTH. Each sample's values are

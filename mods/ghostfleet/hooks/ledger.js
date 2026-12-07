@@ -69,7 +69,9 @@
 //            is judged as any open item, but owed (on the band, the record, the note, the
 //            held list) only once it outlives that turn, or TURN_SCOPE_MS (see owed)
 
-import { scrubDeep } from '../../../lib/secret-scrub.mjs'
+// From this folder, never from lib/: a hooks module that imports a file outside the mod's folder
+// does not load, and then none of the mod runs (secret-shape.js says how that went).
+import { scrubDeep } from './secret-shape.js'
 export const LEDGER_VERSION = 1
 export const KEEP_ITEMS = 200                 // the file keeps the newest 200
 export const BAND_DAYS = 7                    // older than this drops off the band and the gate

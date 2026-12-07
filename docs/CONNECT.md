@@ -597,7 +597,7 @@ to the app, which signs in on the phone with one tap. The turn waits for it and 
    allow (the guard above decides). `<server>` is what sits between `mcp__` and the last `__`,
    so both spellings work: `mcp__acme_docs__authenticate` for a server set up on this machine,
    and `mcp__claude_ai_Acme_Docs__authenticate` for a claude.ai connector. The mod's PostToolUse
-   hook (`mods/ghostfleet/hooks/login-capture.mjs`, through `lib/connect-reauth.mjs`) reads the
+   hook (`mods/ghostfleet/hooks/login-capture.mjs`, through its copy of `lib/connect-reauth.mjs`) reads the
    authorize URL from the tool's result and puts the turn in `needs_auth`:
 
    ```json

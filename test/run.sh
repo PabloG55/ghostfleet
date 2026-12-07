@@ -6937,6 +6937,95 @@ else
   skip "the Claude Code mod" "jq or node missing"
 fi
 
+# ── the mod imports nothing from outside its own folder ──────────────────────
+# Claude Code loads a mod's hooks module only if every file it imports is inside the mod's
+# folder, and a mod that does not load runs NOTHING. One `import … from '../../../lib/…'` in the
+# ledger did that: every session started after the deploy had no hooks, no band and no state in
+# its status record, the sessions started before it kept theirs, and both CI legs stayed green
+# because the group above runs the mod's harness only where a claude is installed. So this
+# reads the files themselves, which works wherever node does (test/helpers/mod-imports.mjs).
+# Red on that ledger line, put back into a copy, and on the other spelling the mod had, a
+# `new URL('../../../lib/…', import.meta.url)` handed to import() in a command hook.
+group "the mod imports nothing from outside its own folder"
+if command -v node >/dev/null 2>&1; then
+  MI() { node "$ROOT/test/helpers/mod-imports.mjs" "$@" 2>&1; }
+  # what an offender is, without the line number: "<file> <how> '<spec>'"
+  mi_short() { sed -E 's/:[0-9]+: / /; s/ — .*//'; }
+  is "no file in the mod imports from outside it" "" "$(MI "$ROOT/mods/ghostfleet")"
+  # ...and it reads the imports it is there to read, or it is green by blindness.
+  [ "$(grep -cE $'^hooks/register\\.js:[0-9]+\tstatic\t\\./ledger\\.js$' <<< "$(MI --list "$ROOT/mods/ghostfleet")" || true)" -ge 1 ] \
+    && ok "...and it reads the hooks module's import of the ledger" \
+    || bad "...and it reads the hooks module's import of the ledger" "hooks/register.js static ./ledger.js" "$(MI --list "$ROOT/mods/ghostfleet" | head -5)"
+  MIT="$(mktemp -d "$TEST_RUNS.$$.modimp.XXXXXX")" && MIT="$(cd "${MIT:?}" && pwd -P)"
+  cp -R "$ROOT/mods/ghostfleet" "$MIT/a"
+  sed -i.bak "s|from './secret-shape.js'|from '../../../lib/secret-scrub.mjs'|" "$MIT/a/hooks/ledger.js" && rm -f "${MIT:?}/a/hooks/ledger.js.bak"
+  is "the ledger's import from lib/, put back, is red and named" \
+     "hooks/ledger.js static '../../../lib/secret-scrub.mjs'" "$(MI "$MIT/a" | mi_short)"
+  is "...and fails the sweep"                                   "1" "$(MI "$MIT/a" >/dev/null; echo $?)"
+  cp -R "$ROOT/mods/ghostfleet" "$MIT/b"
+  sed -i.bak "s|^import { captureAppAuth } from './connect-reauth.js';\$|try { reauth = await import(new URL('../../../lib/connect-reauth.mjs', import.meta.url).href); } catch {}|" \
+    "$MIT/b/hooks/login-capture.mjs" && rm -f "${MIT:?}/b/hooks/login-capture.mjs.bak"
+  is "...and so is login-capture's old import() of a URL into lib/" \
+     "hooks/login-capture.mjs url '../../../lib/connect-reauth.mjs'" "$(MI "$MIT/b" | mi_short)"
+  # Every spelling, both ways. What must NOT count is as much the point as what must: the mod
+  # has a `from "…"` in prose and an `ObjC.import('Cocoa')` inside a template, and a sweep that
+  # read those would be switched off by the first person it annoyed. The file sits in hooks/,
+  # so `../../` is what leaves the folder and `../hooks/` is a way back into it.
+  mkdir -p "$MIT/c/hooks"
+  printf '%s\n' \
+    "import a from '../../outside-a.js'" \
+    "import '../../outside-b.js'" \
+    "export * from '../../outside-c.js'" \
+    "export { d } from '../../outside-d.js'" \
+    "const e = await import('../../outside-e.js')" \
+    "const f = require('../../outside-f.js')" \
+    "const g = await import(new URL('../../outside-g.js', import.meta.url).href)" \
+    "const h = await import(where)" \
+    "import pkg from 'some-package'" \
+    "const tc = \`\${await import('../../outside-in-template-code.js')}\`" \
+    "// import x from '../../in-a-comment.js'" \
+    "/* require('../../in-a-block-comment.js') */" \
+    "const s = \"import x from '../../in-a-string.js'\"" \
+    "const t = \`import('../../in-template-text.js')\`" \
+    "const r = /from '..\\/..\\/in-a-regex.js'/" \
+    "ObjC.import('Cocoa')" \
+    "const m = import.meta.url" \
+    "import inside from './inside.js'" \
+    "import up from '../hooks/inside.js'" \
+    "import fs from 'node:fs'" \
+    "import path from 'path'" \
+    "import { x } from 'claude-code'" > "$MIT/c/hooks/spellings.js"
+  is "every spelling that leaves the folder is red, and nothing else" \
+     "$(printf '%s\n' "static '../../outside-a.js'" "static '../../outside-b.js'" "static '../../outside-c.js'" "static '../../outside-d.js'" \
+        "dynamic '../../outside-e.js'" "require '../../outside-f.js'" "url '../../outside-g.js'" "computed ''" "static 'some-package'" \
+        "dynamic '../../outside-in-template-code.js'")" \
+     "$(MI "$MIT/c" | mi_short | sed 's|^hooks/spellings.js ||')"
+  # What the mod needs from lib/ it keeps a COPY of, and a copy is a second answer waiting to
+  # happen. Each one names its source on a header line ("THIS FILE EXISTS TWICE, byte for byte:
+  # lib/<name>.mjs") and is found by that line, so the next copy is held to its source with no
+  # row of its own. lib/ does not import the mod's file instead: more than a dozen fixtures stage
+  # lib/ without mods/, and the memory's writer and the server stopped loading in them.
+  mod_copies() { grep -rlE 'THIS FILE EXISTS TWICE, byte for byte: lib/[a-z0-9-]+\.mjs' "$1" 2>/dev/null | sed "s|^$1/||" | sort; }
+  copy_drift() {   # <mod dir> <lib dir>: each copy that is not its source, as "<copy> lib/<source>"
+    local c s
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      s="$(grep -m1 -oE 'byte for byte: lib/[a-z0-9-]+\.mjs' "$1/$c" | sed 's|.*lib/||')"
+      cmp -s "$1/$c" "$2/$s" || echo "$c lib/$s"
+    done <<< "$(mod_copies "$1")"
+  }
+  is "each copy the mod keeps of a lib/ file is that file, byte for byte" "" "$(copy_drift "$ROOT/mods/ghostfleet" "$ROOT/lib")"
+  is "...and both copies are found by the line they carry" "hooks/connect-reauth.js hooks/secret-shape.js" \
+     "$(mod_copies "$ROOT/mods/ghostfleet" | tr '\n' ' ' | sed 's/ $//')"
+  cp -R "$ROOT/mods/ghostfleet" "$MIT/d"; printf '// edited here and not in lib/\n' >> "$MIT/d/hooks/secret-shape.js"
+  is "...a copy edited on its own is red, and named" "hooks/secret-shape.js lib/secret-shape.mjs" "$(copy_drift "$MIT/d" "$ROOT/lib")"
+  cp -R "$ROOT/lib" "$MIT/l"; printf '// edited here and not in the mod\n' >> "$MIT/l/connect-reauth.mjs"
+  is "...and so is a source edited without its copy" "hooks/connect-reauth.js lib/connect-reauth.mjs" "$(copy_drift "$ROOT/mods/ghostfleet" "$MIT/l")"
+  rm -rf "${MIT:?}"
+else
+  skip "the mod imports nothing from outside its own folder" "node missing"
+fi
+
 # ── the mod's guards and band: the parts that are plain functions ────────────
 # The mod's GUARDS section judges a merge with mods/ghostfleet/hooks/guard-shape.js and the
 # shell guard with hooks/fleet-guard.sh's merges_a_pr / changes_a_boundary. Two copies of a
