@@ -13,8 +13,9 @@
 # file edited by hand (or swapped for another version) goes red rather than shipping.
 #
 # To move to a new version: change a VERSION and its INTEGRITY below (npm view <pkg>@<v>
-# dist.integrity), run this script, paste the printed sha256 lines into FILES, and bump
-# web/sw.js's VERSION, because these are precached.
+# dist.integrity), run this script, and paste the printed sha256 lines into FILES. Nothing
+# else: these are precached, and the build stamps web/sw.js's VERSION from the bytes it
+# precaches, so new bytes are a new version on the next build.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WEB="$ROOT/web"

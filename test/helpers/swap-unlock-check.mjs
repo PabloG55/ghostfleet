@@ -116,7 +116,8 @@ proxy = http.createServer((req, res) => {
   const p = (req.url || '').split('?')[0];
   const auth = String(req.headers.authorization || '');
   const bearer = /^Bearer (.+)$/.exec(auth)?.[1] || '';
-  const row = { n: seen.length, method: req.method, path: p, bearer: bearer === 'null' ? '' : bearer, at: Date.now(), end: 0, status: 0, held: '' };
+  const row = { n: seen.length, method: req.method, path: p, bearer: bearer === 'null' ? '' : bearer, at: Date.now(), end: 0, status: 0, held: '',
+                doc: String(req.headers['x-gf-doc'] || '') };
   seen.push(row);
   const forward = () => {
     const up = http.request({ host: '127.0.0.1', port: PORT, method: req.method, path: req.url, headers: req.headers }, (ur) => {
@@ -130,7 +131,7 @@ proxy = http.createServer((req, res) => {
           // Only a 200 asked AFTER a bare read was held: the app polls the list every few seconds,
           // and one from before the reload proves nothing about the new page's session.
           if (hold.bare && hold.bare.first >= 0 && row.n > hold.bare.first && row.bearer && p === '/api/projects' && row.status === 200) hold.bare.open();
-          dbg(`px ${row.n} ${row.method} ${p} ${row.bearer ? 'T:' + row.bearer.slice(0, 6) : 'bare'} -> ${row.status}${row.held ? ' (held: ' + row.held + ')' : ''}`);
+          dbg(`px ${row.n} ${row.method} ${p} ${row.bearer ? 'T:' + row.bearer.slice(0, 6) : 'bare'} doc:${row.doc || '-'} -> ${row.status}${row.held ? ' (held: ' + row.held + ')' : ''}`);
         });
         // The token a passkey just minted, so its reads can be told from the next one's.
         if (p === '/api/auth/assert' && row.status === 200 && hold.minted && !hold.minted.token) {
@@ -206,6 +207,21 @@ const KEY = `gf.session:${PXBASE}`;
 await call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const ev = (k) => { try { window.__gfSwap(k); } catch {} };
   ev('doc');
+  // WHICH PAGE SENT IT. Every fetch this document makes carries its id, so the proxy can tell a
+  // read the relaunched page made from one the page it replaced made in the last moments before
+  // it went (see the relaunch rows). The client reads with fetch alone, and the worker sends no
+  // token, so an untagged row with a token is still counted, never excused.
+  const doc = Math.random().toString(36).slice(2, 10);
+  window.__gfDoc = doc;
+  const realFetch = window.fetch;
+  window.fetch = function (input, init) {
+    try {
+      const h = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+      h.set('x-gf-doc', doc);
+      init = { ...(init || {}), headers: h };
+    } catch {}
+    return realFetch.call(this, input, init);
+  };
   try { if (!localStorage.getItem('gf.cred:${PXBASE}')) localStorage.setItem('gf.cred:${PXBASE}', ${JSON.stringify(pb.credentialId)}); } catch {}
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => ev('cc'));
   // THE SHEET. The real assertion is made at once; with gf.test.holdSheet set (spent by the first
@@ -275,13 +291,29 @@ is('...for one assert', 1, A1);
 // ── 2. a kill and a relaunch starts locked (both directions: the fix keeps none of this open) ──
 await verified(false);                         // the automatic attempt is refused, so the lock stays up to be looked at
 {
-  const s0 = seen.length, a0 = asserts();
+  const s0 = seen.length, a0 = asserts(), t0 = Date.now();
+  const before = await evaluate(() => window.__gfDoc || '');
   await evaluate(() => { sessionStorage.clear(); return true; });
   await call('Page.reload', {});
   is('a kill and a relaunch starts at the lock', true, !!(await until(lockShown, 15000)));
   await sleep(800);
   is('...with no session kept', null, await stored());
-  is('...nothing read with a token', 0, seen.slice(s0).filter(r => r.bearer && r.status === 200).length);
+  if (DEBUG) {
+    dbg(`relaunch: s0=${s0}, the page before it doc:${before || '-'}, the page after it doc:${await evaluate(() => window.__gfDoc || '').catch(() => '?')}`);
+    for (const r of seen.slice(s0)) dbg(`relaunch ${r.n} +${r.at - t0}ms ${r.method} ${r.path} ${r.bearer ? 'T:' + r.bearer.slice(0, 6) : 'bare'} -> ${r.status} from ${!r.doc ? 'no page' : r.doc === before ? 'THE PAGE BEFORE' : 'the relaunched page'}`);
+    dbg(`relaunch: token reads answered 200: all ${seen.slice(s0).filter(r => r.bearer && r.status === 200).length}, the relaunched page's ${seen.slice(s0).filter(r => r.bearer && r.status === 200 && r.doc !== before).length}`);
+  }
+  // THE PAGE BEING KILLED IS STILL ALIVE when s0 is taken, unlocked, polling, its token in memory,
+  // and it stays alive until the reload commits. A read it sends in that window is answered 200 and
+  // lands in seen after s0, so counting every row read the dying page's last poll as the relaunched
+  // one's: want 0, got 1, once on a CI runner and in none of six runs on a desk at rest. The window
+  // is the round trips of the clear and the reload, 3 ms to the reload's first request here, wider
+  // on a busy runner. Held open on purpose for one poll it is exactly that: three token reads
+  // answered 200 after s0, every one of them from the page before, none from the relaunched one.
+  // So only the reads the page BEFORE did not send are counted (each fetch carries its page's id,
+  // see above), and a relaunched page that kept its token is still red, however fast or slow the
+  // machine: skipping the clear on purpose gave got 8, all of them the relaunched page's.
+  is('...nothing read with a token', 0, seen.slice(s0).filter(r => r.bearer && r.status === 200 && r.doc !== before).length);
   is('...and no assert', a0, asserts());
 }
 await verified(true);

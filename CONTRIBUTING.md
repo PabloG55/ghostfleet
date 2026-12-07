@@ -109,12 +109,16 @@ The client learns the switch **from the server**, never from a build flag: a fie
 payload it already polls (the way `jarvis_enabled` rides on `/api/projects`), or the 404.
 
 **5. Screens are Preact.** A screen for the feature is a Preact component under `web/src/`,
-built by vite (`vite.config.mjs`, `pnpm run build`) into the committed bundle.
+built by vite (`vite.config.mjs`, `pnpm run build`). The build's output is not committed:
+`cf-sync`, `prepublishOnly`, CI and `test/run.sh` all build it, so you change the source and
+the build happens on its own.
 [web/README.md, "A build step, for one screen"](web/README.md#a-build-step-for-one-screen)
 explains why the build exists and what it costs, and the seam comment at the top of
 `web/src/screens.jsx` says where Preact ends and `app.js` begins — read both before adding
-a screen. Any client change bumps `VERSION` in `web/sw.js` and re-pins its `CLIENT-HASH`
-line; the suite goes red and prints the hash to paste (`test/helpers/pwa-check.mjs`). An
+a screen. Nobody bumps a version for a client change any more: the build stamps the service
+worker's `VERSION` from the bytes it precaches (`web/src/sw.js` says why), so a change moves
+it and no change leaves it byte-identical. Never commit `web/phone.js`, `phone.css`,
+`preact.js` or `web/sw.js`; edit `web/src/sw.js` only to change the worker's own logic. An
 installed phone keeps running its old client until it is relaunched — `CLAUDE.md`,
 "Deploying a change".
 

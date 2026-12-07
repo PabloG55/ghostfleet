@@ -1,4 +1,5 @@
-// web/sw.js — enough offline to show the last state rather than a blank page.
+// web/src/sw.js — enough offline to show the last state rather than a blank page. The source:
+// what is served is web/sw.js, which the build writes from this file (see the next block).
 //
 // Two strategies, because the two kinds of request fail differently:
 //
@@ -12,6 +13,28 @@
 //     on a locked phone until the next version. What survives a launch now is the last project
 //     list, sealed under a key only a live session is given (web/src/listcache.js); what an open
 //     screen keeps while the network is gone is kept in memory (web/ui usePoll), and says so.
+
+// ── THE VERSION IS STAMPED BY THE BUILD, AND NOBODY BUMPS IT BY HAND ANY MORE ──────────
+// `const VERSION` below is a placeholder. scripts/build-client.mjs writes web/sw.js from this
+// file with the placeholder replaced by `ghostfleet-v` and the first 12 hex of a sha256 over
+// this file and the bytes of every other file in SHELL (lib/client-build.mjs stampOf). So:
+//   - a deploy whose client bytes changed ships a worker whose bytes changed, and a phone takes
+//     the new client exactly as it took a bumped one: install() fills a cache of a new name and
+//     activate() drops the old one;
+//   - a deploy that changed nothing ships identical bytes, and no phone refetches anything;
+//   - a change to this file's own logic edits this file, and the stamp moves with it.
+// WHY IT STOPPED BEING HAND-WRITTEN. Up to v168 every client change edited this line, re-pinned
+// a CLIENT-HASH comment, and committed the rebuilt phone.js, phone.css and preact.js. Any two
+// branches that touched the client therefore edited the same lines of the same files, and the
+// second to land always conflicted: a rebase, a rebuild, a re-pin and another CI round, 30 to
+// 70 minutes each, and two branches once took the same number within the hour. The build
+// already ran wherever the client leaves the repo (cf-sync, and prepublishOnly before a
+// publish), so the committed copies were a third build whose only product was the conflict.
+//   THE NAME IS NEW. `ghostfleet-v` + hex was never a name before (v1 to v168 were all digits),
+// so the first stamped deploy moves every phone off its v16x cache; push.js finds the cache by
+// that same prefix.
+// The history below is kept as history: what each hand-numbered version changed, and why a
+// version that did not move was a deploy that did not land.
 
 // BUMPED WHEN THE CLIENT CHANGES — v20 can send a photo: a camera beside the composer,
 // the original bytes up to the Mac, and the path it comes back with dropped into the box
@@ -81,10 +104,9 @@
 // still shows a fixture fleet with no way to enrol. That is indistinguishable from the fix
 // not working. A new name means install() refetches the shell and activate() drops the old
 // cache, so the next open runs the new code.
-// CLIENT-HASH: f4b02961beb3
-// ...pinned to the bytes of everything precached below (test/helpers/pwa-check.mjs). Change
-// any of them and the suite goes red with the hash to paste here — which is the moment to
-// bump VERSION, so the two can never drift apart again.
+// (A CLIENT-HASH comment sat here up to v168, pinned by the suite to the bytes of everything
+// precached, so that a client change could not ship without a bump. The stamp is that pin made
+// by the build instead of pasted by a person: it cannot drift, so there is nothing left to pin.)
 // v85 is one client for several machines: a project addressed `<name>@<host>` lives on a
 // paired fleet-serve, its tab and its row say which machine, a machine that does not answer
 // is a card saying since when, and the settings sheet lists the machines and unpairs one.
@@ -668,13 +690,16 @@
 // v165: a ghost that restarts on its own chat to load a change keeps its chat on screen and says so
 // in one line where it was asked for. A client on v164 shows the not-running box for those seconds
 // and no line; what it reads is the same.
+// v166: the first open after a deploy asks for Face ID once, not twice: a 401 clears the token only
+// if it is the one that request carried. A client on v165 can ask twice; the reads are the same.
 // v167 draws every fleet's lead on the sea, asleep where none runs, and a tap starts it; a v166 phone shows a bare flag saying 0.
 // v168 words the screen's new ask: a ghost that could not press something in the background asks
 // for the person's mouse and keyboard ("needs your mouse and keyboard for a few seconds in …", and
 // "press Ctrl+A in …" when it is only for a shortcut), and an Always on that reads "Use your mouse
 // and keyboard in <program>". A client on v167 words that hold as a click on something with no
 // name, and its reason as the bare key; the answers still work.
-const VERSION = 'ghostfleet-v168';
+// v169 and on: no number. The build replaces this line, and only this line, with the stamp.
+const VERSION = 'ghostfleet-unbuilt';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

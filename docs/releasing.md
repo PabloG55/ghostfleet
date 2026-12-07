@@ -111,7 +111,8 @@ cd <the checkout, parked on vx.y.z, clean>
 npm publish
 ```
 
-`prepublishOnly` runs `vite build` and the whole suite first, so this takes minutes. Then
+`prepublishOnly` builds the phone client (`scripts/build-client.mjs`, which also checks it and
+stamps its version) and runs the whole suite first, so this takes minutes. Then
 npm asks for a second factor, and **that step needs a real terminal**:
 
 - Run from an agent's shell or Claude Code's `!` prefix, there is no TTY, so npm prints
@@ -121,9 +122,10 @@ npm asks for a second factor, and **that step needs a real terminal**:
 - In a normal terminal window, npm opens the URL, waits while you approve, and uploads.
 - Or pass a code from an authenticator app: `npm publish --otp=123456` works anywhere.
 
-If the suite already passed on this exact tree and `git status` is still clean after the
-build (the committed build matched its source), `npm publish --ignore-scripts` skips
-re-running both.
+If the suite already passed on this exact tree, `npm publish --ignore-scripts` skips
+re-running both. It then ships whatever `web/` holds, and the built client is not in git, so
+check first that it is this tree's: `node lib/client-build.mjs --fresh . && node
+lib/client-build.mjs --check .` must both pass. If either fails, run `pnpm run build`.
 
 ## 7. Prove it is on npm
 

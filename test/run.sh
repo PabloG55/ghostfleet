@@ -271,17 +271,18 @@ skip()  { case "$GROUP" in *"$FILTER"*) ;; *) return 0 ;; esac
 # ── not applicable: the question does not arise for this ref ─────────────────
 # A THIRD ANSWER, because two were not enough and staging went red proving it. `skip`
 # says the MACHINE cannot run this. `bad` says the SUBJECT is wrong. sw-version on a push
-# to staging is neither: HEAD is already in staging, so "is this version ahead of
-# staging" has nothing to be right or wrong about. The rule above read a correct
+# to staging was neither (a check since retired, with the hand-written version it ordered):
+# HEAD is already in staging, so "is this version ahead of staging" has nothing to be right
+# or wrong about. The rule above read a correct
 # not-applicable as a hole, because the reason named no missing capability — and it was
 # right that it is not a missing capability, and wrong that it must therefore be a bug.
 #
 # WHAT STOPS THIS BEING THE OLD HOLE WEARING A NEW LABEL is not the word. It is that an
 # n/a must rest on a fact the SUBJECT CANNOT INFLUENCE, and that the check ordered ahead
-# of it still fires. For sw-version: whether HEAD is an ancestor of origin/staging is a
-# git fact, and nothing anyone writes in web/sw.js can change it — while an unreadable
-# VERSION is decided FIRST and fails, so a broken subject can never reach the n/a. That
-# ordering is the guarantee, so it is asserted in the helper rather than assumed here.
+# of it still fires. For sw-version it was: whether HEAD is an ancestor of origin/staging is
+# a git fact, and nothing anyone writes in web/sw.js can change it — while an unreadable
+# VERSION was decided FIRST and failed, so a broken subject could never reach the n/a. That
+# ordering was the guarantee, so the helper asserted it rather than assuming it here.
 #
 # It is not a pass: it never counts as one, and a run that is all n/a has proven nothing.
 # It is named at the end of the run, so a group that is not applicable every single time
@@ -601,6 +602,31 @@ sweep_orphan_serves "$ROOT"
 # What was already running before this run touched anything: the baseline the last group
 # measures against, so it can say "this run left nothing" without claiming anybody else's.
 SV_BEFORE=" $(pgrep -f 'fleet-serve' 2>/dev/null | tr '\n' ' ')"
+
+# ── the phone client is BUILT, so build it before anything reads it ──────────
+# web/phone.js, phone.css, preact.js and sw.js are the build's output and are not in git
+# (.gitignore says why). A fresh clone has none of them; a checkout that moved to another
+# branch has the last branch's. The groups that serve, parse, precache, gzip or pin the client
+# would read a missing file as a failure of whatever THEY test, or test the wrong client and
+# pass. So the preamble asks lib/client-build.mjs whether web/'s build is current (every output
+# present, no input newer than the oldest of them) and builds when it is not. HERE, because the
+# preamble is the one part every run keeps: a filter, a shard and a nested run alike.
+#   A build that fails is ONE red row, named, here — not a scatter of red rows about whatever
+# read the file it did not write. It is never a skip: every group after it would be testing a
+# client that does not exist. CI builds before this (suite-shard.yml), so there it is a no-op.
+#   The guard names the build's library and NOT the client's entry. A revision from before the
+# build left git has no library, and runs as it always did. And test/helpers/affected.mjs reads
+# a preamble line that spells a file from $ROOT as something every group runs: naming
+# web/src/phone.jsx here made its imports, which are the whole client, machinery, and every
+# client change ran the whole suite. The groups that load the client reach it through builtOf there.
+if [ -f "$ROOT/lib/client-build.mjs" ]; then
+  if ! cf_client="$(node "$ROOT/lib/client-build.mjs" --fresh "$ROOT" 2>&1)"; then
+    printf '%sthe phone client is not current (%s): building it%s\n' "$D" "$cf_client" "$N"
+    if ! cf_client="$(cd "$ROOT" && node scripts/build-client.mjs 2>&1)"; then
+      bad "the phone client builds before the groups that read it" "a build" "$(tail -4 <<< "$cf_client" | tr '\n' ' ')"
+    fi
+  fi
+fi
 
 # jsm <js regex> <file> — 1 if any line of the file matches, the JS dialect's answer to
 # `matches`. THE FILE'S, NOT ONE GROUP'S: it was defined in `pane detectors at stack width` and
@@ -11820,16 +11846,24 @@ if command -v npm >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   PKD="$(cd "$ROOT" && npm pack --dry-run --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{JSON.parse(s)[0].files.forEach(f=>console.log(f.path))}catch{}})')"
   is "npm reports a file list at all"   "1" "$([ -n "$PKD" ] && echo 1 || echo 0)"
   TRACKED="$(cd "$ROOT" && git ls-files)"
-  UNSWEPT=""
+  # THE ONE NAMED EXCEPTION: the phone client's build output, which is not in git (.gitignore
+  # says why) and must ship, because an npx install has no build step. Named from the build's
+  # own list rather than by a pattern, so anything else untracked under web/ is still caught;
+  # its content is swept like everything else by pack-sweep.
+  PK_BUILT=" $(cd "$ROOT" && node --input-type=module -e 'import("./lib/client-build.mjs").then(m => console.log(m.OUTPUTS.map(f => "web/" + f).join(" ")))' 2>/dev/null) "
+  UNSWEPT=""; PK_SHIPPED=""
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in package.json|README.md|LICENSE) continue ;; esac   # npm adds these itself
+    case "$PK_BUILT" in *" $f "*) PK_SHIPPED="$PK_SHIPPED $f"; continue ;; esac
     # A HERE-STRING, NOT A PIPE — see the pipefail/SIGPIPE note in CLAUDE.md. `grep -q`
     # exits on its first match, and under `set -o pipefail` the writer's EPIPE (141)
     # becomes the pipeline's status, so a MATCH reads as a failure.
     grep -qxF "$f" <<< "$TRACKED" || UNSWEPT="$UNSWEPT $f"
   done <<< "$PKD"
   is "...and every packed path is tracked" "" "${UNSWEPT# }"
+  is "...but the built client, which ships whole" "$(tr ' ' '\n' <<< "$PK_BUILT" | sed '/^$/d' | LC_ALL=C sort | paste -sd' ' -)" \
+     "$(tr ' ' '\n' <<< "$PK_SHIPPED" | sed '/^$/d' | LC_ALL=C sort | paste -sd' ' -)"
   # Both directions: the check must be able to SEE an untracked path, or it is green by
   # blindness — the exact shape this suite keeps finding elsewhere.
   UNSWEPT2=""
@@ -23286,6 +23320,24 @@ if sv_start web; then
 else
   skip "fleet-serve static" "server did not come up: $SV_WHY"
 fi
+# A web/ that carries the phone's SOURCE and no build: a clone run before anything built it. The
+# build is not in git, so this is a real state, and the page it serves cannot load its app.
+mkdir -p "$SV/web/src"; printf 'export function Root() {}\n' > "$SV/web/src/phone.jsx"
+if sv_start unbuilt; then
+  is "a source with no build: named at startup" "1" "$(grep -c 'client: NOT BUILT at' "$SV/log.unbuilt" || true)"
+  serve_stop
+else
+  skip "fleet-serve unbuilt-client notice" "server did not come up: $SV_WHY"
+fi
+printf 'export const x=1;\n' > "$SV/web/phone.js"
+if sv_start built; then
+  is "...and once it is built, the client is named" "1|0" \
+     "$(grep -c "client: $SV/web" "$SV/log.built" || true)|$(grep -c 'NOT BUILT' "$SV/log.built" || true)"
+  serve_stop
+else
+  skip "fleet-serve built-client notice" "server did not come up: $SV_WHY"
+fi
+rm -rf "${SV:?}/web/src" "${SV:?}/web/phone.js"
 # WEB IS IN THE LIST — asked as membership, not as the list's exact spelling. The first
 # version grepped for the whole line, so it went red the day `lib` was legitimately added
 # and reported it as "cf-sync no longer copies web", which is a false statement about a
@@ -23350,11 +23402,12 @@ chmod 700 "$CS/rt2/web" 2>/dev/null || true
 rm -rf "$CS"
 
 # ── cf-sync BUILDS the phone client, and a build it cannot do is not a sync ─────────────
-# web/ holds built output now (phone.js and phone.css, the phone's app, plus its preact.js
-# chunk). The output is committed, so a clone serves with no toolchain — but a SYNC is a
-# deploy, and copying the committed bytes after somebody edited web/src/ is the
-# repo-vs-runtime trap in the one disguise it has not worn before: `git status` clean, the
-# repo current, and only the runtime's copy of one screen behind.
+# web/ serves built output (phone.js and phone.css, the phone's app, its preact.js chunk, and
+# sw.js stamped with the client's version), and none of it is committed: a clone has no client
+# until something builds one, and cf-sync is where a deploy's is built. A SYNC is a deploy, and
+# staging anything but what web/src/ builds is the repo-vs-runtime trap in the one disguise it
+# has not worn before: `git status` clean, the repo current, and only the runtime's copy of one
+# screen behind.
 #
 # The rule is cf-sync's existing one, applied to a new way of failing: any non-zero means
 # the runtime must not be trusted, so a build that cannot run copies NOTHING. The tests
@@ -23412,12 +23465,14 @@ is "...and copied NOTHING"               "no"  "$([ -e "$CB/rt1/bin/thing" ] && 
 # failure fixture below. This row is about cf-sync reaching and completing its build branch,
 # not about vite — a real build would make it depend on a toolchain and turn a check into a
 # skip on exactly the machines that most need it.
-mkdir -p "$CB/good/node_modules"
-cp -R "$CB/src/bin" "$CB/src/web" "$CB/src/vite.config.mjs" "$CB/good/" 2>/dev/null
+mkdir -p "$CB/good/node_modules" "$CB/good/lib"
+cp -R "$CB/src/bin" "$CB/src/vite.config.mjs" "$CB/good/" 2>/dev/null
 printf '{"name":"x","private":true,"scripts":{"build":"exit 0"}}\n' > "$CB/good/package.json"
-# The committed build output, which a real clone has because this repo commits it — the
-# stub build cannot produce it, and the point of the last row is that cf-sync COPIED it.
-printf 'export const built=1;\n' > "$CB/good/web/phone.js"
+# WHAT THE STUB BUILD STANDS FOR: a real built client, this run's own (the preamble built it),
+# and the checker that came with it. cf-sync asks that checker of every client it stages, so a
+# stand-in phone.js would be refused — which is the next rows' point, not this one's.
+cp -R "$ROOT/web" "$CB/good/"
+cp "$ROOT/lib/client-build.mjs" "$CB/good/lib/"
 out_ok="$(CLAUDE_FLEET_HOME="$CB/rt3" "$ROOT/bin/cf-sync" "$CB/good" 2>&1)"; rc_ok=$?
 is "a buildable source builds and syncs"  "0"   "$rc_ok"
 is "...and says it is building"           "1"   "$([ "$(printf '%s' "$out_ok" | grep -c 'building the phone client')" -ge 1 ] && echo 1 || echo 0)"
@@ -23434,6 +23489,39 @@ _unbound=no; case "$out_ok" in *"unbound variable"*) _unbound=yes ;; esac
 is "...with no unbound-variable error"    "no"  "$_unbound"
 is "...and it really claims a sync"       "1"   "$(printf '%s' "$out_ok" | grep -c 'synced runtime' || true)"
 is "...and the client really landed"      "yes" "$([ -f "$CB/rt3/web/phone.js" ] && echo yes || echo no)"
+is "...and it names the client it staged" "$(sed -n "s/^const VERSION = '\(ghostfleet-v[0-9a-f]*\)';$/\1/p" "$ROOT/web/sw.js")" \
+   "$(sed -n 's/^  phone client: //p' <<< "$out_ok")"
+
+# ── ...and a build that SUCCEEDS without building is not a sync either ──────────────────
+# A build can exit 0 and emit nothing (CLAUDE.md), and the exit status is all the branch above
+# reads. So cf-sync asks lib/client-build.mjs of the tree before it copies a byte: the built files
+# carry the names web/src/ defines, and sw.js's stamp is the hash of what it precaches. Two ways
+# to fail that, each a stub build that exits 0: one empties phone.js the way the tree-shaken
+# build did, and one changes a precached byte after the stamp was taken. The tree the build
+# leaves is then not the tree a phone would be told it has.
+#   WATCHED GOING RED with the check block taken out of cf-sync: both "synced runtime".
+cb_hollow() {                     # <name> <build script> -> a "good" source whose build lies
+  mkdir -p "$CB/$1"
+  cp -R "$CB/good/bin" "$CB/good/web" "$CB/good/lib" "$CB/good/node_modules" "$CB/good/vite.config.mjs" "$CB/$1/"
+  printf '{"name":"x","private":true,"scripts":{"build":"%s"}}\n' "$2" > "$CB/$1/package.json"
+}
+cb_hollow empty  "node -e \\\"require('fs').writeFileSync('web/phone.js','')\\\""
+cb_hollow stale  "node -e \\\"require('fs').appendFileSync('web/phone.css','.x{}')\\\""
+for cbk in empty stale; do
+  out_cb="$(CLAUDE_FLEET_HOME="$CB/rt-$cbk" "$ROOT/bin/cf-sync" "$CB/$cbk" 2>&1)"; rc_cb=$?
+  case "$cbk" in empty) cbw='phone.js was built EMPTY'; cbn='an empty build' ;;
+                 stale) cbw='the bytes it precaches hash to'; cbn='a build changed after its stamp' ;; esac
+  is "$cbn that exits 0 is not a sync"      "yes" "$([ "$rc_cb" -ne 0 ] && echo yes || echo no)"
+  is "...and NEVER claims it synced"        "0"   "$(printf '%s' "$out_cb" | grep -c 'synced runtime' || true)"
+  is "...and says what failed its check"    "yes" "$(grep -qF "$cbw" <<< "$out_cb" && grep -qF 'NOT SYNCED' <<< "$out_cb" && echo yes || echo "no: $(tail -3 <<< "$out_cb" | tr '\n' ' ')")"
+  is "...and copied NOTHING"                "no"  "$([ -e "$CB/rt-$cbk/bin/thing" ] && echo yes || echo no)"
+done
+# And a client source with no checker beside it: nothing can say it is good, so it is not staged.
+mkdir -p "$CB/nochk"; cp -R "$CB/good/bin" "$CB/good/web" "$CB/nochk/"
+out_nc="$(CLAUDE_FLEET_HOME="$CB/rt-nochk" "$ROOT/bin/cf-sync" "$CB/nochk" 2>&1)"; rc_nc=$?
+is "a client with no checker is not staged" "yes|no" \
+   "$([ "$rc_nc" -ne 0 ] && echo yes || echo no)|$([ -e "$CB/rt-nochk/bin/thing" ] && echo yes || echo no)"
+is "...and says why"                       "yes" "$(grep -qF 'cannot check the phone client' <<< "$out_nc" && echo yes || echo no)"
 
 # ...and a build that RUNS and fails. Same refusal, reached down a different branch: this
 # one is npm's exit status rather than a missing directory, and it is the branch a real
@@ -27305,31 +27393,28 @@ if [ -d "$ROOT/web" ]; then
       && ok "$(basename "$f") is valid JSON" || bad "$(basename "$f") is valid JSON" "ok" "parse error"
   done
 
-  # ── the committed build is what the committed source builds to ────────────
-  # web/phone.js, web/preact.js and web/phone.css are vite's output and they are TRACKED — because
-  # package.json's `files` ships web/ and `npm pack` reads the working directory, so
-  # gitignoring them would put untracked files on the registry, which is the gap
-  # test/helpers/pack-sweep.mjs exists to close. Committed output buys a clone that serves
-  # with no toolchain and a CLIENT-HASH derivable from bytes in git; what it costs is a new
-  # way to be wrong that no other check here can see — edit web/src/, forget to build, and
-  # every guard in this file stays green over a screen nobody rebuilt. The pin cannot catch
-  # it (the output matches its own bytes), node --check cannot (it parses), and
-  # phone-check.mjs cannot (it runs the stale file perfectly).
+  # ── the build: it emits the app, and the version it stamps is its bytes ──────────────
+  # THE CLIENT IS NOT COMMITTED. web/phone.js, phone.css, preact.js and sw.js are built (cf-sync,
+  # prepublishOnly, CI, and this suite's preamble when they are missing or stale), so this no
+  # longer compares a committed copy with a rebuild. It asks what makes a build trustworthy, of
+  # a build made here, out of tree, by the real script (scripts/build-client.mjs --out):
+  #   - it emits exactly the client, carrying the names the SOURCE defines. A build can exit 0
+  #     having emitted nothing (CLAUDE.md), and everything downstream then passes on the wrong
+  #     thing. The names are read out of web/src/phone.jsx HERE, by grep, rather than asked of
+  #     lib/client-build.mjs, so the build's own check is not the only reader of its output;
+  #   - web/'s copy, the one every other group reads and the preamble built, is byte-identical
+  #     to that fresh build — "is what its source builds" in its new form: an input the
+  #     freshness check missed is a red row here, not a stale client tested in green;
+  #   - the stamp holds: lib/client-build.mjs --check, the question cf-sync asks before it
+  #     stages anything (the PWA group pins the stamp's formula independently).
+  # AND THE OTHER DIRECTION, because a check that cannot fail proves nothing. In a scratch copy
+  # of the tree the same script is handed an entry that emits nothing, and a client with one
+  # byte changed under its stamp, and must refuse each by name — and the refused build must
+  # leave web/ as it was, which is what lets cf-sync keep the last good client.
+  #   RETIRED HERE: the committed-build comparison (nothing is committed to compare) and
+  # sw-version, which held a branch's hand-written VERSION above staging's. Its whole subject
+  # was two branches taking the same number; a stamp is not chosen, so it cannot be taken twice.
   #
-  # So this rebuilds and compares bytes. Out of tree, into the run's own temp dir: building
-  # over web/ mid-suite would change files the groups above and below are reading.
-  #
-  # SKIPPED, NOT PASSED, WITHOUT THE TOOLCHAIN — and that is the honest half. CI installs
-  # no npm packages (the suite's promise is no dependencies and a couple of seconds), so in
-  # CI this says so out loud rather than reporting a check it did not make. The place it
-  # actually bites is a dev machine and .githooks/pre-push, which is where the source gets
-  # edited. Watched going red by editing one character of web/src/phone.jsx without
-  # rebuilding: "the committed build matches its source  want=identical  got=phone.js
-  # differs".
-  #   THE LIST IS THE BUILD'S, and it went stale once already. When the phone's entry moved
-  # from screens.jsx to phone.jsx this loop went on naming screens.js, and `cmp` against a
-  # file the build no longer emits says only "differs" — a statement about bytes, about a
-  # file that has no bytes. A file the build did not emit now says so in its own words.
   # THE MANAGER THIS REPO ACTUALLY USES, and the one the reader actually has. #4 moved the
   # repo to pnpm and deleted package-lock.json, and three lines here did not follow:
   #   - the gate asked for `npm`, so a machine with only pnpm skipped a check it could run
@@ -27364,33 +27449,85 @@ if [ -d "$ROOT/web" ]; then
       stale_install="node_modules was installed from a different lockfile — run: $PMB install"
     fi
   fi
+  WB="the build emits the client and its stamp holds"
   if [ ! -f "$ROOT/vite.config.mjs" ]; then
-    skip "the committed build matches its source" "no vite.config.mjs"
+    skip "$WB" "no vite.config.mjs"
   elif [ -z "$PMB" ]; then
-    skip "the committed build matches its source" "neither pnpm nor npm is installed"
+    skip "$WB" "neither pnpm nor npm is installed"
   elif [ ! -d "$ROOT/node_modules" ]; then
-    skip "the committed build matches its source" "no node_modules — run: $PMB install"
+    skip "$WB" "no node_modules — run: $PMB install"
   else
     BOUT="$(mktemp -d "$TEST_RUNS.$$.build.XXXXXX")"
-    # Only THIS row is gated on the lockfile: the probe below asks whether the config keeps
+    # Only THESE rows are gated on the lockfile: the probe below asks whether the config keeps
     # grid.js external, which any vite answers, so it goes on running.
     if [ -n "$stale_install" ]; then
-      skip "the committed build matches its source" "$stale_install"
-    elif ( cd "$ROOT" && "$PMB" exec vite build --outDir "$BOUT" ) > "$BOUT.log" 2>&1; then
+      skip "$WB" "$stale_install"
+    elif node "$ROOT/scripts/build-client.mjs" --out "$BOUT/out" > "$BOUT.log" 2>&1; then
+      ok "$WB"
+      is "...it emitted exactly the client" "phone.css phone.js preact.js sw.js" "$(cd "$BOUT/out" && ls | LC_ALL=C sort | paste -sd' ' -)"
+      # The names, read from the source: every top-level function of the entry, as a function.
+      wb_fns="$(sed -nE 's/^(export )?(async )?function ([A-Za-z_$][A-Za-z0-9_$]*) *\(.*/\3/p' "$ROOT/web/src/phone.jsx")"
+      wb_lost=""
+      for fn in $wb_fns; do grep -qF "function $fn(" "$BOUT/out/phone.js" || wb_lost="$wb_lost $fn"; done
+      is "...carrying every function web/src/phone.jsx defines ($(wc -w <<< "$wb_fns" | tr -d ' '))" "" "${wb_lost# }"
+      is "...and a source that defines some" "yes" "$([ -n "$wb_fns" ] && echo yes || echo no)"
       drift=""
-      for f in phone.js preact.js phone.css; do
-        if [ ! -f "$BOUT/$f" ]; then drift="$drift $f was not built"
-        elif ! cmp -s "$BOUT/$f" "$ROOT/web/$f"; then drift="$drift $f differs"; fi
+      for f in phone.js preact.js phone.css sw.js; do
+        if [ ! -f "$ROOT/web/$f" ]; then drift="$drift web/$f was never built"
+        elif ! cmp -s "$BOUT/out/$f" "$ROOT/web/$f"; then drift="$drift $f differs"; fi
       done
-      # Named the other way round too: a build that emitted a file web/ has never heard of
-      # is a config change nobody re-pinned, and it would otherwise read as "identical".
-      for f in "$BOUT"/*.js "$BOUT"/*.css; do
-        [ -e "$f" ] || continue
-        [ -f "$ROOT/web/$(basename "$f")" ] || drift="$drift $(basename "$f") is not committed"
-      done
-      is "the committed build matches its source" "identical" "${drift:-identical}"
+      is "web/ serves what its source builds" "identical" "${drift:-identical}"
+      # A PASS IS THE VERSION, not the exit status: the checker once exited 0 having run nothing
+      # (lib/client-build.mjs, isMain), and a row that read only `$?` passed with it.
+      wb_ver="$(sed -n "s/^const VERSION = '\(ghostfleet-v[0-9a-f]*\)';$/\1/p" "$ROOT/web/sw.js")"
+      is "...and its stamp is the hash of what it precaches" "${wb_ver:-(no stamp in web/sw.js)}" \
+         "$(node "$ROOT/lib/client-build.mjs" --check "$ROOT" 2>&1 | tr '\n' ' ' | sed 's/ *$//')"
+
+      # ── the other direction, in a scratch copy of the tree ──────────────────────────
+      # Only what the build reads: its script and checker, web/ (sources and built files), the
+      # library modules phone.jsx bundles, the brand stylesheet, the config. node_modules is a
+      # link to this checkout's, which is how a worktree has one anyway.
+      WT="$BOUT/tree"; mkdir -p "$WT"
+      cp -R "$ROOT/scripts" "$ROOT/lib" "$ROOT/web" "$ROOT/brand" "$ROOT/vite.config.mjs" "$ROOT/package.json" "$WT/"
+      ln -s "$(cd "$ROOT/node_modules" && pwd -P)" "$WT/node_modules"
+      wt_sum() { ( cd "$WT/web" && cksum phone.js phone.css preact.js sw.js ) 2>&1; }
+      wt_before="$(wt_sum)"
+      # An entry with nothing in it but an export: what the tree-shaken build looked like, and
+      # it exits 0 from vite with a file to show for it.
+      printf 'export const nothing = 1;\n' > "$WT/web/src/hollow.js"
+      cat > "$WT/hollow.config.mjs" <<HOLLOW
+import base from './vite.config.mjs';
+export default { ...base, build: { ...base.build, rollupOptions: { ...base.build.rollupOptions,
+  input: { phone: '$WT/web/src/hollow.js' } } } };
+HOLLOW
+      wt_out="$(cd "$WT" && node scripts/build-client.mjs --config "$WT/hollow.config.mjs" 2>&1)"; wt_rc=$?
+      is "a build that emits nothing is refused" "1" "$wt_rc"
+      is "...by name"                            "yes" "$(grep -qF 'phone.js lacks what web/src/phone.jsx defines' <<< "$wt_out" && grep -qF 'REFUSED' <<< "$wt_out" && echo yes || echo "no: $(tail -2 <<< "$wt_out" | tr '\n' ' ')")"
+      is "...and leaves web/ as it was"          "$wt_before" "$(wt_sum)"
+      # The stamp: unchanged bytes build to the same worker, byte for byte, and one byte moved
+      # in anything precached builds to a different one — the whole of how a phone is told.
+      wt_sw0="$(cksum < "$WT/web/sw.js")"
+      ( cd "$WT" && node scripts/build-client.mjs ) > "$BOUT/re.log" 2>&1
+      is "a rebuild with no change writes the same sw.js" "$wt_sw0" "$(cksum < "$WT/web/sw.js")"
+      printf '\n.probe-a-new-rule { color: inherit }\n' >> "$WT/web/ui/ui.css"
+      ( cd "$WT" && node scripts/build-client.mjs ) > "$BOUT/re2.log" 2>&1
+      is "...and a changed source writes a new one" "yes" "$([ "$(cksum < "$WT/web/sw.js")" != "$wt_sw0" ] && echo yes || echo "no: $(tail -1 "$BOUT/re2.log")")"
+      is "...that still holds"                     "$(sed -n "s/^const VERSION = '\(ghostfleet-v[0-9a-f]*\)';$/\1/p" "$WT/web/sw.js")" \
+         "$(node "$WT/lib/client-build.mjs" --check "$WT" 2>&1 | tr '\n' ' ' | sed 's/ *$//')"
+      # One byte under the stamp, after the build: what cf-sync must refuse to stage.
+      printf ' ' >> "$WT/web/phone.css"
+      wt_out="$(node "$WT/lib/client-build.mjs" --check "$WT" 2>&1)"; wt_rc=$?
+      is "a stamp that does not match its bytes is refused" "1" "$wt_rc"
+      is "...by name"                                       "yes" "$(grep -qF 'and the bytes it precaches hash to' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
+      # ...and through a SYMLINK to the tree, which is how it ran nothing at all: the checker
+      # compared its path as typed with its resolved path, they differed, and it exited 0
+      # silently. /tmp is a link on macOS and not on Linux, so the link is made here, for both.
+      ln -s "$WT" "$BOUT/tree-link"
+      wt_out="$(node "$BOUT/tree-link/lib/client-build.mjs" --check "$BOUT/tree-link" 2>&1)"; wt_rc=$?
+      is "...and refused through a symlinked path too" "1|yes" \
+         "$wt_rc|$(grep -qF 'and the bytes it precaches hash to' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
     else
-      bad "the committed build matches its source" "a build" "vite failed: $(tail -1 "$BOUT.log" 2>/dev/null)"
+      bad "$WB" "a build" "refused: $(tail -3 "$BOUT.log" 2>/dev/null | tr '\n' ' ')"
     fi
 
     # ── grid.js is imported, never copied — asked of an entry that would COPY it ────
@@ -27445,37 +27582,6 @@ CFG
     rm -rf "$PRB"
     rm -rf "$BOUT" "$BOUT.log"
   fi
-  # ── the version has to be ABOVE main's, not merely different ──────────────
-  # The pin above catches "changed the client, forgot to bump". It has no notion of ORDER,
-  # and order is what has bitten: #83 took v17, #81 was numbered v16 before it and merged
-  # after, so main went BACKWARDS and #84 existed only to undo that; then #86 was numbered
-  # v19 while #85 was also v19, caught by hand. Both leave a hash that matches its own
-  # bytes, so both are green here without this.
-  #   THIS ONE SKIPS ON STAGING, and that is not the same as passing: on staging, or on a
-  # branch that has already landed, there is nothing to be ahead of. It also skips in a clone
-  # with no origin/staging — but NOT in CI on a pull request, where the absence of the ref
-  # means the check silently did nothing in the one place it is the point. See the helper's
-  # header.
-  #   THE REF IS `origin/staging`, NOT `origin/main`, and the distinction became load-bearing
-  # the moment main stopped taking day-to-day merges. The question this asks is "has somebody
-  # else already taken this number", and after that split the answer lives on staging: main
-  # moves once per release, so comparing against it would leave every branch trivially above
-  # a months-old number while three of them raced for the same one — which is #87, the exact
-  # bug this exists to prevent, reintroduced by pointing the guard at a branch that stopped
-  # moving.
-  SWV="$(mktemp -d "$TEST_RUNS.$$.swv.XXXXXX")"
-  node "$ROOT/test/helpers/sw-version.mjs" > "$SWV/out" 2> "$SWV/err"
-  is "sw-version ran"                 "0" "$?"
-  is "...without complaining"         ""  "$(head -2 "$SWV/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # A floor, for the reason pwa-check documents: this file's whole job is one verdict, and
-  # a helper that died before reaching it emits a handful of rows and no mismatches.
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SWV/out")" -ge 20 ] && echo yes || echo "no: $(wc -l < "$SWV/out") rows")"
-  while IFS=$'\x1f' read -r name want got; do
-    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
-    if [ "$name" = '#NA' ];   then na   "$want" "$got"; continue; fi
-    is "$name" "$want" "$got"
-  done < "$SWV/out"
-  rm -rf "$SWV"
 else
   skip "phone client" "web/ not present"
 fi
@@ -32731,7 +32837,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
     const sizes = new Map(); accountEvents(['$AW/fleet'], sizes);
     fs.appendFileSync('$AW/fleet/accounts.notify', JSON.stringify({ at: 1, profile: 'work', event: 'exhausted', until: 1900000000, needs_login: [], workers: 'running' }) + '\n');
     const acc = pushPayload(accountEvents(['$AW/fleet'], sizes), 'anonymous').account;
-    const src = fs.readFileSync('$ROOT/web/sw.js', 'utf8'), i = src.indexOf('function accountText(');
+    const src = fs.readFileSync('$ROOT/web/src/sw.js', 'utf8'), i = src.indexOf('function accountText(');
     const accountText = new Function(src.slice(i, src.indexOf('\n}\n', i) + 2) + '; return accountText;')();
     const say = (w) => accountText({ event: 'exhausted', until: 1900000000, workers: w }).body.replace(/until [^—]*— /, '');
     console.log(acc.workers, '|', say('running'), '|', say('paused'), '|', say('mixed'));" 2>&1)"

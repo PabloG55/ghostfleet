@@ -6,3 +6,15 @@ node_modules
 # Laid beside a mod by Claude Code each time it loads one from a folder you own
 # (--plugin-dir), for the editor; the engine rewrites it, so it is never ours to commit.
 mods/*/tsconfig.json
+# THE PHONE CLIENT'S BUILD OUTPUT, built at deploy and never committed (scripts/build-client.mjs,
+# lib/client-build.mjs OUTPUTS). Committed, every PR that touched the client rewrote the same
+# generated files and the same VERSION line, so any two such PRs conflicted and the second paid
+# a rebase, a rebuild and another CI round. Anchored at the root ON PURPOSE: npm does not let a
+# ROOT ignore file take back what package.json's `files` names, so these still ship in the
+# package — a web/.gitignore would drop them from it.
+/web/phone.js
+/web/phone.css
+/web/preact.js
+/web/sw.js
+# Where the build assembles and checks the client before it replaces web/'s copy.
+/.client-build-*/

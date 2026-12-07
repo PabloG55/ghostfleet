@@ -337,15 +337,34 @@ if (typeof pushTextFn === 'function') {
 // A CACHE VERSION THAT DID NOT MOVE IS A DEPLOY THAT DID NOT LAND. The shell is served
 // CACHE-FIRST: a phone that already has the old version paints the old bundle on the first open
 // after a deploy and revalidates behind it, which is indistinguishable from the fix not working.
-// So the version is pinned to the client's own bytes: change any precached file and this goes red
-// with the hash to paste, and the moment you paste it is the moment you bump VERSION. Everything
-// precached from web/ counts EXCEPT sw.js itself, which contains the pin.
-const pinned = shell.filter(f => f !== 'sw.js' && exists(f)).sort();
-const clientHash = crypto.createHash('sha256')
-  .update(pinned.map(f => f + '\0' + fs.readFileSync(path.join(WEB, f))).join('\0'))
-  .digest('hex').slice(0, 12);
-const recorded = (/CLIENT-HASH:\s*([0-9a-f]{12})/.exec(SW) || [])[1] || '(none recorded)';
-is('the cache version is pinned to the client', clientHash, recorded);
+// So the version is the client's own bytes. Up to v165 that was a number a person bumped and a
+// CLIENT-HASH comment this file pinned to the bytes; now the build STAMPS it (scripts/build-client.mjs,
+// web/src/sw.js's header says why), and what is pinned here is the stamp. Recomputed below from
+// the bytes rather than asked of lib/client-build.mjs, so a fault in the build's hashing cannot
+// agree with itself: the build and this file are two readings of one rule, and they must match.
+//   THE RULE: the first 12 hex of a sha256 over 'sw.js\0', the worker's source, then for each
+// other precached file in name order '\0' name '\0' bytes. The source stands in for the stamped
+// line, which is the output.
+const SW_SRC = readOr('src/sw.js');
+const STAMP_RE = /^const VERSION = 'ghostfleet-v([0-9a-f]{12})';$/m;
+const PLACEHOLDER = "const VERSION = 'ghostfleet-unbuilt';";
+const stampM = STAMP_RE.exec(SW);
+const stamped = stampM ? stampM[1] : '(no stamp)';
+is('the source carries the placeholder, not a number', 1, SW_SRC.split(PLACEHOLDER).length - 1);
+is('...and no hand-written version anywhere in it', '', ((/^const VERSION = '(?!ghostfleet-unbuilt')[^']*';$/m.exec(SW_SRC)) || [''])[0]);
+is('the served worker carries a stamp', true, !!stampM);
+is('...and is its source with only that line changed', true,
+   !!stampM && SW.slice(0, stampM.index) + PLACEHOLDER + SW.slice(stampM.index + stampM[0].length) === SW_SRC);
+const pinned = shell.filter(f => f !== 'sw.js').sort();
+const clientHash = crypto.createHash('sha256');
+clientHash.update('sw.js\0');
+clientHash.update(SW_SRC);
+for (const f of pinned) { clientHash.update('\0' + f + '\0'); clientHash.update(exists(f) ? fs.readFileSync(path.join(WEB, f)) : ''); }
+is('the cache version is stamped from the bytes it precaches', clientHash.digest('hex').slice(0, 12), stamped);
+// THE NAME IS NEW. v1 to v165 were digits; the stamp is hex after the same prefix, so the first
+// stamped deploy cannot reuse an old cache's name, and push.js's /^ghostfleet-v/ still finds it.
+is('...under a name no hand-numbered version used', true, /^ghostfleet-v(?!\d+$)[0-9a-f]{12}$/.test(`ghostfleet-v${stamped}`) && !/^\d+$/.test(stamped));
+is('...which the page finds by the same prefix', true, /\^ghostfleet-v/.test(SRC.push || readOr('src/push.js')));
 is('...install fills the new cache', true, /caches\.open\(VERSION\)/.test(SW));
 is('...and activate drops the old ones', true, /if \(k !== VERSION\) await caches\.delete\(k\)/.test(SW));
 

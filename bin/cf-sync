@@ -153,13 +153,14 @@ is_sha() { case "$1" in *[!0-9a-f]*) return 1 ;; esac; [ "${#1}" = 40 ]; }
 mkdir -p "$DEST" || { echo "cf-sync: cannot create $DEST" >&2; exit 1; }
 
 # --- build the phone client BEFORE copying anything -------------------------
-# web/ holds the phone's app as built output: phone.js and phone.css (web/ui's screens behind
-# the lock, from web/src/phone.jsx) plus the preact.js chunk, through vite. The output is
-# COMMITTED, so a clone is
-# serveable with no toolchain and CI needs no npm — but a sync is a DEPLOY, and deploying
-# the committed bytes after editing the source is the repo-vs-runtime trap this whole file
-# exists to close, wearing the one disguise it has not worn yet: the repo would be current
-# too, and only web/phone.js would be behind.
+# web/ serves the phone's app as BUILT output: phone.js and phone.css (web/ui's screens behind
+# the lock, from web/src/phone.jsx) plus the preact.js chunk, through vite, and sw.js, which is
+# web/src/sw.js with its version stamped from the bytes it precaches (scripts/build-client.mjs).
+# None of the four is committed: this is where a clone's client comes from. They used to be,
+# and every PR that touched the client rewrote the same generated lines, so any two such PRs
+# conflicted; the build that matters was always this one, because a sync is a DEPLOY, and
+# deploying anything but what the source builds is the repo-vs-runtime trap this whole file
+# exists to close.
 #
 # SO IT BUILDS FIRST AND A FAILURE IS FATAL. Not a warning over a sync that happened
 # anyway: this script's rule is that any non-zero means the runtime must not be trusted,
@@ -171,12 +172,13 @@ mkdir -p "$DEST" || { echo "cf-sync: cannot create $DEST" >&2; exit 1; }
 #
 # There are two kinds of source this script syncs FROM, and only one of them can build:
 #
-#   a git clone           has vite.config.mjs and web/src/, and its web/phone.js may be
-#                         behind the source sitting next to it. It must build.
+#   a git clone           has vite.config.mjs and web/src/, and no built client at all (or
+#                         one from an older checkout). It must build.
 #   an unpacked npx cache has web/ ALREADY BUILT and no vite.config.mjs at all, because
-#                         package.json's `files` list ships web/ and not the build config.
-#                         There is nothing to build and nothing that could be stale: the
-#                         source IS the output.
+#                         package.json's `files` list ships web/ and not the build config, and
+#                         prepublishOnly built (and so checked and stamped) it before the
+#                         publish. There is nothing to build: the source IS the output. It is
+#                         still CHECKED below, like a clone's.
 #
 # So the gate asks which of the two this is, by looking for the build's own inputs. It is
 # NOT a fallback that lets a real checkout sync stale code quietly — a clone always has
@@ -225,6 +227,39 @@ if [ -f "$REPO/vite.config.mjs" ] && [ -d "$REPO/web/src" ]; then
   fi
 fi
 
+# --- and CHECK the client about to be staged, whoever built it ----------------
+# The build refuses a client that fails either of its two checks, and this asks them again of
+# the tree itself, for the case the build did not run here (an npx cache, built at publish)
+# and for a build that reported success without doing its job (CLAUDE.md: a build can exit 0
+# and emit nothing):
+#   - the built files carry the names the SOURCE defines (lib/client-build.mjs buildProblems);
+#   - web/sw.js's stamp is the hash of the bytes it precaches, and it is web/src/sw.js plus
+#     that stamp (stampProblems): a phone takes a new client when, and only when, the worker's
+#     bytes change, so a stamp that does not match its bytes is a deploy a phone may never see.
+# Asked with the checker that came WITH this source, because the stamp is that version's. A
+# tree that carries the phone's source (web/src/phone.jsx) is a client, and a client with no
+# checker, or no node to run it, is not staged: there is no way to say it is good.
+CLIENT=""
+if [ -f "$REPO/web/src/phone.jsx" ]; then
+  if [ ! -f "$REPO/lib/client-build.mjs" ] || ! command -v node >/dev/null 2>&1; then
+    echo "cf-sync: NOT SYNCED — cannot check the phone client: $([ -f "$REPO/lib/client-build.mjs" ] && echo 'node is not on PATH' || echo "$REPO/lib/client-build.mjs is missing")." >&2
+    echo "cf-sync: nothing was copied; the runtime at $DEST is untouched." >&2
+    exit 1
+  fi
+  # A pass is exit 0 AND the version it prints. A check that exits 0 having said nothing has
+  # checked nothing (lib/client-build.mjs records how that happened once), and is refused too.
+  if ! CLIENT="$(node "$REPO/lib/client-build.mjs" --check "$REPO" 2>&1)" \
+     || ! case "$CLIENT" in ghostfleet-v[0-9a-f]*) true ;; *) false ;; esac; then
+    [ -n "$CLIENT" ] || CLIENT="the check printed nothing, so it checked nothing"
+    echo "cf-sync: NOT SYNCED — the built phone client FAILED its check:" >&2
+    printf '%s\n' "$CLIENT" | sed 's/^/  /' >&2
+    if [ -f "$REPO/vite.config.mjs" ]; then echo "cf-sync: rebuild it (pnpm run build in $REPO) and look at what it says." >&2
+    else echo "cf-sync: this package's client is not the one it was published with; reinstall it (npx ghostfleet-cli)." >&2; fi
+    echo "cf-sync: nothing was copied; the runtime at $DEST is untouched." >&2
+    exit 1
+  fi
+fi
+
 failed=""
 # `mods` and `.claude-plugin` are the Claude Code mod and the marketplace that lists it.
 # The runtime IS that marketplace (bin/fleet-mod), and a folder marketplace is read in
@@ -242,6 +277,16 @@ for d in bin lib tmux hooks mcp skill layouts web mods .claude-plugin; do
   # here that means "the runtime matches the repo, but less so".
   [ "$rc" -eq 0 ] || { failed="$failed $d"; echo "cf-sync: FAILED to sync $d/ (exit $rc)" >&2; }
 done
+# ...and the client AS STAGED: the copy that fleet-serve will serve is the one that has to hold
+# its stamp. A failure here is a web/ that did not land whole, the same as a failed copy of it.
+if [ -n "$CLIENT" ] && ! case " $failed " in *" web "*) true ;; *) false ;; esac; then
+  if ! _rt_check="$(node "$REPO/lib/client-build.mjs" --check "$REPO" "$DEST/web" 2>&1)" \
+     || [ "$_rt_check" != "$CLIENT" ]; then
+    failed="$failed web"
+    echo "cf-sync: the staged phone client FAILED its check:" >&2
+    printf '%s\n' "$_rt_check" | sed 's/^/  /' >&2
+  fi
+fi
 
 # The pointer is recorded either way: it says where to sync FROM, not that a sync worked,
 # and dropping it would leave the retry — the very next thing you do — with no source.
@@ -307,4 +352,6 @@ case "$(printf '%s' "${CLAUDE_FLEET_KNOW:-}" | tr '[:upper:]' '[:lower:]')" in
 esac
 
 echo "cf-sync: synced runtime  $REPO  ->  $DEST"
+# Which client a phone will be handed, as the worker names itself (the settings sheet's shell line).
+[ -z "$CLIENT" ] || echo "  phone client: $CLIENT"
 echo "  (the ~/.local/bin symlinks + settings hook + MCP already point here; no relink needed)"

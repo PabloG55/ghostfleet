@@ -41,7 +41,7 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
-    "build": "vite build",
+    "build": "node scripts/build-client.mjs",
     "prepublishOnly": "npm run build && ./test/run.sh"
   },
   "engines": {
