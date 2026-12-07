@@ -380,17 +380,18 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
 }
 {
   // TYPING: into a field by its name, its text then its keys, each by its own ways.
-  const h = scripted({ routes: { value: 'none', settext: 'done', keys: 'done' } }), c = checker();
+  const h = scripted({ routes: { settext: 'none', value: 'done', keys: 'done' } }), c = checker();
   const s = new Screen({ helper: h, check: c.check });
   const r = await s.call('type', { name: 'Cliente', text: 'Acme', keys: ['enter'] });
-  is('typing goes in by Value first, then by a message to the field, then its keys by message', ['value', 'settext', 'keys'], bgs(h.sent));
-  is('… and says so', true, /^Typed 4 characters into "Cliente" in "W" in the background, by message EM_REPLACESEL, then pressed enter in "Cliente" in "W" in the background, by message WM_KEYDOWN\/WM_CHAR\.$/.test(words(r)));
+  // A message to the field first: Value.SetValue brought a Windows field's window to the front.
+  is('typing goes in by a message to the field first, then by Value, then its keys by message', ['settext', 'value', 'keys'], bgs(h.sent));
+  is('… and says so', true, /^Typed 4 characters into "Cliente" in "W" in the background, by pattern Value\.SetValue, then pressed enter in "Cliente" in "W" in the background, by message WM_KEYDOWN\/WM_CHAR\.$/.test(words(r)));
   is('… with the text and keys to the helper, the field read as the guard was shown it', [{ text: 'Acme', expect: '2', keys: undefined }, { keys: ['enter'], expect: '2' }],
      [(({ text, expect, keys }) => ({ text, expect, keys }))(h.args.find(x => x.route === 'value') || {}), (({ keys, expect }) => ({ keys, expect }))(h.args.find(x => x.route === 'keys') || {})]);
   h.sent.splice(0); c.asked.splice(0);
   await s.call('type', { name: 'Cliente', text: 'Acme', keys: ['ctrl+s'] });
   is('a shortcut cannot be posted: the text goes in the background, and the owner is asked for the keyboard for the shortcut alone',
-     [['value', 'settext'], true, ['ctrl+s'], undefined], [bgs(h.sent), c.asked.some(x => x.action === 'hands'), c.asked.find(x => x.action === 'hands')?.press?.keys, c.asked.find(x => x.action === 'hands')?.press?.text]);
+     [['settext', 'value'], true, ['ctrl+s'], undefined], [bgs(h.sent), c.asked.some(x => x.action === 'hands'), c.asked.find(x => x.action === 'hands')?.press?.keys, c.asked.find(x => x.action === 'hands')?.press?.text]);
   const noWhere = await s.call('type', { text: 'x' });
   is('typing says where: a field by its name, or a window', true, noWhere.isError === true && /say where to type/.test(words(noWhere)));
   s.close();
@@ -673,9 +674,9 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   // Typing: by the field's name, in the background, the text exactly as said.
   const said = 'Acme "Norte" Ñandú \\ 5\n';
   const t1 = await m.call('type', { name: 'Cliente', text: said });
-  is('typed text reaches the field exactly, in the background, with what it says shown to the server', [said, 'value', said],
+  is('typed text reaches the field exactly, in the background, with what it says shown to the server', [said, 'settext', said],
      [presses().at(-1)?.text, presses().at(-1)?.route, asked.filter(a => !a.body.did).at(-1).body.text]);
-  is('a type call says what it did and which way', true, /^Typed \d+ characters into "Cliente" in "Stand-in invoices" in the background, by pattern Value\.SetValue\.$/.test(text(t1)));
+  is('a type call says what it did and which way', true, /^Typed \d+ characters into "Cliente" in "Stand-in invoices" in the background, by message EM_REPLACESEL\.$/.test(text(t1)));
   await m.call('type', { name: 'Clave', text: 's3cr3t!' });
   const pwAsk = asked.filter(a => !a.body.did).at(-1).body;
   is('into a password field the server is told its length and never the text', [false, 7, 's3cr3t!'],

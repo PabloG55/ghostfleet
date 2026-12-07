@@ -164,7 +164,8 @@ async function main() {
   is(R.cover, [true, COVER], [!!cw.handle && st0.foreground === cw.handle, onTop.window?.title], JSON.stringify({ foreground: st0.foreground, cover: cw.handle, app: w.handle }));
   const cursor0 = st0.cursor;
   const untouched = [];
-  const mark = async (what) => { const s = await state(); untouched.push({ what, front: s.foreground === cw.handle, cursor: near(s.cursor, cursor0) }); };
+  const fgs = [];
+  const mark = async (what) => { const s = await state(); fgs.push(s.foreground); untouched.push({ what, front: s.foreground === cw.handle, cursor: near(s.cursor, cursor0) }); };
 
   // ── look, covered ──
   const lw = await call('look', { window: TITLE });
@@ -209,7 +210,7 @@ async function main() {
      [!!g.isError, (await until(() => file('saved.txt'))) || `${text(g)} / nothing written`, /in the background, by pattern Invoke/.test(text(g)),
       dids.at(-1)?.did?.way, opsSince(n2, 'click', 'type')], text(g));
   await mark('Guardar');
-  is(R.untouched, untouched.map(u => ({ what: u.what, front: true, cursor: true })), untouched);
+  is(R.untouched, untouched.map(u => ({ what: u.what, front: true, cursor: true })), untouched, JSON.stringify({ foreground: fgs, cover: cw.handle, app: w.handle }));
 
   // ── Emitir: held, then allowed with the switch off ──
   const n3 = ops.length;
@@ -237,6 +238,22 @@ async function main() {
   const u2 = await call('click', { x: at[0], y: at[1] });
   is(R.blankOff, [false, 'unnamed'], [!!u2.isError, (await until(() => file('unnamed.txt'))) || text(u2)]);
   guard = {};
+
+  // ── minimized ──
+  // Here, before anything has used the person's mouse: the person's window has the foreground, which
+  // is what "behind the others" is measured against, and the row reads that first. Once the ghost has
+  // pressed with their mouse (Marcar, below) the app is in front because the person let it be, and on
+  // this runner a window that minimizes itself while it has the foreground keeps it: measured, the
+  // foreground was the app before the restore, after ShowWindow and after SetWindowPos alike.
+  const stMin = await state();
+  const mn = await call('click', { name: 'Minimizar', window: TITLE });
+  const isMin = await until(async () => ((await helper.request('windows')).windows || []).find(x => x.title === TITLE)?.minimized === true, 3000);
+  const lm = await call('look', { window: TITLE });
+  const after = ((await helper.request('windows')).windows || []).find(x => x.title === TITLE) || {};
+  const st4 = await state();
+  is(R.minimized, [true, false, true, true, false, false],
+     [stMin.foreground === cw.handle, !!mn.isError, !!isMin, /it was minimized: it is now open behind the others/.test(text(lm)), after.minimized, st4.foreground === w.handle],
+     `${text(lm)} / ${JSON.stringify({ before: stMin.foreground, after: st4.foreground, cover: cw.handle, app: w.handle })}`);
 
   // ── Marcar: nothing in the background can press it, so the ghost asks ──
   const n5 = ops.length;
@@ -289,15 +306,6 @@ async function main() {
   // ── in the background, the person's Esc is theirs ──
   const sEsc2 = await helper.request('simulate', { device: 'keyboard', vk: 0x1B, injected: false });
   is(R.bgEsc, [true, false, 'background'], [sEsc2.ok, sEsc2.paused, sEsc2.mode]);
-
-  // ── minimized ──
-  const mn = await call('click', { name: 'Minimizar', window: TITLE });
-  const isMin = await until(async () => ((await helper.request('windows')).windows || []).find(x => x.title === TITLE)?.minimized === true, 3000);
-  const lm = await call('look', { window: TITLE });
-  const after = ((await helper.request('windows')).windows || []).find(x => x.title === TITLE) || {};
-  const st4 = await state();
-  is(R.minimized, [false, true, true, false, false],
-     [!!mn.isError, !!isMin, /it was minimized: it is now open behind the others/.test(text(lm)), after.minimized, st4.foreground === w.handle], text(lm));
 
   // ── the person typing while the ghost types with their keyboard ──
   const monto = await helper.request('resolve', { automationId: 'txtMonto', window: TITLE });
