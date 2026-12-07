@@ -26,6 +26,7 @@
 //
 // The daemons and Chrome are this script's children, killed by the pids it captured — never by
 // pattern.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';

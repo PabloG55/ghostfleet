@@ -16,6 +16,7 @@
 //
 // What it cannot be is an iPhone: the on-screen keyboard is CDP's Input.insertText and a
 // touch is CDP's touch emulation. The PR says which halves that leaves unchecked.
+import './reap.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';

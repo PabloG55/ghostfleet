@@ -1,4 +1,5 @@
 // Fake values only. The daemon, CLI, logs and all profile state live under one temp HOME.
+import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -26,6 +26,7 @@
 // Each host is its own world (HOME, serve.json, audit, port, switch dir). The daemons are
 // this script's children, killed by the pids it captured and titled the way the suite's
 // orphan sweep recognises.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

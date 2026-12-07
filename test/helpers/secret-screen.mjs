@@ -1,4 +1,5 @@
 // A throwaway demo daemon: exercise the actual shared modal, phone sheet and Settings.
+import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

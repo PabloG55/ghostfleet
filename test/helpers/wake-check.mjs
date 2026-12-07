@@ -27,6 +27,7 @@
 //
 // The daemons, the tmux server and Chrome are this script's own, stopped by the pids and the
 // socket it holds — never by pattern.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';

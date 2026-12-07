@@ -18,7 +18,8 @@
 // which would quote the command line), never written to a file, never returned. After typing,
 // Ctrl-U clears the prompt's own copy, the pane's history is cleared, and the pane is NEVER
 // captured again: Claude's prompt echoes what was pasted, and a capture after the Enter would be
-// the one read that sees it. The pane itself ends with the sign-in, and its tmux server with it.
+// the one read that sees it. The pane itself ends with the sign-in, and its tmux server with it:
+// signed in, refused, timed out, closed, or left waiting for a code for codeWaitMs.
 //
 // MEASURED on Claude Code 2.1.336 (`claude auth login --claudeai`, 120 columns):
 //   Opening browser to sign in…
@@ -57,7 +58,7 @@ export function signInAddress(pane) {
 }
 
 export function createLogin({ home, env = process.env, tmux = 'tmux', claude = 'claude', socket = 'ghost-login',
-  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, clearAfterMs = 1000 } = {}) {
+  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, codeWaitMs = 15 * 60000, clearAfterMs = 1000 } = {}) {
   const runEnv = { ...env, HOME: home };
   const cfgDir = runEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const accountFile = runEnv.CLAUDE_CONFIG_DIR ? path.join(cfgDir, '.claude.json') : path.join(home, '.claude.json');
@@ -74,6 +75,8 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
   let st = { state: 'idle' };
   let gen = 0;               // a newer start() retires an older attempt's loops
   let urlState = null;
+  let closedGen = 0;         // the attempt number close() took, to tell it from a newer start()
+  let abandon = null;        // ends a sign-in nobody ever brings a code to
 
   const view = () => ({ state: st.state, ...(st.state === 'waiting-code' && st.url ? { url: st.url } : {}),
     ...(st.state === 'connected' && st.account ? { account: st.account } : {}), ...(st.error ? { error: st.error } : {}) });
@@ -103,6 +106,13 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
         if (!a) return fail('unexpected: Claude did not offer an Anthropic sign-in address');
         urlState = a.state;
         st = { state: 'waiting-code', url: a.url };
+        // A sheet that is closed here tells nobody, and without a limit the pane, its `claude`
+        // and its tmux server stayed for as long as the space ran.
+        clearTimeout(abandon);
+        abandon = setTimeout(() => {
+          if (my === gen && st.state === 'waiting-code') void fail('No code arrived in time. Start again.');
+        }, codeWaitMs);
+        abandon.unref();
         return;
       }
       if (Date.now() > until) return fail('Claude did not show a sign-in address in time');
@@ -131,10 +141,12 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
       if (st.state === 'checking') return view();
       const my = ++gen;
       urlState = null;
+      clearTimeout(abandon);
       await tm('kill-server');
       st = { state: 'starting' };
       const r = await tm('new-session', '-d', '-s', SESSION, '-x', '250', '-y', '50', '--', claude, 'auth', 'login', '--claudeai');
-      if (my !== gen) return view();
+      // close() while tmux was still starting ran its kill-server before there was a server.
+      if (my !== gen) { if (gen === closedGen) await tm('kill-server'); return view(); }
       if (!r.ok) { await fail('could not start Claude in this space'); return view(); }
       const watching = watchStart(my);
       await Promise.race([watching, sleep(startWaitMs)]);
@@ -170,6 +182,6 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
       return view();
     },
     // For the gate's shutdown and for tests.
-    async close() { gen++; await tm('kill-server'); if (st.state !== 'connected') st = { state: 'idle' }; },
+    async close() { closedGen = ++gen; clearTimeout(abandon); await tm('kill-server'); if (st.state !== 'connected') st = { state: 'idle' }; },
   };
 }
