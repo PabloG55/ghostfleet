@@ -91,8 +91,9 @@ takes effect on the next Projects screen. Long-lived processes do NOT:
 - **zellij keybinds** only apply to a NEW zellij session
 - an **installed PWA** keeps running the old client, and this one lives on another
   device. The shell is served cache-first (`web/sw.js`), so a phone that already has the
-  app paints the `app.js` it cached and only revalidates behind the paint. Bumping that
-  file's `VERSION` is necessary and NOT sufficient: the bump puts the new bytes in the
+  app paints the `app.js` it cached and only revalidates behind the paint. The build stamps
+  that file's `VERSION` from the client's bytes (nobody bumps it by hand; `web/src/sw.js`
+  says why), and a new stamp is necessary and NOT sufficient: it puts the new bytes in the
   cache, but only a real navigation parses them, and reopening an installed iOS PWA from
   the app switcher is a resume, not a navigation. Swipe it away and relaunch. Seen live:
   the v4 shell was fetched and fully precached one second *after* the page loaded, so the

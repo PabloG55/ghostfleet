@@ -5820,7 +5820,13 @@ async function serve(argv) {
   if (!f.checked) log(`  funnel: UNVERIFIED — ${f.why}. Assert it by hand: tailscale funnel status`);
   else log('  funnel: off (asserted)');
   webPresent = (() => { try { return fs.statSync(WEB).isDirectory(); } catch { return false; } })();
-  log(webPresent ? `  client: ${WEB}` :
+  // A CLIENT THAT WAS NEVER BUILT is the same trap one level down. The phone's app is build output
+  // and is not in git, so a server run straight from a clone that skipped the build has a web/, and
+  // serves a page whose app 404s: a blank phone, and nothing here to say why. A runtime cf-sync
+  // staged always has it (cf-sync builds and checks the client before it copies anything).
+  const unbuilt = webPresent && fs.existsSync(path.join(WEB, 'src', 'phone.jsx')) && !fs.existsSync(path.join(WEB, 'phone.js'));
+  log(unbuilt ? `  client: NOT BUILT at ${WEB} — there is no phone.js, so the app will not load. Build it (pnpm run build, in ${REPO}) or stage a runtime with cf-sync.`
+    : webPresent ? `  client: ${WEB}` :
     `  client: NONE at ${WEB} — the API works, but there is no PWA to open. If this is the staged runtime, cf-sync's dir list has to include web/.`);
   if (kind === 'loopback') log('  loopback only: reachable from this machine (and from a tunnel process on it), nothing else');
   // An overridden port leaves the configured origins naming the old one, and WebAuthn is

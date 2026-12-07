@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { OUTPUTS } from '../../lib/client-build.mjs';
 
 const US = '\x1f';
 const rows = [];
@@ -61,9 +62,18 @@ try {
     .split('\n').filter(Boolean));
 } catch {}
 
+// THE ONE DELIBERATE EXCEPTION: the phone client's build output. It is not in git (.gitignore
+// says why) and it has to ship, because an npx install has no build step; prepublishOnly builds
+// it, which also checks it, just before npm reads the directory. Named file by file from the
+// build's own list, so anything ELSE untracked under web/ is still the gap below. Its CONTENT is
+// still swept like every other shipped file: built from tracked sources, it can carry nothing
+// they do not, and this is where that is checked rather than assumed.
+const BUILT = new Set(OUTPUTS.map(f => `web/${f}`));
+const builtShipped = [];
 for (const rel of listed) {
   if (hits(rel).size) dirtyPath.push(rel);
-  if (!tracked.has(rel)) untracked.push(rel);
+  if (BUILT.has(rel)) builtShipped.push(rel);
+  else if (!tracked.has(rel)) untracked.push(rel);
   let buf; try { buf = fs.readFileSync(path.join(ROOT, rel)); } catch { continue; }
   if (buf.includes(0)) continue;                       // binary, by content not extension
   if (hits(buf.toString('utf8')).size) dirtyContent.push(rel);
@@ -75,5 +85,8 @@ is('no withheld name in a shipped PATH',  '', dirtyPath.join(' '));
 // automatically wrong — but it is invisible to every other check in this repo, so it has to
 // be looked at deliberately rather than shipped because nobody was watching that set.
 is('nothing ships that git does not track', '', untracked.join(' '));
+// ...and the other half of the exception: the client it was made for really does ship. An npx
+// cache with no built client is a package whose phone app 404s, and nothing else would notice.
+is('...except the built client, which ships whole', [...BUILT].sort().join(' '), builtShipped.sort().join(' '));
 
 process.stdout.write(rows.join('\n') + '\n');

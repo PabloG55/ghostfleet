@@ -80,18 +80,25 @@ cd web && python3 -m http.server 8000     # or any static server
 open http://localhost:8000
 ```
 
-**Changing `web/src/` or `web/ui/` needs a build:**
+**The client is built, and the build is not committed.** A fresh clone has no `web/phone.js`,
+`phone.css`, `preact.js` or `sw.js` until something builds them, and every path that needs
+them does: `bin/cf-sync` before it copies anything, `prepublishOnly` before a publish, CI
+before the suite, and `test/run.sh` whenever they are missing or older than their sources. So
+you change the source and the build happens on its own. To serve this directory straight from
+a checkout, build once:
 
 ```bash
 pnpm install         # once: vite + preact
-pnpm run build       # web/src/phone.jsx -> web/phone.js + web/phone.css + web/preact.js
+pnpm run build       # web/src/phone.jsx -> web/phone.js + phone.css + preact.js, web/src/sw.js -> web/sw.js
 ```
 
+`pnpm run build` is `scripts/build-client.mjs`: it builds into a scratch directory, refuses an
+output that lacks what the source defines, stamps the worker's version from the bytes, and only
+then replaces `web/`'s copy, so a failed build leaves the last good one in place.
 The team app builds the same `web/ui/` into its own bundle (`cd ee/team && npm run build`),
-so a change there is two builds. `bin/cf-sync` runs the phone's build before it copies
-anything, and refuses to copy at all if the build fails, rather than putting a stale app
-behind a "synced runtime" line. `test/run.sh` rebuilds and compares bytes, so a source
-edited without a rebuild is a red row.
+so a change there is two builds. `bin/cf-sync` refuses to copy at all if the build fails, or
+if what it built fails either check, rather than putting a stale app behind a "synced
+runtime" line.
 
 `localhost` matters if you want the passkey: WebAuthn needs a secure context, and
 `http://` on a LAN or tailnet IP is not one. The app says so rather than failing
@@ -149,7 +156,7 @@ answer stays up, dated, rather than a blank page.
 | `src/lead.js` | a project's lead, started if it is not running; a session is opened only once the wake succeeds |
 | `src/tasks.js` | the assistant's dispatcher and its list of what was asked, kept on this device because `fleet-serve` has neither |
 | `ui/` | **the screens**, shared with the team app. Its own README says what each file is |
-| `phone.js` · `phone.css` · `preact.js` | **built** from `src/phone.jsx` by `vite.config.mjs`. Committed, unminified, stable filenames. `phone.js` was `screens.js` up to v103 |
+| `phone.js` · `phone.css` · `preact.js` | **built** from `src/phone.jsx` by `vite.config.mjs` (`pnpm run build`). Not committed; unminified, stable filenames. `phone.js` was `screens.js` up to v103 |
 | `api.js` | **the only file that talks to the network**, the fixture backend, and the probe that decides between them |
 | `passkey.js` | the WebAuthn ceremonies (§5, §7) |
 | `ansi.js` | the pane, as HTML: SGR escapes → coloured spans, cells → 1ch boxes. Pure, no DOM, no fetch |
@@ -158,7 +165,7 @@ answer stays up, dated, rather than a blank page.
 | `term.js` | the terminal's engine: xterm.js on one side, `fleet-serve`'s WebSocket on the other, the key row and the leave key. Loaded on demand |
 | `xterm.js` · `xterm-fit.js` · `xterm.css` | **vendored** from npm (`@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0) by `scripts/vendor-xterm.sh`, which refuses a tarball whose digest is not the pinned one |
 | `fonts/` | the faces the app is drawn in, vendored with their licences, so an installed app that opens offline still draws its own name |
-| `sw.js` | offline: cache-first for the app, network-first with fallback for `/api/*`, and the push handler |
+| `src/sw.js` → `sw.js` | offline: cache-first for the app, network-first with fallback for `/api/*`, and the push handler. `sw.js` is **built**: `src/sw.js` with its `VERSION` stamped from the bytes it precaches. Not committed |
 | `fixtures/` | §4 payloads, and the reads every screen makes |
 | `icons/make-icons.mjs` | rasterises the grid's own `SHIP` sprite into the home-screen icons |
 
@@ -170,10 +177,9 @@ keyboard until `send` was off the bottom. It moved to Preact one screen at a tim
 now the team app's screens entirely. Three choices in `vite.config.mjs` are deliberate:
 
 - **No content hashing in the output filenames.** `sw.js` precaches a hand-written `SHELL`
-  list and carries a `CLIENT-HASH` pinned to the bytes of everything in it. Hashed names
-  would make that list build-generated and re-pinned on every build, which turns a guard
-  that catches "you changed the client and forgot to bump `VERSION`" into a line somebody
-  re-pastes without reading.
+  list, and the build stamps its `VERSION` from the bytes of everything in it. Hashed names
+  would make that list build-generated too, for nothing: the version already moves exactly
+  when a byte does.
 - **No minification.** Every phone-only bug here was found by opening the file the device
   fetched and reading it. `preact.js` is split out for the same reason: npm ships it
   pre-minified, and inlining it would bury the app in single-letter variables.
@@ -181,8 +187,8 @@ now the team app's screens entirely. Three choices in `vite.config.mjs` are deli
   served beside it as written. Bundled, there would be two copies of each, and two copies
   of `grid.js` are two answers to how many cells a glyph is.
 
-The cost is real: a deploy is `pnpm run build` → `cf-sync` → swipe the installed app away
-and relaunch it. See *Offline* for why the relaunch is part of it.
+The cost is real: a deploy is `cf-sync` (which builds) → swipe the installed app away and
+relaunch it. See *Offline* for why the relaunch is part of it.
 
 ## Screens
 
@@ -641,11 +647,11 @@ header on an answer served from the cache, which the adapter can read.
 Cache-first is also the deploy hazard, and it is the phone that pays it. After a
 `cf-sync` a phone that already has the app runs the `phone.js` **it** cached, so the first
 look after a deploy can be the old client, indistinguishable from the fix not working.
-Bumping `sw.js`'s `VERSION` (and the `CLIENT-HASH` the suite pins to it) is what lands the
-new bytes; it does not re-parse a page that is already open, and reopening an installed
+A new `VERSION` in `sw.js`, which the build stamps from the client's bytes, is what lands
+the new bytes; it does not re-parse a page that is already open, and reopening an installed
 iOS PWA from the app switcher is a resume, not a navigation. Swipe it away and relaunch.
 Two tells: **Settings → About** names the shell the page is running (`shell
-ghostfleet-v104`), and `fleet-serve`'s request log says which files a phone fetched. This
+ghostfleet-v104` up to v165, a stamp such as `ghostfleet-v0185cf22558e` since), and `fleet-serve`'s request log says which files a phone fetched. This
 client asks for `phone.js`; a phone still on v103 or older asks for `app.js`, and is shown
 the new app once it relaunches.
 

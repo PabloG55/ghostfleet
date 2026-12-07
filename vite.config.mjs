@@ -5,9 +5,14 @@
 // is web/ui's one app (the screens the team app draws, web/ui/README.md) behind the phone's own
 // passkey lock and over its own adapter. It is emitted as web/phone.js, with preact beside it as
 // web/preact.js and every stylesheet the screens use as web/phone.css. api.js, grid.js, ansi.js,
-// md.js, passkey.js, term.js and sw.js are NOT built — they are served as written, the way they
-// have been since there was no build at all. That remains the point: a phone-only bug in any of
-// them is still diagnosed by reading the file the phone actually fetched.
+// md.js, passkey.js and term.js are NOT built — they are served as written, the way they have
+// been since there was no build at all. That remains the point: a phone-only bug in any of them
+// is still diagnosed by reading the file the phone actually fetched. sw.js is nearly that: it is
+// web/src/sw.js with one line, its VERSION, stamped by scripts/build-client.mjs after this runs.
+//   RUN IT AS `pnpm run build`, NOT `vite build`. That is scripts/build-client.mjs, which builds
+// with this config into a scratch directory, refuses an output that lacks what the source
+// defines, stamps the worker, and only then replaces web/'s copy. None of the output is
+// committed (.gitignore says why); cf-sync, prepublishOnly, CI and the suite all build it.
 //   ONE ENTRY, NOT ONE PER SCREEN: the screens share nearly everything, and the phone opens most
 // of them in one sitting. A split would only add names to sw.js's SHELL list.
 //   THE CSS IS BUNDLED, NOT LINKED, because two of its sources are not in web/: brand/tokens.css
@@ -16,16 +21,16 @@
 // ships and the precache list names once.
 //
 // ── NO CONTENT HASHING IN THE FILENAMES, AND THIS IS LOAD-BEARING ──────────────────────
-// web/sw.js precaches a hand-written 26-entry SHELL list and carries a CLIENT-HASH digest
-// pinned to the bytes of everything in it (test/helpers/pwa-check.mjs enforces the pin).
-// A hashed name would make that list build-generated and re-pinned on every build, which
-// turns a guard that catches "you changed the client and forgot to bump VERSION" into a
-// line somebody re-pastes without reading. Stable names keep the list hand-written, short
-// and readable, and keep the pin meaningful.
+// web/src/sw.js precaches a hand-written 26-entry SHELL list, and the build stamps its
+// VERSION from the bytes of everything in it (scripts/build-client.mjs; pwa-check.mjs pins
+// the stamp). A hashed name would make that list build-generated too, for nothing: the
+// version already moves exactly when a byte does. Stable names keep the list hand-written,
+// short and readable, and keep lib/client-build.mjs's list of what the build emits a fact
+// rather than a pattern.
 //   Cache-busting is already solved for this app and not by filenames: the shell is served
-// cache-first, and sw.js's VERSION is what makes install() refetch and activate() drop the
-// old cache. A hashed filename would be a second, weaker mechanism sitting beside the one
-// that works.
+// cache-first, and sw.js's stamped VERSION is what makes install() refetch and activate()
+// drop the old cache. A hashed filename would be a second, weaker mechanism sitting beside
+// the one that works.
 //
 // ── UNMINIFIED, ALWAYS ────────────────────────────────────────────────────────────────
 // The runtime's copy of the client is currently readable, and that is how every phone-only
@@ -81,8 +86,8 @@ export default {
     //     gets: vite follows the link and labels the region by the path RELATIVE TO ROOT,
     //     so it reads `../acme-api/node_modules/preact/…` — one comment line per module,
     //     and the main checkout's directory name written into a file that ships. Measured:
-    //     identical code, three differing lines, and the suite's rebuild check red in
-    //     every worktree.
+    //     identical code, three differing lines, and so a different stamp, in every
+    //     worktree, for a client nobody changed.
     // Anchored on vite's own `//#region` lines, so it can only ever touch a comment it
     // emitted, never code.
     {
@@ -108,8 +113,9 @@ export default {
   build: {
     outDir: 'web',
     // web/ is the CLIENT, not a build directory: emptying it would delete api.js, the
-    // fixtures, the icons and the service worker. Every other guard in this repo would
-    // then go red at once, which is small comfort at that point.
+    // fixtures, the icons and the service worker's source. Every other guard in this repo
+    // would then go red at once, which is small comfort at that point. (scripts/build-client.mjs
+    // overrides both: it builds into its own scratch directory, which it may empty.)
     emptyOutDir: false,
     // See the header. There is no mode in which this is true.
     minify: false,
@@ -151,9 +157,9 @@ export default {
         // node_modules links to another checkout's writes `../<that checkout>/node_modules/…`.
         // The code is identical —
         // measured, the only difference between an npm build and a pnpm build of the same
-        // commit is six comment lines — but the bytes are not, so the committed output and
-        // its CLIENT-HASH pin would flip according to which manager the last person used,
-        // and the suite would report a mismatch that means nothing. cf-sync accepts either
+        // commit is six comment lines — but the bytes are not, and sw.js's VERSION is stamped
+        // from the bytes, so the version would flip according to which manager built it, and
+        // every phone would refetch a client that had not changed. cf-sync accepts either
         // manager on purpose; this is what makes that safe rather than a trap.
         //   Normalised in renderChunk (below) rather than by turning the comments off: they
         // are worth having when reading the emitted file, which is the whole reason this

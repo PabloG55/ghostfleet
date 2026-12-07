@@ -390,7 +390,7 @@ Two candidate causes remain, both testable, neither yet tested:
 1. **Safari per-site page zoom** (the `aA` menu). It scales `px` and is not governed by
    `-webkit-text-size-adjust`. The harness models none of it. **INFERRED.**
 2. **The phone is running an older client.** `CLAUDE.md` already documents this precisely:
-   `web/sw.js` is cache-first, bumping `VERSION` is necessary and not sufficient, and reopening an
+   `web/sw.js` is cache-first, a new `VERSION` is necessary and not sufficient, and reopening an
    installed iOS PWA from the app switcher is a resume, not a navigation. It is documented as
    having happened — a shell fully precached one second *after* the page loaded, so the phone ran
    the previous client for the next two minutes with the new bytes already in its cache.
@@ -398,8 +398,10 @@ Two candidate causes remain, both testable, neither yet tested:
 **INFERRED, and this is the most important consequence for the design of the verifier.** Before
 any pair of eyes can be trusted, it must establish **which build it is looking at**. Otherwise a
 photograph of a stale client and a photograph of a real regression are indistinguishable — which
-is §2.1's failure class arriving through the camera. The repo already has the parts: `sw-version.mjs`
-in the suite, and #67 exists because three rounds of "is it live?" were spent guessing.
+is §2.1's failure class arriving through the camera. The repo already has the parts: the
+service worker's version, now stamped from the client's bytes at build time (so the version a
+page names IS which build it runs), and #67 exists because three rounds of "is it live?" were
+spent guessing.
 
 I also tested and **rejected** one hypothesis, so it does not get repeated as folklore: the
 layout arithmetic uses `ch` units against a `ui-monospace` stack, and I wondered whether the two
