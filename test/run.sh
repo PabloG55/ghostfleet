@@ -37830,7 +37830,16 @@ fi
 #   for that ghost alone, audited; on, everything but the owner's confirmed rules and PROTECTED
 #   runs, each call that would have been held audited in words, a teammate with it off is held
 #   sending to it and refused changing it; off again, the four switches are as they were. Edit
-#   asks in a sheet over the form before it is on, and the header marks it beside the name.
+#   asks in a sheet over the form before it is on, and the header marks it beside the name;
+#   a ghost's own clicks, keys and screenshots are refused with it off and on, on Windows (the
+#   two scripts from the real PC, by -File, a Windows path, \\wsl.localhost, a pipe, inline, and
+#   written), macOS and Linux; what a Windows program is handed and cannot be read (encoded,
+#   iex, a script not there) is held even with it on; Get-Date and a notification run with it on;
+#   a data file after an interpreter's script is data, and a document that names a mark is written
+#   (two false refusals a first version made on real calls), while the heredoc that is the script,
+#   a .ps1 and a #! file being made are still refused.
+#   Watched red on the runtime before it: held with it off and run with it on, every one; the data
+#   and document rows red on that first version.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
