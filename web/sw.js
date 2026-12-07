@@ -669,7 +669,12 @@
 // in one line where it was asked for. A client on v164 shows the not-running box for those seconds
 // and no line; what it reads is the same.
 // v167 draws every fleet's lead on the sea, asleep where none runs, and a tap starts it; a v166 phone shows a bare flag saying 0.
-const VERSION = 'ghostfleet-v167';
+// v168 words the screen's new ask: a ghost that could not press something in the background asks
+// for the person's mouse and keyboard ("needs your mouse and keyboard for a few seconds in …", and
+// "press Ctrl+A in …" when it is only for a shortcut), and an Always on that reads "Use your mouse
+// and keyboard in <program>". A client on v167 words that hold as a click on something with no
+// name, and its reason as the bare key; the answers still work.
+const VERSION = 'ghostfleet-v168';
 const SHELL = [
   './', './index.html', './api.js', './grid.js', './passkey.js', './fixtures/logins.json',
   './ansi.js', './md.js',

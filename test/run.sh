@@ -37907,11 +37907,17 @@ fi
 # every character of a request back as it went, nothing but ASCII on the wire), the helper's
 # protocol when it hangs or dies, and mcp/ghost-screen.mjs driving test/helpers/screen-helper-stub.mjs
 # against a stand-in server: a held press never reaches the helper, a password's text never reaches
-# the server, a person's own move pauses it until their next message. Windows itself is the
-# windows-latest job's (.github/workflows/screen-windows.yml). Watched red, one break at a time, on
-# the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the command line, a
-# server's hold being ignored, and a password's text being sent.
-group "Ghosts: Use the screen holds what issues, voids or has no name, and stops when the person moves"
+# the server. Every press is tried in the background first (UI Automation patterns, then messages,
+# each read back: `none` goes on, `unclear` stops and asks the ghost), and only when every way failed
+# is the owner asked for the person's mouse and keyboard (Allow once is this request, Always is the
+# program). With them in use a move of the person's mouse is fought, not obeyed, their typing is
+# waited out (1.5 s after the last key), and one Esc of theirs pauses everything until their next
+# message; in the background their Esc is theirs. The audit is told which way each press went.
+# Windows itself is the windows-latest job's (.github/workflows/screen-windows.yml). Watched red, one
+# break at a time, on the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the
+# command line, a server's hold being ignored, a password's text being sent, and each rule of the
+# order, the ask, the fight, the Esc and the typing wait.
+group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
   node "$ROOT/test/helpers/ghost-screen-check.mjs" > "$GS/rows" 2> "$GS/err"

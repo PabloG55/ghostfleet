@@ -7,7 +7,9 @@
 // (.github/workflows/screen-windows.yml, test/helpers/screen-windows-check.mjs), on a real desktop.
 // What it does show is everything on this side of that line: what is held and what is not, that
 // nothing a ghost types can change the command line, that every character arrives as it was sent,
-// that a held press never reaches the helper, and that a pause holds until the person's next message.
+// that a held press never reaches the helper, the order a press is tried in (each way in the
+// background, then the owner is asked for the person's mouse and keyboard), what an Esc and the
+// person's typing do while the ghost has them, and that the audit is told which way each press went.
 //
 // Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows; a row
 // named #NA is a question that does not arise on this machine, with why.
@@ -19,7 +21,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, WIN_POWERSHELL, TURN_FILE } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -113,6 +115,33 @@ is('… and the act keeps the length, not the text', [7, undefined], [G.screenAc
 is('what a held press keeps holds no typed text', ['action', 'blind', 'key', 'kind', 'name', 'process', 'reasons', 'type', 'window'],
    Object.keys(G.actOf(firstAct(G.screenDecide(type(field('Monto'), 'secret words', ['enter']), {})))).sort());
 
+// The person's mouse and keyboard (`hands`): asked for only when a press cannot be made in the
+// background, and always asked, whatever the switches say.
+const hands = (press, win = W) => ({ action: 'hands', window: win, press });
+is('the person\'s mouse and keyboard are always asked for, even for a press nothing holds', 'hold hands', verdict(hands(click('Guardar'))));
+is('… with every screen switch off too', 'hold hands', verdict(hands(click('Guardar')), { screen: { issue: false, void: false, unknown: false } }));
+const handsHeld = G.screenDecide(hands(click('Guardar')), {});
+const handsAlways = G.allowsFor(firstAct(handsHeld), handsHeld.fp);
+is('Always on them is that program, not that press', [{ kind: 'screen', hands: true, process: 'powershell' }], handsAlways);
+const withHands = { allows: handsAlways.map((x, i) => ({ ...x, id: `bb000${i}`, at: 1 })) };
+is('… after which they are not asked for again in that program, for another press either', ['allow', 'allow'],
+   [verdict(hands(click('Guardar')), withHands), verdict(hands(type(field('Cliente'), 'x')), withHands)]);
+is('… but they are in another program', 'hold hands', verdict(hands(click('Guardar'), { title: 'x', process: 'notepad' }), withHands));
+is('… and that Always never lets a held press through: Emitir is still asked', 'hold issue', verdict(click('Emitir'), withHands));
+is('… nor does an Always on a named press give the person\'s hands', 'hold hands', verdict(hands(click('Emitir')), withAlways));
+is('asking for them keeps what the press was, never typed text', [['action', 'does', 'kind', 'name', 'process', 'reasons', 'type', 'window'], 'type'],
+   [Object.keys(G.actOf(firstAct(G.screenDecide(hands(type(field('Cliente'), 'secret words')), {})))).sort(),
+    firstAct(G.screenDecide(hands(type(field('Cliente'), 'secret words')), {})).does]);
+is('their fingerprint is the press\'s: two presses are two asks, the same press twice is one', [false, true],
+   [G.screenDecide(hands(click('Guardar')), {}).fp === G.screenDecide(hands(click('Nuevo')), {}).fp,
+    G.screenDecide(hands(click('Guardar')), {}).fp === G.screenDecide(hands(click('Guardar')), {}).fp]);
+is('a click rule never holds them: the press was judged already', 'hold hands', verdict(hands(click('Imprimir factura')), ruleOn));
+// Delete on a row, a file or a record deletes it; in a field it deletes a letter.
+const onList = (keys) => ({ action: 'type', target: { name: 'Facturas', type: 'List' }, window: W, keys });
+is('Delete on something that is not a field is held as voiding', ['hold void', 'hold void'], [verdict(onList(['delete'])), verdict(onList(['Shift+Del']))]);
+is('… and with void off it runs', 'allow', verdict(onList(['delete']), { screen: { void: false } }));
+is('… while Delete in a field is not held', 'allow', verdict(type(field('Cliente'), '', ['delete'])));
+
 // The protected files: the ghost can never write who may use the screen.
 const ctx = G.contextOf({ dir: path.join(tmp, 'ghosts/steady-heron'), home: path.join(tmp, 'ghosts') });
 is('a ghost cannot write who may use the screen', 'deny',
@@ -142,6 +171,19 @@ is('a held Enter in a field says it can\'t be checked first', true, /^Press Ente
 is('a held Emitir says why in the owner\'s words', 'Click "Emitir" in "Stand-in invoices" (issues, authorizes or sends)', M.holdPlain({ acts: [firstAct(held)] }, []));
 is('a ghost told it was held is told to do exactly that again on the screen', true,
    /Click "Emitir" in "Stand-in invoices"\. Do exactly the same thing on the screen again now/.test(M.holdNote({ id: 'h1', acts: [firstAct(held)] }, 'once', [])));
+is('asking for the person\'s mouse reads as how long, where, and for what, with why',
+   'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to click "Guardar" (it could not be done in the background)', M.holdPlain({ acts: [firstAct(handsHeld)] }, []));
+is('… and for typing, without the text', 'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to type into "Cliente"',
+   M.actPlain(firstAct(G.screenDecide(hands(type(field('Cliente'), 'secret words')), {}))));
+is('… and for a shortcut a field takes as editing, which holds nothing on its own: the keys, not typing',
+   'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to press Ctrl+A in "Cliente"',
+   M.actPlain(firstAct(G.screenDecide(hands({ action: 'type', target: field('Cliente'), window: W, keys: ['ctrl+a'], length: 0 }), {}))));
+is('told no, the ghost says in one line what it could not do and does not try another way', true,
+   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
+const md = M.claudeMd({ name: 'Steady Heron', screen: true });
+is('the ghost\'s CLAUDE.md says the screen works in the background, how to retry, and what an Esc means', [true, true, true, true, false],
+   [/Everything is done in the background first/.test(md), /nothingHappened: true/.test(md), /"paused: the person pressed Esc"/.test(md), /asks? the owner for their mouse and keyboard/.test(md),
+    /When they move the mouse/.test(md)]);
 
 // ── the hop: WSL to powershell.exe ────────────────────────────────────────────────────────────
 is('off Windows and off WSL there is no screen, and it says so', true, /no Windows screen/.test(helperCommand({ platform: 'darwin' }).error || ''));
@@ -212,87 +254,296 @@ is('powershell.exe is found in a folder with a space in its name', path.join(BIN
   delete process.env.STUB_DIR;
 }
 
-// ── the screen in one process: pause, resume, release ─────────────────────────────────────────
-// A scripted helper, so a row can say exactly when the person's hand arrives.
+// ── the screen in one process: the order, the person's hands, Esc, typing, release ────────────
+// A scripted helper, so a row can say exactly what each way in the background does and when the
+// person's Esc, mouse or keys arrive. `sent` is every request in order (`bg:<way>`, `watch:<mode>`).
 function scripted(plan = {}) {
-  const sent = [];
-  let watching = false, paused = false, n = 0;
-  return {
-    sent, running: true,
-    hand() { if (watching) paused = true; },
-    async request(op, args = {}) {
-      sent.push(op);
-      if (plan[op]) { const r = plan[op](args, ++n); if (r) return r; }
+  const sent = [], args = [];
+  let watching = false, paused = false, mode = '';
+  const routes = plan.routes || {};
+  const h = {
+    sent, args, running: true, fought: 0,
+    esc() { if (watching && mode === 'foreground') paused = true; },
+    async request(op, a = {}) {
+      sent.push(op === 'bg' ? `bg:${a.route}` : op === 'watch' ? `watch:${a.mode}` : op); args.push({ op, ...a });
+      if (plan[op]) { const r = plan[op](a); if (r) return r; }
       if (op === 'hello') return { ok: true, interactive: true };
-      if (op === 'state') return { ok: true, watching, paused };
-      if (op === 'watch') { watching = true; paused = false; return { ok: true }; }
-      if (op === 'release') { watching = false; return { ok: true }; }
-      if (op === 'resolve') return { ok: true, target: { name: 'Guardar', type: 'Button', enabled: true, runtimeId: '1' }, point: [5, 5], window: { title: 'W', process: 'p' } };
-      if (op === 'click' || op === 'type') return paused ? { ok: false, error: 'paused' } : { ok: true };
+      if (op === 'state') return { ok: true, watching, paused, pausedBy: paused ? 'escape' : '', mode, fought: h.fought };
+      if (op === 'watch') { watching = true; paused = false; mode = a.mode; return { ok: true, mode }; }
+      if (op === 'release') { watching = false; mode = ''; return { ok: true }; }
+      if (op === 'resolve') return { ok: true, target: { name: a.name || 'Guardar', type: a.name === 'Cliente' ? 'Edit' : 'Button', editable: a.name === 'Cliente', enabled: true, runtimeId: a.name === 'Cliente' ? '2' : '1' },
+                                     point: [5, 5], window: { title: 'W', process: a.window === 'other' ? 'other' : 'p', handle: 7 } };
+      if (op === 'focused') return { ok: true, target: { name: 'Cliente', type: 'Edit', editable: true, enabled: true, runtimeId: '2' }, window: { title: 'W', process: 'p', handle: 7 } };
+      if (op === 'bg') return paused ? { ok: false, error: 'paused' } : { ok: true, result: routes[a.route] || 'none', why: 'not offered' };
+      if (op === 'click' || op === 'type') return paused ? { ok: false, error: 'paused' } : mode !== 'foreground' ? { ok: false, error: 'not-foreground', text: 'not taken' } : { ok: true, fought: h.fought };
       return { ok: true };
     },
     close() {},
   };
+  return h;
+}
+// A stand-in for the server's check: every press allowed, the person's hands as `hands` says, and
+// every request kept, the reports of which way a press went among them.
+function checker(hands = () => ({ verdict: 'hold', reason: 'HELD: hands. Ask the owner.' })) {
+  const asked = [];
+  const check = async (req) => { asked.push(req); if (req.did) return { verdict: 'allow' }; if (req.action === 'hands') return hands(req); return { verdict: 'allow' }; };
+  return { asked, check };
+}
+const words = (r) => (r.content || []).map(c => c.text || '').join(' ');
+const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3));
+{
+  // THE ORDER: patterns before messages, `none` goes on, the first that works is the last tried.
+  is('a click on an item of a list selects it and never Invokes it (that is a double click, which opens it)', [['select', 'mouse'], ['invoke', 'default', 'mouse']],
+     [clickRoutes({ type: 'ListItem' }), clickRoutes({ type: 'ListItem', double: true })]);
+  is('a click on anything else: Invoke, Toggle, ExpandCollapse, Select, the default action, then BM_CLICK, then mouse messages',
+     ['invoke', 'toggle', 'expand', 'select', 'default', 'bm_click', 'mouse'], clickRoutes({ type: 'Button' }));
+  is('a right click is only ever a message', ['mouse'], clickRoutes({ type: 'Button', button: 'right' }));
+  is('keys a message can carry, and keys it cannot (a modifier is read from the keyboard, not the message)', [true, true, true, false, false],
+     [keyPostable('enter'), keyPostable('f5'), keyPostable('Tab'), keyPostable('ctrl+s'), keyPostable('shift+tab')]);
+
+  const h = scripted({ routes: { invoke: 'done' } }), c = checker();
+  const s = new Screen({ helper: h, check: c.check });
+  const r = await s.call('click', { name: 'Guardar' });
+  is('a click is made in the background by the first way that works, and the person\'s mouse is never taken',
+     [['hello', 'state', 'watch:background', 'resolve', 'bg:invoke'], false], [h.sent.splice(0), words(r).includes('mouse')]);
+  is('… and its answer says which way it went', 'Clicked "Guardar" in "W" in the background, by pattern Invoke. Look again to see what it did.', words(r));
+  is('… and so does the audit, after the press', { way: 'background', route: 'pattern', how: 'Invoke', effect: 'done' }, c.asked.at(-1)?.did);
+  is('… and the press was asked first, before any way', ['click', 'click'], c.asked.map(x => x.action));
+  s.close();
 }
 {
-  const turn = path.join(tmp, 'turn1');
-  const h = scripted();
-  const s = new Screen({ helper: h, check: async () => ({ verdict: 'allow' }), turnFile: turn });
-  const ok1 = await s.call('click', { name: 'Guardar' });
-  is('the first call takes the screen: the banner and the hook start before anything is done', ['hello', 'state', 'watch', 'resolve', 'click'], h.sent.splice(0));
-  is('… and it is done', undefined, ok1.isError);
-  h.hand();
+  const h = scripted({ routes: { bm_click: 'done' } }), c = checker();
+  const s = new Screen({ helper: h, check: c.check });
+  const r = await s.call('click', { name: 'Guardar' });
+  is('a way that is not offered goes on to the next: every pattern, then a message', ['invoke', 'toggle', 'expand', 'select', 'default', 'bm_click'], bgs(h.sent));
+  is('… and the answer says it went by message', true, /in the background, by message BM_CLICK\./.test(words(r)));
+  s.close();
+}
+{
+  // NOTHING WORKS IN THE BACKGROUND: the owner is asked, and nothing is pressed until they answer.
+  let answer = { verdict: 'hold', reason: 'HELD: hands. Ask the owner.' };
+  const h = scripted(), c = checker(() => answer);
+  const s = new Screen({ helper: h, check: c.check });
+  const r1 = await s.call('click', { name: 'Guardar' });
+  is('when every way says none, the owner is asked for the person\'s mouse and keyboard, and nothing else happens',
+     [7, false, false, 'hands'], [bgs(h.sent).length, h.sent.includes('click'), h.sent.includes('watch:foreground'), c.asked.at(-1)?.action]);
+  is('… asked with the press it is for, so the box can say what', { action: 'click', target: 'Guardar' }, { action: c.asked.at(-1)?.press?.action, target: c.asked.at(-1)?.press?.target?.name });
+  is('… and the ghost is told what was tried and that the owner is being asked', [true, true],
+     [/^It could not be done in the background: Invoke \(not offered\), Toggle/.test(words(r1)), /HELD: hands/.test(words(r1))]);
+  h.sent.splice(0); c.asked.splice(0);
+  answer = { verdict: 'allow', by: 'once' };
+  const r2 = await s.call('click', { name: 'Guardar' });
+  is('allowed once, the same press again goes straight to the person\'s mouse: no way is tried twice, the press is not asked twice',
+     [['state', 'resolve', 'state', 'watch:foreground', 'click'], ['hands']], [h.sent.splice(0), c.asked.filter(x => !x.did).map(x => x.action)]);
+  is('… its answer says whose mouse, and who allowed it', 'Clicked "Guardar" in "W" with the person\'s mouse and keyboard (allowed once by the owner). Look again to see what it did.', words(r2));
+  is('… and so does the audit', { way: 'foreground', by: 'once', process: 'p' }, c.asked.at(-1)?.did);
+  c.asked.splice(0);
+  await s.call('click', { name: 'Nuevo' });
+  is('in the same request, another press in that program that needs them is not asked again', [false, true], [c.asked.some(x => x.action === 'hands'), h.sent.includes('click')]);
+  h.sent.splice(0); c.asked.splice(0);
+  answer = { verdict: 'hold', reason: 'HELD: hands. Ask the owner.' };
+  await s.call('click', { name: 'Nuevo', window: 'other' });
+  is('… but one in another program is', [true, false], [c.asked.some(x => x.action === 'hands'), h.sent.includes('click')]);
+  await s.call('done', {});
+  h.sent.splice(0); c.asked.splice(0);
+  await s.call('click', { name: 'Nuevo' });
+  is('after done, they are asked for again', [true, false], [c.asked.some(x => x.action === 'hands'), h.sent.includes('click')]);
+  s.close();
+}
+{
+  // UNCLEAR STOPS: a way that was delivered and changed nothing readable may still have worked.
+  const h = scripted({ routes: { invoke: 'unclear', toggle: 'done' } }), c = checker();
+  const s = new Screen({ helper: h, check: c.check });
+  const r1 = await s.call('click', { name: 'Guardar' });
+  is('a way that was delivered and changed nothing readable stops there: no second way, the ghost is told to look', [['invoke'], true, true],
+     [bgs(h.sent), /nothing in the window changed that could be read\. Look to see whether it did something/.test(words(r1)), /nothingHappened: true/.test(words(r1))]);
+  is('… and the audit says so', { way: 'background', route: 'pattern', how: 'Invoke', effect: 'unclear' }, c.asked.at(-1)?.did);
+  h.sent.splice(0); c.asked.splice(0);
+  const r2 = await s.call('click', { name: 'Guardar', nothingHappened: true });
+  is('told it did nothing, the next way is tried, and the press is asked again (the first may have pressed)', [['toggle'], 1],
+     [bgs(h.sent), c.asked.filter(x => x.action === 'click' && !x.did).length]);
+  is('… and it says which way worked', true, /by pattern Toggle\./.test(words(r2)));
+  h.sent.splice(0);
+  await s.call('click', { name: 'Guardar' });
+  is('the same press without nothingHappened is a new press, from the first way', ['invoke'], bgs(h.sent));
+  s.close();
+}
+{
+  const h = scripted({ routes: { mouse: 'unclear' } }), c = checker();
+  const s = new Screen({ helper: h, check: c.check });
+  const r1 = await s.call('click', { name: 'Guardar' });
+  is('after the last way was unclear, the ghost is told its retry asks the owner', true, /the owner is asked for their mouse and keyboard\.$/.test(words(r1)));
+  h.sent.splice(0); c.asked.splice(0);
+  await s.call('click', { name: 'Guardar', nothingHappened: true });
+  is('… and it does: no way is tried again', [[], true], [bgs(h.sent), c.asked.some(x => x.action === 'hands')]);
+  s.close();
+}
+{
+  // TYPING: into a field by its name, its text then its keys, each by its own ways.
+  const h = scripted({ routes: { value: 'none', settext: 'done', keys: 'done' } }), c = checker();
+  const s = new Screen({ helper: h, check: c.check });
+  const r = await s.call('type', { name: 'Cliente', text: 'Acme', keys: ['enter'] });
+  is('typing goes in by Value first, then by a message to the field, then its keys by message', ['value', 'settext', 'keys'], bgs(h.sent));
+  is('… and says so', true, /^Typed 4 characters into "Cliente" in "W" in the background, by message EM_REPLACESEL, then pressed enter in "Cliente" in "W" in the background, by message WM_KEYDOWN\/WM_CHAR\.$/.test(words(r)));
+  is('… with the text and keys to the helper, the field read as the guard was shown it', [{ text: 'Acme', expect: '2', keys: undefined }, { keys: ['enter'], expect: '2' }],
+     [(({ text, expect, keys }) => ({ text, expect, keys }))(h.args.find(x => x.route === 'value') || {}), (({ keys, expect }) => ({ keys, expect }))(h.args.find(x => x.route === 'keys') || {})]);
+  h.sent.splice(0); c.asked.splice(0);
+  await s.call('type', { name: 'Cliente', text: 'Acme', keys: ['ctrl+s'] });
+  is('a shortcut cannot be posted: the text goes in the background, and the owner is asked for the keyboard for the shortcut alone',
+     [['value', 'settext'], true, ['ctrl+s'], undefined], [bgs(h.sent), c.asked.some(x => x.action === 'hands'), c.asked.find(x => x.action === 'hands')?.press?.keys, c.asked.find(x => x.action === 'hands')?.press?.text]);
+  const noWhere = await s.call('type', { text: 'x' });
+  is('typing says where: a field by its name, or a window', true, noWhere.isError === true && /say where to type/.test(words(noWhere)));
+  s.close();
+}
+{
+  // ESC: with the person's mouse in use, one Esc ends it at once, until their next message.
+  const turn = path.join(tmp, 'turn-esc');
+  const h = scripted(), c = checker(() => ({ verdict: 'allow', by: 'once' }));
+  const s = new Screen({ helper: h, check: c.check, turnFile: turn });
+  await s.call('click', { name: 'Guardar' });
+  is('allowed, the ghost has the person\'s mouse', [true, 'foreground'], [h.sent.includes('click'), s.mode]);
+  h.esc(); h.sent.splice(0);
   const p1 = await s.call('click', { name: 'Guardar' });
-  is('a person\'s hand on the mouse pauses it: the call says so and nothing is pressed', [PAUSED, ['state']], [p1.content[0].text, h.sent.splice(0)]);
-  is('the ghost is told to stop, not to try again', true, /Stop here/.test(PAUSED) && /Nothing was done/.test(PAUSED));
-  const p2 = await s.call('look', {});
-  is('it stays paused, whatever it calls, until the person says something', [PAUSED, ['state']], [p2.content[0].text, h.sent.splice(0)]);
+  is('one Esc from the person stops it: the call says "paused: the person pressed Esc" and nothing is pressed', [PAUSED, ['state']], [words(p1), h.sent.splice(0)]);
+  is('the ghost is told to stop, not to try again', true, /^paused: the person pressed Esc\. Nothing more was done\. Stop here/.test(PAUSED));
+  const p2 = await s.call('look', { window: 'W' });
+  is('every call says so, a look too, until their next message', [PAUSED, ['state']], [words(p2), h.sent.splice(0)]);
   await sleep(15);
   fs.writeFileSync(turn, '');
-  const ok2 = await s.call('click', { name: 'Guardar' });
-  is('their next message gives it back: it takes the screen again and goes on', [undefined, ['state', 'watch', 'resolve', 'click']], [ok2.isError, h.sent.splice(0)]);
-  s.close();
-}
-{
-  // The hand arrives between reading the target and pressing it: the helper refuses the click.
-  const h = scripted({ resolve: () => { h.hand(); return null; } });
-  const s = new Screen({ helper: h, check: async () => ({ verdict: 'allow' }), turnFile: path.join(tmp, 'turn2') });
+  c.asked.splice(0);
   const r = await s.call('click', { name: 'Guardar' });
-  is('a hand that arrives mid-click stops the click and pauses it', [PAUSED, true], [r.content?.[0]?.text, s.pausedAt > 0]);
+  is('their next message ends the pause, and the Esc ended the grant: the person\'s mouse is asked for again', [undefined, true, 'watch:background'],
+     [r.isError, c.asked.some(x => x.action === 'hands'), h.sent.find(x => x.startsWith('watch'))]);
   s.close();
 }
 {
-  // A helper that started again while the screen was the ghost's was not watching meanwhile.
+  // An Esc between reading the target and pressing it: the helper refuses the press.
+  let h;
+  h = scripted({ click: () => { h.esc(); return null; } });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, turnFile: path.join(tmp, 'turn2') });
+  const r = await s.call('click', { name: 'Guardar' });
+  is('an Esc that arrives mid-press stops it and pauses it', [PAUSED, true, null], [words(r), s.pausedAt > 0, s.grant]);
+  s.close();
+}
+{
+  // THE FIGHT: the person's mouse moving does not stop it; the answer says it was put back.
+  const h = scripted(), c = checker(() => ({ verdict: 'allow', by: 'always' }));
+  h.fought = 1;
+  const s = new Screen({ helper: h, check: c.check });
+  const r = await s.call('click', { name: 'Guardar' });
+  is('the person moving the mouse does not stop the press: it is done, and the ghost hears it was put back',
+     [undefined, true, true], [r.isError, /The person moved the mouse while it was pressing; it was put back/.test(words(r)), /allowed for p by the owner/.test(words(r))]);
+  s.close();
+}
+{
+  // TYPING WITH THE PERSON'S KEYBOARD: wait for them, read the field again, go on from where it was.
+  const slept = [];
+  let n = 0;
+  const h = scripted({ routes: {}, type: (a) => (++n === 1 ? { ok: false, error: 'typing', sent: 3, keysSent: 0, waitMs: 1500 } : null) });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, sleep: async (ms) => { slept.push(ms); } });
+  const r = await s.call('type', { name: 'Cliente', text: 'Acme Norte' });
+  const typed = h.args.filter(x => x.op === 'type');
+  is('while the person types, the ghost waits until 1.5 s after their last key, reads the field again, and goes on from where it was',
+     [[1500], ['Acme Norte', 'e Norte'], [QUIET_MS, QUIET_MS], true], [slept, typed.map(x => x.text), typed.map(x => x.quietMs), h.sent.indexOf('focused') > h.sent.indexOf('type')]);
+  is('… and says it waited for them', true, /The person typed meanwhile, so it waited for them once\./.test(words(r)));
+  s.close();
+}
+{
+  let n = 0;
+  const h = scripted({ type: () => (++n === 1 ? { ok: false, error: 'typing', sent: 3, waitMs: 1500 } : null),
+                       focused: () => (n ? { ok: true, target: { name: 'Buscar', type: 'Edit', runtimeId: '9' }, window: { title: 'W', process: 'p' } } : null) });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, sleep: async () => {} });
+  const r = await s.call('type', { name: 'Cliente', text: 'Acme Norte' });
+  is('if the focus moved while the person typed, nothing more is typed, and the ghost is told how much went in', [true, 1, true],
+     [r.isError, h.args.filter(x => x.op === 'type').length, /3 of 10 characters went in/.test(words(r))]);
+  s.close();
+}
+{
+  let t = 0;
+  const h = scripted({ type: () => ({ ok: false, error: 'typing', sent: 0, waitMs: 1500 }) });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, now: () => t, sleep: async (ms) => { t += ms; } });
+  const r = await s.call('type', { name: 'Cliente', text: 'Acme' });
+  // At the first wait that ends past 30 s: 21 waits of 1.5 s on this clock, not sooner and not later.
+  is('a person who keeps typing gets the keyboard back: the ghost lets go after 30 s', [true, true, 31500],
+     [r.isError, /kept typing, so the ghost let go of the keyboard/.test(words(r)), t]);
+  s.close();
+}
+{
+  // Replacing is select-all and then the text: a wait that came before the select-all still replaces,
+  // and one after it must not select again (that would wipe what already went in).
+  let n = 0;
+  const h = scripted({ type: () => (++n === 1 ? { ok: false, error: 'typing', sent: 0, replaced: false, waitMs: 1500 }
+                                  : n === 2 ? { ok: false, error: 'typing', sent: 2, replaced: true, waitMs: 1500 } : null) });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, sleep: async () => {} });
+  await s.call('type', { name: 'Cliente', text: 'Acme', replace: true });
+  is('a replace waits for the person and still replaces, until the select-all has gone; then never again', [[true, true, false], ['Acme', 'Acme', 'me']],
+     [h.args.filter(x => x.op === 'type').map(x => x.replace), h.args.filter(x => x.op === 'type').map(x => x.text)]);
+  s.close();
+}
+{
+  // An app that brings its own window to the front when it is pressed: the ghost is told, so it can
+  // tell the person why their window changed.
+  const h = scripted({ bg: (a) => (a.route === 'invoke' ? { ok: true, result: 'done', focusMoved: true } : null) });
+  const s = new Screen({ helper: h, check: checker().check });
+  const r = await s.call('click', { name: 'Guardar' });
+  const quiet = scripted({ routes: { invoke: 'done' } });
+  const s2 = new Screen({ helper: quiet, check: checker().check });
+  const r2 = await s2.call('click', { name: 'Guardar' });
+  is('when the app moved the focus by itself, the ghost is told; when it did not, nothing is said', [true, false],
+     [/brought one of its windows to the front by itself/.test(words(r)), /front by itself/.test(words(r2))]);
+  s.close(); s2.close();
+}
+{
+  // LOOK and FOCUS in the background.
+  const h = scripted();
+  const s = new Screen({ helper: h, check: checker().check });
+  const w0 = await s.call('look', {});
+  is('a look at the whole screen is refused in the background: one window at a time', [true, false], [w0.isError, h.sent.includes('look')]);
+  await s.call('focus', { window: 'W' });
+  is('focus in the background does not bring the window to the front', false, h.args.find(x => x.op === 'focus')?.activate);
+  s.close();
+}
+{
+  // A helper that started again while the ghost had the person's mouse was not listening for Esc.
   let up = true;
   const h = scripted();
   Object.defineProperty(h, 'running', { get: () => up });
-  const s = new Screen({ helper: h, check: async () => ({ verdict: 'allow' }), turnFile: path.join(tmp, 'turn3') });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, turnFile: path.join(tmp, 'turn3') });
   await s.call('click', { name: 'Guardar' });
   up = false;
   const r = await s.call('click', { name: 'Guardar' });
-  is('a helper that restarted mid-request counts as a pause', PAUSED, r.content?.[0]?.text);
-  s.close();
+  is('a helper that restarted while the ghost had the person\'s mouse counts as an Esc', PAUSED_LOST, words(r));
+  const h2 = scripted({ routes: { invoke: 'done' } });
+  let up2 = true;
+  Object.defineProperty(h2, 'running', { get: () => up2 });
+  const s2 = new Screen({ helper: h2, check: checker().check });
+  await s2.call('click', { name: 'Guardar' });
+  up2 = false;
+  const r2 = await s2.call('click', { name: 'Guardar' });
+  is('… and in the background it does not', undefined, r2.isError);
+  s.close(); s2.close();
 }
 {
   const fired = [];
   const timers = { setTimeout: (f, ms) => { fired.push({ f, ms }); return fired.length; }, clearTimeout: () => {} };
   const h = scripted();
-  const s = new Screen({ helper: h, check: async () => ({ verdict: 'allow' }), releaseMs: 20000, timers });
-  await s.call('look', {});
+  const c = checker(() => ({ verdict: 'allow', by: 'once' }));
+  const s = new Screen({ helper: h, check: c.check, releaseMs: 20000, timers });
+  await s.call('click', { name: 'Guardar' });
   h.sent.splice(0);
   await fired.at(-1).f();
-  is('a screen left alone for 20 s goes back to the person, banner and all', [20000, ['release']], [fired.at(-1).ms, h.sent]);
-  await s.call('look', {});
+  is('a screen left alone for 20 s goes back to the person, banner, mouse and all', [20000, ['release'], null], [fired.at(-1).ms, h.sent, s.grant]);
+  await s.call('look', { window: 'W' });
   h.sent.splice(0);
   const d = await s.call('done', {});
   is('done gives it back at once', [['release'], 'The screen is the person\'s again.'], [h.sent, d.content[0].text]);
   s.close();
 }
 {
-  const h = scripted();
+  const h = scripted({ routes: { invoke: 'done' } });
   const s = new Screen({ helper: h, check: async () => { throw new Error('ECONNREFUSED'); } });
   const r = await s.call('click', { name: 'Guardar' });
-  is('a check that fails is a no: nothing is pressed', [true, false], [r.isError, h.sent.includes('click')]);
+  is('a check that fails is a no: nothing is pressed, in the background or otherwise', [true, [], false], [r.isError, bgs(h.sent), h.sent.includes('click')]);
   s.close();
 }
 
@@ -302,7 +553,10 @@ fs.mkdirSync(path.join(GD, '.claude'), { recursive: true });
 fs.writeFileSync(path.join(GD, '.ghost.json'), JSON.stringify({ name: 'Steady Heron', created: 1 }));
 const SD = path.join(tmp, 'stub'); fs.mkdirSync(SD);
 const asked = [];
-let mode = 'guard', guard = {};
+// The server's own decision (screenDecide), with Allow once as lib/ghosts.mjs holdOrOnce keeps it:
+// a fingerprint the owner allowed lets that request through once.
+let mode = 'guard', guard = {}, lastHold = null;
+const once = new Set();
 const server = http.createServer((req, res) => {
   const parts = [];
   req.on('data', d => parts.push(d));
@@ -311,9 +565,11 @@ const server = http.createServer((req, res) => {
     try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch {}
     asked.push({ path: req.url, body });
     if (mode === '500') { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end('{"text":"boom"}'); }
-    const d = G.screenDecide(body, guard);
-    const json = d.verdict === 'allow' ? { verdict: 'allow', text: 'ok' }
-      : { verdict: 'hold', reason: `HELD: ${d.acts[0].reasons.join(',')}. Ask the owner.`, hold: 'h1', text: 'held' };
+    const d = body.did ? { verdict: 'allow' } : G.screenDecide(body, guard);
+    let json;
+    if (d.verdict === 'allow') json = { verdict: 'allow', text: 'ok', ...(d.act?.action === 'hands' ? { by: 'always' } : {}) };
+    else if (once.has(d.fp)) { once.delete(d.fp); json = { verdict: 'allow', text: 'allowed once', ...(d.act?.action === 'hands' ? { by: 'once' } : {}) }; }
+    else { lastHold = d.fp; json = { verdict: 'hold', reason: `HELD: ${d.acts[0].reasons.join(',')}. Ask the owner.`, hold: 'h1', text: 'held' }; }
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json));
   });
 });
@@ -347,7 +603,11 @@ function mcp(args, env = {}) {
   return { p, rpc, call, exited, end: () => p.stdin.end() };
 }
 const text = (r) => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ');
+// What reached the person's own mouse and keyboard, and what was pressed in the background.
 const clicks = () => ops(SD).filter(o => o.op === 'click');
+const fores = () => ops(SD).filter(o => o.op === 'click' || o.op === 'type');
+const presses = () => ops(SD).filter(o => o.op === 'bg' || o.op === 'click' || o.op === 'type');
+const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
 {
   const m = mcp(['--dir', GD, '--serve', SERVE]);
   const init = await m.rpc('initialize', { protocolVersion: '2025-06-18' });
@@ -355,11 +615,15 @@ const clicks = () => ops(SD).filter(o => o.op === 'click');
   const list = await m.rpc('tools/list');
   is('it offers windows, focus, look, tree, click, type and done', ['windows', 'focus', 'look', 'tree', 'click', 'type', 'done'],
      (list.result?.tools || []).map(t => t.name));
+  const tools = Object.fromEntries((list.result?.tools || []).map(t => [t.name, Object.keys(t.inputSchema?.properties || {})]));
+  is('type takes a field by its name and a window, and click and type take nothingHappened', [true, true, true, true],
+     [tools.type?.includes('name'), tools.type?.includes('window'), tools.type?.includes('nothingHappened'), tools.click?.includes('nothingHappened')]);
 
-  const look = await m.call('look', {});
-  is('look answers with the picture', 'image', look.content?.[0]?.type);
+  const look = await m.call('look', { window: 'Stand-in' });
+  is('look answers with the picture of the window', 'image', look.content?.[0]?.type);
   is('… and keeps it in the ghost\'s own folder, where it can Read it', true, fs.existsSync(path.join(GD, '.screen', 'look-0001.png')));
-  is('the banner carries the ghost\'s name', 'Steady Heron', ops(SD).find(o => o.op === 'watch')?.name);
+  is('the banner carries the ghost\'s name, and says it works in the background', ['Steady Heron', 'background'],
+     [ops(SD).find(o => o.op === 'watch')?.name, ops(SD).find(o => o.op === 'watch')?.mode]);
   is('every call is asked first, with the ghost\'s folder and who is asking', ['/api/ghosts/screen-check', GD, { sock: 'fleet-test', slot: 'steady-heron' }],
      [asked[0]?.path, asked[0]?.body?.dir, asked[0]?.body?.by]);
 
@@ -368,61 +632,107 @@ const clicks = () => ops(SD).filter(o => o.op === 'click');
      ['Edit "Cliente"', 'Edit "Clave" [password', 'Button "Guardar"', 'Button "Emitir"', 'Button (no name)'].every(s => text(tree).includes(s)));
 
   const g1 = await m.call('click', { name: 'Guardar' });
-  is('a click on Guardar is done', 'Clicked "Guardar" in "Stand-in invoices". Look again to see what it did.', text(g1));
-  is('… at the centre of what was read there, and only if the same thing is still there', { x: 191, y: 308, expect: '42.4', handle: 4242 },
-     (({ x, y, expect, handle }) => ({ x, y, expect, handle }))(clicks().at(-1) || {}));
+  is('a click on Guardar is done in the background', 'Clicked "Guardar" in "Stand-in invoices" in the background, by pattern Invoke. Look again to see what it did.', text(g1));
+  is('… by the first way that works, on what was read there and only if it is still there, and the person\'s mouse is not touched',
+     [{ route: 'invoke', x: 191, y: 308, expect: '42.4', handle: 4242 }, 0],
+     [(({ route, x, y, expect, handle }) => ({ route, x, y, expect, handle }))(presses().at(-1) || {}), fores().length]);
   is('the server was shown what the helper read, not what the ghost asked for', { name: 'Guardar', type: 'Button' },
-     (({ name, type }) => ({ name, type }))(asked.at(-1).body.target || {}));
+     (({ name, type }) => ({ name, type }))(asked.filter(a => !a.body.did).at(-1).body.target || {}));
+  is('… and was told after which way it went', { way: 'background', route: 'pattern', how: 'Invoke', effect: 'done' }, dids().at(-1));
 
-  const before = clicks().length;
+  const before = presses().length;
   const e1 = await m.call('click', { name: 'Emitir' });
   is('a click on Emitir is held, and the ghost is told why', [true, true], [e1.isError === true, /^HELD: issue/.test(text(e1))]);
-  is('… and the helper never hears of it', before, clicks().length);
+  is('… and the helper never hears of it, in the background or otherwise', before, presses().length);
 
   const u1 = await m.call('click', { x: 439, y: 308 });
   is('a click at a point on something with no name is held as unknown', [true, true, ''], [u1.isError === true, /^HELD: unknown/.test(text(u1)), asked.at(-1).body.target?.name]);
-  is('… and nothing is pressed', before, clicks().length);
+  is('… and nothing is pressed', before, presses().length);
 
   guard = { screen: { issue: false } };
   const e2 = await m.call('click', { name: 'Emitir' });
-  is('with the issue switch off, Emitir is clicked', [undefined, before + 1], [e2.isError, clicks().length]);
+  is('with the issue switch off, Emitir is clicked, in the background', [undefined, 'invoke', '42.5'], [e2.isError, presses().at(-1)?.route, presses().at(-1)?.expect]);
   guard = {};
 
-  const said = 'Acme "Norte" Ñandú \\ 5\n';
-  const t1 = await m.call('type', { text: said });
-  is('typed text reaches the field exactly, with what it says shown to the server', [said, said],
-     [ops(SD).filter(o => o.op === 'type').at(-1)?.text, asked.at(-1).body.text]);
-  fs.writeFileSync(path.join(SD, 'focus'), 'Clave');
-  await m.call('type', { text: 's3cr3t!' });
-  is('into a password field the server is told its length and never the text', [false, 7, 's3cr3t!'],
-     ['text' in asked.at(-1).body, asked.at(-1).body.length, ops(SD).filter(o => o.op === 'type').at(-1)?.text]);
-  fs.writeFileSync(path.join(SD, 'focus'), 'Monto');
-  const types = ops(SD).filter(o => o.op === 'type').length;
-  const en = await m.call('type', { text: '10', keys: ['enter'] });
-  is('Enter in a field is held, and nothing is typed', [true, types], [/^HELD: unknown/.test(text(en)), ops(SD).filter(o => o.op === 'type').length]);
-  is('a type call that was allowed says what it did', true, /Typed \d+ characters into "Cliente"/.test(text(t1)));
+  // The button with no name offers nothing but a real mouse.
+  guard = { screen: { unknown: false } };
+  const h0 = presses().length;
+  const n1 = await m.call('click', { x: 439, y: 308 });
+  const tried = presses().slice(h0).map(o => o.route);
+  is('when nothing works in the background, every way is tried once, in order, and the owner is asked for the person\'s mouse',
+     [['invoke', 'toggle', 'expand', 'select', 'default', 'bm_click', 'mouse'], true, 'hands', 0], [tried, /^It could not be done in the background: .*HELD: hands/.test(text(n1)), asked.at(-1).body.action, fores().length]);
+  once.add(lastHold);
+  const p0 = presses().length;
+  const n2 = await m.call('click', { x: 439, y: 308 });
+  is('allowed once, the same click is made with the person\'s mouse, without trying the background again',
+     [undefined, ['click'], 'foreground'], [n2.isError, presses().slice(p0).map(o => o.op), ops(SD).filter(o => o.op === 'watch').at(-1)?.mode]);
+  is('… and its answer and the audit say who allowed it', [true, { way: 'foreground', by: 'once', process: 'powershell' }],
+     [/with the person's mouse and keyboard \(allowed once by the owner\)/.test(text(n2)), dids().at(-1)]);
+  guard = {};
 
+  // Typing: by the field's name, in the background, the text exactly as said.
+  const said = 'Acme "Norte" Ñandú \\ 5\n';
+  const t1 = await m.call('type', { name: 'Cliente', text: said });
+  is('typed text reaches the field exactly, in the background, with what it says shown to the server', [said, 'value', said],
+     [presses().at(-1)?.text, presses().at(-1)?.route, asked.filter(a => !a.body.did).at(-1).body.text]);
+  is('a type call says what it did and which way', true, /^Typed \d+ characters into "Cliente" in "Stand-in invoices" in the background, by pattern Value\.SetValue\.$/.test(text(t1)));
+  await m.call('type', { name: 'Clave', text: 's3cr3t!' });
+  const pwAsk = asked.filter(a => !a.body.did).at(-1).body;
+  is('into a password field the server is told its length and never the text', [false, 7, 's3cr3t!'],
+     ['text' in pwAsk, pwAsk.length, presses().at(-1)?.text]);
+  is('… and the report of which way it went carries no text either', false, JSON.stringify(asked.filter(a => a.body.did).at(-1)?.body || {}).includes('s3cr3t'));
+  const p1 = presses().length;
+  const en = await m.call('type', { name: 'Monto', text: '10', keys: ['enter'] });
+  is('Enter in a field is held, and nothing is typed', [true, p1], [/^HELD: unknown/.test(text(en)), presses().length]);
+
+  // THE FIGHT, and TYPING WITH THE PERSON'S KEYBOARD, inside the grant: the field's background ways fail.
+  fs.writeFileSync(path.join(SD, 'routes.json'), JSON.stringify({ Monto: { value: 'none', settext: 'none' } }));
+  fs.writeFileSync(path.join(SD, 'keys'), '1');
   fs.writeFileSync(path.join(SD, 'hand'), '');
-  const c0 = clicks().length;
-  const p1 = await m.call('click', { name: 'Guardar' });
-  is('a person\'s own move pauses the ghost: "paused: the person took the screen"', [true, c0], [text(p1).startsWith('paused: the person took the screen'), clicks().length]);
-  const p2 = await m.call('click', { name: 'Guardar' });
-  is('… and it stays paused on the next call, which presses nothing', [true, c0], [text(p2).startsWith('paused:'), clicks().length]);
+  const q0 = ops(SD).length;
+  const tf = await m.call('type', { name: 'Monto', text: '1250' });
+  const after = ops(SD).slice(q0);
+  const typed = after.filter(o => o.op === 'type');
+  is('in the same request the person\'s keyboard is not asked for again; while they type, the ghost waits, reads the field again, and goes on',
+     [false, ['1250', '50'], true, true], [asked.slice(-3).some(a => a.body.action === 'hands'), typed.map(o => o.text), typed.every(o => o.quietMs === 1500),
+      after.findIndex(o => o.op === 'focused') > after.findIndex(o => o.op === 'type')]);
+  is('… the person\'s mouse moving did not stop it, and the answer says so', [undefined, true, true],
+     [tf.isError, /it was put back/.test(text(tf)), /waited for them once/.test(text(tf))]);
+  fs.rmSync(path.join(SD, 'routes.json'), { force: true });
+
+  // ESC: one Esc from the person, and the screen is theirs until their next message.
+  fs.writeFileSync(path.join(SD, 'esc'), '');
+  const c0 = presses().length;
+  const x1 = await m.call('click', { name: 'Guardar' });
+  is('one Esc from the person stops the ghost: "paused: the person pressed Esc", and nothing is pressed', [true, c0], [text(x1).startsWith('paused: the person pressed Esc'), presses().length]);
+  const x2 = await m.call('tree', {});
+  is('… and every call says so until their next message', [true, c0], [text(x2).startsWith('paused: the person pressed Esc'), presses().length]);
   const watches = ops(SD).filter(o => o.op === 'watch').length;
   await sleep(15);
   fs.writeFileSync(TURN_FILE(GD), '');
+  guard = { screen: { unknown: false } };
   const r1 = await m.call('click', { name: 'Guardar' });
-  is('the person\'s next message resumes it: the screen is taken again and the click is done', [undefined, watches + 1, c0 + 1],
-     [r1.isError, ops(SD).filter(o => o.op === 'watch').length, clicks().length]);
+  is('the person\'s next message resumes it, in the background, and the click is done', [undefined, watches + 1, 'background', 'bg'],
+     [r1.isError, ops(SD).filter(o => o.op === 'watch').length, ops(SD).filter(o => o.op === 'watch').at(-1)?.mode, presses().at(-1)?.op]);
+  const a0 = asked.length;
+  await m.call('click', { x: 439, y: 308 });
+  is('… and the Esc ended the grant: the person\'s mouse is asked for again', true, asked.slice(a0).some(a => a.body.action === 'hands'));
+  guard = {};
+
+  // In the background the person's Esc is theirs.
+  fs.writeFileSync(path.join(SD, 'esc'), '');
+  const b1 = await m.call('click', { name: 'Guardar' });
+  is('in the background, an Esc of the person\'s stops nothing', [undefined, 'bg'], [b1.isError, presses().at(-1)?.op]);
 
   mode = '500';
+  const pz = presses().length;
   const s1 = await m.call('click', { name: 'Guardar' });
-  is('a server that errs is a no, and nothing is pressed', [true, c0 + 1], [/could not ask/.test(text(s1)), clicks().length]);
+  is('a server that errs is a no, and nothing is pressed', [true, pz], [/could not ask/.test(text(s1)), presses().length]);
   mode = 'guard';
 
   const d = await m.call('done', {});
   is('done gives the screen back', [true, 'release'], [/person's again/.test(text(d)), ops(SD).at(-1)?.op]);
-  await m.call('look', {});
+  await m.call('look', { window: 'Stand-in' });
   m.end();
   const code = await m.exited;
   is('when the session ends the tool releases the screen and exits', [0, 'release'], [code, ops(SD).at(-1)?.op]);
@@ -430,15 +740,15 @@ const clicks = () => ops(SD).filter(o => o.op === 'click');
 {
   const m = mcp(['--dir', GD, '--serve', path.join(tmp, 'no-serve.json')]);
   await m.rpc('initialize', {});
-  const before = clicks().length;
+  const before = presses().length;
   const r = await m.call('click', { name: 'Guardar' });
-  is('with fleet-serve not set up, nothing is pressed and the ghost is told', [true, true, before], [r.isError === true, /could not ask/.test(text(r)), clicks().length]);
+  is('with fleet-serve not set up, nothing is pressed and the ghost is told', [true, true, before], [r.isError === true, /could not ask/.test(text(r)), presses().length]);
   m.end(); await m.exited;
 }
 {
   const m = mcp(['--serve', SERVE]);
   await m.rpc('initialize', {});
-  const r = await m.call('look', {});
+  const r = await m.call('look', { window: 'Stand-in' });
   is('a tool started without its ghost\'s folder refuses', true, r.isError === true && /folder/.test(text(r)));
   m.end(); await m.exited;
 }

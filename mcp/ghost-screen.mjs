@@ -1,24 +1,25 @@
 #!/usr/bin/env node
 // mcp/ghost-screen.mjs — USE THE SCREEN: the tools a ghost uses a Windows app with.
 //
-//   windows   the open windows                    focus   bring one to the front
-//   look      a picture of the screen or a window tree    what a window holds, by name
-//   click     a thing by its name, or at a point  type    text and keys into what has the focus
+//   windows   the open windows                    focus   ready a window, without taking the front
+//   look      a picture of one window, covered or not      tree    what a window holds, by name
+//   click     a thing by its name, or at a point  type    text and keys into a field by its name
 //   done      give the screen back
 //
 // One stdio MCP server per ghost session, wired by lib/ghosts.mjs into the ghost's own .mcp.json
 // only while the owner has "Use the screen" on for it (and taken out when they turn it off).
 //
 // WHY A SERVER AND NOT A COMMAND. What keeps the person in charge lives in a process: the banner,
-// and the low-level hook that notices their hand on the mouse. A command that exits after each call
-// would take both down between calls, and the moment between two of the ghost's clicks is exactly
-// when a person reaches for the mouse. The helper also takes seconds to start (Windows compiles it
-// from source each time), which a server pays once. And the guard sees a named tool call with its
-// arguments, not a command line to take apart.
+// the low-level hook that hears their Esc while the ghost has their mouse, and what the ghost
+// remembers of a press it tried in the background and of the owner's Allow once for this request. A
+// command that exits after each call would lose all of it between calls. The helper also takes
+// seconds to start (Windows compiles it from source each time), which a server pays once. And the
+// guard sees a named tool call with its arguments, not a command line to take apart.
 //
 // Every call asks the server first (POST /api/ghosts/screen-check, as the guard hook asks
 // guard-check): whether this ghost may use the screen at all, and whether this press must wait for
-// the owner. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
+// the owner; and after a press it says there which way the press went, which is the audit's row of
+// it. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
 import fs from 'node:fs';
 import http from 'node:http';
 import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR } from '../lib/ghost-screen.mjs';
@@ -28,18 +29,22 @@ const DIR = arg('--dir');
 const SERVE = arg('--serve');
 const WAIT_MS = 20000;
 
-const WHERE = { type: 'string', description: 'Words from the title of the window to use (leave out for the window in front, or the whole screen for look).' };
+const WHERE = { type: 'string', description: 'Words from the title of the window to use.' };
+const AGAIN = { type: 'boolean', description: 'Only when the last answer for this same press said nothing readable changed, and looking shows it did nothing: the next way is tried.' };
 const TOOLS = [
   { name: 'windows', description: 'List the open windows on this computer\'s screen, with the one in front.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'focus', description: 'Bring a window to the front.', inputSchema: { type: 'object', properties: { window: WHERE }, required: ['window'] } },
-  { name: 'look', description: 'A picture of the whole screen, or of one window. Points in it are what click takes as x and y.', inputSchema: { type: 'object', properties: { window: WHERE } } },
+  { name: 'focus', description: 'Make a window ready to work in without bringing it to the front (a minimized one is opened behind the others), so the person keeps the window they are in.',
+    inputSchema: { type: 'object', properties: { window: WHERE }, required: ['window'] } },
+  { name: 'look', description: 'A picture of one window, even one that is covered. Points in it are what click takes as x and y. The whole screen (no window) only while you have the person\'s mouse.',
+    inputSchema: { type: 'object', properties: { window: WHERE } } },
   { name: 'tree', description: 'What a window holds, by name and type (buttons, fields, lists), with each one\'s place in your last look.',
     inputSchema: { type: 'object', properties: { window: WHERE, depth: { type: 'integer', description: 'How deep to read (default 12).' } } } },
-  { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
+  { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. It is done in the background, without the person\'s mouse, and the answer says which way it went; only when that cannot work is the owner asked for their mouse. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE,
-      index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' } } } },
-  { name: 'type', description: 'Type text, then press keys, into what has the focus (click the field first). Keys are names like "tab", "enter", "ctrl+a", "f5".',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } } } } },
+      index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' }, nothingHappened: AGAIN } } },
+  { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt or Shift ("ctrl+s") needs the person\'s keyboard, which the owner is asked for.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE,
+      index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, replace: { type: 'boolean', description: 'Replace what the field holds instead of adding to it.' }, nothingHappened: AGAIN } } },
   { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
 ];
 
