@@ -1,5 +1,5 @@
 // A DRAFT PER SESSION, kept until a send of it succeeds. Framework-free, so the rule lives in one
-// place whichever screen holds the composer (a session's page, a column of a stack).
+// place whichever screen holds the composer (a session's page, or a column of a stack).
 //
 // Typing to an agent, leaving the chat and coming back used to find the box empty, and so did a
 // reload or relaunching the installed app: the composer's text was the screen's own state, and a
