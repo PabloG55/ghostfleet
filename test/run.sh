@@ -4,6 +4,8 @@
 #     ./test/run.sh            everything
 #     ./test/run.sh agent      only groups whose name matches "agent"
 #     ./test/run.sh --shard 2/4   the second quarter of the groups, balanced by measured time
+#     ./test/run.sh --affected    the groups a pull request's CI would run for this checkout's
+#                                 changes against origin/staging (or --affected <base>)
 #
 # Safe to run while a sibling worktree is running it: every tmux server a run
 # starts lives under that run's own $TMUX_TMPDIR (§0), so two runs cannot meet
@@ -52,10 +54,43 @@ if [ "$FILTER" = "--shard" ]; then
     fi
     command -v node >/dev/null 2>&1 || { printf 'a shard is planned by test/helpers/shard-plan.mjs, and node is missing\n' >&2; exit 2; }
     CF_IDX="$(node "$ROOT/test/helpers/shard-plan.mjs" pick "${2%%/*}" "${2#*/}")" || exit 2
+    # $CF_PLAN (a pull request's groups, from CI's plan job) has done its work: it narrowed the
+    # pick. Left exported, every shard-plan call INSIDE the suite would read this real suite's
+    # group numbers against its own six-group fixture and refuse them as out of range.
+    unset CF_PLAN
     # An empty shard (more shards than units) is still a run: the preamble and the summary.
     CF_IDX="${CF_IDX:-0}"
     printf 'shard %s: %s groups\n' "$2" "$(grep -c '[1-9]' <<< "$CF_IDX")"
   fi
+fi
+
+# ── --affected [<base>]: what a pull request's CI would run, here ─────────────
+# CI runs a PR's diff through test/helpers/affected.mjs and runs only the groups that exercise
+# what changed, plus the smoke set; this is the same answer for this checkout's changes against
+# <base> (origin/staging unless named), committed or not, so a worker runs before pushing what
+# the PR will run after, instead of hand-picking "the groups I touched" — which missed the
+# groups that sed-lift a function out of the file, and the self-sweeps when a row was added.
+#   `node test/helpers/affected.mjs explain [<base>]` prints the plan and why each group is in.
+#   WHEN THE ANSWER IS THE WHOLE SUITE, THIS REFUSES AND SAYS WHY. CI will run all of it; a
+# whole suite started on a developer's machine beside a fleet is the run that sent the load
+# past 20, and it should be a choice made by name (./test/run.sh), not a side effect of a flag.
+if [ "$FILTER" = "--affected" ] && [ -z "${CF_ONLY:-}" ]; then
+  FILTER=""
+  if [ "$#" -gt 2 ]; then
+    printf 'usage: ./test/run.sh --affected [<base>]   (no filter: the diff is the filter)\n' >&2; exit 2
+  fi
+  command -v node >/dev/null 2>&1 || { printf 'the plan is test/helpers/affected.mjs, and node is missing\n' >&2; exit 2; }
+  CF_AFF_ERR="$(mktemp "/tmp/ghostfleet-test.$$.affXXXXXX")"
+  CF_IDX="$(node "$ROOT/test/helpers/affected.mjs" select "${2:-origin/staging}" 2>"$CF_AFF_ERR")"; cf_rc=$?
+  cf_why="$(cat "$CF_AFF_ERR")"; rm -f "$CF_AFF_ERR"
+  if [ "$cf_rc" -ne 0 ]; then printf '%s\n' "$cf_why" >&2; exit 2; fi
+  if [ -n "$cf_why" ]; then
+    printf '%s\n\nPR CI runs the whole suite for this change; that is not started from a flag.\n' "$cf_why" >&2
+    printf 'Push and let CI run it, or run ./test/run.sh by name if this machine has the room.\n' >&2
+    exit 2
+  fi
+  printf 'affected: %s of %s groups (node test/helpers/affected.mjs explain %s says why each)\n' \
+    "$(grep -c . <<< "$CF_IDX")" "$(grep -c '^group "' "${BASH_SOURCE[0]}")" "${2:-}"
 fi
 
 # ── a filter SKIPS the groups it does not name ───────────────────────────────
@@ -778,7 +813,7 @@ done
 group "the shards are the suite: every group in exactly one"
 if command -v node >/dev/null 2>&1; then
   SH="$(mktemp -d "$TEST_RUNS.$$.shard.XXXXXX")"
-  SHP() { CF_SUITE="$SH/run.sh" CF_TIMES="$SH/times.tsv" node "$ROOT/test/helpers/shard-plan.mjs" "$@"; }
+  SHP() { env -u CF_PLAN CF_SUITE="$SH/run.sh" CF_TIMES="$SH/times.tsv" node "$ROOT/test/helpers/shard-plan.mjs" "$@"; }
   # Written line by line, NOT as a heredoc: its `group` lines would sit at column 0 of THIS
   # file, and column 0 is exactly what cf_only and the planner segment on. A heredoc here made
   # the mini-suite's marker the real suite's epilogue, and a one-group filter ran everything.
@@ -802,7 +837,21 @@ if command -v node >/dev/null 2>&1; then
   is "more shards than units leaves one empty, not an error" "0|" "$(SHP check 5 >/dev/null 2>&1; echo $?)|$(SHP pick 5 5)"
   # The other direction: a need that names no group must refuse the PLAN, not just one shard.
   sed 's/# needs: provider of things/# needs: a group nobody wrote/' "$SH/run.sh" > "$SH/bad.sh"
-  is "a need nobody provides refuses the plan" "4" "$(CF_SUITE="$SH/bad.sh" CF_TIMES="$SH/times.tsv" node "$ROOT/test/helpers/shard-plan.mjs" check 2 >/dev/null 2>&1; echo $?)"
+  is "a need nobody provides refuses the plan" "4" "$(env -u CF_PLAN CF_SUITE="$SH/bad.sh" CF_TIMES="$SH/times.tsv" node "$ROOT/test/helpers/shard-plan.mjs" check 2 >/dev/null 2>&1; echo $?)"
+
+  # $CF_PLAN: a pull request's groups. The shards are then a partition of THOSE, and a plan
+  # that could not run as given is refused as a plan, not discovered as one red shard.
+  SHQ() { CF_PLAN="$1" CF_SUITE="$SH/run.sh" CF_TIMES="$SH/times.tsv" node "$ROOT/test/helpers/shard-plan.mjs" "${@:2}"; }
+  is "a plan narrows the shards to its groups"  "1 6" "$(SHQ '1 6' pick 1 1 | paste -sd' ' -)"
+  is "...and two shards still hold each once"   "1|6" "$(SHQ '1 6' pick 1 2 | paste -sd' ' -)|$(SHQ '1 6' pick 2 2 | paste -sd' ' -)"
+  is "...and that plan checks out"              "0" "$(SHQ '1 6' check 2 >/dev/null 2>&1; echo $?)"
+  is "a plan without a group's provider is refused" "1" "$(SHQ '3' check 1 >/dev/null 2>&1; echo $?)"
+  is "a plan holding half of a block is refused"    "1" "$(SHQ '1 4' check 1 >/dev/null 2>&1; echo $?)"
+  is "a plan naming no such group is refused"   "nonzero" "$(SHQ '1 99' pick 1 1 >/dev/null 2>&1 && echo zero || echo nonzero)"
+  printf '0\talpha\n1\tepsilon\n2\t#end\n' > "$SH/p1"
+  is "the records cover a plan"                 "0" "$(SHQ '1 6' cover 1 "$SH/p1" >/dev/null 2>&1; echo $?)"
+  printf '0\talpha\n1\tepsilon\n2\tgamma opens a block\n3\t#end\n' > "$SH/p2"
+  is "...and a group the plan does not hold, run anyway, is red" "1" "$(SHQ '1 6' cover 1 "$SH/p2" >/dev/null 2>&1; echo $?)"
 
   # cover: what the shards RECORDED against the plan. Green first, then each way to be short.
   printf '0\tprovider of things\n2\tbeta, which needs it\n4\tepsilon\n9\t#end\n' > "$SH/r1"
@@ -849,7 +898,7 @@ if command -v node >/dev/null 2>&1; then
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$SHV/groups-run-$os-$i-of-4/groups-run.txt"
   done; done
-  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
+  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u CF_PLAN -u PLAN_RESULT -u GITHUB_EVENT_NAME "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
   is "the verdict: four shards that passed and ran their slices" "0" "$(shv success)"
   # One of these two is not this machine's platform, so it is red unless the verdict plans by
   # the platform it was asked about.
@@ -870,6 +919,26 @@ if command -v node >/dev/null 2>&1; then
   sed -i.bak '1d' "$SHV/groups-run-ubuntu-latest-2-of-4/groups-run.txt"
   is "...and so is one that skipped a group"  "1" "$(shv success)"
 
+  # A PULL REQUEST'S PLAN, held to the same verdict: a one-shard run of the smoke set alone,
+  # its record built from the real pick. Green, and then each way the plan itself is wrong.
+  shsmoke="$(node "$ROOT/test/helpers/affected.mjs" smoke | paste -sd' ' -)"
+  shrec() {   # <dir> <plan>: the record one shard running <plan> would leave
+    mkdir -p "$1/groups-run-ubuntu-latest-1-of-1"
+    { CF_OS=ubuntu-latest CF_PLAN="$2" node "$ROOT/test/helpers/shard-plan.mjs" pick 1 1 | while read -r gn; do
+        printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
+      printf '999\t#end\n'; } > "$1/groups-run-ubuntu-latest-1-of-1/groups-run.txt"; }
+  shp() {   # <records> <event> <plan result> <plan>
+    env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
+      "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
+  shrec "$SH/plan" "$shsmoke"
+  is "the verdict: a pull request that ran its plan, the smoke set" "0" "$(shp "$SH/plan" pull_request success "$shsmoke")"
+  is "...a plan job that failed is red, whatever the shards say" "1" "$(shp "$SH/plan" pull_request failure "$shsmoke")"
+  is "...and so is one that was skipped"     "1" "$(shp "$SH/plan" pull_request skipped "$shsmoke")"
+  is "...a push given a plan is red: a push runs the whole suite" "1" "$(shp "$SH/plan" push success "$shsmoke")"
+  # Its records are this smaller plan's own, so the smoke check is the only thing that can say no.
+  shrec "$SH/plan2" "${shsmoke#* }"
+  is "...a plan without the whole smoke set is red" "1" "$(shp "$SH/plan2" pull_request success "${shsmoke#* }")"
+
   # And the flag refuses what it cannot mean. -u CF_ONLY: inside a filtered or sharded run the
   # mark is set, and a nested run that inherited it would skip this very parsing and run ALL.
   shr() { env -u CF_ONLY -u CF_F -u CF_RAN "$ROOT/test/run.sh" "$@" >/dev/null 2>&1; echo $?; }
@@ -879,6 +948,84 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
+fi
+
+group "affected: a pull request runs what its diff can reach, and all of it when that cannot be said"
+# test/helpers/affected.mjs decides what a PR's CI runs. A selector that misses a group lets a
+# red merge, and one that runs everything proves nothing about itself; so each rule is held in
+# BOTH directions, on a checkout small enough that each answer can be worked out by hand: seven
+# groups, two of them the smoke set, four of them sourcing one shared lib; one command is a
+# wrapper that execs its node program, and one calls another command.
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  AF="$(mktemp -d "$TEST_RUNS.$$.affected.XXXXXX")"
+  mkdir -p "$AF/test/helpers" "$AF/bin" "$AF/lib" "$AF/docs" "$AF/.github/workflows"
+  cp "$ROOT/test/helpers/affected.mjs" "$ROOT/test/helpers/shard-plan.mjs" "$AF/test/helpers/"
+  # Line by line, not a heredoc: a `group` line at column 0 of THIS file would be one of this
+  # suite's own groups (see the shards group above).
+  printf '%s\n' '#!/usr/bin/env bash' 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' \
+    'group() { :; }' \
+    'group "syntax"' 'true' \
+    'group "no real project name in the tree"' 'true' \
+    'group "the counter counts"' '. "$ROOT/lib/common.sh"; "$ROOT/bin/counter"' \
+    "group \"a lifted parser splits a row\"" ". \"\$ROOT/lib/common.sh\"; eval \"\$(sed -n '/^parse_row()/,/^}/p' \"\$ROOT/bin/rows\")\"" \
+    'group "the greeter greets"' '. "$ROOT/lib/common.sh"; "$ROOT/bin/greeter"' \
+    'group "the clock ticks"' '. "$ROOT/lib/common.sh"; "$ROOT/bin/clock"' \
+    'group "the bell rings"' '"$ROOT/bin/bell"; grep -q push "$ROOT/.github/workflows/ci.yml"' \
+    '# ── epilogue' 'echo done' > "$AF/test/run.sh"
+  printf '#!/bin/sh\necho 1\n' > "$AF/bin/counter"
+  printf '#!/usr/bin/env bash\nparse_row() {\n  printf "%%s\\n" "${1%%%%,*}"\n}\nparse_row "$@"\n' > "$AF/bin/rows"
+  printf '#!/bin/sh\nexec node "$(dirname "$0")/greet.mjs" "$@"\n' > "$AF/bin/greeter"
+  printf 'console.log("hi");\n' > "$AF/bin/greet.mjs"
+  printf '#!/bin/sh\nHERE="$(dirname "$0")"\ndate\n"$HERE/bell"\n' > "$AF/bin/clock"
+  printf '#!/bin/sh\nprintf "\\a"\n' > "$AF/bin/bell"
+  printf 'X=1\n' > "$AF/lib/common.sh"
+  printf '# a guide\n' > "$AF/docs/guide.md"
+  printf 'on: push\n' > "$AF/.github/workflows/ci.yml"
+  git -C "$AF" init -q && git -C "$AF" add -A && git -C "$AF" -c user.name=t -c user.email=t@t commit -qm base
+  afe() { sed "$1" "$2" > "$2.new" && cat "$2.new" > "$2" && rm -f "$2.new"; }   # <sed script> <file>, in place
+  # <edit command...>: apply it to the checkout, print what the selector runs for it
+  # ("numbers|whole" — whole when it said the whole suite), then put the checkout back.
+  afs() {
+    ( cd "$AF" && "$@" ) >/dev/null 2>&1
+    local nums why
+    nums="$(cd "$AF" && env -u CF_PLAN -u CF_SUITE node test/helpers/affected.mjs select HEAD 2>"$AF.err" | paste -sd' ' -)"
+    why="$(grep -c 'the whole suite' "$AF.err")"
+    git -C "$AF" checkout -q -- . && git -C "$AF" clean -fdq
+    printf '%s|%s\n' "$nums" "$([ "$why" -ge 1 ] && echo whole || echo part)"
+  }
+  is "the selector reads this checkout"      "1 2|part" "$(afs true)"
+  is "a docs-only diff runs the smoke set and nothing else" "1 2|part" \
+     "$(afs sh -c 'echo more >> docs/guide.md')"
+  is "a change to a lifted function runs the group that lifts it, and not its neighbours" "1 2 4|part" \
+     "$(afs afe 's/,\*}/;*}/' bin/rows)"
+  # bin/clock calls bin/bell, and the clock's group is not in: a command's calls to other
+  # commands are not followed (affected.mjs, Index.closure, says why and what it measured).
+  is "a change to a command runs the groups that run it, not those of the commands that call it" "1 2 7|part" \
+     "$(afs sh -c 'echo "echo again" >> bin/bell')"
+  is "a wrapper that execs its program is that program"    "1 2 5|part" \
+     "$(afs sh -c 'echo "console.log(2);" >> bin/greet.mjs')"
+  is "a change to a group's body runs that group"          "1 2 5|part" \
+     "$(afs afe 's#"$ROOT/bin/greeter"#"$ROOT/bin/greeter" twice#' test/run.sh)"
+  is "a file most groups use runs everything"              "1 2 3 4 5 6 7|whole" \
+     "$(afs sh -c 'echo Y=2 >> lib/common.sh')"
+  is "a change to the suite's preamble runs everything"    "1 2 3 4 5 6 7|whole" \
+     "$(afs afe 's/^group() { :; }$/group() { : "$1"; }/' test/run.sh)"
+  is "a file no group reaches runs everything"            "1 2 3 4 5 6 7|whole" \
+     "$(afs sh -c 'printf "#!/bin/sh\n" > bin/orphan')"
+  # The bell's group reads the workflow, as the suite's shard group reads suite-shard.yml: a
+  # workflow decides what runs, so it is the whole suite even where the map can place it.
+  is "a workflow runs everything, even one a group reads"  "1 2 3 4 5 6 7|whole" \
+     "$(afs sh -c 'echo "# more" >> .github/workflows/ci.yml')"
+  # The tables that hold it to the real suite: every smoke name one group, every FULL path in
+  # the tree, the smoke set inside its budget, and no group the map reads as reaching nothing.
+  is "the selector covers this suite"        "0" "$(env -u CF_PLAN node "$ROOT/test/helpers/affected.mjs" check >/dev/null 2>&1; echo $?)"
+  # And the flag: what --affected refuses rather than runs.
+  afr() { env -u CF_ONLY -u CF_F -u CF_RAN -u CF_IDX -u CF_PLAN "$ROOT/test/run.sh" "$@" >/dev/null 2>&1; echo $?; }
+  is "--affected refuses a filter beside a base" "2" "$(afr --affected origin/staging agent)"
+  is "--affected refuses a base that is not there" "2" "$(afr --affected no-such-ref-anywhere)"
+  rm -rf "${AF:?}" "${AF:?}.err"
+else
+  skip "affected" "node or git missing"
 fi
 
 group "the harness captures plain bytes"

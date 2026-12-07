@@ -26,20 +26,55 @@ on:
     types: [opened, synchronize, reopened]
 
 jobs:
+  # ── what this run runs ──────────────────────────────────────────────────────
+  # A PUSH RUNS THE WHOLE SUITE; A PULL REQUEST RUNS WHAT ITS DIFF CAN REACH. Every PR used to
+  # run all of it as eight shards, four of them on the five macOS runners this plan has, so a
+  # round took 25-70 minutes and most of that was waiting for a Mac. test/helpers/affected.mjs
+  # reads the diff against the base (this checkout is GitHub's merge commit, so HEAD^1..HEAD
+  # is exactly the PR) and maps it to the groups that exercise what changed, plus a smoke set
+  # that always runs; when it cannot say, it answers "the whole suite". The push run on
+  # staging and main is still the whole suite, and is where a miss would surface.
+  #   `groups` is empty for the whole suite, so a plan that went missing widens a run rather
+  # than narrowing it. The shard count per platform follows the plan's size.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      shards-ubuntu: ${{ steps.plan.outputs.shards-ubuntu }}
+      shards-macos: ${{ steps.plan.outputs.shards-macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit and its parents: HEAD^1 is the base as it is now.
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The groups this change can reach
+        id: plan
+        run: node test/helpers/affected.mjs ci
+
   # ── the suite, as shards ────────────────────────────────────────────────────
-  # suite-shard.yml runs one platform's suite as N parallel slices. One call per platform, so
-  # that each platform's verdict below can need its own shards and nothing else.
+  # suite-shard.yml runs one platform's slice of the plan as N parallel shards. One call per
+  # platform, so that each platform's verdict below can need its own shards and nothing else.
   shards-ubuntu:
     name: shards (ubuntu-latest)
+    needs: plan
     uses: ./.github/workflows/suite-shard.yml
     with:
       os: ubuntu-latest
+      shards: ${{ needs.plan.outputs.shards-ubuntu }}
+      plan: ${{ needs.plan.outputs.groups }}
 
   shards-macos:
     name: shards (macos-latest)
+    needs: plan
     uses: ./.github/workflows/suite-shard.yml
     with:
       os: macos-latest
+      shards: ${{ needs.plan.outputs.shards-macos }}
+      plan: ${{ needs.plan.outputs.groups }}
 
   # ── the checks branch protection requires ───────────────────────────────────
   # Protection requires `test (ubuntu-latest)` and `test (macos-latest)`, the names the old
@@ -47,15 +82,16 @@ jobs:
   # platform's shards; protection is unchanged.
   #   if: always(), AND THAT IS LOAD-BEARING. Without it a failed shard SKIPS the job that
   # needs it, and GitHub counts a skipped required check as passed — a red shard would merge.
-  # With it the job always runs and test/helpers/shard-verdict.sh decides: red unless the
-  # shards' result is `success` (so failure, cancelled and skipped are all red) and every
-  # shard's record shows the groups the plan gave it, each run exactly once. It lists each
-  # shard's own conclusion first, so a red here names the shard to open.
+  # With it the job always runs and test/helpers/shard-verdict.sh decides: red unless the plan
+  # job and the shards both report `success` (so failure, cancelled and skipped are all red),
+  # a push ran the whole suite, a PR's plan holds the smoke set, and every shard's record shows
+  # the groups the plan gave it, each run exactly once. It lists each shard's own conclusion
+  # first, so a red here names the shard to open.
   #   actions: read is for that listing only (the run's own jobs); the verdict does not
   # depend on it.
   test-ubuntu:
     name: test (ubuntu-latest)
-    needs: shards-ubuntu
+    needs: [plan, shards-ubuntu]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -74,15 +110,17 @@ jobs:
         with:
           pattern: groups-run-ubuntu-latest-*
           path: ${{ runner.temp }}/ran
-      - name: Every shard passed, and together they ran every group once
+      - name: Every shard passed, and together they ran every group of the plan once
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.shards-ubuntu.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CF_PLAN: ${{ needs.plan.outputs.groups }}
         run: test/helpers/shard-verdict.sh ubuntu-latest "$RESULT" "$RUNNER_TEMP/ran"
 
   test-macos:
     name: test (macos-latest)
-    needs: shards-macos
+    needs: [plan, shards-macos]
     if: always()
     # The verdict reads records and a job list; it does not need a Mac, and a Mac runner is
     # the scarce one (five at a time on this plan, and four are already the shards).
@@ -103,10 +141,12 @@ jobs:
         with:
           pattern: groups-run-macos-latest-*
           path: ${{ runner.temp }}/ran
-      - name: Every shard passed, and together they ran every group once
+      - name: Every shard passed, and together they ran every group of the plan once
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.shards-macos.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CF_PLAN: ${{ needs.plan.outputs.groups }}
         run: test/helpers/shard-verdict.sh macos-latest "$RESULT" "$RUNNER_TEMP/ran"
 
   # ── the half CI cannot do, said honestly ────────────────────────────────────

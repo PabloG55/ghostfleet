@@ -189,15 +189,24 @@ name in the diff. To override once, knowing what you are doing: `git push --no-v
 
 ## Pull requests
 
-Run the suite first:
+Run what your pull request's CI will run, first:
 
 ```bash
-./test/run.sh          # no dependencies, a couple of seconds
+./test/run.sh --affected        # the groups your diff against origin/staging can reach, plus the smoke set
+node test/helpers/affected.mjs explain   # ...and why each of them is in
 ./test/run.sh 'some group'      # only the groups whose names contain that
-./test/run.sh --shard 2/4       # one of CI's four slices of the whole suite
+./test/run.sh --shard 2/4       # one of CI's slices
 ```
 
-CI runs the suite as four shards per platform. A shard is made of whole groups, balanced by
+A pull request runs the groups its diff can reach and a smoke set that always runs; a push to
+`staging` or `main` runs the whole suite. The selection is read from the code, not kept by
+hand: a group reaches the files its body names, the helpers it runs and what they import or
+start, the functions it sed-lifts, and the groups it needs. A change it cannot trace (a
+workflow, the suite's preamble, a file half the groups reach, a file nothing reaches)
+runs everything, and `--affected` then refuses rather than start the whole suite on your
+machine.
+
+CI runs the plan as up to four shards per platform, fewer for a small plan. A shard is made of whole groups, balanced by
 that platform's table (`test/shard-times.tsv` for Linux, `test/shard-times.macos.tsv`), and `test (ubuntu-latest)` / `test (macos-latest)` only go green
 once every shard has passed and their records show each group ran exactly once. A new group
 needs nothing from you: it is charged the table's median until the table is refreshed

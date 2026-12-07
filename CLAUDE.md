@@ -103,7 +103,18 @@ takes effect on the next Projects screen. Long-lived processes do NOT:
 
 ## Testing
 
-Run `./test/run.sh` before pushing — no deps, a couple of seconds. It covers the
+Run `./test/run.sh --affected` before pushing. It runs exactly the groups a pull request's
+CI will run for your diff against `origin/staging` (committed or not): the groups that
+exercise a file you changed, the ones that sed-lift a function out of it, a provider you
+touched with everything that needs it, and the smoke set (the sweeps, `syntax`, `web/
+ships`). `node test/helpers/affected.mjs explain` says why each group is in. Do not
+hand-pick "the groups I touched" instead: that is how a lifted function's group and a
+self-sweep went unrun. When the answer is the whole suite (a workflow, `run.sh`'s
+preamble, a file half the groups reach...) it refuses and says why: push, and CI
+runs it. A push to `staging` or `main` always runs the whole suite, and a red there is
+everyone's to fix forward.
+
+The suite covers the
 things that have actually broken (wire-format parsing, the projects-file columns,
 session naming, and every agent's pane detectors against real captured panes), and
 its assertions run in BOTH directions on purpose: a busy regex is only proven by

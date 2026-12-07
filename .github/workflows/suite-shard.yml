@@ -18,6 +18,15 @@ on:
       os:
         required: true
         type: string
+      # The shard numbers, as a JSON array ("[1,2,3]"), from test.yml's plan job.
+      shards:
+        required: true
+        type: string
+      # The group numbers this run runs, space-separated; empty is the whole suite.
+      plan:
+        required: false
+        type: string
+        default: ''
 
 jobs:
   shard:
@@ -28,10 +37,11 @@ jobs:
       # one group or a pattern. The aggregator in test.yml is what turns any red into red.
       fail-fast: false
       matrix:
-        # THE SHARD COUNT LIVES HERE AND NOWHERE ELSE. Each shard is told N through
-        # strategy.job-total, and records it in its artifact's name; the aggregator reads N
-        # back from those names rather than from a second copy of this list.
-        shard: [1, 2, 3, 4]
+        # THE SHARD COUNT COMES FROM THE PLAN JOB AND NOWHERE ELSE: one shard per few minutes
+        # of the plan's estimate, at most four (test/helpers/affected.mjs ci). Each shard is told
+        # N through strategy.job-total, and records it in its artifact's name; the aggregator
+        # reads N back from those names rather than from a second copy of this list.
+        shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
     env:
       # Not a skip: the ^N assertion still runs and still proves what it is for.
@@ -188,9 +198,11 @@ jobs:
       # runs can share a machine. A CI runner is the easy case of that.
       #   $CF_RAN is the record of the groups this shard REACHED, which the aggregator holds
       # against the plan — and whose timestamps are the timing table's next refresh.
+      #   $CF_PLAN narrows the shards to the plan's groups; empty, they are the whole suite.
       - name: ./test/run.sh --shard ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           CF_RAN: ${{ runner.temp }}/groups-run.txt
+          CF_PLAN: ${{ inputs.plan }}
         run: ./test/run.sh --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
 
       # always(): a red shard's record is the one most worth reading, and a missing record is

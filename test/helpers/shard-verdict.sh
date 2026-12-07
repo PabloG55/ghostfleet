@@ -8,8 +8,14 @@
 #      skipped. A required check that is SKIPPED counts as passing, which is why the job that
 #      runs this is `if: always()` and this, not GitHub, decides;
 #   2. every shard left a record, all of them for the same N; and
-#   3. those records cover the plan: every group of the suite ran exactly once, in the shard
-#      the plan gave it, and each shard reached the summary (shard-plan.mjs cover).
+#   3. those records cover the plan: every group of THIS RUN'S plan ran exactly once, in the
+#      shard the plan gave it, and each shard reached the summary (shard-plan.mjs cover).
+#
+# THE PLAN IS ITSELF ON TRIAL. A pull request runs only the groups its diff can reach
+# ($CF_PLAN, from test.yml's plan job; empty is the whole suite), and a narrow plan that went
+# green would look exactly like a whole suite that did. So, before the records: the plan job
+# must have succeeded ($PLAN_RESULT), a push must have run the whole suite, and a PR's plan
+# must hold every group of the smoke set, which is what makes an empty plan impossible.
 #
 # Each shard's own conclusion is listed first, from the run's job list, so a red here names
 # the shard to open instead of asking the reader to find it.
@@ -39,7 +45,36 @@ if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] && command -v gh >/dev/
   say ""
 fi
 
-# 1b. The verdict that counts.
+# 1b. The plan these shards were given.
+plan="${CF_PLAN:-}"
+export CF_PLAN="$plan"
+if [ -n "${PLAN_RESULT:-}" ] && [ "$PLAN_RESULT" != success ]; then
+  printf '::error::the plan job did not succeed (%s), so nothing says what the shards were meant to run\n' "$PLAN_RESULT"
+  say "The plan job's result is **$PLAN_RESULT**."
+  exit 1
+fi
+if [ -z "$plan" ]; then
+  say "The plan: **the whole suite** ($(node "$ROOT/test/helpers/shard-plan.mjs" names | grep -c .) groups)."
+elif [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+  printf '::error::a push runs the whole suite, and this one was given a plan of %s groups\n' "$(wc -w <<< "$plan" | tr -d ' ')"
+  say "A push was given a plan of $(wc -w <<< "$plan" | tr -d ' ') groups; a push runs the whole suite."
+  exit 1
+else
+  smoke="$(node "$ROOT/test/helpers/affected.mjs" smoke)" || { printf '::error::the smoke set could not be read\n'; exit 1; }
+  missing=""
+  for n in $smoke; do
+    case " $plan " in *" $n "*) ;; *) missing="$missing $n" ;; esac
+  done
+  if [ -n "$missing" ]; then
+    printf '::error::the plan leaves out smoke group(s)%s, which every run holds\n' "$missing"
+    say "The plan leaves out smoke group(s)$missing."
+    exit 1
+  fi
+  say "The plan: **$(wc -w <<< "$plan" | tr -d ' ') of $(node "$ROOT/test/helpers/shard-plan.mjs" names | grep -c .) groups**, the ones this pull request's diff can reach plus the smoke set (the plan job's summary says why each)."
+fi
+say ""
+
+# 1c. The verdict that counts.
 if [ "$result" != success ]; then
   printf '::error::the %s shards did not all pass: %s\n' "$os" "$result"
   say "The shards' result is **$result**."
@@ -80,7 +115,7 @@ if ! node "$ROOT/test/helpers/shard-plan.mjs" check "$N"; then rc=1; fi
 if out="$(node "$ROOT/test/helpers/shard-plan.mjs" cover "$N" "${files[@]}" 2>&1)"; then
   say "$out"
 else
-  printf '::error::the %s shards did not run the whole suite\n' "$os"
+  printf '::error::the %s shards did not run the whole plan\n' "$os"
   say '```'; say "$(head -40 <<< "$out")"; say '```'
   rc=1
 fi
