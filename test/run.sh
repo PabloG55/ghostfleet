@@ -408,6 +408,10 @@ pane_has() {                       # <socket> <pattern> [target]
 # nothing could find.
 TEST_RUNS=/tmp/ghostfleet-test                    # one <prefix>.<pid>.XXXXXX per run
 TMUX_TMPDIR="$(cd "$(mktemp -d "$TEST_RUNS.$$.XXXXXX")" && pwd -P)"; export TMUX_TMPDIR
+# ...and the same path under a name no helper overrides, so what a run started can be told apart
+# afterwards even from a process that was given a TMUX_TMPDIR of its own (test/helpers/leftovers.mjs).
+GF_TEST_RUN="$TMUX_TMPDIR"; export GF_TEST_RUN
+ps -A -o pid= > "$TMUX_TMPDIR/ps.before" 2>/dev/null
 # THE EXPERIMENTAL SWITCHES (lib/experimental.mjs) live in this run's own directory, so no
 # command the suite runs under the real HOME can write the owner's ~/.config/ghostfleet —
 # fleet-shots writes its switch down on first use. fleet-shots is ON here because its groups
@@ -594,7 +598,16 @@ sweep_orphan_serves() {            # $1 = a checkout root; reaps only ITS orphan
 # fleet-serve is a background node child, not a tmux server, so the sweep above cannot
 # reach it — and a leaked daemon holding a TCP port is the same cross-run interference
 # this section exists to stop. $SERVE_PIDS is set by the fleet-serve group.
-trap 'rc=$?; reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
+# A RUN THAT IS KILLED LEAVES ITS CHILDREN RUNNING. SIGTERM ends this shell and runs the trap
+# below while the group it was waiting on carries on, re-parented, with its servers and its
+# browser. So the trap first stops everything whose parent chain leads here: pids read from the
+# process table, never a name or a pattern.
+run_children() {                   # $1 = a pid; prints every descendant of it
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v top="$1" '
+    { up[$1] = $2 }
+    END { for (p in up) { q = p; for (i = 0; i < 64 && q > 1; i++) { q = up[q]; if (q == top) { print p; break } } } }'
+}
+trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
 trap 'exit 130' INT
 NA_LOG="$TMUX_TMPDIR/na.rows"
 sweep_dead_runs "$TEST_RUNS"
@@ -12244,6 +12257,63 @@ if command -v node >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
       pkill -f -- "--user-data-dir=$d" 2>/dev/null
       rm -rf "$d" 2>/dev/null
     done <<< "$LKNEW"
+    # A SIGNAL RUNS NO `exit` HANDLER, and Chrome, detached, gets none of its own: a caller
+    # killed by a timeout left one behind. The same launch, SIGTERMed this time.
+    lkdirs > "$LKC/before-term"
+    TMPDIR="$LKT" node -e '
+      import("'"$ROOT"'/lib/browser.mjs")
+        .then((m) => m.launch({ width: 200, height: 200 }))
+        .then(() => { require("fs").writeFileSync("'"$LKC"'/up", "1"); setTimeout(() => {}, 30000); })
+        .catch(() => process.exit(0));' >/dev/null 2>&1 &
+    LKPID=$!
+    LKI=0
+    while [ "$LKI" -lt 300 ] && [ ! -e "$LKC/up" ]; do LKI=$((LKI+1)); sleep 0.1; done
+    LKNEW="$(comm -13 "$LKC/before-term" <(lkdirs))"
+    LKLEAD="$(pgrep -P "$LKPID" | head -1)"
+    # THIS browser's processes and no other's: the one leaked on purpose above is only asked to
+    # stop, and while it is still stopping it is not this row's. A survivor is printed whole
+    # enough to be named, since a count alone says nothing about which one it was.
+    lkmine() {
+      [ -n "$LKNEW" ] || return 0
+      local p
+      for p in $(pgrep -f -- "--user-data-dir=$LKNEW" 2>/dev/null); do
+        printf ' [%s]' "$(ps -o pid=,ppid=,pgid=,stat=,command= -p "$p" 2>/dev/null | cut -c1-160)"
+      done
+    }
+    is "a browser is up to be signalled"      "yes" "$([ -e "$LKC/up" ] && [ -n "$LKNEW" ] && echo yes || echo no)"
+    kill -TERM "$LKPID" 2>/dev/null; wait "$LKPID" 2>/dev/null; LKRC=$?
+    sleep 1
+    is "...SIGTERM to its caller takes Chrome and its profile with it" "procs= dir=no" \
+       "procs=$(lkmine) dir=$([ -n "$LKNEW" ] && [ -e "$LKNEW" ] && echo yes || echo no)"
+    is "...and the caller still ends by that signal" "143" "$LKRC"
+    if [ -n "$LKNEW" ] && [ -e "$LKNEW" ]; then
+      [ -n "$LKLEAD" ] && kill -9 -- "-$LKLEAD" 2>/dev/null
+      rm -rf "$LKNEW"
+    fi
+    # A PROCESS OF CHROME'S THAT LEFT ITS GROUP, which a group kill never reaches. The stand-in
+    # is a child the browser inherits in a session of its own. Linux: that is where /proc is read.
+    if [ -d /proc/self ] && command -v setsid >/dev/null 2>&1; then
+      LKREAL="$(node -e 'import("'"$ROOT"'/lib/browser.mjs").then((m) => console.log(m.findChrome() || ""))')"
+      printf '#!/bin/bash\nsetsid sleep 300 </dev/null >/dev/null 2>&1 &\necho $! > "%s/strayed"\nexec "%s" "$@"\n' "$LKC" "$LKREAL" > "$LKC/chrome-strays"
+      chmod +x "$LKC/chrome-strays"
+      CHROME="$LKC/chrome-strays" TMPDIR="$LKT" node -e '
+        import("'"$ROOT"'/lib/browser.mjs")
+          .then((m) => m.launch({ width: 200, height: 200 }))
+          .then(() => { require("fs").writeFileSync("'"$LKC"'/up2", "1"); setTimeout(() => {}, 30000); })
+          .catch(() => process.exit(0));' >/dev/null 2>&1 &
+      LKPID=$!
+      LKI=0
+      while [ "$LKI" -lt 300 ] && [ ! -e "$LKC/up2" ]; do LKI=$((LKI+1)); sleep 0.1; done
+      LKSTRAY="$(cat "$LKC/strayed" 2>/dev/null)"
+      is "a browser with a child outside its group is up" "yes" \
+         "$([ -e "$LKC/up2" ] && [ -n "$LKSTRAY" ] && kill -0 "$LKSTRAY" 2>/dev/null && echo yes || echo no)"
+      kill -TERM "$LKPID" 2>/dev/null; wait "$LKPID" 2>/dev/null
+      # State, not `kill -0`: a zombie nobody has reaped yet has exited.
+      LKSS="$(ps -o stat= -p "${LKSTRAY:-0}" 2>/dev/null)"
+      is "...and SIGTERM to its caller ends that child too" "gone" \
+         "$(case "$LKSS" in (''|Z*) echo gone ;; (*) echo "alive $LKSS" ;; esac)"
+      [ -n "$LKSTRAY" ] && kill -9 "$LKSTRAY" 2>/dev/null
+    fi
   else
     skip "fleet-look cleanup" "no chrome on this host (fleet-look exited $LKRC_OK)"
   fi
@@ -38772,12 +38842,115 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "scrub: callback, token and key gone, ordinary URL kept, idempotent, and the memory's own redact covers the token" "false,false,false,true,true,false" "$ks"
 fi
 
+# ── what a killed helper, a killed run and a lost socket leave ────────────────
+# Found on a developer machine: dozens of tmux servers, one per suite run, each from a test hook
+# that removed the socket's directory before the hook that killed the server; and a headless
+# Chrome with its server for every helper a timeout killed. Both directions throughout: the same
+# fixture without the reaper must survive the signal, or the green rows would prove nothing.
+#   Watched red: reap.mjs's signal handlers removed (the helper's child, its tmux server and the
+# detached one survive), lib/browser.mjs's removed (Chrome and its profile survive), and the
+# connect-claude hooks put back in their old order (the end of the run names the tmux server).
+group "a killed helper leaves nothing running, and a survivor is named"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  KH="$(cd "$(mktemp -d "$TEST_RUNS.$$.kh.XXXXXX")" && pwd -P)"
+  cat > "$KH/helper.mjs" <<'EOJ'
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+const [dir, reaper] = process.argv.slice(2);
+if (reaper) (await import(reaper)).reapTmux(dir);
+const stay = ['-e', 'setInterval(() => {}, 1000)'];
+const child = spawn(process.execPath, stay, { stdio: 'ignore' });
+const detached = spawn(process.execPath, stay, { stdio: 'ignore', detached: true });
+fs.mkdirSync(`${dir}/tx`);
+const env = { ...process.env, TMUX_TMPDIR: `${dir}/tx` };
+execFileSync('tmux', ['-L', 'kh', '-f', '/dev/null', 'new-session', '-d', 'sleep 300'], { env });
+const server = execFileSync('tmux', ['-L', 'kh', 'display-message', '-p', '#{pid}'], { env, encoding: 'utf8' }).trim();
+fs.writeFileSync(`${dir}/pids`, `${child.pid} ${detached.pid} ${server}\n`);
+setInterval(() => {}, 1000);
+EOJ
+  kh_alive() { local p n=0; for p in "$@"; do kill -0 "$p" 2>/dev/null && n=$((n+1)); done; echo "$n"; }
+  for kh in without with; do
+    mkdir -p "$KH/$kh"
+    node "$KH/helper.mjs" "$KH/$kh" "$([ "$kh" = with ] && printf '%s' "$ROOT/test/helpers/reap.mjs")" &
+    KHP=$!
+    khi=0; while [ "$khi" -lt 100 ] && [ ! -s "$KH/$kh/pids" ]; do khi=$((khi+1)); sleep 0.1; done
+    KHPIDS="$(cat "$KH/$kh/pids" 2>/dev/null)"
+    is "$kh the reaper: its child, its detached child and its tmux server are up" "3" "$(kh_alive $KHPIDS)"
+    kill -TERM "$KHP" 2>/dev/null; wait "$KHP" 2>/dev/null; KHRC=$?
+    khi=0; while [ "$khi" -lt 50 ] && [ "$(kh_alive $KHPIDS)" != 0 ]; do [ "$kh" = without ] && break; khi=$((khi+1)); sleep 0.1; done
+    if [ "$kh" = without ]; then
+      is "without the reaper: SIGTERM to the helper leaves all three" "3" "$(kh_alive $KHPIDS)"
+    else
+      is "with the reaper: SIGTERM to the helper leaves none"         "0" "$(kh_alive $KHPIDS)"
+      is "...and it still ends by that signal"                        "143" "$KHRC"
+    fi
+    reap $KHPIDS
+  done
+
+  # A RUN KILLED mid-group: the same function the EXIT trap calls finds a grandchild.
+  bash -c 'bash -c "sleep 300 & echo \$! > \"$1\"; wait" _ "$1"; :' _ "$KH/grand" &
+  KHP=$!; disown "$KHP"
+  khi=0; while [ "$khi" -lt 50 ] && [ ! -s "$KH/grand" ]; do khi=$((khi+1)); sleep 0.1; done
+  KHG="$(cat "$KH/grand" 2>/dev/null)"
+  KHALL="$(run_children "$KHP" | tr '\n' ' ')"
+  is "a killed run's teardown finds a grandchild by its parent chain" "yes" "$(case " $KHALL " in (*" $KHG "*) echo yes ;; (*) echo "no: $KHALL" ;; esac)"
+  reap $KHALL "$KHP"
+
+  # THE SURVIVOR CHECK, against a run directory and a checkout of its own. Orphans: a tmux server
+  # whose socket is gone (found by its environment), and a process with an empty environment
+  # started from the checkout (found by where it is). Not survivors: the suite's own child, and
+  # an orphan started somewhere else.
+  mkdir -p "$KH/run/gone" "$KH/co" "$KH/elsewhere"
+  ps -A -o pid= > "$KH/before"
+  TMUX_TMPDIR="$KH/run/gone" tmux -L lost -f /dev/null new-session -d 'sleep 300'
+  KHT="$(TMUX_TMPDIR="$KH/run/gone" tmux -L lost display-message -p '#{pid}')"
+  rm -rf "$KH/run/gone"
+  KHNODE="$(command -v node)"
+  ( cd "$KH/co" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/in.pid" )
+  ( cd "$KH/elsewhere" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/out.pid" )
+  ( cd "$KH/co" && exec sleep 300 ) & KHCHILD=$!; disown "$KHCHILD"
+  # The caller's own fleet hook: orphaned, in the checkout, naming the installed runtime.
+  KHREAL="$(node -p 'require("os").userInfo().homedir')"
+  ( cd "$KH/co" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' "$KHREAL/.local/libexec/ghostfleet/hooks/fleet-event.sh" >/dev/null 2>&1 & echo $! > "$KH/hook.pid" )
+  KHH="$(cat "$KH/hook.pid")"
+  KHI="$(cat "$KH/in.pid")"; KHO="$(cat "$KH/out.pid")"
+  sleep 0.5
+  KHL="$(node "$ROOT/test/helpers/leftovers.mjs" "$KH/run" "$KH/co" "$$" "$KH/before" 0)"
+  kh_named() { grep -c "^$1 " <<< "$KHL"; }
+  is "survivor check: the tmux server whose socket is gone is named"   "1" "$(kh_named "$KHT")"
+  is "...and the orphan started from the checkout"                     "1" "$(kh_named "$KHI")"
+  is "...not an orphan from another directory"                         "0" "$(kh_named "$KHO")"
+  is "...not a process the suite is still the parent of"               "0" "$(kh_named "$KHCHILD")"
+  is "...not the installed fleet's own hook, started in the checkout"  "0 1" "$(kh_named "$KHH") $(kill -0 "$KHH" 2>/dev/null && echo 1 || echo 0)"
+  reap "$KHT" "$KHI" "$KHO" "$KHCHILD" "$KHH"
+  is "...and nothing once they are stopped" "" "$(node "$ROOT/test/helpers/leftovers.mjs" "$KH/run" "$KH/co" "$$" "$KH/before" 2000)"
+  rm -rf "${KH:?}"
+else
+  skip "a killed helper leaves nothing running" "node or tmux missing"
+fi
+
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the
 # last group, which made the n/a list below part of whichever group happened to be last — so
 # a filtered run without that group counted its n/a rows and never named them. A group
 # written below this line is not a group: cf_only and shard-plan.mjs both stop here.
 [ -n "${CF_RAN:-}" ] && printf '%s\t#end\n' "$SECONDS" >> "$CF_RAN"
+# NOTHING IS LEFT RUNNING. After every group, filtered, sharded or whole: the teardown the EXIT
+# trap would do, done now, and then whatever of this run's is still alive and no longer its child
+# is named, one row. These are what nothing would ever have stopped: a tmux server whose socket
+# was removed from under it, a server or a browser whose parent died first. Counted only when it
+# fails, so a run's pass count is its groups'. One reading of the process table when it is clean:
+# under a second. Something still alive is asked about again for up to 45s before it is named.
+if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1; then
+  reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"
+  LEFT="$(node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
+  if [ -z "$LEFT" ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
+  else
+    FAIL=$((FAIL+1))
+    printf '\n%s✗ this run left processes running:%s\n' "$R" "$N"
+    while IFS= read -r lrow; do printf '    %s\n' "$lrow"; done <<< "$LEFT"
+  fi
+fi
 # A COUNTER THAT IS NOT A NUMBER WAS OVERWRITTEN by a group, and printing it would put a
 # path where a count belongs (see "the suite's counters are assigned by the suite alone").
 # Say which, and fail the run. FAIL first, so an overwritten FAIL is a number again before

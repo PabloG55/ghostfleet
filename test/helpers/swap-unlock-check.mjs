@@ -28,6 +28,7 @@
 // What it cannot be is an iPhone: a real Face ID sheet hiding and showing the page, and an
 // installed iOS app's process rules (a kill from the app switcher empties sessionStorage, measured
 // on the device and recorded in web/api.js). Here a kill is sessionStorage cleared and a reload.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';

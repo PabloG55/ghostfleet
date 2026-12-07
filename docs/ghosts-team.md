@@ -297,6 +297,9 @@ sheet:
    `failed`. The credentials are written by Claude Code itself, in the container's own config
    dir on its own volume.
 
+A sign-in left at step 2 or 3 ends by itself after 15 minutes: the gate stops the login process
+and its tmux server, and the sheet says to start again.
+
 **A company API key** is the second option, set by the admin in Administration → AI account. It
 is stored encrypted (AES-256-GCM, with a key in `/etc/ghostfleet/team.key`, `0400`, which the
 backup of `GFW_DATA` does not contain). **It never enters a container.** Containers get a

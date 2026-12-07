@@ -25,6 +25,7 @@
 //
 // The daemons and MCP servers are this script's children, killed by the pids it captured — never
 // by pattern — and the tmux servers live under the run's own $TMUX_TMPDIR.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

@@ -191,5 +191,6 @@ if (direct) {
   const server = http.createServer((req, res) => { gate.handle(req, res); });
   server.headersTimeout = 15000;
   server.listen(GATE_PORT, '0.0.0.0', () => console.log(`gate: listening on :${GATE_PORT}`));
-  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
+  // A sign-in still open is a tmux server of its own, which does not end because the gate does.
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { server.close(); try { await login?.close(); } catch {} process.exit(0); });
 }

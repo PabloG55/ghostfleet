@@ -1,5 +1,6 @@
 // Scratch-only integration: real fleet-serve, Telegram daemon, fleet-send queue and
 // hook relay. No owner credentials, paired machine, live daemon or model is used.
+import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.env.GHOSTFLEET_VOICE_TEST_ROOT || path.join(HERE, '../..'));
 const mode = process.argv[2];
 const T = fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || os.tmpdir(), 'voice-check.'));
+reapTmux(T);
 const RT = path.join(T, 'runtime'), kids = [], servers = [], rows = [];
 let bad = false;
 const is = (name, want, got) => { rows.push(`${name}\x1f${JSON.stringify(want)}\x1f${JSON.stringify(got)}`); if (JSON.stringify(want) !== JSON.stringify(got)) bad = true; };

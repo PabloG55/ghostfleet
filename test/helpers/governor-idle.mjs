@@ -1,5 +1,6 @@
 // Exercise the governor's real functions in one shell: the empty-pass cache must survive
 // ticks. All commands see a private HOME, fleet directory and tmux namespace.
+import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'governor-idle-'));
+reapTmux(dir);
 const q = s => "'" + String(s).replaceAll("'", "'\\''") + "'";
 const write = (p, s) => { fs.writeFileSync(p, s); fs.chmodSync(p, 0o755); };
 const source = process.argv[2] || path.join(root, 'bin/fleet-governor');

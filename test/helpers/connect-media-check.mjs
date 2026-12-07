@@ -12,6 +12,7 @@
 //
 //   node test/helpers/connect-media-check.mjs local|pair|voice|voice-pair
 // prints one row per assertion, `name \x1f want \x1f got` (JSON), for test/run.sh to judge.
+import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.env.GHOSTFLEET_CONNECT_TEST_ROOT || path.join(HERE, '../..'));
 const mode = process.argv[2];
 const T = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || os.tmpdir(), 'cmedia.')));
+reapTmux(T);
 const RT = path.join(T, 'runtime'), kids = [], socks = [], rows = [];
 let bad = false;
 const is = (name, want, got) => { rows.push(`${name}\x1f${JSON.stringify(want)}\x1f${JSON.stringify(got)}`); if (JSON.stringify(want) !== JSON.stringify(got)) bad = true; };

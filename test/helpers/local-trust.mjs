@@ -2,6 +2,7 @@
 // Direct localhost trust, with a scratch HOME, runtime, tmux namespace and headless browser.
 // Every refusal includes the same request accepted directly, so blanket denial fails too.
 // LOCAL_TRUST_SHOTS saves fixture-only proof outside this helper's disposable runtime.
+import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { launch, sleep } from '../../lib/browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-local-trust-'));
+reapTmux(tmp);
 const rows = [];
 const address = process.env.LOCAL_TRUST_V6 ? '::1' : '127.0.0.1';
 const dual = !!process.env.LOCAL_TRUST_DUAL;

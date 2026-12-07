@@ -23,6 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createLogin, signInAddress } from '../../ghosts-team/space/login.mjs';
 import { spacesServer, filesUnder } from './helpers/spaces-rig.mjs';
+import { killTmux, reapTmux } from '../../../test/helpers/reap.mjs';
 
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 const STUB = here('../../ghosts-team/test/stub-claude');
@@ -37,18 +38,27 @@ const wait = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) {
 function scratch(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-connect-'));
   const tmuxDir = fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || '/tmp', 'gfl-'));
-  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(tmuxDir, { recursive: true, force: true }); });
+  // ONE hook, in this order, because node runs t.after hooks first registered first: removing
+  // the directory in a hook of its own ran before the later l.close(), whose kill-server then
+  // found no socket, and every run left one tmux server nothing could reach again.
+  const closers = [];
+  reapTmux(tmuxDir);
+  t.after(async () => {
+    for (const close of closers) await close();
+    killTmux(tmuxDir);      // and whatever the server process's own sign-ins left open
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(tmuxDir, { recursive: true, force: true });
+  });
   const record = path.join(root, 'stub-record'), tmuxLog = path.join(root, 'tmux-log');
   fs.writeFileSync(record, ''); fs.writeFileSync(tmuxLog, '');
-  return { root, tmuxDir, record, tmuxLog,
+  return { root, tmuxDir, record, tmuxLog, closers,
     received: () => fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse),
     tmuxCalls: () => fs.readFileSync(tmuxLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) };
 }
-function login(t, s, stubEnv = {}) {
+function login(t, s, stubEnv = {}, over = {}) {
   const home = path.join(s.root, 'home'); fs.mkdirSync(home, { recursive: true });
   const l = createLogin({ home, claude: STUB, tmux: SHIM, pollMs: 100, startWaitMs: 5000, clearAfterMs: 200, checkTimeoutMs: 15000,
-    env: { PATH: process.env.PATH, TMUX_TMPDIR: s.tmuxDir, LANG: 'C.UTF-8', STUB_CLAUDE_RECORD: s.record, TEST_TMUX_LOG: s.tmuxLog, TEST_REAL_TMUX: REAL_TMUX, ...stubEnv } });
-  t.after(() => l.close());
+    env: { PATH: process.env.PATH, TMUX_TMPDIR: s.tmuxDir, LANG: 'C.UTF-8', STUB_CLAUDE_RECORD: s.record, TEST_TMUX_LOG: s.tmuxLog, TEST_REAL_TMUX: REAL_TMUX, ...stubEnv }, ...over });
+  s.closers.push(() => l.close());
   return { l, home };
 }
 // One top-level function of a shipped file, as spaces-client.test.mjs lifts them: up to the first
@@ -176,6 +186,28 @@ test('a code Claude refuses ends in failed, with a way forward', { skip: !REAL_T
   assert.equal(s.received().length, 1);
   // And it can start over.
   assert.equal((await l.start()).state, 'waiting-code');
+});
+
+test('a sign-in nobody brings a code to ends by itself, and its tmux server with it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = login(t, s, {}, { codeWaitMs: 400 });
+  assert.equal((await l.start()).state, 'waiting-code');
+  const up = () => { try { execFileSync(REAL_TMUX, ['-u', '-L', 'ghost-login', 'list-sessions'], { env: { ...process.env, TMUX_TMPDIR: s.tmuxDir }, stdio: 'ignore' }); return true; } catch { return false; } };
+  assert.equal(up(), true, 'the pane is there while it waits');
+  assert.equal(await wait(() => !up(), 5000), true, 'the login tmux server is gone');
+  const v = await l.status();
+  assert.equal(v.state, 'failed');
+  assert.match(v.error, /No code arrived in time/);
+});
+
+test('closed while tmux was still starting: no server is left', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = login(t, s);
+  const starting = l.start();
+  await wait(() => s.tmuxCalls().some(c => c.includes('new-session')), 5000);
+  await l.close();
+  await starting;
+  assert.throws(() => execFileSync(REAL_TMUX, ['-u', '-L', 'ghost-login', 'list-sessions'], { env: { ...process.env, TMUX_TMPDIR: s.tmuxDir }, stdio: 'ignore' }));
 });
 
 test('the Settings sheet still connects, and connects again: one flow, the one the first run uses too', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {

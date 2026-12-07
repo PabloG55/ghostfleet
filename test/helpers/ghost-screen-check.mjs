@@ -13,6 +13,7 @@
 //
 // Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows; a row
 // named #NA is a question that does not arise on this machine, with why.
+import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

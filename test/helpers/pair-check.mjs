@@ -17,6 +17,7 @@
 // The daemons are this script's children, killed by the pids it captured — never by
 // pattern — and titled the way the suite's orphan sweep recognises, so a killed run's
 // leftovers are still found.
+import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';

@@ -1,4 +1,5 @@
 // Two isolated hosts and an in-memory listener; no provider or live session is contacted.
+import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { Authenticator, request } from './serve-client.mjs';
 const SRC = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
 const P = await import(pathToFileURL(path.join(SRC, 'lib/peers.mjs')));
 const T = fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || os.tmpdir(), 'login-check.'));
+reapTmux(T);
 const rows = [], kids = [], hits = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));

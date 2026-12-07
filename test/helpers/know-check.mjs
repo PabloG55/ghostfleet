@@ -10,6 +10,7 @@
 // Every check stands beside its opposite (an owner's prompt that lands beside a notice that
 // does not, an edit that succeeded beside one that failed, include beside exclude), because a
 // row that can only pass proves nothing.
+import './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
