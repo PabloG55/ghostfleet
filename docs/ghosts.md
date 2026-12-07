@@ -457,10 +457,24 @@ any ghost from the screen. A removed ghost's folder is moved to `~/ghosts/.remov
 | | |
 | --- | --- |
 | `CLAUDE_FLEET_GHOSTS_HOME` | The folder, `~/ghosts` by default. A folder that already holds files Ghosts did not put there is never taken over: the refusal names this variable. |
-| `CLAUDE_FLEET_GHOSTS_MAX` | How many ghosts there may be, 12 by default. The next one is refused with the reason. |
+| `CLAUDE_FLEET_GHOSTS_MAX` | An optional cap on how many ghosts there may be, running or not, on top of the memory check below. Unset, or anything but a positive whole number, there is no cap. At the cap, making another is refused with the reason; a ghost that already exists still starts. |
 | `CLAUDE_FLEET_GHOSTS_PROJECT` | The project name, `ghosts` by default. |
 | `CLAUDE_FLEET_GHOSTS_PROFILE` | The profile the project is registered on. |
 | `CLAUDE_FLEET_GHOSTS_TEST_HEARTBEAT_MIN` | For tests only: lowers the heartbeat's 30-minute minimum, so a proof can watch one fire. 15 to 29; anything else is ignored. It never goes below the automations' own minimum of 15. |
+
+**How many ghosts fit is decided by memory, not by a count.** A new ghost, a start, a restart or a
+wake goes ahead only while the free memory, less what is kept back for the machine, holds one more
+ghost. One ghost is taken to need the median of what the running ones use, and at least 400 MB.
+The machine keeps 1 GB or 10% of its memory, whichever is more; inside a memory limit, such as a
+team member's space, it is 256 MB or 10% of the limit. Refused, the message says what is full and
+what to do. If the memory cannot be read, the start is allowed. This check never stops a ghost
+that is already running; sleeping when idle is separate.
+
+**A ghost that dies is brought back** on its own conversation by `fleet-serve`, after 5 seconds,
+then 30, then 2 minutes. If it dies again after three restarts within 10 minutes, it is left
+stopped, its card shows the last lines its pane printed, and you get one need-you; Start clears it.
+While memory is full the restart waits, and the card says so. A ghost you stopped, or one that is
+asleep, is not restarted, and one that is asking for a Claude sign-in is not counted as a crash.
 
 In the team app, Ghosts belongs to an admin, and is only there on a real fleet. A ghost is a
 session the host starts under its owner's Claude login, and no other role is trusted with that.
