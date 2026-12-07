@@ -1008,6 +1008,20 @@ case "$EVENT" in
   *)                status="working"  ;;
 esac
 
+# ── AN AUTO-COMPACTION IS A SessionStart IN THE MIDDLE OF A TURN ─────────────
+# Claude Code compacts when the context fills, mid-turn as often as not, and then fires
+# SessionStart with `source: "compact"` under the same session id. Writing `idle` for it left
+# a working session reading idle until that turn's Stop, since nothing in between writes
+# `working` again: a session with a live spinner, 1h20m into one turn, was listed as idle.
+# So a compaction leaves the record's status as it found it; a record with none gets `idle`.
+#   ONLY THE RECORD. `status` stays what it was for everything below, where `need-you` files a
+# row and wakes a lead whatever the event: a question answered long ago would be raised again.
+rec_status="$status"
+if [ "$EVENT" = SessionStart ] && [ "$(printf '%s' "$input" | jq -r '.source // ""' 2>/dev/null)" = compact ]; then
+  _kept="$(jq -r '.status // ""' "$FLEET_DIR/$SESSION.json" 2>/dev/null)"
+  rec_status="${_kept:-$status}"
+fi
+
 # --- write status file (atomic) ----------------------------------------------
 # THE MOD'S FIELDS RIDE ALONG. mods/ghostfleet writes a Claude session's exact state into
 # this same record from inside Claude Code (source, state, turnId, mod, usage), and this
@@ -1062,7 +1076,7 @@ elif jq -n \
   --arg id "$SESSION" --arg z "$ZELL" --arg slot "$SLOT" \
   --arg sock "$SOCK" --arg pane "$PANE" \
   --arg cwd "$CWD" --arg folder "$folder" --arg branch "$branch" \
-  --arg status "$status" --arg tr "$TRANSCRIPT" --argjson ts "$now" --arg from "$FROM" \
+  --arg status "$rec_status" --arg tr "$TRANSCRIPT" --argjson ts "$now" --arg from "$FROM" \
   --argjson mod "$_mod" --arg failure "$FAILURE" --arg fmsg "$FAILURE_MSG" --arg turn "$TURN" \
   --arg nested "$NESTED" --argjson rec "$_rec" \
   '{session_id:$id, zellij:$z, sock:$sock, slot:$slot, pane:$pane, cwd:$cwd, folder:$folder,

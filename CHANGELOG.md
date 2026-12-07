@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A session that compacts mid-turn no longer reads idle.** An auto-compaction in the middle of a
+turn marked the session `idle` until the turn ended, so `fleet-list` showed a working session as
+idle. A compaction now leaves the status as it found it. A running session picks this up at its
+next hook event, once the runtime is synced.
+
 **A connected app's sign-in switch reaches the paired machine.** An app connected to a session on
 the other machine had no sign-in switch in Settings; it could only be turned on at that machine.
 It is there now, flipped over the pairing: on takes a passkey touched on this machine, and the
