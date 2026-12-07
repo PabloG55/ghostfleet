@@ -654,6 +654,18 @@ try {
     is(`${size}: ...hidden, it draws none`, 'one still frame', await frames(2000, true));
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await open();
+    // THE FIRST FRAME IS ALREADY THE PICTURE: every boat's name is given its room at the camera's
+    // scale before the sea is shown. A sea fitted below NAME_S kept the room of scale 1 until a
+    // poll's render wrote the real one ~3 s after the load, and the still sea changed then with
+    // nobody touching it: 34 pixels on the phone, which the two frames below catch only when a
+    // slow runner puts that poll between them. Read before any poll, so it does not race one.
+    is(`${size}: the first frame gives every name its room at the camera's scale`, 'every name at the camera scale', await b.evaluate(() => {
+      // A number, not a string: the transform reads back rounded to six places, --s as written.
+      const s = Number((document.querySelector('.sea-world').style.transform.match(/scale\(([^)]+)\)/) || [])[1]);
+      const off = [...document.querySelectorAll('.sea-world .fboat-name')].filter((e) => !(Math.abs(Number(e.style.getPropertyValue('--s')) - s) < 1e-4))
+        .map((e) => { const a = e.closest('[data-project]'); return `${a?.dataset.project}/${a?.dataset.session} at ${e.style.getPropertyValue('--s') || 'none'}`; });
+      return off.length ? `${off.length} not at ${s}: ${off.slice(0, 3).join(', ')}` : 'every name at the camera scale';
+    }));
     await sleep(300);
     is(`${size}: ...and under reduced motion the water is one still picture`, 'one still frame', await frames(2000, true));
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });

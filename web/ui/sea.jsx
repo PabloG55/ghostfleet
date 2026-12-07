@@ -488,6 +488,11 @@ export function Sea({ projects, hosts }) {
       if (k && k.user && Math.abs(k.w - v.w) < 2 && Math.abs(k.h - v.h) < 2) { cam.current.user = true; apply(k); if (f) setAt(name); }
       else if (f) { setAt(name); cam.current.user = true; apply(fitFleet(f)); }
       else apply(fitAll());
+      // The names' room at the scale the sea is first drawn at. apply() writes it only for a zoom
+      // with the names drawn, and settled() is not run for a camera placed before the first frame,
+      // so a sea fitted below NAME_S kept the room of scale 1 until a poll's render wrote it ~3 s
+      // later, and the still sea changed then with nobody touching it.
+      { const sc = String(cam.current.s); for (const el of tags.current) el.style.setProperty('--s', sc); }
       requestAnimationFrame(declutter);
       return;
     }

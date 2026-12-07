@@ -8337,6 +8337,10 @@ function Sea$1({ projects, hosts }) {
 				cam.current.user = true;
 				apply(fitFleet(f));
 			} else apply(fitAll());
+			{
+				const sc = String(cam.current.s);
+				for (const el of tags.current) el.style.setProperty("--s", sc);
+			}
 			requestAnimationFrame(declutter);
 			return;
 		}
