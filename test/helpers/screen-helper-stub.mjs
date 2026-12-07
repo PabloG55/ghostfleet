@@ -9,9 +9,19 @@
 // operations the ghost's side really sent (a click that was held must never reach here).
 //
 // Everything it learns goes into $STUB_DIR: argv.json (its argv and cwd), lines.txt (every stdin line
-// as received), ops.jsonl (each request, parsed). A file named `hand` in $STUB_DIR is a person's
-// own mouse move: the next request finds it, the screen is paused, and only `watch` resumes it, as
-// the real hook does. `focus` names the field that has the focus (Cliente when absent).
+// as received), ops.jsonl (each request, parsed). Files in $STUB_DIR stand in for the person and the
+// app, each read by the next request, as the real hook and the real app would be:
+//   hand        a move of the person's own mouse: with their mouse in use (`watch` foreground) it is
+//               fought, counted, and nothing stops; in the background it is nothing to the ghost.
+//   esc         the person's Esc: with their mouse in use, everything is paused until `watch` again;
+//               in the background it is theirs, and nothing stops.
+//   keys        the person typing: the next foreground `type` sends half its text and answers
+//               `typing`, as many times as the number in the file (1 when empty).
+//   routes.json what each way in the background does to each thing, by name or runtime id:
+//               {"Guardar": {"invoke": "unclear"}}. A named button's Invoke works, a field's Value
+//               and its keys work, and the button with no name offers nothing (it is drawn by its
+//               owner and only takes a real mouse): every other way answers `none`.
+//   focus       names the field that has the focus (Cliente when absent).
 //
 // Copied to a folder named powershell.exe's way, it is also the program the WSL hop starts.
 import fs from 'node:fs';
@@ -35,18 +45,31 @@ const centre = (e) => [e.rect[0] + e.rect[2] / 2, e.rect[1] + e.rect[3] / 2];
 // A 1x1 PNG: look's answer carries a picture, and what is in it is not the point here.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 
-let watching = false, paused = false;
+const has = (f) => DIR && fs.existsSync(path.join(DIR, f));
+const take = (f) => { if (!has(f)) return null; const s = fs.readFileSync(path.join(DIR, f), 'utf8'); fs.rmSync(path.join(DIR, f), { force: true }); return s; };
+const DEFAULT_ROUTES = (e) => (e.type === 'Button' && e.name ? { invoke: 'done' } : e.type === 'Edit' ? { value: 'done', settext: 'done', keys: 'done' } : {});
+function routeOf(e, route) {
+  let custom = {};
+  try { custom = has('routes.json') ? JSON.parse(fs.readFileSync(path.join(DIR, 'routes.json'), 'utf8')) : {}; } catch {}
+  const mine = { ...DEFAULT_ROUTES(e), ...(custom[e.name] || {}), ...(custom[e.runtimeId] || {}) };
+  return mine[route] || 'none';
+}
+// `focused`: the field the person's keyboard last typed into, as the real helper focuses it first.
+let watching = false, paused = false, pausedBy = '', mode = '', fought = 0, typing = 0, typedInto = '';
 function handle(q) {
-  const hand = DIR && fs.existsSync(path.join(DIR, 'hand'));
-  if (hand) { fs.rmSync(path.join(DIR, 'hand'), { force: true }); if (watching) paused = true; }
+  if (take('hand') !== null && watching && mode === 'foreground') fought++;
+  if (take('esc') !== null && watching && mode === 'foreground') { paused = true; pausedBy = 'escape'; mode = 'stopped'; }
+  const k = take('keys');
+  if (k !== null) typing = Number(k.trim()) || 1;
+  const stop = () => (paused ? { ok: false, error: 'paused', text: 'the person pressed Esc' } : null);
   switch (q.op) {
-    case 'hello': return { ok: true, version: 1, pid: process.pid, selfTest: false, interactive: true, spanish: false };
+    case 'hello': return { ok: true, version: 2, background: true, pid: process.pid, selfTest: false, interactive: true, spanish: false };
     case 'echo': return { ok: true, echo: q };
-    case 'state': return { ok: true, watching, paused, hook: true };
-    case 'watch': watching = true; paused = false; return { ok: true, name: q.name };
-    case 'release': watching = false; return { ok: true };
+    case 'state': return { ok: true, watching, paused, pausedBy, mode, fought, hook: true };
+    case 'watch': watching = true; paused = false; pausedBy = ''; mode = q.mode === 'foreground' ? 'foreground' : 'background'; return { ok: true, name: q.name, mode };
+    case 'release': watching = false; mode = ''; return { ok: true };
     case 'windows': return { ok: true, windows: [{ ...WINDOW, minimized: false }], foreground: WINDOW.handle };
-    case 'focus': return { ok: true, window: WINDOW, foreground: true };
+    case 'focus': return { ok: true, window: WINDOW, foreground: q.activate === true, restored: false };
     case 'look': return { ok: true, png: PNG, width: 1, height: 1, origin: [0, 0], scale: 1, ...(q.window ? { window: WINDOW } : {}) };
     case 'tree': return { ok: true, window: WINDOW, elements: [{ depth: 0, name: WINDOW.title, type: 'Window' }, ...ELEMENTS.map(e => ({ ...e, depth: 1 }))] };
     case 'resolve': {
@@ -57,12 +80,30 @@ function handle(q) {
       return { ok: true, target: t, point: typeof q.x === 'number' ? [q.x, q.y] : centre(t), window: WINDOW };
     }
     case 'focused': {
-      const want = DIR && fs.existsSync(path.join(DIR, 'focus')) ? fs.readFileSync(path.join(DIR, 'focus'), 'utf8').trim() : 'Cliente';
+      const named = DIR && fs.existsSync(path.join(DIR, 'focus')) ? fs.readFileSync(path.join(DIR, 'focus'), 'utf8').trim() : '';
+      const want = named || ELEMENTS.find(e => e.runtimeId === typedInto)?.name || 'Cliente';
       return { ok: true, target: ELEMENTS.find(e => e.name === want) || ELEMENTS[0], window: WINDOW };
     }
-    case 'click': case 'type':
-      if (paused) return { ok: false, error: 'paused', text: 'the person took the screen' };
-      return { ok: true };
+    // One way in the background, on the thing the ghost was shown (found again by its runtime id).
+    case 'bg': {
+      if (stop()) return stop();
+      const e = ELEMENTS.find(x => x.runtimeId === q.expect);
+      if (!e) return { ok: false, error: 'gone', text: 'it is no longer there: look again' };
+      const result = routeOf(e, q.route);
+      return { ok: true, result, ...(result === 'none' ? { why: 'not offered' } : {}) };
+    }
+    // The person's own mouse and keyboard: only ever after `watch` foreground.
+    case 'click':
+      if (stop()) return stop();
+      if (mode !== 'foreground') return { ok: false, error: 'not-foreground', text: 'the person\'s mouse was not taken' };
+      return { ok: true, fought };
+    case 'type': {
+      if (stop()) return stop();
+      if (mode !== 'foreground') return { ok: false, error: 'not-foreground', text: 'the person\'s keyboard was not taken' };
+      typedInto = q.expect || typedInto;
+      if (typing > 0) { typing--; return { ok: false, error: 'typing', sent: Math.floor(String(q.text || '').length / 2), keysSent: 0, waitMs: 1500, replaced: q.replace === true, text: 'the person is typing' }; }
+      return { ok: true, fought, replaced: q.replace === true };
+    }
     case 'die': process.exit(3); break;
     case 'hang': return null;
     default: return { ok: false, error: 'unknown-op', text: `no op ${q.op}` };

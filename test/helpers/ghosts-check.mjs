@@ -1286,6 +1286,51 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...and in Spanish', [['Chequeo'], `Rutina activada · ${at}`, 'Steady Heron configuró a Amber Otter · con acceso a Today service', 'Steady Heron le pidió a Amber Otter check the status page',
                               'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter', ['Abrir 127.0.0.1:8899/today · de Steady Heron']],
        [beatEs.lines, ...amberEs.lines.map(l => l.replace(/^Rutina activada · .*?(\d\d:\d\d)$/, 'Rutina activada · $1')), editEs]);
+    {
+      // The person's own mouse and keyboard, asked for when a press could not be made in the
+      // background (lib/ghost-screen.mjs): the box says WHICH ghost wants them, where and for what,
+      // and why it is asking; an Always on it says it is the hands for a whole program. A hold whose
+      // words fall through to the press's own reads as a click on something with no name, and a
+      // reason looked up by a key built at runtime is the one the catalog check cannot see.
+      const hat = Math.floor(Date.now() / 1000), amberWas = read(path.join(GH, 'amber-otter', '.ghost.json'));
+      const handsHold = (id, at, act) => ({ id, at, fp: id, state: null, acts: [{ kind: 'screen', action: 'hands', reasons: ['hands'], ...act }] });
+      fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify({ ...amberMeta, madeBy: 'steady-heron',
+        holds: [handsHold('a1b2c3d4e501', hat - 20, { does: 'click', process: 'notepad', window: 'Untitled - Notepad', name: 'Save', type: 'Button' }),
+                handsHold('a1b2c3d4e502', hat - 10, { does: 'type', process: 'explorer', window: '', name: 'Search', type: 'Edit', length: 6 }),
+                handsHold('a1b2c3d4e503', hat - 5, { does: 'type', process: 'notepad', window: 'Untitled - Notepad', name: 'Text editor', type: 'Document', keys: ['ctrl+a'], length: 0, editable: true })],
+        guard: { ...(amberMeta.guard || {}), allows: [{ id: 'a1b2c3d4e5', at: hat, kind: 'screen', hands: true, process: 'notepad' }] } }));
+      const handsWords = async () => {
+        await browser.evaluate(() => location.reload());
+        await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+        await open('amber-otter', 5);
+        await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-what').length === 3), 8000);
+        const box = await browser.evaluate(() => [[...document.querySelectorAll('.ghost-chat .ghost-hold-what')].map(x => x.textContent.trim()),
+                                                  [...document.querySelectorAll('.ghost-chat .ghost-hold-why')].map(x => x.textContent.trim())]);
+        const allows = await editAllows();
+        await closeAll();
+        return [...box, allows];
+      };
+      const handsEs = await handsWords();
+      await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); });
+      const handsEn = await handsWords();
+      is('the person\'s mouse and keyboard, asked: which ghost, where and for what, why, and an Always for the program, in both languages',
+         [[['Amber Otter needs your mouse and keyboard for a few seconds in Untitled - Notepad: click “Save”',
+            'Amber Otter needs your mouse and keyboard for a few seconds in explorer: type into “Search”',
+            'Amber Otter needs your mouse and keyboard for a few seconds in Untitled - Notepad: press Ctrl+A in “Text editor”'],
+           ['It could not do it in the background', 'It could not do it in the background', 'It could not do it in the background'], ['Use your mouse and keyboard in notepad']],
+          [['Amber Otter necesita tu mouse y teclado unos segundos en Untitled - Notepad: hacer clic en “Save”',
+            'Amber Otter necesita tu mouse y teclado unos segundos en explorer: escribir en “Search”',
+            'Amber Otter necesita tu mouse y teclado unos segundos en Untitled - Notepad: pulsar Ctrl+A en “Text editor”'],
+           ['No pudo hacerlo en segundo plano', 'No pudo hacerlo en segundo plano', 'No pudo hacerlo en segundo plano'], ['Usar tu mouse y teclado en notepad']]],
+         [handsEn, handsEs]);
+      // Put back, and seen gone before the rows after it: a status of "Waiting on you" read from a
+      // roster the client fetched while these holds were there is this block's, not theirs.
+      fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), amberWas);
+      await browser.evaluate(() => location.reload());
+      await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+      await open('amber-otter', 5);
+      await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-hold-what')), 8000);
+    }
     await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify(amberMeta));
@@ -2507,6 +2552,47 @@ try {
     is('the screen switches: with issue off, Emitir runs; they are the owner\'s alone',
        [200, 'allow', 403], [sw.status, (await chk(press('Emitir'))).json.verdict, (await sv('guard', { slug: SG, screen: { issue: true }, by: ghostCaller }, { caller: ghostCaller })).status]);
     await sv('guard', { slug: SG, screen: { issue: true } });
+
+    // The person's mouse and keyboard: asked for whenever a press could not be done in the background.
+    const hands = (name, process = 'powershell') => ({ dir: sdir, action: 'hands', window: { ...W, process }, press: press(name) });
+    const k1 = await chk(hands('Guardar'));
+    const kh = (smeta().holds || []).find(h => h.id === k1.json.hold);
+    is('screen-check: the person\'s mouse and keyboard are held for the owner, even for a press nothing holds, and say for what',
+       ['hold', [{ kind: 'screen', action: 'hands', process: 'powershell', reasons: ['hands'] }], true],
+       [k1.json.verdict, (kh?.acts || []).map(a => ({ kind: a.kind, action: a.action, process: a.process, reasons: a.reasons })),
+        /needs? .*mouse and keyboard.*Click "Guardar"|mouse and keyboard for a few seconds in "Stand-in invoices" to click "Guardar"/.test(audits.at(-1)?.output || '')]);
+    await sv('hold-answer', { slug: SG, id: k1.json.hold, answer: 'once' });
+    const k2 = await chk(hands('Guardar'));
+    is('screen-check: allowed once, the tool is told who allowed it', ['allow', 'once', 'hold'], [k2.json.verdict, k2.json.by, (await chk(hands('Guardar'))).json.verdict]);
+    for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+    // Two Always answers on the screen, one a press and one the person's hands, in two programs: each
+    // is its own allow. Keyed on the fields an http allow has, every screen allow read as the same one.
+    const ea = await chk(press('Emitir'));
+    await sv('hold-answer', { slug: SG, id: ea.json.hold, answer: 'always' });
+    const ka = await chk(hands('Guardar'));
+    await sv('hold-answer', { slug: SG, id: ka.json.hold, answer: 'always' });
+    const kb = await chk(hands('Guardar', 'notepad'));
+    await sv('hold-answer', { slug: SG, id: kb.json.hold, answer: 'always' });
+    const screenAllows = (smeta().guard?.allows || []).filter(x => x.kind === 'screen').map(x => x.hands ? `hands ${x.process}` : `${x.name} ${x.type} ${x.process}`).sort();
+    is('screen-check: an Always on a press, and on the person\'s hands in two programs, are three allows, none dropped',
+       ['emitir Button powershell', 'hands notepad', 'hands powershell'], screenAllows);
+    const k3 = await chk(hands('Nuevo'));
+    is('screen-check: after Always, the person\'s hands are allowed in that program for another press too, and the tool is told it was for the program',
+       ['allow', 'always', 'hold'], [k3.json.verdict, k3.json.by, (await chk(hands('Nuevo', 'explorer'))).json.verdict]);
+    for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+
+    // What the tool says it did is a row of its own, in words, with the way it went.
+    const n0 = audits.length;
+    const d1 = await chk({ ...press('Guardar'), did: { way: 'background', route: 'pattern', how: 'Invoke', effect: 'done' } });
+    const d2 = await chk({ ...press('Nuevo'), did: { way: 'foreground', by: 'once', process: 'powershell' } });
+    const d3 = await chk({ ...press('Buscar'), did: { way: 'background', route: 'message', how: '<b>x</b>', effect: 'unclear' } });
+    is('screen-check: which way a press went is audited as its own row: background by pattern or message, or the person\'s hands and who allowed it',
+       [['allow', 'allow', 'allow'], ['ghost_screen_did', 'ghost_screen_did', 'ghost_screen_did'],
+        ['Click "Guardar" in "Stand-in invoices": background (pattern Invoke)',
+         'Click "Nuevo" in "Stand-in invoices": foreground, with the person\'s mouse and keyboard (allowed once by the owner)',
+         'Click "Buscar" in "Stand-in invoices": background (message), nothing readable changed']],
+       [[d1, d2, d3].map(r => r.json.verdict), audits.slice(n0).map(r => r.verb), audits.slice(n0).map(r => r.output)]);
+    is('screen-check: a report of what was done holds nothing and asks nothing', 0, (smeta().holds || []).filter(x => !x.state).length);
 
     passkey = null;
     // Off is taken anywhere, even on a machine where it could not be turned on now.

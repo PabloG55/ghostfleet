@@ -357,8 +357,8 @@ Node script the guard cannot read is an unreadable call like any other.
 
 ## Use the screen
 
-A ghost on a Windows PC can work a desktop app the way a person does: it looks at the screen, reads
-what is on it, clicks and types. It is for an app with no other way in, such as a Windows desktop
+A ghost on a Windows PC can work a desktop app the way a person does: it looks at a window, reads
+what is in it, clicks and types. It is for an app with no other way in, such as a Windows desktop
 accounting app where issuing an invoice is a button. This first slice is the same PC: the ghost runs
 in WSL on the computer whose screen it uses.
 
@@ -396,18 +396,62 @@ too, so `fleet-ghost screen <ghost> on` gets the same answer. It is shut, with i
 Use this computer is off. Off is taken anywhere. A ghost on a paired machine is changed on that
 machine: its Edit here is a sheet saying its settings, Use the screen among them, stay there.
 
-**It takes the screen only while it works on a request.** Its first look or press puts a banner
-across the top of the screen, "Steady Heron is using the screen — move the mouse to stop" ("… está
-usando la pantalla — mueve el mouse para detenerlo" on a Windows in Spanish), and it lets go when it
-says it is done, or after 20 seconds without a call. The banner is never in the ghost's own
-pictures, and never stands between a click and its target.
+**It works in the background, so the person keeps their mouse.** Someone at the PC can go on
+working in another window while the ghost works in its own. The ghost never moves the cursor, never
+changes which window is in front and never takes the keyboard focus. While it works, a banner says
+"Steady Heron is working in the background in <window>" ("… está trabajando en segundo plano en
+…" on a Windows in Spanish), and it lets go when the ghost says it is done, or after 20 seconds
+without a call. The banner is never in the ghost's own pictures, and never stands between a press
+and its target.
 
-**Move the mouse or touch a key, and it stops.** Not by idle time: a low-level hook sees every
-input, and Windows marks what the ghost sends as injected, so a person's own hand is told apart
-exactly. From then on every call answers "paused: the person took the screen", the ghost is told to
-stop and say in one line what it was doing, and it does not take the screen back until the person's
-next message. Before every press the helper proves the hook is still listening (Windows drops a
-slow one without a word); if it is not, nothing is pressed.
+- **Looking** is one window at a time, even one covered by others (Windows draws it for the ghost
+  on its own). A minimized window is opened behind the others, never brought to the front, and the
+  answer says so. The whole screen is only for while the ghost has the person's mouse and keyboard
+  (below).
+- **A click** is tried first the way the app itself says the thing works (UI Automation: Invoke,
+  Toggle, ExpandCollapse, Select, then the accessibility default action), then as a message to its
+  window (a button's own click message, then a click posted at the spot inside the window). A
+  control Windows draws itself (Win32, WinForms) skips the first four: Windows answers them for it
+  by bringing the app to the front, so its default action is the first way it gets. A single click
+  on an item of a list, a tree or a set of tabs selects it, since opening it is a double click's
+  job. A right click, and a double click on anything but an item, go straight to the posted click.
+- **Typing** puts the text into the field as a message to its window: replaced, or added at its
+  end. A field the app draws itself has no window to send it to, so its value is set instead. A
+  field Windows draws never has its value set: that brought the app to the front. Enter, Tab, the
+  arrows, Delete and the F-keys are posted to the field. A shortcut (Ctrl, Alt or Win with a key)
+  cannot be: an app reads those keys as held down only when a real keyboard holds them.
+- **Each way is read again after it is tried.** If the window changed, that way worked and the
+  next is not tried. If it surely did nothing (not offered, refused, or a state that can be read and
+  did not move), the next way is tried. If it was delivered and nothing readable changed, the ghost
+  is told to look: a second way after a press that did work would press twice. If it did nothing,
+  the ghost calls again with `nothingHappened`, and the next way is tried.
+
+**Only when every way fails does it ask for the person's mouse and keyboard.** The owner gets a box
+in the ghost's chat: "Steady Heron needs your mouse and keyboard for a few seconds in <window>:
+click “Save”" ("… necesita tu mouse y teclado unos segundos en …"), with why: it could not do it
+in the background. **Allow once** is for this request: until the ghost says it is done, or 20
+seconds without a call. **Always** is for that program, and Edit lists it under **Always allowed**
+as "Use your mouse and keyboard in <program>". **Don't**: the ghost says in one line what it could
+not do, and stops. No switch turns this box off.
+
+**While it has them, the person can stop it with one Esc.** The banner turns to "Steady Heron is
+using your mouse and keyboard in <window> — Esc stops it" ("… está usando tu mouse y teclado … —
+Esc lo detiene").
+
+- **Moving the mouse does not stop it.** The ghost finishes the press it was on (its move and
+  click are one piece of input, so nothing of the person's gets between them), puts the cursor back
+  where the person left it, and the banner turns red: "Steady Heron is using your mouse — Esc to
+  stop it" ("… está usando tu mouse — Esc para detenerlo").
+- **One Esc from the person's own keyboard stops it.** A low-level hook sees every key, and Windows
+  marks what the ghost sends as injected, so the ghost's own Esc is told apart from theirs exactly.
+  The banner says "Stopped — the screen is yours" ("Detenido — la pantalla es tuya"). From then on
+  every call answers "paused: the person pressed Esc", the ghost says in one line what it was
+  doing, and it does not go on until the person's next message.
+- **When the person types, the ghost waits.** It stops typing until 1.5 seconds after their last
+  key, reads the field again, and carries on from where it was.
+- **Before every press it proves the hook is listening** (Windows drops a slow one without a word),
+  by sending itself a marked mouse move and key and seeing both arrive. If Esc could not be heard,
+  nothing is pressed.
 
 **Ask me first, on the screen.** Before a press the helper reads what is at the target (its name,
 its tooltip, its kind), and the guard decides from that, never from what the ghost says it is
@@ -417,20 +461,24 @@ then, nothing is pressed. Held, each a switch of its own, all on:
 | Switch | What it holds |
 |---|---|
 | Issues, authorizes or sends | a button that issues, authorizes, sends or submits (Emitir, Autorizar, Enviar, Issue, Send) |
-| Deletes, voids or cancels a record | one that deletes, voids or annuls, and a Cancel beside a record (Anular factura, Cancel invoice); a bare Cancel on a dialog is not held |
+| Deletes, voids or cancels a record | one that deletes, voids or annuls, and a Cancel beside a record (Anular factura, Cancel invoice); a bare Cancel on a dialog is not held. Delete pressed on something that is not a field (a row in a list, a file) is held here too |
 | Can't be checked first | something with no name (an icon-only button with no tooltip), a click at a point with nothing readable under it, Enter or a shortcut typed into a field |
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
-Always, Don't. The owner's own rules name a button as the app shows it: `fleet-ghost rule <id>
---click "Print*"`.
+Always, Don't. It is asked before any way is tried, background or not, and the person's mouse and
+keyboard are a second question after it. The owner's own rules name a button as the app shows it:
+`fleet-ghost rule <id> --click "Print*"`.
 
-**What it types is audited**: which ghost, which window, which field, how many characters, and the
-text, except into a password field, where only the length is kept and the text never leaves the
-PC's side.
+**Each press is audited with the way it went**: "background (pattern Invoke)", "background
+(message BM_CLICK)", "…, nothing readable changed", or "foreground, with the person's mouse and
+keyboard (allowed once by the owner)". The ghost's answer says the same. **What it types is
+audited** too: which ghost, which window, which field, how many characters, and the text, except
+into a password field, where only the length is kept and the text never leaves the PC's side.
 
 The Windows half is built when it starts from Windows' own parts (PowerShell 5.1 and .NET), so
 nothing is installed. It runs as the signed-in person and can do what they can and no more: an app
-running as administrator refuses its input.
+running as administrator refuses its input. A step-by-step check of all of this on a real PC, with
+Notepad, Calculator and File Explorer, is [screen-background-test.md](screen-background-test.md).
 
 ## Skills
 

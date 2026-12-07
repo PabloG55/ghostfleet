@@ -1795,9 +1795,13 @@ var en_default = {
 	"ghosts.hold.screen.press": "Press {key} in {what}",
 	"ghosts.hold.screen.type": "Type into {what}",
 	"ghosts.hold.screen.noName": "something with no name",
+	"ghosts.hold.screen.hands": "{ghost} needs your mouse and keyboard for a few seconds in {where}: {what}",
+	"ghosts.hold.screen.handsHere": "{ghost} needs your mouse and keyboard for a few seconds: {what}",
 	"ghosts.allow.screen": "Click {what} in {app}",
+	"ghosts.allow.screenHands": "Use your mouse and keyboard in {app}",
 	"ghosts.why.issue": "Issues, authorizes or sends",
 	"ghosts.why.void": "Deletes, voids or cancels a record",
+	"ghosts.why.hands": "It could not do it in the background",
 	"ghosts.event.asked": "{from} asked {to} to {what}",
 	"ghosts.event.askedPlain": "{from} sent {to} a request",
 	"ghosts.event.setUp": "{from} set up {to}",
@@ -3205,9 +3209,13 @@ var es_default = {
 	"ghosts.hold.screen.press": "Pulsar {key} en {what}",
 	"ghosts.hold.screen.type": "Escribir en {what}",
 	"ghosts.hold.screen.noName": "algo sin nombre",
+	"ghosts.hold.screen.hands": "{ghost} necesita tu mouse y teclado unos segundos en {where}: {what}",
+	"ghosts.hold.screen.handsHere": "{ghost} necesita tu mouse y teclado unos segundos: {what}",
 	"ghosts.allow.screen": "Hacer clic en {what} en {app}",
+	"ghosts.allow.screenHands": "Usar tu mouse y teclado en {app}",
 	"ghosts.why.issue": "Emite, autoriza o envía",
 	"ghosts.why.void": "Borra, anula o cancela un registro",
+	"ghosts.why.hands": "No pudo hacerlo en segundo plano",
 	"ghosts.event.asked": "{from} le pidió a {to} {what}",
 	"ghosts.event.askedPlain": "{from} le envió un pedido a {to}",
 	"ghosts.event.setUp": "{from} configuró a {to}",
@@ -19765,10 +19773,28 @@ var KEY_NAMES = {
 	backspace: "Backspace"
 };
 var keyName = (k) => String(k || "").split("+").map((x) => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join("+");
-function screenWords(a) {
+function screenWords(a, ghost = "") {
 	const n = a.name || a.help;
 	const what = n ? `“${n}”` : t("ghosts.hold.screen.noName");
 	const where = a.window || a.process || "";
+	if (a.action === "hands") {
+		const keys = a.does === "type" && !a.key && !a.length && a.keys?.length ? a.keys : null;
+		const inner = keys ? t("ghosts.hold.screen.press", {
+			key: keys.map(keyName).join(", "),
+			what
+		}) : screenWords({
+			...a,
+			action: a.does === "type" ? "type" : "click",
+			window: "",
+			process: ""
+		});
+		const doing = inner ? inner[0].toLocaleLowerCase(locale()) + inner.slice(1) : inner;
+		return t(where ? "ghosts.hold.screen.hands" : "ghosts.hold.screen.handsHere", {
+			ghost,
+			where,
+			what: doing
+		});
+	}
 	if (a.action === "type" && a.key && a.key !== "typing") return t("ghosts.hold.screen.press", {
 		key: keyName(a.key),
 		what
@@ -19779,9 +19805,9 @@ function screenWords(a) {
 		where
 	}) : t("ghosts.hold.screen.clickHere", { what });
 }
-function actWords(a) {
+function actWords(a, ghost = "") {
 	if (!a) return "";
-	if (a.kind === "screen") return screenWords(a);
+	if (a.kind === "screen") return screenWords(a, ghost);
 	if (a.kind === "http") return READS.has(a.method) ? t("ghosts.hold.open", { where: where$1(a) }) : t("ghosts.hold.send", {
 		method: a.method,
 		where: where$1(a)
@@ -19806,6 +19832,7 @@ function reasonWords(r, rules = []) {
 	return t(`ghosts.why.${r}`);
 }
 function allowWords(x) {
+	if (x.kind === "screen" && x.hands) return t("ghosts.allow.screenHands", { app: x.process });
 	if (x.kind === "screen") return t("ghosts.allow.screen", {
 		what: `“${x.name}”`,
 		app: x.process
@@ -19864,7 +19891,7 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
 				class: "ghost-hold",
 				children: h.acts.map((a, i) => /* @__PURE__ */ u("li", { children: [/* @__PURE__ */ u("span", {
 					class: "ghost-hold-what",
-					children: actWords(a)
+					children: actWords(a, g.name)
 				}), a.reasons?.length ? /* @__PURE__ */ u("span", {
 					class: "ghost-hold-why",
 					children: a.reasons.map((r) => reasonWords(r, rules)).join(" · ")
