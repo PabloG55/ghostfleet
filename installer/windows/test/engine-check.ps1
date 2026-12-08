@@ -679,6 +679,25 @@ try {
   Check 'add your phone later: the shortcuts are rewritten to the tailnet address' "https://$Dns|https://$Dns" (ShortcutUrls)
   Check 'add your phone later: the localhost passkey does not count, this PC makes one at the tailnet address' 'pc,pc,phone/made' ("$($M.Enrolled -join ',')/$($f.PcState)")
 
+  # ---- "Open ghostfleet", pressed later ----------------------------------------------------------
+  # Not now, and the Yes wait's "Open ghostfleet again": the code only while it can still be used.
+  New-InstalledMachine
+  $M = $global:GfM; $M.Hello = $false
+  $c = New-Ctx
+  $f = Invoke-Finish $c 'local'
+  Check 'open again, not now, no passkey yet: the pair link' 'http://localhost:8787/#pair=PCKEY77777' (Get-ReopenUrl $c $f.Url $f.OpenLink)
+  $M.Passkeys['pc@localhost'] = $true
+  Check 'open again, not now, the passkey made: the bare address, not the used code' 'http://localhost:8787' (Get-ReopenUrl $c $f.Url $f.OpenLink)
+  Check 'open again: no code in the log' 0 (CodeInLog)
+  New-InstalledMachine
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'; $M.Hello = $false
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'phone')
+  $link = "https://$Dns/#pair=PCKEY77777"
+  $M.Passkeys['pc@localhost'] = $true
+  Check 'open again, yes, only a localhost passkey: the tailnet pair link' $link (Get-ReopenUrl $c "https://$Dns" $link)
+  $M.Passkeys["pc@$Dns"] = $true
+  Check 'open again, yes, the passkey there: the bare address, on 8443 too' "https://$Dns|https://${Dns}:8443" ((Get-ReopenUrl $c "https://$Dns" $link) + '|' + (Get-ReopenUrl $c "https://${Dns}:8443" "https://${Dns}:8443/#pair=PCKEY77777"))
+
   # ---- this PC's link cannot be built ------------------------------------------------------------
   foreach ($mode in @('fail', 'elsewhere')) {
     New-InstalledMachine

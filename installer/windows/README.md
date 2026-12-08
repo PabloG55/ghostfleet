@@ -53,7 +53,9 @@ beside its pairing QR. A rerun on a PC that already has its passkey goes straigh
 The link this PC's browser is opened at is the phone's kind: `gf-user.sh pair-link <code>
 <address>` has the installed runtime's `pairLink()` put the code in the fragment, which the page
 reads, takes out of its history and goes to the passkey with. The code stays on the setup window
-for a page that asks for it. If the link cannot be built, the bare address is opened and the window
+for a page that asks for it. The window's "Open ghostfleet" buttons open the link only until this
+PC has its passkey for that address, and the bare address after (`Get-ReopenUrl`): a spent code in a
+new tab is a lock card offering to pair with it. If the link cannot be built, the bare address is opened and the window
 says to enter the code. Neither the code nor the link is written to the log. `test/open-link-check.ps1`
 asks whether such a link survives the way setup opens a browser (through Explorer, so that it is
 not an administrator's browser); whether Windows Hello then appears with no click is on the

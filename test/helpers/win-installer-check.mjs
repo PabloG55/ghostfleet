@@ -103,6 +103,9 @@ try {
   row('the PowerShell and the .iss are plain ASCII, as Windows PowerShell 5.1 reads them', '', nonAscii.join('; '));
   const uiCode = read(F.ui).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   row('Ui.ps1 makes no closures (a GetNewClosure block cannot see the window\'s functions)', '0', (uiCode.match(/GetNewClosure/g) || []).length);
+  // The window's buttons are not run here (WinForms): that both go through Get-ReopenUrl is read.
+  row('both "Open ghostfleet" buttons ask whether the code can still be used', '2 asking, 0 direct',
+    `${(uiCode.match(/Open-PcPage [$(]/g) || []).length} asking, ${(uiCode.match(/Open-InBrowser[^\n]*(PcLink|OpenLink)/g) || []).length} direct`);
   const iss = read(F.iss);
   const shipped = [...iss.matchAll(/^Source:\s*"(?:\{#Payload\}\\)?(setup\\[^"]+|pins\.json)"/gm)].map((m) => m[1].replace(/\\/g, '/')).sort();
   const onDisk = ['pins.json', ...fs.readdirSync(abs('installer/windows/setup')).filter((n) => /\.(ps1|psm1)$/.test(n)).map((n) => `setup/${n}`),

@@ -510,6 +510,14 @@ function Save-LogToDesktop($Button) {
   }
 }
 function Open-InBrowser([string]$Url) { if ($Url) { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"{0}"' -f $Url) } }
+# This PC's page again, from a button: with the code only while it can still be used
+# (Get-ReopenUrl). If that cannot be asked, what setup opened.
+function Open-PcPage([string]$Url, [string]$Link) {
+  $to = $Link
+  try { $script:Ctx.State = Read-SetupState $script:Ctx; $to = Get-ReopenUrl $script:Ctx $Url $Link }
+  catch { Write-UiLog "reopen: $($_.Exception.Message)" }
+  Open-InBrowser $to
+}
 
 function Start-Phase([string]$Phase) {
   $script:Phase = $Phase
@@ -588,7 +596,7 @@ function On-Event($e) {
       Write-UiLog "this PC's code is on screen; waiting for its passkey at $($script:PcUrl)"
       # What setup opened, to open again: it may carry the code, so it is never logged.
       $script:PcLink = [string](Get-Field $e 'link')
-      Show-PcWaiting @{ Code = [string](Get-Field $e 'code'); Printed = [string](Get-Field $e 'printed'); Linked = [bool](Get-Field $e 'linked') } { Open-InBrowser $script:PcLink } { Skip-PcPasskey }
+      Show-PcWaiting @{ Code = [string](Get-Field $e 'code'); Printed = [string](Get-Field $e 'printed'); Linked = [bool](Get-Field $e 'linked') } { Open-PcPage $script:PcUrl $script:PcLink } { Skip-PcPasskey }
     }
     'wait' {
       $script:WaitUrl = [string](Get-Field $e 'url')
@@ -638,7 +646,7 @@ function On-Result($r) {
         default {
           $script:Final = $r
           $sec = { param($b) [Windows.Forms.Clipboard]::SetText([string]$script:Final.Url); $b.Text = 'Copied ' + [string][char]0x2713 }
-          if ($r.Mode -ne 'phone') { $sec = { Open-InBrowser ([string]$script:Final.OpenLink) } }
+          if ($r.Mode -ne 'phone') { $sec = { Open-PcPage ([string]$script:Final.Url) ([string]$script:Final.OpenLink) } }
           Show-Done $r { $script:Form.Close() } $sec
         }
       }

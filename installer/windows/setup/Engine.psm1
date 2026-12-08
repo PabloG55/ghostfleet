@@ -839,6 +839,15 @@ function Get-PairLink($Ctx, [string]$Code, [string]$Url) {
   Write-SetupLog $Ctx ('no pair link, opening {0} without the code: code {1} {2}' -f $Url, $r.Code, (Hide-Code ($r.Err + ' ' + $r.Out).Trim() $Code))
   return $Url
 }
+# What the window's "Open ghostfleet" buttons open, asked at the click. The code is good once: after
+# this PC has made its passkey, the link would open a new tab (the session is the other tab's) on
+# the lock card, offering to pair with a spent code. So the pair link only while there is no
+# passkey for that address, and the bare address from then on.
+function Get-ReopenUrl($Ctx, [string]$Url, [string]$Link) {
+  if (-not $Link -or $Link -eq $Url) { return $Url }
+  if (Test-PcPasskey $Ctx ([uri]$Url).Host) { return $Url }
+  return $Link
+}
 # Mode 'local': one code, for this PC's own browser at localhost, which is opened for it.
 # Mode 'phone': two, one after the other. fleet-serve holds one open enrolment at a time, so this
 # PC goes FIRST: its browser is opened at the tailnet address with a code of its own, to make a
