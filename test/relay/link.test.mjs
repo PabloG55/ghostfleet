@@ -230,22 +230,22 @@ test('pairing: the right code pairs once; a wrong code, a used one and an expire
   const code = crypto.randomBytes(16);
   m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 5000 };
   const wrong = await TestPhone.create({ backend: be });
-  await assert.rejects(connect(wrong, m, { code: b64u(crypto.randomBytes(16)) }), { code: 'pair_refused' });
+  await assert.rejects(connect(wrong, m, { code: P.codeText(crypto.randomBytes(16)) }), { code: 'pair_refused' });
   await until(() => m.pairFails === 1);
   assert.equal(m.pairFails, 1, 'the wrong code counted as a failed attempt');
   const ph = await TestPhone.create({ backend: be });
-  const t = await connect(ph, m, { code: b64u(code) });
+  const t = await connect(ph, m, { code: P.codeText(code) });
   const r = await t.pair('a phone');
   assert.equal(r.t, 'auth_ok');
   assert.ok(m.devices.has(b64u(ph.device.pub)));
   t.close();
   // Used: the window is gone, so the same code is no longer a pairing at all.
   const again = await TestPhone.create({ backend: be });
-  await assert.rejects(connect(again, m, { code: b64u(code) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
+  await assert.rejects(connect(again, m, { code: P.codeText(code) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
   // Expired.
   const code2 = crypto.randomBytes(16);
   m.window = { psk: await N.pskFromCode(be, code2), exp: Date.now() - 1 };
-  await assert.rejects(connect(again, m, { code: b64u(code2) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
+  await assert.rejects(connect(again, m, { code: P.codeText(code2) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
   // And the paired phone now connects with IK, no code.
   const t2 = await connect(ph, m);
   assert.equal((await t2.request('GET', '/x')).status, 200);
@@ -257,7 +257,7 @@ test('a pairing session answers nothing before `pair`: the code proves a phone m
   const code = crypto.randomBytes(16);
   m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 5000 };
   const ph = await TestPhone.create({ backend: be });
-  const t = await connect(ph, m, { code: b64u(code) });
+  const t = await connect(ph, m, { code: P.codeText(code) });
   await t.send({ t: 'req', id: 'r1', method: 'GET', path: '/before-pair', headers: {}, end: true });
   await assert.rejects(t.next((h) => h.t === 'res'), { code: 'closed' });
   assert.equal(m.ran.length, 0, 'the request did not reach the listener');

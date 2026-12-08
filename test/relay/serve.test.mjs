@@ -17,6 +17,28 @@ import { startRouter } from '../helpers/relay-router.mjs';
 import { TestPhone, PhoneError } from '../helpers/relay-phone.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
 import * as PEERS from '../../lib/peers.mjs';
+import * as P from '../../lib/relay/protocol.mjs';
+import { createRequire } from 'node:module';
+
+// Every QR here is read by jsQR, which shares no code with lib/qr.mjs: a code its own writer
+// reads back proves nothing. Rows of booleans (true = dark), a quiet zone added when there is none.
+const jsQR = createRequire(import.meta.url)('jsqr');
+function decodeQr(m, quiet = 4, s = 4) {
+  const n = (m.length + quiet * 2) * s, px = new Uint8ClampedArray(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const v = m[Math.floor(y / s) - quiet]?.[Math.floor(x / s) - quiet] ? 0 : 255;
+    px.set([v, v, v, 255], (y * n + x) * 4);
+  }
+  return jsQR(px, n, n)?.data ?? null;
+}
+// The terminal's QR, read back from the escape sequences it printed: two rows of modules a line.
+const INK = '\x1b[38;5;16m\x1b[48;5;231m';
+function terminalQrRows(out) {
+  const lines = out.split('\n').filter((l) => l.startsWith(INK) && l.endsWith('\x1b[0m')).map((l) => l.slice(INK.length, -4));
+  const m = [];
+  for (const l of lines) { m.push([...l].map((c) => c === '█' || c === '▀')); m.push([...l].map((c) => c === '█' || c === '▄')); }
+  return m.slice(0, lines.length ? [...lines[0]].length : 0);
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
@@ -169,12 +191,32 @@ test('five wrong codes close the window, and the right one is refused after', as
   const L = await openPairing();
   for (let i = 0; i < 5; i++) {
     const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
-    await assert.rejects(connect(x, { code: b64u(Buffer.alloc(16, i + 1)) }), PhoneError);
+    await assert.rejects(connect(x, { code: P.codeText(Buffer.alloc(16, i + 1)) }), (e) => e instanceof PhoneError && e.code !== 'bad_code');
   }
   await until('the window to close', () => relayJson().pair === null);
   const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
   await assert.rejects(connect(x, { code: L.code }), PhoneError);
   assert.match((await cli('relay', 'status')).out, /pairing\s+closed/);
+});
+
+test('relay pair draws the link as a QR as enroll does: on a terminal or with --qr, and not into a pipe', async () => {
+  const plain = await cli('relay', 'pair', '--name', 'acme-api');
+  assert.equal(plain.code, 0, plain.err);
+  assert.equal(terminalQrRows(plain.out).length, 0, 'piped and not asked for, there is no QR');
+  const r = await cli('relay', 'pair', '--name', 'acme-api', '--qr');
+  assert.equal(r.code, 0, r.err);
+  const link = r.out.match(/https:\/\/\S+#\S+/)[0];
+  const m = terminalQrRows(r.out);
+  assert.ok(m.length > 20, `a QR was drawn (${m.length} rows)`);
+  assert.equal(decodeQr(m, 0), link, 'the QR holds the link printed under it');
+  // And it is the window that is open now: the code in it pairs.
+  const L = TestPhone.parseLink(link);
+  const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
+  const t = await connect(x, { code: L.code });
+  const done = await t.pair('acme-web');
+  assert.equal(done.t, 'auth_ok', JSON.stringify(done));
+  t.close();
+  assert.equal((await cli('relay', 'revoke', done.device)).code, 0);
 });
 
 test('a tunnel request shaped like a local browser gets no local trust; the real localhost listener does', async () => {
@@ -284,7 +326,8 @@ test('a tunnel refuses headers that claim a network path or another identity, an
   }
   assert.equal((await t.request('GET', '/api/pairs', { headers: { 'x-fleet-assertion': '{}' } })).status, 200, 'x-fleet-assertion is not one of them');
   // The routes a tunnel does not reach, with a good session.
-  for (const p of ['/api/auth/assert', '/api/auth/register', '/api/relay/pair', '/api/pair/accept', '/api/connect/check']) {
+  // /api/phone-pair among them: a phone adding a tailnet device over the relay is out of the pilot.
+  for (const p of ['/api/auth/assert', '/api/auth/register', '/api/relay/pair', '/api/phone-pair', '/api/pair/accept', '/api/connect/check']) {
     const r = await t.request('POST', p, { body: {} });
     assert.equal(r.status, 403, `${p} through the relay`);
   }
@@ -296,7 +339,10 @@ test('the QR gate: local trust, or a fresh passkey with UV for that purpose — 
   const pair = (headers) => request(LBASE, 'POST', '/api/relay/pair', { headers, body: {} });
   const r0 = await pair(browser());
   assert.equal(r0.status, 200, 'this computer\'s own client, on local trust');
-  assert.match(r0.json.link, new RegExp(`^${CLIENT}/#v=1&`));
+  assert.match(r0.json.link, new RegExp(`^${CLIENT}/#pair=[A-Z2-7]{26}&v=1&`));
+  // The QR as /api/phone-pair gives it, rows of 1 and 0, and it reads back as the link.
+  assert.ok(Array.isArray(r0.json.qr) && r0.json.qr.every((row) => /^[01]+$/.test(row) && row.length === r0.json.qr.length), 'a square of 1 and 0');
+  assert.equal(decodeQr(r0.json.qr.map((row) => [...row].map((c) => c === '1'))), r0.json.link);
   const tok = { ...off, authorization: `Bearer ${mac.token}` };
   const r1 = await pair(tok);
   assert.equal(r1.status, 428, 'a session token alone');

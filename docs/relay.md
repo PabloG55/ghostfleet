@@ -294,22 +294,29 @@ arrives after that belongs to a session that no longer exists.
 
 ### 6.2 Pairing: the QR
 
-`fleet-serve relay pair` opens a five-minute, one-use window and shows:
+`fleet-serve relay pair` opens a five-minute, one-use window and shows it as a QR (on a
+terminal, or with `--qr`) above the link it holds:
 
 ```
-https://<client-host>/#v=1&r=<pilot-host>/relay&m=<machine id>&k=<noise.key public, 43 chars>&c=<code, 22 chars>&n=vm
+https://<client-host>/#pair=<code, 26 chars>&v=1&r=<pilot-host>/relay&m=<machine id>&k=<noise.key public, 43 chars>&n=vm
 ```
 
+- The link is `lib/pair-qr.mjs`'s `pairLink`, as every pairing QR's is: an address of kind
+  `relay` whose url is the client's origin, the code under that module's own `pair` key, and the
+  rest as params beside it. `POST /api/relay/pair` returns the same link with the QR as rows of
+  `1` and `0`, as `/api/phone-pair` does.
 - `k` is what the phone pins. It changes only when the phone pairs again.
-- `c` is 128 random bits, good for one use and five minutes. Five failed attempts close the
-  window.
+- `pair` is 128 random bits, good for one use and five minutes. Five failed attempts close the
+  window. It is written in base32 (A-Z and 2-7), because `pairLink` keeps only the letters and
+  digits of a code and upper-cases them: base64url would lose its `-`, `_` and lower case, and
+  pair nothing.
 - Everything after `#` is a fragment, which the browser sends to no server: not to
   `<client-host>`, and not to the relay.
 
 The phone makes its device key (non-extractable), connects (§5.2), and runs `Noise_IKpsk2` with
-`k` as the machine's static key and a pre-shared key derived from `c`. The machine accepts this
-pattern only while a pairing window is open. The first record it can decrypt proves that the
-phone had `c`. It then stores the phone's public key as a device, and on the same session the
+`k` as the machine's static key and a pre-shared key derived from the code's 16 bytes. The
+machine accepts this pattern only while a pairing window is open. The first record it can
+decrypt proves that the phone had the code. It then stores the phone's public key as a device, and on the same session the
 phone creates its passkey (§8).
 
 Why:
@@ -342,7 +349,7 @@ The camera opens the QR in Safari, and on iOS Safari's storage is not the home-s
 relay QR follows its answer. The relay adds one constraint: the device key has to be made where
 it will be kept, so pairing must finish inside the installed app.
 
-**Holding the relay host:** it never sees the QR. Without `c` it cannot pair, and without the
+**Holding the relay host:** it never sees the QR. Without the code it cannot pair, and without the
 private half of `k` it cannot answer as the machine. It could put up a page at `<pilot-host>`
 that says "pair here". No real QR points there, and the bootstrap never sends anyone there.
 

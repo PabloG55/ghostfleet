@@ -37398,10 +37398,10 @@ fi
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
-          "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" \
+          "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 95 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 101 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
 else
   skip "the phone relay" "node or ee/relay not present"

@@ -4448,7 +4448,11 @@ async function api(req, res, url, ip) {
     if (w.error) return send(res, 409, { ok: false, text: w.error });
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_pair_open', subject: w.wid, result: 'ran',
                   confirmed: by ? 'passkey:relay-pair' : 'local', output: `'${req.client.id}' opened a relay pairing window` });
-    return send(res, 200, { ok: true, link: w.link, expires_at: w.exp, left: w.exp - now(), id: w.wid });
+    // The QR as /api/phone-pair gives it: rows of '1' and '0', drawn by whatever shows it (the
+    // desktop sheet is phase 2b). A link too long for one says so instead of failing the window.
+    let qr = null, no_qr = '';
+    try { qr = qrMatrix(w.link).map(row => row.map(d => (d ? '1' : '0')).join('')); } catch (e) { no_qr = e.message; }
+    return send(res, 200, { ok: true, link: w.link, expires_at: w.exp, left: w.exp - now(), id: w.wid, ...(qr ? { qr } : { no_qr }) });
   }
 
   // ── paired hosts (PAIRED HOSTS, above) ────────────────────────────────────
@@ -6342,7 +6346,7 @@ function relaySweepPending() {
 const RELAY_USAGE = `fleet-serve relay — reach this machine from anywhere, through a relay (docs/relay.md)
 
   fleet-serve relay join <relay-url> <invite> --client https://<client-host>
-  fleet-serve relay pair [--name <shown on the phone>]   a five-minute, one-phone pairing link
+  fleet-serve relay pair [--name <shown on the phone>] [--qr]   a five-minute, one-phone pairing QR and link
   fleet-serve relay status                                the link, the devices, an open window
   fleet-serve relay devices                               the paired phones
   fleet-serve relay revoke <device>                       that phone is out, at once
@@ -6391,6 +6395,14 @@ async function relayCli(argv) {
     if (w.error) return fail(w.error);
     auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_pair_open', subject: w.wid, result: 'ran', confirmed: 'terminal', output: 'a relay pairing window opened from the terminal' });
     const st = RS.readStatus(RELAY_DIR);
+    // As `fleet-serve enroll` draws its QR: on a terminal, or asked for with --qr.
+    if (process.stdout.isTTY || argv.includes('--qr')) {
+      let qr = null, why = '';
+      try { qr = terminalQr(w.link); } catch (e) { why = e.message; }
+      if (!qr) say(`No QR: ${why}.`);
+      else if (process.stdout.columns && process.stdout.columns < qr.width) say(`No QR: this window is ${process.stdout.columns} columns wide and it needs ${qr.width}.`);
+      else say(`${qr.text}\nScan it with the phone's camera, within five minutes. It works once.\n`);
+    }
     say('Open this on the phone, within five minutes. It works once:');
     say('');
     say(`  ${w.link}`);

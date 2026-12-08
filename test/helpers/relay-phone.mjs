@@ -34,9 +34,13 @@ export class TestPhone {
   // The QR's link, parsed as the bootstrap will parse it.
   static parseLink(link) {
     const f = new URLSearchParams(new URL(link).hash.slice(1));
-    return { v: f.get('v'), relay: f.get('r'), machine: f.get('m'), pin: f.get('k'), code: f.get('c'), name: f.get('n'), host: new URL(link).host };
+    return { v: f.get('v'), relay: f.get('r'), machine: f.get('m'), pin: f.get('k'), code: f.get('pair'), name: f.get('n'), host: new URL(link).host };
   }
   async connect({ relayUrl, machine, pin, code = null, timeout = 8000 }) {
+    // `code` is the QR's text (protocol.mjs codeText). One that does not decode pairs nothing, and
+    // is refused here before anything reaches the relay.
+    const bytes = code ? P.codeBytes(code) : null;
+    if (code && !bytes) throw new PhoneError('bad_code', `'${code}' is not a pairing code`);
     const ws = await wsConnect(P.endpoint(relayUrl, 'phone'), { maxMessage: P.MAX_NOISE, timeout });
     // Queue from the first byte: the machine may send a record right behind its handshake
     // answer, and it must not land while this end is still in its key agreement.
@@ -47,7 +51,7 @@ export class TestPhone {
     try { a = JSON.parse(ans && !ans.bin ? ans.m : ''); } catch {}
     if (!a || a.t !== 'ok') { box.detach(); ws.terminate(); throw new PhoneError(a?.t || 'relay_closed', JSON.stringify(a)); }
     const pattern = code ? 'IKpsk2' : 'IK';
-    const psk = code ? await N.pskFromCode(this.be, fromB64u(code)) : null;
+    const psk = code ? await N.pskFromCode(this.be, bytes) : null;
     const hs = await N.Handshake.create({ backend: this.be, pattern, initiator: true, prologue: N.prologueFor(machine), s: this.device, rs: fromB64u(pin), psk });
     ws.send(await hs.writeMessage());
     const m1 = await box.next(timeout);
