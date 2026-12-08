@@ -1,7 +1,9 @@
 # Relay: a phone reaches its machine without Tailscale
 
-**Status:** design, phase 1. No code exists yet; the lead reviews this before any is written.
-The Tailscale route ([mobile.md §5](mobile.md#5-transport-reachable-from-anywhere-routable-from-nowhere))
+**Status:** design, reviewed and approved by the lead; the answers to its open questions are in
+[Decisions](#decisions) at the end, and two of them are still open. Phase 2a builds the core,
+the relay and the machine's side; the phone's bootstrap (phase 2b) waits on decision 1. The
+Tailscale route ([mobile.md §5](mobile.md#5-transport-reachable-from-anywhere-routable-from-nowhere))
 does not change, and it stays the recommended one wherever Tailscale can be installed.
 
 Some people cannot or will not put Tailscale on their machine and their phone. For them, the
@@ -66,8 +68,8 @@ anyone is authenticated:
    valid for 24 hours.
 2. The person, on their machine: `fleet-serve relay join https://<pilot-host>/relay <invite>`.
    The machine makes its two keys, enrols `link.key` at the relay, and prints `joined as vm`.
-3. `fleet-serve relay pair` shows a QR in the terminal and in the desktop client's Settings. It
-   is good for one use, for five minutes.
+3. `fleet-serve relay pair` shows a QR in the terminal, and the desktop client shows it in
+   Settings to the clients allowed to see it (§6.2). It is good for one use, for five minutes.
 4. The phone's camera opens `https://<client-host>/#…`. The person adds it to the home screen,
    opens it, and it pairs and asks for Face ID to create a passkey. The fleet appears.
 
@@ -104,8 +106,8 @@ Why each part:
   if the relay has its own process and its own files.
 - **From the installer, not a hand edit.** `install` rewrites the Caddyfile and the units on
   every run (`ee/install/lib/layout.mjs`: "a re-run rewrites it"). A route added by hand would
-  vanish at the next install, with no error, and every machine would go offline. Phase 2 adds
-  `install --relay`.
+  vanish at the next install, with no error, and every machine would go offline. So the route
+  and the unit come from `install --relay` (decision 4).
 - **`Cookie` and `Authorization` are stripped.** The relay's path is on the Team app's host, so
   a browser holding a Team session for `<pilot-host>` could send its cookie along. The `gfw`
   cookie is `SameSite=Strict`, so the bootstrap's cross-site socket does not carry it today.
@@ -118,7 +120,10 @@ Why each part:
 **What the outer Caddy sees.** The host's outer Caddy belongs to another product. It terminates
 TLS for `<pilot-host>` and forwards to the box. It sees the request line
 (`GET /relay/v1/phone`), the client's address, and then ciphertext. No machine id appears in any
-URL, so its access log cannot say which machine a phone reached.
+URL, so its access log cannot say which machine a phone reached. The design assumes it forwards
+every path of `<pilot-host>` to the box, WebSocket upgrades included, with no idle timeout under
+60 seconds. The lead checks that at deploy with a read-only upgrade request, and goes through its
+owner if anything there must change (decision 3).
 
 **The origin is shared, and that settles §7.** Everything at `https://<pilot-host>` is one
 browser origin: the Team app, the relay's path, and anything that the outer Caddy, the box's
@@ -313,6 +318,19 @@ Why:
 - **There is no typed fallback in the pilot.** A 43-character key cannot reasonably be typed, and
   a short code without the key would be trust on first use again.
 
+**Who may see the QR.** Whoever can read the QR can add a phone that lasts until it is revoked.
+So the desktop client shows it under the same gate that `qr-pair` gives the Tailscale route's
+QR (mobile.md, "Connecting a phone by QR", when that lands), and only to one of these:
+
+- the app on the machine itself, on local trust; or
+- an enrolled client that has **just** passed a passkey assertion again, with user verification,
+  for this purpose. A session token alone is refused: the QR makes a lasting device, and a stolen
+  session must not be able to. On Windows this is the only way in, because fleet-serve runs in
+  WSL and the PC's browser reaches it from outside, so it never has local trust.
+
+A paired machine is refused in every case. `fleet-serve relay pair` in the machine's own terminal
+needs no gate: whoever can type there already runs code as the person.
+
 The camera opens the QR in Safari, and on iOS Safari's storage is not the home-screen app's.
 `qr-pair` is working out how a code gets from one to the other for the Tailscale route, and the
 relay QR follows its answer. The relay adds one constraint: the device key has to be made where
@@ -435,9 +453,9 @@ choose code.
 
 **What D does not give.** The bootstrap is a live page. Whoever controls `<client-host>` can
 change it for every phone at its next load, with no review. E removes that class of risk: its
-updates are signed, reviewed and visible. E is the answer if the lead does not accept the
-release channel as a live code root. It is also the answer if iOS's handling of home-screen web
-apps fails the pilot, for example by evicting storage or by the Safari-to-home-screen hand-off.
+updates are signed, reviewed and visible. The lead chose D for the pilot (decision 2), and E is
+the documented upgrade path if iOS's handling of home-screen web apps fails the pilot, for
+example by evicting storage or by the Safari-to-home-screen hand-off.
 
 **What D looks like.**
 
@@ -541,7 +559,7 @@ read the traffic (§6) and does not serve the code (§7). A change that weakens 
 
 ## 10. Limits and what the relay logs
 
-These are proposed pilot defaults. Phase 2 measures them before anything relies on them.
+These are the pilot's defaults (decision 5). Phase 2 measures the ones that a test can measure.
 
 | limit | value | why |
 |---|---|---|
@@ -662,7 +680,7 @@ should be decided now rather than discovered later:
    account in the multi-person mode, and a relay has no accounts. Before anyone runs `ee/relay`
    outside the pilot, the license has to say what counts (an enrolled machine, or the people
    behind them?), and whether someone running a relay for their own machines is within the free
-   tier.
+   tier. This is still open (decision 6), and it does not block the pilot.
 
 ## 14. Pilot scope, and what comes after
 
@@ -704,25 +722,32 @@ Each check runs in both directions:
 - a used pairing code and an expired one are refused, and a valid one pairs;
 - an assertion from one session, presented on another, is refused;
 - a sandboxed machine UI that asks the bridge for another machine is refused;
+- the desktop client's relay QR is refused to a client holding only a session token, and to a
+  paired machine, and is shown on local trust and after a fresh assertion with user
+  verification;
 - the ninth stream is refused, a reader that never reads is closed at 1 MB, and the other streams
   carry on.
 
-## Open questions for the lead
+## Decisions
 
-1. **`<client-host>`.** The bootstrap needs an origin that serves nothing else and is not on the
-   VPS: a custom domain on a static host, or the Pages site of an organisation used for nothing
-   else. (Every Pages site of one user shares one origin.) Which one, and who holds its DNS?
-   Whoever does is a trust root (§7).
-2. **D or E.** The pick is the web bootstrap. If a live page is not acceptable as a code root,
-   the native shell is the answer, and phase 2 gets much bigger.
-3. **The outer Caddy.** The design assumes it forwards every path of `<pilot-host>` to the box,
-   WebSocket upgrades included, with no idle timeout under 60 seconds, so that nothing there
-   changes. Is that so?
-4. **`install --relay`.** Every `install` rewrites the box's Caddyfile and units, so the route and
-   the unit have to come from the installer. Can phase 2 add that flag to `ee/install`?
-5. **The limits in §10**, the monthly transfer especially, on a host whose bandwidth another
-   product shares.
-6. **What the Team License counts for a relay** (§13, point 3).
-7. **The Safari-to-home-screen hand-off** follows `qr-pair`'s measured answer, and the relay adds
-   only that pairing finishes in the installed app. Agreed?
-8. **Machine to machine:** in the pilot, or after it (§14)?
+The lead's answers to phase 1's open questions. Numbers 1 and 6 are still open.
+
+1. **`<client-host>` — open.** The bootstrap needs an origin that serves nothing else and is not
+   on the VPS: either a Pages site of an organisation used for nothing else (every Pages site of
+   one user shares one origin), or a domain of its own. The owner chooses. Whoever holds its DNS
+   is a trust root (§7). It stays a placeholder here, and phase 2b, the bootstrap, waits on it.
+2. **D for the pilot.** E, the native shell, stays the documented upgrade path if iOS fails the
+   pilot, by evicting storage or by the Safari-to-home-screen hand-off.
+3. **The outer Caddy.** The assumption in §4 stands. The lead checks it at deploy with a read-only
+   upgrade request, and goes through the outer Caddy's owner if anything there must change.
+4. **`install --relay`** is added to `ee/install`, and it writes the unit and the Caddy route.
+5. **The limits in §10** are the pilot's defaults. Phase 2 measures the ones a test can measure.
+6. **What the Team License counts for a relay — open.** The owner decides it later (§13, point
+   3). It does not block the pilot.
+7. **Pairing finishes inside the installed app**, following `qr-pair`'s measured answer for the
+   Safari-to-home-screen hand-off.
+8. **Machine to machine comes after the pilot** (§14).
+
+The review added one rule: wherever the desktop client shows the relay QR, it uses the gate the
+Tailscale route's QR has (§6.2): local trust, or an enrolled client that has just passed a
+passkey assertion with user verification.
