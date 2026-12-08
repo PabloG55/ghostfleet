@@ -253,13 +253,16 @@ function Show-Progress([string]$Title, $Steps, [hashtable]$States, [string]$Deta
     $row = New-Object Windows.Forms.FlowLayoutPanel
     $row.FlowDirection = [Windows.Forms.FlowDirection]::LeftToRight
     $row.WrapContents = $false; $row.AutoSize = $true
-    $row.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S 3))
+    # No margin, above or below: the text label is already 24px for one 10.5pt line, and the 4px a
+    # row used to add on top of it, fourteen times over, made the core list 20px taller than the
+    # body (screens.ps1, at 96 DPI). The window never scrolls, so the rows are what gives.
+    $row.Margin = New-Object Windows.Forms.Padding(0)
     $g = New-Object Windows.Forms.Label
     $g.AutoSize = $false; $g.Size = [Drawing.Size]::new((S 26), (S 22)); $g.Font = $script:F.Glyph
     $g.Margin = New-Object Windows.Forms.Padding(0)
     $t = New-Object Windows.Forms.Label
     $t.AutoSize = $true; $t.Text = $s.Title; $t.UseMnemonic = $false
-    $t.Margin = New-Object Windows.Forms.Padding(0, (S 1), 0, 0)
+    $t.Margin = New-Object Windows.Forms.Padding(0)
     $row.Controls.Add($g); $row.Controls.Add($t)
     $script:Body.Controls.Add($row)
     $script:Rows[$s.Id] = @{ Glyph = $g; Text = $t; Title = $s.Title }
