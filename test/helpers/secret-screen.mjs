@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { launch, sleep, findChrome } from '../../lib/browser.mjs';
 
-const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer'];
+const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer', 'a failed list says it could not load and will retry, never pending, and the next good poll clears it', 'neither a failed list nor a failed Delete moves a saved row', 'a failed Delete says the secret could not be deleted, never pending'];
 const results = new Map(labels.map(l => [l, false]));
 if (!findChrome()) { for (const l of labels) console.log(`#SKIP\x1f${l}\x1fno chrome on this machine`); process.exit(0); }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -130,9 +130,54 @@ try {
     results.set(labels[2], (width === 1280 || results.get(labels[2])) && shown && pending && retry && last.code === 0 && last.out.trim() === 'saved ACME_API_KEY' && !leaked);
   }
   await until(() => browser.evaluate(() => !!document.querySelector('.secret-row')));
-  await browser.evaluate(() => document.querySelector('.secret-row button').click());
-  await until(() => browser.evaluate(() => !!document.querySelector('[role=dialog] .btn.danger')));
-  await browser.evaluate(() => document.querySelector('[role=dialog] .btn.danger').click());
+  // Settings with its list unreachable, as across a daemon restart: what it says, and that the
+  // saved rows stay where they were while it comes and goes. Still at 390 from the loop above.
+  const panel = () => browser.evaluate(() => {
+    const row = document.querySelector('.secret-row'), box = row.closest('.panel');
+    row.closest('.panel').scrollIntoView();
+    return { said: [...box.querySelectorAll('.err')].filter(n => getComputedStyle(n).visibility === 'visible').map(n => n.textContent).join(''),
+      top: row.getBoundingClientRect().top - box.getBoundingClientRect().top, height: box.getBoundingClientRect().height };
+  });
+  const shot = async (name) => {
+    if (!shots) return;
+    const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+  };
+  const still = (a, b) => Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1;
+  await until(() => browser.evaluate(() => !document.querySelector('[role=dialog]')));
+  const good = await panel();
+  await shot('390-secrets-list-ok');
+  await browser.evaluate(() => {
+    window.secretOriginalFetch = window.fetch;
+    window.fetch = (url, opts) => /\/api\/secrets($|\?)/.test(String(url))
+      ? Promise.reject(new TypeError('Failed to fetch')) : window.secretOriginalFetch(url, opts);
+  });
+  await until(async () => (await panel()).said);
+  const down = await panel();
+  await shot('390-secrets-list-failed');
+  await browser.evaluate(() => { window.fetch = window.secretOriginalFetch; });
+  const cleared = await until(async () => !(await panel()).said);
+  results.set(labels[5], good.said === '' && /could not load/i.test(down.said) && /retry/i.test(down.said) && !/pending/i.test(down.said) && !!cleared);
+  if (!results.get(labels[5])) console.error('list message', JSON.stringify({ good: good.said, down: down.said, cleared: !!cleared }));
+  const forget = async () => {
+    await browser.evaluate(() => document.querySelector('.secret-row button').click());
+    await until(() => browser.evaluate(() => !!document.querySelector('[role=dialog] .btn.danger')));
+    await browser.evaluate(() => document.querySelector('[role=dialog] .btn.danger').click());
+  };
+  await browser.evaluate(() => {
+    window.fetch = (url, opts) => String(url).includes('/api/secrets/forget')
+      ? Promise.reject(new TypeError('Failed to fetch')) : window.secretOriginalFetch(url, opts);
+  });
+  await forget();
+  const told = await until(() => browser.evaluate(() => !document.querySelector('[role=dialog]') && [...document.querySelectorAll('.toast')].map(n => n.textContent).join(' ')));
+  const refused = await panel();
+  await shot('390-secrets-delete-failed');
+  await browser.evaluate(() => { window.fetch = window.secretOriginalFetch; });
+  results.set(labels[6], !!told && still(good, down) && still(good, refused));
+  results.set(labels[7], /could not delete the secret/i.test(told || '') && !/pending/i.test(told || ''));
+  if (!results.get(labels[7])) console.error('delete message', JSON.stringify(told));
+  if (!results.get(labels[6])) console.error('row geometry', JSON.stringify({ told: !!told, good, down, refused }));
+  await forget();
   const removed = await until(() => browser.evaluate(() => !document.querySelector('.secret-row') && !document.querySelector('[role=dialog]')));
   results.set(labels[3], !!removed && errors.length === 0);
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 1, mobile: true });
