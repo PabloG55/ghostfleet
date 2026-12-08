@@ -129,7 +129,21 @@ const P = encodeURIComponent(PROJECT);
 // Clicking BY WORDS, the way a person finds a button. Real input events (CDP), at the
 // centre of the element — a touch on the phone, a mouse at the desk — never el.click(),
 // which would skip the pointerdown the key row listens to and the activation WebKit wants.
+//   AND ONLY ONCE THE SCREEN HAS STOPPED MOVING. On a phone a change of screen slides the new one
+// in from the right (ui.css from-right, 280 ms on a curve that covers most of the way at once),
+// and what slides is the live page, so its tabs are in the DOM, measurable and tappable, from the
+// first frame of the slide. A point measured then is where the button WAS: the touch lands a
+// moment later, by which time the page has moved on under it. A runner slow enough to start the
+// slide after this file's short wait for the project page (goTo) measures inside it. Reproduced
+// on a desk with the slide started late and the CPU throttled: the Terminal tab measured 165 px
+// from home had moved 124 px left by the touch, 41 ms later, so the finger landed on the bar
+// beside the tabs, nothing opened, and the check died on the panel that was never drawn, exactly
+// as the red Linux runs did (16 rows red, 19 written). Measured a little later in the slide, the
+// same tap opened the Editor instead. motion.js keeps `data-vt` on <html> until the
+// change of screen and its entrance animations are over (what the page measures waits on the same
+// thing, its `screen-still`), so nothing here is measured while it is there.
 const rectOf = (sel, text) => evaluate((sel, text) => {
+  if (document.documentElement.hasAttribute('data-vt')) return null;
   const n = [...document.querySelectorAll(sel)].find(x => !text || (x.textContent || '').trim() === text || (x.textContent || '').includes(text));
   if (!n) return null;
   n.scrollIntoView({ block: 'nearest' });
