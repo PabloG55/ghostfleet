@@ -67,6 +67,7 @@ Source: "setup\Uninstall.ps1";   DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "setup\linux\gf-root.sh"; DestDir: "{app}\setup\linux"; Flags: ignoreversion
 Source: "setup\linux\gf-user.sh"; DestDir: "{app}\setup\linux"; Flags: ignoreversion
 Source: "setup\linux\keepalive";  DestDir: "{app}\setup\linux"; Flags: ignoreversion
+Source: "setup\linux\pair-qr.mjs"; DestDir: "{app}\setup\linux"; Flags: ignoreversion
 Source: "pins.json";             DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ghostfleet.tgz"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#Payload}\build.json";     DestDir: "{app}\payload"; Flags: ignoreversion

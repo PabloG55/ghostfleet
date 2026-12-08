@@ -47,10 +47,17 @@ codes, one after the other, because fleet-serve holds one open enrolment at a ti
 first: its browser is opened at the tailnet address with a code of its own (a passkey made at
 localhost does not sign in there), and the window shows *Waiting for Windows Hello on this PC*
 until `gf-user.sh has-passkey` finds that passkey in fleet-serve's clients, the person presses
-*Skip this PC*, or the code's 15 minutes run out. Then the phone's code is opened and shown. A
-rerun on a PC that already has its passkey goes straight to the phone. Until the pairing QR
-lands, the window shows the code `fleet-serve enroll` prints; the one line to change is marked
-`# QR-PAIR:` in `Invoke-Finish`, on the phone's step. After *Not now*, running the installer
+*Skip this PC*, or the code's 15 minutes run out. Then the phone's code is opened, and shown
+beside its pairing QR. A rerun on a PC that already has its passkey goes straight to the phone.
+
+The QR is fleet-serve's own: `gf-user.sh pair-qr <code>` runs `pair-qr.mjs` on the installed
+runtime's `lib/`, so the address is `phoneAddress()` over fleet-serve's config, the payload is
+`pairLink()` (the code in the link's fragment, which no server is sent) and the modules are
+`qrMatrix()`, the three functions `fleet-serve enroll --qr` prints from. The window draws the
+modules itself, black on white with a four-module quiet zone, a whole number of pixels each,
+rather than a picture of the terminal's half-block text. It draws one only when the link is the
+address the screen shows in words; otherwise, or when there is no address a phone can open, the
+screen is the address and the code alone, and the log says why. After *Not now*, running the installer
 again offers only the phone step (its first screen is *Add your phone*); after a yes, it checks
 and repairs.
 
@@ -175,9 +182,9 @@ Installing again picks up where it was.
 | Where | What | Runs on |
 |---|---|---|
 | `test/engine-check.ps1` | the steps against a pretend PC: a fresh PC through the restart and the resume, a rerun that changes nothing, a repair, a tampered download, every failure's message, the three phone answers, this PC's passkey before the phone's code (made, skipped, run out, already there), the shortcuts, Funnel, ports taken, uninstall | `pwsh` anywhere; the suite runs it when `pwsh` is installed, and CI on Windows |
-| `test/helpers/win-installer-check.mjs` | the pins, the download sweep, ASCII, the `.iss` against the files, and the Linux scripts against a temporary root and home, the keepalive with a stand-in fleet-serve | the suite's `windows installer` group, both legs |
+| `test/helpers/win-installer-check.mjs` | the pins, the download sweep, ASCII, the `.iss` against the files, and the Linux scripts against a temporary root and home, the keepalive with a stand-in fleet-serve; `pair-qr.mjs` against `pairLink()` and `qrMatrix()`, its rows read back by jsQR | the suite's `windows installer` group, both legs |
 | `test/pins-check.ps1` | every pin downloads and matches; a download cut in half resumes; a dead address is passed over; a wrong hash is refused and leaves nothing | Windows CI |
-| `test/screens.ps1` | every screen drawn off-screen to a PNG, with a check that each fits its window | Windows CI (`installer-screens` artifact) |
+| `test/screens.ps1` | every screen drawn off-screen to a PNG, with a check that each fits its window, down and across, and the phone's QR read back out of the screenshot module by module | Windows CI (`installer-screens` artifact) |
 | `test/hidden-task-check.ps1` | which ways of starting a window show it, and whether the task's `conhost --headless` shows one | Windows CI (`installer-measurements` artifact) |
 | `installer-windows.yml` | builds the `.exe`, installs it silently, checks every file and the Apps entry, writes the shortcuts with the installed engine and has the Windows shell read them back, uninstalls it and checks what is gone, shortcuts included | Windows CI |
 | `docs/windows-installer-test.md` | everything only a real desktop can show | a real PC, by hand |

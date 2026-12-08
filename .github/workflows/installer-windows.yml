@@ -147,9 +147,14 @@ jobs:
           if ($got -ne $inno.sha256) { throw "Inno Setup $($inno.version): got SHA-256 '$got', pinned $($inno.sha256)" }
           $p = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Inno Setup's installer exited $($p.ExitCode)" }
-          $v = (Get-Item "$env:RUNNER_TEMP\inno\ISCC.exe").VersionInfo.ProductVersion
-          "ISCC $v"
-          if (-not $v.StartsWith($inno.version)) { throw "installed ISCC is $v, pinned $($inno.version)" }
+          # ISCC.exe carries no product version (it reads 0.0.0.0), so the version is asked of its
+          # file version and of what Inno Setup's own installer recorded for its uninstall entry.
+          # The SHA-256 above is what says which installer ran; this says it put that version here.
+          $vi = (Get-Item "$env:RUNNER_TEMP\inno\ISCC.exe").VersionInfo
+          $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1' -ErrorAction SilentlyContinue
+          $recorded = ''; if ($reg) { $recorded = [string]$reg.DisplayVersion }
+          "ISCC file version '{0}', product version '{1}'; installed as '{2}'" -f $vi.FileVersion, $vi.ProductVersion, $recorded
+          if (-not (([string]$vi.FileVersion).StartsWith($inno.version) -or $recorded -eq $inno.version)) { throw "installed ISCC is file version '$($vi.FileVersion)', recorded '$recorded', pinned $($inno.version)" }
 
       - name: Build the .exe
         id: build
@@ -171,7 +176,7 @@ jobs:
           $p = Start-Process -FilePath $env:EXE -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
           $app = "$env:ProgramFiles\ghostfleet"
-          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
+          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'setup\linux\pair-qr.mjs', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
             if (-not (Test-Path -LiteralPath "$app\$f")) { throw "not installed: $f" }
           }
           foreach ($f in Get-ChildItem "$app\setup\linux" -File) { if ([IO.File]::ReadAllBytes($f.FullName) -contains [byte]13) { throw "installed $($f.Name) has a CR" } }

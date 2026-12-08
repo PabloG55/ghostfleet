@@ -144,6 +144,17 @@ cmd_has_passkey() {
   exit 1
 }
 
+# The phone's pairing QR, for the setup window to draw: pair-qr.mjs, beside this script, run on
+# the installed runtime's own lib/ and fleet-serve's config, so the window's QR is the one
+# `fleet-serve enroll --qr` would print. One line of JSON; exit 3 when there is no address a
+# phone can open (pair-qr.mjs says which).
+cmd_pair_qr() {
+  local code="${1:-}"
+  printf '%s' "$code" | grep -Eq '^[A-Z0-9]{5}-?[A-Z0-9]{5}$' || die "not a one-time code: '$code'"
+  [ -f "$FLEET_HOME/lib/pair-qr.mjs" ] || die "this ghostfleet has no lib/pair-qr.mjs"
+  exec node "$(dirname "$0")/pair-qr.mjs" "$FLEET_HOME/lib" "$CONFIG" "$code"
+}
+
 # ── leaving ───────────────────────────────────────────────────────────────────────────────────
 # What the uninstaller takes out as this user: ghostfleet's runtime and the commands that point
 # into it, and every place install.sh wired it into Claude Code. Claude Code stays, so it must not
@@ -201,6 +212,7 @@ case "$cmd" in
   restart-serve)  cmd_restart_serve "$@" ;;
   enroll)         cmd_enroll "$@" ;;
   has-passkey)    cmd_has_passkey "$@" ;;
+  pair-qr)        cmd_pair_qr "$@" ;;
   remove)         cmd_remove "$@" ;;
-  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|has-passkey <id> <rp_id>|remove" ;;
+  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|has-passkey <id> <rp_id>|pair-qr <code>|remove" ;;
 esac

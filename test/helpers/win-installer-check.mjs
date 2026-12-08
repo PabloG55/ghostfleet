@@ -23,6 +23,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const F = {
@@ -35,6 +36,7 @@ const F = {
   root: 'installer/windows/setup/linux/gf-root.sh',
   user: 'installer/windows/setup/linux/gf-user.sh',
   keepalive: 'installer/windows/setup/linux/keepalive',
+  pairQr: 'installer/windows/setup/linux/pair-qr.mjs',
   engineCheck: 'installer/windows/test/engine-check.ps1',
   screens: 'installer/windows/test/screens.ps1',
   hidden: 'installer/windows/test/hidden-task-check.ps1',
@@ -239,6 +241,54 @@ try {
     fs.writeFileSync(cfg, keep);
   } else for (const [name] of hp) skipRow(`gf-user has-passkey: ${name}`, 'jq not installed');
   row('gf-user has-passkey: with no config at all, no', '1', sh(F.user, ['has-passkey', ...HP], { HOME: path.join(TMP, 'no-home-yet') }).status);
+
+  // The phone's pairing QR on the Done screen. pair-qr.mjs must give the payload fleet-serve's own
+  // pairLink() gives for this config, and its rows must READ BACK as that link in jsQR, a decoder
+  // that shares no code with lib/qr.mjs: a QR that only agrees with its own encoder proves nothing.
+  {
+    const { pairLink } = await import(path.join(ROOT, 'lib/pair-qr.mjs'));
+    const want = pairLink({ kind: 'tailnet', url: 'https://pat-pc.example.ts.net' }, 'K7QX2-M9PLR');
+    const qr = (conf, code = 'K7QX2-M9PLR') => {
+      const r = spawnSync(process.execPath, [abs(F.pairQr), abs('lib'), conf, code], { encoding: 'utf8' });
+      let j = {}; try { j = JSON.parse(r.stdout); } catch {}
+      return { status: r.status, j };
+    };
+    const local = path.join(TMP, 'serve-local.json');
+    fs.writeFileSync(local, JSON.stringify({ bind: '127.0.0.1', port: 8787, rp_id: 'localhost', origins: ['http://localhost:8787'] }));
+    const got = qr(cfg);
+    row('pair-qr.mjs: the link is fleet-serve\'s pairLink() for its own address and the code', want, got.j.link);
+    let jsQR = null;
+    try { jsQR = createRequire(import.meta.url)('jsqr'); } catch {}
+    if (jsQR && Array.isArray(got.j.rows)) {
+      const q = got.j.quiet, s = 4, n = (got.j.rows.length + 2 * q) * s, px = new Uint8ClampedArray(n * n * 4);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const v = got.j.rows[Math.floor(y / s) - q]?.[Math.floor(x / s) - q] === '1' ? 0 : 255;
+        px.set([v, v, v, 255], (y * n + x) * 4);
+      }
+      row('pair-qr.mjs: its rows, drawn with their quiet zone, read back as that link (jsQR)', want, jsQR(px, n, n)?.data ?? 'nothing read');
+    } else skipRow('pair-qr.mjs: its rows, drawn with their quiet zone, read back as that link (jsQR)', jsQR ? 'no rows' : 'jsqr not installed (npm ci)');
+    // jsQR reads a mirrored QR as readily as a straight one, so the decode above cannot see the
+    // rows transposed: compare them with the matrix fleet-serve's own encoder makes of the link.
+    const { qrMatrix } = await import(path.join(ROOT, 'lib/qr.mjs'));
+    const same = JSON.stringify(qrMatrix(want).map((r) => r.map((d) => (d ? '1' : '0')).join(''))) === JSON.stringify(got.j.rows);
+    row('pair-qr.mjs: its rows are qrMatrix() of that link, the right way round', 'yes', yes(same));
+    const none = qr(local);
+    row('pair-qr.mjs: no https name a phone can open: no QR, and fleet-serve\'s reason', '3/name', `${none.status}/${none.j.missing}`);
+    row('pair-qr.mjs: not a one-time code: refused', '2', qr(cfg, 'K7QX2;rm').status);
+    // Through gf-user.sh, as the engine runs it: on the installed runtime's lib/ and serve.json.
+    // gf-user.sh sets its own PATH, so node is linked where that PATH looks.
+    const err = (r) => `${r.status} ${String(r.stderr).split(':')[0]}`;
+    row('gf-user pair-qr: a runtime with no lib/pair-qr.mjs says so', '2 gf-user', err(user('pair-qr', 'K7QX2-M9PLR')));
+    fs.mkdirSync(path.join(FH, 'lib'), { recursive: true });
+    for (const f of ['pair-qr.mjs', 'qr.mjs']) fs.copyFileSync(abs(`lib/${f}`), path.join(FH, 'lib', f));
+    const node = path.join(H, '.local/bin/node');
+    fs.symlinkSync(process.execPath, node);
+    const via = user('pair-qr', 'K7QX2-M9PLR');
+    let link = ''; try { link = JSON.parse(via.stdout).link; } catch { link = `${via.status} ${via.stderr}`; }
+    row('gf-user pair-qr: runs pair-qr.mjs on the installed runtime and fleet-serve\'s config', want, link);
+    row('gf-user pair-qr: a code that is not one is refused before node runs', '2 gf-user', err(user('pair-qr', 'K7QX2;rm')));
+    fs.unlinkSync(node);
+  }
 
   if (has('jq')) {
     // The uninstall: a runtime, its commands, two Claude Code profiles wired to it, and things that

@@ -169,7 +169,8 @@ Expected:
 
 - ghostfleet opens in the browser at the **.ts.net** address, with a padlock.
 - Within a few seconds the window changes by itself: **On this PC** says **Its passkey is made**,
-  with a tick, and **Your phone** shows three numbered steps, the same **.ts.net** address and a
+  with a tick, and **Your phone** shows two numbered steps beside a black-and-white square (a QR
+  code). Under them, a line starting **Cannot scan it?** gives the same **.ts.net** address and a
   second code, different from this PC's. Photograph it.
 - The **ghostfleet** shortcut on the desktop now opens the **.ts.net** address, and signs in with
   the passkey just made.
@@ -180,14 +181,21 @@ Then the phone:
 
 1. Install **Tailscale** on the phone from the App Store or Google Play, open it, and sign in with
    the **same account** you used on the PC. Allow it to add a VPN configuration when it asks.
-2. On the phone, open the browser (Safari or Chrome), type the address the setup window shows,
-   and open it. Click **Copy address** on the PC if you want to send it to yourself.
-3. Enter the code when ghostfleet asks, and let the phone make a passkey.
+2. Open the phone's camera and point it at the QR code on the PC's screen. Tap the link it offers.
+3. Let the phone make a passkey when ghostfleet asks (Face ID, fingerprint or the phone's PIN).
+   You should not have to type anything.
 
 Expected:
 
-- The page opens with a padlock (HTTPS), with no warning about the connection.
-- After the code and the passkey, the phone shows the same ghostfleet as the PC.
+- The camera offers a link to the **.ts.net** address. Write down what it showed.
+- The page opens with a padlock (HTTPS), with no warning about the connection, and goes straight
+  to making the passkey, with no code to type. Once it has, the address bar shows the **.ts.net**
+  address with nothing after it.
+- After the passkey, the phone shows the same ghostfleet as the PC.
+- If the camera offers no link, or the page asks for a code: type the address and the code from
+  the **Cannot scan it?** line instead (Safari or Chrome on the phone), and write down what the
+  camera or the page did. **Copy address** on the PC copies the address, if you want to send it to
+  yourself.
 - Write down how long the phone took to open the page the first time (a slow first load, while
   Tailscale gets the certificate, is expected and worth timing).
 - Click **Save log to Desktop**, then **Done**.
@@ -228,8 +236,8 @@ Expected:
   first button now reads **Yes, use Tailscale (recommended)** and says nothing new is installed.
 - Click it. Nothing is downloaded and no Tailscale sign-in page opens; setup goes straight to the
   end. This PC still has its passkey from step 6 (the uninstall leaves the list of signed-in
-  devices), so **On this PC** has its tick at once and **Your phone** shows a new code. The phone
-  signs in with it as in step 6.
+  devices), so **On this PC** has its tick at once and **Your phone** shows a new QR code and a
+  new code. The phone signs in by scanning it, as in step 6.
 - The **ghostfleet** shortcut is back on the desktop and in Start, at the **.ts.net** address.
 
 Optional, if there is time: before step 8, sign Tailscale out (click its icon by the clock, then

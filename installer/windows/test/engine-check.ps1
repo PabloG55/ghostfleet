@@ -95,6 +95,10 @@ function New-Machine {
     # presses Skip during the wait when SkipOnSleep is on.
     EnrollOpen = ''; Passkeys = @{}; Hello = $true; SkipOnSleep = $false
     HelloAfterSleeps = 0
+    # The codes the phone's QR was asked for, and what pair-qr.mjs answers: ok, missing (no
+    # address a phone can open), elsewhere (a link to another address), ragged (rows that are not
+    # a square), thin (a quiet zone under 4).
+    QrAsked = New-Object Collections.ArrayList; QrMode = 'ok'
     Log = New-Object Collections.ArrayList
     Clock = [datetime]'2026-01-01T09:00:00'
   }
@@ -190,6 +194,17 @@ function global:GfScript([string]$Script, [string]$User, [string[]]$A) {
         return (GfR 0 ("enrolment open for '{0}' - 15 minutes, one use.`n`n    code:  {1}`n`nOpen https://example on the phone and enter it." -f $A[1], $code))
       }
       'has-passkey' { return (GfR ([int](-not $M.Passkeys.ContainsKey("$($A[1])@$($A[2])")))) }
+      'pair-qr' {
+        [void]$M.QrAsked.Add($A[1])
+        $p = "$($M.User.serve)" -split ':'
+        if ($p[0] -ne 'phone' -or $M.QrMode -eq 'missing') { return (GfR 3 '{"missing":"name","why":"no HTTPS name a phone can open"}') }
+        $origin = "https://$($p[1])"; if ($p[2] -and $p[2] -ne '443') { $origin += ":$($p[2])" }
+        if ($M.QrMode -eq 'elsewhere') { $origin = 'https://other-pc.example.ts.net' }
+        $rows = @(1..21 | ForEach-Object { '101010101010101010101' })
+        if ($M.QrMode -eq 'ragged') { $rows[3] = '10' }
+        $quiet = 4; if ($M.QrMode -eq 'thin') { $quiet = 2 }
+        return (GfR 0 (@{ link = "$origin/#pair=$($A[1] -replace '-', '')"; quiet = $quiet; rows = $rows } | ConvertTo-Json -Compress))
+      }
       'remove' { if ($check) { return (GfR ([int][bool]$M.User.ghostfleet)) }; $M.User.ghostfleet = ''; $M.ServeUp = $false }
       default { return (GfR 2 '' "fake: unknown $key") }
     }
@@ -532,12 +547,30 @@ try {
   Check 'yes: this PC''s passkey is for the tailnet address' 'pc@pat-pc.example.ts.net' (@($M.Passkeys.Keys) -join ',')
   Check 'yes: once it is made, the phone''s code comes at once' 'made/0' ("$($f.PcState)/$([int]($M.Clock - $t0).TotalSeconds)")
   Check 'yes: the ghostfleet shortcuts in Start and on the desktop open the tailnet address' "https://$Dns|https://$Dns" (ShortcutUrls)
+  Check 'yes: the phone''s QR is asked for the phone''s code, not this PC''s' 'ABCDE-23456' ($M.QrAsked -join ',')
+  Check 'yes: the QR opens the address on the screen, with the code in it' "https://$Dns/#pair=ABCDE23456" $f.QrLink
+  Check 'yes: the QR comes as square rows of modules, with a quiet zone of 4' '21x21/4' ("$(@($f.QrRows).Count)x$(@($f.QrRows)[0].Length)/$($f.QrQuiet)")
   Check 'the shortcut carries ghostfleet''s icon' 'yes' $(if ([IO.File]::ReadAllText((GfPath "$Desktop\ghostfleet.url")).Contains("IconFile=$AppDir\setup\icon.ico")) { 'yes' } else { 'no' })
   Check 'the shortcuts already pointing there are not written again' 0 (Set-Shortcuts $c "https://$Dns")
   $opened = $M.Opened.Count
   $f = Invoke-Finish (New-Ctx) 'phone'
   Check 'a rerun after yes: this PC already has its passkey, so only the phone gets a code' 'pc,phone,phone/had' ("$($M.Enrolled -join ',')/$($f.PcState)")
   Check 'a rerun after yes: no browser is opened for this PC' 0 ($M.Opened.Count - $opened)
+  # A QR that cannot be drawn is no reason to fail: the address and the code are still the screen.
+  $M.QrMode = 'missing'
+  $f = Invoke-Finish (New-Ctx) 'phone'
+  Check 'no address a phone can open: the phone still gets its code, and no QR' 'ABCDE-23456/0' ("$($f.Code)/$(@($f.QrRows).Count)")
+  Check '...and the log says why, in fleet-serve''s words' 'yes' $(if (Has $M.Log '*no QR: code 3 no HTTPS name a phone can open*') { 'yes' } else { 'no' })
+  $M.QrMode = 'elsewhere'
+  $f = Invoke-Finish (New-Ctx) 'phone'
+  Check 'a QR to another address than the one on the screen is not drawn' '0/ABCDE-23456' ("$(@($f.QrRows).Count)/$($f.Code)")
+  $named = Has $M.Log '*no QR: it would open https://other-pc.example.ts.net/ (21 rows*'
+  Check '...and the log names that address and never the code' 'True/0' ("$named/" + (Count $M.Log '*ABCDE23456*'))
+  $M.QrMode = 'ragged'
+  Check 'a QR whose rows are not a square is not drawn' 0 @((Invoke-Finish (New-Ctx) 'phone').QrRows).Count
+  $M.QrMode = 'thin'
+  Check 'a QR with a quiet zone under 4 modules is not drawn' 0 @((Invoke-Finish (New-Ctx) 'phone').QrRows).Count
+  $M.QrMode = 'ok'
   $before = $M.Applied.Count
   $r = Invoke-SetupPhase (New-Ctx) 'phone'
   Check 'the phone steps a second time: nothing changes' "done/0" ("$($r.Result)/$($M.Applied.Count - $before)")
@@ -614,6 +647,7 @@ try {
   $f = Invoke-Finish $c 'local'
   Check 'not now: ghostfleet opens on this PC' 'http://localhost:8787' (@($M.Opened) -join ' ')
   Check 'not now: with a code for this PC''s own passkey' 'pc/PCKEY-77777' ("$($M.Enrolled -join ',')/$($f.Code)")
+  Check 'not now: no QR is asked for, there is no phone to scan it' 0 $M.QrAsked.Count
   Check 'not now: nothing about Tailscale runs' 0 (Count $M.Calls 'tailscale*')
   Check 'not now: no Tailscale download' 0 (Count $M.Downloads '*tailscale*')
   Check 'not now is remembered, so the next run offers the phone' 'not-now' (Read-SetupState $c).Phone

@@ -858,13 +858,42 @@ function Invoke-Finish {
     & $Ctx.Sys.Remove $Ctx.SkipPcPath
     Write-SetupLog $Ctx "finish phone: this PC's passkey: $pcState"
   }
-  # QR-PAIR: the ONE line to change when `fleet-serve enroll` prints the pairing QR and the app
-  # has its "Connect a phone" sheet: run what prints the QR here, and open that sheet below in
-  # place of showing the code. Until then this shows what `fleet-serve enroll` prints today.
   $e = Open-Enrolment $Ctx 'phone'
   Write-SetupLog $Ctx "finish phone: enrolment open for 'phone' at $url"
+  $qr = Get-PairQr $Ctx $e.Code $url
   return @{ Result = 'done'; Mode = 'phone'; Url = $url; Code = $e.Code; Printed = $e.Printed
-            PcState = $pcState; PcCode = $pc.Code; PcPrinted = $pc.Printed }
+            PcState = $pcState; PcCode = $pc.Code; PcPrinted = $pc.Printed
+            QrLink = $qr.Link; QrQuiet = $qr.Quiet; QrRows = $qr.Rows }
+}
+# The phone's pairing QR for the phone's code (gf-user.sh pair-qr): @{ Link; Quiet; Rows } to
+# draw, or empty ones, and then the screen shows the address and the code alone, as it did
+# before there was a QR. Never a reason to fail: the code it carries is on the screen anyway.
+# The link must be the address this screen shows. fleet-serve's config is what the QR reads,
+# the installer's own state is what the words read, and the two are written by different steps:
+# a QR to another address beside the words would be two answers to "where does the phone go".
+function Get-PairQr($Ctx, [string]$Code, [string]$Url) {
+  $none = @{ Link = ''; Quiet = 0; Rows = @() }
+  if (-not $Code) { return $none }
+  $r = Invoke-UserScript $Ctx @('pair-qr', $Code) 60
+  $q = $null
+  try { $q = $r.Out.Trim() | ConvertFrom-Json } catch {}
+  if ($r.Code -ne 0 -or -not $q) {
+    $why = ($r.Err + ' ' + $r.Out).Trim()
+    if ($q -and (Test-Prop $q 'why')) { $why = [string]$q.why }
+    Write-SetupLog $Ctx "no QR: code $($r.Code) $why"
+    return $none
+  }
+  $rows = @($q.rows | ForEach-Object { [string]$_ })
+  $n = $rows.Count
+  # The log is sent by the person, so it gets the address and never the code after the '#'.
+  $at = ([string]$q.link) -replace '#.*$', ''
+  $square = ($n -ge 21 -and $n -le 77 -and -not @($rows | Where-Object { $_.Length -ne $n -or $_ -notmatch '^[01]+$' }).Count)
+  if (-not ([string]$q.link).StartsWith("$Url/#") -or -not $square -or [int]$q.quiet -lt 4) {
+    Write-SetupLog $Ctx "no QR: it would open $at ($n rows, quiet $($q.quiet)), and this screen shows $Url"
+    return $none
+  }
+  Write-SetupLog $Ctx "finish phone: a $n-module QR for $Url"
+  return @{ Link = [string]$q.link; Quiet = [int]$q.quiet; Rows = $rows }
 }
 # fleet-serve's enrolment lasts 15 minutes (enroll_ttl 900); the wait ends a little after it.
 $script:EnrolWaitSec = 930

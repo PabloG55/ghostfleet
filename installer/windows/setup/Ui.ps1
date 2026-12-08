@@ -116,6 +116,8 @@ function Clear-Screen {
   $script:Body.SuspendLayout()
   foreach ($c in @($script:Body.Controls)) { $c.Dispose() }
   $script:Body.Controls.Clear()
+  # A PictureBox does not dispose the picture it shows.
+  if ($script:QrPicture) { $img = $script:QrPicture.Image; $script:QrPicture = $null; if ($img) { $img.Dispose() } }
   foreach ($c in @($script:Bar.Controls)) { $c.Dispose() }
   $script:Bar.Controls.Clear()
   $script:BarLink.Visible = $false; $script:BarLink.Tag = $null
@@ -379,8 +381,58 @@ function Show-PcWaiting($Pc, [scriptblock]$OnOpenAgain, [scriptblock]$OnSkip) {
   $script:PcWaiting = $true
   Complete-Screen
 }
-# Result: @{ Mode = phone|local; Url; Code; Printed; PcState } from Invoke-Finish. PcState, after
-# Yes: made or had (this PC signs in at the tailnet address), skipped, or expired.
+# The phone's pairing QR (Get-PairQr), drawn module by module: black on white with its quiet zone,
+# a whole number of pixels per module so none is smeared across two by scaling, and at most
+# S(180) across. $Rows are strings of 1 (dark) and 0, top to bottom. screens.ps1 reads the
+# window's pixels back against the rows, through the Tag.
+function New-QrPicture($Rows, [int]$Quiet) {
+  $n = @($Rows).Count
+  $side = $n + 2 * $Quiet
+  $m = [int][math]::Max(3, [math]::Floor((S 180) / $side))
+  $bmp = New-Object Drawing.Bitmap(($side * $m), ($side * $m))
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.Clear([Drawing.Color]::White)
+  for ($y = 0; $y -lt $n; $y++) {
+    $r = [string]$Rows[$y]
+    for ($x = 0; $x -lt $n; $x++) {
+      if ($r[$x] -eq [char]'1') { $g.FillRectangle([Drawing.Brushes]::Black, [int](($Quiet + $x) * $m), [int](($Quiet + $y) * $m), $m, $m) }
+    }
+  }
+  $g.Dispose()
+  $p = New-Object Windows.Forms.PictureBox
+  $p.Image = $bmp; $p.Size = $bmp.Size
+  $p.SizeMode = [Windows.Forms.PictureBoxSizeMode]::Normal
+  $p.AccessibleName = 'QR code for your phone'
+  $p.AccessibleRole = [Windows.Forms.AccessibleRole]::Graphic
+  $p.Margin = New-Object Windows.Forms.Padding(0)
+  $p.Tag = @{ Module = $m; Quiet = $Quiet; Rows = @($Rows) }
+  return $p
+}
+# Two columns: what to do on the left, the QR on the right, where a phone app's own pairing
+# screen puts it. The labels $Fill adds go in the left column, as wide as the body less the QR.
+function Add-QrRow($Rows, [int]$Quiet, [scriptblock]$Fill) {
+  $pic = New-QrPicture $Rows $Quiet
+  $gap = 24
+  $row = New-Object Windows.Forms.FlowLayoutPanel
+  $row.FlowDirection = [Windows.Forms.FlowDirection]::LeftToRight; $row.WrapContents = $false
+  $row.AutoSize = $true; $row.AutoSizeMode = [Windows.Forms.AutoSizeMode]::GrowAndShrink
+  $row.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S 14))
+  $col = New-Object Windows.Forms.FlowLayoutPanel
+  $col.FlowDirection = [Windows.Forms.FlowDirection]::TopDown; $col.WrapContents = $false
+  $col.AutoSize = $true; $col.AutoSizeMode = [Windows.Forms.AutoSizeMode]::GrowAndShrink
+  $inner = $script:Inner - [int][math]::Ceiling($pic.Width / $script:Scale) - $gap
+  $col.MinimumSize = [Drawing.Size]::new((S $inner), 0)
+  $col.Margin = New-Object Windows.Forms.Padding(0, 0, (S $gap), 0)
+  $body = $script:Body; $wide = $script:Inner
+  $script:Body = $col; $script:Inner = $inner
+  try { & $Fill } finally { $script:Body = $body; $script:Inner = $wide }
+  $row.Controls.Add($col); $row.Controls.Add($pic)
+  $script:Body.Controls.Add($row)
+  $script:QrPicture = $pic
+}
+# Result: @{ Mode = phone|local; Url; Code; Printed; PcState; QrQuiet; QrRows } from
+# Invoke-Finish. PcState, after Yes: made or had (this PC signs in at the tailnet address),
+# skipped, or expired. QrRows, when there are any, are the phone's pairing QR for Code.
 function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
   Clear-Screen
   $back = 'The ghostfleet shortcut on the desktop and in Start opens it.'
@@ -391,13 +443,25 @@ function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
     if ($Result.PcState -eq 'skipped') { $pc = 'Skipped: run this installer again to make its passkey. ' + $back }
     elseif ($Result.PcState -eq 'expired') { $pc = 'Its code ran out: run this installer again for a new one. ' + $back }
     [void](Add-Label $pc -After 14)
-    [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
-    [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
-    [void](Add-Label '2.  On the phone, open this address:' -After 4)
-    [void](Add-Copyable ([string]$Result.Url) $script:F.Mono $script:T.Teal 10 24)
-    [void](Add-Label '3.  When it asks, enter this code:' -After 4)
-    Add-Code $Result 24
-    [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim)
+    $qr = @($Result.QrRows | Where-Object { $_ })
+    if ($qr.Count -and $Result.Code) {
+      # Scanning is the way; the address and the code stay on screen for a phone that cannot.
+      Add-QrRow $qr ([int]$Result.QrQuiet) {
+        [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
+        [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
+        [void](Add-Label '2.  Open the phone''s camera and point it at the QR code. Tap the link it shows, then make a passkey when it asks.' -After 0)
+      }
+      [void](Add-Label ('Cannot scan it? On the phone, open {0} and enter {1}.' -f $Result.Url, $Result.Code) -After 6)
+      [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' $script:F.Small $script:T.Dim)
+    } else {
+      [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
+      [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
+      [void](Add-Label '2.  On the phone, open this address:' -After 4)
+      [void](Add-Copyable ([string]$Result.Url) $script:F.Mono $script:T.Teal 10 24)
+      [void](Add-Label '3.  When it asks, enter this code:' -After 4)
+      Add-Code $Result 24
+      [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim)
+    }
     [void](Add-BarButton 'Done' $OnDone -Primary)
     [void](Add-BarButton 'Copy address' $OnSecondary)
   } else {

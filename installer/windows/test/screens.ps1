@@ -8,6 +8,13 @@
 # window is clipped, not scrolled, and the person never sees the last line. So each screen's
 # lowest control is compared with the room the window has, and its buttons with the bar, and a
 # screen that does not fit is a failed row (fits.tsv), not just a picture someone has to notice.
+# Across too: the phone's Done has two columns, and a row wider than the body is cut at its edge.
+#
+# And the phone's pairing QR is read back out of the screenshot: every module, its quiet zone
+# included, must be dark exactly where its rows say. A QR drawn transposed, shifted, scaled or
+# clipped still looks like a QR in a picture; a phone that will not read it is found here, or
+# on the real PC. Its rows come from pair-qr.mjs on this checkout's lib/, as the installer's do,
+# so node must be on the PATH.
 #
 # Windows only (WinForms). Run by installer-windows.yml; the PNGs are uploaded with the .exe.
 param([string]$Out = (Join-Path $PSScriptRoot 'screens'))
@@ -31,20 +38,51 @@ function Shoot([string]$Name) {
   $bmp = New-Object Drawing.Bitmap($form.Width, $form.Height)
   $form.DrawToBitmap($bmp, [Drawing.Rectangle]::new(0, 0, $form.Width, $form.Height))
   $bmp.Save((Join-Path $Out "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+  # The QR's modules, sampled at their centres in the picture just saved. The bitmap's origin is
+  # the window's corner, and PointToScreen gives the picture's corner on the same screen.
+  $qrNote = ''; $qrOk = $true
+  if ($script:QrPicture) {
+    $t = $script:QrPicture.Tag; $m = [int]$t.Module; $q = [int]$t.Quiet; $n = @($t.Rows).Count
+    $at = $script:QrPicture.PointToScreen([Drawing.Point]::Empty)
+    $ox = $at.X - $form.Left; $oy = $at.Y - $form.Top
+    $wrong = 0
+    for ($y = 0; $y -lt $n + 2 * $q; $y++) {
+      for ($x = 0; $x -lt $n + 2 * $q; $x++) {
+        $want = $false
+        if ($y -ge $q -and $y -lt $n + $q -and $x -ge $q -and $x -lt $n + $q) { $want = (([string]$t.Rows[$y - $q])[$x - $q] -eq [char]'1') }
+        $px = $bmp.GetPixel($ox + $x * $m + [int][math]::Floor($m / 2), $oy + $y * $m + [int][math]::Floor($m / 2))
+        if ((($px.R + $px.G + $px.B) -lt 384) -ne $want) { $wrong++ }
+      }
+    }
+    $qrOk = ($wrong -eq 0)
+    $qrNote = ', qr {0}x{0} modules and {1} of quiet zone, {2}px each, at {3},{4}: {5} not as its rows' -f $n, $q, $m, $ox, $oy, $wrong
+  }
   $bmp.Dispose()
-  # The lowest point any control in the body reaches, with its margin, against the body's height.
-  $low = 0
-  foreach ($c in $script:Body.Controls) { if ($c.Visible) { $low = [math]::Max($low, $c.Bottom + $c.Margin.Bottom) } }
+  # The lowest point any control in the body reaches, with its margin, against the body's height;
+  # and the furthest right, against its width.
+  $low = 0; $right = 0
+  foreach ($c in $script:Body.Controls) { if ($c.Visible) { $low = [math]::Max($low, $c.Bottom + $c.Margin.Bottom); $right = [math]::Max($right, $c.Right + $c.Margin.Right) } }
   $room = $script:Body.ClientSize.Height
+  $across = $script:Body.ClientSize.Width
   # The bar's buttons, against the room right of the link on the left.
   $wide = 0
   foreach ($c in $script:Bar.Controls) { $wide += $c.Width + $c.Margin.Left + $c.Margin.Right }
   $barRoom = $script:Bar.ClientSize.Width
   # A button with no words is a button a screen reader cannot name.
   $unnamed = @($script:Body.Controls + $script:Bar.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and -not $_.Text -and -not $_.AccessibleName }).Count
-  $ok = ($low -le $room) -and ($wide -le $barRoom) -and ($unnamed -eq 0)
-  [void]$fitRows.Add(("{0}`t{1}`tbody {2}/{3}px, bar {4}/{5}px, unnamed buttons {6}" -f $Name, $(if ($ok) { 'fits' } else { 'DOES NOT FIT' }), $low, $room, $wide, $barRoom, $unnamed))
+  $ok = ($low -le $room) -and ($right -le $across) -and ($wide -le $barRoom) -and ($unnamed -eq 0)
+  $verdict = 'fits'; if (-not $ok) { $verdict = 'DOES NOT FIT' } elseif (-not $qrOk) { $verdict = 'QR NOT AS ITS ROWS' }
+  [void]$fitRows.Add(("{0}`t{1}`tbody {2}/{3}px, {4}/{5}px across, bar {6}/{7}px, unnamed buttons {8}{9}" -f $Name, $verdict, $low, $room, $right, $across, $wide, $barRoom, $unnamed, $qrNote))
 }
+
+# The phone's pairing QR for the Done screens, made as the installer makes it (gf-user.sh pair-qr).
+$serveJson = Join-Path ([IO.Path]::GetTempPath()) 'gf-screens-serve.json'
+[IO.File]::WriteAllText($serveJson, '{"bind":"127.0.0.1","port":8787,"rp_id":"pat-pc.example.ts.net","origins":["https://pat-pc.example.ts.net"]}')
+$qrJson = & node (Join-Path $PSScriptRoot '..\setup\linux\pair-qr.mjs') (Join-Path $PSScriptRoot '..\..\..\lib') $serveJson 'K7QX2-M9PLR'
+if ($LASTEXITCODE -ne 0) { throw "pair-qr.mjs exited ${LASTEXITCODE}: $qrJson" }
+Remove-Item -LiteralPath $serveJson
+$qr = $qrJson | ConvertFrom-Json
+"pairing QR for the Done screens: $(@($qr.rows).Count) modules across, for $($qr.link -replace '#.*$', '#...')"
 
 $core = Get-PhaseSteps 'core'
 $phone = Get-PhaseSteps 'phone'
@@ -75,8 +113,12 @@ Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-inst
 Show-Busy 'Finishing' 'Opening your one-time codes...'; Shoot '13-finishing'
 # After Yes this PC is enrolled first, at the tailnet address; the phone's code waits for it.
 Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot '13b-done-waiting-for-this-pc'
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none; Shoot '14-done-phone'
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped' } $none $none; Shoot '14b-done-phone-this-pc-skipped'
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14-done-phone'
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14b-done-phone-this-pc-skipped'
+# The longest line this PC can have beside the QR.
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'expired'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14c-done-phone-this-pc-expired'
+# No QR to draw (Get-PairQr found no address a phone can open): the address and the code alone.
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none; Shoot '14d-done-phone-no-qr'
 Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '15-done-this-pc-only'
 # What the screen shows when the code could not be read out of what fleet-serve printed.
 $printed = "enrolment open for 'phone' - 15 minutes, one use.`r`n`r`n    code:  K7QX2-M9PLR`r`n`r`nOpen https://pat-pc.example.ts.net on the phone and enter it."
@@ -97,5 +139,5 @@ $form.Close()
 $lines = @($fitRows)
 [IO.File]::WriteAllLines((Join-Path $Out 'fits.tsv'), [string[]]$lines)
 $lines | ForEach-Object { Write-Output $_ }
-$bad = @($lines | Where-Object { $_ -like "*`tDOES NOT FIT`t*" }).Count
-if ($bad) { Write-Output "$bad screen(s) do not fit their window"; exit 1 }
+$bad = @($lines | Where-Object { $_ -notlike "*`tfits`t*" }).Count
+if ($bad) { Write-Output "$bad screen(s) do not fit their window, or draw a QR that is not its rows"; exit 1 }
