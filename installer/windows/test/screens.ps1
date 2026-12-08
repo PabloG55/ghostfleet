@@ -112,14 +112,17 @@ Show-Waiting 'One more click in the browser: allow HTTPS for your Tailscale devi
 Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-install', 'tailscale-signin', 'tailscale-serve', 'phone-config') 'phone-reach') 'Tailscale is getting a certificate for this PC (up to two minutes)'; Shoot '12-progress-phone-certificate'
 Show-Busy 'Finishing' 'Opening your one-time codes...'; Shoot '13-finishing'
 # After Yes this PC is enrolled first, at the tailnet address; the phone's code waits for it.
-Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot '13b-done-waiting-for-this-pc'
+Show-PcWaiting @{ Code = 'P4WN7-HX2QD'; Linked = $true } $none $none; Shoot '13b-done-waiting-for-this-pc'
+# The bare address was opened (Get-PairLink could not build the link): the code is typed.
+Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot '13c-done-waiting-no-link'
 Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14-done-phone'
 Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14b-done-phone-this-pc-skipped'
 # The longest line this PC can have beside the QR.
 Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'expired'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14c-done-phone-this-pc-expired'
 # No QR to draw (Get-PairQr found no address a phone can open): the address and the code alone.
 Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none; Shoot '14d-done-phone-no-qr'
-Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '15-done-this-pc-only'
+Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR'; Linked = $true } $none $none; Shoot '15-done-this-pc-only'
+Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '15b-done-this-pc-only-no-link'
 # What the screen shows when the code could not be read out of what fleet-serve printed.
 $printed = "enrolment open for 'phone' - 15 minutes, one use.`r`n`r`n    code:  K7QX2-M9PLR`r`n`r`nOpen https://pat-pc.example.ts.net on the phone and enter it."
 # The tallest Done there is: the printed text in its box, and this PC's longest line.

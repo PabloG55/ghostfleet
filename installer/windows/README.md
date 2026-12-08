@@ -42,13 +42,22 @@ The **phone** steps, after a yes: `tailscale-install` (the pinned MSI), `tailsca
 `phone-reach` (the HTTPS address answers).
 
 The end, after *Not now*: `fleet-serve enroll pc` opens a one-time code for this PC, and its
-browser is opened at `http://localhost:8787` to make a passkey with it. After a yes there are two
-codes, one after the other, because fleet-serve holds one open enrolment at a time. This PC goes
-first: its browser is opened at the tailnet address with a code of its own (a passkey made at
-localhost does not sign in there), and the window shows *Waiting for Windows Hello on this PC*
+browser is opened at `http://localhost:8787` with that code in the link, to make a passkey with it.
+After a yes there are two codes, one after the other, because fleet-serve holds one open enrolment
+at a time. This PC goes first: its browser is opened at the tailnet address with a code of its own
+(a passkey made at localhost does not sign in there), and the window shows *Waiting for Windows Hello on this PC*
 until `gf-user.sh has-passkey` finds that passkey in fleet-serve's clients, the person presses
 *Skip this PC*, or the code's 15 minutes run out. Then the phone's code is opened, and shown
 beside its pairing QR. A rerun on a PC that already has its passkey goes straight to the phone.
+
+The link this PC's browser is opened at is the phone's kind: `gf-user.sh pair-link <code>
+<address>` has the installed runtime's `pairLink()` put the code in the fragment, which the page
+reads, takes out of its history and goes to the passkey with. The code stays on the setup window
+for a page that asks for it. If the link cannot be built, the bare address is opened and the window
+says to enter the code. Neither the code nor the link is written to the log. `test/open-link-check.ps1`
+asks whether such a link survives the way setup opens a browser (through Explorer, so that it is
+not an administrator's browser); whether Windows Hello then appears with no click is on the
+real-PC list.
 
 The QR is fleet-serve's own: `gf-user.sh pair-qr <code>` runs `pair-qr.mjs` on the installed
 runtime's `lib/`, so the address is `phoneAddress()` over fleet-serve's config, the payload is
@@ -188,6 +197,7 @@ Installing again picks up where it was.
 | `test/helpers/win-installer-check.mjs` | the pins, the download sweep, ASCII, the `.iss` against the files, and the Linux scripts against a temporary root and home, the keepalive with a stand-in fleet-serve; `pair-qr.mjs` against `pairLink()` and `qrMatrix()`, its rows read back by jsQR | the suite's `windows installer` group, both legs |
 | `test/pins-check.ps1` | every pin downloads and matches; a download cut in half resumes; a dead address is passed over; a wrong hash is refused and leaves nothing | Windows CI |
 | `test/screens.ps1` | every screen drawn off-screen to a PNG, with a check that each fits its window, down and across, and the phone's QR read back out of the screenshot module by module | Windows CI (`installer-screens` artifact) |
+| `test/open-link-check.ps1` | a link with `#pair=` opened by the engine's own `OpenUrl` reaches the browser whole, against a plain link as the control | Windows CI (`installer-measurements` artifact) |
 | `test/hidden-task-check.ps1` | which ways of starting a window show it, and whether the task's `conhost --headless` shows one | Windows CI (`installer-measurements` artifact) |
 | `installer-windows.yml` | builds the `.exe`, installs it silently, checks every file and the Apps entry, writes the shortcuts with the installed engine and has the Windows shell read them back, uninstalls it and checks what is gone, shortcuts included | Windows CI |
 | `docs/windows-installer-test.md` | everything only a real desktop can show | a real PC, by hand |
