@@ -363,7 +363,7 @@ Every later connection is `Noise_IK_25519_AESGCM_SHA256`:
 <- e, ee, se      48 bytes
 ```
 
-The prologue is `"ghostfleet-relay/1" ‖ machine id`, so both ends must agree on the protocol
+The prologue is `"ghostfleet-relay/1" ‖ 0x00 ‖ machine id`, so both ends must agree on the protocol
 version and on the machine, and a downgrade or a re-route fails the handshake. The phone's first
 message carries no payload: in IK that payload could be replayed, so nothing is allowed to depend
 on it. The machine looks up the decrypted device key among its paired phones, and an unknown key

@@ -112,6 +112,15 @@ test('IKpsk2 with the wrong code: the machine reads message 0, and the phone can
   await assert.rejects(p.ini.readMessage(await p.rsp.writeMessage()), { code: 'decrypt' });
 });
 
+test('the prologue is the tag, a NUL, then the machine id: the bytes say where the tag ends', async () => {
+  // Pinned bytes: the bootstrap will build its own copy, and it has to make these.
+  assert.deepEqual([...N.prologueFor('m1')], [...Buffer.from('ghostfleet-relay/1\x00m1')]);
+  // An id that starts with a digit is where a bare concatenation reads as a longer tag.
+  const p = N.prologueFor('2abcdefghijklmnopqrstu');
+  assert.equal(p.indexOf(0), N.PROLOGUE_TAG.length);
+  assert.equal(p.lastIndexOf(0), N.PROLOGUE_TAG.length, 'one NUL, at the boundary');
+});
+
 test('an IKpsk2 message 0 is not an IK message 0, and the reverse', async () => {
   const psk = crypto.randomBytes(32);
   const be = node;
