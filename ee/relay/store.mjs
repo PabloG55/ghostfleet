@@ -69,7 +69,12 @@ export function stampOf(file) {
 
 // ── invites ─────────────────────────────────────────────────────────────────────────────────
 export const inviteHash = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
-export const newInviteCode = () => crypto.randomBytes(24).toString('base64url');
+// The code is pasted as a shell argument, and a leading '-' reads as a flag there:
+// `fleet-serve relay join` refused one in 64 codes as no invite at all. Drawn again rather than
+// edited, so a code is still 24 random bytes whose first character is one of 63 instead of 64.
+export const newInviteCode = () => {
+  for (;;) { const c = crypto.randomBytes(24).toString('base64url'); if (c[0] !== '-') return c; }
+};
 export const newMachineId = () => crypto.randomBytes(16).toString('base64url');
 // The invite a code names, if it can still be used: why not, otherwise. Expired and used ones
 // stay in the file until the next invite, so `list` can say what happened to them.

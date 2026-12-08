@@ -92,6 +92,18 @@ const upgradeStatus = (r, p, headers = {}) => new Promise((res) => {
 });
 
 // ── sign-in ───────────────────────────────────────────────────────────────────────────────────
+// An invite is pasted as a shell argument, and `fleet-serve relay join` reads one that begins with
+// '-' as a misplaced flag, so it refused it as "join needs a relay URL and an invite". Plain
+// base64url begins one code in 64 that way; it surfaced as a browser check whose setup failed
+// about one run in 32, two invites each. 2000 codes from the unfixed generator hold one
+// with a leading '-' all but always ((63/64)^2000 is about 2e-14).
+test('an invite code never begins with a character a command line reads as a flag', () => {
+  const codes = Array.from({ length: 2000 }, () => S.newInviteCode());
+  assert.deepEqual(codes.filter((c) => c.startsWith('-')), []);
+  for (const c of codes.slice(0, 50)) assert.match(c, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(new Set(codes).size, codes.length);
+});
+
 test('an invite enrols one machine, once; it is stored as a hash; a used, an expired and an unknown one are refused', async () => {
   const r = await relay();
   const code = invite(r);
