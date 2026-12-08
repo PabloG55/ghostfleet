@@ -38626,7 +38626,7 @@ rm -rf "$SC"
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
 node "$ROOT/test/helpers/secret-screen.mjs" > "$SS/rows" 2> "$SS/err"
-is "secret screen helper emits every row" "8" "$(wc -l < "$SS/rows" | tr -d ' ')"
+is "secret screen helper emits every row" "9" "$(wc -l < "$SS/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$SS/rows"

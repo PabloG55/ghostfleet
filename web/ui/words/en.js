@@ -19,6 +19,7 @@ export default {
   'secrets.forget': 'Delete',
   'secrets.forgetTitle': 'Delete {name}?',
   'secrets.forgetHint': 'Sessions will need to request this secret again.',
+  'secrets.forgetFailed': 'Could not delete the secret. Try again.',
   // ── connected apps (Settings, and the page an app signs in through) ──
   'connect.title': 'Connected apps',
   'connect.hint': 'Apps you let talk to one of your sessions. Each one holds its own token; revoking it signs that app out on its next request.',
@@ -1459,6 +1460,7 @@ export default {
   "secrets.keysUnloaded": "Could not load your keys. Retrying automatically.",
   "secrets.keySaved": "Saved {when}",
   "secrets.keyForgetHint": "A ghost that uses it will ask you for it again.",
+  "secrets.keyForgetFailed": "Could not delete the key. Try again.",
   "mode.title": "How do you want to use it?",
   "mode.ghostfleet": "Ghostfleet",
   "mode.ghostfleetBody": "Everything: your projects and their sessions, the map, automations, and Ghosts.",

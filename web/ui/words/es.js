@@ -19,6 +19,7 @@ export default {
   'secrets.forget': 'Eliminar',
   'secrets.forgetTitle': '¿Eliminar {name}?',
   'secrets.forgetHint': 'Las sesiones tendrán que volver a solicitar este secreto.',
+  'secrets.forgetFailed': 'No se pudo eliminar el secreto. Inténtalo de nuevo.',
   // ── apps conectadas (Ajustes, y la página por la que una app inicia sesión) ──
   'connect.title': 'Apps conectadas',
   'connect.hint': 'Apps a las que dejaste hablar con una de tus sesiones. Cada una tiene su propio token; al revocarlo, esa app pierde el acceso en su próxima solicitud.',
@@ -1456,6 +1457,7 @@ export default {
   "secrets.keysUnloaded": "No se pudieron cargar las claves. Se reintentará solo.",
   "secrets.keySaved": "Guardada el {when}",
   "secrets.keyForgetHint": "Un ghost que la use te la volverá a pedir.",
+  "secrets.keyForgetFailed": "No se pudo eliminar la clave. Inténtalo de nuevo.",
   "mode.title": "¿Cómo quieres usarlo?",
   "mode.ghostfleet": "Ghostfleet",
   "mode.ghostfleetBody": "Todo: tus proyectos y sus sesiones, el mapa, las automatizaciones y Ghosts.",

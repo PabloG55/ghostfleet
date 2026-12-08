@@ -83,7 +83,7 @@ export function SecretSettings({ part, plain = false }) {
       <Btn kind="danger" onClick={() => setForget(r)}>{t('secrets.forget')}</Btn>
     </div>)}
     {forget ? <Confirm title={t('secrets.forgetTitle', { name: shown(forget) })} body={t(plain ? 'secrets.keyForgetHint' : 'secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
-      try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); reload(); } catch { toast(t('secrets.failed'), 'bad'); }
+      try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); reload(); } catch { toast(t(plain ? 'secrets.keyForgetFailed' : 'secrets.forgetFailed'), 'bad'); }
     }} /> : null}
   </section>;
 }

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { launch, sleep, findChrome } from '../../lib/browser.mjs';
 
-const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer', 'a failed list says it could not load and will retry, never pending, and the next good poll clears it', 'neither a failed list nor a failed Delete moves a saved row'];
+const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer', 'a failed list says it could not load and will retry, never pending, and the next good poll clears it', 'neither a failed list nor a failed Delete moves a saved row', 'a failed Delete says the secret could not be deleted, never pending'];
 const results = new Map(labels.map(l => [l, false]));
 if (!findChrome()) { for (const l of labels) console.log(`#SKIP\x1f${l}\x1fno chrome on this machine`); process.exit(0); }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -169,11 +169,13 @@ try {
       ? Promise.reject(new TypeError('Failed to fetch')) : window.secretOriginalFetch(url, opts);
   });
   await forget();
-  const told = await until(() => browser.evaluate(() => !document.querySelector('[role=dialog]') && /Could not complete the secret request/.test(document.body.innerText)));
+  const told = await until(() => browser.evaluate(() => !document.querySelector('[role=dialog]') && [...document.querySelectorAll('.toast')].map(n => n.textContent).join(' ')));
   const refused = await panel();
   await shot('390-secrets-delete-failed');
   await browser.evaluate(() => { window.fetch = window.secretOriginalFetch; });
   results.set(labels[6], !!told && still(good, down) && still(good, refused));
+  results.set(labels[7], /could not delete the secret/i.test(told || '') && !/pending/i.test(told || ''));
+  if (!results.get(labels[7])) console.error('delete message', JSON.stringify(told));
   if (!results.get(labels[6])) console.error('row geometry', JSON.stringify({ told: !!told, good, down, refused }));
   await forget();
   const removed = await until(() => browser.evaluate(() => !document.querySelector('.secret-row') && !document.querySelector('[role=dialog]')));
