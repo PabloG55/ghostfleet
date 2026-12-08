@@ -13,6 +13,9 @@
 //   exactly like a dead button.
 //   AGAINST A SERVER, REGISTERING IS ENROLLING: the server refuses a passkey no enrolment window
 //   authorised, so the card has the field for the one-time code the Mac printed.
+//   A SCANNED CODE (scan.js) fills that field and goes straight to the passkey. The server is
+//   asked about it first, so one that expired or was used says which, before Face ID. A browser
+//   that wants a tap for a new passkey gets the button, with the code already in.
 import { useState, useEffect } from 'preact/hooks';
 import * as api from '../api.js';
 import * as pk from '../passkey.js';
@@ -21,6 +24,7 @@ import { Btn } from '../ui/ui.jsx';
 import { Connection } from '../ui/views.jsx';
 import { devKind } from './adapter.js';
 import { t } from '../ui/i18n.js';
+import { scannedCode, spendScan, dropScan, onScan } from './scan.js';
 
 export function Lock({ onIn, connection }) {
   const [, bump] = useState(0);
@@ -29,6 +33,7 @@ export function Lock({ onIn, connection }) {
   const [code, setCode] = useState('');
   const [window_, setWindow] = useState(null);     // the server's enrolment window, asked before Face ID
   const [where, setWhere] = useState(false);
+  const [scan, setScan] = useState('');            // '' | checking | creating | tap | used | expired | wrong | closed
   const r = api.resolution();
   const server = r.mode === 'server';
   const probing = r.mode === 'probing';
@@ -47,6 +52,40 @@ export function Lock({ onIn, connection }) {
     pk.enrolmentState().then(setWindow, (e) => setWindow({ error: String((e && e.message) || e) }));
   }, [server]);
 
+  // Why the server will not take a scanned or typed code, as a state of the card. The code is
+  // dropped: it cannot work again, and the field is left empty for the new one.
+  const refused = (e) => {
+    const why = e && e.json && e.json.reason;
+    if (!why) return false;
+    dropScan(); setCode(''); setScan(why);
+    return true;
+  };
+  const pair = async (c) => {
+    setErr(''); setCode(c); setScan('checking');
+    try { await api.checkEnrolCode(c); }
+    catch (e) { if (!refused(e)) { setScan('tap'); setErr(String((e && e.message) || e)); } return; }
+    setScan('creating');
+    try { await pk.register(c); dropScan(); onIn('enrol'); }
+    catch (e) {
+      if (refused(e)) return;
+      setScan('tap');
+      // NotAllowedError is a browser wanting a tap (or a sheet dismissed): the button is the
+      // answer, and the line above it already says so.
+      if (!e || e.name !== 'NotAllowedError') setErr(String((e && e.message) || e));
+    }
+  };
+  const [scans, setScans] = useState(0);
+  useEffect(() => onScan(() => setScans(n => n + 1)), []);
+  useEffect(() => {
+    if (!server || api.localTrusted() || !pk.available() || !scannedCode()) return;
+    // A phone that already has a passkey unlocks as usual, and is offered the scan below.
+    if (pk.registered()) return;
+    if (spendScan()) pair(scannedCode());
+    else if (!scan) { setCode(scannedCode()); setScan('tap'); }
+  }, [server, scans]);
+  const dead = scan === 'used' || scan === 'expired' || scan === 'wrong' || scan === 'closed';
+  const busy = scan === 'checking' || scan === 'creating';
+
   const unlock = () => {
     if (pk.unlocking()) return;
     setErr('');
@@ -56,8 +95,8 @@ export function Lock({ onIn, connection }) {
   };
   const enrol = async () => {
     setErr('');
-    try { await pk.register(server ? code : ''); onIn('enrol'); }
-    catch (e) { setErr(String((e && e.message) || e)); }
+    try { await pk.register(server ? code : ''); dropScan(); onIn('enrol'); }
+    catch (e) { if (!(scan && refused(e))) setErr(String((e && e.message) || e)); }
   };
   const dev = pk.device(), kind = devKind();
   // The line under the name says where this app is talking to, and nothing else: whichever way
@@ -74,20 +113,27 @@ export function Lock({ onIn, connection }) {
       {probing ? null : (
         <div class="stack">
           {pk.available() && !pk.registered() && server ? <>
-            <p class={window_?.open ? 'ok' : 'muted'}>
+            {dead ? <p class="warn" role="alert">{t(`lock.scan.${scan}`)} {t('lock.scan.again')}</p>
+              : scan ? <p class="ok" role="status">{t(`lock.scan.${scan}`)}</p> : null}
+            {scan ? null : <p class={window_?.open ? 'ok' : 'muted'}>
               {window_ == null ? t('lock.asking', { where: api.modeLabel() })
                 : window_.error ? t('lock.askFailed', { why: window_.error })
                 : window_.open ? t('lock.windowOpen', { client: window_.client }) : t('lock.windowClosed', { how: t(`dev.${kind}.enrol`) })}
-            </p>
+            </p>}
             <label class="field"><span>{t('lock.code')}</span>
               <input value={code} placeholder="GP7CX-ZRDR5" autocapitalize="characters" autocomplete="one-time-code"
                      onInput={(e) => setCode(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter' && code) enrol(); }} /></label>
-            <Btn kind="primary" disabled={!code} onClick={enrol}>{t(`dev.${kind}.enrolBtn`)}</Btn>
+            <Btn kind="primary" disabled={!code || busy} onClick={enrol}>{t(`dev.${kind}.enrolBtn`)}</Btn>
           </> : null}
           {pk.available() && !pk.registered() && !server ? <Btn kind="primary" onClick={enrol}>{t('lock.register')}</Btn> : null}
           {pk.available() && pk.registered()
             ? <Btn kind="primary" disabled={pk.unlocking()} onClick={unlock}>{pk.unlocking() ? t('lock.unlocking') : t('lock.unlock', { sensor: dev.sensor })}</Btn>
             : null}
+          {pk.available() && pk.registered() && server && scannedCode() ? <>
+            <p class="muted small">{t('lock.scan.have')}</p>
+            <Btn kind="ghost" disabled={busy} onClick={() => pair(scannedCode())}>{t('lock.scan.pairAgain')}</Btn>
+          </> : null}
+          {pk.registered() && dead ? <p class="warn" role="alert">{t(`lock.scan.${scan}`)} {t('lock.scan.again')}</p> : null}
           {pk.bypassAllowed() ? <Btn kind="ghost" onClick={() => { pk.bypass(); onIn('bypass'); }}>{t('lock.bypass')}</Btn> : null}
           {r.mode === 'fixtures' && r.source === 'probe'
             ? <Btn kind="ghost" onClick={async () => { await api.reprobe(); redraw(); }}>{t('lock.lookAgain')}</Btn> : null}

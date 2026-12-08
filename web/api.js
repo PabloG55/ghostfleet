@@ -956,6 +956,14 @@ export async function authChallenge() {
   await ready();
   return authFetch('challenge', '/api/auth/challenge', { cache: 'no-store' });
 }
+// Would this code be taken? The register request's own gate, asked before the sensor is: a
+// scanned code that expired or was used says so without costing a Face ID. Nothing is consumed.
+export async function checkEnrolCode(code) {
+  await ready();
+  return authFetch('register', '/api/auth/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, check: true }),
+  });
+}
 export async function authPost(kind, body) {     // kind: 'register' | 'assert'
   await ready();
   const j = await authFetch(kind, `/api/auth/${kind}`, {
@@ -1302,13 +1310,13 @@ export function termSocket(ticket) {
 // ── the machines this one answers for (fleet-serve pair) ─────────────────────
 // Unpair and rename, from the settings sheet. Neither is a verb: they change this daemon's
 // pairing file rather than a fleet, and a paired host can ask for neither.
-async function postPairs(path, body) {
+async function postPairs(path, body, extra = {}) {
   if (!haveAccess()) throw new AuthError('no live session token');
   const sent = token;
   let r;
   try {
     r = await fetch(baseUrl() + path, { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` }, body: JSON.stringify(body) });
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`, ...extra }, body: JSON.stringify(body) });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
   if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
   slid(r);
@@ -1316,6 +1324,13 @@ async function postPairs(path, body) {
   if (!j.ok) throw new Error(j.text || `HTTP ${r.status}`);
   return j;
 }
+// "Connect a phone" (fleet-serve /api/phone-pair). POST opens a one-use enrolment window and
+// answers its code and QR: on local trust, or with a fresh passkey assertion. GET says whether
+// that window still is.
+export async function openPhonePair(assertion = null) {
+  return postPairs('/api/phone-pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+}
+export async function phonePairStatus() { return get('/api/phone-pair'); }
 // ── connected apps (docs/CONNECT.md) ──────────────────────────────────────
 // The sign-in page an app opens (web/connect.js) and Settings' "Connected apps". The page
 // answers for the server that served it and nothing else: a browser whose own copy of this app

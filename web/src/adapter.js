@@ -316,6 +316,20 @@ export function phoneAdapter({ lock, go, place }) {
         state: () => push.state(t),
         set: (on) => (on ? push.enable(t) : push.disable()),
       },
+      // "Connect a phone": for the app on this computer, or a device with a passkey here, which is
+      // asked for it again every time (fleet-serve holds the rule). A getter: local trust is the
+      // probe's answer, and may not be in yet. assertFor is called with nothing awaited before
+      // it, so the passkey sheet is still inside the tap that asked.
+      get phonePair() {
+        const local = api.localTrusted();
+        if (!local && !(server() && pk.available() && pk.registered())) return null;
+        return {
+          passkey: !local,
+          prepare: () => (local ? Promise.resolve() : pk.prepareFresh()),
+          open: () => assertFor('phone-pair').then((a) => guard(api.openPhonePair(a))),
+          status: () => guard(api.phonePairStatus()),
+        };
+      },
       hosts: {
         list: async () => ((await guard(api.getProjects({ rollup: false }))).hosts || []),
         unpair: (key) => guard(api.unpairHost(key)),

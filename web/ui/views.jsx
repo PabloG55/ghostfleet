@@ -7,6 +7,7 @@
 // slots: the phone has no people, so its slots draw nothing.
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
+import { PhonePair } from './phonepair.jsx';
 import { ConnectSettings } from './connect.jsx';
 import { useKept, BackLink } from './back.jsx';
 import { Btn, usePoll, clock, toast, ProjectName } from './ui.jsx';
@@ -323,6 +324,7 @@ export function Settings() {
           {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
           {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
           {only ? null : <>
+            {s.phonePair ? <PhonePair part={s.phonePair} /> : null}
             {s.hosts ? <Hosts part={s.hosts} /> : null}
             {s.device ? <Device part={s.device} /> : null}
             {s.connection ? <Connection part={s.connection} /> : null}

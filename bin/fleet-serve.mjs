@@ -72,6 +72,8 @@ import * as media from '../lib/connect-media.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
+import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
+import { qrMatrix } from '../lib/qr.mjs';
 
 const HOME = os.homedir();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -283,7 +285,7 @@ export async function assertBindable(bind, { requireLocal = true } = {}) {
 // and be honest when we cannot. A missing CLI is reported as UNVERIFIED rather than
 // silently treated as a pass — this machine has no Tailscale yet, and a check that
 // quietly succeeds because the tool is absent is the worst of the three outcomes.
-function funnelState() {
+function serveStatus() {
   let out;
   try {
     out = execFileSync('tailscale', ['serve', 'status', '--json'],
@@ -294,9 +296,62 @@ function funnelState() {
   }
   let j;
   try { j = JSON.parse(out || '{}'); } catch { return { checked: false, why: 'tailscale serve status returned no JSON' }; }
+  return { checked: true, json: j };
+}
+function funnelState() {
+  const st = serveStatus();
+  if (!st.checked) return st;
+  const j = st.json;
   const af = j?.AllowFunnel || {};
   const on = Object.entries(af).filter(([, v]) => v).map(([k]) => k);
   return { checked: true, on };
+}
+
+// ── where a phone would go, and the window it would enrol through ───────────
+// Asked of Serve when somebody asks for a QR, and kept for a minute: the sheet polls while it
+// is open, and a poll must not run a CLI. A status that could not be read is kept as null.
+let serveSeen = null;
+function serveKnown() {
+  if (!serveSeen || now() - serveSeen.at > 60) {
+    const st = serveStatus();
+    serveSeen = { at: now(), json: st.checked ? st.json : null };
+  }
+  return serveSeen.json;
+}
+let configuredDown = false;                // the daemon's own: the configured listener is not up
+const phoneAt = (c) => phoneAddress(c, { serve: serveKnown(), up: !configuredDown });
+// ONE USE, enroll_ttl, and one window at a time: opening one replaces whatever was open.
+// `wid` names the window to the sheet that polls it, and is random: nothing derived from the
+// code is ever handed back. `by` is the enrolled device that opened it from the app, and the
+// passkey made through the window carries it.
+function openEnrolment(c, id, by = null) {
+  const code = enrolCode();
+  c.enroll = { id, code_sha256: sha256(normCode(code)), exp: now() + (c.enroll_ttl || 900), wid: rand(9), ...(by ? { by } : {}) };
+  saveConfig(c);
+  return { code, exp: c.enroll.exp };
+}
+// A NEW CLIENT FOR EVERY PHONE THE SHEET CONNECTS, so each can be revoked alone. A revoked id
+// is skipped like a live one: enrolling into it would clear the revocation.
+function nextPhoneId(c) {
+  const taken = new Set((c.clients || []).map(x => x.id));
+  let n = 1;
+  while (taken.has(n === 1 ? 'phone' : `phone-${n}`)) n++;
+  return n === 1 ? 'phone' : `phone-${n}`;
+}
+// Why a code does not open the window, or null when it does. The reason is for the words on
+// the phone: a code that was scanned and refused has to say which thing happened to it. What is
+// let in is unchanged — an open window and its code.
+function enrolRefusal(c, code) {
+  const pend = c.enroll;
+  const h = typeof code === 'string' ? sha256(normCode(code)) : '';
+  const open = !!pend && pend.exp > now();
+  if (open && h && sameSecret(h, pend.code_sha256)) return null;
+  const reason = h && c.enroll_used && sameSecret(h, c.enroll_used) ? 'used'
+    : h && pend && !open && sameSecret(h, pend.code_sha256) ? 'expired'
+    : open ? 'wrong' : 'closed';
+  return { reason, text: open
+    ? 'wrong or missing enrolment code — send it as `code` in the register body (fleet-serve enroll printed it)'
+    : 'no enrolment is open. On the Mac: fleet-serve enroll <client-id> — it prints a one-time code' };
 }
 
 // ── audit: append-only, hash-chained, and surfaced where somebody reads it ────
@@ -2655,7 +2710,7 @@ function verifyAssertion(body, c, ls) {
     cred.counter = ad.signCount;
     try { saveConfig(c); } catch (e) { log('warn: could not persist signature counter:', e.message); }
   }
-  return { client: cl, purpose: typeof body.purpose === 'string' ? body.purpose.slice(0, 40) : '' };
+  return { client: cl, purpose: typeof body.purpose === 'string' ? body.purpose.slice(0, 40) : '', uv: ad.uv };
 }
 
 // Resolving a project is the one place SCOPE and ROOT come from, so it is also the place
@@ -4203,11 +4258,12 @@ async function api(req, res, url, ip) {
     // (`fleet-serve enroll <id>`) AND the one-time code it printed. That is one extra
     // field in the register body; there is no code-free path, because a window with no
     // code is a 15-minute hole and the hole is the whole thing being defended.
+    const refusal = enrolRefusal(c, body.code);
+    if (refusal) return send(res, 403, { ok: false, text: refusal.text, reason: refusal.reason });
     const pend = c.enroll;
-    if (!pend || pend.exp <= now())
-      return send(res, 403, { ok: false, text: 'no enrolment is open. On the Mac: fleet-serve enroll <client-id> — it prints a one-time code' });
-    if (typeof body.code !== 'string' || !sameSecret(sha256(normCode(body.code)), pend.code_sha256))
-      return send(res, 403, { ok: false, text: 'wrong or missing enrolment code — send it as `code` in the register body (fleet-serve enroll printed it)' });
+    // `check` asks only whether the code would be taken, before a phone spends Face ID on it.
+    // The same gate and the same refusals as registering, and nothing is consumed or stored.
+    if (body.check === true) return send(res, 200, { ok: true, client_id: pend.id });
     for (const k of ['id', 'attestation', 'client_data'])
       if (typeof body[k] !== 'string' || !body[k]) return send(res, 400, { ok: false, text: `registration is missing '${k}'` });
     const clientData = Buffer.from(body.client_data, 'base64url');
@@ -4227,20 +4283,24 @@ async function api(req, res, url, ip) {
     if (!ALG_OK.has(key.alg)) return send(res, 400, { ok: false, text: `algorithm ${key.alg} is not supported (ES256 or RS256)` });
     if (b64u(ad.credId) !== body.id) return send(res, 400, { ok: false, text: "the credential id does not match the authenticator's own" });
 
-    const cred = { id: b64u(ad.credId), jwk: key.jwk, alg: key.alg, counter: ad.signCount, created: now(), rp_id: scope.rp_id };
+    const cred = { id: b64u(ad.credId), jwk: key.jwk, alg: key.alg, counter: ad.signCount, created: now(), rp_id: scope.rp_id,
+                   ...(pend.by ? { added_by: pend.by } : {}) };
     let cl = c.clients.find(x => x.id === pend.id);
     if (cl) {
       if ((cl.creds || []).some(x => x.id === cred.id)) return send(res, 409, { ok: false, text: 'that passkey is already enrolled' });
       cl.creds = [...(cl.creds || []), cred];
       cl.revoked = false;
     } else {
-      cl = { id: pend.id, created: now(), revoked: false, creds: [cred] };
+      cl = { id: pend.id, created: now(), revoked: false, creds: [cred], ...(pend.by ? { added_by: pend.by } : {}) };
       c.clients.push(cl);
     }
     c.enroll = null;
+    c.enroll_used = pend.code_sha256;
+    c.enroll_used_window = { wid: pend.wid || '', by: pend.by || null };
     saveConfig(c);
     auditAppend({ ts: now(), client: cl.id, ip, verb: 'enroll', subject: cred.id.slice(0, 12), result: 'ran',
-                  output: `passkey enrolled (${(cl.creds || []).length} on this client)` });
+                  ...(pend.by ? { opened_by: pend.by } : {}),
+                  output: `passkey enrolled (${(cl.creds || []).length} on this client)${pend.by ? `, through a code '${pend.by}' opened` : ''}` });
     log(`enrolled '${cl.id}' passkey ${cred.id.slice(0, 12)}… from ${ip}`);
     const sess = mintSession(cl.id, 'register', scope.rp_id);
     return send(res, 200, { ok: true, client_id: cl.id, token: sess.token, expires_at: sess.expires_at });
@@ -4265,6 +4325,45 @@ async function api(req, res, url, ip) {
     sessions.delete(sha256(bearer)); persistSessions();
     log(`session for '${req.client.id}' ended from ${ip}`);
     return send(res, 200, { ok: true });
+  }
+
+  // ── "Connect a phone": a code for one more device, from inside the app ─────
+  // The answer to a POST carries a live enrolment code, which makes a LASTING device. So it is
+  // given to this computer's own app on local trust, or to an enrolled device that has just
+  // passed its passkey again with user verification: never to a session token alone, which
+  // would let a stolen session outlive itself. The second is how a PC reaches it whose browser
+  // is not local trust (the daemon inside a VM, relayed to the host's localhost). Never to a
+  // paired machine, whoever it says it acts for.
+  if (p === '/api/phone-pair') {
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot connect a device to this one' });
+    const by = req.localTrust ? null : req.client.id;
+    // The window, to whoever may know of it: local trust any, a device only the one it opened.
+    if (req.method === 'GET') {
+      const w = c.enroll && c.enroll.exp > now() && (!by || c.enroll.by === by) ? c.enroll : null;
+      const used = c.enroll_used_window && (!by || c.enroll_used_window.by === by) ? c.enroll_used_window.wid : null;
+      return send(res, 200, { ok: true, window: w ? { client: w.id, left: w.exp - now(), id: w.wid || '' } : null, used });
+    }
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+    if (by) {
+      // 428 and not 401: the session is good, and the app must not lock over this.
+      const a = headerAssertion(req, c);
+      const why = !a ? 'connecting a phone needs a fresh passkey assertion in X-Fleet-Assertion'
+        : a.error ? a.error
+        : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
+        : a.purpose !== 'phone-pair' ? 'that assertion was made for something else' : '';
+      if (why) {
+        auditAppend({ ts: now(), client: by, ip, verb: 'enroll_open', subject: '-', result: 'refused', output: why });
+        return send(res, 428, { ok: false, needs: 'passkey', text: why });
+      }
+    }
+    const at = phoneAt(c);
+    if (at.missing) return send(res, 200, { ok: true, missing: at.missing, text: MISSING[at.missing] });
+    const { code, exp } = openEnrolment(c, nextPhoneId(c), by);
+    const link = pairLink(at.address, code);
+    auditAppend({ ts: now(), client: req.client.id, ip, verb: 'enroll_open', subject: c.enroll.id, result: 'ran',
+                  confirmed: by ? 'passkey:phone-pair' : 'local', output: `'${req.client.id}' opened a code for '${c.enroll.id}' from Connect a phone` });
+    return send(res, 200, { ok: true, code, url: at.address.url, link, client: c.enroll.id, left: exp - now(), id: c.enroll.wid,
+      qr: qrMatrix(link).map(row => row.map(d => (d ? '1' : '0')).join('')) });
   }
 
   // ── paired hosts (PAIRED HOSTS, above) ────────────────────────────────────
@@ -5227,7 +5326,7 @@ function headerAssertion(req, c) {
   // confirmation: the token and the fingerprint have to be the same person.
   return r.error ? { error: r.error }
        : r.client.id !== req.client.id ? { error: 'that assertion belongs to another enrolled client' }
-       : { purpose: r.purpose };
+       : { purpose: r.purpose, uv: r.uv };
 }
 
 // ── TERMINAL: a real shell from the web client, inside the fleet's own tmux ─────
@@ -5780,6 +5879,7 @@ async function serve(argv) {
     ? `is tailscaled up, and signed in to the tailnet this config names? \`tailscale ip -4\` should list ${bind}; if the machine moved tailnets: fleet-serve init --bind "$(tailscale ip -4)" --rp-id <name>.ts.net`
     : `check what holds ${lit}:${port}, or re-run: fleet-serve init --bind <addr>`;
   const why = await tryConfigured();
+  configuredDown = !!why;
   if (!why) log(`fleet-serve ${VERSION} listening on ${lit}:${port} (${kind}${c.tls ? ', tls' : ''})`);
   log(`  config ${CONFIG} · audit ${AUDIT} · rp_id ${c.rp_id} · origins ${c.origins.join(' ')}`);
 
@@ -5811,7 +5911,7 @@ async function serve(argv) {
   const everyText = every >= 1000 ? `${Math.round(every / 1000)}s` : `${every}ms`;
   if (why) {
     log(`fleet-serve ${VERSION}: the tailnet listener is OFF — ${why}. ${fixHint}. Serving localhost only; retrying ${lit}:${port} every ${everyText}, and saying so only when it comes up.`);
-    keepTrying(async () => !(await tryConfigured()),
+    keepTrying(async () => !(configuredDown = !!(await tryConfigured())),
       (s) => `fleet-serve: the tailnet listener is UP — listening on ${lit}:${port} (${kind}${c.tls ? ', tls' : ''}), after ${s}s off`);
   }
   if (!localSrv && localPlan(b.addrs, c.rp_id).on)
@@ -5893,7 +5993,9 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
 
   fleet-serve [--bind ADDR] [--port N]     run the daemon
   fleet-serve init --bind ADDR [--port N] [--rp-id HOST] [--origin URL]
-  fleet-serve enroll <client-id> [--add]   open a one-time enrolment for a passkey
+  fleet-serve enroll <client-id> [--add] [--qr]
+                                           open a one-time enrolment for a passkey; a terminal
+                                           gets a QR a phone's camera opens (--qr: a pipe too)
   fleet-serve clients                      who is enrolled, and who is revoked
   fleet-serve revoke <client-id>           kill a client's token and its live sessions
   fleet-serve audit [-n N] [--verify]      the append-only log of every mutation
@@ -6005,10 +6107,18 @@ async function main() {
       process.exitCode = 1; return;
     }
     if (!existing && argv.includes('--add')) { console.error(`fleet-serve: no client '${id}' to add a passkey to`); process.exitCode = 1; return; }
-    const code = enrolCode();
-    c.enroll = { id, code_sha256: sha256(normCode(code)), exp: now() + (c.enroll_ttl || 900) };
-    saveConfig(c);
+    const { code } = openEnrolment(c, id);
     console.log(`enrolment open for '${id}' — ${Math.round((c.enroll_ttl || 900) / 60)} minutes, one use.`);
+    // The QR, above the code. A picture made of colour escapes is for a terminal: a pipe gets
+    // the words alone unless it asks (--qr). Unlike the daemon, this process cannot know
+    // whether the listener is up.
+    if (process.stdout.isTTY || argv.includes('--qr')) {
+      const at = phoneAt(c);
+      const qr = at.address ? terminalQr(pairLink(at.address, code)) : null;
+      if (at.missing) console.log(`\nNo QR: ${MISSING[at.missing]}.`);
+      else if (process.stdout.columns && process.stdout.columns < qr.width) console.log(`\nNo QR: this window is ${process.stdout.columns} columns wide and it needs ${qr.width}.`);
+      else console.log(`\n${qr.text}\nScan it with the phone's camera, or type the code.`);
+    }
     console.log(`\n    code:  ${code}\n`);
     console.log(`Open ${(c.origins || ['(no origin configured)'])[0]} on the phone and enter it.`);
     // The same window serves the Mac's own door; the passkey it makes is a localhost one.
@@ -6025,7 +6135,7 @@ async function main() {
     if (!c.clients.length) { console.log('(no clients enrolled)'); return; }
     console.log(`${'CLIENT'.padEnd(18)} ${'STATE'.padEnd(9)} ${'PASSKEYS'.padEnd(9)} CREATED`);
     for (const x of c.clients)
-      console.log(`${x.id.padEnd(18)} ${(x.revoked ? 'revoked' : 'active').padEnd(9)} ${String((x.creds || []).length).padEnd(9)} ${new Date((x.created || 0) * 1000).toISOString().slice(0, 16).replace('T', ' ')}`);
+      console.log(`${x.id.padEnd(18)} ${(x.revoked ? 'revoked' : 'active').padEnd(9)} ${String((x.creds || []).length).padEnd(9)} ${new Date((x.created || 0) * 1000).toISOString().slice(0, 16).replace('T', ' ')}${x.added_by ? `  added by ${x.added_by}` : ''}`);
     if (c.enroll && c.enroll.exp > now()) console.log(`\nenrolment open for '${c.enroll.id}' (${c.enroll.exp - now()}s left)`);
     return;
   }
@@ -6054,6 +6164,9 @@ async function main() {
     // AND THE KEY ITS LAST LIST IS SEALED WITH (/api/list-key). The lost phone's copy is then noise
     // for good, even if this id is enrolled again on another device.
     delete x.list_key;
+    // AND A CODE IT OPENED from Connect a phone: still open, it would enrol the lost device's
+    // successor for the rest of its 15 minutes.
+    if (c.enroll && c.enroll.by === id) c.enroll = null;
     saveConfig(c);
     const gone = dropPersistedSessions(id);
     auditAppend({ ts: now(), client: id, ip: 'cli', verb: 'revoke', subject: id, result: 'ran', output: 'token and passkeys removed' });
