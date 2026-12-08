@@ -15,6 +15,8 @@ name: installer-windows
 #   - every screen of the setup window, drawn to a PNG, and failed if its text does not fit
 #     (test/screens.ps1);
 #   - which launches show a window and which do not (test/hidden-task-check.ps1);
+#   - whether a link with a code in its fragment reaches a browser whole when it is opened the way
+#     setup opens it (test/open-link-check.ps1);
 #   - the .exe installed silently, its files and its Apps entry checked, the installed engine
 #     loaded from where the .exe put it, then uninstalled, and all of it checked gone.
 #
@@ -134,6 +136,9 @@ jobs:
       - name: Which launches show a window (hidden-task-check.ps1)
         run: installer\windows\test\hidden-task-check.ps1 -Out "$env:RUNNER_TEMP\measurements"
 
+      - name: A pair link, opened as setup opens it, arrives whole (open-link-check.ps1)
+        run: installer\windows\test\open-link-check.ps1 -Out "$env:RUNNER_TEMP\measurements"
+
       # Inno Setup, pinned like everything the installer downloads (pins.json, "build").
       - name: Install Inno Setup, pinned
         run: |
@@ -148,9 +153,10 @@ jobs:
           if ($got -ne $inno.sha256) { throw "Inno Setup $($inno.version): got SHA-256 '$got', pinned $($inno.sha256)" }
           $p = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Inno Setup's installer exited $($p.ExitCode)" }
-          # ISCC.exe carries no product version (it reads 0.0.0.0), so the version is asked of its
-          # file version and of what Inno Setup's own installer recorded for its uninstall entry.
-          # The SHA-256 above is what says which installer ran; this says it put that version here.
+          # ISCC.exe reads 0.0.0.0 for its file version and its product version alike, so what says
+          # the version is what Inno Setup's own installer recorded for its uninstall entry (the file
+          # version is accepted too, should a later one carry it). The SHA-256 above is what proves
+          # which installer ran; this only says it put that version here.
           $vi = (Get-Item "$env:RUNNER_TEMP\inno\ISCC.exe").VersionInfo
           $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1' -ErrorAction SilentlyContinue
           $recorded = ''; if ($reg) { $recorded = [string]$reg.DisplayVersion }
@@ -165,6 +171,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
           $exe = Get-ChildItem installer\windows\output\*.exe | Select-Object -First 1
           "{0}: {1:N0} bytes, SHA-256 {2}" -f $exe.Name, $exe.Length, (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          # The icon Windows shows for the .exe, beside the screens, to be looked at.
+          Add-Type -AssemblyName System.Drawing
+          [Drawing.Icon]::ExtractAssociatedIcon($exe.FullName).ToBitmap().Save("$env:RUNNER_TEMP\screens\exe-icon.png", [Drawing.Imaging.ImageFormat]::Png)
           "exe=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
           "name=$($exe.BaseName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
 

@@ -38,6 +38,7 @@ const F = {
   keepalive: 'installer/windows/setup/linux/keepalive',
   pairQr: 'installer/windows/setup/linux/pair-qr.mjs',
   engineCheck: 'installer/windows/test/engine-check.ps1',
+  openLink: 'installer/windows/test/open-link-check.ps1',
   screens: 'installer/windows/test/screens.ps1',
   hidden: 'installer/windows/test/hidden-task-check.ps1',
   pinsCheck: 'installer/windows/test/pins-check.ps1',
@@ -93,7 +94,7 @@ try {
 
   // ── ASCII, and what the .exe carries ─────────────────────────────────────────────────────────
   const nonAscii = [];
-  for (const f of [F.engine, F.run, F.ui, F.uninstall, F.iss, F.engineCheck, F.screens, F.hidden, F.pinsCheck]) {
+  for (const f of [F.engine, F.run, F.ui, F.uninstall, F.iss, F.engineCheck, F.screens, F.hidden, F.pinsCheck, F.openLink]) {
     const b = fs.readFileSync(abs(f));
     if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) nonAscii.push(`${path.basename(f)}: BOM`);
     const i = b.findIndex((c) => c > 0x7e || (c < 0x20 && c !== 0x0a && c !== 0x0d && c !== 0x09));
@@ -102,11 +103,15 @@ try {
   row('the PowerShell and the .iss are plain ASCII, as Windows PowerShell 5.1 reads them', '', nonAscii.join('; '));
   const uiCode = read(F.ui).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   row('Ui.ps1 makes no closures (a GetNewClosure block cannot see the window\'s functions)', '0', (uiCode.match(/GetNewClosure/g) || []).length);
+  // The window's buttons are not run here (WinForms): that both go through Get-ReopenUrl is read.
+  row('both "Open ghostfleet" buttons ask whether the code can still be used', '2 asking, 0 direct',
+    `${(uiCode.match(/Open-PcPage [$(]/g) || []).length} asking, ${(uiCode.match(/Open-InBrowser[^\n]*(PcLink|OpenLink)/g) || []).length} direct`);
   const iss = read(F.iss);
   const shipped = [...iss.matchAll(/^Source:\s*"(?:\{#Payload\}\\)?(setup\\[^"]+|pins\.json)"/gm)].map((m) => m[1].replace(/\\/g, '/')).sort();
   const onDisk = ['pins.json', ...fs.readdirSync(abs('installer/windows/setup')).filter((n) => /\.(ps1|psm1)$/.test(n)).map((n) => `setup/${n}`),
     ...fs.readdirSync(abs('installer/windows/setup/linux')).map((n) => `setup/linux/${n}`)].sort();
   row('the .exe carries every file of setup/, and names none that is not there', onDisk.join(','), shipped.join(','));
+  row('the .exe has ghostfleet\'s icon, the payload\'s icon.ico', '{#Payload}\\icon.ico', (iss.match(/^SetupIconFile=(.*?)\r?$/m) || [])[1] || 'none');
   const attr = spawnSync('git', ['-C', ROOT, 'check-attr', 'eol', '--', F.root, F.user, F.keepalive], { encoding: 'utf8' });
   if (attr.status === 0) row('.gitattributes keeps the Linux scripts LF on a Windows checkout', 'lf,lf,lf', attr.stdout.trim().split('\n').map((l) => l.split(': ').pop()).join(','));
   else skipRow('.gitattributes keeps the Linux scripts LF on a Windows checkout', `git not available on this checkout: ${one(attr.stderr).slice(0, 120)}`);
@@ -282,6 +287,12 @@ try {
     const { qrMatrix } = await import(path.join(ROOT, 'lib/qr.mjs'));
     const same = JSON.stringify(qrMatrix(want).map((r) => r.map((d) => (d ? '1' : '0')).join(''))) === JSON.stringify(got.j.rows);
     row('pair-qr.mjs: its rows are qrMatrix() of that link, the right way round', 'yes', yes(same));
+    const linkFor = (url) => {
+      const r = spawnSync(process.execPath, [abs(F.pairQr), abs('lib'), local, 'K7QX2-M9PLR', url], { encoding: 'utf8' });
+      return r.stdout.trim() || `${r.status} ${r.stderr}`;
+    };
+    const atLocal = JSON.stringify({ link: pairLink({ url: 'http://localhost:8787' }, 'K7QX2-M9PLR') });
+    row('pair-qr.mjs with an address: pairLink() for it and the code, and no rows', atLocal, linkFor('http://localhost:8787'));
     const none = qr(local);
     row('pair-qr.mjs: no https name a phone can open: no QR, and fleet-serve\'s reason', '3/name', `${none.status}/${none.j.missing}`);
     row('pair-qr.mjs: not a one-time code: refused', '2', qr(cfg, 'K7QX2;rm').status);
@@ -297,6 +308,11 @@ try {
     let link = ''; try { link = JSON.parse(via.stdout).link; } catch { link = `${via.status} ${via.stderr}`; }
     row('gf-user pair-qr: runs pair-qr.mjs on the installed runtime and fleet-serve\'s config', want, link);
     row('gf-user pair-qr: a code that is not one is refused before node runs', '2 gf-user', err(user('pair-qr', 'K7QX2;rm')));
+    const pl = user('pair-link', 'K7QX2-M9PLR', 'http://localhost:8787');
+    row('gf-user pair-link: the installed runtime\'s pairLink() for the address setup names', atLocal, pl.stdout.trim() || `${pl.status} ${pl.stderr}`);
+    const bad = user('pair-link', 'K7QX2;rm', 'http://localhost:8787');
+    row('gf-user pair-link: a code that is not one is refused, and not quoted back', '2 false', `${bad.status} ${String(bad.stderr).includes('K7QX2')}`);
+    row('gf-user pair-link: an address that is not one is refused', '2 gf-user', err(user('pair-link', 'K7QX2-M9PLR', 'http://localhost:8787/#x y')));
     fs.unlinkSync(node);
   }
 

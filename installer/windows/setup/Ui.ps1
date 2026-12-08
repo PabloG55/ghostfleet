@@ -365,12 +365,15 @@ function Add-Code($Result, [int]$Indent) {
   $t.Multiline = $true; $t.Height = S 90
 }
 # The wait between this PC's code and the phone's, after Yes (Invoke-Finish): $Pc is
-# @{ Code; Printed } for this PC, whose browser setup has just opened at the tailnet address.
+# @{ Code; Printed; Linked } for this PC, whose browser setup has just opened at the tailnet
+# address; Linked when the link it opened carries the code (Get-PairLink).
 function Show-PcWaiting($Pc, [scriptblock]$OnOpenAgain, [scriptblock]$OnSkip) {
   Clear-Screen
   [void](Add-Title 'ghostfleet is ready')
   [void](Add-Label 'On this PC' $script:F.Strong $script:T.White 4)
-  [void](Add-Label 'Your browser has opened ghostfleet. Enter this code there, then make a passkey with Windows Hello (your PIN, face or fingerprint):' -After 8)
+  $say = 'Your browser has opened ghostfleet. Enter this code there, then make a passkey with Windows Hello (your PIN, face or fingerprint):'
+  if ($Pc.Linked) { $say = 'Your browser has opened ghostfleet, and should already be asking for Windows Hello (your PIN, face or fingerprint). If it asks for a code instead, enter this one:' }
+  [void](Add-Label $say -After 8)
   Add-Code $Pc 0
   $script:WaitText = 'Waiting for Windows Hello on this PC'
   $script:WaitLabel = Add-Label ($script:WaitText + '...') $script:F.Small $script:T.Dim 22
@@ -430,7 +433,7 @@ function Add-QrRow($Rows, [int]$Quiet, [scriptblock]$Fill) {
   $script:Body.Controls.Add($row)
   $script:QrPicture = $pic
 }
-# Result: @{ Mode = phone|local; Url; Code; Printed; PcState; QrQuiet; QrRows } from
+# Result: @{ Mode = phone|local; Url; Code; Printed; Linked; PcState; QrQuiet; QrRows } from
 # Invoke-Finish. PcState, after Yes: made or had (this PC signs in at the tailnet address),
 # skipped, or expired. QrRows, when there are any, are the phone's pairing QR for Code.
 function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
@@ -466,7 +469,9 @@ function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
     [void](Add-BarButton 'Copy address' $OnSecondary)
   } else {
     [void](Add-Title 'ghostfleet is ready on this PC')
-    [void](Add-Label 'Your browser has opened ghostfleet. When it asks, enter this code to make a passkey for this PC:' -After 8)
+    $say = 'Your browser has opened ghostfleet. When it asks, enter this code to make a passkey for this PC:'
+    if ($Result.Linked) { $say = 'Your browser has opened ghostfleet, and should already be asking for Windows Hello (your PIN, face or fingerprint) to make a passkey for this PC. If it asks for a code instead, enter this one:' }
+    [void](Add-Label $say -After 8)
     Add-Code $Result 0
     [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim -After 20)
     [void](Add-Label ($back + ' To use it from your phone later, run this installer again: it offers just the phone step.'))
@@ -505,6 +510,14 @@ function Save-LogToDesktop($Button) {
   }
 }
 function Open-InBrowser([string]$Url) { if ($Url) { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"{0}"' -f $Url) } }
+# This PC's page again, from a button: with the code only while it can still be used
+# (Get-ReopenUrl). If that cannot be asked, what setup opened.
+function Open-PcPage([string]$Url, [string]$Link) {
+  $to = $Link
+  try { $script:Ctx.State = Read-SetupState $script:Ctx; $to = Get-ReopenUrl $script:Ctx $Url $Link }
+  catch { Write-UiLog "reopen: $($_.Exception.Message)" }
+  Open-InBrowser $to
+}
 
 function Start-Phase([string]$Phase) {
   $script:Phase = $Phase
@@ -542,7 +555,7 @@ function Read-NewEvents {
     $script:EventsPos += ($last + 1)
     $text = (New-Object Text.UTF8Encoding $false).GetString($buf, 0, $last + 1)
     foreach ($line in ($text -split "`n")) {
-      if ($line.Trim()) { try { [void]$out.Add(($line | ConvertFrom-Json)) } catch { Write-UiLog "unreadable event: $line" } }
+      if ($line.Trim()) { try { [void]$out.Add(($line | ConvertFrom-Json)) } catch { Write-UiLog "unreadable event, $($line.Length) characters" } }
     }
   } finally { $fs.Close() }
   return ,$out
@@ -581,7 +594,9 @@ function On-Event($e) {
     'pc-code' {
       $script:PcUrl = [string](Get-Field $e 'url')
       Write-UiLog "this PC's code is on screen; waiting for its passkey at $($script:PcUrl)"
-      Show-PcWaiting @{ Code = [string](Get-Field $e 'code'); Printed = [string](Get-Field $e 'printed') } { Open-InBrowser $script:PcUrl } { Skip-PcPasskey }
+      # What setup opened, to open again: it may carry the code, so it is never logged.
+      $script:PcLink = [string](Get-Field $e 'link')
+      Show-PcWaiting @{ Code = [string](Get-Field $e 'code'); Printed = [string](Get-Field $e 'printed'); Linked = [bool](Get-Field $e 'linked') } { Open-PcPage $script:PcUrl $script:PcLink } { Skip-PcPasskey }
     }
     'wait' {
       $script:WaitUrl = [string](Get-Field $e 'url')
@@ -631,7 +646,7 @@ function On-Result($r) {
         default {
           $script:Final = $r
           $sec = { param($b) [Windows.Forms.Clipboard]::SetText([string]$script:Final.Url); $b.Text = 'Copied ' + [string][char]0x2713 }
-          if ($r.Mode -ne 'phone') { $sec = { Open-InBrowser ([string]$script:Final.Url) } }
+          if ($r.Mode -ne 'phone') { $sec = { Open-PcPage ([string]$script:Final.Url) ([string]$script:Final.OpenLink) } }
           Show-Done $r { $script:Form.Close() } $sec
         }
       }

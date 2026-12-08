@@ -100,10 +100,12 @@ Expected:
 
 - The window says **Finishing**, then **ghostfleet is ready on this PC**, with a code in big letters
   (two groups of five letters and numbers, like `K7QX2-M9PLR`).
-- Your web browser opens by itself at **localhost:8787**, showing ghostfleet.
-- In the browser, enter the code when it asks. Windows then asks to make a **passkey** (Windows
-  Hello: your PIN, face or fingerprint). Allow it. Write down every box Windows or the browser
-  showed.
+- Your web browser opens by itself at **localhost:8787**, showing ghostfleet, and Windows asks to
+  make a **passkey** (Windows Hello: your PIN, face or fingerprint) **without you typing or
+  clicking anything**. Allow it. Write down every box Windows or the browser showed, whether the
+  passkey box came by itself, and what the address bar says (nothing should follow the 8787).
+- If the page asks for a code instead, enter the one from the window. If it shows a button
+  instead of the passkey box, click it. Write down which happened.
 - ghostfleet opens in the browser.
 - A **ghostfleet** shortcut is now on the desktop, and in Start (click Start, then **All**, and
   look under **G**). That is how you come back to ghostfleet on this PC; the window says so too.
@@ -162,8 +164,9 @@ window says **ghostfleet is ready**: under **On this PC**, a code in big letters
 Windows Hello on this PC...**; under **Your phone**, *Its code appears here once this PC has its
 passkey.* Photograph it.
 
-1. In the browser, enter the code from the window, and let Windows make a passkey (Windows Hello,
-   as in step 3). Write down every box Windows or the browser showed.
+1. The browser should already be asking for a passkey (Windows Hello, as in step 3), with nothing
+   typed: allow it. If it asks for a code instead, enter the one from the window. Write down which
+   happened, and every box Windows or the browser showed.
 
 Expected:
 

@@ -10,7 +10,7 @@
 ; Built by .github/workflows/installer-windows.yml:
 ;   ISCC.exe /DAppVersion=0.7.0 /DCommit=<40 hex> /DPayload=<dir> ghostfleet.iss
 ; <dir> holds ghostfleet.tgz (npm pack of this commit, phone client built), build.json, icon.png and icon.ico
-; (installer/windows/png-to-ico.mjs makes the .ico from the same PNG, for the shortcuts).
+; (installer/windows/png-to-ico.mjs makes the .ico from the same PNG, for the .exe and the shortcuts).
 ; ASCII only, like the PowerShell.
 
 #ifndef AppVersion
@@ -58,6 +58,8 @@ OutputBaseFilename=ghostfleet-setup-{#AppVersion}-{#Short}
 Compression=lzma2/max
 SolidCompression=yes
 UninstallDisplayName=ghostfleet
+; The .exe's own icon, in Downloads and on the UAC prompt.
+SetupIconFile={#Payload}\icon.ico
 
 [Files]
 Source: "setup\Engine.psm1";     DestDir: "{app}\setup"; Flags: ignoreversion

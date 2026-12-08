@@ -155,6 +155,16 @@ cmd_pair_qr() {
   exec node "$(dirname "$0")/pair-qr.mjs" "$FLEET_HOME/lib" "$CONFIG" "$code"
 }
 
+# The link setup opens this PC's own browser at: the address it names, with this PC's code in the
+# fragment, built by the installed runtime's pairLink() (pair-qr.mjs). One line of JSON.
+cmd_pair_link() {
+  local code="${1:-}" url="${2:-}"
+  printf '%s' "$code" | grep -Eq '^[A-Z0-9]{5}-?[A-Z0-9]{5}$' || die "not a one-time code"
+  printf '%s' "$url" | grep -Eq '^https?://[a-z0-9.-]+(:[0-9]{1,5})?$' || die "not an address: '$url'"
+  [ -f "$FLEET_HOME/lib/pair-qr.mjs" ] || die "this ghostfleet has no lib/pair-qr.mjs"
+  exec node "$(dirname "$0")/pair-qr.mjs" "$FLEET_HOME/lib" "$CONFIG" "$code" "$url"
+}
+
 # ── leaving ───────────────────────────────────────────────────────────────────────────────────
 # What the uninstaller takes out as this user: ghostfleet's runtime and the commands that point
 # into it, and every place install.sh wired it into Claude Code. Claude Code stays, so it must not
@@ -213,6 +223,7 @@ case "$cmd" in
   enroll)         cmd_enroll "$@" ;;
   has-passkey)    cmd_has_passkey "$@" ;;
   pair-qr)        cmd_pair_qr "$@" ;;
+  pair-link)      cmd_pair_link "$@" ;;
   remove)         cmd_remove "$@" ;;
-  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|has-passkey <id> <rp_id>|pair-qr <code>|remove" ;;
+  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|has-passkey <id> <rp_id>|pair-qr <code>|pair-link <code> <address>|remove" ;;
 esac

@@ -819,6 +819,35 @@ function Test-PcPasskey($Ctx, [string]$RpId) {
   if ($r.Code -gt 1) { Write-SetupLog $Ctx "has-passkey: code $($r.Code) $($r.Err.Trim())" }
   return ($r.Code -eq 0)
 }
+# A one-time code must not reach the log, which the person sends: the code, with and without its
+# dash, and anything after a '#' (a pair link's fragment) are taken out of text before it is logged.
+function Hide-Code([string]$Text, [string]$Code) {
+  $t = $Text -replace '#\S*', '#...'
+  if ($Code) { foreach ($c in @($Code, ($Code -replace '-', ''))) { $t = $t -ireplace [regex]::Escape($c), '...' } }
+  return $t
+}
+# What this PC's own browser is opened at: the address with this PC's code in its fragment, which
+# the page reads, takes out of its history and goes straight to the passkey with, as the phone does
+# from its QR. The installed ghostfleet's pairLink() builds it (gf-user.sh pair-link). When it
+# cannot, the bare address, and the code on the screen is typed: never a reason to fail.
+function Get-PairLink($Ctx, [string]$Code, [string]$Url) {
+  if (-not $Code) { return $Url }
+  $r = Invoke-UserScript $Ctx @('pair-link', $Code, $Url) 60
+  $q = $null
+  try { $q = $r.Out.Trim() | ConvertFrom-Json } catch {}
+  if ($r.Code -eq 0 -and $q -and (Test-Prop $q 'link') -and ([string]$q.link).StartsWith("$Url/#")) { return [string]$q.link }
+  Write-SetupLog $Ctx ('no pair link, opening {0} without the code: code {1} {2}' -f $Url, $r.Code, (Hide-Code ($r.Err + ' ' + $r.Out).Trim() $Code))
+  return $Url
+}
+# What the window's "Open ghostfleet" buttons open, asked at the click. The code is good once: after
+# this PC has made its passkey, the link would open a new tab (the session is the other tab's) on
+# the lock card, offering to pair with a spent code. So the pair link only while there is no
+# passkey for that address, and the bare address from then on.
+function Get-ReopenUrl($Ctx, [string]$Url, [string]$Link) {
+  if (-not $Link -or $Link -eq $Url) { return $Url }
+  if (Test-PcPasskey $Ctx ([uri]$Url).Host) { return $Url }
+  return $Link
+}
 # Mode 'local': one code, for this PC's own browser at localhost, which is opened for it.
 # Mode 'phone': two, one after the other. fleet-serve holds one open enrolment at a time, so this
 # PC goes FIRST: its browser is opened at the tailnet address with a code of its own, to make a
@@ -834,8 +863,9 @@ function Invoke-Finish {
     [void](Set-Shortcuts $Ctx $url)
     $e = Open-Enrolment $Ctx 'pc'
     Write-SetupLog $Ctx "finish local: enrolment open for 'pc' at $url"
-    & $Ctx.Sys.OpenUrl $url
-    return @{ Result = 'done'; Mode = 'local'; Url = $url; Code = $e.Code; Printed = $e.Printed }
+    $link = Get-PairLink $Ctx $e.Code $url
+    & $Ctx.Sys.OpenUrl $link
+    return @{ Result = 'done'; Mode = 'local'; Url = $url; Code = $e.Code; Printed = $e.Printed; OpenLink = $link; Linked = ($link -ne $url) }
   }
   $url = Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort
   [void](Set-Shortcuts $Ctx $url)
@@ -846,8 +876,9 @@ function Invoke-Finish {
     & $Ctx.Sys.Remove $Ctx.SkipPcPath
     $pc = Open-Enrolment $Ctx 'pc'
     Write-SetupLog $Ctx "finish phone: enrolment open for 'pc' at $url"
-    & $Ctx.Sys.OpenUrl $url
-    Send-SetupEvent $Ctx @{ t = 'pc-code'; url = $url; code = $pc.Code; printed = $pc.Printed }
+    $link = Get-PairLink $Ctx $pc.Code $url
+    & $Ctx.Sys.OpenUrl $link
+    Send-SetupEvent $Ctx @{ t = 'pc-code'; url = $url; code = $pc.Code; printed = $pc.Printed; link = $link; linked = ($link -ne $url) }
     $t0 = & $Ctx.Sys.Now
     $pcState = 'expired'
     while ((((& $Ctx.Sys.Now) - $t0).TotalSeconds) -lt $script:EnrolWaitSec) {
@@ -880,7 +911,7 @@ function Get-PairQr($Ctx, [string]$Code, [string]$Url) {
   if ($r.Code -ne 0 -or -not $q) {
     $why = ($r.Err + ' ' + $r.Out).Trim()
     if ($q -and (Test-Prop $q 'why')) { $why = [string]$q.why }
-    Write-SetupLog $Ctx "no QR: code $($r.Code) $why"
+    Write-SetupLog $Ctx "no QR: code $($r.Code) $(Hide-Code $why $Code)"
     return $none
   }
   $rows = @($q.rows | ForEach-Object { [string]$_ })
@@ -953,7 +984,14 @@ function New-RealSys {
   param([string]$LogPath)
   $sys = @{}
   $sys.LogPath = $LogPath
-  $sys.Log = { param($line) [IO.File]::AppendAllText($LogPath, $line + "`r`n", (New-Object Text.UTF8Encoding $false)) }.GetNewClosure()
+  # The window and its worker write the same log, and a write that meets the other's is refused by
+  # Windows: tried again for two seconds, and then the line is lost rather than the step failed.
+  $sys.Log = {
+    param($line)
+    for ($i = 0; $i -lt 40; $i++) {
+      try { [IO.File]::AppendAllText($LogPath, $line + "`r`n", (New-Object Text.UTF8Encoding $false)); return } catch { Start-Sleep -Milliseconds 50 }
+    }
+  }.GetNewClosure()
   $sys.Now = { Get-Date }
   $sys.Sleep = { param($s) Start-Sleep -Seconds $s }
   $sys.ReadText = { param($p) if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { '' } }

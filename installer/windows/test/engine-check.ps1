@@ -17,6 +17,10 @@ Import-Module (Join-Path $PSScriptRoot '..\setup\Engine.psm1') -Force
 
 $script:Rows = New-Object Collections.ArrayList
 function Check([string]$Name, $Want, $Got) { [void]$script:Rows.Add(@($Name, [string]$Want, [string]$Got)) }
+# What the browser was opened at for ghostfleet itself (not Tailscale's pages), and the log lines
+# that carry a one-time code or a link with one: there must be none.
+function GfOpens { return (@($global:GfM.Opened | Where-Object { $_ -like 'http://localhost*' -or $_ -like "https://$Dns*" }) -join ' ') }
+function CodeInLog { return @($global:GfM.Log | Where-Object { $_ -match 'PCKEY|ABCDE-?23456|#pair=' }).Count }
 function Has($List, [string]$Pattern) { return [bool](@($List | Where-Object { $_ -like $Pattern }).Count) }
 function Count($List, [string]$Pattern) { return @($List | Where-Object { $_ -like $Pattern }).Count }
 # Where each ghostfleet shortcut points: 'start|desktop', each its URL= or 'none'.
@@ -99,6 +103,9 @@ function New-Machine {
     # address a phone can open), elsewhere (a link to another address), ragged (rows that are not
     # a square), thin (a quiet zone under 4).
     QrAsked = New-Object Collections.ArrayList; QrMode = 'ok'
+    # What gf-user.sh pair-link answers for this PC's browser: ok, fail (an error that quotes the
+    # code and the link), or elsewhere (a link to another address).
+    LinkMode = 'ok'
     Log = New-Object Collections.ArrayList
     Clock = [datetime]'2026-01-01T09:00:00'
   }
@@ -194,6 +201,12 @@ function global:GfScript([string]$Script, [string]$User, [string[]]$A) {
         return (GfR 0 ("enrolment open for '{0}' - 15 minutes, one use.`n`n    code:  {1}`n`nOpen https://example on the phone and enter it." -f $A[1], $code))
       }
       'has-passkey' { return (GfR ([int](-not $M.Passkeys.ContainsKey("$($A[1])@$($A[2])")))) }
+      'pair-link' {
+        $bare = $A[1] -replace '-', ''
+        if ($M.LinkMode -eq 'fail') { return (GfR 1 "$($A[2])/#pair=$bare" "gf-user: no link for $($A[1]) ($bare)") }
+        $at = $A[2]; if ($M.LinkMode -eq 'elsewhere') { $at = 'https://other-pc.example.ts.net' }
+        return (GfR 0 (@{ link = "$at/#pair=$bare" } | ConvertTo-Json -Compress))
+      }
       'pair-qr' {
         [void]$M.QrAsked.Add($A[1])
         $p = "$($M.User.serve)" -split ':'
@@ -552,6 +565,10 @@ try {
   Check 'yes: the QR comes as square rows of modules, with a quiet zone of 4' '21x21/4' ("$(@($f.QrRows).Count)x$(@($f.QrRows)[0].Length)/$($f.QrQuiet)")
   Check 'the shortcut carries ghostfleet''s icon' 'yes' $(if ([IO.File]::ReadAllText((GfPath "$Desktop\ghostfleet.url")).Contains("IconFile=$AppDir\setup\icon.ico")) { 'yes' } else { 'no' })
   Check 'the shortcuts already pointing there are not written again' 0 (Set-Shortcuts $c "https://$Dns")
+  Check 'yes: this PC''s browser is opened at the tailnet pair link for this PC''s code, not the phone''s' "https://$Dns/#pair=PCKEY77777" (GfOpens)
+  $ev = @($global:GfEvents | Where-Object { $_.t -eq 'pc-code' })[-1]
+  Check 'yes: the screen is told the address, and that the link opened carries the code' "https://$Dns|https://$Dns/#pair=PCKEY77777|True" ("$($ev.url)|$($ev.link)|$($ev.linked)")
+  Check 'yes: no code and no pair link in the log' 0 (CodeInLog)
   $opened = $M.Opened.Count
   $f = Invoke-Finish (New-Ctx) 'phone'
   Check 'a rerun after yes: this PC already has its passkey, so only the phone gets a code' 'pc,phone,phone/had' ("$($M.Enrolled -join ',')/$($f.PcState)")
@@ -645,7 +662,9 @@ try {
   $c = New-Ctx
   $c.State.Phone = 'not-now'; Save-SetupState $c
   $f = Invoke-Finish $c 'local'
-  Check 'not now: ghostfleet opens on this PC' 'http://localhost:8787' (@($M.Opened) -join ' ')
+  Check 'not now: this PC''s browser is opened at the localhost pair link' 'http://localhost:8787/#pair=PCKEY77777' (@($M.Opened) -join ' ')
+  Check 'not now: the screen has the address, and knows the link carried the code' 'http://localhost:8787|http://localhost:8787/#pair=PCKEY77777|True' ("$($f.Url)|$($f.OpenLink)|$($f.Linked)")
+  Check 'not now: no code and no pair link in the log' 0 (CodeInLog)
   Check 'not now: with a code for this PC''s own passkey' 'pc/PCKEY-77777' ("$($M.Enrolled -join ',')/$($f.Code)")
   Check 'not now: no QR is asked for, there is no phone to scan it' 0 $M.QrAsked.Count
   Check 'not now: nothing about Tailscale runs' 0 (Count $M.Calls 'tailscale*')
@@ -659,6 +678,55 @@ try {
   $f = Invoke-Finish $c 'phone'
   Check 'add your phone later: the shortcuts are rewritten to the tailnet address' "https://$Dns|https://$Dns" (ShortcutUrls)
   Check 'add your phone later: the localhost passkey does not count, this PC makes one at the tailnet address' 'pc,pc,phone/made' ("$($M.Enrolled -join ',')/$($f.PcState)")
+
+  # ---- "Open ghostfleet", pressed later ----------------------------------------------------------
+  # Not now, and the Yes wait's "Open ghostfleet again": the code only while it can still be used.
+  New-InstalledMachine
+  $M = $global:GfM; $M.Hello = $false
+  $c = New-Ctx
+  $f = Invoke-Finish $c 'local'
+  Check 'open again, not now, no passkey yet: the pair link' 'http://localhost:8787/#pair=PCKEY77777' (Get-ReopenUrl $c $f.Url $f.OpenLink)
+  $M.Passkeys['pc@localhost'] = $true
+  Check 'open again, not now, the passkey made: the bare address, not the used code' 'http://localhost:8787' (Get-ReopenUrl $c $f.Url $f.OpenLink)
+  Check 'open again: no code in the log' 0 (CodeInLog)
+  New-InstalledMachine
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'; $M.Hello = $false
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'phone')
+  $link = "https://$Dns/#pair=PCKEY77777"
+  $M.Passkeys['pc@localhost'] = $true
+  Check 'open again, yes, only a localhost passkey: the tailnet pair link' $link (Get-ReopenUrl $c "https://$Dns" $link)
+  $M.Passkeys["pc@$Dns"] = $true
+  Check 'open again, yes, the passkey there: the bare address, on 8443 too' "https://$Dns|https://${Dns}:8443" ((Get-ReopenUrl $c "https://$Dns" $link) + '|' + (Get-ReopenUrl $c "https://${Dns}:8443" "https://${Dns}:8443/#pair=PCKEY77777"))
+
+  # ---- this PC's link cannot be built ------------------------------------------------------------
+  foreach ($mode in @('fail', 'elsewhere')) {
+    New-InstalledMachine
+    $M = $global:GfM; $M.LinkMode = $mode
+    $f = Invoke-Finish (New-Ctx) 'local'
+    Check "pair link ${mode}: the bare address is opened, and the code is still on the screen" 'http://localhost:8787|False|PCKEY-77777' ("$(@($M.Opened) -join ' ')|$($f.Linked)|$($f.Code)")
+    $said = Has $M.Log '*no pair link, opening http://localhost:8787 without the code*'
+    Check "pair link ${mode}: the log says so, with no code in it" 'True/0' ("$said/$(CodeInLog)")
+  }
+
+  # ---- the log, written by two processes at once ------------------------------------------------
+  # The real machine's Log, on a real file that something else holds closed to writers.
+  $logFile = Join-Path $Tmp 'setup.log'
+  [IO.File]::WriteAllText($logFile, '')
+  $real = New-RealSys -LogPath $logFile
+  $held = [IO.File]::Open($logFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  # Let go from a thread pool thread a moment later, while Log is waiting on this one.
+  $later = New-Object Threading.CancellationTokenSource
+  [void]$later.Token.Register([Delegate]::CreateDelegate([Action], $held, 'Dispose'))
+  $later.CancelAfter(300)
+  $err = ''
+  try { & $real.Log 'written while the other held it' } catch { $err = 'threw' }
+  $held.Dispose()
+  Check 'the log: a line that meets another writer is tried again and written' '|written while the other held it' ("$err|$([IO.File]::ReadAllText($logFile).Trim())")
+  $held = [IO.File]::Open($logFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  $err = ''
+  try { & $real.Log 'never lands' } catch { $err = 'threw' }
+  $held.Dispose()
+  Check 'the log: a log that stays closed does not fail the step' '' $err
 
   # ---- leaving ----------------------------------------------------------------------------------
   New-InstalledMachine
