@@ -150,6 +150,12 @@ The machine dials `wss://<pilot-host>/relay/v1/machine` and keeps one WebSocket 
    is not disabled. The link is live. Anything else, or no answer within 10 seconds, closes the
    socket.
 
+An unknown id and a bad signature get the same answer on the wire, `unknown`, so a stranger
+cannot use the answer to learn which ids exist. The relay's own log keeps the real reason.
+`disabled` is said only after a signature that verifies: only the machine can learn it is
+disabled. A phone asking for an unknown, disabled or offline machine gets the same `offline`,
+and `last_seen` is given only for a machine that exists and is enabled.
+
 Joining is the same exchange with `join {v: 1, invite, link_pub, sig}` in place of `auth`. The
 relay checks the invite (stored as its sha256, one use, 24 hours). It stores `link_pub` under a
 new random 128-bit machine id with the invite's label, and answers with the id.
@@ -288,22 +294,29 @@ arrives after that belongs to a session that no longer exists.
 
 ### 6.2 Pairing: the QR
 
-`fleet-serve relay pair` opens a five-minute, one-use window and shows:
+`fleet-serve relay pair` opens a five-minute, one-use window and shows it as a QR (on a
+terminal, or with `--qr`) above the link it holds:
 
 ```
-https://<client-host>/#v=1&r=<pilot-host>/relay&m=<machine id>&k=<noise.key public, 43 chars>&c=<code, 22 chars>&n=vm
+https://<client-host>/#pair=<code, 26 chars>&v=1&r=<pilot-host>/relay&m=<machine id>&k=<noise.key public, 43 chars>&n=vm
 ```
 
+- The link is `lib/pair-qr.mjs`'s `pairLink`, as every pairing QR's is: an address of kind
+  `relay` whose url is the client's origin, the code under that module's own `pair` key, and the
+  rest as params beside it. `POST /api/relay/pair` returns the same link with the QR as rows of
+  `1` and `0`, as `/api/phone-pair` does.
 - `k` is what the phone pins. It changes only when the phone pairs again.
-- `c` is 128 random bits, good for one use and five minutes. Five failed attempts close the
-  window.
+- `pair` is 128 random bits, good for one use and five minutes. Five failed attempts close the
+  window. It is written in base32 (A-Z and 2-7), because `pairLink` keeps only the letters and
+  digits of a code and upper-cases them: base64url would lose its `-`, `_` and lower case, and
+  pair nothing.
 - Everything after `#` is a fragment, which the browser sends to no server: not to
   `<client-host>`, and not to the relay.
 
 The phone makes its device key (non-extractable), connects (§5.2), and runs `Noise_IKpsk2` with
-`k` as the machine's static key and a pre-shared key derived from `c`. The machine accepts this
-pattern only while a pairing window is open. The first record it can decrypt proves that the
-phone had `c`. It then stores the phone's public key as a device, and on the same session the
+`k` as the machine's static key and a pre-shared key derived from the code's 16 bytes. The
+machine accepts this pattern only while a pairing window is open. The first record it can
+decrypt proves that the phone had the code. It then stores the phone's public key as a device, and on the same session the
 phone creates its passkey (§8).
 
 Why:
@@ -336,7 +349,7 @@ The camera opens the QR in Safari, and on iOS Safari's storage is not the home-s
 relay QR follows its answer. The relay adds one constraint: the device key has to be made where
 it will be kept, so pairing must finish inside the installed app.
 
-**Holding the relay host:** it never sees the QR. Without `c` it cannot pair, and without the
+**Holding the relay host:** it never sees the QR. Without the code it cannot pair, and without the
 private half of `k` it cannot answer as the machine. It could put up a page at `<pilot-host>`
 that says "pair here". No real QR points there, and the bootstrap never sends anyone there.
 
@@ -350,7 +363,7 @@ Every later connection is `Noise_IK_25519_AESGCM_SHA256`:
 <- e, ee, se      48 bytes
 ```
 
-The prologue is `"ghostfleet-relay/1" ‖ machine id`, so both ends must agree on the protocol
+The prologue is `"ghostfleet-relay/1" ‖ 0x00 ‖ machine id`, so both ends must agree on the protocol
 version and on the machine, and a downgrade or a re-route fails the handshake. The phone's first
 message carries no payload: in IK that payload could be replayed, so nothing is allowed to depend
 on it. The machine looks up the decrypted device key among its paired phones, and an unknown key
@@ -394,9 +407,13 @@ a prompt reaches its session once.
 
 ### 6.5 Rotation
 
-- **`link.key`.** `fleet-serve relay rotate` makes a new one and enrols it over the live link,
-  signed by the old one. Phones notice nothing. Run it after a "took this machine's place" line
-  (§11).
+- **`link.key`.** `fleet-serve relay rotate` makes a new one and enrols it at the relay over a
+  short control connection of its own: that connection signs in with the old key, and the new
+  key signs the same challenge, so only someone who holds both can move the enrolment. A control
+  connection never replaces the live link, so the machine stays online throughout, and the live
+  link uses the new key from its next connection. Phones notice nothing. Run it after a "took
+  this machine's place" line (§11). `fleet-serve relay leave` tells the relay the same way; with
+  `--force` it leaves without telling the relay, for a relay that is gone.
 - **`noise.key`** does not expire. Because of forward secrecy (§6.3), an old key exposes no old
   session. It is replaced only by `fleet-serve relay rotate --identity`, which ends every
   pairing, and every phone pairs again by QR. It cannot be rotated in-band: "here is my new key",
@@ -546,11 +563,26 @@ The relay scope:
 - has its own `rp_id` and `origins` (`<client-host>`). The sessions it mints are good only there,
   as tailnet and localhost sessions are today;
 - never gets local trust;
-- refuses any request that carries `X-Fleet-*`, `X-Forwarded-*` or `Tailscale-*` headers. The
-  machine sets `Host` itself. The client's identity is the device key from the handshake, never a
-  header;
+- refuses any request that carries `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Via`,
+  `Tailscale-*` or `X-Fleet-*` headers, with one exception: `X-Fleet-Assertion`, the fresh
+  passkey assertion that a destructive verb carries (§8). It is a claim the machine checks on
+  its own against the relay scope, not a claim about the path. The machine sets `Host` and
+  `Origin` itself. The client's identity is the device key from the handshake, never a header;
+- answers 403 to the routes that a tunnel has no business with: the HTTP passkey ceremonies
+  (`/api/auth/register`, `/api/auth/assert`; in a tunnel the ceremony is the `pair`, `register`,
+  `auth` and `assert` records of §5.4, bound to the handshake hash), machine-to-machine pairing
+  (`/api/pair/accept`, and `/api/phone-pair` before it exists), `/api/voice/ask`, the Connect
+  app and its routes, and `/api/relay/*`;
+- takes a session token only if it was minted in a tunnel, for this device. A tailnet or
+  localhost token does not open a tunnel, and a tunnel token does not open the other listeners;
 - writes `via: relay` and the device into the audit log;
 - passes the same per-client limits as every other route.
+
+**The relay QR has the gate the Tailscale QR has** (Decisions, the review's rule): the desktop
+client shows it to a local-trust client, or to an enrolled client that has just passed a passkey
+assertion with user verification. A request that arrives through a tunnel is neither, so a
+phone cannot ask one machine for a QR. A machine-to-machine pairing peer is refused earlier
+still, by the pairing scope it is held to.
 
 **What this keeps from mobile.md §11.3.** Content is served unredacted because, under Tailscale,
 no adversary sees it in transit. Under the relay, that premise holds only while the relay cannot
@@ -579,7 +611,8 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 On the machine: more than 20 failed handshakes in a minute stops new streams for 60 seconds and
 writes one log line. Five failed pairing attempts close the pairing window.
 
-**What the relay logs.** One JSON line per event, kept for 14 days:
+**What the relay logs.** One JSON line per event, in a file per UTC day. A line is kept until it
+is 14 full days old, so 15 day files can exist at once:
 
 - `link_up` and `link_down`: the machine id, its label, the time, the reason, and how long the
   link was up;

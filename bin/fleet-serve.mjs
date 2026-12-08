@@ -74,6 +74,10 @@ import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWo
 import * as secrets from '../lib/secrets.mjs';
 import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
 import { qrMatrix } from '../lib/qr.mjs';
+import * as RS from '../lib/relay/state.mjs';
+import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
+import { defaultBackend as noiseBackend } from '../lib/relay/noise.mjs';
+import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
 
 const HOME = os.homedir();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -363,7 +367,12 @@ function enrolRefusal(c, code) {
 // writer: `enroll`, `revoke` and `pair` append from a terminal, and a session's fleet tools
 // append when they act on a paired machine (mcp/fleet-remote.mjs). Each of them computing
 // `prev` its own way is how an ordinary call would break the chain.
-function auditAppend(row) { return appendAudit(AUDIT, row); }
+// A row from a relay tunnel says so: its `ip` is `relay:<device>` (requestHandler), and the
+// columns below make that searchable without parsing the address.
+function auditAppend(row) {
+  if (typeof row.ip === 'string' && row.ip.startsWith('relay:')) row = { ...row, via: 'relay', device: row.ip.slice(6) };
+  return appendAudit(AUDIT, row);
+}
 export function auditVerify(file = AUDIT) { return verifyAudit(file); }
 
 // The inbox is TSV: <ts>\t<session>\t<event>\t<detail>, read by fleet-inbox with
@@ -488,7 +497,13 @@ function verifySig(jwk, alg, data, sig) {
 // were two.
 export const LOCAL_BIND = '127.0.0.1';
 export const LOCAL_RP = 'localhost';
-const scopeOf = (c, ls) => ls && ls.local
+//   THE THIRD LISTENER IS THE RELAY'S (docs/relay.md §9), and it is a listener in exactly this
+// sense: a tunnel stamps its own frozen identity on every request it carries, and nothing the
+// phone sends can change it. Its rp_id and origin are the bootstrap's host (relay.json's
+// client_origin), because that is the page the phone's passkey was made on. It is never local
+// trust, whatever the request looks like.
+const scopeOf = (c, ls) => ls && ls.relay ? relayScope()
+  : ls && ls.local
   ? { rp_id: LOCAL_RP, origins: [`http://${LOCAL_RP}:${ls.port}`], local: true }
   : { rp_id: c.rp_id, origins: c.origins || [], local: false };
 // What a credential or session was made on. Rows written before there were two listeners
@@ -503,7 +518,7 @@ function checkClientData(raw, c, expectType, ls) {
   if (!origins.includes(cd.origin)) return { error: `origin '${cd.origin}' is not in this listener's origins (${origins.join(', ') || 'none configured'})` };
   if (cd.crossOrigin === true) return { error: 'cross-origin assertion refused' };
   if (typeof cd.challenge !== 'string') return { error: 'no challenge in clientDataJSON' };
-  const ch = takeChallenge(cd.challenge, rp_id);
+  const ch = takeChallenge(cd.challenge, rp_id, ls?.relay ? ls.session : null);
   if (!ch) return { error: 'that challenge is not one this listener issued, or it has expired or already been used' };
   return { ch };
 }
@@ -564,19 +579,22 @@ function rateRoom(name, key, res) {
 }
 
 const CHALLENGE_TTL = 120;
-function newChallenge(rp) {
+// `session` is set for a challenge handed out inside a relay tunnel: the Noise handshake hash of
+// that one session. An assertion over that challenge is good in that session and refused in any
+// other, so one lifted out of a tunnel (a log, a crash report, a copied screen) opens nothing.
+function newChallenge(rp, session = null) {
   const challenge = rand(32);
-  challenges.set(challenge, { exp: now() + CHALLENGE_TTL, rp });
+  challenges.set(challenge, { exp: now() + CHALLENGE_TTL, rp, session });
   // A challenge is cheap and unauthenticated to ask for, so cap the table rather than
   // let anyone who can reach the port grow it without limit.
   if (challenges.size > 512) for (const k of challenges.keys()) { challenges.delete(k); if (challenges.size <= 256) break; }
   return challenge;
 }
-function takeChallenge(ch, rp) {
+function takeChallenge(ch, rp, session = null) {
   const c = challenges.get(ch);
   if (!c || c.exp <= now()) return null;
   challenges.delete(ch);                                  // single use, always
-  return c.rp === rp ? c : null;                          // ...and spent even when refused
+  return c.rp === rp && (c.session || null) === (session || null) ? c : null;   // ...and spent even when refused
 }
 
 // ONE TOKEN, and a passkey assertion is the only thing that mints it.
@@ -600,9 +618,11 @@ function takeChallenge(ch, rp) {
 // gone unused for fifteen minutes, which a thief using it never lets happen — and that is
 // exactly why revocation is immediate and does not wait for the window. There is no
 // absolute cap, by decision: an app in use should never ask for a face mid-sentence.
-function mintSession(clientId, purpose = 'open', rp_id = loadConfig().rp_id) {
+// `via: 'relay'` marks a token minted inside a tunnel: good only inside a tunnel of the device
+// that minted it (api() below), and never on the other listeners.
+function mintSession(clientId, purpose = 'open', rp_id = loadConfig().rp_id, via = null) {
   const c = loadConfig(), tok = rand(32), ttl = c.session_ttl || 900;
-  sessions.set(sha256(tok), { client: clientId, born: now(), exp: now() + ttl, purpose, rp_id });
+  sessions.set(sha256(tok), { client: clientId, born: now(), exp: now() + ttl, purpose, rp_id, ...(via ? { via } : {}) });
   persistSessions();                                      // a mint is worth a write NOW
   return { token: tok, ttl, expires_at: now() + ttl };
 }
@@ -672,7 +692,10 @@ function loadSessions() {
     const ok = /^[0-9a-f]{64}$/.test(k) && v && typeof v.client === 'string' &&
                Number.isFinite(v.exp) && Number.isFinite(v.born) && v.exp > t && sessionClientLive(v);
     if (ok) { sessions.set(k, { client: v.client, born: v.born, exp: v.exp, purpose: String(v.purpose || 'open'),
-                                ...(typeof v.rp_id === 'string' && v.rp_id ? { rp_id: v.rp_id } : {}) }); kept++; }
+                                ...(typeof v.rp_id === 'string' && v.rp_id ? { rp_id: v.rp_id } : {}),
+                                // A tunnel's token stays a tunnel's across a restart: dropping the
+                                // mark would make it one the other listeners could weigh.
+                                ...(v.via === 'relay' ? { via: 'relay' } : {}) }); kept++; }
     else dropped++;
   }
   if (dropped) persistSessions();
@@ -1591,6 +1614,8 @@ function allowedHosts(c, ls) {
   // page could not use a passkey anyway (an IP is never an rp_id), and above all not the
   // tailnet's names, which would let one socket stand in for the other.
   if (ls && ls.local) { h.add(`${LOCAL_RP}:${ls.port}`); return h; }
+  // A tunnel's requests carry the Host the machine wrote into them, the bootstrap's.
+  if (ls && ls.relay) { const r = relayScope(); if (r.host) h.add(r.host); return h; }
   for (const o of c.origins || []) { try { h.add(new URL(o).host); } catch {} }
   const port = listening?.port ?? c.port;
   for (const a of [c.bind, listening?.bind]) {
@@ -2686,6 +2711,8 @@ function verifyAssertion(body, c, ls) {
     if (typeof body[k] !== 'string' || !body[k]) return { error: `assertion is missing '${k}'` };
   const cl = clientByCredential(body.id);
   if (!cl) return { error: 'that credential is not enrolled here (or its client is revoked)' };
+  // Inside a tunnel, only the passkey of the device whose key opened it.
+  if (ls?.relay && cl.id !== ls.client) return { error: 'that passkey belongs to another device' };
   const cred = (cl.creds || []).find(x => x.id === body.id);
   if (!ALG_OK.has(cred.alg)) return { error: `credential algorithm ${cred.alg} is not supported` };
   const { rp_id } = scopeOf(c, ls);
@@ -2697,6 +2724,9 @@ function verifyAssertion(body, c, ls) {
   try { ad = parseAuthData(Buffer.from(body.authenticator_data, 'base64url')); } catch (e) { return { error: e.message }; }
   if (!sameSecret(ad.rpIdHash.toString('hex'), sha256(rp_id))) return { error: `authenticator signed for a different rpId than '${rp_id}'` };
   if (!ad.up) return { error: 'user-presence flag is not set — the authenticator was not touched' };
+  // Over the relay the passkey is the second factor beside the device key, and a touch alone
+  // proves only that somebody holds the phone (relay.md §7).
+  if (ls?.relay && !ad.uv) return { error: 'over the relay a passkey has to verify who is holding it (user verification)' };
   const data = Buffer.concat([Buffer.from(body.authenticator_data, 'base64url'),
                               crypto.createHash('sha256').update(clientData).digest()]);
   let ok = false;
@@ -2711,6 +2741,32 @@ function verifyAssertion(body, c, ls) {
     try { saveConfig(c); } catch (e) { log('warn: could not persist signature counter:', e.message); }
   }
   return { client: cl, purpose: typeof body.purpose === 'string' ? body.purpose.slice(0, 40) : '', uv: ad.uv };
+}
+
+// A new passkey, checked the same way wherever it arrives: the register route, and a relay
+// tunnel's `register` record (RELAY, below). Returns the credential row to store, or an error.
+function verifyRegistration(body, c, ls) {
+  for (const k of ['id', 'attestation', 'client_data'])
+    if (typeof body[k] !== 'string' || !body[k]) return { error: `registration is missing '${k}'` };
+  const { rp_id } = scopeOf(c, ls);
+  const clientData = Buffer.from(body.client_data, 'base64url');
+  const cd = checkClientData(clientData, c, 'webauthn.create', ls);
+  if (cd.error) return { error: cd.error };
+  let ad, key;
+  try {
+    const { value } = cborDecode(Buffer.from(body.attestation, 'base64url'));
+    const authData = value.get('authData');
+    if (!Buffer.isBuffer(authData)) return { error: 'attestationObject has no authData' };
+    ad = parseAuthData(authData);
+    if (!ad.at || !ad.cose) return { error: 'no attested credential data' };
+    key = coseToJwk(ad.cose);
+  } catch (e) { return { error: `attestation could not be parsed: ${e.message}` }; }
+  if (!sameSecret(ad.rpIdHash.toString('hex'), sha256(rp_id))) return { error: `credential was created for a different rpId than '${rp_id}'` };
+  if (!ad.up) return { error: 'user-presence flag is not set' };
+  if (ls?.relay && !ad.uv) return { error: 'over the relay a passkey has to verify who is holding it (user verification)' };
+  if (!ALG_OK.has(key.alg)) return { error: `algorithm ${key.alg} is not supported (ES256 or RS256)` };
+  if (b64u(ad.credId) !== body.id) return { error: "the credential id does not match the authenticator's own" };
+  return { cred: { id: b64u(ad.credId), jwk: key.jwk, alg: key.alg, counter: ad.signCount, created: now(), rp_id } };
 }
 
 // Resolving a project is the one place SCOPE and ROOT come from, so it is also the place
@@ -4115,6 +4171,13 @@ async function api(req, res, url, ip) {
     return CONNECT_APP.test(p) ? appSend(res, appFail(403, 'bad_request', `origin '${req.headers.origin}' is not configured for this listener`))
       : send(res, 403, { ok: false, text: `origin '${req.headers.origin}' is not configured for this listener` });
 
+  // WHAT A TUNNEL MAY NOT ASK FOR (relay.md §9). Signing in happens in the tunnel's own records,
+  // so the passkey routes that mint a token are not reachable through it; nor is anything that
+  // makes another lasting identity (a paired machine, a connected app, an enrolment code, a relay
+  // pairing), nor the routes whose bearer is not a passkey session at all.
+  if (scope.relay && relayRefused(p))
+    return send(res, 403, { ok: false, text: 'not through the relay — this is done on the machine itself' });
+
   if (p === '/api/auth/challenge') {
     if (!rateOk('challenge', ip, res)) return send(res, 429, { ok: false, text: 'rate limited' });
   } else if (OPEN.has(p)) {
@@ -4154,7 +4217,10 @@ async function api(req, res, url, ip) {
     // THE POINT OF §5, and the only place it can be made: a lock that gates the UI is
     // decoration. There is no long-lived secret that opens this — the token below exists
     // only because a passkey signed a challenge, and it dies after session_ttl unused.
-    const s = req.localTrust ? { cl: localClient, exp: now() + c.session_ttl } : liveSession(bearer, scope.rp_id);
+    let s = req.localTrust ? { cl: localClient, exp: now() + c.session_ttl } : liveSession(bearer, scope.rp_id);
+    // A tunnel's token is good in that device's tunnels and nowhere else, and no other token is
+    // good in a tunnel: the rp_id alone would not say so if two listeners ever shared a host.
+    if (s && !req.localTrust && (scope.relay ? s.via !== 'relay' || s.client !== req.ls.client : s.via === 'relay')) s = null;
     if (!s) return send(res, 401, { ok: false, text: 'no live session — assert a passkey at /api/auth (a token is only ever minted by one, and it expires once idle)', needs: 'passkey' });
     req.client = s.cl; req.session = s;
     // The slide, told to the client: web/api.js keeps its own copy of the expiry so it can
@@ -4233,6 +4299,13 @@ async function api(req, res, url, ip) {
     finally { if (body && typeof body === 'object') delete body.value; }
   }
 
+  if (p === '/api/auth/challenge' && scope.relay) {
+    // Inside a tunnel: for X-Fleet-Assertion on a verb. Bound to this session, and offering only
+    // this device's passkeys; who else is enrolled is none of the phone's business.
+    const cl = clientById(req.ls.client);
+    return send(res, 200, { challenge: newChallenge(scope.rp_id, req.ls.session), rp_id: scope.rp_id, ttl: CHALLENGE_TTL,
+      allow: (cl && !cl.revoked ? cl.creds || [] : []).map(y => ({ type: 'public-key', id: y.id })) });
+  }
   if (p === '/api/auth/challenge') {
     // GET, and unauthenticated: it is what a cold open asks for before it has anything.
     // Single-use and short-lived, so handing them out freely costs nothing.
@@ -4264,27 +4337,9 @@ async function api(req, res, url, ip) {
     // `check` asks only whether the code would be taken, before a phone spends Face ID on it.
     // The same gate and the same refusals as registering, and nothing is consumed or stored.
     if (body.check === true) return send(res, 200, { ok: true, client_id: pend.id });
-    for (const k of ['id', 'attestation', 'client_data'])
-      if (typeof body[k] !== 'string' || !body[k]) return send(res, 400, { ok: false, text: `registration is missing '${k}'` });
-    const clientData = Buffer.from(body.client_data, 'base64url');
-    const cd = checkClientData(clientData, c, 'webauthn.create', req.ls);
-    if (cd.error) return send(res, 400, { ok: false, text: cd.error });
-    let ad, key;
-    try {
-      const { value } = cborDecode(Buffer.from(body.attestation, 'base64url'));
-      const authData = value.get('authData');
-      if (!Buffer.isBuffer(authData)) return send(res, 400, { ok: false, text: 'attestationObject has no authData' });
-      ad = parseAuthData(authData);
-      if (!ad.at || !ad.cose) return send(res, 400, { ok: false, text: 'no attested credential data' });
-      key = coseToJwk(ad.cose);
-    } catch (e) { return send(res, 400, { ok: false, text: `attestation could not be parsed: ${e.message}` }); }
-    if (!sameSecret(ad.rpIdHash.toString('hex'), sha256(scope.rp_id))) return send(res, 400, { ok: false, text: `credential was created for a different rpId than '${scope.rp_id}'` });
-    if (!ad.up) return send(res, 400, { ok: false, text: 'user-presence flag is not set' });
-    if (!ALG_OK.has(key.alg)) return send(res, 400, { ok: false, text: `algorithm ${key.alg} is not supported (ES256 or RS256)` });
-    if (b64u(ad.credId) !== body.id) return send(res, 400, { ok: false, text: "the credential id does not match the authenticator's own" });
-
-    const cred = { id: b64u(ad.credId), jwk: key.jwk, alg: key.alg, counter: ad.signCount, created: now(), rp_id: scope.rp_id,
-                   ...(pend.by ? { added_by: pend.by } : {}) };
+    const v = verifyRegistration(body, c, req.ls);
+    if (v.error) return send(res, 400, { ok: false, text: v.error });
+    const cred = { ...v.cred, ...(pend.by ? { added_by: pend.by } : {}) };
     let cl = c.clients.find(x => x.id === pend.id);
     if (cl) {
       if ((cl.creds || []).some(x => x.id === cred.id)) return send(res, 409, { ok: false, text: 'that passkey is already enrolled' });
@@ -4364,6 +4419,40 @@ async function api(req, res, url, ip) {
                   confirmed: by ? 'passkey:phone-pair' : 'local', output: `'${req.client.id}' opened a code for '${c.enroll.id}' from Connect a phone` });
     return send(res, 200, { ok: true, code, url: at.address.url, link, client: c.enroll.id, left: exp - now(), id: c.enroll.wid,
       qr: qrMatrix(link).map(row => row.map(d => (d ? '1' : '0')).join('')) });
+  }
+
+  // ── the relay's QR, for the desktop client (RELAY, below) ──────────────────
+  // The answer carries a live pairing code, which makes a LASTING device. So the same gate as
+  // the one that opens an enrolment code: this computer's own client on local trust, or an
+  // enrolled device that has just passed its passkey again WITH user verification. Never a
+  // session token alone, which would let a stolen session outlive itself, and never a paired
+  // machine, whoever it says it acts for. On Windows the PC's browser is not local trust (the
+  // daemon runs in WSL), and the passkey is how it gets here.
+  if (p === '/api/relay/pair') {
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot pair a phone to this one' });
+    const by = req.localTrust ? null : req.client.id;
+    if (by) {
+      // 428 and not 401: the session is good, and the app must not lock over this.
+      const a = headerAssertion(req, c);
+      const why = !a ? 'pairing a phone needs a fresh passkey assertion in X-Fleet-Assertion'
+        : a.error ? a.error
+        : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
+        : a.purpose !== 'relay-pair' ? 'that assertion was made for something else' : '';
+      if (why) {
+        auditAppend({ ts: now(), client: by, ip, verb: 'relay_pair_open', subject: '-', result: 'refused', output: why });
+        return send(res, 428, { ok: false, needs: 'passkey', text: why });
+      }
+    }
+    const w = relayOpenPair(typeof body.name === 'string' ? body.name : '');
+    if (w.error) return send(res, 409, { ok: false, text: w.error });
+    auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_pair_open', subject: w.wid, result: 'ran',
+                  confirmed: by ? 'passkey:relay-pair' : 'local', output: `'${req.client.id}' opened a relay pairing window` });
+    // The QR as /api/phone-pair gives it: rows of '1' and '0', drawn by whatever shows it (the
+    // desktop sheet is phase 2b). A link too long for one says so instead of failing the window.
+    let qr = null, no_qr = '';
+    try { qr = qrMatrix(w.link).map(row => row.map(d => (d ? '1' : '0')).join('')); } catch (e) { no_qr = e.message; }
+    return send(res, 200, { ok: true, link: w.link, expires_at: w.exp, left: w.exp - now(), id: w.wid, ...(qr ? { qr } : { no_qr }) });
   }
 
   // ── paired hosts (PAIRED HOSTS, above) ────────────────────────────────────
@@ -5468,7 +5557,7 @@ async function termRoutes(p, req, res, body, c, ip) {
 // browser reports a refused WebSocket as nothing more than a close, so the status is for
 // the log and for the suite, which reads it.
 function termUpgrade(req, sock) {
-  const ip = (sock.remoteAddress || '').replace(/^::ffff:/, '');
+  const ip = req.ls?.relay ? `relay:${req.ls.device || 'pairing'}` : (sock.remoteAddress || '').replace(/^::ffff:/, '');
   let pathname = '';
   const refuse = (status, why) => {
     log(`${ip} WS ${pathname || '?'} -> ${status} (${why})`);
@@ -5480,6 +5569,7 @@ function termUpgrade(req, sock) {
   let url;
   try { url = new URL(req.url, 'http://x'); pathname = url.pathname; } catch { return refuse(400, 'bad request line'); }
   if (pathname !== '/api/term/ws') return refuse(404, 'no WebSocket here');
+  { const bad = relayHeaderRefused(req); if (bad) return refuse(400, `'${bad}' is not accepted through the relay`); }
   let c;
   try { c = loadConfig(); } catch (e) { return refuse(500, 'config unreadable'); }
   // THIS LISTENER'S Host and origins (scopeOf): the socket the upgrade arrived on stamped
@@ -5619,7 +5709,7 @@ let awakeHeld = false;
 let webPresent = false;
 
 function requestHandler(req, res) {
-  const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const ip = req.ls?.relay ? `relay:${req.ls.device || 'pairing'}` : (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   const t0 = Date.now();
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('referrer-policy', 'no-referrer');
@@ -5659,6 +5749,10 @@ function requestHandler(req, res) {
   let url;
   try { url = new URL(String(req.url || '').replace(CONNECT_SLASHES, '$1/$2'), 'http://x'); } catch { return send(res, 400, { ok: false, error: 'bad request line' }); }
   if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }).end('ok\n'); return; }
+  {
+    const bad = relayHeaderRefused(req);
+    if (bad) return send(res, 400, { ok: false, error: `'${bad}' is not accepted through the relay` });
+  }
 
   let c;
   try { c = loadConfig(); } catch (e) { log('config:', e.message); return send(res, 500, { ok: false, error: `config unreadable: ${e.message}` }); }
@@ -5670,6 +5764,7 @@ function requestHandler(req, res) {
   // base_url the token exchange gave it ends in /host/<key>). Both before the static files:
   // neither is one.
   const via = CONNECT_VIA.exec(url.pathname);
+  if ((url.pathname === '/connect' || via) && req.ls?.relay) return send(res, 403, { ok: false, error: 'not through the relay' });
   if (url.pathname === '/connect' || via) {
     const go = url.pathname === '/connect' ? connectPage(req, res, url, ip) : connectVia(req, res, url, ip, via[1], via[2]);
     go.catch((e) => { log('connect error:', e.stack || e.message); if (!res.headersSent) appSend(res, appFail(500, 'bad_request', 'internal error')); });
@@ -5955,6 +6050,14 @@ async function serve(argv) {
   armPushWatch();
   automations.start();
   armGhostKeeper();
+  // RELAY (above): a link while this machine has joined one, matched to relay.json every two
+  // seconds, so a join, a revoke or a leave typed in a terminal reaches it without a restart.
+  const relaySrv = relayServer();
+  relaySweepPending();
+  const relayTick = () => relayKeep(relaySrv).catch((e) => log(`relay: ${e.message}`));
+  await relayTick();
+  if (relayRun) log(`  relay: ${relayState().url} as ${relayState().label || relayState().machine} · ${relayState().devices.filter((d) => !d.pending).length} device(s)`);
+  setInterval(relayTick, Math.max(50, Number(process.env.GHOSTFLEET_RELAY_POLL_MS) || 2000)).unref();
   if (ledgerWhy) log(`  waiting on you: OFF — ${ledgerWhy}`);
   {
     const n = allSubs().length, pc = loadConfig().push;
@@ -5976,6 +6079,7 @@ async function serve(argv) {
     // An upgraded socket is no longer the server's to drain, so close() would wait on it
     // for the whole grace. Say goodbye to each terminal; the tabs stay open in tmux.
     for (const t of [...terms]) t.end(1001, 'fleet-serve is restarting — open the terminal again');
+    try { relayRun?.link.stop(); } catch {}
     log(`${sig} — draining, then stopping`);
     const live = [server, localSrv].filter(Boolean);
     let open = live.length;
@@ -5983,6 +6087,401 @@ async function serve(argv) {
     for (const srv of live) { srv.close(closed); srv.closeIdleConnections?.(); }
     setTimeout(() => { log('grace expired with a request still open — cutting it off'); process.exit(0); }, 15000).unref();
   });
+}
+
+// ── RELAY: the phone's way in from anywhere (docs/relay.md) ─────────────────
+// A third listener, and the only one that is not a socket. The machine keeps one outbound link
+// to a relay it joined; a phone's session arrives on it as a Noise tunnel that only this machine
+// and that phone can read, and each request inside it is parsed by node's own HTTP code from an
+// in-memory stream (lib/relay/machine.mjs). That stream carries the tunnel's frozen identity —
+// { relay, device, client, session } — and scopeOf, allowedHosts, localRequest and api() judge
+// it by that and by nothing the request says.
+//
+// What a tunnel is NOT: a connection from 127.0.0.1. It is never re-sent to the localhost
+// listener, because that listener hands local trust to a request shaped like a local browser,
+// and a forwarder would have given that trust to every paired phone.
+//
+// The state is relay/ beside serve.json (lib/relay/state.mjs). The CLI and this daemon both write
+// relay.json, under a lock; the daemon looks at it every two seconds, which is how a revoke or a
+// pairing window typed in a terminal reaches a running link.
+const RELAY_DIR = RS.relayDirFor(CONFIG);
+const RELAY_JSON = path.join(RELAY_DIR, 'relay.json');
+let relayCache = null, relayStampSeen = null;
+// The inode is in the stamp: every write is a rename, so a rewrite of the same size in the same
+// millisecond (a fail counter going from 1 to 2) is still a new file.
+const relayStamp = () => { try { const st = fs.statSync(RELAY_JSON); return `${st.ino}:${st.mtimeMs}:${st.size}`; } catch { return ''; } };
+function relayState() {
+  const st = relayStamp();
+  if (st !== relayStampSeen) {
+    try { relayCache = st ? RS.readRelay(RELAY_DIR) : null; }
+    catch (e) { log(`relay: ${e.message} — the relay is off until it is fixed`); relayCache = null; }
+    relayStampSeen = st;
+  }
+  return relayCache;
+}
+function relayUpdate(fn) { try { return RS.updateRelay(RELAY_DIR, fn); } finally { relayStampSeen = null; } }
+
+function relayScope() {
+  const r = relayState(), o = r ? RS.checkClientOrigin(r.client_origin) : null;
+  // No relay, or a client origin that does not parse: a scope nothing can match, so every
+  // passkey check and every Host check fails closed.
+  if (!o || o.error) return { rp_id: '\0no-relay', origins: [], host: '', local: false, relay: true };
+  return { rp_id: o.rp_id, origins: [o.value], host: o.host, local: false, relay: true };
+}
+
+const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair']);
+const relayRefused = (p) => RELAY_REFUSED.has(p) || p.startsWith('/api/connect/') || p.startsWith('/api/relay/') || CONNECT_APP.test(p);
+// Headers that claim something about the network path or about another identity. Through a
+// tunnel the device key says who is asking and the machine says from where, so a phone sending
+// one of these is either confused or trying it on, and is told no rather than ignored.
+// X-Fleet-Assertion is the one exception: it is a passkey assertion, checked on its own.
+const RELAY_BAD_HEADER = /^(?:x-fleet-|x-forwarded-|tailscale-|forwarded$|x-real-ip$|via$)/;
+function relayHeaderRefused(req) {
+  if (!req.ls?.relay) return null;
+  for (const h of Object.keys(req.headers)) if (RELAY_BAD_HEADER.test(h) && h !== 'x-fleet-assertion') return h;
+  return null;
+}
+
+// The pairing window: five minutes, one phone, five wrong tries (relay.md §6.2). The code itself
+// goes into the link and is not kept; only the key it makes is.
+function relayOpenPair(name = '') {
+  const code = RS.newPairCode(), wid = rand(9), exp = now() + RS.PAIR_TTL;
+  const r = relayUpdate((cur) => {
+    if (!cur) return { value: { error: 'this machine has not joined a relay — fleet-serve relay join <url> <invite> --client https://<client-host>' } };
+    if (!cur.identity) return { value: { error: `${RELAY_JSON} has no identity — run fleet-serve relay rotate --identity` } };
+    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid };
+    return { write: cur, value: cur };
+  });
+  if (r.error) return r;
+  const label = String(name || r.label || os.hostname().split('.')[0] || 'machine').replace(/[^\w .-]/g, '').slice(0, 32);
+  return { link: RS.pairLink({ client_origin: r.client_origin, url: r.url, machine: r.machine, pub: Buffer.from(r.identity, 'base64url'), code, name: label }),
+           exp, wid };
+}
+
+// A device's serve.json client: `relay-<device>`, with this listener's passkeys on it. Revoking it
+// is the ordinary revoke, so every place that already honours a revoke honours this one.
+const relayClientOf = (id) => `relay-${id}`;
+function relayDropDevice(id, why) {
+  const d = relayUpdate((cur) => {
+    const x = cur?.devices.find((y) => y.id === id);
+    if (!x) return { value: null };
+    cur.devices = cur.devices.filter((y) => y.id !== id);
+    return { write: cur, value: x };
+  });
+  const c = loadConfig(), cl = c.clients.find((x) => x.id === relayClientOf(id));
+  if (cl && !cl.revoked) { cl.revoked = true; cl.creds = []; cl.revoked_at = now(); delete cl.push; delete cl.list_key; saveConfig(c); }
+  const gone = cl ? dropPersistedSessions(cl.id) : 0;
+  for (const k of [...sessions.keys()]) if (sessions.get(k).client === relayClientOf(id)) sessions.delete(k);
+  relayRun?.link.closeDevice(id, 'revoked');
+  if (d || cl) auditAppend({ ts: now(), client: relayClientOf(id), ip: 'cli', verb: 'relay_revoke', subject: id, result: 'ran', output: why });
+  return { device: d, sessions: gone };
+}
+
+// The hooks the link calls (lib/relay/machine.mjs RelayLink). Each answer is read from the state
+// at the moment it is asked, so nothing the link holds can outlive a revoke.
+function relayHooks(server) {
+  const sc = () => relayScope();
+  const room = (ip) => rateRoom('auth', ip, { setHeader() {} });
+  const failed = (ip) => { rateBucket('auth', ip).b.n++; };
+  return {
+    server,
+    host() { const s = sc(); return { host: s.host, origin: s.origins[0] || '' }; },
+    status(snap) { RS.writeStatus(RELAY_DIR, snap); },
+    device(pub) {
+      const d = relayState()?.devices.find((x) => x.pub === pub && !x.pending);
+      const cl = d && clientById(d.client);
+      return d && cl && !cl.revoked ? { id: d.id, client: d.client } : null;
+    },
+    deviceLive(id) {
+      const d = relayState()?.devices.find((x) => x.id === id);
+      if (!d) return false;
+      if (d.pending) return true;                  // paired a moment ago, its passkey still to come
+      const cl = clientById(d.client);
+      return !!cl && !cl.revoked;
+    },
+    pairing() {
+      const w = relayState()?.pair;
+      return w && w.exp > now() && (w.fails || 0) < RS.PAIR_FAILS ? { psk: new Uint8Array(Buffer.from(w.psk, 'base64url')) } : null;
+    },
+    pairFailed() {
+      const closed = relayUpdate((cur) => {
+        if (!cur?.pair) return { value: false };
+        cur.pair.fails = (cur.pair.fails || 0) + 1;
+        const shut = cur.pair.fails >= RS.PAIR_FAILS;
+        if (shut) cur.pair = null;
+        return { write: cur, value: shut };
+      });
+      if (closed) {
+        log(`relay: ${RS.PAIR_FAILS} failed pairing attempts — the pairing window is closed`);
+        auditAppend({ ts: now(), client: '-', ip: 'relay:pairing', verb: 'relay_pair', subject: '-', result: 'refused', output: `${RS.PAIR_FAILS} failed attempts closed the window` });
+      }
+    },
+    // The first record of a pairing session. The code has already been proved (the record
+    // decrypted under keys it was mixed into); this spends the window and makes the device.
+    async pair(tun, h) {
+      const name = String(h.name || '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 40) || 'phone';
+      const id = rand(12);
+      const dev = relayUpdate((cur) => {
+        const w = cur?.pair;
+        if (!w || w.exp <= now() || (w.fails || 0) >= RS.PAIR_FAILS) return { value: null };
+        if (cur.devices.some((d) => d.pub === tun.pub)) { cur.pair = null; return { write: cur, value: null }; }
+        const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true };
+        cur.devices.push(d); cur.pair = null;
+        return { write: cur, value: d };
+      });
+      if (!dev) return { reply: { t: 'bye', reason: 'pair_closed' }, close: true };
+      const c = loadConfig();
+      c.clients = c.clients.filter((x) => x.id !== dev.client);
+      c.clients.push({ id: dev.client, created: now(), revoked: false, creds: [], relay: dev.id, name });
+      saveConfig(c);
+      tun.regTries = 0;
+      log(`relay: paired '${name}' as device ${dev.id} — waiting for its passkey`);
+      const s = sc();
+      return { device: { id: dev.id, client: dev.client },
+               reply: { t: 'paired', device: dev.id, challenge: newChallenge(s.rp_id, tun.hash), rp_id: s.rp_id, user: { id: dev.client, name } } };
+    },
+    // The passkey, made on the bootstrap's page for this device, in the session that paired it.
+    async register(tun, h) {
+      const s = sc(), ip = `relay:${tun.device?.id || 'pairing'}`;
+      const d = tun.device && relayState()?.devices.find((x) => x.id === tun.device.id);
+      if (!tun.pairing || !d || !d.pending) return { reply: { t: 'auth_fail', reason: 'a passkey is registered only in the session that paired this phone' } };
+      const c = loadConfig();
+      const v = verifyRegistration(h, c, tun.ls);
+      if (v.error) {
+        failed(ip);
+        if (++tun.regTries >= 3) { tun.close('machine_closed', { t: 'bye', reason: 'pair_closed' }); return { reply: { t: 'auth_fail', reason: v.error } }; }
+        return { reply: { t: 'auth_fail', reason: v.error, challenge: newChallenge(s.rp_id, tun.hash) } };
+      }
+      const cl = c.clients.find((x) => x.id === d.client);
+      if (!cl) return { reply: { t: 'auth_fail', reason: 'this device was removed while it paired' } };
+      cl.creds = [v.cred]; cl.revoked = false;
+      saveConfig(c);
+      relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: false }; delete x.pending; return { write: cur, value: true }; });
+      tun.registered = true;
+      const sess = mintSession(cl.id, 'relay-pair', s.rp_id, 'relay');
+      tun.token = sess.token;
+      auditAppend({ ts: now(), client: cl.id, ip, verb: 'enroll', subject: v.cred.id.slice(0, 12), result: 'ran', output: `relay device '${d.name}' paired with a passkey` });
+      log(`relay: device ${d.id} ('${d.name}') has its passkey`);
+      return { reply: { t: 'auth_ok', token: sess.token, expires_at: sess.expires_at, device: d.id } };
+    },
+    async auth(tun, h) {
+      const s = sc();
+      const ses = typeof h.token === 'string' && h.token ? liveSession(h.token, s.rp_id) : null;
+      if (ses && ses.via === 'relay' && ses.client === tun.device.client) { tun.token = h.token; return { reply: { t: 'auth_ok', expires_at: ses.exp } }; }
+      const cl = clientById(tun.device.client);
+      return { reply: { t: 'need_passkey', challenge: newChallenge(s.rp_id, tun.hash), rp_id: s.rp_id,
+                        allow: (cl && !cl.revoked ? cl.creds || [] : []).map((x) => x.id) } };
+    },
+    async assert(tun, h) {
+      const s = sc(), ip = `relay:${tun.device.id}`;
+      if (!room(ip)) return { reply: { t: 'auth_fail', reason: 'too many refused passkey attempts — wait a minute' } };
+      const v = verifyAssertion(h, loadConfig(), tun.ls);
+      if (v.error) { failed(ip); log(`relay: auth FAILED for device ${tun.device.id}: ${v.error}`); return { reply: { t: 'auth_fail', reason: v.error } }; }
+      const sess = mintSession(v.client.id, v.purpose || 'open', s.rp_id, 'relay');
+      tun.token = sess.token;
+      return { reply: { t: 'auth_ok', token: sess.token, expires_at: sess.expires_at } };
+    },
+  };
+}
+
+// The listener that never listens: the link hands it each tunnel request as a 'connection'.
+function relayServer() {
+  const srv = http.createServer((req, res) => { req.ls = req.socket.relayLs; requestHandler(req, res); });
+  srv.headersTimeout = 20000;
+  srv.requestTimeout = 20 * 60 * 1000;
+  srv.keepAliveTimeout = 65000;
+  srv.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {} });
+  srv.on('upgrade', (req, sock) => { req.ls = sock.relayLs; termUpgrade(req, sock); });
+  return srv;
+}
+
+let relayRun = null;                 // { key, link } while a link runs
+// Start, stop or restart the link to match relay.json: called at start and every two seconds.
+async function relayKeep(srv) {
+  const r = relayState();
+  const key = r && r.identity ? `${r.url}\n${r.machine}\n${r.identity}` : '';
+  if (relayRun && relayRun.key !== key) {
+    relayRun.link.stop(); relayRun = null;
+    log(key ? 'relay: the relay settings changed — reconnecting' : 'relay: left the relay — link stopped');
+  }
+  if (!relayRun && key) {
+    const raw = RS.readNoise(RELAY_DIR);
+    if (!raw || !RS.readLinkKey(RELAY_DIR)) { log(`relay: ${RELAY_DIR} is missing its keys — the relay is off. fleet-serve relay status says more.`); relayStampSeen = null; return; }
+    const backend = await noiseBackend();
+    const noise = await backend.keyPairFromPrivate(raw);
+    if (b64u(noise.pub) !== r.identity) { log('relay: noise.key does not match relay.json\'s identity — the relay is off until `fleet-serve relay rotate --identity`'); return; }
+    let limits = {};
+    try { limits = JSON.parse(process.env.GHOSTFLEET_RELAY_LIMITS || '{}'); } catch {}
+    const link = new RelayLink({ url: r.url, machine: r.machine, noise, backend, hooks: relayHooks(srv), log,
+      linkKey: () => RS.readLinkKey(RELAY_DIR), limits });
+    // A phone that paired and went away before its passkey: undone, so the device it was halfway
+    // to becoming is not left with a pinned key and no way to use it.
+    link.on('tunnel_closed', (tun) => { if (tun.pairing && tun.device && !tun.registered) relayUndoPair(tun.device.id); });
+    relayRun = { key, link };
+    link.start();
+  }
+  relayRun?.link.sweepDevices();
+}
+function relayUndoPair(id) {
+  const d = relayUpdate((cur) => {
+    const x = cur?.devices.find((y) => y.id === id && y.pending);
+    if (!x) return { value: null };
+    cur.devices = cur.devices.filter((y) => y !== x);
+    return { write: cur, value: x };
+  });
+  if (!d) return;
+  const c = loadConfig();
+  const n = c.clients.length;
+  c.clients = c.clients.filter((x) => !(x.id === d.client && !(x.creds || []).length));
+  if (c.clients.length !== n) saveConfig(c);
+  log(`relay: '${d.name}' left before making its passkey — that pairing is undone`);
+}
+// A daemon that starts with devices still marked pending had them cut off mid-pairing.
+function relaySweepPending() {
+  const r = relayState();
+  for (const d of r?.devices || []) if (d.pending) relayUndoPair(d.id);
+}
+
+// ── fleet-serve relay … ─────────────────────────────────────────────────────
+const RELAY_USAGE = `fleet-serve relay — reach this machine from anywhere, through a relay (docs/relay.md)
+
+  fleet-serve relay join <relay-url> <invite> --client https://<client-host>
+  fleet-serve relay pair [--name <shown on the phone>] [--qr]   a five-minute, one-phone pairing QR and link
+  fleet-serve relay status                                the link, the devices, an open window
+  fleet-serve relay devices                               the paired phones
+  fleet-serve relay revoke <device>                       that phone is out, at once
+  fleet-serve relay rotate [--identity]                   a new link key; --identity: every phone pairs again
+  fleet-serve relay leave [--force]                       off the relay; --force: without telling it`;
+
+async function relayCli(argv) {
+  const sub = argv[1];
+  const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
+  const say = (s) => console.log(s);
+  const fail = (s, code = 1) => { console.error(`fleet-serve relay: ${s}`); process.exitCode = code; };
+  const ago = (t) => { const s = now() - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
+  const alive = (st) => { if (!st || !st.pid) return false; try { process.kill(st.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  let r;
+  try { r = RS.readRelay(RELAY_DIR); } catch (e) { if (sub !== 'leave') return fail(e.message); r = null; }
+
+  if (!sub || sub === 'help' || sub === '-h' || sub === '--help') { say(RELAY_USAGE); return; }
+
+  if (sub === 'join') {
+    const url0 = argv[2], invite = argv[3], client = flag('--client');
+    if (!url0 || !invite || url0.startsWith('-') || invite.startsWith('-')) return fail(`join needs a relay URL and an invite\n\n${RELAY_USAGE}`, 2);
+    if (r) return fail(`already joined to ${r.url} as ${r.label || r.machine} — fleet-serve relay leave first`);
+    if (!client) return fail('join needs --client https://<client-host>: the page the phone opens, and the host its passkey is made for', 2);
+    const co = RS.checkClientOrigin(client);
+    if (co.error) return fail(co.error, 2);
+    let url;
+    try { url = normalizeRelayUrl(url0); } catch (e) { return fail(e.message, 2); }
+    const keys = RS.ensureKeys(RELAY_DIR);
+    let s;
+    try { s = await relaySignIn({ url, kind: 'join', invite, linkKey: keys.link }); }
+    catch (e) { return fail(e.reason === 'invite' || e.reason === 'refused' ? `the relay refused that invite (${e.message}) — it is single use and good for 24 hours; ask for a new one` : `could not join ${url}: ${e.message}`); }
+    try { s.ws.close(1000, 'joined'); } catch {}
+    const backend = await noiseBackend();
+    const identity = b64u((await backend.keyPairFromPrivate(keys.noise)).pub);
+    relayUpdate(() => ({ write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null }, value: null }));
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: s.machine, result: 'ran', output: `joined ${url} as '${s.label}'` });
+    say(`joined ${url} as '${s.label || s.machine}' (machine ${s.machine}).`);
+    say('A running fleet-serve connects within a few seconds. Next: fleet-serve relay pair');
+    return;
+  }
+  if (!r && !(sub === 'leave' && argv.includes('--force')))
+    return fail(`this machine has not joined a relay${sub === 'leave' ? ` (or ${RELAY_JSON} is unreadable: --force removes what is there)` : ''} — fleet-serve relay join <relay-url> <invite> --client https://<client-host>`);
+
+  if (sub === 'pair') {
+    const w = relayOpenPair(flag('--name') || '');
+    if (w.error) return fail(w.error);
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_pair_open', subject: w.wid, result: 'ran', confirmed: 'terminal', output: 'a relay pairing window opened from the terminal' });
+    const st = RS.readStatus(RELAY_DIR);
+    // As `fleet-serve enroll` draws its QR: on a terminal, or asked for with --qr.
+    if (process.stdout.isTTY || argv.includes('--qr')) {
+      let qr = null, why = '';
+      try { qr = terminalQr(w.link); } catch (e) { why = e.message; }
+      if (!qr) say(`No QR: ${why}.`);
+      else if (process.stdout.columns && process.stdout.columns < qr.width) say(`No QR: this window is ${process.stdout.columns} columns wide and it needs ${qr.width}.`);
+      else say(`${qr.text}\nScan it with the phone's camera, within five minutes. It works once.\n`);
+    }
+    say('Open this on the phone, within five minutes. It works once:');
+    say('');
+    say(`  ${w.link}`);
+    say('');
+    say('Anyone who sees this link in the next five minutes can pair a phone, so show it only to that phone.');
+    if (!alive(st) || st.state !== 'up')
+      say(`\nNOTE: this machine's link is not up (${!alive(st) ? 'no fleet-serve is running' : st.state + (st.error ? `: ${st.error}` : '')}), so the phone will find it offline.`);
+    return;
+  }
+
+  if (sub === 'status') {
+    const st = RS.readStatus(RELAY_DIR);
+    const live = alive(st);
+    say(`relay    ${r.url}`);
+    say(`machine  ${r.label || '-'} (${r.machine})`);
+    say(`client   ${r.client_origin}`);
+    say(`link     ${!st ? 'no running fleet-serve has reported' : !live ? `down — no fleet-serve is running (it last said ${st.state})` : `${st.state}${st.error ? ` — ${st.error}` : ''} · since ${new Date(st.since).toISOString().slice(0, 16).replace('T', ' ')}${st.state === 'up' ? ` · ${st.streams} open session${st.streams === 1 ? '' : 's'}` : ''}`}`);
+    const n = r.devices.filter((d) => !d.pending).length;
+    say(`devices  ${n}${n ? `: ${r.devices.filter((d) => !d.pending).map((d) => d.name).join(', ')}` : ''}`);
+    say(`pairing  ${r.pair && r.pair.exp > now() ? `open, ${r.pair.exp - now()}s left, ${r.pair.fails || 0} failed attempt${r.pair.fails === 1 ? '' : 's'}` : 'closed'}`);
+    return;
+  }
+
+  if (sub === 'devices') {
+    if (!r.devices.length) { say('no paired phones — fleet-serve relay pair'); return; }
+    for (const d of r.devices) say(`${d.id}  ${d.name}  paired ${ago(d.created)} ago${d.pending ? '  (pairing, no passkey yet)' : ''}`);
+    return;
+  }
+
+  if (sub === 'revoke') {
+    const id = argv[2];
+    if (!id) return fail('revoke needs a device id (fleet-serve relay devices)', 2);
+    if (!r.devices.some((d) => d.id === id)) return fail(`no device '${id}' (fleet-serve relay devices)`);
+    const x = relayDropDevice(id, 'revoked from the terminal');
+    say(`revoked '${x.device?.name || id}': its device key, passkey and sessions are gone${x.sessions ? ` (${x.sessions} persisted)` : ''}. A running fleet-serve closes its open sessions within two seconds.`);
+    return;
+  }
+
+  if (sub === 'rotate') {
+    if (argv.includes('--identity')) {
+      // Every pin is to the old key, so every phone pairs again: the QR is the only thing allowed
+      // to move a pin (relay.md §6.5).
+      for (const d of [...r.devices]) relayDropDevice(d.id, 'rotate --identity');
+      const raw = RS.newNoise(RELAY_DIR);
+      const identity = b64u((await (await noiseBackend()).keyPairFromPrivate(raw)).pub);
+      relayUpdate((cur) => cur ? { write: { ...cur, identity, devices: [], pair: null }, value: null } : { value: null });
+      auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_rotate', subject: 'identity', result: 'ran', output: `new machine identity; ${r.devices.length} device(s) dropped` });
+      say(`new machine identity. ${r.devices.length ? `${r.devices.length} phone(s) were removed and pair again with` : 'Pair a phone with'}: fleet-serve relay pair`);
+      return;
+    }
+    const old = RS.readLinkKey(RELAY_DIR), neu = RS.newLinkKey();
+    if (!old) return fail(`${RELAY_DIR} has no link.key — leave and join again`);
+    try {
+      const s = await relaySignIn({ url: r.url, kind: 'control', machine: r.machine, linkKey: old });
+      try { await relayControl(s, { t: 'rotate', link_pub: relayLinkPub(neu), sig: relaySignLink(neu, r.url, s.challenge) }, 'rotated'); }
+      finally { try { s.ws.close(1000, 'done'); } catch {} }
+    } catch (e) { return fail(`the relay did not take the new link key (${e.message}); the old one stays`); }
+    RS.writeLinkKey(RELAY_DIR, neu);
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_rotate', subject: 'link', result: 'ran', output: 'new link key enrolled at the relay' });
+    say('new link key enrolled at the relay. Phones notice nothing; the running link uses it from its next connection.');
+    return;
+  }
+
+  if (sub === 'leave') {
+    const force = argv.includes('--force');
+    if (r && !force) {
+      try {
+        const s = await relaySignIn({ url: r.url, kind: 'control', machine: r.machine, linkKey: RS.readLinkKey(RELAY_DIR) });
+        try { await relayControl(s, { t: 'leave' }, 'left'); } finally { try { s.ws.close(1000, 'done'); } catch {} }
+      } catch (e) { return fail(`could not tell ${r.url} (${e.message}). To leave without telling it: fleet-serve relay leave --force`); }
+    }
+    for (const d of [...(r?.devices || [])]) relayDropDevice(d.id, 'left the relay');
+    const f = RS.files(RELAY_DIR);
+    for (const x of [f.json, f.noise, f.link, f.status]) { try { fs.unlinkSync(x); } catch {} }
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_leave', subject: r?.machine || '-', result: 'ran', output: force ? 'left without telling the relay' : `left ${r?.url}` });
+    say(`left${r ? ` ${r.url}` : ''}${force ? ' (the relay was not told; whoever runs it can remove this machine)' : ''}. Every relay phone is removed.`);
+    return;
+  }
+  return fail(`unknown relay command '${sub}'\n\n${RELAY_USAGE}`, 2);
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
@@ -6017,6 +6516,9 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
                                            and whether its sessions may act here
   fleet-serve unpair <host>                revoke a pairing, on both machines if the other answers
   fleet-serve relabel <host|self> <LABEL>  rename how a machine is shown here
+  fleet-serve relay join|pair|status|devices|revoke|rotate|leave
+                                           reach this machine from anywhere, end to end
+                                           encrypted through a relay (fleet-serve relay help)
   fleet-serve check                        preflight: bind, funnel, config — no listen
   fleet-serve check-bind <addr>            classify one address and exit
 
@@ -6361,6 +6863,7 @@ async function main() {
     return;
   }
 
+  if (cmd === 'relay') return relayCli(argv);
   if (cmd === 'serve') return serve(argv);
   console.error(`fleet-serve: unknown command '${cmd}'\n`);
   console.error(USAGE);

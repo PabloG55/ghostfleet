@@ -17,6 +17,9 @@ export const PNPM = 'pnpm@11.20.0';
 export const USERS = {
   team: 'ghostfleet',
   prov: 'ghostfleet-prov',
+  // The relay's user has a group of its own and is in no other: `ghostfleet` can read the
+  // provisioner token and the Team key, and nothing the relay does needs either (relay.md §4).
+  relay: 'ghostfleet-relay',
 };
 export const GROUP = 'ghostfleet';
 
@@ -37,6 +40,8 @@ export const P = {
   state: '/etc/ghostfleet/install.json',
   varLib: '/var/lib/ghostfleet',
   teamData: '/var/lib/ghostfleet/team',
+  relayData: '/var/lib/ghostfleet/relay',
+  relayEnv: '/etc/ghostfleet/relay.env',
   caddyData: '/var/lib/ghostfleet/caddy',
   provState: '/var/lib/ghostfleet-prov',
   provRun: '/run/ghostfleet-prov',
@@ -46,6 +51,7 @@ export const P = {
 
 export const ROOT = P.current;          // what the units run from
 export const TEAM_PORT = 8790;
+export const RELAY_PORT = 8791;
 export const CADDY_VOLUME = 'ghostfleet-caddy-data';
 export const CADDY_CONTAINER = 'ghostfleet-caddy';
 export const WEB_BUILD_CONTAINER = 'ghostfleet-web-build';
@@ -53,6 +59,11 @@ export const SPACE_REPO = 'ghostfleet-space';
 
 // Start order. Uninstall stops them in the reverse.
 export const SERVICES = ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', 'ghostfleet-caddy'];
+// The relay (install --relay) starts before Caddy, which routes to it. The uninstall and the
+// probe look for it whatever the answers say, so one installed by an earlier run is found.
+export const RELAY_SERVICE = 'ghostfleet-relay';
+export const ALL_SERVICES = ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', RELAY_SERVICE, 'ghostfleet-caddy'];
+export const servicesFor = ({ relay = false } = {}) => (relay ? ALL_SERVICES : SERVICES);
 export const unitPath = (svc) => `${P.units}/${svc}.service`;
 
 // The PATH systemd gives a service. `/usr/bin/env node` in a unit finds node on THIS, not on
@@ -66,6 +77,8 @@ export const RELEASE_SCRIPTS = {
   provisioner: 'ee/ghosts-team/provisioner/provisioner.mjs',
   team: 'ee/team/server/index.mjs',
   adminCli: 'ee/team/server/admin-cli.mjs',
+  relay: 'ee/relay/server.mjs',
+  relayAdmin: 'ee/relay/admin.mjs',
 };
 
 // ── the files ─────────────────────────────────────────────────────────────────────────────
@@ -86,6 +99,9 @@ export const MODES = {
   opt:       { owner: 'root', group: 'root', mode: 0o755 },
   varLib:    { owner: 'root', group: 'root', mode: 0o755 },
   teamData:  { owner: USERS.team, group: GROUP, mode: 0o700 },
+  relayData: { owner: USERS.relay, group: USERS.relay, mode: 0o700 },
+  // Nothing in it is secret: the relay's URL, its port, and the proxies it may believe.
+  relayEnv:  { owner: 'root', group: 'root', mode: 0o644 },
   // Caddy is uid 0 on the host with every capability but NET_BIND_SERVICE dropped, so it can
   // write only what root owns: it has no DAC_OVERRIDE. See caddyVolumeArgs.
   caddyData: { owner: 'root', group: 'root', mode: 0o700 },
@@ -123,6 +139,19 @@ export function teamEnv({ domain, trustedProxies = '' }) {
   ].join('\n') + '\n';
 }
 
+// The relay's settings (ee/relay/server.mjs reads GFR_*). GFR_URL is what a machine signs at
+// sign-in, so it is the name people use, exactly as `fleet-serve relay join` is given it.
+export function relayEnv({ domain, trustedProxies = '' }) {
+  return [
+    `GFR_URL=https://${domain}/relay`,
+    `GFR_DATA=${P.relayData}`,
+    `GFR_PORT=${RELAY_PORT}`,
+    'GFR_BIND=127.0.0.1',
+    'GFR_TRUST_PROXY=1',
+    ...(trustedProxies ? [`GFR_TRUSTED_PROXIES=${trustedProxies}`] : []),
+  ].join('\n') + '\n';
+}
+
 // The client's own X-Forwarded-For is replaced, not appended to: the Team server trusts the
 // header (GFW_TRUST_PROXY=1, from loopback only) for its sign-in limits, so whatever Caddy
 // passes is what a limit is keyed on, and a client must not be able to choose it.
@@ -132,12 +161,23 @@ export function teamEnv({ domain, trustedProxies = '' }) {
 // anyone else it replaces the header with the address it saw, as the line did. The Team server
 // walks the result right to left over the same list (ee/team/server/proxy.mjs). Without a list
 // this file is what it always was, byte for byte, so a re-run on an existing VM changes nothing.
-export function caddyfile({ domain, https, trustedProxies = '' }) {
+//   WITH THE RELAY (--relay), /relay/v1/* goes to it and everything else to the Team server in
+// a `handle` of its own (relay.md §4). The relay gets the same X-Forwarded-For rule, and never
+// a Cookie or an Authorization header: its path is on the Team app's host, so a browser that
+// holds a Team session could send one along. Without --relay the file is byte for byte the one
+// above, so turning the relay off puts back exactly what was there.
+export function caddyfile({ domain, https, trustedProxies = '', relay = false }) {
   const tls = https === 'private' ? `\ttls ${P.cert} ${P.key}\n` : '';
   const ranges = trustedProxies ? trustedProxies.split(',') : [];
   const servers = ranges.length ? `\tservers {\n\t\ttrusted_proxies static ${ranges.join(' ')}\n\t}\n` : '';
-  const upstream = ranges.length ? `\treverse_proxy 127.0.0.1:${TEAM_PORT}\n`
-    : `\treverse_proxy 127.0.0.1:${TEAM_PORT} {\n\t\theader_up X-Forwarded-For {remote_host}\n\t}\n`;
+  const proxy = (port, ind, extra = []) => {
+    const lines = [...extra, ...(ranges.length ? [] : ['header_up X-Forwarded-For {remote_host}'])];
+    return lines.length ? `${ind}reverse_proxy 127.0.0.1:${port} {\n${lines.map((l) => `${ind}\t${l}\n`).join('')}${ind}}\n`
+      : `${ind}reverse_proxy 127.0.0.1:${port}\n`;
+  };
+  const site = relay
+    ? `\thandle /relay/v1/* {\n${proxy(RELAY_PORT, '\t\t', ['header_up -Cookie', 'header_up -Authorization'])}\t}\n\thandle {\n${proxy(TEAM_PORT, '\t\t')}\t}\n`
+    : proxy(TEAM_PORT, '\t');
   return `# Written by \`npx ghostfleet-cli install\`; a re-run rewrites it.
 {
 \tadmin off
@@ -145,7 +185,7 @@ export function caddyfile({ domain, https, trustedProxies = '' }) {
 ${servers}}
 
 ${domain} {
-${tls}${upstream}}
+${tls}${site}}
 `;
 }
 
@@ -177,9 +217,10 @@ const HARDEN = [
 
 const unit = (sections) => HEAD + sections.map(([name, lines]) => `[${name}]\n${lines.filter(Boolean).join('\n')}\n`).join('\n');
 
-export function units({ docker, https }) {
+export function units({ docker, https, relay = false }) {
   const fw = `${ROOT}/${RELEASE_SCRIPTS.firewall}`;
   return {
+    ...(relay ? { [RELAY_SERVICE]: relayUnit() } : {}),
     'ghostfleet-firewall': unit([
       ['Unit', [
         'Description=Ghosts for a company: the firewall table (inet ghostfleet_team)',
@@ -277,6 +318,41 @@ export function units({ docker, https }) {
       ['Install', ['WantedBy=multi-user.target']],
     ]),
   };
+}
+
+// The relay: anyone on the internet can open a socket to it, so it is held tighter than the
+// rest. It may speak IP to loopback and nothing else (Caddy reaches it there; it dials nobody,
+// relay.md §4), it may not open a unix socket at all, and it gets 256 MB and 64 tasks whatever
+// it is sent. ee/install/test reads these lines back.
+function relayUnit() {
+  return unit([
+    ['Unit', [
+      'Description=Ghosts for a company: the relay (a phone reaches its machine without Tailscale)',
+      'After=network.target',
+      'Before=ghostfleet-caddy.service',
+    ]],
+    ['Service', [
+      'Type=simple',
+      `User=${USERS.relay}`,
+      `Group=${USERS.relay}`,
+      `EnvironmentFile=${P.relayEnv}`,
+      'StateDirectory=ghostfleet/relay',
+      'StateDirectoryMode=0700',
+      `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.relay}`,
+      'Restart=on-failure',
+      'RestartSec=2',
+      ...HARDEN,
+      `ReadWritePaths=${P.relayData}`,
+      'CapabilityBoundingSet=',
+      'AmbientCapabilities=',
+      'MemoryMax=256M',
+      'TasksMax=64',
+      'IPAddressDeny=any',
+      'IPAddressAllow=localhost',
+      'RestrictAddressFamilies=AF_INET AF_INET6',
+    ]],
+    ['Install', ['WantedBy=multi-user.target']],
+  ]);
 }
 
 // Caddy's data volume: still a volume labelled ghostfleet.team=1, but a bind of a directory

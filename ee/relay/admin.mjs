@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// ee/relay/admin.mjs — relay-admin: who may link to this relay (docs/relay.md §5.1, §13).
+//
+//   invite --label <name> [--ttl <hours>]   print a one-use invite for `fleet-serve relay join`
+//   list                                    the machines, and the invites not yet used
+//   disable <machine> | enable <machine>    refuse a machine's link, or allow it again
+//   remove <machine>                        forget a machine; it must be invited again
+//   caps <machine> [--streams N] [--new-per-min N] [--rate-mbps N] [--burst-mb N]
+//                  [--month-gb N] [--reset]  one machine's limits (no flag: print them)
+//
+// The data directory is --data, else GFR_DATA, else the installed one. A machine is named by
+// its id or by a label that only it has.
+//
+// AN INVITE IS PRINTED ONCE AND STORED AS ITS HASH. Whoever holds the code can enrol one
+// machine within 24 hours, and a copy of the relay's files cannot (§5.1). The running relay
+// reads every change here within a second: a disabled or removed machine's live link is cut
+// then, not at its next sign-in.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as S from './store.mjs';
+import { LIMITS, CAPS } from './server.mjs';
+
+export const DEFAULT_DATA = '/var/lib/ghostfleet/relay';
+const USAGE = `usage: relay-admin [--data <dir>] <command>
+  invite --label <name> [--ttl <hours>]
+  list
+  disable <machine>
+  enable <machine>
+  remove <machine>
+  caps <machine> [--streams N] [--new-per-min N] [--rate-mbps N] [--burst-mb N] [--month-gb N] [--reset]`;
+
+// Flag -> [cap, multiplier]: the CLI speaks in the units a person thinks in.
+const CAP_FLAGS = {
+  '--streams': ['streams', 1], '--new-per-min': ['newPerMin', 1], '--rate-mbps': ['rate', 2 ** 20],
+  '--burst-mb': ['burst', 2 ** 20], '--month-gb': ['month', 2 ** 30],
+};
+const fmtCaps = (c) => `streams ${c.streams} · new ${c.newPerMin}/min · rate ${(c.rate / 2 ** 20).toFixed(1)} MB/s · burst ${(c.burst / 2 ** 20).toFixed(0)} MB · month ${(c.month / 2 ** 30).toFixed(0)} GB`;
+
+function findMachine(db, name) {
+  if (db.machines[name]) return name;
+  const hits = Object.entries(db.machines).filter(([, m]) => m.label === name).map(([id]) => id);
+  if (hits.length === 1) return hits[0];
+  throw new Error(hits.length ? `${hits.length} machines are labelled "${name}": name one by its id (relay-admin list)` : `no machine "${name}" (relay-admin list)`);
+}
+
+export function run(argv, { env = process.env, out = (s) => process.stdout.write(s + '\n'), now = () => Date.now() } = {}) {
+  const args = [...argv];
+  let dir = env.GFR_DATA || DEFAULT_DATA;
+  const di = args.indexOf('--data');
+  if (di >= 0) { dir = args[di + 1]; if (!dir) throw new Error('--data needs a directory'); args.splice(di, 2); }
+  const [cmd, ...rest] = args;
+  const log = () => new S.Log(dir, { days: LIMITS.logDays });
+  const flag = (name) => { const i = rest.indexOf(name); if (i < 0) return undefined; const v = rest[i + 1]; if (v === undefined || v.startsWith('--')) throw new Error(`${name} needs a value`); rest.splice(i, 2); return v; };
+
+  if (cmd === 'invite') {
+    const label = flag('--label');
+    const ttlH = flag('--ttl');
+    if (!label || !label.trim()) throw new Error('invite needs --label <name>: the name the machine is listed under');
+    if (label.length > 64) throw new Error('a label is at most 64 characters');
+    const ttl = ttlH === undefined ? S.INVITE_TTL : Number(ttlH) * 3600 * 1000;
+    if (!(ttl > 0 && ttl <= S.INVITE_TTL)) throw new Error('--ttl is a number of hours, at most 24');
+    if (rest.length) throw new Error(`unexpected: ${rest.join(' ')}`);
+    const code = S.newInviteCode();
+    S.updateDb(dir, (db) => {
+      // Used and expired invites are kept a day for `list`, then dropped.
+      db.invites = db.invites.filter((i) => Date.parse(i.expires) + 24 * 3600 * 1000 > now());
+      db.invites.push({ hash: S.inviteHash(code), label: label.trim(), created: new Date(now()).toISOString(), expires: new Date(now() + ttl).toISOString() });
+    });
+    log().write('admin', { verb: 'invite', label: label.trim() });
+    out(code);
+    out(`One machine may join with it, within ${Math.round(ttl / 3600000)} hours:  fleet-serve relay join <relay URL> ${code} --client <client origin>`);
+    return 0;
+  }
+  if (cmd === 'list') {
+    const db = S.readDb(dir), usage = S.readUsage(dir);
+    const ids = Object.keys(db.machines);
+    if (!ids.length) out('no machines');
+    for (const id of ids) {
+      const m = db.machines[id];
+      const gb = ((usage.bytes[id] || 0) / 2 ** 30).toFixed(2);
+      out(`${id}  ${m.label || '(no label)'}${m.disabled ? '  DISABLED' : ''}  joined ${m.created?.slice(0, 10) || '?'}  last seen ${m.last_seen?.slice(0, 16).replace('T', ' ') || 'never'}  ${gb} GB this month${m.caps ? `  caps: ${fmtCaps({ ...LIMITS, ...m.caps })}` : ''}`);
+    }
+    const open = db.invites.filter((i) => !i.used && Date.parse(i.expires) > now());
+    for (const i of open) out(`invite  ${i.label}  expires ${i.expires.slice(0, 16).replace('T', ' ')}`);
+    return 0;
+  }
+  if (cmd === 'disable' || cmd === 'enable' || cmd === 'remove') {
+    if (rest.length !== 1) throw new Error(`${cmd} <machine>`);
+    const id = S.updateDb(dir, (db) => {
+      const id = findMachine(db, rest[0]);
+      if (cmd === 'remove') delete db.machines[id];
+      else if (cmd === 'disable') db.machines[id].disabled = new Date(now()).toISOString();
+      else delete db.machines[id].disabled;
+      return id;
+    }).value;
+    log().write('admin', { verb: cmd, machine: id });
+    out(`${cmd === 'remove' ? 'removed' : cmd + 'd'} ${id}`);
+    return 0;
+  }
+  if (cmd === 'caps') {
+    const name = rest.shift();
+    if (!name) throw new Error('caps <machine> [flags]');
+    const reset = rest.includes('--reset');
+    if (reset) rest.splice(rest.indexOf('--reset'), 1);
+    const set = {};
+    for (const [f, [k, mul]] of Object.entries(CAP_FLAGS)) {
+      const v = flag(f);
+      if (v === undefined) continue;
+      const n = Number(v);
+      if (!(n > 0) || !Number.isFinite(n)) throw new Error(`${f} is a positive number`);
+      set[k] = Math.round(n * mul);
+    }
+    if (rest.length) throw new Error(`unexpected: ${rest.join(' ')}`);
+    const { value } = S.updateDb(dir, (db) => {
+      const id = findMachine(db, name), m = db.machines[id];
+      if (reset) delete m.caps;
+      if (Object.keys(set).length) m.caps = { ...(m.caps || {}), ...set };
+      for (const k of Object.keys(m.caps || {})) if (!CAPS.includes(k)) delete m.caps[k];
+      return { id, caps: { ...LIMITS, ...(m.caps || {}) } };
+    });
+    if (reset || Object.keys(set).length) log().write('admin', { verb: 'caps', machine: value.id });
+    out(`${value.id}  ${fmtCaps(value.caps)}`);
+    return 0;
+  }
+  out(USAGE);
+  return cmd ? 2 : 0;
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { process.exit(run(process.argv.slice(2))); }
+  catch (e) { process.stderr.write(`relay-admin: ${e.message}\n`); process.exit(1); }
+}

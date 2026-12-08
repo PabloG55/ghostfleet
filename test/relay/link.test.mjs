@@ -1,0 +1,311 @@
+// test/relay/link.test.mjs — lib/relay/machine.mjs against a hostile relay, with a node phone.
+//
+// The machine's link, its Noise responder and its tunnel, driven end to end through the dumb test
+// router (test/helpers/relay-router.mjs) with the router turned against them: it flips bytes,
+// replays, reorders, and routes the phone to a machine that does not hold the pinned key. The
+// hooks here are stubs and the server behind the tunnel is an echo that counts what it ran, so a
+// failure is the transport's own; fleet-serve's half is fleet-serve.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import * as N from '../../lib/relay/noise.mjs';
+import * as P from '../../lib/relay/protocol.mjs';
+import { RelayLink } from '../../lib/relay/machine.mjs';
+import { startRouter } from '../helpers/relay-router.mjs';
+import { TestPhone, PhoneTunnel } from '../helpers/relay-phone.mjs';
+
+const b64u = (u) => Buffer.from(u).toString('base64url');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 5000) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(20); } return fn(); }
+
+const be = await N.defaultBackend();
+const router = await startRouter();
+test.after(() => router.close());
+// A test that fails mid-way must not leave the router hostile for the next one.
+test.afterEach(() => { router.tap = null; router.route = null; });
+
+// One machine: a noise key, a link, a device table, a pairing window and an echo server.
+async function machine({ id = crypto.randomBytes(16).toString('base64url'), limits = {} } = {}) {
+  const m = { id, devices: new Map(), ran: [], window: null, pairFails: 0, log: [] };
+  m.noise = await be.generateKeyPair();
+  m.server = http.createServer((req, res) => {
+    const parts = [];
+    req.on('data', (d) => parts.push(d));
+    req.on('end', () => {
+      m.ran.push({ method: req.method, url: req.url, ls: req.socket.relayLs, headers: req.headers, body: Buffer.concat(parts).toString() });
+      res.setHeader('content-type', 'application/json');
+      const big = /big=(\d+)/.exec(req.url);
+      if (big) { res.end(Buffer.alloc(Number(big[1]), 0x61)); return; }
+      res.end(JSON.stringify({ n: m.ran.length, ls: req.socket.relayLs, host: req.headers.host, origin: req.headers.origin, auth: req.headers.authorization || null, body: Buffer.concat(parts).toString() }));
+    });
+  });
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  m.link = new RelayLink({ url: router.url, machine: id, linkKey: privateKey, noise: m.noise, backend: be, log: (l) => m.log.push(l),
+    limits: { backoffMin: 50, backoffMax: 200, ...limits },
+    hooks: {
+      device: (pub) => m.devices.get(pub) || null,
+      deviceLive: (did) => [...m.devices.values()].some((d) => d.id === did),
+      pairing: () => (m.window && m.window.exp > Date.now() ? m.window : null),
+      pairFailed: () => { m.pairFails++; },
+      pair: async (tun, h) => {
+        if (!m.window || m.window.exp <= Date.now()) return { reply: { t: 'bye', reason: 'pair_closed' }, close: true };
+        m.window = null;
+        const d = { id: `d${m.devices.size + 1}`, client: `relay-d${m.devices.size + 1}`, name: h.name };
+        m.devices.set(tun.pub, d);
+        return { device: d, reply: { t: 'paired', device: d.id, challenge: 'c', rp_id: 'client.invalid' } };
+      },
+      register: async () => ({ reply: { t: 'auth_ok', token: 'tok', expires_at: 0 } }),
+      auth: async (tun, h) => { if (h.token === 'good') { tun.token = 'good'; return { reply: { t: 'auth_ok' } }; } return { reply: { t: 'need_passkey', challenge: 'x' } }; },
+      assert: async () => ({ reply: { t: 'auth_fail', text: 'no' } }),
+      server: m.server,
+      host: () => ({ host: 'client.invalid', origin: 'https://client.invalid' }),
+    } });
+  m.link.start();
+  await until(() => router.machines.has(id));
+  return m;
+}
+async function phoneFor(m) {
+  const ph = await TestPhone.create({ backend: be });
+  m.devices.set(b64u(ph.device.pub), { id: `d${m.devices.size + 1}`, client: `relay-d${m.devices.size + 1}` });
+  return ph;
+}
+const pin = (m) => b64u(m.noise.pub);
+const connect = (ph, m, extra = {}) => ph.connect({ relayUrl: router.url, machine: m.id, pin: pin(m), ...extra });
+
+test('an honest relay carries a request into the listener, stamped with the tunnel\'s identity', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const t = await connect(ph, m);
+  const r = await t.request('POST', '/api/x', { body: { a: 1 }, headers: { host: 'localhost:8787', origin: 'http://localhost:8787', 'x-forwarded-for': '127.0.0.1' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ls.relay, true);
+  assert.equal(r.json.ls.localhost, false);
+  assert.equal(r.json.ls.device, m.devices.get(b64u(ph.device.pub)).id);
+  // The phone named Host and Origin; the machine set its own.
+  assert.equal(r.json.host, 'client.invalid');
+  assert.equal(r.json.origin, 'https://client.invalid');
+  assert.equal(r.json.body, '{"a":1}');
+  t.close();
+  m.link.stop();
+});
+
+test('a body larger than one record crosses in chunks, both ways', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const t = await connect(ph, m);
+  const big = 'b'.repeat(200 * 1024);
+  const r = await t.request('POST', '/echo', { body: big, headers: { 'content-type': 'text/plain' } });
+  assert.equal(r.json.body.length, big.length);
+  const d = await t.request('GET', '/x?big=300000');
+  assert.equal(d.buf.length, 300000);
+  t.close(); m.link.stop();
+});
+
+test('every Noise message the relay sees is a multiple of 256 plus the 16-byte tag', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const before = router.frames.length;
+  const t = await connect(ph, m);
+  await t.request('GET', '/a');
+  await t.request('POST', '/b', { body: { prompt: 'a much longer prompt '.repeat(20) } });
+  const lens = router.frames.slice(before).filter((f) => f.dir === 'up' || f.dir === 'down').map((f) => f.len);
+  assert.equal(lens[0], 96); assert.equal(lens[1], 48);
+  for (const l of lens.slice(2)) assert.equal((l - 16) % 256, 0, `a ${l}-byte message`);
+  t.close(); m.link.stop();
+});
+
+test('a relay that flips one byte of a DATA frame closes the session, in either direction', async () => {
+  for (const dir of ['up', 'down']) {
+    const m = await machine(), ph = await phoneFor(m);
+    const t = await connect(ph, m);
+    assert.equal((await t.request('GET', '/before')).status, 200);
+    const ran = m.ran.length;
+    router.tap = (d, s, p) => { if (d === dir) { p[p.length - 20] ^= 0x01; } return p; };
+    await assert.rejects(t.request('GET', '/after', { ms: 3000 }), { code: 'closed' });
+    router.tap = null;
+    // Up: the changed request never ran. Down: it ran, and the phone refused the changed answer.
+    assert.equal(m.ran.length, dir === 'up' ? ran : ran + 1, dir === 'up' ? 'the changed request did not run' : 'the request ran once');
+    if (dir === 'up') assert.ok(await until(() => router.frames.some((f) => f.dir === 'close-down')), 'the machine closed the stream');
+    m.link.stop();
+  }
+});
+
+test('a replayed or reordered session message closes the session, and the replay runs nothing', async () => {
+  for (const mangle of ['replay', 'reorder']) {
+    const m = await machine(), ph = await phoneFor(m);
+    const t = await connect(ph, m);
+    let held = null;
+    router.tap = (d, s, p, i) => {
+      if (d !== 'up') return p;
+      // i counts this stream's messages in this direction: 0 is the handshake, 1 the first record.
+      if (mangle === 'replay' && i === 1) return [p, Uint8Array.from(p)];      // the first record, twice
+      if (mangle === 'reorder' && i === 1) { held = p; return null; }        // hold the first record...
+      if (mangle === 'reorder' && i === 2) return [p, held];                 // ...and send it after the second
+      return p;
+    };
+    const a = t.request('GET', '/one', { ms: 3000 }).catch((e) => e);
+    const b = mangle === 'reorder' ? t.request('GET', '/two', { ms: 3000 }).catch((e) => e) : null;
+    await a; await b;
+    router.tap = null;
+    if (mangle === 'replay') assert.equal(m.ran.filter((x) => x.url === '/one').length, 1, 'the replayed request ran once');
+    else assert.equal(m.ran.filter((x) => x.url === '/one' || x.url === '/two').length, 0, 'neither request ran');
+    await assert.rejects(t.request('GET', '/later', { ms: 2000 }), { code: 'closed' });
+    m.link.stop();
+  }
+});
+
+test('a replayed first message gives no session: a recording of a whole session, sent again, runs nothing', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const start = router.frames.length;
+  const t = await connect(ph, m);
+  await t.request('POST', '/api/verb', { body: { tool: 'fleet_send', args: { text: 'once' } } });
+  const recorded = router.frames.slice(start).filter((f) => f.dir === 'up').map((f) => f.bytes);
+  t.close();
+  const ran = m.ran.length;
+  // The replayer is the relay: it has every byte the phone sent, and nothing else.
+  const { wsConnect, nextMessage } = await import('../../lib/relay/ws.mjs');
+  const ws = await wsConnect(P.endpoint(router.url, 'phone'));
+  ws.send(JSON.stringify({ v: 1, machine: m.id }));
+  await nextMessage(ws);
+  ws.send(recorded[0]);
+  const m1 = await nextMessage(ws);
+  assert.ok(m1 && m1.bin && m1.m.length === 48, 'the machine answers message 0 with a fresh message 1');
+  for (const r of recorded.slice(1)) ws.send(r);
+  const closed = await new Promise((res) => { ws.on('close', (code) => res(code)); setTimeout(() => res(null), 3000); });
+  assert.ok(closed, 'the machine closed the replayed stream');
+  assert.equal(m.ran.length, ran, 'the replayed request did not run');
+  m.link.stop();
+});
+
+test('a machine that does not hold the pinned key is refused: the phone sends nothing after message 0', async () => {
+  const real = await machine(), other = await machine();
+  const ph = await phoneFor(real);
+  other.devices = real.devices;                        // even one that would accept this phone
+  // Routed to another honest machine: it cannot read message 0 (es and ss need the pinned key's
+  // private half) and closes the stream without a word. The relay answering in the machine's
+  // place: it cannot build a message 1 either (se needs the phone's static key, which travels
+  // encrypted under es), so its best is 48 bytes of its own, and they do not decrypt under the
+  // pin. Either way the phone stops after message 0.
+  for (const impostor of [false, true]) {
+    router.route = () => other.id;
+    if (impostor) router.tap = (d, s, p, i) => {
+      if (d !== 'up' || i !== 0) return p;
+      setImmediate(() => router.machines.get(other.id).streams.get(s)?.send(crypto.randomBytes(48)));
+      return null;                                   // the machine never sees message 0
+    };
+    const before = router.frames.length;
+    await assert.rejects(connect(ph, real), { code: impostor ? 'key_mismatch' : 'no_answer' });
+    router.route = null; router.tap = null;
+    await sleep(100);
+    const ups = router.frames.slice(before).filter((f) => f.dir === 'up');
+    assert.equal(ups.length, 1, 'only message 0 crossed');
+    assert.equal(ups[0].len, 96);
+  }
+  assert.equal(other.ran.length, 0);
+  // And there is no way to go on with that key: neither class has any method that takes one.
+  const methods = (C) => Object.getOwnPropertyNames(C.prototype).join(' ');
+  assert.doesNotMatch(methods(TestPhone) + ' ' + methods(PhoneTunnel), /trust|accept|pinAnyway|override|repin/i);
+  real.link.stop(); other.link.stop();
+});
+
+test('an unknown device is closed after the handshake fails, and counts toward the pause', async () => {
+  const m = await machine({ limits: { failedHandshakes: 3, pauseFor: 1500 } });
+  const stranger = await TestPhone.create({ backend: be });
+  // A stranger that has the machine's key (from a QR, say) but is not a device: the machine says
+  // so in a record the stranger can authenticate, then closes.
+  const t0 = await connect(stranger, m);
+  assert.equal((await t0.next((h) => h.t === 'bye')).header.reason, 'unknown_device');
+  for (let i = 0; i < 3; i++) { const t = await connect(stranger, m); await t.next((h) => h.t === 'bye'); }
+  assert.ok(m.log.some((l) => /failed handshakes in a minute — new phone connections paused/.test(l)), m.log.join('\n'));
+  // While paused, even a known phone is refused at OPEN...
+  const ph = await phoneFor(m);
+  await assert.rejects(connect(ph, m), (e) => ['no_answer', 'relay_closed'].includes(e.code));
+  // ...and after the pause it connects.
+  await sleep(1600);
+  const t = await connect(ph, m);
+  assert.equal((await t.request('GET', '/ok')).status, 200);
+  t.close(); m.link.stop();
+});
+
+test('pairing: the right code pairs once; a wrong code, a used one and an expired one are refused', async () => {
+  const m = await machine();
+  const code = crypto.randomBytes(16);
+  m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 5000 };
+  const wrong = await TestPhone.create({ backend: be });
+  await assert.rejects(connect(wrong, m, { code: P.codeText(crypto.randomBytes(16)) }), { code: 'pair_refused' });
+  await until(() => m.pairFails === 1);
+  assert.equal(m.pairFails, 1, 'the wrong code counted as a failed attempt');
+  const ph = await TestPhone.create({ backend: be });
+  const t = await connect(ph, m, { code: P.codeText(code) });
+  const r = await t.pair('a phone');
+  assert.equal(r.t, 'auth_ok');
+  assert.ok(m.devices.has(b64u(ph.device.pub)));
+  t.close();
+  // Used: the window is gone, so the same code is no longer a pairing at all.
+  const again = await TestPhone.create({ backend: be });
+  await assert.rejects(connect(again, m, { code: P.codeText(code) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
+  // Expired.
+  const code2 = crypto.randomBytes(16);
+  m.window = { psk: await N.pskFromCode(be, code2), exp: Date.now() - 1 };
+  await assert.rejects(connect(again, m, { code: P.codeText(code2) }), (e) => ['no_answer', 'pair_refused'].includes(e.code));
+  // And the paired phone now connects with IK, no code.
+  const t2 = await connect(ph, m);
+  assert.equal((await t2.request('GET', '/x')).status, 200);
+  t2.close(); m.link.stop();
+});
+
+test('a pairing session answers nothing before `pair`: the code proves a phone may pair, not that it may ask', async () => {
+  const m = await machine();
+  const code = crypto.randomBytes(16);
+  m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 5000 };
+  const ph = await TestPhone.create({ backend: be });
+  const t = await connect(ph, m, { code: P.codeText(code) });
+  await t.send({ t: 'req', id: 'r1', method: 'GET', path: '/before-pair', headers: {}, end: true });
+  await assert.rejects(t.next((h) => h.t === 'res'), { code: 'closed' });
+  assert.equal(m.ran.length, 0, 'the request did not reach the listener');
+  assert.equal(m.devices.size, 0, 'and nothing was paired');
+  assert.equal(m.pairFails, 1, 'a pairing session that never paired counts as a failed attempt');
+  m.link.stop();
+});
+
+test('a change sent again with the same idem after a cut is answered from the store, and runs once', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const t = await connect(ph, m);
+  // The relay cuts the connection just after the request crosses, before any answer comes back.
+  router.tap = (d, s, p) => (d === 'down' && s === router.frames.at(-1).stream ? null : p);
+  const idem = b64u(crypto.randomBytes(12));
+  await assert.rejects(t.request('POST', '/api/verb', { body: { tool: 'fleet_stop' }, idem, ms: 1000 }), { code: 'timeout' });
+  router.tap = null;
+  t.close();
+  await until(() => m.ran.some((x) => x.url === '/api/verb'));
+  const t2 = await connect(ph, m);
+  const r = await t2.request('POST', '/api/verb', { body: { tool: 'fleet_stop' }, idem });
+  assert.equal(r.headers['x-relay-replayed'], '1');
+  assert.equal(m.ran.filter((x) => x.url === '/api/verb').length, 1, 'it ran once');
+  // Another device's request with the same idem is not answered from this one's store.
+  const other = await phoneFor(m);
+  const t3 = await connect(other, m);
+  const r3 = await t3.request('POST', '/api/verb', { body: { tool: 'fleet_stop' }, idem });
+  assert.equal(r3.headers['x-relay-replayed'], undefined);
+  t2.close(); t3.close(); m.link.stop();
+});
+
+test('a revoked device\'s open session is closed at its next record', async () => {
+  const m = await machine(), ph = await phoneFor(m);
+  const t = await connect(ph, m);
+  assert.equal((await t.request('GET', '/a')).status, 200);
+  m.devices.clear();
+  await assert.rejects(t.request('GET', '/b', { ms: 3000 }), { code: 'closed' });
+  assert.ok(!m.ran.some((x) => x.url === '/b'));
+  m.link.stop();
+});
+
+test('the newest link wins, and the replaced one says so and comes back', async () => {
+  const m = await machine();
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  const intruder = new RelayLink({ url: router.url, machine: m.id, linkKey: privateKey, noise: await be.generateKeyPair(), backend: be, hooks: { status() {} }, limits: { backoffMin: 5000 } });
+  intruder.start();
+  await until(() => m.log.some((l) => /another connection took this machine's place/.test(l)));
+  intruder.stop();
+  await until(() => router.machines.get(m.id)?.ws && m.link.state === 'up', 3000);
+  assert.equal(m.link.state, 'up');
+  m.link.stop();
+});

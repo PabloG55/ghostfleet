@@ -33,12 +33,18 @@ export function scratch(name) {
 // The space image's base, pinned the way ee/ghosts-team/space/Dockerfile pins its own.
 export const SPACE_BASE = `node:22-slim@sha256:${'5e'.repeat(32)}`;
 
-export function fixturePackage(dir, { version = '0.7.0' } = {}) {
+export function fixturePackage(dir, { version = '0.7.0', relay = true } = {}) {
   const w = (rel, body, mode = 0o644) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), body, { mode });
   };
-  w('package.json', JSON.stringify({ name: 'ghostfleet-cli', version, files: ['bin/', 'lib/', 'ee/team/', '!ee/team/web/dist/', 'ee/ghosts-team/', 'install.sh'] }, null, 2));
+  w('package.json', JSON.stringify({ name: 'ghostfleet-cli', version, files: ['bin/', 'lib/', 'ee/team/', '!ee/team/web/dist/', 'ee/ghosts-team/',
+    ...(relay ? ['ee/relay/', '!ee/relay/test/'] : []), 'install.sh'] }, null, 2));
+  if (relay) {
+    w('ee/relay/server.mjs', '// relay\n');
+    w('ee/relay/admin.mjs', '// relay-admin\n');
+    w('ee/relay/test/server.test.mjs', '// must not be copied\n');
+  }
   w('bin/npx-install.mjs', '// entry\n', 0o755);
   w('lib/ghosts.mjs', 'export const x = 1;\n');
   w('install.sh', '#!/bin/sh\n', 0o755);
@@ -292,7 +298,10 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
     for (const [k, v] of [...owners]) if (k === a || k.startsWith(`${a}/`)) { owners.delete(k); owners.set(b + k.slice(a.length), v); }
   };
   sys.portFree = async (port) => !W.portsBusy.has(port);
-  sys.httpGet = async () => (W.teamUp ? { status: 200, body: '{"ok":true}' } : { status: 0, error: 'ECONNREFUSED' });
+  // The relay answers 404 to a plain GET (it only upgrades two paths); it is up while its unit is.
+  sys.httpGet = async (url) => (url.includes(':8791/')
+    ? (W.units['ghostfleet-relay']?.active && W.relayUp !== false ? { status: 404, body: '' } : { status: 0, error: 'ECONNREFUSED' })
+    : W.teamUp ? { status: 200, body: '{"ok":true}' } : { status: 0, error: 'ECONNREFUSED' });
   sys.httpsGet = async () => {
     const pem = sys.readText('/etc/ghostfleet/tls/cert.pem');
     return { status: 200, body: '{"ok":true}', fingerprint256: pem ? new crypto.X509Certificate(pem).fingerprint256 : 'public' };
