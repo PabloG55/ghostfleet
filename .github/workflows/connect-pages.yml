@@ -1,0 +1,62 @@
+name: connect-pages
+
+# The phone's bootstrap (web/relay/, docs/relay.md §7) built into a static site and published to
+# GitHub Pages at the client host its CNAME names. It is the one thing a phone loads from the web
+# before it holds any key, so it moves only when a person says so: a pushed tag `connect-v*`, and
+# no other event. A merge to main or staging does not publish it, and neither does a PR.
+#
+# THE RELAY ORIGINS ARE A BUILD INPUT, NOT A FILE. The page's policy (connect-src) names the relays
+# it may reach, and they come from the repository's Actions variable RELAY_ORIGINS (space-separated
+# wss:// origins, e.g. "wss://relay.example"). The build refuses to run without it, and refuses an
+# origin that is not wss://<host>[:port], so a missing variable is a red job rather than a page that
+# reaches no relay, or any.
+#
+# What has to exist before the first tag, none of which this workflow does: Pages enabled with
+# "GitHub Actions" as its source, the RELAY_ORIGINS variable, and the client host's DNS pointing at
+# Pages. The CNAME in the artifact names the host; Pages takes it from there.
+on:
+  push:
+    tags: ['connect-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connect-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install the build's dependencies
+        run: npx --yes pnpm@10 install --frozen-lockfile
+      - name: Build the bootstrap
+        env:
+          RELAY_ORIGINS: ${{ vars.RELAY_ORIGINS }}
+        # build-relay.mjs checks its own output (siteProblems): the policy stamped with no inline
+        # script, the bundle carrying the code it is for, the frame's policy, the service worker
+        # stamped from the bytes, the CNAME. Any of them missing fails this step.
+        run: node scripts/build-relay.mjs --out "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

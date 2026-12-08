@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- THE POLICY IS WRITTEN BY THE BUILD (scripts/build-relay.mjs), and the placeholder below is
+     not a policy: a page served from this source as it stands reaches no relay (app.js relayAllowed).
+     The build replaces it with: default-src 'self', no inline script, the frame from this origin
+     only, and connect-src naming the relays this build may reach, which are the build's input and
+     never a tracked file. A meta policy cannot say frame-ancestors; the host's headers would. -->
+<meta http-equiv="Content-Security-Policy" content="__RELAY_CSP__">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>ghostfleet</title>
+<meta name="theme-color" content="#0b0d10">
+<meta name="color-scheme" content="dark">
+<!-- The ground, before the stylesheet arrives (web/index.html says why). Allowed by its hash,
+     which the build adds to style-src: the page has no other inline style. -->
+<style>html,body{background:#0b0d10;color-scheme:dark;margin:0}</style>
+<!-- iOS installs from these (web/index.html says why `black`). -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ghostfleet">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="icon" href="./icons/icon-192.png" sizes="192x192">
+<link rel="manifest" href="./manifest.webmanifest">
+<script type="module" src="./src/main.js"></script>
+</head>
+<body>
+<div id="app"></div>
+</body>
+</html>

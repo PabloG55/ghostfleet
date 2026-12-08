@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- THE FRAME'S OWN POLICY, and it outlives the document written into it (measured in headless
+     Chrome: a document.write keeps the policy of the document it replaces). The frame is
+     sandboxed without allow-same-origin, so it already has no storage and no reach into the page
+     that holds it; this takes the network away as well. Inline script and style are allowed
+     because the machine's document is ONE self-contained file (lib/relay/ui-doc.mjs): nothing it
+     runs can arrive any other way. Images and fonts from data: only. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="dark">
+<style>html,body{background:#0b0d10;margin:0}</style>
+<script src="frame.js"></script>
+</head>
+<body></body>
+</html>

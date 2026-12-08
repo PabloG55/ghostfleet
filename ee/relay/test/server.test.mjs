@@ -285,6 +285,7 @@ test('the ninth stream is refused, and one closing lets the next in', async () =
   for (let i = 0; i < 8; i++) { const p = await phone(r, m.id); assert.deepEqual(p.answer, { t: 'ok' }, `stream ${i + 1}`); phones.push(p); }
   const ninth = await phone(r, m.id);
   assert.equal(ninth.answer.t, 'busy');
+  assert.equal(ninth.answer.limit, 'streams', 'the answer names the limit, so the phone can say which');
   assert.ok(ninth.answer.retry_after >= 1);
   assert.equal((await ninth.done).code, 4000 + P.WHY.limit);
   phones[0].ws.close();
@@ -301,6 +302,7 @@ test('new streams per machine are capped per minute, and the answer says when to
   for (let i = 0; i < 3; i++) { const p = await phone(r, m.id); assert.equal(p.answer.t, 'ok'); p.ws.close(); }
   const p = await phone(r, m.id);
   assert.equal(p.answer.t, 'busy');
+  assert.equal(p.answer.limit, 'new_streams');
   assert.ok(p.answer.retry_after > 0 && p.answer.retry_after <= 60);
 });
 
@@ -381,6 +383,7 @@ test('over its month a machine\'s streams close and new ones are told to come ba
   assert.equal((await ph.done).code, 4000 + P.WHY.limit);
   const next = await phone(r, m.id);
   assert.equal(next.answer.t, 'busy');
+  assert.equal(next.answer.limit, 'month', 'the month says so: the phone tells this apart from a full machine');
   const want = (S.nextMonthStart() - Date.now()) / 1000;
   assert.ok(Math.abs(next.answer.retry_after - want) < 5, `retry_after ${next.answer.retry_after}, the 1st is ${want} s away`);
   // The count survives a restart.

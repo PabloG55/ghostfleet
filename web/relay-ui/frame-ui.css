@@ -1,0 +1,10 @@
+/* web/relay-ui/frame-ui.css — the few rules the relay check page has that web/ui does not. */
+/* The skin gives .auth-card no top padding because the harbor fills that edge; this card has none. */
+.relay-ui { padding-top: 26px; }
+@media (max-width: 480px) { .relay-ui { padding-top: 20px; } }
+.relay-ui h1 { margin: 0; }
+.relay-ui-facts { display: grid; gap: 8px; margin: 0; }
+.relay-ui-facts > div { display: flex; justify-content: space-between; gap: 12px; }
+.relay-ui-facts dt { color: var(--dim); }
+.relay-ui-facts dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.relay-ui .btn { align-self: stretch; justify-content: center; }

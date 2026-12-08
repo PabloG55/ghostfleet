@@ -78,6 +78,7 @@ import * as RS from '../lib/relay/state.mjs';
 import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
 import { defaultBackend as noiseBackend } from '../lib/relay/noise.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
+import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';
 
 const HOME = os.homedir();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -4470,6 +4471,25 @@ async function api(req, res, url, ip) {
                   output: `'${req.client.pair.label}' unpaired this host from its side` });
     log(`'${req.client.pair.label}' unpaired from its side (${ip})`);
     return send(res, 200, { ok: true });
+  }
+  // THE DOCUMENT A RELAY PHONE MOUNTS (relay.md §7; lib/relay/ui-doc.mjs). The bootstrap asks which
+  // hash is current, uses the copy it keeps only when this names the same one, and otherwise asks
+  // for the bytes by that name and checks them against it. A hash that is no longer current is a
+  // 404, not the current document under an old name: a name has to mean one set of bytes.
+  //   A machine older than this route answers its catch-all 404 to the first request, which is how
+  // the bootstrap tells "this ghostfleet is too old" (relay.md §11) from every other failure.
+  if (p === '/api/ui-doc' || p.startsWith('/api/ui-doc/')) {
+    if (req.method !== 'GET') return send(res, 405, { ok: false, text: 'GET only' });
+    let doc;
+    try { doc = uiDoc(WEB); } catch (e) {
+      if (!(e instanceof UiDocError)) throw e;
+      return send(res, 503, { ok: false, text: `the phone's document cannot be put together here: ${e.message}` });
+    }
+    if (p === '/api/ui-doc') return send(res, 200, { ok: true, hash: doc.hash, size: doc.size });
+    const want = p.slice('/api/ui-doc/'.length);
+    if (!UI_HASH_RE.test(want) || want !== doc.hash) return send(res, 404, { ok: false, text: 'not the current document — ask /api/ui-doc for its hash' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': doc.size, 'cache-control': 'no-store' });
+    return res.end(doc.bytes);
   }
   // What the phone's settings sheet lists and what it can do about it: see the hosts, unpair
   // one, rename one (or this host). A paired host's own requests never reach these.

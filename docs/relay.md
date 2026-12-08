@@ -1,8 +1,9 @@
 # Relay: a phone reaches its machine without Tailscale
 
 **Status:** design, reviewed and approved by the lead; the answers to its open questions are in
-[Decisions](#decisions) at the end, and two of them are still open. Phase 2a builds the core,
-the relay and the machine's side; the phone's bootstrap (phase 2b) waits on decision 1. The
+[Decisions](#decisions) at the end, and one of them is still open. Phase 2a built the core, the
+relay and the machine's side. Phase 2b is the phone's bootstrap in `web/relay/` (§7, "The
+bootstrap as built"); the bridge that runs the phone client inside it is phase 2c. The
 Tailscale route ([mobile.md §5](mobile.md#5-transport-reachable-from-anywhere-routable-from-nowhere))
 does not change, and it stays the recommended one wherever Tailscale can be installed.
 
@@ -17,7 +18,9 @@ the test each section has to pass.
 
 The examples use the demo fleet's machines, `laptop` and `vm` (`web/fixtures/paired.json`), and
 two placeholder hosts: `<pilot-host>`, where the relay runs, and `<client-host>`, which serves
-the phone's bootstrap (§7).
+the phone's bootstrap (§7). The client host is `connect.ghostfleet.pablogarces.dev` (decision 1);
+the placeholder stays where the point holds for any host that serves the bootstrap. The pilot
+relay's host stays a placeholder everywhere, and examples that need one use `relay.example`.
 
 ## 1. Four things must hold, and the relay may control none of them
 
@@ -190,7 +193,8 @@ one first frame, `{v: 1, machine: <id>}`. The relay looks for a live link with t
   passes frames;
 - **not found:** `offline {last_seen}`. An unknown or disabled id gets the same answer, so the
   relay does not confirm which ids exist;
-- **over a limit:** `busy {retry_after}` (§10).
+- **over a limit:** `busy {retry_after, limit}` (§10), where `limit` is `streams`, `new_streams` or
+  `month`. The phone says something different for the month (§11).
 
 These answers are the relay's word and nothing authenticates them, so the phone shows them as
 "the relay says" (§11). The id goes in the first frame and not in the URL, so the outer Caddy's
@@ -344,10 +348,27 @@ QR (mobile.md, "Connecting a phone by QR", when that lands), and only to one of 
 A paired machine is refused in every case. `fleet-serve relay pair` in the machine's own terminal
 needs no gate: whoever can type there already runs code as the person.
 
-The camera opens the QR in Safari, and on iOS Safari's storage is not the home-screen app's.
-`qr-pair` is working out how a code gets from one to the other for the Tailscale route, and the
-relay QR follows its answer. The relay adds one constraint: the device key has to be made where
-it will be kept, so pairing must finish inside the installed app.
+The camera opens the QR in Safari, and on iOS Safari's storage is not the home-screen app's. The
+device key has to be made where it will be kept, so pairing must finish inside the installed app.
+How the link gets there was measured on the iOS 26.5 simulator, in the installed web clip, driven
+by XCUITest:
+
+- **Add to Home Screen stores the tab's address as it stands when Add is tapped**, fragment and
+  all, after any `replaceState`. The clip's first launch opens exactly that address. So the
+  Safari landing puts the link back into the address it took it from, and the first machine pairs
+  in the app with nothing typed.
+- **A manifest `start_url` wins over the address**, and the link is lost. The bootstrap's
+  manifest has none, and the build refuses one.
+- **Safari's storage does not reach the app**, and **a link opened once the app is installed
+  opens in Safari**, not in the app. A later machine's link is copied on the landing and pasted
+  in the app, where a tap raises iOS's own Paste. A sheet takes the link by hand if the clipboard
+  is refused.
+- **Every cold launch reopens the address the clip was added with**, its code long spent. The app
+  acts on that link once. It keeps a hash of the code, under a label of its own, to know it has.
+
+Typing the code alone cannot pair through a relay, because the phone also needs the relay, the
+machine's id and its key, which only the link carries. That is why the fallback is the link,
+pasted, rather than the code.
 
 **Holding the relay host:** it never sees the QR. Without the code it cannot pair, and without the
 private half of `k` it cannot answer as the machine. It could put up a page at `<pilot-host>`
@@ -506,6 +527,40 @@ example by evicting storage or by the Safari-to-home-screen hand-off.
   as weaker.
 - **No version skew.** The UI always matches its machine's server, because the machine serves it.
   Only the bootstrap's protocol version has to match, and that is in the Noise prologue.
+
+**The bootstrap as built (phase 2b).** `web/relay/`, built by `scripts/build-relay.mjs` into a
+static site and published by `.github/workflows/connect-pages.yml` to GitHub Pages, on a pushed
+tag `connect-v*` and on nothing else.
+
+- **What it reaches is a build input.** The page's `<meta>` policy is `default-src 'self'` with no
+  inline script, `frame-src`/`child-src 'self'` for the frame, and a `connect-src` that names the
+  relays and nothing else. The relays come from the repository's Actions variable
+  `RELAY_ORIGINS` (`wss://<host>[:port]`, space-separated); no tracked file names one, and the
+  build refuses a missing variable, a path, a wildcard or plain `ws://`. A QR naming a relay the
+  build was not made for is refused on the page before anything is sent.
+- **What the phone keeps** is one IndexedDB database on the client host, `ghostfleet-relay`.
+  `machines` holds, per paired machine, its id, name and relay; its pinned Noise key (public);
+  this phone's device key pair for it, the private half a non-extractable X25519 `CryptoKey`;
+  the credential id the machine registered; and the session token it last issued. `ui` holds each
+  machine's document under its sha256. `seen` holds a hash of each pairing code the app has acted
+  on, under a label of its own, so the link a cold launch reopens is acted on once (§6.2). The
+  pairing code itself is never stored. It leaves the address when the page reads it, and the
+  handshake spends it. The one exception is Safari on iOS, where the landing puts it back for
+  Add to Home Screen to take (§6.2), and iOS then keeps that address in the clip it adds. What it
+  keeps is a code the first launch spends, or one that lapses five minutes after it was shown.
+- **The machine's document** is `GET /api/ui-doc` (its hash) and `GET /api/ui-doc/<hash>` (the
+  bytes), through the tunnel. `lib/relay/ui-doc.mjs` composes it from `web/relay-ui/`, inlining
+  the phone client's stylesheet, its fonts as `data:` URLs and the frame's script, because the
+  frame can fetch nothing. A machine without the route answers 404, which the phone shows as
+  "needs a newer ghostfleet" (§11).
+- **The frame** is `frame.html` on the client host with its own policy (no network at all, fonts
+  and images from `data:` only), sandboxed `allow-scripts` without `allow-same-origin`. The
+  bootstrap writes the machine's document into it once and hands it one `MessagePort`. In 2b the
+  port carries `hello` and `ping` to that machine's tunnel and refuses everything else, and any
+  message naming another machine is refused before it reaches a tunnel.
+- **Waiting for later:** push (the service worker caches the shell and handles no push yet,
+  §14), and the bridge (2c): `web/api.js` as a transport over the port, so the phone client runs
+  in the frame.
 
 **Holding the relay host:** it serves no code to the phone, so it has nothing to swap. It can
 serve its own pages at `<pilot-host>`, but the bootstrap never sends anyone there, and no passkey
@@ -761,14 +816,19 @@ Each check runs in both directions:
 - the ninth stream is refused, a reader that never reads is closed at 1 MB, and the other streams
   carry on.
 
+The phone's rows (the pinned key, the codes, the assertion, the frame, the flipped byte) run from
+the bootstrap's own page in a real browser, against the real relay and two real machines:
+`test/helpers/relay-boot-check.mjs`. The rest run in `test/relay/` and `ee/relay/test/`.
+
 ## Decisions
 
-The lead's answers to phase 1's open questions. Numbers 1 and 6 are still open.
+The lead's answers to phase 1's open questions. Number 6 is still open.
 
-1. **`<client-host>` — open.** The bootstrap needs an origin that serves nothing else and is not
-   on the VPS: either a Pages site of an organisation used for nothing else (every Pages site of
-   one user shares one origin), or a domain of its own. The owner chooses. Whoever holds its DNS
-   is a trust root (§7). It stays a placeholder here, and phase 2b, the bootstrap, waits on it.
+1. **`<client-host>` is `connect.ghostfleet.pablogarces.dev`.** The owner chose it. It is a host
+   of its own that serves the bootstrap and nothing else, not on the VPS, published to GitHub
+   Pages by CI from a `connect-v*` tag. Its passkeys are for that host (§8), so a machine joins
+   with `--client https://connect.ghostfleet.pablogarces.dev`. Whoever holds its DNS, or the
+   repository's Pages, is a trust root (§7).
 2. **D for the pilot.** E, the native shell, stays the documented upgrade path if iOS fails the
    pilot, by evicting storage or by the Safari-to-home-screen hand-off.
 3. **The outer Caddy.** The assumption in §4 stands. The lead checks it at deploy with a read-only
@@ -777,8 +837,9 @@ The lead's answers to phase 1's open questions. Numbers 1 and 6 are still open.
 5. **The limits in §10** are the pilot's defaults. Phase 2 measures the ones a test can measure.
 6. **What the Team License counts for a relay — open.** The owner decides it later (§13, point
    3). It does not block the pilot.
-7. **Pairing finishes inside the installed app**, following `qr-pair`'s measured answer for the
-   Safari-to-home-screen hand-off.
+7. **Pairing finishes inside the installed app.** The hand-off was measured on iOS (§6.2): the
+   first machine's link rides in on the address the app is added with, and a later machine's link
+   is copied in Safari and pasted in the app.
 8. **Machine to machine comes after the pilot** (§14).
 
 The review added one rule: wherever the desktop client shows the relay QR, it uses the gate the

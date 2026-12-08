@@ -37399,12 +37399,51 @@ group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
-          "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" 2>&1)"
+          "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 101 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 114 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
 else
   skip "the phone relay" "node or ee/relay not present"
+fi
+
+# ── the phone's bootstrap, in a real browser, against the real relay and two real machines ──
+# test/helpers/relay-boot-check.mjs builds web/relay/ as it ships (scripts/build-relay.mjs, its
+# relays a loopback build input), serves it at localhost, joins two fleet-serve daemons to a real
+# ee/relay with `--client` naming that page, and drives headless Chrome as the installed iPhone app
+# with a virtual authenticator. A tap between the page and the relay counts what is sent and is
+# where the network attacks happen. docs/relay.md §15's phone rows, each from the page:
+#   - a wrong pinned key sends nothing after handshake message 0, and the page has no accept button
+#   - a used code and an expired one are refused, and a valid one pairs
+#   - an assertion from one session, presented in another, is refused
+#   - the frame's message naming another machine is refused, and reaches no tunnel
+#   - one flipped byte closes the session
+# and §11's words read back off the page, the frame's sandbox (no parent, no storage, no network,
+# the phone client's faces carried in its one document), the document kept under its sha256. And
+# the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
+# the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
+# once, and a later machine's link is pasted.
+#   WATCHED RED, one guard removed at a time (the PR lists the rows each turned red): the readMessage
+# failure taken as success, the decrypt failure read past, the frame's other-machine refusal, the
+# challenge's session binding on the machine, the pairing window left open after use, and its
+# expiry not checked; an accept button on the wrong-key sheet, a message sent after the wrong
+# key, the landing keeping the link out of the address, and the launch link acted on twice.
+group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
+if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
+  skip "the phone's bootstrap in a browser" "node or ee/relay not present"
+else
+  RBC="$(cd "$(mktemp -d "$TEST_RUNS.$$.rboot.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBC/rows" 2> "$RBC/err"; rbrc=$?
+  if grep -q '^#SKIP' "$RBC/rows" 2>/dev/null; then
+    skip "the phone's bootstrap in a browser" "$(grep '^#SKIP' "$RBC/rows" | head -1 | cut -d$'\x1f' -f3)"
+  else
+    is "relay-boot-check ran"          "0" "$rbrc"
+    is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 63 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$RBC/rows"
+  fi
 fi
 
 # ── Ghosts for a company: invites, passkeys, leaving, Connect Claude, the company key ──

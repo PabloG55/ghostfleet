@@ -1,0 +1,372 @@
+// web/relay/src/app.js — the bootstrap: pair a machine from its QR, list what this phone has paired,
+// open one through its relay, and mount the UI the machine sends (docs/relay.md §7, §8, §11).
+//
+// THE RULES IT KEEPS, and where each comes from:
+//   - The pairing link's fragment leaves the address before anything else reads it (link.js).
+//   - On iOS, Safari's storage is not the home-screen app's, and the device key has to be made
+//     where it will be kept: a link opened in a Safari tab does not pair there. It shows how to
+//     add the app to the Home Screen, and pairing finishes inside the installed app (decision 7).
+//     How the link gets there was measured on iOS 26.5, in the web clip (landing, below): the
+//     first machine's rides in on the address the app is added with, and a later one is pasted.
+//   - A wrong machine key sends nothing more and offers nothing to accept (tunnel.js; §11).
+//   - The passkey is asked for with a challenge already in hand: one automatic try, and if the
+//     system wants a tap (NotAllowedError) a button whose tap asks at once (web/src/lock.jsx's rule).
+//   - Anything raised opens as a sheet over the page; nothing is drawn inline where it would move
+//     what is already there (the phone client's rule).
+//   - The words for what went wrong are §11's, exactly (words.js).
+import * as store from './store.js';
+import * as pk from './passkey.js';
+import { openTunnel, backend, socketOrigin, TunnelError } from './tunnel.js';
+import { takeLink, onLink, linkHash, fromText } from './link.js';
+import { uiDocument, mount } from './loader.js';
+import { FAIL, W, sensor } from './words.js';
+import { h, btn, gate, modal } from './dom.js';
+
+const root = document.getElementById('app');
+const log = (...a) => console.info('[relay]', ...a);
+let current = null;            // { tun, frame } of the machine on screen, if one is
+let sheet = null;              // the one sheet raised, if any
+
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const phoneName = () => {
+  const ua = navigator.userAgent;
+  return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /Android/.test(ua) ? 'Android phone' : /Macintosh/.test(ua) ? 'Mac' : 'phone';
+};
+
+// The relays this build may reach: its own policy's connect-src (build-relay.mjs writes it from the
+// build's input). A QR naming any other relay is refused before a socket is tried, and a page that
+// was never built (no policy, only its placeholder) reaches none.
+function relayAllowed(relay) {
+  const meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const dir = (meta?.content || '').split(';').map((x) => x.trim()).find((x) => x.startsWith('connect-src'));
+  if (!dir) return false;
+  let origin;
+  try { origin = socketOrigin(relay); } catch { return false; }
+  return dir.split(/\s+/).slice(1).includes(origin);
+}
+
+function show(screen) {
+  root.replaceChildren(screen);
+  document.title = 'ghostfleet';
+}
+
+// §11's line for a failure, as one paragraph: the bold sentence and the rest.
+function say(f, extra) {
+  const p = h('p', { class: 'relay-say' }, h('b', {}, f.title), ' ', f.text);
+  if (f.code) p.append(h('code', {}, f.code), f.after || '');
+  return extra ? [p, h('p', { class: 'muted small relay-reason' }, extra)] : [p];
+}
+
+// A failure, raised as a sheet. `again` adds a Try again; the wrong key never gets one that would
+// go on with that key (it gets none at all: pairing again starts from a new QR).
+function fail(code, m, { info = {}, again = null, onClose = null } = {}) {
+  const name = m?.name || 'the machine';
+  const f = code === 'offline' ? FAIL.offline(name, info.last_seen)
+    : code === 'other_host' ? FAIL.other_host(name, info.rp_id || '')
+    : (FAIL[code] || FAIL.closed)(name);
+  sheet?.close();
+  const actions = [];
+  if (again) actions.push(btn('primary', W.tryAgain, () => { s.close(); again(); }));
+  actions.push(btn(again ? 'ghost' : 'primary', W.close, () => s.close()));
+  if (info.bye) log(`${name}: closed (${info.bye})`);
+  // The header names the machine and §11's sentence is the body's, said once: the header's face
+  // is the pixel one, which is for a name and not for a sentence.
+  const s = modal({ title: name, label: f.title, body: say(f, info.reason || info.text), actions, onClose: () => { sheet = null; onClose?.(); } });
+  s.box.dataset.fail = code;
+  sheet = s;
+  return s;
+}
+
+// ── the list ───────────────────────────────────────────────────────────────────────────────
+async function home(note = '') {
+  leaveMachine();
+  const ms = await store.listMachines();
+  if (!ms.length) {
+    const none = FAIL.none();
+    show(gate({ sub: W.tagline, body: h('div', { class: 'stack' }, ...say(none), btn('primary', W.paste.button, pasteLink)) }));
+    return;
+  }
+  const rows = ms.map((m) => {
+    const host = (() => { try { return new URL(socketOrigin(m.relay).replace(/^ws/, 'http')).host; } catch { return m.relay; } })();
+    const when = new Date(m.paired_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return h('li', {}, h('button', { type: 'button', class: 'row-item relay-machine', 'data-machine': m.id, onclick: () => openMachine(m) },
+      h('span', { class: 'relay-machine-text' }, h('b', {}, m.name), h('small', { class: 'muted' }, `${W.via(host)} · ${W.pairedOn(when)}`)),
+      h('span', { class: 'relay-machine-go', 'aria-hidden': 'true' }, '›')));
+  });
+  show(gate({ sub: W.tagline, body: h('div', { class: 'stack' },
+    note ? h('p', { class: 'ok', role: 'status' }, note) : null,
+    h('h2', { class: 'relay-h' }, W.machines),
+    h('ul', { class: 'rows relay-machines' }, ...rows),
+    h('p', { class: 'muted small' }, W.addAnother),
+    btn('ghost', W.paste.button, pasteLink)) }));
+}
+
+// ── pairing ────────────────────────────────────────────────────────────────────────────────
+// A card whose one line says what is happening, and whose button (when there is one) is the next
+// step. The line is the card's own, in a slot that is there from the start, so a change of step
+// replaces words rather than adding a row.
+function stepCard(title, { line = '', button = null } = {}) {
+  const status = h('p', { class: 'muted relay-status', role: 'status', 'aria-live': 'polite' }, line);
+  const slot = h('div', { class: 'relay-slot' }, button);
+  show(gate({ sub: W.tagline, body: h('div', { class: 'stack' }, h('h2', { class: 'relay-h' }, title), status, slot) }));
+  return { line: (t) => { status.textContent = t; }, button: (b) => slot.replaceChildren(...(b ? [b] : [])) };
+}
+
+// Safari on iOS: this tab's storage is not the installed app's, so it does not pair here.
+//
+// MEASURED ON iOS 26.5, IN THE INSTALLED WEB CLIP (driven by XCUITest, never by Safari alone):
+//   - Add to Home Screen stores this tab's address as it stands when Add is tapped, fragment and
+//     all (after a replaceState, not as the page was opened), and the app's first launch opens
+//     exactly that address. It is the one way measured that gets the link into the app with
+//     nothing typed, so the link goes BACK into the address here. It adds no copy: the camera
+//     opened this tab with it, and replaceState rewrites that same entry.
+//   - A manifest start_url wins over the address: the clip kept the start_url and lost the link.
+//     So the manifest has none (build-relay.mjs refuses one).
+//   - Safari's storage does not reach the app, and a link opened once the app is installed opens
+//     in Safari, not in the app. So for a later machine this tab offers the link to copy, and the
+//     app pastes it (pasteLink): a tap on iOS's own Paste, still nothing typed.
+function landing(L) {
+  try { history.replaceState(history.state, '', location.pathname + location.search + linkHash(L)); } catch {}
+  const steps = h('ol', { class: 'relay-steps' }, h('li', {}, W.install.step1), h('li', {}, W.install.step2), h('li', {}, W.install.step3(L.name)));
+  const copy = btn('ghost', W.install.copy, async () => {
+    try {
+      await navigator.clipboard.writeText(location.origin + location.pathname + linkHash(L));
+      copy.textContent = W.install.copied;
+    } catch (e) {
+      log('copy:', e?.name || e);
+      copyNote.textContent = W.install.copyFailed;
+    }
+  });
+  const copyNote = h('p', { class: 'muted small relay-copy-note', role: 'status', 'aria-live': 'polite' }, W.install.alreadyHow);
+  show(gate({ sub: W.tagline, body: h('div', { class: 'stack' },
+    h('h2', { class: 'relay-h' }, W.install.title),
+    h('p', {}, W.install.why(L.name)),
+    steps,
+    h('p', { class: 'muted small' }, W.install.soon),
+    h('div', { class: 'relay-already' }, h('h3', { class: 'relay-h3' }, W.install.already), copyNote, copy)) }));
+  document.body.dataset.landing = '1';
+}
+
+// ── a link pasted into the installed app ───────────────────────────────────────────────────
+// The clipboard is read only on this tap (iOS asks with its own Paste), only a pairing link is
+// used, and nothing else it holds is shown or kept. Where reading it is refused or it holds no
+// link, a sheet takes the link pasted by hand.
+async function pasteLink() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch (e) { log('paste:', e?.name || e); }
+  const L = fromText(text);
+  text = '';
+  if (L && !L.bad) { sheet?.close(); return handle(L); }
+  pasteSheet(L ? W.paste.notLink : '');
+}
+
+function pasteSheet(note = '') {
+  sheet?.close();
+  const input = h('input', { type: 'url', id: 'relay-paste', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  const status = h('p', { class: 'muted small relay-paste-note', role: 'status', 'aria-live': 'polite' }, note || W.paste.hint);
+  const go = () => {
+    const L = fromText(input.value);
+    if (!L || L.bad) { status.textContent = W.paste.notLink; input.focus(); return; }
+    input.value = '';
+    s.close();
+    handle(L);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  const s = modal({ title: W.paste.title, body: [h('label', { class: 'field', for: 'relay-paste' }, h('span', {}, W.paste.label), input), status],
+    actions: [btn('primary', W.paste.go, go), btn('ghost', W.cancel, () => s.close())], onClose: () => { sheet = null; } });
+  sheet = s;
+  input.focus({ preventScroll: true });
+}
+
+// A link the app has acted on, kept as a hash under its own label (store.js seen): one-way, and
+// not the pairing key, which is the code hashed under another (lib/relay/noise.mjs pskFromCode).
+async function seenKey(L) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ghostfleet-relay/seen\0${L.code}`));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+// Failures that never reached the machine's handshake: the code is unspent, so the link stays live.
+const UNSPENT = new Set(['relay_down', 'offline', 'busy', 'allowance', 'timeout', 'other_relay', 'no_passkey']);
+
+async function pair(L) {
+  if (L.bad) return fail('bad_link', L, { onClose: () => home() });
+  if (!relayAllowed(L.relay)) return fail('other_relay', L, { onClose: () => home() });
+  if (!pk.available()) return fail('no_passkey', L, { onClose: () => home() });
+  const card = stepCard(W.pairWith(L.name), { line: W.connecting });
+  const be = backend();
+  let tun = null;
+  const seen = await seenKey(L).catch(() => null);
+  if (seen) await store.markSeen(seen).catch((e) => log('seen:', e?.message || e));
+  try {
+    // The device key is made here, where it will be kept, and never leaves as bytes.
+    const device = await be.generateKeyPair({ extractable: false });
+    card.line(W.checking(L.name));
+    tun = await openTunnel({ relay: L.relay, machine: L.machine, pin: L.pin, device, code: L.code, be });
+    L.code = null;                                              // used: the window it opened is spent
+    await tun.send({ t: 'pair', name: phoneName() });
+    const p = (await tun.next((x) => x.t === 'paired' || x.t === 'auth_fail')).header;
+    if (p.t !== 'paired') throw new TunnelError('refused', { reason: p.reason || p.text });
+    if (p.rp_id !== location.hostname) throw new TunnelError('other_host', { rp_id: p.rp_id });
+    let challenge = p.challenge;
+    const finish = async (reg) => {
+      await tun.send(reg);
+      const r = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
+      if (r.t === 'auth_ok') {
+        await store.putMachine({ id: L.machine, relay: L.relay, pin: L.pin, name: L.name, device, device_id: r.device || p.device,
+          cred: reg.id, rp_id: p.rp_id, token: r.token || null, token_exp: r.expires_at || null, paired_at: Date.now(), ui_hash: null });
+        tun.close();
+        log(`paired ${L.name} (${L.machine})`);
+        return home(W.paired(L.name));
+      }
+      // Refused, with a fresh challenge while tries remain; after the last the machine says bye.
+      if (r.challenge) challenge = r.challenge;
+      fail('refused', L, { info: { reason: r.reason } });
+      ask();
+    };
+    const ceremony = () => pk.create({ challenge, rpId: p.rp_id, user: p.user, label: L.name });
+    const tapped = () => {
+      card.button(btn('primary', W.waitingFor(sensor()), null, { disabled: true }));
+      ceremony().then(finish, onPasskeyError).catch(failOut);
+    };
+    const ask = () => { card.line(W.passkeyWhy(L.name, sensor())); card.button(btn('primary', W.makePasskey(L.name), tapped)); };
+    const onPasskeyError = (e) => {
+      if (e.code === 'other_host') return failOut(new TunnelError('other_host', { rp_id: p.rp_id }));
+      if (e.code !== 'not_allowed') log('passkey:', e.cause?.name || e.code, e.cause?.message || '');
+      ask();
+    };
+    let out = false;
+    const failOut = (e) => { if (out) return; out = true; tun?.close(); fail(e.code || 'closed', L, { info: e.info || {}, onClose: () => home() }); };
+    // One automatic try, with the challenge in hand; a system that wants a tap gets the button.
+    card.line(W.waitingFor(sensor()));
+    ceremony().then(finish, onPasskeyError).catch(failOut);
+    tun.onRecord((rec) => { if (rec === null && tun.closed?.code !== 'closed') failOut(new TunnelError(tun.closed.code)); });
+  } catch (e) {
+    tun?.close();
+    if (!(e instanceof TunnelError)) log('pairing failed:', e);
+    const code = e instanceof TunnelError ? e.code : 'relay_down';
+    if (seen && UNSPENT.has(code)) store.forgetSeen(seen).catch(() => {});
+    fail(code, L, { info: e.info || {}, onClose: () => home() });
+  }
+}
+
+// ── a machine ──────────────────────────────────────────────────────────────────────────────
+function leaveMachine() {
+  if (!current) return;
+  const c = current; current = null;
+  c.frame?.close();
+  c.tun?.close();
+  delete document.body.dataset.machine;
+}
+
+async function openMachine(m, { retry = 0 } = {}) {
+  leaveMachine();
+  if (!relayAllowed(m.relay)) return fail('other_relay', m);
+  const card = stepCard(m.name, { line: W.connecting });
+  let tun = null;
+  try {
+    tun = await openTunnel({ relay: m.relay, machine: m.id, pin: m.pin, device: m.device });
+    current = { tun };
+    // A token still live opens it without the passkey; after 15 minutes unused it is not, and
+    // the machine asks for the passkey on a challenge bound to this tunnel (relay.md §8).
+    await tun.send({ t: 'auth', token: m.token || '' });
+    let r = (await tun.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
+    if (r.t === 'auth_ok') return enter(m, tun);
+    if (r.t === 'auth_fail') throw new TunnelError('refused', { reason: r.reason });
+    let ask = r;
+    const unlockBtn = () => btn('primary', W.unlock(sensor()), tapped, { 'data-unlock': '1' });
+    const finish = async (a) => {
+      card.button(btn('primary', W.unlocking, null, { disabled: true }));
+      await tun.send(a);
+      const ok = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
+      if (ok.t === 'auth_ok') {
+        const fresh = await store.patchMachine(m.id, { token: ok.token || m.token, token_exp: ok.expires_at || null });
+        return enter(fresh || m, tun);
+      }
+      // Refused: say why, and ask the machine for a new challenge for the next tap.
+      fail('refused', m, { info: { reason: ok.reason } });
+      await tun.send({ t: 'auth', token: '' });
+      ask = (await tun.next((x) => x.t === 'need_passkey')).header;
+      card.line(W.locked(m.name, sensor())); card.button(unlockBtn());
+    };
+    const onErr = (e) => {
+      if (e.code === 'other_host') return failOut(new TunnelError('other_host', { rp_id: ask.rp_id }));
+      if (e.code !== 'not_allowed') log('passkey:', e.cause?.name || e.code, e.cause?.message || '');
+      card.line(W.locked(m.name, sensor())); card.button(unlockBtn());
+    };
+    let out = false;
+    const failOut = (e) => { if (out) return; out = true; leaveMachine(); fail(e.code || 'closed', m, { info: e.info || {}, onClose: () => home() }); };
+    function tapped() {
+      card.button(btn('primary', W.unlocking, null, { disabled: true }));
+      pk.get({ challenge: ask.challenge, rpId: ask.rp_id, allow: ask.allow }).then(finish, onErr).catch(failOut);
+    }
+    card.line(W.waitingFor(sensor()));
+    pk.get({ challenge: ask.challenge, rpId: ask.rp_id, allow: ask.allow }).then(finish, onErr).catch(failOut);
+  } catch (e) {
+    leaveMachine();
+    const code = e instanceof TunnelError ? e.code : 'relay_down';
+    if (!(e instanceof TunnelError)) log('open failed:', e);
+    // §11: too many connections retries by itself after 30 seconds, for as long as the sheet is up.
+    if (code === 'busy' && retry < 10) {
+      let again = false;
+      const s = fail('busy', m, { onClose: () => { clearTimeout(t); if (again) openMachine(m, { retry: retry + 1 }); else home(); } });
+      const t = setTimeout(() => { if (sheet === s) { again = true; s.close(); } }, 30000);
+      return;
+    }
+    fail(code, m, { info: e.info || {}, again: ['relay_down', 'offline', 'closed', 'tampered', 'timeout'].includes(code) ? () => openMachine(m) : null, onClose: () => home() });
+  }
+}
+
+async function enter(m, tun) {
+  const bar = h('header', { class: 'relay-bar' },
+    h('button', { type: 'button', class: 'btn ghost sm relay-back', onclick: () => home() }, `‹ ${W.back}`),
+    h('b', { class: 'relay-bar-name' }, m.name),
+    h('span', { class: 'relay-bar-end' }));
+  const body = h('div', { class: 'relay-body' });
+  show(h('div', { class: 'relay-shell', 'data-machine': m.id }, bar, body));
+  document.body.dataset.machine = m.id;
+  current = { tun };
+  // The tunnel ending takes the frame down with it, and says why.
+  tun.onRecord((rec) => {
+    if (rec !== null || current?.tun !== tun) return;
+    const why = tun.closed?.code || 'closed';
+    leaveMachine();
+    fail(why, m, { again: why === 'forgotten' ? null : () => openMachine(m), onClose: () => { if (!current) home(); } });
+  });
+  try {
+    const doc = await uiDocument(tun, m);
+    if (current?.tun !== tun) return;
+    log(`${m.name}: document ${doc.hash.slice(0, 12)} (${doc.cached ? 'kept' : 'fetched'})`);
+    current.frame = mount(body, { text: doc.text, m, tun, log,
+      onGone: (why) => { leaveMachine(); fail('closed', m, { info: { reason: `its page ${why}` }, onClose: () => home() }); } });
+  } catch (e) {
+    if (current?.tun !== tun) return;
+    leaveMachine();
+    fail(e instanceof TunnelError ? e.code : 'closed', m, { info: e.info || {}, onClose: () => home() });
+  }
+}
+
+// ── start ──────────────────────────────────────────────────────────────────────────────────
+async function handle(L) {
+  if (!L) return false;
+  if (L.bad) { fail('bad_link', L, { onClose: () => home() }); return true; }
+  if (isIOS() && !standalone()) { landing(L); return true; }
+  // The installed app reopens the link it was added with on every cold launch (link.js): acted on
+  // once, and after that the app opens on its list as if it had come with none.
+  if (L.launch) {
+    const k = await seenKey(L).catch(() => null);
+    if (k && await store.wasSeen(k).catch(() => false)) { log('the link this app opened with was acted on before'); return false; }
+  }
+  pair(L);
+  return true;
+}
+
+export async function start() {
+  if (!globalThis.crypto?.subtle || !globalThis.indexedDB) {
+    show(gate({ sub: W.tagline, body: h('div', { class: 'stack' }, ...say(FAIL.no_passkey())) }));
+    return;
+  }
+  onLink((L) => { takeLink(); handle(L); });
+  if (!(await handle(takeLink()))) await home();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => log('no service worker:', e?.message || e));
+}

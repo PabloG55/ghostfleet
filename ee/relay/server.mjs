@@ -270,7 +270,9 @@ export async function startRelay(opts = {}) {
   function onPhone(ws, addr) {
     let st = null, link = null;
     const timer = setTimeout(() => { if (!st) ws.close(4000 + P.WHY.protocol, 'no first frame'); }, L.firstFrame);
-    const busy = (which, machine, secs) => { limitHit(which, { machine }); ws.send(JSON.stringify({ t: 'busy', retry_after: Math.max(1, Math.ceil(secs)) })); ws.close(4000 + P.WHY.limit, 'busy'); };
+    // `limit` says which one, because the phone's words differ (relay.md §11): a full machine is
+    // worth another try in a moment, and a spent month is not worth one until the 1st.
+    const busy = (which, machine, secs) => { limitHit(which, { machine }); ws.send(JSON.stringify({ t: 'busy', retry_after: Math.max(1, Math.ceil(secs)), limit: which })); ws.close(4000 + P.WHY.limit, 'busy'); };
     ws.on('message', (m, bin) => {
       if (!st) {
         clearTimeout(timer);
