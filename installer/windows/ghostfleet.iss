@@ -20,7 +20,7 @@
   #error Pass /DCommit=<the commit this is built from>
 #endif
 #ifndef Payload
-  #error Pass /DPayload=<folder with ghostfleet.tgz, build.json, icon.png, icon.ico>
+  #error Pass /DPayload=<folder with ghostfleet.tgz, build.json, icon.png, icon.ico, pins.json>
 #endif
 #define Short Copy(Commit, 1, 7)
 
@@ -68,7 +68,8 @@ Source: "setup\linux\gf-root.sh"; DestDir: "{app}\setup\linux"; Flags: ignorever
 Source: "setup\linux\gf-user.sh"; DestDir: "{app}\setup\linux"; Flags: ignoreversion
 Source: "setup\linux\keepalive";  DestDir: "{app}\setup\linux"; Flags: ignoreversion
 Source: "setup\linux\pair-qr.mjs"; DestDir: "{app}\setup\linux"; Flags: ignoreversion
-Source: "pins.json";             DestDir: "{app}"; Flags: ignoreversion
+; The run-time pins only: pins-shipped.mjs leaves out the Inno Setup pin this file was built with.
+Source: "{#Payload}\pins.json";      DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ghostfleet.tgz"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#Payload}\build.json";     DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#Payload}\icon.png";       DestDir: "{app}\setup"; Flags: ignoreversion

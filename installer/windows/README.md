@@ -144,6 +144,9 @@ publisher's own checksum (named in `from`), and https addresses that name the ve
 is the only road: a download resumes from where it stopped, is checked against its pin, and a file
 that does not match is deleted and never used. CI downloads each pin and checks it again
 (`test/pins-check.ps1`), and the suite checks that nothing in `setup/` downloads any other way.
+The copy the `.exe` installs is made at build time by `pins-shipped.mjs`: setup's pins as they
+are, and the `build` list left empty (not taken out: the engine reads it under StrictMode), so
+the PC carries no pin it never uses.
 
 **The one exception is apt.** `git`, `tmux`, `jq`, `curl` and the other Ubuntu packages come from
 Ubuntu's own archive, signed by Ubuntu, at whatever version the pinned 24.04 image's archive

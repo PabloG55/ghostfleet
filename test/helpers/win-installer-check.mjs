@@ -103,7 +103,7 @@ try {
   const uiCode = read(F.ui).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   row('Ui.ps1 makes no closures (a GetNewClosure block cannot see the window\'s functions)', '0', (uiCode.match(/GetNewClosure/g) || []).length);
   const iss = read(F.iss);
-  const shipped = [...iss.matchAll(/^Source:\s*"(setup\\[^"]+|pins\.json)"/gm)].map((m) => m[1].replace(/\\/g, '/')).sort();
+  const shipped = [...iss.matchAll(/^Source:\s*"(?:\{#Payload\}\\)?(setup\\[^"]+|pins\.json)"/gm)].map((m) => m[1].replace(/\\/g, '/')).sort();
   const onDisk = ['pins.json', ...fs.readdirSync(abs('installer/windows/setup')).filter((n) => /\.(ps1|psm1)$/.test(n)).map((n) => `setup/${n}`),
     ...fs.readdirSync(abs('installer/windows/setup/linux')).map((n) => `setup/linux/${n}`)].sort();
   row('the .exe carries every file of setup/, and names none that is not there', onDisk.join(','), shipped.join(','));
@@ -204,6 +204,16 @@ try {
     const got = b.length >= 22 ? [b.readUInt16LE(2), b.readUInt16LE(4), b[6], b[7], b.readUInt32LE(14) === png.length, b.readUInt32LE(18), b.subarray(22).equals(png)].join(' ') : `status ${r.status} ${r.stderr}`;
     row('png-to-ico: one icon entry, 192x192, its size and offset right, the PNG unchanged after it', '1 1 192 192 true 22 true', got);
     fs.writeFileSync(path.join(TMP, 'not.png'), 'GIF89a not a png at all');
+    // The installed pins.json: setup's pins as they are, and an EMPTY build list, not none, since
+    // the engine reads `build` under StrictMode and a missing key throws before the first step.
+    const shippedPins = path.join(TMP, 'pins-shipped.json');
+    const ps = spawnSync(process.execPath, [abs('installer/windows/pins-shipped.mjs'), abs(F.pins), shippedPins], { encoding: 'utf8' });
+    let sp = {}; try { sp = JSON.parse(fs.readFileSync(shippedPins, 'utf8')); } catch {}
+    const repoPins = JSON.parse(read(F.pins));
+    row('pins-shipped: the installed pins.json has setup\'s pins unchanged and an empty build list',
+      `${JSON.stringify(repoPins.pins)}/0`, `${JSON.stringify(sp.pins)}/${Array.isArray(sp.build) ? sp.build.length : `no build key (exit ${ps.status})`}`);
+    fs.writeFileSync(path.join(TMP, 'no-pins.json'), JSON.stringify({ build: repoPins.build }));
+    row('pins-shipped: a pins.json with no pins to ship is refused', '2', spawnSync(process.execPath, [abs('installer/windows/pins-shipped.mjs'), path.join(TMP, 'no-pins.json'), path.join(TMP, 'x.json')]).status);
     row('png-to-ico: a file that is not a PNG is refused', '2', spawnSync(process.execPath, [path.join(ROOT, 'installer/windows/png-to-ico.mjs'), path.join(TMP, 'not.png'), path.join(TMP, 'bad.ico')]).status);
   }
 

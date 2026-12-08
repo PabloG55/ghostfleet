@@ -80,6 +80,7 @@ jobs:
           node -e 'const p=require("./package.json"); process.stdout.write(JSON.stringify({version:p.version, commit:process.argv[1]}))' "$commit" > "$OUT/build.json"
           cp web/icons/icon-192.png "$OUT/icon.png"
           node installer/windows/png-to-ico.mjs web/icons/icon-192.png "$OUT/icon.ico"
+          node installer/windows/pins-shipped.mjs installer/windows/pins.json "$OUT/pins.json"
           echo "packed $(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json"): $(stat -c %s "$OUT/ghostfleet.tgz") bytes, $(wc -l < "$RUNNER_TEMP/files.txt") files, commit $commit"
           cat "$OUT/build.json"
       - uses: actions/upload-artifact@v4

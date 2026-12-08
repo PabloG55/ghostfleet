@@ -713,6 +713,12 @@ try {
   Check 'pins.json: every pin is whole (version, size, sha256, https urls naming the version, whose checksum)' '' ((Test-PinShape $real) -join '; ')
   $j = $real | ConvertFrom-Json
   Check 'pins.json: every download the installer makes is pinned' 'claude,node,tailscale,ubuntu,wsl' ((@($j.pins | ForEach-Object { $_.name }) | Sort-Object) -join ',')
+  # The copy the .exe installs (pins-shipped.mjs): setup's pins and an EMPTY build list. The engine
+  # reads both lists into one, so the repo's file gives it the Inno Setup pin too; the shipped one
+  # must give it the five setup downloads. The pretend PC above was always given that shape, so a
+  # real file shipped whole was never seen here.
+  $shipped = $real | ConvertFrom-Json; $shipped.build = @()
+  Check 'the installed pins.json: the engine reads the five setup downloads, not the build''s pin' 'claude,node,tailscale,ubuntu,wsl' ((@((Read-Pins ($shipped | ConvertTo-Json -Depth 6)).Keys) | Sort-Object) -join ',')
   $bad = $real -replace '"sha256": "2313', '"sha256": "X313' -replace 'https://nodejs.org', 'http://nodejs.org'
   $found = Test-PinShape $bad
   Check 'pins.json check: a broken hash is caught' 'yes' $(if (@($found | Where-Object { $_ -like 'wsl: sha256*' }).Count) { 'yes' } else { $found -join '; ' })

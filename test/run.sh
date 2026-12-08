@@ -38974,7 +38974,7 @@ fi
 group "windows installer: pins, the Linux half, the keepalive, the engine on a pretend PC"
 WI="$(mktemp -d "$TEST_RUNS.$$.win-installer.XXXXXX")"
 node "$ROOT/test/helpers/win-installer-check.mjs" "$WI" > "$WI/rows" 2> "$WI/err"
-is "windows installer helper emits every row" "88" "$(wc -l < "$WI/rows" | tr -d ' ')"
+is "windows installer helper emits every row" "90" "$(wc -l < "$WI/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$WI/rows"
