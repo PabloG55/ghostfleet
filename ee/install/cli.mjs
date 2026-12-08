@@ -13,7 +13,7 @@ import { realSys } from './lib/sys.mjs';
 import { checkPrereqs, printPrereqs } from './lib/check.mjs';
 import { parseArgs, resolveAnswers, USAGE } from './lib/answers.mjs';
 import { packageFiles, releaseId } from './lib/release.mjs';
-import { P, MODES, TEAM_PORT } from './lib/layout.mjs';
+import { P, MODES, TEAM_PORT, RELAY_PORT, RELAY_SERVICE, USERS, RELEASE_SCRIPTS } from './lib/layout.mjs';
 import { probe, plan, apply, verify, inviteAdmin, reinviteCommand, printPlan, stateJson, idsOf, UNINSTALL_GROUPS } from './lib/plan.mjs';
 import { survey, planUninstall, leftovers } from './lib/uninstall.mjs';
 
@@ -92,8 +92,9 @@ async function run(argv, io) {
   const busy = [];
   if (!ours('ghostfleet-caddy')) for (const p of [80, 443]) if (!(await sys.portFree(p))) busy.push(p);
   if (!ours('ghostfleet-team') && !(await sys.portFree(TEAM_PORT))) busy.push(TEAM_PORT);
+  if (answers.relay && !ours(RELAY_SERVICE) && !(await sys.portFree(RELAY_PORT))) busy.push(RELAY_PORT);
   if (busy.length) {
-    err(`Port${busy.length > 1 ? 's' : ''} ${busy.join(', ')} ${busy.length > 1 ? 'are' : 'is'} taken by another program on this VM (Caddy needs 80 and 443, the Team server ${TEAM_PORT} on loopback).`);
+    err(`Port${busy.length > 1 ? 's' : ''} ${busy.join(', ')} ${busy.length > 1 ? 'are' : 'is'} taken by another program on this VM (Caddy needs 80 and 443, the Team server ${TEAM_PORT} on loopback${answers.relay ? `, the relay ${RELAY_PORT}` : ''}).`);
     err(`See which: sudo ss -ltnp | grep -E ':(${busy.join('|')})\\b'   Stop it, then run the install again. Nothing was changed.`);
     return 1;
   }
@@ -115,6 +116,7 @@ async function run(argv, io) {
   out(`  name:   https://${answers.domain}   (HTTPS: ${answers.https === 'public' ? 'public, Caddy gets the certificate' : 'private, your CA\'s certificate'})`);
   out(`  admin:  ${answers.admin}`);
   if (answers.trustedProxies) out(`  proxies in front, trusted for the sign-in limits: ${answers.trustedProxies.split(',').join(', ')}`);
+  if (answers.relay) out(`  relay:  https://${answers.domain}/relay   (phones reach their machines through it)`);
   out(`  from:   release ${release.id}`);
 
   if (!steps.length) {
@@ -163,9 +165,18 @@ async function run(argv, io) {
     err(`Make it by hand once the Team server is up:\n    ${reinviteCommand(answers.admin)}`);
   }
   if (problems.length || (invite && !invite.ok)) return 1;
+  if (answers.relay) {
+    out(`\nThe relay is at https://${answers.domain}/relay. A machine joins it with a one-use invite:`);
+    out(`    ${relayAdminCommand('invite --label <name>')}`);
+    out(`and then, on that machine:  fleet-serve relay join https://${answers.domain}/relay <invite> --client <client origin>`);
+  }
   out(`\nDone. Ghosts for a company is at https://${answers.domain}/`);
   return 0;
 }
+
+// relay-admin as the relay's own user, so what it writes stays the relay's to read.
+export const relayAdminCommand = (args) =>
+  `sudo -u ${USERS.relay} env GFR_DATA=${P.relayData} node ${P.current}/${RELEASE_SCRIPTS.relayAdmin} ${args}`;
 
 async function uninstall({ sys, out, err, dryRun, confirm, keepData }) {
   // Uninstall needs none of the install's prerequisites: it takes out what it finds.

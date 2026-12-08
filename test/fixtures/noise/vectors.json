@@ -1,0 +1,184 @@
+{
+ "about": "Published Noise test vectors for the two patterns lib/relay/noise.mjs speaks, copied verbatim from three independent implementations. Each entry names the file it came from, that file at a fixed commit, and the sha256 of the whole file as fetched. Nothing here is ours: a vector we wrote ourselves would only agree with our own reading of the spec.",
+ "vectors": [
+  {
+   "source": {
+    "url": "https://github.com/haskell-cryptography/cacophony/blob/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt",
+    "license": "Unlicense",
+    "file_sha256": "3bde7c09a6f349ee11c825c50fcc02649f8f02a47c857a459206b357f9386cae"
+   },
+   "vector": {
+    "protocol_name": "Noise_IK_25519_AESGCM_SHA256",
+    "init_prologue": "4a6f686e2047616c74",
+    "init_static": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+    "init_ephemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+    "init_remote_static": "31e0303fd6418d2f8c0e78b91f22e8caed0fbe48656dcf4767e4834f701b8f62",
+    "resp_prologue": "4a6f686e2047616c74",
+    "resp_static": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+    "resp_ephemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+    "handshake_hash": "669c8640d9e42a3cda2f232f78597ceefb01daa6e3df81181ccce6fc6b5026bf",
+    "messages": [
+     {
+      "payload": "4c756477696720766f6e204d69736573",
+      "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444e417bc55c7a8166c993356c1be41ef67818a292426f301556c7f26b21d25ddb097153891a9a956cff47b83e63ad8d701c1342c209cff1ca5ecd43402762ac249e3bd3a4c0a145fe07cb5dae28ea13a3"
+     },
+     {
+      "payload": "4d757272617920526f746862617264",
+      "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843af2ccf9972e22afc67aeafcd25162f7f98c363b7762e3e4cb7d272e39f27a5"
+     },
+     {
+      "payload": "462e20412e20486179656b",
+      "ciphertext": "66acfc92e3197de166809e6d4d5d003dcc819a84bc3522ca53c9d9"
+     },
+     {
+      "payload": "4361726c204d656e676572",
+      "ciphertext": "71f89aa6533a6de70b0826864dd75f60806ee40170c16290189eb3"
+     },
+     {
+      "payload": "4a65616e2d426170746973746520536179",
+      "ciphertext": "4795a3423550c8bf00386bd496a3e2c76c10669d2a75ab8f79b5094c5412a25705"
+     },
+     {
+      "payload": "457567656e2042f6686d20766f6e2042617765726b",
+      "ciphertext": "aa0bb39097555c918e40be82abc2b909eb79d9eb87adb07e268fc37323a6cf904fd01fb391"
+     }
+    ]
+   }
+  },
+  {
+   "source": {
+    "url": "https://github.com/haskell-cryptography/cacophony/blob/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt",
+    "license": "Unlicense",
+    "file_sha256": "3bde7c09a6f349ee11c825c50fcc02649f8f02a47c857a459206b357f9386cae"
+   },
+   "vector": {
+    "protocol_name": "Noise_IKpsk2_25519_AESGCM_SHA256",
+    "init_prologue": "4a6f686e2047616c74",
+    "init_psks": [
+     "54686973206973206d7920417573747269616e20706572737065637469766521"
+    ],
+    "init_static": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+    "init_ephemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+    "init_remote_static": "31e0303fd6418d2f8c0e78b91f22e8caed0fbe48656dcf4767e4834f701b8f62",
+    "resp_prologue": "4a6f686e2047616c74",
+    "resp_psks": [
+     "54686973206973206d7920417573747269616e20706572737065637469766521"
+    ],
+    "resp_static": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+    "resp_ephemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+    "handshake_hash": "48c3f1eb397c797af6b139032c6074cb41282ff033ee25d5aee4a4badd3a2c3f",
+    "messages": [
+     {
+      "payload": "4c756477696720766f6e204d69736573",
+      "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79445a1baf339186d7867062b0dd31f5de322d370165d217939b2b7ed9e2bae7840458ea65c2ce1554e0e8077fe7334c4bd514c658fd04d97b86d216f58f59714a7e24144155045c8f36bed85a2cb0fd9af7"
+     },
+     {
+      "payload": "4d757272617920526f746862617264",
+      "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f1448088432fe8d675e949799d2a968211a66cc7ba2b0f4cad8eda3c2bd37eae737bbf88"
+     },
+     {
+      "payload": "462e20412e20486179656b",
+      "ciphertext": "38cbf3835c78b7802df0dd0d9640ff8575debd0cb61cfb52590da1"
+     },
+     {
+      "payload": "4361726c204d656e676572",
+      "ciphertext": "ffc365ff6955fc66c5d809b31ac995f812c5770bd29f0df12f0ffd"
+     },
+     {
+      "payload": "4a65616e2d426170746973746520536179",
+      "ciphertext": "a7f2828174c4ead2491ffeb77c41c890fd1229ee36f23ccb9066a795daff1cad6b"
+     },
+     {
+      "payload": "457567656e2042f6686d20766f6e2042617765726b",
+      "ciphertext": "3b86963d5c0e6e3b4153d77153836606393eefc4e5e6dae97796552d1265839ee3825cb80c"
+     }
+    ]
+   }
+  },
+  {
+   "source": {
+    "url": "https://github.com/mcginty/snow/blob/54ef76ab8dd8d73f59d41cc85cc2ae35fceb3acd/tests/vectors/snow.txt",
+    "license": "Apache-2.0",
+    "file_sha256": "69da433305fd045f6c9f01b656662a389d022688986fd39fbe7af009cd402fd3"
+   },
+   "vector": {
+    "protocol_name": "Noise_IK_25519_AESGCM_SHA256",
+    "init_prologue": "5468657265206973206e6f20726967687420616e642077726f6e672e2054686572652773206f6e6c792066756e20616e6420626f72696e672e",
+    "init_psks": [],
+    "init_static": "98faebfdc44a30b111d755708980f247e06f6fd40909fec3d675508952a3f615",
+    "init_ephemeral": "01fed814d96619ca317a6011dab28db5f32cb9a29d9bdad0eaca9eb48d7b57c4",
+    "init_remote_static": "229acb57fac29aef3ac9337bd1f323cb48c30f9483471975f4e6aa8bf02e7e77",
+    "resp_prologue": "5468657265206973206e6f20726967687420616e642077726f6e672e2054686572652773206f6e6c792066756e20616e6420626f72696e672e",
+    "resp_psks": [],
+    "resp_static": "bf6aaf9bc0cd92c4c5f93ef0797f02b3bec9498cfb4a3b338f34b4d682112154",
+    "resp_ephemeral": "9af33ff27f261005a3e57f7a32a6abd17f57834b74b22bb7b7633abe80cd1f95",
+    "messages": [
+     {
+      "payload": "8cb1797838a7e55bee256343e843befa874c504eb42eabcc843d26707fb3f051",
+      "ciphertext": "c3b79ee926435e045ffe4b100c9b7fd2548df6dbe26cdaf9ba7672e094abd46944b359dc54c040932dc7a5797b0efb1624fefa0161ef1fce7c196d06ae9ad1925c1d1127ae542bf18e8f5a4e3c0b7ba242e47b9dd5779de7ed251fac157c5957d33db53bb9e8d6f31ec0b0dc8f79855a139129acacdcea89ee8e29943c8fcde9"
+     },
+     {
+      "payload": "43365623b9d678439fe922abb9b75c2ded28fbaaa0ef2c0155b650bb3eca706d",
+      "ciphertext": "24ad0a9c3e786b299f8d2bd2edb4af785d5ffa432cb278a66234cf8e8f0a902c09a740060f734f0be6b91f563e4384a8da2e34bcc077ab29a017407dfae20a8386bb50d3df38dbfd2b57d39e6f7f667f"
+     },
+     {
+      "payload": "b9eed3d18bae1234e8180140025344e29b72d32db52ca89b142a1ac47295c91e",
+      "ciphertext": "1bb7ca95b86a472beac1fe0a203b3b1f0f0238669e89ac18819674ea34f158bd613721e58ea4339772aaff3f060086db"
+     },
+     {
+      "payload": "8a0724a71789f642fc06a2af90be6dded6bf2b5ab1a32e210ef19945cd0b9b68",
+      "ciphertext": "c57711be5a672510e6025bc0089a60d8abe47f6ae56bc7f794b8ec3d632f7a4378450ba76584ca1f23b9ae92cb72a1e0"
+     }
+    ]
+   }
+  },
+  {
+   "source": {
+    "url": "https://github.com/rweather/noise-c/blob/cfe25410979a87391bb9ac8d4d4bef64e9f268c6/tests/vector/noise-c-basic.txt",
+    "license": "MIT",
+    "file_sha256": "e826749cf90efda26be85410381f4b1f75552c61c7c0dcad7f9ffb4d639e4e45"
+   },
+   "vector": {
+    "name": "Noise_IK_25519_AESGCM_SHA256",
+    "pattern": "IK",
+    "dh": "25519",
+    "cipher": "AESGCM",
+    "hash": "SHA256",
+    "init_prologue": "50726f6c6f677565313233",
+    "init_static": "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1",
+    "init_ephemeral": "893e28b9dc6ca8d611ab664754b8ceb7bac5117349a4439a6b0569da977c464a",
+    "init_remote_static": "31e0303fd6418d2f8c0e78b91f22e8caed0fbe48656dcf4767e4834f701b8f62",
+    "resp_prologue": "50726f6c6f677565313233",
+    "resp_static": "4a3acbfdb163dec651dfa3194dece676d437029c62a408b4c5ea9114246e4893",
+    "resp_ephemeral": "bbdb4cdbd309f1a1f2e1456967fe288cadd6f712d65dc7b7793d5e63da6b375b",
+    "messages": [
+     {
+      "payload": "4c756477696720766f6e204d69736573",
+      "ciphertext": "ca35def5ae56cec33dc2036731ab14896bc4c75dbb07a61f879f8e3afa4c79444e417bc55c7a8166c993356c1be41ef67818a292426f301556c7f26b21d25ddb1fa3980401fc1769e480ecb825d4d88b1c1342c209cff1ca5ecd43402762ac24cff1461c9ac3a0bf0cfdbc21a7ca03c1"
+     },
+     {
+      "payload": "4d757272617920526f746862617264",
+      "ciphertext": "95ebc60d2b1fa672c1f46a8aa265ef51bfe38e7ccb39ec5be34069f144808843af2ccf9972e22afc67aeafcd25162f56e3986936e2ce44927ca8b2340e761a"
+     },
+     {
+      "payload": "462e20412e20486179656b",
+      "ciphertext": "66acfc92e3197de166809e6d4d5d003dcc819a84bc3522ca53c9d9"
+     },
+     {
+      "payload": "4361726c204d656e676572",
+      "ciphertext": "71f89aa6533a6de70b0826864dd75f60806ee40170c16290189eb3"
+     },
+     {
+      "payload": "4a65616e2d426170746973746520536179",
+      "ciphertext": "4795a3423550c8bf00386bd496a3e2c76c10669d2a75ab8f79b5094c5412a25705"
+     },
+     {
+      "payload": "457567656e2042f6686d20766f6e2042617765726b",
+      "ciphertext": "aa0bb39097555c918e40be82abc2b909eb79d9eb87adb07e268fc37323a6cf904fd01fb391"
+     }
+    ],
+    "handshake_hash": "603cf7aba57e042ae14057b9b0683079a0a6507e24c3272f88c63372b66b1d3f"
+   }
+  }
+ ]
+}

@@ -37379,6 +37379,34 @@ else
   skip "the company installer" "node or ee/install not present"
 fi
 
+# The phone relay (docs/relay.md): a phone reaches its machine through a relay that sees only
+# ciphertext. lib/relay is Noise IK and IKpsk2 with the records and padding on top; ee/relay is
+# the relay server and its admin; fleet-serve holds the machine's end. Every row runs in-process
+# or against a daemon on loopback: a dumb router (test/helpers/relay-router.mjs) stands where the
+# relay would for the link rows, the real relay for the rest, and a node test phone
+# (test/helpers/relay-phone.mjs) plays the phone. No network, no browser.
+#   The handshake is proven against published Noise vectors (test/relay/vectors.mjs, from two
+# implementations, on WebCrypto and on node:crypto) and not only against itself: two copies of
+# one wrong implementation agree with each other.
+#   TAP and a floor, as above: a file that loads and declares nothing also exits 0.
+#   Watched red: a reused nonce, a nonce that does not count, a missing MixKey after a DH, a key
+# reused across directions, the psk left out of IKpsk2, an identity transport cipher (22 vector
+# rows), padding off, a replayed or reordered record, a session that answers before `pair`, the
+# Origin passed through to the listener, a coalesced WebSocket message lost, an oversized frame
+# buffered before it is refused; and on the relay, each of its 32 limits and refusals removed one
+# at a time, and frame bytes logged while the cipher is the identity (the marker row).
+group "the phone relay: Noise, records, the machine link, the relay server"
+if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
+  TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
+          "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" \
+          "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" 2>&1)"
+  is "the relay's tests pass"              "0" "$?"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 95 ] && echo yes || echo "no: $n top-level oks")"
+  is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
+else
+  skip "the phone relay" "node or ee/relay not present"
+fi
+
 # ── Ghosts for a company: invites, passkeys, leaving, Connect Claude, the company key ──
 # Spaces mode (GFW_SPACES=1): one container per person, a passkey instead of a password. Four
 # files, each mostly the real server process in REAL mode against a recording fake of the

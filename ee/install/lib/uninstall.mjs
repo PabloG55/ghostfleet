@@ -3,7 +3,7 @@
 // deleted by hand, is still taken out whole. After it runs, the same search runs again and
 // what it finds is the proof: nothing, or the list of what is left and why.
 import {
-  P, USERS, GROUP, LABEL, SERVICES, unitPath, CADDY_IMAGE, NODE_IMAGE, SPACE_REPO, RELEASE_SCRIPTS,
+  P, USERS, GROUP, LABEL, ALL_SERVICES as SERVICES, unitPath, CADDY_IMAGE, NODE_IMAGE, SPACE_REPO, RELEASE_SCRIPTS,
 } from './layout.mjs';
 
 const TABLE = ['inet', 'ghostfleet_team'];
@@ -47,7 +47,7 @@ export function survey(ctx) {
     table: sys.which('nft') ? sys.run('nft', ['list', 'table', ...TABLE]).status === 0 : false,
     paths: [P.opt, P.etc, P.varLib, P.provState, P.provRun].filter((p) => sys.exists(p)),
     teamKey: sys.exists(P.teamKey),
-    users: [USERS.prov, USERS.team].filter((u) => sys.run('getent', ['passwd', u]).status === 0),
+    users: [USERS.relay, USERS.prov, USERS.team].filter((u) => sys.run('getent', ['passwd', u]).status === 0),
     group: sys.run('getent', ['group', GROUP]).status === 0,
     firewallScript: sys.exists(`${P.current}/${RELEASE_SCRIPTS.firewall}`) ? `${P.current}/${RELEASE_SCRIPTS.firewall}` : null,
   };

@@ -1,0 +1,121 @@
+// ee/relay/test/e2e.test.mjs — the real relay between a real fleet-serve and the test phone
+// (docs/relay.md §15: "a marker string sent through the tunnel appears in no relay log line and
+// in none of the relay's files").
+//
+// Every piece is the one that ships: relay-admin makes the invite, `fleet-serve relay join`
+// spends it, the daemon keeps the link, `fleet-serve relay pair` opens the window, and the node
+// phone (test/helpers/relay-phone.mjs) pairs, makes its passkey and signs in through
+// ee/relay/server.mjs exactly as it does through the suite's dumb router. Then a marker crosses
+// in a request's path, headers and body, and the relay's whole directory is read for it in four
+// spellings. The rows before it, which pair and get a 200, are what keep "the marker is nowhere"
+// from passing on a relay that carried nothing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { startRelay } from '../server.mjs';
+import { run as admin } from '../admin.mjs';
+import * as S from '../store.mjs';
+import { TestPhone } from '../../../test/helpers/relay-phone.mjs';
+import { request } from '../../../test/helpers/serve-client.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
+const CLIENT_HOST = 'relay-client.example';
+const CLIENT = `https://${CLIENT_HOST}`;
+
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-e2e-'));
+const env = (() => {
+  const e = { ...process.env, HOME: path.join(D, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(D, 'serve.json'),
+    GHOSTFLEET_SERVE_AUDIT: path.join(D, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
+    SHELL: '/bin/sh', GHOSTFLEET_SERVE_RETRY_MS: '100' };
+  for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE']) delete e[k];
+  return e;
+})();
+fs.mkdirSync(env.HOME, { recursive: true });
+const MACHINE_DIR = path.join(D, 'relay');
+const RELAY_DATA = path.join(D, 'relay-data');
+
+const cli = (...args) => new Promise((res) => execFile(process.execPath, [SERVE, ...args], { env, encoding: 'utf8', timeout: 20000 },
+  (err, stdout, stderr) => res({ code: err ? err.code ?? 1 : 0, out: stdout, err: stderr })));
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const until = async (what, fn, ms = 10000) => {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 50)); }
+};
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const logLines = () => {
+  const d = S.files(RELAY_DATA).logs;
+  return fs.readdirSync(d).flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+};
+
+let relay, daemon, machine;
+test.before(async () => {
+  relay = await startRelay({ data: RELAY_DATA, port: 0, limits: { dbPoll: 50 } });
+  const out = [];
+  admin(['--data', RELAY_DATA, 'invite', '--label', 'acme-api'], { env: {}, out: (s) => out.push(s) });
+  const PORT = await freePort();
+  assert.equal((await cli('init', '--bind', '127.0.0.1', '--port', String(PORT))).code, 0);
+  const j = await cli('relay', 'join', relay.url, out[0], '--client', CLIENT);
+  assert.equal(j.code, 0, j.err);
+  machine = readJson(path.join(MACHINE_DIR, 'relay.json')).machine;
+  const log = fs.openSync(path.join(D, 'serve.log'), 'w');
+  daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', log, log] });
+  await until('the daemon', async () => (await request(`http://127.0.0.1:${PORT}`, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
+  await until('the link to the real relay', () => readJson(path.join(MACHINE_DIR, 'status.json'))?.state === 'up' && relay.live.has(machine));
+});
+test.after(async () => {
+  if (daemon) await new Promise((res) => { daemon.once('exit', res); daemon.kill('SIGTERM'); setTimeout(() => { try { daemon.kill('SIGKILL'); } catch {} }, 8000).unref(); });
+  await relay?.close();
+  fs.rmSync(D, { recursive: true, force: true });
+});
+
+test('through the real relay: join by invite, pair, sign in; and a marker that crossed is in none of the relay\'s files', async () => {
+  // The join enrolled exactly what the machine holds: its link key's public half, under the
+  // invite's label, and the invite is spent.
+  const db = S.readDb(RELAY_DATA);
+  assert.equal(db.machines[machine].label, 'acme-api');
+  assert.ok(db.invites[0].used);
+  // Pair, exactly as the bootstrap will.
+  const p = await cli('relay', 'pair', '--name', 'acme-api');
+  assert.equal(p.code, 0, p.err);
+  const L = TestPhone.parseLink(p.out.match(/https:\/\/\S+#\S+/)[0]);
+  assert.equal(L.machine, machine);
+  const phone = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
+  const tun = await phone.connect({ relayUrl: relay.url, machine, pin: L.pin, code: L.code });
+  const done = await tun.pair('test phone');
+  assert.equal(done.t, 'auth_ok', JSON.stringify(done));
+  const ok = await tun.request('GET', '/api/pairs');
+  assert.equal(ok.status, 200, 'a signed-in request crossed the real relay');
+  // The marker, in every place a request has.
+  const MARK = `marker-${crypto.randomBytes(8).toString('hex')}`;
+  const r = await tun.request('POST', `/api/${MARK}?q=${MARK}`, { headers: { 'content-type': 'application/json', 'x-note': MARK }, body: { note: MARK, pad: MARK.repeat(50) } });
+  assert.ok(r.status >= 400, 'an unknown route, answered by the machine');
+  tun.close();
+  await until('the relay to log the stream', () => logLines().some((l) => l.ev === 'stream' && l.machine === machine && l.up > 0));
+  // A second session after the first closed: a fresh handshake, signed in by token, no passkey.
+  const t2 = await phone.connect({ relayUrl: relay.url, machine, pin: L.pin });
+  const u = await t2.unlock({ token: done.token });
+  assert.equal(u.t, 'auth_ok');
+  t2.close();
+  await until('both streams in the log', () => logLines().filter((l) => l.ev === 'stream' && l.machine === machine).length >= 2);
+  await relay.close();
+  const files = fs.readdirSync(RELAY_DATA, { recursive: true }).map((f) => path.join(RELAY_DATA, f)).filter((f) => fs.statSync(f).isFile());
+  assert.ok(files.length >= 2, 'the relay wrote its files');
+  const b = Buffer.from(MARK);
+  for (const f of files) {
+    const body = fs.readFileSync(f);
+    for (const sp of [b, Buffer.from(b.toString('base64')), Buffer.from(b.toString('hex')), Buffer.from(b.toString('base64url'))])
+      assert.ok(!body.includes(sp), `${path.relative(RELAY_DATA, f)} holds the marker`);
+  }
+  // And what the relay does keep is the metadata §10 lists, nothing more.
+  const evs = new Set(logLines().map((l) => l.ev));
+  for (const e of ['join', 'link_up', 'stream']) assert.ok(evs.has(e), `no ${e} line`);
+  const daemonSays = fs.readFileSync(path.join(D, 'serve.log'), 'utf8');
+  assert.ok(!daemonSays.includes('took this machine\'s place'), 'the link was never replaced');
+});

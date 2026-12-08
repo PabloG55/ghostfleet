@@ -35,6 +35,8 @@
     "!ee/team/test/",
     "ee/seats/",
     "!ee/seats/test/",
+    "ee/relay/",
+    "!ee/relay/test/",
     "brand/tokens.css",
     "install.sh",
     "LICENSE",

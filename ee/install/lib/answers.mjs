@@ -8,7 +8,8 @@ import net from 'node:net';
 export const USAGE = `usage:
   npx ghostfleet-cli install   [--domain <name>] [--https public|private]
                                [--cert <file> --key <file>] [--admin <name>]
-                               [--trusted-proxies <list>|none] [--yes] [--dry-run]
+                               [--trusted-proxies <list>|none] [--relay|--no-relay]
+                               [--yes] [--dry-run]
   npx ghostfleet-cli uninstall [--keep-data] [--yes] [--dry-run]
 
 The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap) and Node 20+.
@@ -22,6 +23,10 @@ The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap)
               10.0.0.0/8,192.0.2.10. Without it every sign-in seems to come from that proxy
               and shares one failure limit. Requests from anywhere else still count as the
               address that reached this VM, whatever they claim. "none" removes the setting.
+  --relay     also run the relay, so a phone reaches its person's machine without Tailscale
+              (docs/relay.md): its own service and user, and https://<domain>/relay/v1/*
+              routed to it. --no-relay takes the service and the route out and keeps the
+              list of machines in /var/lib/ghostfleet/relay.
   --dry-run   print every step, file and command, and change nothing
   --yes       answer yes to "Proceed?"
   --keep-data (uninstall) keep the people's volumes, /var/lib/ghostfleet and the Team key
@@ -30,7 +35,7 @@ A re-run with no flags uses the answers of the last install, and changes only wh
 \`npx ghostfleet-cli\` with no argument is the one-person install.`;
 
 const VALUE = new Set(['--domain', '--https', '--cert', '--key', '--admin', '--trusted-proxies']);
-const BOOL = { install: ['--yes', '--dry-run', '--help'], uninstall: ['--yes', '--dry-run', '--keep-data', '--help'] };
+const BOOL = { install: ['--yes', '--dry-run', '--help', '--relay', '--no-relay'], uninstall: ['--yes', '--dry-run', '--keep-data', '--help'] };
 
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -134,6 +139,9 @@ export async function resolveAnswers(flags, saved, { ask, readFile = (f) => fs.r
   // Never asked: most VMs have no proxy in front, and the question would only confuse them.
   const tp = checkTrustedProxies(flags['trusted-proxies'] ?? saved?.trustedProxies ?? '');
   if (tp.error) errors.push(tp.error); else a.trustedProxies = tp.value;
+  // Never asked either: a re-run keeps what the last one had, and only a flag changes it.
+  if (flags.relay && flags['no-relay']) errors.push('--relay and --no-relay say opposite things');
+  a.relay = flags.relay ? true : flags['no-relay'] ? false : saved?.relay === true;
 
   if (a.https === 'private') {
     let certPem = installed.cert ?? null;
