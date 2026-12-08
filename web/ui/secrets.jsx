@@ -2,7 +2,7 @@
 // arguments, or keep them in usePoll/useKeptReads, storage, a toast or a chat draft.
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { Modal, Btn, usePoll, Confirm } from './ui.jsx';
+import { Modal, Btn, usePoll, Confirm, toast } from './ui.jsx';
 import { t, locale } from './i18n.js';
 
 function SecretAnswer({ row, part, onDone }) {
@@ -65,11 +65,16 @@ const savedOn = (at) => {
 };
 export function SecretSettings({ part, plain = false }) {
   const { data, error, reload } = usePoll(() => part.list(), 5000, [part]);
-  const [forget, setForget] = useState(null), [failed, setFailed] = useState(false);
+  const [forget, setForget] = useState(null);
   const shown = (r) => (plain ? readable(r.name) : r.name);
   return <section class="panel">
-    <h2>{t(plain ? 'secrets.keys' : 'secrets.title')}</h2><p class="muted small">{t(plain ? 'secrets.keysScope' : 'secrets.scope')}</p>
-    {error || failed ? <p class="err">{t('secrets.failed')}</p> : null}
+    <h2>{t(plain ? 'secrets.keys' : 'secrets.title')}</h2>
+    {/* The list's failure borrows the scope line's space (skin.css): it comes and goes with the 5 s
+        poll, across a restart of the server for one, and as a line of its own it pushed every row. */}
+    <div class={`secret-intro${error ? ' unloaded' : ''}`}>
+      <p class="muted small">{t(plain ? 'secrets.keysScope' : 'secrets.scope')}</p>
+      <p class="err small" role="status">{error ? t(plain ? 'secrets.keysUnloaded' : 'secrets.unloaded') : ''}</p>
+    </div>
     {data && !data.secrets?.length ? <p class="muted">{t(plain ? 'secrets.keysEmpty' : 'secrets.empty')}</p> : null}
     {(data?.secrets || []).map(r => <div class="row secret-row" key={`${r.host_key || ''}/${r.store || ''}/${r.name}`}>
       <div class="grow"><b class="secret-name">{shown(r)}</b><p class="muted small secret-why">{plain
@@ -78,7 +83,7 @@ export function SecretSettings({ part, plain = false }) {
       <Btn kind="danger" onClick={() => setForget(r)}>{t('secrets.forget')}</Btn>
     </div>)}
     {forget ? <Confirm title={t('secrets.forgetTitle', { name: shown(forget) })} body={t(plain ? 'secrets.keyForgetHint' : 'secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
-      try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); setFailed(false); reload(); } catch { setFailed(true); }
+      try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); reload(); } catch { toast(t('secrets.failed'), 'bad'); }
     }} /> : null}
   </section>;
 }
