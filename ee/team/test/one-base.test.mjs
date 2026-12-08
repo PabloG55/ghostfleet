@@ -108,6 +108,7 @@ const APP_FILES = {
     'adapter.js': 'the phone adapter, over fleet-serve',
     'adapter-extras.js': 'the phone adapter\'s members for the queue, reviews, sign-ins and automations',
     'push.js': 'web push, which only an installed phone app has',
+    'scan.js': 'the pairing code a scanned QR put in the address: it enrols a passkey, which only fleet-serve takes',
     'sw.js': 'the service worker\'s source, which only an installed phone app has: the build stamps its VERSION from the client\'s bytes and writes it to web/sw.js',
     'tasks.js': 'the assistant\'s task list, which fleet-serve does not keep',
     'lead.js': 'a project\'s lead started if it is not running: the team server\'s /api/lead, which fleet-serve does not have',

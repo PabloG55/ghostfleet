@@ -360,12 +360,14 @@ mutating call is authenticated, confirmed and recorded.
 tailscale ip -4                                    # the address to bind to
 fleet-serve init --bind 100.x.y.z --rp-id <name>.ts.net
 fleet-serve check                                  # preflight: bind, funnel, config
-fleet-serve enroll phone                           # prints a one-time code
+fleet-serve enroll phone                           # prints a QR and a one-time code
 fleet-serve                                        # run it
 ```
 
-Open the printed origin on the phone, type the code, and approve the passkey. The code is
-single-use and expires; it returns a bearer token **once** (only its digest is stored).
+Scan the QR with the phone's camera and approve the passkey, or open the printed origin and
+type the code. The code is single-use and expires; it returns a bearer token **once** (only
+its digest is stored). The app can show the same QR: **Settings, Connect a phone**
+(docs/mobile.md, "Connecting a phone by QR").
 
 **The bind address is explicit and it fails closed.** There is no default, and only
 loopback and the tailnet (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) are accepted — a

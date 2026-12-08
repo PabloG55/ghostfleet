@@ -53,6 +53,7 @@
   ],
   "private": false,
   "devDependencies": {
+    "jsqr": "1.4.0",
     "preact": "10.29.8",
     "vite": "8.3.0"
   }

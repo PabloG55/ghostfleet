@@ -495,6 +495,28 @@ When local trust is off, localhost is its own passkey relying party. Enrol at lo
 with `fleet-serve enroll mac` and the code printed there. Its passkeys, challenges and
 session tokens remain separate from the tailnet listener's.
 
+### Connecting a phone by QR
+
+The QR holds the address the phone opens and the one-use enrolment code, the code in the URL
+**fragment** (`https://<name>.ts.net/#pair=CODE`). A fragment is not sent to a server or a
+proxy, nor carried in a Referer; the page reads it, takes it out of the address and history,
+and goes straight to creating the passkey. A code that was used or has expired says so.
+`lib/pair-qr.mjs` is the one place the link is built.
+
+`fleet-serve enroll <id>` prints it above the code. The app shows it in a sheet under
+Settings, **Connect a phone**, to either:
+
+- the app on the computer itself, on local trust; or
+- an enrolled device that passes its passkey **again**, with user verification, at that
+  moment. A session token alone is refused: the code makes a lasting device, and a stolen
+  session must not be able to. This is the way in where the computer's browser is not local
+  trust (under WSL the browser reaches the daemon through a relay). The new passkey records
+  which device opened its code (`fleet-serve clients`, and the audit log). Revoking
+  a device closes a code it has open; devices it already added stay until revoked themselves.
+
+A paired machine is refused in every case. With no HTTPS name a phone can reach, no QR is
+drawn and one line says what is missing.
+
 ### Several machines, one app: `fleet-serve pair`
 
 Someone with a fleet on a laptop and another on an always-on VM had two home-screen apps and

@@ -6,6 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A phone connects by scanning a QR.** `fleet-serve enroll` prints one above the code, and the
+app has Settings, Connect a phone. The phone's camera opens the app and goes straight to the
+passkey. The code is the same one-use, 15-minute code, carried after the `#` so no server sees
+it in an address. The sheet opens for the app on the computer, or for an enrolled device that
+passes its passkey again; never for a paired machine. A running daemon needs a restart.
+
 **A session that compacts mid-turn no longer reads idle.** An auto-compaction in the middle of a
 turn marked the session `idle` until the turn ended, so `fleet-list` showed a working session as
 idle. A compaction now leaves the status as it found it. A running session picks this up at its

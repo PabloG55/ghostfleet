@@ -22876,6 +22876,42 @@ else
   fi
 fi
 
+# ── the pairing QR: what it holds, who is shown it, what a scan does ──────────
+# A phone used to join by typing a code. The QR carries the address and the same one-use code
+# in the URL's fragment (pair-qr-check.mjs says what is decoded and what is synthetic). A code
+# opened from the app takes local trust or a fresh passkey assertion. `tailscale` is a stand-in:
+# Serve is serving the test's name.
+group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
+# needs: free_port answers in digits
+if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ]; then
+  skip "pairing QR" "needs node and a bindable ::1"
+elif ! node -e 'require.resolve("jsqr",{paths:[process.argv[1]]})' "$ROOT" 2>/dev/null; then
+  bad "the pairing QR's independent decoder is installed" "jsqr (pnpm install)" "not found"
+else
+  lh_rt
+  mkdir -p "$LH/pairshim"
+  cat > "$LH/pairshim/tailscale" <<SHIM
+#!/bin/sh
+echo '{"Web":{"$LH_TAILHOST:443":{}}}' 
+SHIM
+  chmod +x "$LH/pairshim/tailscale"
+  LHPORT10="$(free_port)"
+  lh_init ::1 "$LHPORT10" "$LH_TAILHOST" "$LH_TAILORIGIN"
+  if PATH="$LH/pairshim:$PATH" lh_start pairqr "http://[::1]:$LHPORT10/healthz"; then
+    PATH="$LH/pairshim:$PATH" HOME="$LH/home" GHOSTFLEET_SERVE_CONFIG="$LH/serve.json" GHOSTFLEET_SERVE_AUDIT="$LH/audit.jsonl" \
+      node "$ROOT/test/helpers/pair-qr-check.mjs" "$(LH_SERVE)" "$LHPORT10" "$LH_TAILHOST" "$LH_TAILORIGIN" \
+      > "$LH/pairqr" 2> "$LH/pairqr.err"
+    is "pair-qr-check ran"               "0" "$?"
+    is "...without complaining"          ""  "$(head -2 "$LH/pairqr.err" | tr '\n' ' ' | sed 's/ *$//')"
+    pq_min=80; grep -q '^#SKIP' "$LH/pairqr" 2>/dev/null && { pq_min=50; skip "the pairing QR in a browser" "no chrome"; }
+    is "...and produced its checks"      "yes" "$([ "$(wc -l < "$LH/pairqr")" -ge "$pq_min" ] && echo yes || echo "no: $(wc -l < "$LH/pairqr" | tr -d ' ') rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      case "$name" in ''|'#SKIP') ;; *) is "$name" "$want" "$got" ;; esac
+    done < "$LH/pairqr"
+    lh_stop
+  fi
+fi
+
 # ── push: a bell for the two things worth one, and silence for everything else ──
 # docs/mobile.md §9 argued against building this. What changed is in the PR; what did NOT
 # change is the reason every assertion below comes in pairs. A push that fires when he is

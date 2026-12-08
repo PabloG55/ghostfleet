@@ -4,6 +4,7 @@
 // What is the phone's own is only what no other app has: the lock (lock.jsx), the adapter over
 // fleet-serve (adapter.js), push (push.js) and the service worker's ways in (a tapped notification,
 // a new shell taking over). Every screen is web/ui's, the same ones the team app draws.
+import './scan.js';                         // first: it takes a scanned code out of the address
 import { render } from 'preact';
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks';
 import * as api from '../api.js';
