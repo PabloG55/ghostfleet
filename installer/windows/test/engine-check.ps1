@@ -19,12 +19,25 @@ $script:Rows = New-Object Collections.ArrayList
 function Check([string]$Name, $Want, $Got) { [void]$script:Rows.Add(@($Name, [string]$Want, [string]$Got)) }
 function Has($List, [string]$Pattern) { return [bool](@($List | Where-Object { $_ -like $Pattern }).Count) }
 function Count($List, [string]$Pattern) { return @($List | Where-Object { $_ -like $Pattern }).Count }
+# Where each ghostfleet shortcut points: 'start|desktop', each its URL= or 'none'.
+function ShortcutUrls {
+  $out = foreach ($d in @($StartMenu, $Desktop)) {
+    $f = GfPath "$d\ghostfleet.url"
+    if (-not (Test-Path -LiteralPath $f)) { 'none'; continue }
+    $m = [regex]::Match([IO.File]::ReadAllText($f), '(?m)^URL=(.*?)\r?$')
+    if ($m.Success) { $m.Groups[1].Value } else { 'no URL' }
+  }
+  return ($out -join '|')
+}
 
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ('gf-engine-check-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [IO.Directory]::CreateDirectory($Tmp) | Out-Null
 $AppDir = 'C:\Program Files\ghostfleet'
 $LocalAppData = 'C:\Users\pat\AppData\Local'
 $Dns = 'pat-pc.example.ts.net'
+$StartMenu = 'C:\Users\pat\AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
+$Desktop = 'C:\Users\pat\Desktop'
+$SkipPc = "$LocalAppData\ghostfleet\setup\skip-pc"
 $Commit = '0123456789abcdef0123456789abcdef01234567'
 
 # ---- the pretend file system: C:\... lives under $Tmp\C ---------------------------------------
@@ -77,6 +90,11 @@ function New-Machine {
     Applied = New-Object Collections.ArrayList
     Downloads = New-Object Collections.ArrayList
     Enrolled = New-Object Collections.ArrayList
+    # fleet-serve's one open enrolment, the passkeys it holds ('<client>@<address>'), and the
+    # person: makes the passkey when the browser opens on an open enrolment, unless Hello is off;
+    # presses Skip during the wait when SkipOnSleep is on.
+    EnrollOpen = ''; Passkeys = @{}; Hello = $true; SkipOnSleep = $false
+    HelloAfterSleeps = 0
     Log = New-Object Collections.ArrayList
     Clock = [datetime]'2026-01-01T09:00:00'
   }
@@ -86,6 +104,7 @@ function New-Machine {
   GfWrite "$AppDir\pins.json" ((@{ pins = $pins; build = @() }) | ConvertTo-Json -Depth 6)
   GfWrite "$AppDir\payload\build.json" ('{"version":"0.7.0","commit":"' + $Commit + '"}')
   GfWrite "$AppDir\payload\ghostfleet.tgz" 'pretend package'
+  GfWrite "$AppDir\setup\icon.ico" 'pretend icon'
   foreach ($f in @('gf-root.sh', 'gf-user.sh', 'keepalive')) { GfWrite "$AppDir\setup\linux\$f" "pretend $f" }
 }
 function global:GfFeaturesOn { return (@($global:GfM.Features.Values | Where-Object { $_ -ne 'Enabled' }).Count -eq 0) }
@@ -166,8 +185,11 @@ function global:GfScript([string]$Script, [string]$User, [string[]]$A) {
       'restart-serve' { return (GfR 0 'fleet-serve: restarting') }
       'enroll' {
         [void]$M.Enrolled.Add($A[1])
-        return (GfR 0 ("enrolment open for '{0}' - 15 minutes, one use.`n`n    code:  ABCDE-23456`n`nOpen https://example on the phone and enter it." -f $A[1]))
+        $M.EnrollOpen = $A[1]
+        $code = 'ABCDE-23456'; if ($A[1] -eq 'pc') { $code = 'PCKEY-77777' }
+        return (GfR 0 ("enrolment open for '{0}' - 15 minutes, one use.`n`n    code:  {1}`n`nOpen https://example on the phone and enter it." -f $A[1], $code))
       }
+      'has-passkey' { return (GfR ([int](-not $M.Passkeys.ContainsKey("$($A[1])@$($A[2])")))) }
       'remove' { if ($check) { return (GfR ([int][bool]$M.User.ghostfleet)) }; $M.User.ghostfleet = ''; $M.ServeUp = $false }
       default { return (GfR 2 '' "fake: unknown $key") }
     }
@@ -251,7 +273,17 @@ function New-FakeSys {
   $s.SystemDir = 'C:\Windows\System32'
   $s.Log = { param($l) [void]$global:GfM.Log.Add($l) }
   $s.Now = { $global:GfM.Clock }
-  $s.Sleep = { param($n) $global:GfM.Clock = $global:GfM.Clock.AddSeconds($n) }
+  $s.Sleep = {
+    param($n)
+    $global:GfM.Clock = $global:GfM.Clock.AddSeconds($n)
+    if ($global:GfM.SkipOnSleep) { GfWrite $SkipPc 'skip' }
+    # A person who takes a while: the passkey is made a few polls after the page opened.
+    if ($global:GfM.HelloAfterSleeps -gt 0) {
+      $global:GfM.HelloAfterSleeps--
+      if ($global:GfM.HelloAfterSleeps -eq 0 -and $global:GfM.EnrollOpen) { $global:GfM.Passkeys["$($global:GfM.EnrollOpen)@$Dns"] = $true; $global:GfM.EnrollOpen = '' }
+    }
+  }
+  $s.ShortcutDirs = { @($StartMenu, $Desktop) }
   $s.ReadText = { param($p) $f = GfPath $p; if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f) } else { '' } }
   $s.WriteText = { param($p, $t) GfWrite $p $t }
   $s.FileExists = {
@@ -292,6 +324,11 @@ function New-FakeSys {
     # The person, in the browser: signs in, or allows HTTPS, as soon as the page is open.
     if ($u -like 'https://login.tailscale.com/a/*') { $M.TsState = 'Running' }
     if ($u -like 'https://login.tailscale.com/f/serve*') { $M.HttpsEnabled = $true; if ($M.PendingServe) { $M.Serve[$M.PendingServe] = 'http://127.0.0.1:8787'; $M.PendingServe = 0 } }
+    # ...and in ghostfleet: enters the code and makes a passkey for the address it opened at.
+    if ($M.Hello -and $M.EnrollOpen -and ($u -like "https://$Dns*" -or $u -like 'http://localhost:*')) {
+      $rp = 'localhost'; if ($u -like 'https://*') { $rp = $Dns }
+      $M.Passkeys["$($M.EnrollOpen)@$rp"] = $true; $M.EnrollOpen = ''
+    }
   }
   $s.StartBackground = {
     param($f, $a)
@@ -484,11 +521,23 @@ try {
   Check 'Tailscale Funnel is never turned on' 0 (Count $M.Calls '*funnel*')
   Check 'fleet-serve takes the tailnet name as its origin' "phone:${Dns}:443" $M.User.serve
   Check 'Linux reaches Windows'' Tailscale for the funnel check' 'True' $M.Root.shim
+  $global:GfEvents.Clear()
+  $t0 = $M.Clock
   $f = Invoke-Finish $c 'phone'
   Check 'the phone''s address is the tailnet name' "https://$Dns" $f.Url
   Check 'the phone gets a one-time code' 'ABCDE-23456' $f.Code
-  Check 'the code is for a client called phone' 'phone' ($M.Enrolled -join ',')
-  Check 'the PC does not open the phone''s page itself' 0 (Count $M.Opened "https://$Dns*")
+  Check 'yes: this PC is enrolled first, then the phone' 'pc,phone' ($M.Enrolled -join ',')
+  Check 'yes: this PC''s browser opens ghostfleet at the tailnet address, once' 1 (Count $M.Opened "https://$Dns*")
+  Check 'yes: the screen gets this PC''s own code while setup waits' 'PCKEY-77777' (@($global:GfEvents | Where-Object { $_.t -eq 'pc-code' } | ForEach-Object { $_.code }) -join ',')
+  Check 'yes: this PC''s passkey is for the tailnet address' 'pc@pat-pc.example.ts.net' (@($M.Passkeys.Keys) -join ',')
+  Check 'yes: once it is made, the phone''s code comes at once' 'made/0' ("$($f.PcState)/$([int]($M.Clock - $t0).TotalSeconds)")
+  Check 'yes: the ghostfleet shortcuts in Start and on the desktop open the tailnet address' "https://$Dns|https://$Dns" (ShortcutUrls)
+  Check 'the shortcut carries ghostfleet''s icon' 'yes' $(if ([IO.File]::ReadAllText((GfPath "$Desktop\ghostfleet.url")).Contains("IconFile=$AppDir\setup\icon.ico")) { 'yes' } else { 'no' })
+  Check 'the shortcuts already pointing there are not written again' 0 (Set-Shortcuts $c "https://$Dns")
+  $opened = $M.Opened.Count
+  $f = Invoke-Finish (New-Ctx) 'phone'
+  Check 'a rerun after yes: this PC already has its passkey, so only the phone gets a code' 'pc,phone,phone/had' ("$($M.Enrolled -join ',')/$($f.PcState)")
+  Check 'a rerun after yes: no browser is opened for this PC' 0 ($M.Opened.Count - $opened)
   $before = $M.Applied.Count
   $r = Invoke-SetupPhase (New-Ctx) 'phone'
   Check 'the phone steps a second time: nothing changes' "done/0" ("$($r.Result)/$($M.Applied.Count - $before)")
@@ -532,6 +581,31 @@ try {
   Check 'Funnel on: setup refuses to go on' 'tailscale-serve' $r.Step
   Check 'Funnel on: nothing is served' 0 $M.Serve.Count
 
+  # ---- the PC's passkey: skipped, a stale skip, and never made ---------------------------------
+  New-InstalledMachine
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'; $M.Hello = $false; $M.SkipOnSleep = $true
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'phone')
+  $f = Invoke-Finish $c 'phone'
+  Check 'skip this PC: the phone''s code still comes' 'skipped/ABCDE-23456' ("$($f.PcState)/$($f.Code)")
+  Check 'skip this PC: the skip is not left for the next run' 'False' (Test-Path -LiteralPath (GfPath $SkipPc))
+
+  New-InstalledMachine
+  # The person makes this PC's passkey two polls in; a skip file from before must not end the wait
+  # on the first.
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'; $M.Hello = $false; $M.HelloAfterSleeps = 2
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'phone')
+  GfWrite $SkipPc 'skip'
+  $f = Invoke-Finish $c 'phone'
+  Check 'a skip left by an earlier run does not skip this one' 'made' $f.PcState
+
+  New-InstalledMachine
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'; $M.Hello = $false
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'phone')
+  $t0 = $M.Clock
+  $f = Invoke-Finish $c 'phone'
+  Check 'no passkey made on this PC: the phone''s code comes when this PC''s runs out' 'expired/ABCDE-23456' ("$($f.PcState)/$($f.Code)")
+  Check '...after fleet-serve''s 15 minutes, not before' 'yes' $(if (($M.Clock - $t0).TotalSeconds -ge 900) { 'yes' } else { [string]($M.Clock - $t0).TotalSeconds })
+
   # ---- not now ----------------------------------------------------------------------------------
   New-InstalledMachine
   $M = $global:GfM
@@ -539,17 +613,30 @@ try {
   $c.State.Phone = 'not-now'; Save-SetupState $c
   $f = Invoke-Finish $c 'local'
   Check 'not now: ghostfleet opens on this PC' 'http://localhost:8787' (@($M.Opened) -join ' ')
-  Check 'not now: with a code for this PC''s own passkey' 'pc/ABCDE-23456' ("$($M.Enrolled -join ',')/$($f.Code)")
+  Check 'not now: with a code for this PC''s own passkey' 'pc/PCKEY-77777' ("$($M.Enrolled -join ',')/$($f.Code)")
   Check 'not now: nothing about Tailscale runs' 0 (Count $M.Calls 'tailscale*')
   Check 'not now: no Tailscale download' 0 (Count $M.Downloads '*tailscale*')
   Check 'not now is remembered, so the next run offers the phone' 'not-now' (Read-SetupState $c).Phone
+  Check 'not now: the ghostfleet shortcuts in Start and on the desktop open localhost' 'http://localhost:8787|http://localhost:8787' (ShortcutUrls)
+  # Add your phone, later: the same PC, its localhost passkey made, now says yes.
+  $M.TsInstalled = $true; $M.TsState = 'Running'
+  $c = New-Ctx; $c.State.Phone = 'yes'; Save-SetupState $c
+  [void](Invoke-SetupPhase $c 'phone')
+  $f = Invoke-Finish $c 'phone'
+  Check 'add your phone later: the shortcuts are rewritten to the tailnet address' "https://$Dns|https://$Dns" (ShortcutUrls)
+  Check 'add your phone later: the localhost passkey does not count, this PC makes one at the tailnet address' 'pc,pc,phone/made' ("$($M.Enrolled -join ',')/$($f.PcState)")
 
   # ---- leaving ----------------------------------------------------------------------------------
   New-InstalledMachine
   $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'
   $c = New-Ctx
   [void](Invoke-SetupPhase $c 'phone')
+  [void](Set-Shortcuts $c "https://$Dns")
+  # The person's own ghostfleet.url on the desktop, made by hand: no mark, so not setup's.
+  GfWrite "$Desktop\ghostfleet.url" "[InternetShortcut]`r`nURL=https://example.com/`r`n"
   $notes = Invoke-Uninstall (New-Ctx)
+  Check 'uninstall: setup''s ghostfleet shortcut leaves Start' 'none' ((ShortcutUrls) -split '\|')[0]
+  Check 'uninstall: a ghostfleet.url the person made is theirs, and stays' 'https://example.com/' ((ShortcutUrls) -split '\|')[1]
   Check 'uninstall: the sign-in task is gone' 'False' $M.Tasks.ContainsKey('ghostfleet')
   Check 'uninstall: ghostfleet is taken out of Ubuntu' '' $M.User.ghostfleet
   Check 'uninstall: so is the keepalive and the tailscale shim' 'False/False' ("$($M.Root.keepalive)/$($M.Root.shim)")

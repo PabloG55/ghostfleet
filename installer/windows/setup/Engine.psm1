@@ -762,39 +762,117 @@ function Complete-Resume($Ctx) {
   Save-SetupState $Ctx
 }
 
-# -- the end: a one-time code, and where to use it ---------------------------------------------
-# Mode 'phone': the code is for the phone, at the Tailscale address. Mode 'local': the code is
-# for this PC's own browser, at localhost, which is opened for it.
-function Invoke-Finish {
-  param($Ctx, [ValidateSet('phone', 'local')][string]$Mode)
-  $id = 'pc'
-  $url = "http://localhost:$($script:Port)"
-  if ($Mode -eq 'phone') {
-    $id = 'phone'
-    $url = Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort
+# -- the way back: a ghostfleet shortcut in Start and on the desktop ---------------------------
+# The person who runs this once is not someone who keeps a bookmark, so the way back to ghostfleet
+# is where Windows keeps programs: an internet shortcut (.url) named ghostfleet in their Start
+# menu and on their desktop, at the address their passkey signs them in at. It is rewritten when
+# that address changes (a "Not now" run is localhost, a later "Add your phone" run is the tailnet
+# name, where this PC then makes its passkey) and left alone when it has not. Setup runs elevated
+# as the same person (check-pc refuses anything else), so these are their own folders. The mark
+# line is how the uninstaller knows a ghostfleet.url is setup's to remove.
+$script:ShortcutName = 'ghostfleet.url'
+$script:ShortcutMark = '; made by ghostfleet setup, removed by its uninstaller'
+function Get-ShortcutText($Ctx, [string]$Url) {
+  $lines = @('[InternetShortcut]', "URL=$Url")
+  $icon = Join-WinPath $Ctx.AppDir 'setup\icon.ico'
+  if (& $Ctx.Sys.FileExists $icon) { $lines += @("IconFile=$icon", 'IconIndex=0') }
+  $lines += $script:ShortcutMark
+  return (($lines -join "`r`n") + "`r`n")
+}
+# Returns how many it wrote: 0 when both already pointed at $Url.
+function Set-Shortcuts($Ctx, [string]$Url) {
+  $want = Get-ShortcutText $Ctx $Url
+  $n = 0
+  foreach ($d in @(& $Ctx.Sys.ShortcutDirs)) {
+    if (-not $d) { continue }
+    $p = Join-WinPath $d $script:ShortcutName
+    if ((& $Ctx.Sys.ReadText $p) -ceq $want) { continue }
+    & $Ctx.Sys.WriteText $p $want
+    Write-SetupLog $Ctx "shortcut $p -> $Url"
+    $n++
   }
-  # QR-PAIR: the ONE line to change when `fleet-serve enroll` prints the pairing QR and the app
-  # has its "Connect a phone" sheet: run what prints the QR here, and open that sheet below in
-  # place of showing the code. Until then this shows what `fleet-serve enroll` prints today.
-  $r = Invoke-UserScript $Ctx @('enroll', $id) 120
+  return $n
+}
+function Remove-Shortcuts($Ctx) {
+  $gone = New-Object Collections.ArrayList
+  foreach ($d in @(& $Ctx.Sys.ShortcutDirs)) {
+    if (-not $d) { continue }
+    $p = Join-WinPath $d $script:ShortcutName
+    if (-not (& $Ctx.Sys.FileExists $p)) { continue }
+    # A ghostfleet.url the person made themselves has no mark, and is theirs.
+    if ((& $Ctx.Sys.ReadText $p).Contains($script:ShortcutMark)) { & $Ctx.Sys.Remove $p; [void]$gone.Add($p) }
+  }
+  return ,$gone
+}
+
+# -- the end: one-time codes, and where to use them --------------------------------------------
+function Open-Enrolment($Ctx, [string]$Id) {
+  $r = Invoke-UserScript $Ctx @('enroll', $Id) 120
   Assert-Ran $r 'Opening a one-time sign-in code'
   $code = ''
   $m = [regex]::Match($r.Out, 'code:\s+([A-Z0-9]{5}-[A-Z0-9]{5})')
   if ($m.Success) { $code = $m.Groups[1].Value }
-  Write-SetupLog $Ctx "finish ${Mode}: enrolment open for '$id' at $url"
-  if ($Mode -eq 'local') { & $Ctx.Sys.OpenUrl $url }
-  return @{ Result = 'done'; Mode = $Mode; Url = $url; Code = $code; Printed = $r.Out.Trim() }
+  return @{ Code = $code; Printed = $r.Out.Trim() }
 }
+function Test-PcPasskey($Ctx, [string]$RpId) {
+  $r = Invoke-UserScript $Ctx @('has-passkey', 'pc', $RpId) 60
+  if ($r.Code -gt 1) { Write-SetupLog $Ctx "has-passkey: code $($r.Code) $($r.Err.Trim())" }
+  return ($r.Code -eq 0)
+}
+# Mode 'local': one code, for this PC's own browser at localhost, which is opened for it.
+# Mode 'phone': two, one after the other. fleet-serve holds one open enrolment at a time, so this
+# PC goes FIRST: its browser is opened at the tailnet address with a code of its own, to make a
+# Windows Hello passkey there, and only once fleet-serve has that passkey (or the person presses
+# Skip, or its 15 minutes run out) is the phone's code opened. PC first because the person is at
+# the PC, and a PC that signs in can later add a phone from inside ghostfleet. The screen shows
+# the PC's code while this waits (the 'pc-code' event). A PC that already has its passkey for
+# that address (a rerun after Yes) goes straight to the phone.
+function Invoke-Finish {
+  param($Ctx, [ValidateSet('phone', 'local')][string]$Mode)
+  if ($Mode -eq 'local') {
+    $url = "http://localhost:$($script:Port)"
+    [void](Set-Shortcuts $Ctx $url)
+    $e = Open-Enrolment $Ctx 'pc'
+    Write-SetupLog $Ctx "finish local: enrolment open for 'pc' at $url"
+    & $Ctx.Sys.OpenUrl $url
+    return @{ Result = 'done'; Mode = 'local'; Url = $url; Code = $e.Code; Printed = $e.Printed }
+  }
+  $url = Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort
+  [void](Set-Shortcuts $Ctx $url)
+  $pc = @{ Code = ''; Printed = '' }
+  $pcState = 'had'
+  if (-not (Test-PcPasskey $Ctx $Ctx.State.ServeHost)) {
+    # A skip pressed in an earlier run is not an answer to this one.
+    & $Ctx.Sys.Remove $Ctx.SkipPcPath
+    $pc = Open-Enrolment $Ctx 'pc'
+    Write-SetupLog $Ctx "finish phone: enrolment open for 'pc' at $url"
+    & $Ctx.Sys.OpenUrl $url
+    Send-SetupEvent $Ctx @{ t = 'pc-code'; url = $url; code = $pc.Code; printed = $pc.Printed }
+    $t0 = & $Ctx.Sys.Now
+    $pcState = 'expired'
+    while ((((& $Ctx.Sys.Now) - $t0).TotalSeconds) -lt $script:EnrolWaitSec) {
+      if (Test-PcPasskey $Ctx $Ctx.State.ServeHost) { $pcState = 'made'; break }
+      if (& $Ctx.Sys.FileExists $Ctx.SkipPcPath) { $pcState = 'skipped'; break }
+      & $Ctx.Sys.Sleep 3
+    }
+    & $Ctx.Sys.Remove $Ctx.SkipPcPath
+    Write-SetupLog $Ctx "finish phone: this PC's passkey: $pcState"
+  }
+  # QR-PAIR: the ONE line to change when `fleet-serve enroll` prints the pairing QR and the app
+  # has its "Connect a phone" sheet: run what prints the QR here, and open that sheet below in
+  # place of showing the code. Until then this shows what `fleet-serve enroll` prints today.
+  $e = Open-Enrolment $Ctx 'phone'
+  Write-SetupLog $Ctx "finish phone: enrolment open for 'phone' at $url"
+  return @{ Result = 'done'; Mode = 'phone'; Url = $url; Code = $e.Code; Printed = $e.Printed
+            PcState = $pcState; PcCode = $pc.Code; PcPrinted = $pc.Printed }
+}
+# fleet-serve's enrolment lasts 15 minutes (enroll_ttl 900); the wait ends a little after it.
+$script:EnrolWaitSec = 930
 
-# -- leaving: what the uninstaller (Windows "Apps") removes ------------------------------------
-# ghostfleet and what keeps it running: the two tasks, everything ghostfleet put inside the
-# Ubuntu (its runtime, its commands, its hooks and MCP entry in Claude Code, the keepalive, the
-# tailscale shim), and the Tailscale Serve mapping that pointed at it. Left in place, and said so
-# on screen (the [Messages] in ghostfleet.iss): WSL, the Ubuntu with whatever is in it, Claude Code,
-# Node, and Tailscale itself. Every part is tried whatever the one before it did, and nothing here
-# fails the uninstall: a part that could not be removed is in the log.
 function Invoke-Uninstall($Ctx) {
   $notes = New-Object Collections.ArrayList
+  # First, and on its own: the way back goes even if something below cannot be taken out.
+  try { foreach ($p in (Remove-Shortcuts $Ctx)) { [void]$notes.Add("shortcut $p removed") } } catch { [void]$notes.Add("shortcuts: $($_.Exception.Message)") }
   foreach ($t in @($script:ServeTask, $script:ResumeTask)) {
     try { & $Ctx.Sys.StopTask $t } catch {}
     try { & $Ctx.Sys.UnregisterTask $t; [void]$notes.Add("task $t removed") } catch { [void]$notes.Add("task ${t}: $($_.Exception.Message)") }
@@ -969,6 +1047,9 @@ function New-RealSys {
   }
   # Opened through Explorer, so a browser (or Tailscale's tray app) starts as the person and not
   # as the administrator this setup runs as.
+  # Where the person's programs and desktop are. Setup runs elevated as the same person, so these
+  # are theirs; a desktop OneDrive has moved is where GetFolderPath says it is.
+  $sys.ShortcutDirs = { @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory')) }
   $sys.OpenUrl = { param($u) Start-Process -FilePath (Join-WinPath $env:windir 'explorer.exe') -ArgumentList ('"{0}"' -f $u) }
   $sys.Download = {
     param([string]$Url, [string]$Dest, [long]$Size, [scriptblock]$OnProgress)
@@ -1011,6 +1092,7 @@ function New-SetupContext {
     CacheDir = Join-WinPath $AppDir 'cache'
     PackagePath = Join-WinPath $AppDir 'payload\ghostfleet.tgz'
     StatePath = Join-WinPath $root 'setup-state.json'
+    SkipPcPath = Join-WinPath $root 'setup\skip-pc'
     LogDir = Join-WinPath $root 'logs'
     DistroRoot = Join-WinPath $root 'wsl'
     SystemDir = $Sys.SystemDir

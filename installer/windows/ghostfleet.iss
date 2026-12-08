@@ -9,7 +9,8 @@
 ;
 ; Built by .github/workflows/installer-windows.yml:
 ;   ISCC.exe /DAppVersion=0.7.0 /DCommit=<40 hex> /DPayload=<dir> ghostfleet.iss
-; <dir> holds ghostfleet.tgz (npm pack of this commit, phone client built), build.json and icon.png.
+; <dir> holds ghostfleet.tgz (npm pack of this commit, phone client built), build.json, icon.png and icon.ico
+; (installer/windows/png-to-ico.mjs makes the .ico from the same PNG, for the shortcuts).
 ; ASCII only, like the PowerShell.
 
 #ifndef AppVersion
@@ -19,7 +20,7 @@
   #error Pass /DCommit=<the commit this is built from>
 #endif
 #ifndef Payload
-  #error Pass /DPayload=<folder with ghostfleet.tgz, build.json, icon.png>
+  #error Pass /DPayload=<folder with ghostfleet.tgz, build.json, icon.png, icon.ico>
 #endif
 #define Short Copy(Commit, 1, 7)
 
@@ -70,6 +71,7 @@ Source: "pins.json";             DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ghostfleet.tgz"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#Payload}\build.json";     DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "{#Payload}\icon.png";       DestDir: "{app}\setup"; Flags: ignoreversion
+Source: "{#Payload}\icon.ico";       DestDir: "{app}\setup"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\cache"
@@ -93,5 +95,5 @@ Type: filesandordirs; Name: "{app}\cache"
 Type: filesandordirs; Name: "{app}\payload"
 
 [Messages]
-ConfirmUninstall=Remove ghostfleet from this PC?%n%nThis removes ghostfleet and what starts it when you sign in.%n%nIt leaves in place: WSL, the Ubuntu ghostfleet used (ghostfleet-ubuntu) with your projects in it, Claude Code inside it, and Tailscale.
+ConfirmUninstall=Remove ghostfleet from this PC?%n%nThis removes ghostfleet, what starts it when you sign in, and its shortcuts on the desktop and in Start.%n%nIt leaves in place: WSL, the Ubuntu ghostfleet used (ghostfleet-ubuntu) with your projects in it, Claude Code inside it, and Tailscale.
 UninstalledAll=ghostfleet was removed from this PC.%n%nStill installed, on purpose: WSL, the Ubuntu it used (ghostfleet-ubuntu) with your projects in it, and Tailscale. WSL and Tailscale can be removed from Settings > Apps if you no longer want them. Installing ghostfleet again picks up where it was.

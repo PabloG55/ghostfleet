@@ -130,6 +130,20 @@ cmd_enroll() {
   fi
 }
 
+# Whether a client holds a live passkey for one address: the rows `fleet-serve clients` prints
+# from, read for the one thing its table does not show, which address each passkey is for. A PC
+# that chose "Not now" first has a passkey for localhost, and that one does not sign it in at the
+# tailnet address, so it must not count as the PC being enrolled there. Exit 0 yes, 1 no.
+cmd_has_passkey() {
+  local id="${1:-}" rp="${2:-}"
+  printf '%s' "$id" | grep -Eq '^[A-Za-z0-9._-]{1,32}$' || die "not a client id: '$id'"
+  [ -n "$rp" ] || die "has-passkey needs the address the passkey is for"
+  jq -e --arg id "$id" --arg rp "$rp" \
+    '.clients // [] | any(.id == $id and (.revoked | not) and (.creds // [] | any(.rp_id == $rp)))' \
+    "$CONFIG" >/dev/null 2>&1 && exit 0
+  exit 1
+}
+
 # ── leaving ───────────────────────────────────────────────────────────────────────────────────
 # What the uninstaller takes out as this user: ghostfleet's runtime and the commands that point
 # into it, and every place install.sh wired it into Claude Code. Claude Code stays, so it must not
@@ -186,6 +200,7 @@ case "$cmd" in
   serve-phone)    cmd_serve_phone "$@" ;;
   restart-serve)  cmd_restart_serve "$@" ;;
   enroll)         cmd_enroll "$@" ;;
+  has-passkey)    cmd_has_passkey "$@" ;;
   remove)         cmd_remove "$@" ;;
-  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|remove" ;;
+  *) die "usage: gf-user.sh [check] claude <bin> <sha256> <ver>|ghostfleet <tgz> <commit>|serve-local|serve-phone <dns> [port]|restart-serve|enroll <id>|has-passkey <id> <rp_id>|remove" ;;
 esac

@@ -79,6 +79,7 @@ jobs:
           commit="$(git rev-parse HEAD)"
           node -e 'const p=require("./package.json"); process.stdout.write(JSON.stringify({version:p.version, commit:process.argv[1]}))' "$commit" > "$OUT/build.json"
           cp web/icons/icon-192.png "$OUT/icon.png"
+          node installer/windows/png-to-ico.mjs web/icons/icon-192.png "$OUT/icon.ico"
           echo "packed $(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json"): $(stat -c %s "$OUT/ghostfleet.tgz") bytes, $(wc -l < "$RUNNER_TEMP/files.txt") files, commit $commit"
           cat "$OUT/build.json"
       - uses: actions/upload-artifact@v4
@@ -170,7 +171,7 @@ jobs:
           $p = Start-Process -FilePath $env:EXE -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
           $app = "$env:ProgramFiles\ghostfleet"
-          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
+          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
             if (-not (Test-Path -LiteralPath "$app\$f")) { throw "not installed: $f" }
           }
           foreach ($f in Get-ChildItem "$app\setup\linux" -File) { if ([IO.File]::ReadAllBytes($f.FullName) -contains [byte]13) { throw "installed $($f.Name) has a CR" } }
@@ -190,6 +191,24 @@ jobs:
           if (@($ctx.Pins.Keys).Count -ne 5) { throw "installed pins: $(@($ctx.Pins.Keys) -join ',')" }
           foreach ($p in @($ctx.PackagePath, "$($ctx.LinuxDir)\gf-root.sh")) { if (-not (Test-Path -LiteralPath $p)) { throw "the engine looks for $p and it is not there" } }
           "installed engine: ghostfleet $($ctx.Build.version) $($ctx.Build.commit), pins $(@($ctx.Pins.Keys | Sort-Object) -join ', ')"
+          # The way back the Done screen leaves: the real engine writes its shortcuts into this
+          # runner's own Start menu and desktop, and the Windows shell reads each one back.
+          $n = Set-Shortcuts $ctx 'http://localhost:8787'
+          if ($n -ne 2) { throw "wrote $n shortcuts, not 2" }
+          if ((Set-Shortcuts $ctx 'http://localhost:8787') -ne 0) { throw 'the same shortcuts were written a second time' }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($d in @(& $ctx.Sys.ShortcutDirs)) {
+            $p = Join-Path $d 'ghostfleet.url'
+            $t = $sh.CreateShortcut($p).TargetPath
+            if ($t.TrimEnd('/') -ne 'http://localhost:8787') { throw "the shell reads $p as '$t'" }
+            $ico = ([regex]::Match([IO.File]::ReadAllText($p), '(?m)^IconFile=(.+?)\r?$')).Groups[1].Value
+            if (-not $ico -or -not (Test-Path -LiteralPath $ico)) { throw "$p has no icon file it can use: '$ico'" }
+            "shortcut: $p -> $t, icon $ico"
+          }
+          # Measured, not required: whether .NET's own reader takes the PNG-in-ICO (the shell is
+          # the reader that matters, and only a desktop shows it; the test doc asks for a look).
+          Add-Type -AssemblyName System.Drawing
+          try { $i = New-Object Drawing.Icon "$app\setup\icon.ico"; "System.Drawing reads icon.ico: $($i.Width)x$($i.Height)" } catch { "System.Drawing could not read icon.ico: $($_.Exception.Message)" }
 
       # The uninstaller copies itself to TEMP and starts that copy, so the process started here
       # ends at once: wait for what it does instead.
@@ -204,6 +223,9 @@ jobs:
           foreach ($f in 'setup', 'payload', 'cache', 'pins.json') { if (Test-Path -LiteralPath "$app\$f") { throw "still there after uninstall: $f" } }
           $log = Get-ChildItem "$env:LOCALAPPDATA\ghostfleet\logs\uninstall-*.log" -ErrorAction SilentlyContinue | Select-Object -Last 1
           if (-not $log) { throw 'Uninstall.ps1 left no log, so it did not run' }
+          foreach ($d in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory'))) {
+            if (Test-Path -LiteralPath (Join-Path $d 'ghostfleet.url')) { throw "the ghostfleet shortcut is still in $d" }
+          }
           Copy-Item $log.FullName "$env:RUNNER_TEMP\uninstall-engine.log"
           Get-Content $log.FullName
 

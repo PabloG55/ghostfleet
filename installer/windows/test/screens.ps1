@@ -72,12 +72,16 @@ Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-inst
 Show-Waiting 'Sign in to Tailscale in the browser window that opened. Any Google, Microsoft or Apple account works. Setup carries on by itself when you are signed in.' 'https://login.tailscale.com/a/1a2b3c4d5e' $none; Shoot '11-waiting-tailscale-sign-in'
 Show-Waiting 'One more click in the browser: allow HTTPS for your Tailscale devices. That is what lets your phone open ghostfleet securely. Setup carries on by itself.' 'https://login.tailscale.com/f/serve?node=n1234' $none; Shoot '11b-waiting-tailscale-https'
 Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-install', 'tailscale-signin', 'tailscale-serve', 'phone-config') 'phone-reach') 'Tailscale is getting a certificate for this PC (up to two minutes)'; Shoot '12-progress-phone-certificate'
-Show-Busy 'Finishing' 'Opening a one-time code for your phone...'; Shoot '13-finishing'
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '14-done-phone'
+Show-Busy 'Finishing' 'Opening your one-time codes...'; Shoot '13-finishing'
+# After Yes this PC is enrolled first, at the tailnet address; the phone's code waits for it.
+Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot '13b-done-waiting-for-this-pc'
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none; Shoot '14-done-phone'
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped' } $none $none; Shoot '14b-done-phone-this-pc-skipped'
 Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '15-done-this-pc-only'
 # What the screen shows when the code could not be read out of what fleet-serve printed.
 $printed = "enrolment open for 'phone' - 15 minutes, one use.`r`n`r`n    code:  K7QX2-M9PLR`r`n`r`nOpen https://pat-pc.example.ts.net on the phone and enter it."
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = ''; Printed = $printed } $none $none; Shoot '16-done-phone-code-unparsed'
+# The tallest Done there is: the printed text in its box, and this PC's longest line.
+Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = ''; Printed = $printed; PcState = 'expired' } $none $none; Shoot '16-done-phone-code-unparsed'
 
 $virt = @{ Title = 'Adding Ubuntu 24.04'; What = 'Adding Ubuntu 24.04 failed: WSL could not start a virtual machine.'; Advice = (Get-Advice 'Wsl/Service/RegisterDistro/CreateVm/HCS/0x80370102') }
 Show-Failed $virt $none $none $none; Shoot '17-failed-virtualization'

@@ -192,6 +192,19 @@ try {
     for (const n of ['a tarball that does not match its pin is refused', 'and nothing is put on the PATH', 'the pinned tarball is unpacked and linked', 'the check runs it and reads its version', 'another version is not this one']) skipRow(`gf-root node: ${n}`, 'sha256sum or xz not installed');
   }
 
+  // ── the shortcuts' icon: the payload's PNG behind an .ico header ────────────────────────────
+  {
+    const src = path.join(ROOT, 'web/icons/icon-192.png');
+    const ico = path.join(TMP, 'icon.ico');
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'installer/windows/png-to-ico.mjs'), src, ico], { encoding: 'utf8' });
+    const b = r.status === 0 ? fs.readFileSync(ico) : Buffer.alloc(0);
+    const png = fs.readFileSync(src);
+    const got = b.length >= 22 ? [b.readUInt16LE(2), b.readUInt16LE(4), b[6], b[7], b.readUInt32LE(14) === png.length, b.readUInt32LE(18), b.subarray(22).equals(png)].join(' ') : `status ${r.status} ${r.stderr}`;
+    row('png-to-ico: one icon entry, 192x192, its size and offset right, the PNG unchanged after it', '1 1 192 192 true 22 true', got);
+    fs.writeFileSync(path.join(TMP, 'not.png'), 'GIF89a not a png at all');
+    row('png-to-ico: a file that is not a PNG is refused', '2', spawnSync(process.execPath, [path.join(ROOT, 'installer/windows/png-to-ico.mjs'), path.join(TMP, 'not.png'), path.join(TMP, 'bad.ico')]).status);
+  }
+
   // ── gf-user.sh, against a temporary home ─────────────────────────────────────────────────────
   const H = path.join(TMP, 'home');
   const FH = path.join(H, '.local/libexec/ghostfleet');
@@ -208,6 +221,24 @@ try {
   row('gf-user serve-phone: on 8443 the origin carries the port, so it is not set yet', '1', user('check', 'serve-phone', 'pat-pc.example.ts.net', '8443').status);
   row('gf-user serve-phone: a name that is not a tailnet name is refused', '2', user('check', 'serve-phone', 'pat pc;rm', '443').status);
   row('gf-user enroll: a client id that is not one is refused', '2', user('enroll', 'a b').status);
+  // The PC's own passkey, after Yes: only one for the tailnet address counts. The localhost one a
+  // "Not now" run made does not sign the PC in there, so setup must still ask it to make one.
+  const HP = ['pc', 'pat-pc.example.ts.net'];
+  const hp = [
+    ['a PC with a passkey for the tailnet address is enrolled', '0', [{ id: 'pc', revoked: false, creds: [{ id: 'k1', rp_id: 'localhost' }, { id: 'k2', rp_id: 'pat-pc.example.ts.net' }] }]],
+    ['a PC with only its localhost passkey is not', '1', [{ id: 'pc', revoked: false, creds: [{ id: 'k1', rp_id: 'localhost' }] }]],
+    ['a revoked PC is not', '1', [{ id: 'pc', revoked: true, creds: [{ id: 'k2', rp_id: 'pat-pc.example.ts.net' }] }]],
+    ['the phone\'s passkey is not the PC\'s', '1', [{ id: 'phone', revoked: false, creds: [{ id: 'k3', rp_id: 'pat-pc.example.ts.net' }] }]],
+  ];
+  if (has('jq')) {
+    const keep = fs.readFileSync(cfg, 'utf8');
+    for (const [name, want, clients] of hp) {
+      fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(keep), clients }));
+      row(`gf-user has-passkey: ${name}`, want, user('has-passkey', ...HP).status);
+    }
+    fs.writeFileSync(cfg, keep);
+  } else for (const [name] of hp) skipRow(`gf-user has-passkey: ${name}`, 'jq not installed');
+  row('gf-user has-passkey: with no config at all, no', '1', sh(F.user, ['has-passkey', ...HP], { HOME: path.join(TMP, 'no-home-yet') }).status);
 
   if (has('jq')) {
     // The uninstall: a runtime, its commands, two Claude Code profiles wired to it, and things that

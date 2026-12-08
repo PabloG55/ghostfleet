@@ -104,8 +104,10 @@ Expected:
 - In the browser, enter the code when it asks. Windows then asks to make a **passkey** (Windows
   Hello: your PIN, face or fingerprint). Allow it. Write down every box Windows or the browser
   showed.
-- ghostfleet opens in the browser. **Bookmark this page** (the star in the address bar): it is how
-  you come back to ghostfleet on this PC.
+- ghostfleet opens in the browser.
+- A **ghostfleet** shortcut is now on the desktop, and in Start (click Start, then **All**, and
+  look under **G**). That is how you come back to ghostfleet on this PC; the window says so too.
+  Write down whether the shortcut shows ghostfleet's own picture or a browser's.
 - Nothing about Tailscale was installed: open **Settings**, then **Apps**, then **Installed apps**,
   and check Tailscale is **not** in the list (unless it was there before you started).
 - Click **Save log to Desktop** at the bottom left, then **Done**. A file
@@ -114,12 +116,13 @@ Expected:
 ## 4. ghostfleet comes back after a restart
 
 1. Restart the PC (Start, the power button, **Restart**). Sign in again.
-2. Wait one minute, then open the bookmark from step 3.
+2. Wait one minute, then double-click the **ghostfleet** shortcut on the desktop. Then open it
+   from Start as well.
 
 Expected:
 
-- ghostfleet opens in the browser without the installer running again, and no window was left
-  open on the desktop for it (nothing new on the taskbar).
+- Both open ghostfleet in the browser, at **localhost:8787**, without the installer running again,
+  and no window was left open on the desktop for it (nothing new on the taskbar).
 - Start a ghost from the app. If it asks you to sign in to **Claude**, follow what it shows and
   write down every step it asked of you: that first sign-in is one of the things only a real PC can
   show.
@@ -153,8 +156,25 @@ Expected:
   you clicking anything in the setup window. **Open the page again** brings the browser page back
   if you closed it.
 - The Tailscale icon appears by the clock.
-- The window ends on **ghostfleet is ready**, with three numbered steps, an address that ends in
-  **.ts.net**, and a code in big letters.
+
+Then this PC, first. The browser opens by itself at an address that ends in **.ts.net**, and the
+window says **ghostfleet is ready**: under **On this PC**, a code in big letters and **Waiting for
+Windows Hello on this PC...**; under **Your phone**, *Its code appears here once this PC has its
+passkey.* Photograph it.
+
+1. In the browser, enter the code from the window, and let Windows make a passkey (Windows Hello,
+   as in step 3). Write down every box Windows or the browser showed.
+
+Expected:
+
+- ghostfleet opens in the browser at the **.ts.net** address, with a padlock.
+- Within a few seconds the window changes by itself: **On this PC** says **Its passkey is made**,
+  with a tick, and **Your phone** shows three numbered steps, the same **.ts.net** address and a
+  second code, different from this PC's. Photograph it.
+- The **ghostfleet** shortcut on the desktop now opens the **.ts.net** address, and signs in with
+  the passkey just made.
+- If Windows Hello cannot be used on this PC, click **Skip this PC** at the bottom left instead:
+  the phone's code appears within a few seconds. Write down that you skipped, and why.
 
 Then the phone:
 
@@ -187,8 +207,9 @@ Expected:
   purpose.
 - **ghostfleet** is gone from the Apps list. **Tailscale** and **Windows Subsystem for Linux** are
   still there.
-- The bookmark from step 3 no longer opens ghostfleet, even after a minute, and after a restart
-  nothing of ghostfleet starts.
+- The **ghostfleet** shortcut is gone from the desktop and from Start.
+- In the browser, **localhost:8787** no longer opens ghostfleet, even after a minute, and after a
+  restart nothing of ghostfleet starts.
 - On the phone, the ghostfleet page no longer loads.
 
 ## 8. Install once more: Tailscale is already there
@@ -206,7 +227,10 @@ Expected:
 - The phone question shows, in green, **Tailscale is already on this PC. It is signed in.** The
   first button now reads **Yes, use Tailscale (recommended)** and says nothing new is installed.
 - Click it. Nothing is downloaded and no Tailscale sign-in page opens; setup goes straight to the
-  end, with a new address and code. The phone signs in with the new code as in step 6.
+  end. This PC still has its passkey from step 6 (the uninstall leaves the list of signed-in
+  devices), so **On this PC** has its tick at once and **Your phone** shows a new code. The phone
+  signs in with it as in step 6.
+- The **ghostfleet** shortcut is back on the desktop and in Start, at the **.ts.net** address.
 
 Optional, if there is time: before step 8, sign Tailscale out (click its icon by the clock, then
 your account, then **Log out**). The phone question then says Tailscale is on this PC but not that

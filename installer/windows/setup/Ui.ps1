@@ -121,6 +121,7 @@ function Clear-Screen {
   $script:BarLink.Visible = $false; $script:BarLink.Tag = $null
   $script:Form.AcceptButton = $null
   $script:Rows = @{}; $script:Detail = $null; $script:WaitLabel = $null
+  $script:WaitText = 'Waiting for you'; $script:PcWaiting = $false
 }
 function Complete-Screen { $script:Body.ResumeLayout($true) }
 function Add-Label([string]$Text, $Font = $script:F.Body, [string]$Color = $script:T.Fg, [int]$After = 12, [int]$Indent = 0) {
@@ -185,7 +186,9 @@ function Add-BarButton([string]$Text, [scriptblock]$OnClick, [switch]$Primary) {
   return $b
 }
 function Set-BarLink([string]$Text, [scriptblock]$OnClick) {
-  $script:BarLink.Text = $Text; $script:BarLink.Tag = $OnClick; $script:BarLink.Visible = $true
+  # Enabled again: a link the last screen used up (a log saved, a skip pressed) is disabled, and
+  # the link is the same control on every screen.
+  $script:BarLink.Text = $Text; $script:BarLink.Tag = $OnClick; $script:BarLink.Visible = $true; $script:BarLink.Enabled = $true
 }
 # One answer to a question: a wide button with a line saying what picking it does. Drawn by hand
 # so the two lines can have two weights; AccessibleName carries both for a screen reader.
@@ -359,12 +362,36 @@ function Add-Code($Result, [int]$Indent) {
   $t = Add-Copyable ([string]$Result.Printed) $script:F.Mono $script:T.White 10 $Indent
   $t.Multiline = $true; $t.Height = S 90
 }
-# Result: @{ Mode = phone|local; Url; Code; Printed } from Invoke-Finish.
+# The wait between this PC's code and the phone's, after Yes (Invoke-Finish): $Pc is
+# @{ Code; Printed } for this PC, whose browser setup has just opened at the tailnet address.
+function Show-PcWaiting($Pc, [scriptblock]$OnOpenAgain, [scriptblock]$OnSkip) {
+  Clear-Screen
+  [void](Add-Title 'ghostfleet is ready')
+  [void](Add-Label 'On this PC' $script:F.Strong $script:T.White 4)
+  [void](Add-Label 'Your browser has opened ghostfleet. Enter this code there, then make a passkey with Windows Hello (your PIN, face or fingerprint):' -After 8)
+  Add-Code $Pc 0
+  $script:WaitText = 'Waiting for Windows Hello on this PC'
+  $script:WaitLabel = Add-Label ($script:WaitText + '...') $script:F.Small $script:T.Dim 22
+  [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 4)
+  [void](Add-Label 'Its code appears here once this PC has its passkey.' -Color $script:T.Dim)
+  [void](Add-BarButton 'Open ghostfleet again' $OnOpenAgain)
+  Set-BarLink 'Skip this PC' $OnSkip
+  $script:PcWaiting = $true
+  Complete-Screen
+}
+# Result: @{ Mode = phone|local; Url; Code; Printed; PcState } from Invoke-Finish. PcState, after
+# Yes: made or had (this PC signs in at the tailnet address), skipped, or expired.
 function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
   Clear-Screen
+  $back = 'The ghostfleet shortcut on the desktop and in Start opens it.'
   if ($Result.Mode -eq 'phone') {
     [void](Add-Title 'ghostfleet is ready')
-    [void](Add-Label 'Now set up your phone:' $script:F.Strong $script:T.White 10)
+    [void](Add-Label 'On this PC' $script:F.Strong $script:T.White 4)
+    $pc = [string][char]0x2713 + '  Its passkey is made. ' + $back
+    if ($Result.PcState -eq 'skipped') { $pc = 'Skipped: run this installer again to make its passkey. ' + $back }
+    elseif ($Result.PcState -eq 'expired') { $pc = 'Its code ran out: run this installer again for a new one. ' + $back }
+    [void](Add-Label $pc -After 14)
+    [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
     [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
     [void](Add-Label '2.  On the phone, open this address:' -After 4)
     [void](Add-Copyable ([string]$Result.Url) $script:F.Mono $script:T.Teal 10 24)
@@ -378,7 +405,7 @@ function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
     [void](Add-Label 'Your browser has opened ghostfleet. When it asks, enter this code to make a passkey for this PC:' -After 8)
     Add-Code $Result 0
     [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim -After 20)
-    [void](Add-Label 'To use it from your phone later, run this installer again: it offers just the phone step.')
+    [void](Add-Label ($back + ' To use it from your phone later, run this installer again: it offers just the phone step.'))
     [void](Add-BarButton 'Done' $OnDone -Primary)
     [void](Add-BarButton 'Open ghostfleet' $OnSecondary)
   }
@@ -427,7 +454,7 @@ function Start-Phase([string]$Phase) {
     'core'         { $script:PhaseTitle = 'Setting up ghostfleet'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'core') $script:States 'Checking what is already in place...' }
     'phone'        { $script:PhaseTitle = 'Setting up your phone''s access'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'phone') $script:States 'Checking what is already in place...' }
     'finish-local' { $script:PhaseTitle = 'Finishing'; Show-Busy 'Finishing' 'Opening a one-time code for this PC...' }
-    'finish-phone' { $script:PhaseTitle = 'Finishing'; Show-Busy 'Finishing' 'Opening a one-time code for your phone...' }
+    'finish-phone' { $script:PhaseTitle = 'Finishing'; Show-Busy 'Finishing' 'Opening your one-time codes...' }
   }
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -470,7 +497,7 @@ function On-Tick {
   }
   if ($script:WaitLabel) {
     $dots = '.' * (1 + ([int]((Get-Date).Second) % 3))
-    $script:WaitLabel.Text = 'Waiting for you' + $dots
+    $script:WaitLabel.Text = $script:WaitText + $dots
   }
 }
 function On-Event($e) {
@@ -487,6 +514,11 @@ function On-Event($e) {
       if ($st -eq 'running' -and $script:Detail) { $script:Detail.Text = '' }
     }
     'detail' { if ($script:Detail) { $script:Detail.Text = [string](Get-Field $e 'text') } }
+    'pc-code' {
+      $script:PcUrl = [string](Get-Field $e 'url')
+      Write-UiLog "this PC's code is on screen; waiting for its passkey at $($script:PcUrl)"
+      Show-PcWaiting @{ Code = [string](Get-Field $e 'code'); Printed = [string](Get-Field $e 'printed') } { Open-InBrowser $script:PcUrl } { Skip-PcPasskey }
+    }
     'wait' {
       $script:WaitUrl = [string](Get-Field $e 'url')
       Show-Waiting ([string](Get-Field $e 'text')) $script:WaitUrl { Open-InBrowser $script:WaitUrl }
@@ -500,6 +532,14 @@ function On-Event($e) {
       On-Result $r
     }
   }
+}
+# The worker polls for this file between its checks for the passkey (Invoke-Finish), so the
+# phone's code follows within a few seconds.
+function Skip-PcPasskey {
+  try { [IO.File]::WriteAllText($script:Ctx.SkipPcPath, 'skip') } catch { Write-UiLog "skip: $($_.Exception.Message)" }
+  Write-UiLog 'skip this PC'
+  $script:BarLink.Text = 'Skipping...'
+  $script:BarLink.Enabled = $false
 }
 # No closures in this file: a GetNewClosure() block is bound to a module of its own and cannot see
 # the functions defined here. Handlers read $script: state instead; Try again reruns the phase that
@@ -566,7 +606,9 @@ function Start-SetupUi([switch]$Resume) {
   $script:Timer.Add_Tick({ try { On-Tick } catch { Write-UiLog "tick: $($_ | Out-String)" } })
   $form.Add_FormClosing({
     if ($script:Worker -and -not $script:Worker.HasExited) {
-      $a = [Windows.Forms.MessageBox]::Show($script:Form, 'Setup is still working. Stop it now? You can run the installer again later to finish: it picks up where it stopped.', 'ghostfleet setup', 'YesNo', 'Warning')
+      $q = 'Setup is still working. Stop it now? You can run the installer again later to finish: it picks up where it stopped.'
+      if ($script:PcWaiting) { $q = 'Your phone''s code has not appeared yet: it comes once this PC has its passkey, or when you press Skip this PC. Close setup anyway? Running the installer again gives you new codes.' }
+      $a = [Windows.Forms.MessageBox]::Show($script:Form, $q, 'ghostfleet setup', 'YesNo', 'Warning')
       if ($a -ne [Windows.Forms.DialogResult]::Yes) { $_.Cancel = $true; return }
       Write-UiLog 'stopped by the person while working'
       Start-Process -FilePath (Join-Path $env:windir 'System32\taskkill.exe') -ArgumentList "/PID $($script:Worker.Id) /T /F" -WindowStyle Hidden -Wait

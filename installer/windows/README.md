@@ -41,11 +41,24 @@ The **phone** steps, after a yes: `tailscale-install` (the pinned MSI), `tailsca
 `phone-config` (fleet-serve's relying party and origin become the PC's tailnet name), and
 `phone-reach` (the HTTPS address answers).
 
-The end: `fleet-serve enroll` opens a one-time code, for `phone` at the tailnet address or for
-`pc` at `http://localhost:8787`, which is opened in the browser. Until the pairing QR lands,
-the window shows the code `fleet-serve enroll` prints; the one line to change is marked
-`# QR-PAIR:` in `Invoke-Finish`. After *Not now*, running the installer again offers only the
-phone step (its first screen is *Add your phone*); after a yes, it checks and repairs.
+The end, after *Not now*: `fleet-serve enroll pc` opens a one-time code for this PC, and its
+browser is opened at `http://localhost:8787` to make a passkey with it. After a yes there are two
+codes, one after the other, because fleet-serve holds one open enrolment at a time. This PC goes
+first: its browser is opened at the tailnet address with a code of its own (a passkey made at
+localhost does not sign in there), and the window shows *Waiting for Windows Hello on this PC*
+until `gf-user.sh has-passkey` finds that passkey in fleet-serve's clients, the person presses
+*Skip this PC*, or the code's 15 minutes run out. Then the phone's code is opened and shown. A
+rerun on a PC that already has its passkey goes straight to the phone. Until the pairing QR
+lands, the window shows the code `fleet-serve enroll` prints; the one line to change is marked
+`# QR-PAIR:` in `Invoke-Finish`, on the phone's step. After *Not now*, running the installer
+again offers only the phone step (its first screen is *Add your phone*); after a yes, it checks
+and repairs.
+
+The way back is a **ghostfleet** internet shortcut (`ghostfleet.url`) in the person's Start menu
+and on their desktop, at the address their passkey signs in at: localhost after *Not now*, the
+tailnet name after a yes. It is rewritten when that changes and left alone when it has not; its
+icon is the phone client's PNG inside an `.ico` (`png-to-ico.mjs`, at build). It carries a mark
+line, and the uninstaller removes the ones that have it, first, before anything that could fail.
 
 ## Why Inno Setup and PowerShell
 
@@ -150,22 +163,23 @@ it is.
 
 ## Uninstalling
 
-Windows' Apps runs `Uninstall.ps1`, which removes ghostfleet and what starts it: both tasks, the
-keepalive, the `tailscale` shim, and, inside Ubuntu, the ghostfleet runtime, its commands and every
+Windows' Apps runs `Uninstall.ps1`, which removes ghostfleet and what starts it: its shortcuts on
+the desktop and in Start, both tasks, the keepalive, the `tailscale` shim, and, inside Ubuntu, the ghostfleet runtime, its commands and every
 hook and MCP entry it wired into Claude Code (the person's own hooks stay). It leaves WSL, the
 `ghostfleet-ubuntu` distro with the person's projects in it, Claude Code, Tailscale and
-fleet-serve's config, and both uninstall screens say so. Installing again picks up where it was.
+fleet-serve's config (so a PC that made its passkey keeps it), and both uninstall screens say so.
+Installing again picks up where it was.
 
 ## Testing
 
 | Where | What | Runs on |
 |---|---|---|
-| `test/engine-check.ps1` | the steps against a pretend PC: a fresh PC through the restart and the resume, a rerun that changes nothing, a repair, a tampered download, every failure's message, the three phone answers, Funnel, ports taken, uninstall | `pwsh` anywhere; the suite runs it when `pwsh` is installed, and CI on Windows |
+| `test/engine-check.ps1` | the steps against a pretend PC: a fresh PC through the restart and the resume, a rerun that changes nothing, a repair, a tampered download, every failure's message, the three phone answers, this PC's passkey before the phone's code (made, skipped, run out, already there), the shortcuts, Funnel, ports taken, uninstall | `pwsh` anywhere; the suite runs it when `pwsh` is installed, and CI on Windows |
 | `test/helpers/win-installer-check.mjs` | the pins, the download sweep, ASCII, the `.iss` against the files, and the Linux scripts against a temporary root and home, the keepalive with a stand-in fleet-serve | the suite's `windows installer` group, both legs |
 | `test/pins-check.ps1` | every pin downloads and matches; a download cut in half resumes; a dead address is passed over; a wrong hash is refused and leaves nothing | Windows CI |
 | `test/screens.ps1` | every screen drawn off-screen to a PNG, with a check that each fits its window | Windows CI (`installer-screens` artifact) |
 | `test/hidden-task-check.ps1` | which ways of starting a window show it, and whether the task's `conhost --headless` shows one | Windows CI (`installer-measurements` artifact) |
-| `installer-windows.yml` | builds the `.exe`, installs it silently, checks every file and the Apps entry, uninstalls it and checks what is gone | Windows CI |
+| `installer-windows.yml` | builds the `.exe`, installs it silently, checks every file and the Apps entry, writes the shortcuts with the installed engine and has the Windows shell read them back, uninstalls it and checks what is gone, shortcuts included | Windows CI |
 | `docs/windows-installer-test.md` | everything only a real desktop can show | a real PC, by hand |
 
 ### Measured in CI
