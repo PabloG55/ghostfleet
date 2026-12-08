@@ -1,0 +1,73 @@
+{
+  "_": "Every file the Windows installer downloads: one version each, checked against the SHA-256 here before it is used. A file that does not match is deleted and never used. Each hash was taken from its publisher's own checksum (named in 'from'), and the installer-windows workflow downloads every one of them and checks it again. To move a pin: change version, file, size, sha256 and urls together, from the publisher's checksum, never from a hash you computed over a download you cannot vouch for.",
+  "pins": [
+    {
+      "name": "wsl",
+      "title": "WSL (Windows Subsystem for Linux)",
+      "version": "3.0.5",
+      "file": "wsl.3.0.5.0.x64.msi",
+      "size": 367788032,
+      "sha256": "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa",
+      "from": "the asset digest GitHub publishes for the microsoft/WSL 3.0.5 release",
+      "urls": ["https://github.com/microsoft/WSL/releases/download/3.0.5/wsl.3.0.5.0.x64.msi"]
+    },
+    {
+      "name": "ubuntu",
+      "title": "Ubuntu 24.04",
+      "version": "24.04.5",
+      "file": "ubuntu-24.04.5-wsl-amd64.wsl",
+      "size": 388975696,
+      "sha256": "bb415d824822c4b878125729af451a5d18fb13d1cf5cbed9a7393ad64ac6039e",
+      "from": "releases.ubuntu.com/24.04/SHA256SUMS",
+      "urls": [
+        "https://releases.ubuntu.com/24.04/ubuntu-24.04.5-wsl-amd64.wsl",
+        "https://old-releases.ubuntu.com/releases/24.04.5/ubuntu-24.04.5-wsl-amd64.wsl"
+      ]
+    },
+    {
+      "name": "node",
+      "title": "Node.js",
+      "version": "22.23.5",
+      "file": "node-v22.23.5-linux-x64.tar.xz",
+      "size": 31062912,
+      "sha256": "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8",
+      "from": "nodejs.org/dist/v22.23.5/SHASUMS256.txt",
+      "urls": ["https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz"]
+    },
+    {
+      "name": "claude",
+      "title": "Claude Code",
+      "version": "2.1.332",
+      "file": "claude-2.1.332-linux-x64",
+      "size": 402325736,
+      "sha256": "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026",
+      "from": "the linux-x64 checksum in Claude Code's own 2.1.332 manifest.json (the stable channel when pinned)",
+      "urls": [
+        "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-x64/claude",
+        "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.332/linux-x64/claude"
+      ]
+    },
+    {
+      "name": "tailscale",
+      "title": "Tailscale",
+      "version": "1.106.4",
+      "file": "tailscale-setup-1.106.4-amd64.msi",
+      "size": 172766720,
+      "sha256": "9686848637e3f499532ef714bfe30709b15515f2b9a7173da95cc0ca549ac3ad",
+      "from": "pkgs.tailscale.com/stable/tailscale-setup-1.106.4-amd64.msi.sha256",
+      "urls": ["https://pkgs.tailscale.com/stable/tailscale-setup-1.106.4-amd64.msi"]
+    }
+  ],
+  "build": [
+    {
+      "name": "innosetup",
+      "title": "Inno Setup (used only by CI, to build the .exe)",
+      "version": "6.7.4",
+      "file": "innosetup-6.7.4.exe",
+      "size": 10604576,
+      "sha256": "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c",
+      "from": "the asset digest GitHub publishes for the jrsoftware/issrc is-6_7_4 release",
+      "urls": ["https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"]
+    }
+  ]
+}

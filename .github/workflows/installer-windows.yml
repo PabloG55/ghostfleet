@@ -1,0 +1,261 @@
+name: installer-windows
+
+# The Windows installer (installer/windows/), built and tried on a real Windows runner: the .exe a
+# person double-clicks, as a workflow artifact. Unsigned and NOT RELEASED: nothing here publishes a
+# GitHub Release, touches npm, or pushes anywhere. docs/windows-installer-test.md is how a person
+# tries the artifact on a real PC, and says what only that PC can prove.
+#
+# What a runner can prove, it does here, under Windows PowerShell 5.1 (`shell: powershell`), the
+# PowerShell every Windows PC has and the one the installer runs in:
+#   - the engine's logic against a pretend PC: the restart and the resume, a second run that
+#     changes nothing, a broken piece repaired alone, a download that does not match, each answer
+#     to the phone question, the uninstall (test/engine-check.ps1);
+#   - every pinned download, fetched by the installer's own downloader and held to its SHA-256,
+#     with a real resume, a dead address passed over and a wrong hash refused (test/pins-check.ps1);
+#   - every screen of the setup window, drawn to a PNG, and failed if its text does not fit
+#     (test/screens.ps1);
+#   - which launches show a window and which do not (test/hidden-task-check.ps1);
+#   - the .exe installed silently, its files and its Apps entry checked, the installed engine
+#     loaded from where the .exe put it, then uninstalled, and all of it checked gone.
+#
+# NOT A REQUIRED CHECK, for the reason screen-windows.yml gives: it runs only when the files it
+# proves change. pull_request without `edited`, for the reason test.yml gives.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'installer/**'
+      - '.gitattributes'
+      - '.github/workflows/installer-windows.yml'
+  push:
+    branches: [main, staging]
+    paths:
+      - 'installer/**'
+      - '.gitattributes'
+      - '.github/workflows/installer-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The ghostfleet the .exe installs: npm pack of this commit, phone client built, exactly as a
+  # release would pack it (docs/releasing.md). Built on Linux, where the client build is already
+  # proven, and handed to the Windows job as an artifact.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The PR's own head, not the merge commit a pull_request checks out by default: build.json
+      # names the commit inside the .exe, and it must be the one that is.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build the phone client
+        run: |
+          npx --yes pnpm@10 install --frozen-lockfile
+          node scripts/build-client.mjs
+      - name: Pack this commit
+        env:
+          OUT: ${{ runner.temp }}/payload
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          npm pack --pack-destination "$OUT" --json > "$RUNNER_TEMP/pack.json"
+          mv "$OUT/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")" "$OUT/ghostfleet.tgz"
+          # What the PC runs must be in it: the installer the package runs, and the phone client
+          # that is built rather than committed (a pack without it serves a blank app).
+          tar -tzf "$OUT/ghostfleet.tgz" > "$RUNNER_TEMP/files.txt"
+          for f in package/install.sh package/bin/npx-install.mjs package/bin/fleet-serve.mjs package/web/phone.js package/web/sw.js; do
+            grep -qxF "$f" "$RUNNER_TEMP/files.txt" || { echo "::error::$f is not in the package"; exit 1; }
+          done
+          commit="$(git rev-parse HEAD)"
+          node -e 'const p=require("./package.json"); process.stdout.write(JSON.stringify({version:p.version, commit:process.argv[1]}))' "$commit" > "$OUT/build.json"
+          cp web/icons/icon-192.png "$OUT/icon.png"
+          node installer/windows/png-to-ico.mjs web/icons/icon-192.png "$OUT/icon.ico"
+          node installer/windows/pins-shipped.mjs installer/windows/pins.json "$OUT/pins.json"
+          echo "packed $(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json"): $(stat -c %s "$OUT/ghostfleet.tgz") bytes, $(wc -l < "$RUNNER_TEMP/files.txt") files, commit $commit"
+          cat "$OUT/build.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-payload
+          path: ${{ runner.temp }}/payload
+          retention-days: 3
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-payload
+          path: ${{ runner.temp }}\payload
+
+      - name: Where this runs
+        run: |
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          "{0} {1} build {2}.{3}; PowerShell {4}" -f $cv.ProductName, $cv.DisplayVersion, $cv.CurrentBuildNumber, $cv.UBR, $PSVersionTable.PSVersion
+          "core.autocrlf: $(git config --get core.autocrlf)"
+          exit 0
+
+      # The Linux half runs in Ubuntu, where a CR at a line's end breaks bash. A Windows checkout
+      # converts line ends unless .gitattributes says not to, and this is the checkout that ships.
+      - name: The Linux scripts have Linux line ends here
+        run: |
+          foreach ($f in Get-ChildItem installer\windows\setup\linux -File) {
+            $b = [IO.File]::ReadAllBytes($f.FullName)
+            if ($b -contains [byte]13) { throw "$($f.Name) has a CR in it on a Windows checkout" }
+            "$($f.Name): LF only"
+          }
+
+      - name: The engine against a pretend PC (engine-check.ps1)
+        run: installer\windows\test\engine-check.ps1 -Report
+
+      - name: Every pinned download, by the installer's own downloader (pins-check.ps1)
+        run: installer\windows\test\pins-check.ps1
+
+      - name: Every screen of the setup window (screens.ps1)
+        run: installer\windows\test\screens.ps1 -Out "$env:RUNNER_TEMP\screens"
+
+      - name: Which launches show a window (hidden-task-check.ps1)
+        run: installer\windows\test\hidden-task-check.ps1 -Out "$env:RUNNER_TEMP\measurements"
+
+      # Inno Setup, pinned like everything the installer downloads (pins.json, "build").
+      - name: Install Inno Setup, pinned
+        run: |
+          $pins = [IO.File]::ReadAllText("$PWD\installer\windows\pins.json") | ConvertFrom-Json
+          $inno = $pins.build | Where-Object { $_.name -eq 'innosetup' }
+          $exe = "$env:RUNNER_TEMP\$($inno.file)"
+          $got = ''
+          foreach ($u in $inno.urls) {
+            try { Invoke-WebRequest -Uri $u -OutFile $exe -UseBasicParsing; $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() } catch { "$u : $($_.Exception.Message)" }
+            if ($got -eq $inno.sha256) { break }
+          }
+          if ($got -ne $inno.sha256) { throw "Inno Setup $($inno.version): got SHA-256 '$got', pinned $($inno.sha256)" }
+          $p = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup's installer exited $($p.ExitCode)" }
+          # ISCC.exe carries no product version (it reads 0.0.0.0), so the version is asked of its
+          # file version and of what Inno Setup's own installer recorded for its uninstall entry.
+          # The SHA-256 above is what says which installer ran; this says it put that version here.
+          $vi = (Get-Item "$env:RUNNER_TEMP\inno\ISCC.exe").VersionInfo
+          $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1' -ErrorAction SilentlyContinue
+          $recorded = ''; if ($reg) { $recorded = [string]$reg.DisplayVersion }
+          "ISCC file version '{0}', product version '{1}'; installed as '{2}'" -f $vi.FileVersion, $vi.ProductVersion, $recorded
+          if (-not (([string]$vi.FileVersion).StartsWith($inno.version) -or $recorded -eq $inno.version)) { throw "installed ISCC is file version '$($vi.FileVersion)', recorded '$recorded', pinned $($inno.version)" }
+
+      - name: Build the .exe
+        id: build
+        run: |
+          $b = [IO.File]::ReadAllText("$env:RUNNER_TEMP\payload\build.json") | ConvertFrom-Json
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" /Q "/DAppVersion=$($b.version)" "/DCommit=$($b.commit)" "/DPayload=$env:RUNNER_TEMP\payload" installer\windows\ghostfleet.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
+          $exe = Get-ChildItem installer\windows\output\*.exe | Select-Object -First 1
+          "{0}: {1:N0} bytes, SHA-256 {2}" -f $exe.Name, $exe.Length, (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "exe=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          "name=$($exe.BaseName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+
+      # A silent install lays the files and starts nothing ([Run] has Check: not WizardSilent), so
+      # this proves the .exe without a desktop to click through.
+      - name: Install it silently, and check what it laid down
+        env:
+          EXE: ${{ steps.build.outputs.exe }}
+        run: |
+          $p = Start-Process -FilePath $env:EXE -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\ghostfleet"
+          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'setup\linux\pair-qr.mjs', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
+            if (-not (Test-Path -LiteralPath "$app\$f")) { throw "not installed: $f" }
+          }
+          foreach ($f in Get-ChildItem "$app\setup\linux" -File) { if ([IO.File]::ReadAllBytes($f.FullName) -contains [byte]13) { throw "installed $($f.Name) has a CR" } }
+          $a = (Get-FileHash "$env:RUNNER_TEMP\payload\ghostfleet.tgz").Hash; $b = (Get-FileHash "$app\payload\ghostfleet.tgz").Hash
+          if ($a -ne $b) { throw 'the installed package is not the one that was packed' }
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5D1F6C2E-3B7A-4E58-9C41-6A0B8E2F7D13}_is1'
+          $k = Get-ItemProperty -LiteralPath $key
+          "Apps entry: {0} {1}, uninstalls with {2}" -f $k.DisplayName, $k.DisplayVersion, $k.QuietUninstallString
+          if ($k.DisplayName -ne 'ghostfleet') { throw "Apps shows '$($k.DisplayName)'" }
+          $ui = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*Ui.ps1*' })
+          if ($ui.Count) { throw 'a silent install started the setup window' }
+          # The installed engine, loaded from where the .exe put it, finds everything it needs.
+          Import-Module "$app\setup\Engine.psm1" -Force
+          $ctx = New-SetupContext -AppDir $app -Sys (New-RealSys -LogPath "$env:RUNNER_TEMP\installed-engine.log")
+          $build = [IO.File]::ReadAllText("$env:RUNNER_TEMP\payload\build.json") | ConvertFrom-Json
+          if ($ctx.Build.commit -ne $build.commit) { throw "installed build.json says $($ctx.Build.commit)" }
+          if (@($ctx.Pins.Keys).Count -ne 5) { throw "installed pins: $(@($ctx.Pins.Keys) -join ',')" }
+          foreach ($p in @($ctx.PackagePath, "$($ctx.LinuxDir)\gf-root.sh")) { if (-not (Test-Path -LiteralPath $p)) { throw "the engine looks for $p and it is not there" } }
+          "installed engine: ghostfleet $($ctx.Build.version) $($ctx.Build.commit), pins $(@($ctx.Pins.Keys | Sort-Object) -join ', ')"
+          # The way back the Done screen leaves: the real engine writes its shortcuts into this
+          # runner's own Start menu and desktop, and the Windows shell reads each one back.
+          $n = Set-Shortcuts $ctx 'http://localhost:8787'
+          if ($n -ne 2) { throw "wrote $n shortcuts, not 2" }
+          if ((Set-Shortcuts $ctx 'http://localhost:8787') -ne 0) { throw 'the same shortcuts were written a second time' }
+          $sh = New-Object -ComObject WScript.Shell
+          foreach ($d in @(& $ctx.Sys.ShortcutDirs)) {
+            $p = Join-Path $d 'ghostfleet.url'
+            $t = $sh.CreateShortcut($p).TargetPath
+            if ($t.TrimEnd('/') -ne 'http://localhost:8787') { throw "the shell reads $p as '$t'" }
+            $ico = ([regex]::Match([IO.File]::ReadAllText($p), '(?m)^IconFile=(.+?)\r?$')).Groups[1].Value
+            if (-not $ico -or -not (Test-Path -LiteralPath $ico)) { throw "$p has no icon file it can use: '$ico'" }
+            "shortcut: $p -> $t, icon $ico"
+          }
+          # Measured, not required: whether .NET's own reader takes the PNG-in-ICO (the shell is
+          # the reader that matters, and only a desktop shows it; the test doc asks for a look).
+          Add-Type -AssemblyName System.Drawing
+          try { $i = New-Object Drawing.Icon "$app\setup\icon.ico"; "System.Drawing reads icon.ico: $($i.Width)x$($i.Height)" } catch { "System.Drawing could not read icon.ico: $($_.Exception.Message)" }
+
+      # The uninstaller copies itself to TEMP and starts that copy, so the process started here
+      # ends at once: wait for what it does instead.
+      - name: Uninstall it, and check it is gone
+        run: |
+          $app = "$env:ProgramFiles\ghostfleet"
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5D1F6C2E-3B7A-4E58-9C41-6A0B8E2F7D13}_is1'
+          Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\uninstall.log`"" -Wait
+          $until = (Get-Date).AddMinutes(3)
+          while ((Test-Path -LiteralPath $key) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 2 }
+          if (Test-Path -LiteralPath $key) { throw 'the Apps entry is still there' }
+          foreach ($f in 'setup', 'payload', 'cache', 'pins.json') { if (Test-Path -LiteralPath "$app\$f") { throw "still there after uninstall: $f" } }
+          $log = Get-ChildItem "$env:LOCALAPPDATA\ghostfleet\logs\uninstall-*.log" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $log) { throw 'Uninstall.ps1 left no log, so it did not run' }
+          foreach ($d in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory'))) {
+            if (Test-Path -LiteralPath (Join-Path $d 'ghostfleet.url')) { throw "the ghostfleet shortcut is still in $d" }
+          }
+          Copy-Item $log.FullName "$env:RUNNER_TEMP\uninstall-engine.log"
+          Get-Content $log.FullName
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ steps.build.outputs.exe }}
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-screens
+          path: ${{ runner.temp }}\screens
+          if-no-files-found: ignore
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-measurements
+          path: |
+            ${{ runner.temp }}\measurements
+            ${{ runner.temp }}\install.log
+            ${{ runner.temp }}\uninstall.log
+            ${{ runner.temp }}\uninstall-engine.log
+          if-no-files-found: ignore
+          retention-days: 30

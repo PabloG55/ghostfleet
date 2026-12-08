@@ -1,0 +1,4 @@
+# Built by installer-windows.yml, or by hand; never committed.
+output/
+test/screens/
+test/measurements/

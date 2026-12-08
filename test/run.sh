@@ -38965,6 +38965,22 @@ else
   skip "a killed helper leaves nothing running" "node or tmux missing"
 fi
 
+# ── the Windows installer (installer/windows/) ────────────────────────────────
+# The half of it that does not need Windows to be wrong: the pins, the Linux scripts against a
+# temporary root and home, the keepalive with a stand-in fleet-serve, and the engine against its
+# pretend PC under pwsh. installer-windows.yml runs the Windows half on a Windows runner. The
+# helper prints the same number of rows on every machine: a row whose tool is missing here
+# (flock on macOS, pwsh where it is not installed) is a skip that names the tool.
+group "windows installer: pins, the Linux half, the keepalive, the engine on a pretend PC"
+WI="$(mktemp -d "$TEST_RUNS.$$.win-installer.XXXXXX")"
+node "$ROOT/test/helpers/win-installer-check.mjs" "$WI" > "$WI/rows" 2> "$WI/err"
+is "windows installer helper emits every row" "90" "$(wc -l < "$WI/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$WI/rows"
+[ -s "$WI/err" ] && is "windows installer helper wrote nothing to stderr" "" "$(head -c 400 "$WI/err")"
+rm -rf "$WI"
+
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the
 # last group, which made the n/a list below part of whichever group happened to be last — so
