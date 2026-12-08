@@ -22,7 +22,9 @@ $form.Location = [Drawing.Point]::new(-4000, -4000)
 $form.ShowInTaskbar = $false
 $form.Show()
 
-$rows = New-Object Collections.ArrayList
+# Not $rows: PowerShell names ignore case, and Ui.ps1's Clear-Screen sets $script:Rows (the
+# progress rows) to a hashtable in this same scope, so every screen drawn replaced the list.
+$fitRows = New-Object Collections.ArrayList
 $none = { }
 function Shoot([string]$Name) {
   [Windows.Forms.Application]::DoEvents()
@@ -41,7 +43,7 @@ function Shoot([string]$Name) {
   # A button with no words is a button a screen reader cannot name.
   $unnamed = @($script:Body.Controls + $script:Bar.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and -not $_.Text -and -not $_.AccessibleName }).Count
   $ok = ($low -le $room) -and ($wide -le $barRoom) -and ($unnamed -eq 0)
-  [void]$rows.Add(("{0}`t{1}`tbody {2}/{3}px, bar {4}/{5}px, unnamed buttons {6}" -f $Name, $(if ($ok) { 'fits' } else { 'DOES NOT FIT' }), $low, $room, $wide, $barRoom, $unnamed))
+  [void]$fitRows.Add(("{0}`t{1}`tbody {2}/{3}px, bar {4}/{5}px, unnamed buttons {6}" -f $Name, $(if ($ok) { 'fits' } else { 'DOES NOT FIT' }), $low, $room, $wide, $barRoom, $unnamed))
 }
 
 $core = Get-PhaseSteps 'core'
@@ -88,7 +90,7 @@ Show-Welcome 'add-phone' $none $none; Shoot '20-welcome-add-phone'
 Show-Welcome 'repair' $none $none; Shoot '21-welcome-repair'
 
 $form.Close()
-$lines = @($rows)
+$lines = @($fitRows)
 [IO.File]::WriteAllLines((Join-Path $Out 'fits.tsv'), [string[]]$lines)
 $lines | ForEach-Object { Write-Output $_ }
 $bad = @($lines | Where-Object { $_ -like "*`tDOES NOT FIT`t*" }).Count
