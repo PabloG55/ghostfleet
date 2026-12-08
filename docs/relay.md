@@ -1,0 +1,753 @@
+# Relay: a phone reaches its machine without Tailscale
+
+**Status:** design, reviewed and approved by the lead; the answers to its open questions are in
+[Decisions](#decisions) at the end, and two of them are still open. Phase 2a builds the core,
+the relay and the machine's side; the phone's bootstrap (phase 2b) waits on decision 1. The
+Tailscale route ([mobile.md §5](mobile.md#5-transport-reachable-from-anywhere-routable-from-nowhere))
+does not change, and it stays the recommended one wherever Tailscale can be installed.
+
+Some people cannot or will not put Tailscale on their machine and their phone. For them, the
+machine dials out to a relay we run, the phone connects to the same relay, and the relay passes
+bytes between them. [mobile.md §1](mobile.md#1-the-constraint-everything-else-follows-from)
+says why that is not a small change: the endpoint is remote code execution by design, and §5
+rejected quick tunnels because they publish it. A relay is acceptable only if **a compromised
+relay host still cannot read, inject, replay or act**. Each section below ends by saying what
+someone who holds the relay host can do once that section's choice is made. That sentence is
+the test each section has to pass.
+
+The examples use the demo fleet's machines, `laptop` and `vm` (`web/fixtures/paired.json`), and
+two placeholder hosts: `<pilot-host>`, where the relay runs, and `<client-host>`, which serves
+the phone's bootstrap (§7).
+
+## 1. Four things must hold, and the relay may control none of them
+
+1. **The channel.** The phone and the machine encrypt end to end with keys the relay never
+   sees. The phone checks the machine's key against one it took from the machine's own screen
+   (§6).
+2. **The code.** The relay host does not serve the JavaScript that holds the phone's keys (§7).
+   If it did, point 1 would be decoration: the relay would serve a page that reads everything
+   before it is encrypted.
+3. **The person.** A passkey proves the person is there, and the machine verifies it, never the
+   relay (§8).
+4. **The pairing.** A phone can be added only with a one-time code shown on the machine's
+   screen (§6.2). If the relay could pair a phone, points 1 to 3 would protect the relay's
+   phone.
+
+The difference from what §5 rejected is what reaches the machine from the internet before
+anyone is authenticated:
+
+| route | reaches the machine before authentication | who can read the traffic |
+|---|---|---|
+| a quick tunnel (§5, rejected) | the whole HTTP router: every route, its parser, its sign-in | the tunnel's operator, in plain text |
+| this relay | one 96-byte handshake message, which the machine answers only if it decrypts to a phone it paired | only the phone and the machine |
+
+## 2. The shape
+
+```
+ phone                                   the VPS                                  the person's machine
+ ┌────────────────────────────┐          ┌───────────────────────────────┐        ┌───────────────────────────┐
+ │ bootstrap, <client-host>   │   wss    │ outer Caddy (not ours)        │  wss   │ fleet-serve               │
+ │  device key, pins, passkey │─────────►│  └► the pilot box's Caddy     │◄───────│  relay link (dials out)   │
+ │  ┌──────────────────────┐  │          │       /relay/v1/* ─► relay    │        │  relay listener ─► router │
+ │  │ vm's UI, sandboxed   │  │          │       (ee/relay, loopback)    │        │  noise.key, link.key      │
+ │  └──────────────────────┘  │          └───────────────────────────────┘        └───────────────────────────┘
+ └────────────────────────────┘
+       ▲                                                                                       ▲
+       └──────────── Noise IK, end to end: the relay carries it and cannot open it ────────────┘
+```
+
+| | holds | never holds |
+|---|---|---|
+| the machine | `noise.key` (its identity, X25519), `link.key` (its sign-in at the relay, Ed25519), the public keys of its paired phones and of their passkeys, sha256 of live session tokens | a phone's private key |
+| the phone | the machine's public key, pinned from the QR; its own device key, non-extractable; the session token | the machine's private keys |
+| the relay | each enrolled machine's link public key, a label, when it was last seen, byte counts | any private key, any phone's identity, any token, any plaintext |
+
+## 3. Setup, end to end
+
+1. The owner, on the pilot box: `relay-admin invite --label vm`. It prints a one-time invite,
+   valid for 24 hours.
+2. The person, on their machine: `fleet-serve relay join https://<pilot-host>/relay <invite>`.
+   The machine makes its two keys, enrols `link.key` at the relay, and prints `joined as vm`.
+3. `fleet-serve relay pair` shows a QR in the terminal, and the desktop client shows it in
+   Settings to the clients allowed to see it (§6.2). It is good for one use, for five minutes.
+4. The phone's camera opens `https://<client-host>/#…`. The person adds it to the home screen,
+   opens it, and it pairs and asks for Face ID to create a passkey. The fleet appears.
+
+After that, opening the app connects through the relay, and it asks for Face ID under the same
+rule as today: after 15 minutes without a request.
+
+## 4. Where it runs for the pilot
+
+**One process in the pilot box.** `ee/relay/server.mjs` runs as a systemd unit beside the Team
+server's, under its own user (`ghostfleet-relay`), with the installer's usual hardening, plus
+`MemoryMax=256M`, and with its data in `/var/lib/ghostfleet/relay` (0700). It listens on a
+loopback port (8791 unless that is taken). The box's Caddy sends `/relay/v1/*` there and
+everything else to the Team server, as now:
+
+```
+<pilot-host> {
+	handle /relay/v1/* {
+		reverse_proxy 127.0.0.1:8791 {
+			header_up -Cookie
+			header_up -Authorization
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8790 …    # the Team server, unchanged
+	}
+}
+```
+
+Why each part:
+
+- **Its own unit, not a route inside the Team server.** Anyone on the internet can open a relay
+  socket, and the Team server holds the pilot's passkeys, sessions and seats. A bug in the relay
+  should cost the relay. And "the relay holds nothing worth stealing" (§2) can only be checked
+  if the relay has its own process and its own files.
+- **From the installer, not a hand edit.** `install` rewrites the Caddyfile and the units on
+  every run (`ee/install/lib/layout.mjs`: "a re-run rewrites it"). A route added by hand would
+  vanish at the next install, with no error, and every machine would go offline. So the route
+  and the unit come from `install --relay` (decision 4).
+- **`Cookie` and `Authorization` are stripped.** The relay's path is on the Team app's host, so
+  a browser holding a Team session for `<pilot-host>` could send its cookie along. The `gfw`
+  cookie is `SameSite=Strict`, so the bootstrap's cross-site socket does not carry it today.
+  Stripping it at Caddy means the relay never receives one even if that changes.
+- **It serves no page, script or file, and sets no cookie.** It answers WebSocket upgrades on
+  `/relay/v1/machine` and `/relay/v1/phone`, and 404 to everything else.
+- **It opens no outbound connection.** So no network change is needed, and nothing on the host
+  changes: no port, no container, no edit to the outer Caddy.
+
+**What the outer Caddy sees.** The host's outer Caddy belongs to another product. It terminates
+TLS for `<pilot-host>` and forwards to the box. It sees the request line
+(`GET /relay/v1/phone`), the client's address, and then ciphertext. No machine id appears in any
+URL, so its access log cannot say which machine a phone reached. The design assumes it forwards
+every path of `<pilot-host>` to the box, WebSocket upgrades included, with no idle timeout under
+60 seconds. The lead checks that at deploy with a read-only upgrade request, and goes through its
+owner if anything there must change (decision 3).
+
+**The origin is shared, and that settles §7.** Everything at `https://<pilot-host>` is one
+browser origin: the Team app, the relay's path, and anything that the outer Caddy, the box's
+Caddy or the relay process chooses to answer there. Three parties can serve script on that
+origin, and one of them belongs to another product. A phone page there would share its storage
+with the Team app and would have to trust all three. So no phone code runs on that origin (§7),
+and no passkey is made for it (§8).
+
+**Holding the relay host** (root in the box, the relay process, or the outer Caddy): it sees
+which machine links are up and from where, how many phone sockets open to each and when, and how
+many bytes cross. It can refuse or cut any of them. Sections 6 to 9 are why it can do nothing
+more.
+
+## 5. The protocol
+
+### 5.1 The machine's link
+
+The machine dials `wss://<pilot-host>/relay/v1/machine` and keeps one WebSocket open.
+
+1. The relay sends a challenge: 32 random bytes.
+2. The machine answers `auth {v: 1, machine: <id>, sig}`. `sig` is an Ed25519 signature by
+   `link.key` over `"ghostfleet-relay-link/1" ‖ <the relay URL as configured> ‖ challenge`.
+3. The relay checks `sig` against the public key it enrolled for `<id>`, and checks that `<id>`
+   is not disabled. The link is live. Anything else, or no answer within 10 seconds, closes the
+   socket.
+
+Joining is the same exchange with `join {v: 1, invite, link_pub, sig}` in place of `auth`. The
+relay checks the invite (stored as its sha256, one use, 24 hours). It stores `link_pub` under a
+new random 128-bit machine id with the invite's label, and answers with the id.
+
+Why this shape:
+
+- **A signature, not a shared secret.** The relay stores only public keys, so a copy of its
+  database lets nobody sign in as any machine. The signed text includes the relay's URL, so a
+  signature made for one relay cannot be replayed at another.
+- **A WebSocket on 443.** It passes both Caddys unchanged, needs no port, and gets out through
+  company proxies that allow HTTPS.
+- **The link key is not the identity key.** `link.key` only signs the machine in at the relay.
+  The phone pins `noise.key`, which never signs anything for the relay. Losing `link.key` lets
+  someone take this machine's place at the relay. It does not let them pass as this machine to a
+  phone.
+- **The newest link wins.** A second link with the same id replaces the first, and the first
+  link's streams close. Without this, a laptop that slept would leave a half-open socket that the
+  relay holds until it times out, and the machine would stay offline that long. The cost:
+  someone with a stolen `link.key` can keep knocking the real machine off. The machine logs each
+  time it is replaced (§11), and `fleet-serve relay rotate` replaces the link key.
+
+**Holding the relay host:** it learns each machine's link public key, label, address and
+connection times, and it can refuse a link. It cannot sign in as a machine anywhere, and it
+learns nothing a phone pins.
+
+### 5.2 How the phone finds its machine
+
+The machine id is in the QR (§6.2). The phone opens `wss://<pilot-host>/relay/v1/phone` and sends
+one first frame, `{v: 1, machine: <id>}`. The relay looks for a live link with that id:
+
+- **found:** it answers `ok`, sends the machine an `OPEN` with a new stream id, and from then on
+  passes frames;
+- **not found:** `offline {last_seen}`. An unknown or disabled id gets the same answer, so the
+  relay does not confirm which ids exist;
+- **over a limit:** `busy {retry_after}` (§10).
+
+These answers are the relay's word and nothing authenticates them, so the phone shows them as
+"the relay says" (§11). The id goes in the first frame and not in the URL, so the outer Caddy's
+log never records it.
+
+**Why an unguessable id rather than a name.** It is the routing key and nothing more. Without
+it, a stranger cannot even make a machine do a handshake. It is not what protects the machine;
+the pinned key is. A leaked id costs the machine at most some failed handshakes, and those are
+rate-limited (§10).
+
+**Holding the relay host:** it can send a phone to the wrong machine, or say a machine is offline
+when it is not. The first fails the handshake, because the machine that answers does not hold
+the pinned key, and the phone says so and sends nothing (§11). The second is denial of service,
+which a relay can always do.
+
+### 5.3 Framing
+
+The relay sees two kinds of socket, and adds only a stream id.
+
+On a **phone socket**, after the first frame, each binary message is exactly one Noise message
+(§6.3), at most 65,535 bytes.
+
+On the **machine link**, each binary message is:
+
+```
+byte  0     type: 1 OPEN (relay → machine) · 2 DATA (both ways) · 3 CLOSE (both ways)
+bytes 1–4   stream id, uint32 big-endian, chosen by the relay, never reused on one link
+bytes 5–    DATA: one Noise message, unchanged · CLOSE: one reason byte · OPEN: nothing
+```
+
+The relay copies each Noise message from one socket to the other without reading it. A CLOSE
+says why: the phone left, the machine closed it, idle, slow reader, a limit, or the link was
+replaced.
+
+**Why so little.** Every byte the relay parses is a byte it can get wrong, and nothing it could
+parse would be trusted by either end anyway. There are no flow-control frames: a stream whose
+reader is slow gets 1 MB of buffer at the relay and is then closed (§10). One person's few
+streams share a link, so one stream holding up the others behind it is acceptable for the pilot.
+
+**Holding the relay host:** it can drop, delay, duplicate, cut short or change any frame, or open
+streams of its own. Each of those either fails decryption at the far end, which closes the
+session, or arrives as a handshake from a key the machine does not know (§6.3, §6.4).
+
+### 5.4 Inside the tunnel
+
+Once the handshake is done, the phone and the machine exchange records, one per Noise message:
+
+- `req {id, method, path, headers, idem?}` with its body in chunks of up to 32 KB, and
+  `res {id, status, headers}` with its body the same way. These are fleet-serve's own HTTP
+  routes, unchanged (§9);
+- `ws {id, path}`, `wsmsg`, `wsclose`: the terminal's WebSocket, carried as records;
+- `ping` and `pong`, every 15 seconds while the app is open;
+- `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8).
+
+Every record is padded to a multiple of 256 bytes before it is sealed.
+
+**Why.** The machine's router, sign-in and audit log are reused, not written a second time for a
+second transport. That is the reason fleet-serve itself is a transport over code that already
+exists (mobile.md §3). The padding means the relay cannot tell a small read from a small write,
+or a stop from a list, by its size. It still sees timing: keystrokes in a terminal cross as they
+are typed.
+
+**Holding the relay host:** it sees how many records cross, their padded sizes and their timing.
+It cannot tell which route a record is for.
+
+### 5.5 Reconnects
+
+- **The machine's link** reconnects after 1 second, doubling to at most 60, with 20% jitter, and
+  back to 1 second once it has been up for 5 minutes. It also reconnects at once when the clock
+  jumps, which means the machine just woke. It sends a WebSocket ping every 25 seconds, and the
+  relay closes a link that sent nothing for 75. 25 seconds is under the idle timeouts that
+  proxies and home routers commonly use.
+- **The phone** reconnects when the app comes forward, because iOS suspends an app's sockets in
+  the background. That is a new socket and a new handshake (one round trip through the relay),
+  then `auth {token}` inside. If the token is still live (15 minutes since the last request, as
+  today), there is no Face ID. There is no session-resumption ticket: a fresh handshake costs two
+  key agreements, and a ticket would be one more thing someone could replay.
+- **A request in flight when the connection drops:** a read is sent again. A change is sent again
+  with the same `idem`, and the machine answers a repeated `idem` with the answer it stored
+  instead of running it twice (§6.4).
+- **A session ends** after 45 seconds with no record from the other side, and after 60 minutes in
+  any case. The next request makes a new handshake, and the person sees nothing.
+
+**Holding the relay host:** it can cut connections whenever it likes. Each cut costs a round trip
+and never causes a second run of anything. It cannot hold a request back for later. Holding one
+record holds everything behind it, the 45-second silence closes the session, and a record that
+arrives after that belongs to a session that no longer exists.
+
+## 6. The keys
+
+### 6.1 The keys at a glance
+
+| key | where | kind | made | ends |
+|---|---|---|---|---|
+| machine identity, `noise.key` | the machine, `~/.config/ghostfleet/relay/`, 0600 in a 0700 folder | X25519 | `relay join` | `relay rotate --identity`; every phone pairs again |
+| machine link, `link.key` | beside it | Ed25519 | `relay join` | `relay rotate`; no phone notices |
+| phone device key | the phone, in IndexedDB, non-extractable | X25519 | pairing | `relay revoke`, or pairing again |
+| passkey | the phone's platform authenticator | ES256 | pairing | removed with the device |
+| session token | the phone; the machine keeps its sha256 | 256 random bits | a passkey unlock | 15 minutes unused, or a revoke |
+| session keys | both ends, in memory only | AES-256-GCM | each connection | the connection |
+
+### 6.2 Pairing: the QR
+
+`fleet-serve relay pair` opens a five-minute, one-use window and shows:
+
+```
+https://<client-host>/#v=1&r=<pilot-host>/relay&m=<machine id>&k=<noise.key public, 43 chars>&c=<code, 22 chars>&n=vm
+```
+
+- `k` is what the phone pins. It changes only when the phone pairs again.
+- `c` is 128 random bits, good for one use and five minutes. Five failed attempts close the
+  window.
+- Everything after `#` is a fragment, which the browser sends to no server: not to
+  `<client-host>`, and not to the relay.
+
+The phone makes its device key (non-extractable), connects (§5.2), and runs `Noise_IKpsk2` with
+`k` as the machine's static key and a pre-shared key derived from `c`. The machine accepts this
+pattern only while a pairing window is open. The first record it can decrypt proves that the
+phone had `c`. It then stores the phone's public key as a device, and on the same session the
+phone creates its passkey (§8).
+
+Why:
+
+- **The QR is the one channel the relay cannot touch.** It goes from the machine's screen to the
+  phone's camera.
+- **`k` in the QR means the phone never trusts a key the network gave it.** There is no
+  trust-on-first-use step for anyone to subvert.
+- **The code is the handshake's pre-shared key, not a field in a request.** A phone without it
+  cannot finish the handshake. Because the pre-shared key is mixed with the key-agreement
+  results, a recorded handshake gives nobody a way to test guesses offline.
+- **There is no typed fallback in the pilot.** A 43-character key cannot reasonably be typed, and
+  a short code without the key would be trust on first use again.
+
+**Who may see the QR.** Whoever can read the QR can add a phone that lasts until it is revoked.
+So the desktop client shows it under the same gate that `qr-pair` gives the Tailscale route's
+QR (mobile.md, "Connecting a phone by QR", when that lands), and only to one of these:
+
+- the app on the machine itself, on local trust; or
+- an enrolled client that has **just** passed a passkey assertion again, with user verification,
+  for this purpose. A session token alone is refused: the QR makes a lasting device, and a stolen
+  session must not be able to. On Windows this is the only way in, because fleet-serve runs in
+  WSL and the PC's browser reaches it from outside, so it never has local trust.
+
+A paired machine is refused in every case. `fleet-serve relay pair` in the machine's own terminal
+needs no gate: whoever can type there already runs code as the person.
+
+The camera opens the QR in Safari, and on iOS Safari's storage is not the home-screen app's.
+`qr-pair` is working out how a code gets from one to the other for the Tailscale route, and the
+relay QR follows its answer. The relay adds one constraint: the device key has to be made where
+it will be kept, so pairing must finish inside the installed app.
+
+**Holding the relay host:** it never sees the QR. Without `c` it cannot pair, and without the
+private half of `k` it cannot answer as the machine. It could put up a page at `<pilot-host>`
+that says "pair here". No real QR points there, and the bootstrap never sends anyone there.
+
+### 6.3 The session: Noise IK
+
+Every later connection is `Noise_IK_25519_AESGCM_SHA256`:
+
+```
+<- s              the phone already holds the machine's static key: k, pinned
+-> e, es, s, ss   96 bytes: the phone's one-time key, then its device key, encrypted
+<- e, ee, se      48 bytes
+```
+
+The prologue is `"ghostfleet-relay/1" ‖ machine id`, so both ends must agree on the protocol
+version and on the machine, and a downgrade or a re-route fails the handshake. The phone's first
+message carries no payload: in IK that payload could be replayed, so nothing is allowed to depend
+on it. The machine looks up the decrypted device key among its paired phones, and an unknown key
+closes the stream.
+
+**Why Noise IK.** IK is the pattern for exactly this case, where the side that connects already
+knows the other side's static key, and it is the one WireGuard uses. Noise is a small framework
+that has been analysed, and it fits in about 300 lines on WebCrypto with no dependency. A
+hand-built key agreement followed by AES is where protocol bugs live, and TLS inside the browser
+would need a library. The device key travels encrypted, so the relay cannot tell two phones
+apart by their keys.
+
+AES-GCM rather than ChaCha20-Poly1305, because WebCrypto has no ChaCha. X25519 is in WebCrypto on
+iOS 17 and later, Chrome 133 and later and Firefox 130 and later, and it is in `node:crypto` on
+every node ghostfleet supports. The plan is one `lib/relay/noise.mjs` for both phone and machine.
+That depends on node 18's `crypto.subtle` having X25519, which phase 2 checks. If it does not,
+the machine's side uses `node:crypto` behind the same interface.
+
+**Forward secrecy.** The session keys mix in `ee`, the agreement between the two one-time keys.
+So a later theft of `noise.key` or of a device key decrypts no recorded session. It does reveal,
+from a recorded first message, which paired phone opened that session.
+
+**Holding the relay host:** it sees a 96-byte and a 48-byte handshake message, then ciphertext.
+It cannot complete a handshake as either side.
+
+### 6.4 Replay
+
+| what is replayed | what happens |
+|---|---|
+| a phone's first handshake message | the machine answers with a fresh one-time key. The replayer lacks the phone's one-time private key, so it can derive nothing. It costs the machine two key agreements, and that is rate-limited (§10) |
+| a session message, in the same session | Noise counts messages in each direction. A repeated, reordered or missing message fails decryption, and the session closes |
+| a session message, in another session | the keys differ, so it fails |
+| a passkey assertion | its challenge is used once and bound to the session it was issued on (§8) |
+| the QR | the code is good once and for five minutes, so a screenshot taken after pairing is dead |
+| the machine's sign-in at the relay | a fresh challenge every time, with the relay's URL inside the signature |
+| a change, after a reconnect | `idem`: for 10 minutes the machine answers a repeat with its stored result and runs nothing |
+
+The last row is not the relay resending ciphertext. It is the relay cutting the connection just
+after a request crosses, in the hope that the phone sends it again. `idem` makes that harmless:
+a prompt reaches its session once.
+
+### 6.5 Rotation
+
+- **`link.key`.** `fleet-serve relay rotate` makes a new one and enrols it over the live link,
+  signed by the old one. Phones notice nothing. Run it after a "took this machine's place" line
+  (§11).
+- **`noise.key`** does not expire. Because of forward secrecy (§6.3), an old key exposes no old
+  session. It is replaced only by `fleet-serve relay rotate --identity`, which ends every
+  pairing, and every phone pairs again by QR. It cannot be rotated in-band: "here is my new key",
+  signed by the old one, is exactly the message someone who stole the old key would send. People
+  rotate this key when they suspect a theft, so the QR is the only thing allowed to change a
+  pin.
+- **Device keys and passkeys** do not expire. Each is revoked on its own, with
+  `fleet-serve relay revoke <device>` or from the desktop client's Settings. A revoke applies at
+  the next handshake and closes that device's live sessions at once.
+- **The session token** works as today: it ends after 15 minutes without a request.
+
+### 6.6 What pairing again means
+
+The person scans a new QR from the machine's screen. That replaces this phone's device key,
+passkey and pin for that machine, and deletes the old device on the machine. It is needed when:
+
+- the phone lost the app's storage: a new phone, the app removed, or the storage evicted;
+- the machine's identity changed: `rotate --identity`, or `~/.config/ghostfleet/relay` lost in a
+  reinstall;
+- the device was revoked.
+
+It is not needed for a new link key, a ghostfleet update, a change in the machine's network, or
+a relay restart.
+
+**The phone never offers to trust a new key.** A key that does not match the pin stops
+everything (§11), and the only way past it is a QR. So a relay that puts a different machine on
+the line gets a refusal, not a prompt the person can tap through. This is the lesson of SSH's
+host-key warning, whose fix people run without reading it.
+
+**Holding the relay host:** nothing in rotation or pairing passes through it in a form it can
+use. It can force the phone to reconnect, and never to pair again.
+
+## 7. Who serves the phone's code
+
+The question is who chooses the JavaScript that holds the phone's keys. That code sees every
+byte before it is encrypted, so whoever serves it can do anything the phone can do.
+
+| option | chosen by | someone holding the relay host can… | cost | verdict |
+|---|---|---|---|---|
+| **A.** The relay serves the client at `<pilot-host>/relay/` | the relay process, the box's Caddy, the outer Caddy | serve its own client at the next load, which ends the end-to-end encryption | none | rejected |
+| **B.** The relay serves a small bootstrap, and a service worker pins the client's hash | the same three | serve a new worker script. The browser re-checks a worker's own script against the server on navigations, at least daily, without going through the worker, and installs new bytes. A worker cannot veto its replacement. A first install, or any time storage is cleared, takes the relay's bytes directly | small | rejected: the pin lasts until the next update check |
+| **C.** TLS passthrough: the relay routes by SNI, and the machine terminates TLS at `<machine>.<relay-domain>` and serves its own client | the machine, as long as only it has a certificate for the name | get its own certificate. The name points at the relay host, which can answer the certificate authority's HTTP challenge. Certificate Transparency shows it, but only afterwards | an SNI router in front of the outer Caddy, wildcard DNS, a host port | rejected: breaks the pilot's hosting rules, and does not hold the line anyway |
+| **D.** A static bootstrap on its own origin, `<client-host>`, published from the tagged release, with each machine's UI fetched through the tunnel | the release channel | nothing, because the relay serves no code | an origin, a publish step, and a bridge for the UI | **chosen** |
+| **E.** An installed app: a native shell (Swift, Kotlin) with keys in the Keychain or Keystore, showing the same web UI in a web view, fetched through the tunnel | the developer's signing key and the app store | nothing | two native projects, signing, store review; against mobile.md §6's zero-dependency posture | the upgrade path |
+| **F.** A signed web bundle whose origin is its signing key (Chrome's Isolated Web Apps) | the signing key | nothing | — | not available on phones; worth watching |
+
+**Why D.** It is the only option that takes the relay host out of the code path and keeps the
+phone a web app: no store, no native toolchain, one UI. Its trust root is the release channel,
+which means the same accounts that publish the npm package every machine already runs. Someone
+who takes over those accounts already reaches every machine. D adds the phones to what they
+reach, but it adds no new party who can choose code. The relay host would be a new party: it
+faces the internet and shares its host with another product. That is the party that must not
+choose code.
+
+**What D does not give.** The bootstrap is a live page. Whoever controls `<client-host>` can
+change it for every phone at its next load, with no review. E removes that class of risk: its
+updates are signed, reviewed and visible. The lead chose D for the pilot (decision 2), and E is
+the documented upgrade path if iOS's handling of home-screen web apps fails the pilot, for
+example by evicting storage or by the Safari-to-home-screen hand-off.
+
+**What D looks like.**
+
+- **`<client-host>` serves the bootstrap and nothing else:** no other site, no user content, no
+  other path. It sends HSTS and a Content Security Policy whose `connect-src` names the relay, so
+  the bootstrap cannot connect anywhere else. CI publishes it from a tagged release, never by
+  hand.
+- **The bootstrap is small enough to read in one sitting:** key storage, the QR, the handshake,
+  the passkey ceremony, the list of paired machines, and a loader. Its service worker caches it
+  cache-first, as `web/sw.js` does today, and handles push.
+- **The UI comes from the machine.** After the unlock, the bootstrap asks the machine for its UI
+  through the tunnel: one self-contained document that the build emits, named by its sha256. The
+  bootstrap keeps it in IndexedDB under that hash, so the next open fetches nothing unless the
+  hash changed. "Checks it" therefore means two things: the UI arrived over a channel
+  authenticated by the pinned key, and a cached copy is used only when the machine names its
+  hash. There is no separate pin on the code, because the machine is already the trust root for
+  everything it runs.
+- **Each machine's UI runs in a sandboxed frame** (`sandbox="allow-scripts"`, without
+  `allow-same-origin`). The frame has an opaque origin, so it cannot reach the bootstrap's
+  storage, its keys, its service worker, or another machine's frame. Its only way out is a
+  `MessageChannel` to the bootstrap, which carries fetch-shaped requests and terminal streams to
+  that machine's tunnel and nowhere else. The reason: if a machine's UI ran in the bootstrap's
+  origin, one compromised machine could read the phone's keys for every other machine. It could
+  also install a service worker that replaces the bootstrap on that phone for good.
+- **The cost.** The phone client (`web/ui`, through `web/src/adapter.js` and `web/api.js`) assumes
+  it has an origin of its own, with `localStorage`, a service worker, passkey calls and relative
+  `fetch`. Inside the frame, each of those becomes a call over the bridge. `web/api.js` is the
+  seam, which is why this is phase-2 work and not a rewrite. If the frame breaks something iOS
+  needs, such as file pickers or audio, the fallback is to run the UI in the bootstrap's origin
+  and limit a phone to one person's machines. That line is weaker, and it would be documented
+  as weaker.
+- **No version skew.** The UI always matches its machine's server, because the machine serves it.
+  Only the bootstrap's protocol version has to match, and that is in the Noise prologue.
+
+**Holding the relay host:** it serves no code to the phone, so it has nothing to swap. It can
+serve its own pages at `<pilot-host>`, but the bootstrap never sends anyone there, and no passkey
+exists for that host (§8).
+
+## 8. Passkeys
+
+**The RP ID is `<client-host>`.** WebAuthn lets a page use only its own host, or a registrable
+parent of it, as the RP ID, and the page that calls WebAuthn here is the bootstrap. It is not
+`<pilot-host>`, which is the relay's host and already the Team app's RP ID. It is not a machine's
+own name either, because the phone is not on that name.
+
+**The machine verifies, and the relay never sees an assertion.** The ceremony crosses inside the
+tunnel:
+
+1. The machine issues a challenge for this session: 32 random bytes, usable once, for 2 minutes,
+   and only on the session (identified by its handshake hash) that it was issued on.
+2. The bootstrap calls `navigator.credentials.get` with that challenge and the machine's own
+   credential ids.
+3. The machine makes the checks fleet-serve makes today, with the relay scope's values: the
+   challenge is this session's; `clientDataJSON.origin` is `https://<client-host>`; `rpIdHash` is
+   the sha256 of `<client-host>`; the user-presence flag is set; the signature counter does not go
+   backwards; the signature verifies with a credential this machine enrolled. The relay scope
+   also requires the user-verification flag, which a platform passkey always sets.
+4. The machine mints a session token and sends it back inside the tunnel.
+
+**When.** The rules of mobile.md §5 do not change: on first open and after 15 minutes without a
+request, plus a second assertion for the destructive verbs. All machines share one RP ID, but
+each machine enrols its own credential and accepts only its own, so a passkey made for `vm`
+unlocks nothing on `laptop`.
+
+**A passkey is a second factor on a channel that is already authenticated, never a way in.** It
+cannot add a device. Only the QR adds a device.
+
+**Holding the relay host:** it cannot read a challenge, cannot make one, and cannot deliver an
+assertion to the machine outside the session it was issued on. It could put up a page at
+`<pilot-host>` that asks for a passkey, but no passkey exists for that host.
+
+## 9. On the machine: the relay is a listener, never a socket
+
+Requests that arrive through the tunnel go into fleet-serve's router **in the same process**. The
+tunnel code stamps them with the listener identity `relay`, in the same way that the tailnet and
+localhost listeners stamp their own.
+
+**They must never be forwarded to `127.0.0.1:<port>` over a socket.** mobile.md §5 grants
+**local trust** (the terminal and the editor, with no passkey) to a request that arrives on the
+localhost listener, from a loopback socket, with `Host` naming localhost and no forwarding
+headers. A tunnel that re-sent its requests to the local port would pass every one of those
+checks, and every paired phone would get the machine with no passkey at all. This is the easiest
+mistake to make here, because forwarding to the local port is the obvious way to build it, and it
+works the first time.
+
+The relay scope:
+
+- has its own `rp_id` and `origins` (`<client-host>`). The sessions it mints are good only there,
+  as tailnet and localhost sessions are today;
+- never gets local trust;
+- refuses any request that carries `X-Fleet-*`, `X-Forwarded-*` or `Tailscale-*` headers. The
+  machine sets `Host` itself. The client's identity is the device key from the handshake, never a
+  header;
+- writes `via: relay` and the device into the audit log;
+- passes the same per-client limits as every other route.
+
+**What this keeps from mobile.md §11.3.** Content is served unredacted because, under Tailscale,
+no adversary sees it in transit. Under the relay, that premise holds only while the relay cannot
+read the traffic (§6) and does not serve the code (§7). A change that weakens either one reopens
+§11.3.
+
+## 10. Limits and what the relay logs
+
+These are the pilot's defaults (decision 5). Phase 2 measures the ones that a test can measure.
+
+| limit | value | why |
+|---|---|---|
+| links per machine | 1; the newest wins | §5.1 |
+| phone streams per machine, at once | 8 | one person's phones and tabs |
+| new phone streams per machine | 30 a minute | each one costs the machine a handshake |
+| sockets per client address | 16 at once, 60 new a minute | for a stranger who has an id |
+| a link that has not signed in | closed at 10 s | |
+| a phone stream with no first frame | closed at 10 s | |
+| a stream with no frame either way | closed at 60 s | the 15-second ping keeps a live one open |
+| a frame | 65,540 bytes | one Noise message plus the 5-byte header |
+| buffered for a slow reader | 1 MB per stream, then the stream closes | the relay must not soak up memory on a shared host |
+| bandwidth per machine | 4 MB/s averaged over 10 s, bursts up to 16 MB | a 6 MB photo crosses in about 2 s |
+| transfer per machine | 20 GB a month, then streams refused until the 1st | another product shares the host's bandwidth |
+| the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
+
+On the machine: more than 20 failed handshakes in a minute stops new streams for 60 seconds and
+writes one log line. Five failed pairing attempts close the pairing window.
+
+**What the relay logs.** One JSON line per event, kept for 14 days:
+
+- `link_up` and `link_down`: the machine id, its label, the time, the reason, and how long the
+  link was up;
+- `link_refused`: the reason (bad signature, unknown id, disabled, invite already used);
+- `stream`: the machine id, when it opened and closed, bytes in each direction, why it closed;
+- `limit`: which limit, and for which machine or address;
+- `admin`: the verb and the machine.
+
+Client addresses go into the log shortened to their network (/24 for IPv4, /48 for IPv6). The
+full address stays in memory, for the limits, and is never written. **Never logged:** a frame's
+bytes, a Noise message, any header other than the path, or a User-Agent. The relay cannot read
+frames, so logging them would only leave a pile of ciphertext that someone has to keep safe.
+
+The outer Caddy keeps its own access log, which is not ours: the request line and client address
+of every socket. That is why the machine id never appears in a URL.
+
+**Holding the relay host:** the log and the live state give a timeline for each machine: when it
+is online and from where, when its person uses their phone, and how much data moves. That
+metadata is the price of a relay, and the pilot should tell the people in it so.
+
+## 11. Failure modes, in the words the person sees
+
+On the phone:
+
+| what happened | what the phone says |
+|---|---|
+| the machine is not connected to the relay | **vm is not reachable.** The relay says vm was last connected 3 hours ago. vm may be asleep, offline, or not running fleet-serve. |
+| the relay cannot be reached | **Can't reach the relay.** Check this phone's connection. If the phone is online, the relay may be down. vm itself may be fine. |
+| the machine that answered does not hold the pinned key | **This is not the vm you paired with.** Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on vm, pair again from vm's screen. If not, something between this phone and vm is pretending to be vm. Do not pair from a link anyone sends you. |
+| the machine does not know this phone | **vm no longer knows this phone.** It may have been removed from vm's devices. Pair again from vm's screen. |
+| the QR's code was used or has expired | **That code has expired or was already used.** Show a new one on vm (`fleet-serve relay pair`) and scan it. |
+| the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. |
+| the machine used up its monthly transfer | **vm has used this month's relay allowance.** It can be reached through the relay again on the 1st. |
+| the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** and then the stored answer: it ran once, or it did not run. Never twice. |
+| the app's storage on this phone was cleared | **No machines are paired on this phone.** Scan the QR on a machine to add it. |
+| the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before it can be reached through the relay. Update it on vm. |
+| 15 minutes without a request | Unlock with Face ID, as today. |
+
+The relay's own answers (offline, busy, the allowance) are its word and nothing authenticates
+them. The first row says "the relay says" for that reason: a compromised relay can claim a
+machine is offline when it is not. Only a wrong key gets a warning, and the warning has no button
+that accepts the key.
+
+On the machine, in `fleet-serve relay status` and `serve.log`:
+
+| what happened | what the machine says |
+|---|---|
+| the link is up | `relay: connected to https://<pilot-host>/relay as vm since 14:02 · 1 phone paired · last phone 3m ago` |
+| the relay cannot be reached | `relay: cannot reach https://<pilot-host>/relay (<the error>) — retrying in 32s` |
+| the machine is not on the relay's list | `relay: refused — this machine is not on the relay's list. Ask whoever runs the relay.` |
+| another link took its place | `relay: another connection took this machine's place at 14:03. If that was not this machine, run fleet-serve relay rotate.` |
+| a stranger's handshakes | `relay: 20 failed handshakes in a minute — new phone connections paused for 60s` |
+
+## 12. Threat model
+
+| who | can | cannot |
+|---|---|---|
+| someone holding the relay host (root in the box, the relay process, or the outer Caddy) | see which machines are online, from where, when phones connect and how much data moves; cut or refuse any connection, or delay it by up to 45 s; route a phone to the wrong machine; claim a machine is offline; put up pages at `<pilot-host>` | read or change a byte of a session; replay a request; pair a phone; pass as the machine to a phone, or as a phone to the machine; get an assertion the machine accepts; serve the phone any code |
+| a network attacker between the phone or the machine and the relay | see less than the relay does: TLS, and Noise inside it | anything the relay cannot |
+| a stranger who knows a machine id (from a screenshot of a used QR, say) | make the machine fail up to 20 handshakes a minute | pair (the code is spent), connect, or learn anything |
+| another machine enrolled at the relay | the same as a stranger, and share the relay's capacity within per-machine caps | reach another machine's streams |
+| a copy of the relay's database | read labels and link public keys | sign in as any machine, or reach any phone |
+| a stolen `link.key` | take that machine's place at the relay and knock it offline; the machine's log shows it | read anything, or pass as the machine to a phone, which needs `noise.key` |
+| someone holding `<client-host>` or the release channel | serve a bootstrap that uses the phone's keys and asks for Face ID, and so act as the person | — this is the remaining trust root (§7); option E removes it |
+| someone holding one of the person's machines | everything on that machine, as today | reach the phone's other machines, because each machine's UI runs in a sandboxed frame |
+| someone holding the phone, unlocked, within 15 minutes | act as the person, as today; destructive verbs still ask for a second passkey | add a device |
+| someone holding the phone, locked | nothing without Face ID | — |
+
+Out of scope, as in mobile.md: a phone that is unlocked and in someone else's hands within the
+15 minutes, a compromised machine, and traffic analysis beyond what the padding hides.
+
+## 13. Where the code lives, and the license split
+
+Proposed for phase 2:
+
+| piece | where | license |
+|---|---|---|
+| Noise IK and the record format, one file for phone and machine | `lib/relay/` | MIT |
+| the machine's link, the relay listener, and `fleet-serve relay join`, `pair`, `status`, `devices`, `revoke`, `rotate`, `leave` | `bin/fleet-serve.mjs` | MIT |
+| the bootstrap, its service worker and its manifest | `web/relay/` | MIT |
+| the UI's bridge transport | `web/api.js` | MIT |
+| the relay: sign-in, routing, limits, the log | `ee/relay/server.mjs` | Team |
+| `relay-admin invite`, `list`, `disable`, `enable`, `remove`, `caps` | `ee/relay/admin.mjs` | Team |
+| `install --relay`: the unit and the Caddy route | `ee/install/` | Team |
+
+The split follows the design. Everything that holds a key or decides anything is in the core.
+The relay holds no secret and decides nothing, and it is in `ee/`. Three things are awkward and
+should be decided now rather than discovered later:
+
+1. **The protocol is MIT, and a relay is small.** Anyone can write a compatible relay from
+   `lib/relay/` and host it. The Team License protects our relay's code and any service built
+   from it, not the idea. The paid tier's value is a relay we operate, not a secret. (A relay
+   anyone can run is also part of the trust story: a company can run its own.)
+2. **The core's tests need a relay.** The core cannot depend on `ee/`, so its tests use a
+   deliberately dumb frame router in `test/helpers/`, a few dozen lines long, and `ee/relay` has
+   its own tests against the real one. That makes two routers, one of them a test fixture.
+3. **The Team License counts users, and a relay has machines.** LICENSING.md defines a user as an
+   account in the multi-person mode, and a relay has no accounts. Before anyone runs `ee/relay`
+   outside the pilot, the license has to say what counts (an enrolled machine, or the people
+   behind them?), and whether someone running a relay for their own machines is within the free
+   tier. This is still open (decision 6), and it does not block the pilot.
+
+## 14. Pilot scope, and what comes after
+
+In the pilot:
+
+- **Only machines the owner enrols with `relay-admin invite`.** The relay has no sign-up route at
+  all: `join` accepts only an unused invite.
+- **Phone to machine.** One phone may pair several machines. The bootstrap lists them, and each
+  runs in its own frame.
+- **The Tailscale route, unchanged, beside it.**
+
+After the pilot:
+
+- **Machine to machine through the relay**, so that `fleet-serve pair` (mobile.md, "Several
+  machines, one app") works without Tailscale. The two machines would run the same Noise IK with
+  each other's pinned keys, with the existing signed hop inside it. CONNECT.md §6's rule, that
+  the machine in the middle decides nothing, holds unchanged, because the relay sits under the
+  hop and cannot read it.
+- Connected apps (CONNECT.md) through the relay.
+- A hosted relay where people enrol their own machines: the paid-tier candidate.
+- The native shell (§7, option E), if the pilot shows the web bootstrap is not enough.
+
+## 15. What phase 2 must prove
+
+Each check runs in both directions:
+
+- a relay that flips one byte of a DATA frame makes both ends close the session, and an honest
+  relay works;
+- a replayed first message gives no session, and a replayed or reordered session message closes
+  the session;
+- a machine whose key differs from the pin is refused: the phone sends nothing and offers no way
+  to accept the key (the test asserts the button is absent);
+- a tunnel request shaped exactly like a local browser's (`Host: localhost:<port>`, no forwarding
+  headers) gets no local trust, while the same request on the real localhost listener gets local
+  trust, as today;
+- a marker string sent through the tunnel appears in no relay log line and in none of the relay's
+  files;
+- the relay's database copied into a second relay lets nobody pass as any machine;
+- a used pairing code and an expired one are refused, and a valid one pairs;
+- an assertion from one session, presented on another, is refused;
+- a sandboxed machine UI that asks the bridge for another machine is refused;
+- the desktop client's relay QR is refused to a client holding only a session token, and to a
+  paired machine, and is shown on local trust and after a fresh assertion with user
+  verification;
+- the ninth stream is refused, a reader that never reads is closed at 1 MB, and the other streams
+  carry on.
+
+## Decisions
+
+The lead's answers to phase 1's open questions. Numbers 1 and 6 are still open.
+
+1. **`<client-host>` — open.** The bootstrap needs an origin that serves nothing else and is not
+   on the VPS: either a Pages site of an organisation used for nothing else (every Pages site of
+   one user shares one origin), or a domain of its own. The owner chooses. Whoever holds its DNS
+   is a trust root (§7). It stays a placeholder here, and phase 2b, the bootstrap, waits on it.
+2. **D for the pilot.** E, the native shell, stays the documented upgrade path if iOS fails the
+   pilot, by evicting storage or by the Safari-to-home-screen hand-off.
+3. **The outer Caddy.** The assumption in §4 stands. The lead checks it at deploy with a read-only
+   upgrade request, and goes through the outer Caddy's owner if anything there must change.
+4. **`install --relay`** is added to `ee/install`, and it writes the unit and the Caddy route.
+5. **The limits in §10** are the pilot's defaults. Phase 2 measures the ones a test can measure.
+6. **What the Team License counts for a relay — open.** The owner decides it later (§13, point
+   3). It does not block the pilot.
+7. **Pairing finishes inside the installed app**, following `qr-pair`'s measured answer for the
+   Safari-to-home-screen hand-off.
+8. **Machine to machine comes after the pilot** (§14).
+
+The review added one rule: wherever the desktop client shows the relay QR, it uses the gate the
+Tailscale route's QR has (§6.2): local trust, or an enrolled client that has just passed a
+passkey assertion with user verification.
