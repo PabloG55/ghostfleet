@@ -1,0 +1,54 @@
+#!/bin/bash
+# keepalive: what the Windows task "ghostfleet" runs at sign-in, through
+#   conhost.exe --headless wsl.exe -d ghostfleet-ubuntu -u <user> --cd ~ -e /usr/local/lib/ghostfleet-windows/keepalive
+# It does two jobs, and both are why this is a Windows task and not a systemd unit:
+#   - it HOLDS THE DISTRO OPEN. WSL starts nothing when Windows boots, and stops a distro some
+#     seconds after the last wsl.exe attached to it has gone; this process is that wsl.exe.
+#   - it gives fleet-serve, and every session fleet-serve starts, a live link to Windows. A
+#     Windows program started from Linux (a ghost's screen tools start Windows PowerShell) goes
+#     through the WSL_INTEROP socket of the wsl.exe the process descends from. A systemd service
+#     descends from none, and would start every ghost without one.
+# fleet-serve runs in the foreground under it, and is started again when it exits.
+set -u
+STATE="$HOME/.local/state/ghostfleet-windows"
+mkdir -p "$STATE"
+LOG="$STATE/fleet-serve.log"
+PIDF="$STATE/fleet-serve.pid"
+export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+# One at a time: the task can be started by hand while it already runs, and the second copy
+# leaves at once instead of starting a fleet-serve that finds its port taken.
+exec 9>"$STATE/keepalive.lock"
+if ! flock -n 9; then echo "$(date -Is) keepalive: already running, leaving" >> "$LOG"; exit 0; fi
+
+stamp() { date -Is; }
+rotate() {
+  local n; n="$(stat -c %s "$LOG" 2>/dev/null || echo 0)"
+  [ "$n" -gt 5242880 ] && mv -f "$LOG" "$LOG.1"
+  return 0
+}
+SERVE="$HOME/.local/bin/fleet-serve"
+wait_s=2
+echo "$(stamp) keepalive: up (pid $$, interop ${WSL_INTEROP:-none})" >> "$LOG"
+while :; do
+  rotate
+  if [ ! -x "$SERVE" ]; then
+    # Uninstalled underneath us, or not installed yet: nothing to keep up. Leaving lets the
+    # distro stop.
+    echo "$(stamp) keepalive: no fleet-serve at $SERVE, leaving" >> "$LOG"
+    exit 0
+  fi
+  t0="$(date +%s)"
+  "$SERVE" >> "$LOG" 2>&1 < /dev/null &
+  pid=$!
+  echo "$pid" > "$PIDF"
+  wait "$pid"; rc=$?
+  rm -f "$PIDF"
+  ran=$(( $(date +%s) - t0 ))
+  # A quick exit doubles the wait (a config it refuses, a port somebody else holds), up to a
+  # minute; a run that lasted resets it, so a restart asked for by the installer takes seconds.
+  if [ "$ran" -ge 60 ]; then wait_s=2; elif [ "$wait_s" -lt 60 ]; then wait_s=$(( wait_s * 2 )); fi
+  [ "$wait_s" -gt 60 ] && wait_s=60
+  echo "$(stamp) keepalive: fleet-serve exited $rc after ${ran}s; starting it again in ${wait_s}s" >> "$LOG"
+  sleep "$wait_s"
+done

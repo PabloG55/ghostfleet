@@ -1,0 +1,4 @@
+# The Windows installer's Linux half runs inside WSL from the C: drive, byte for byte as the .exe
+# carried it. A Windows checkout with core.autocrlf on gives every text file CRLF endings, and
+# bash then reads `set -u\r` and fails on its first line. These stay LF on every checkout.
+installer/windows/setup/linux/* text eol=lf

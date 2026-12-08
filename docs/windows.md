@@ -5,6 +5,14 @@ Windows, ghostfleet runs inside **WSL2**, where it is ordinary Linux. This page 
 whole path from a Windows machine with nothing on it to a fleet you can open, and after
 the WSL part it is one command.
 
+**Or let the installer do all of it.** `installer/windows/` builds a Windows `.exe` that
+does every step on this page by itself — WSL2, its own Ubuntu 24.04, the right default
+user (the pitfalls below are handled), Node.js, Claude Code, ghostfleet, starting it at
+sign-in, and, if you say yes, Tailscale for the phone — and ends on the code to sign in
+with. It is built in CI and not released yet: [windows-installer-test.md](windows-installer-test.md)
+is the step-by-step check for a real PC, and
+[installer/windows/README.md](../installer/windows/README.md) says how it works.
+
 ## 1. WSL2 and a Linux distro (PowerShell)
 
 ```powershell
