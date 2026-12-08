@@ -27,7 +27,8 @@
 //
 // What it cannot be is an iPhone: a real Face ID sheet hiding and showing the page, and an
 // installed iOS app's process rules (a kill from the app switcher empties sessionStorage, measured
-// on the device and recorded in web/api.js). Here a kill is sessionStorage cleared and a reload.
+// on the device and recorded in web/api.js). Here a kill is a reload whose new page starts with
+// sessionStorage empty (relaunch(), below, says why it is not "clear it, then reload").
 import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -207,6 +208,9 @@ const verified = (v) => call('WebAuthn.setUserVerified', { authenticatorId, isUs
 const KEY = `gf.session:${PXBASE}`;
 await call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const ev = (k) => { try { window.__gfSwap(k); } catch {} };
+  // THE KILL, landing (relaunch() below): this document is the new process, so it starts with
+  // nothing in sessionStorage, whatever the page before it wrote there on its way out.
+  try { if (localStorage.getItem('gf.test.killed')) { localStorage.removeItem('gf.test.killed'); sessionStorage.clear(); } } catch {}
   ev('doc');
   // WHICH PAGE SENT IT. Every fetch this document makes carries its id, so the proxy can tell a
   // read the relaunched page made from one the page it replaced made in the last moments before
@@ -268,6 +272,21 @@ async function tapUnlock() {
   if (DEBUG && !ok) dbg('tap: failed', await state().catch(e => String(e)));
   return ok;
 }
+// A KILL FROM THE APP SWITCHER, AND A RELAUNCH. On the phone the old process is gone at once and
+// the new one starts with sessionStorage empty. It used to be sessionStorage cleared by the old
+// page and then a reload, which is not atomic: the old page lives until the reload commits, it is
+// unlocked and polling, and every authenticated answer it gets moves the session's deadline
+// (api.js slid()), which writes the token back into sessionStorage. The new page then restored it
+// and resumed, with no lock to show. Measured by holding that window open past the app's next
+// poll: the token was back after about 5 s, and the rows read exactly as a red Linux run did (no
+// lock in 15 s, a token kept, 14 token reads from the relaunched page). A runner slow enough to
+// commit the reload after a poll's answer had landed is all it took. So the old page now only sets
+// a flag, and the NEW page empties sessionStorage before any script of the app runs (the injected
+// script above), which nothing the old page does on its way out can undo.
+async function relaunch(holdSheet = false) {
+  await evaluate((hold) => { localStorage.setItem('gf.test.killed', '1'); if (hold) localStorage.setItem('gf.test.holdSheet', '1'); return true; }, holdSheet);
+  await call('Page.reload', {});
+}
 // A NEW CLIENT, as a deploy makes one: sw.js changed on the daemon's disk, and the page told to
 // look for an update (a phone looks on its own, on a navigation and on a timer). The worker then
 // does what it always does — installs, skips waiting, claims — and the page gets controllerchange.
@@ -294,8 +313,7 @@ await verified(false);                         // the automatic attempt is refus
 {
   const s0 = seen.length, a0 = asserts(), t0 = Date.now();
   const before = await evaluate(() => window.__gfDoc || '');
-  await evaluate(() => { sessionStorage.clear(); return true; });
-  await call('Page.reload', {});
+  await relaunch();
   is('a kill and a relaunch starts at the lock', true, !!(await until(lockShown, 15000)));
   await sleep(800);
   is('...with no session kept', null, await stored());
@@ -308,8 +326,9 @@ await verified(false);                         // the automatic attempt is refus
   // and it stays alive until the reload commits. A read it sends in that window is answered 200 and
   // lands in seen after s0, so counting every row read the dying page's last poll as the relaunched
   // one's: want 0, got 1, once on a CI runner and in none of six runs on a desk at rest. The window
-  // is the round trips of the clear and the reload, 3 ms to the reload's first request here, wider
-  // on a busy runner. Held open on purpose for one poll it is exactly that: three token reads
+  // is the round trips of the kill and the reload, 3 ms to the reload's first request here, wider
+  // on a busy runner (and the same window is the one relaunch() closes for the token itself).
+  // Held open on purpose for one poll it is exactly that: three token reads
   // answered 200 after s0, every one of them from the page before, none from the relaunched one.
   // So only the reads the page BEFORE did not send are counted (each fetch carries its page's id,
   // see above), and a relaunched page that kept its token is still red, however fast or slow the
@@ -322,8 +341,7 @@ await verified(true);
 // ── 3. B: a new client takes control while the Face ID sheet is up ─────────────────────────
 {
   const e0 = ev.length, a0 = asserts();
-  await evaluate(() => { localStorage.setItem('gf.test.holdSheet', '1'); sessionStorage.clear(); return true; });
-  await call('Page.reload', {});
+  await relaunch(true);
   is('B: a cold launch puts the sheet up by itself', true, !!(await until(async () => count('sheet', e0) >= 1, 15000)));
   const docs = count('doc', e0);
   await newClient();
@@ -370,8 +388,7 @@ await verified(true);
 // ── 5. B, dismissed: the swap still waits, and goes once the sheet has gone ──────────────────
 {
   const e0 = ev.length;
-  await evaluate(() => { localStorage.setItem('gf.test.holdSheet', '1'); sessionStorage.clear(); return true; });
-  await call('Page.reload', {});
+  await relaunch(true);
   await until(async () => count('sheet', e0) >= 1, 15000);
   const docs = count('doc', e0);
   await newClient();
