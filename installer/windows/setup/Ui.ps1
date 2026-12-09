@@ -522,8 +522,9 @@ function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary, [sc
         [void](Add-Label (W 'dn.step1') -After 10)
         [void](Add-Label (W 'dn.step2.qr') -After 0)
       }
-      # A code is typed, so it must not break across two lines at its hyphen: a non-breaking one here.
-      [void](Add-Label (W 'dn.cant' ([string]$Result.Url) (([string]$Result.Code).Replace('-', [string][char]0x2011))) -After 6)
+      # A code is typed, so it has a line of its own below the sentence: it cannot split at its hyphen.
+      [void](Add-Label (W 'dn.cant' ([string]$Result.Url)) -After 2)
+      [void](Add-Label ([string]$Result.Code) $script:F.Strong $script:T.White 6)
       [void](Add-Label (W 'dn.once') $script:F.Small $script:T.Dim)
     } else {
       [void](Add-Label (W 'dn.phone.h') $script:F.Strong $script:T.White 8)
