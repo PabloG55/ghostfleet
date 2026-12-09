@@ -37507,7 +37507,7 @@ if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
 else
   RBC="$(cd "$(mktemp -d "$TEST_RUNS.$$.rboot.XXXXXX")" && pwd -P)"
   # The check's own directory is made under $RBC and KEPT (RELAY_BOOT_KEEP), so that what it left
-  # running can be asked about by path afterwards; it is removed below. $RBC is also what the
+  # running can be asked about by path afterwards; it is removed after those rows, below. $RBC is also what the
   # leftover sweep at the end of the run is told to read (LEFTOVERS_ALSO).
   RELAY_BOOT_PARENT="$RBC" RELAY_BOOT_KEEP=1 node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBC/rows" 2> "$RBC/err.all"; rbrc=$?
   grep -v '^keeping ' "$RBC/err.all" > "$RBC/err"
@@ -37532,6 +37532,9 @@ else
     is "relay-boot-check: killed mid-run, its sign-in server had come up first" "yes" "$([ -S "$(echo "$RBK"/relay-boot-*/t/tmux-*/cf-ghosts)" ] && echo yes || echo no)"
     kill -TERM "$RBKPID" 2>/dev/null; wait "$RBKPID" 2>/dev/null
     is "relay-boot-check: killed mid-run, nothing holds a path under its directory" "" "$(node "$ROOT/test/helpers/under-dir.mjs" "$RBK" 2>&1)"
+    # Both directories were kept for those two questions; they go now, each by its own name. The
+    # sweep at the end of the run matches argv and environment text, so it does not need them.
+    rm -rf "${RBC:?}" "${RBK:?}"
   fi
 fi
 

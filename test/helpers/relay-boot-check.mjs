@@ -75,6 +75,10 @@ import * as P from '../../lib/relay/protocol.mjs';
 import { uiDoc } from '../../lib/relay/ui-doc.mjs';
 import { PART } from '../../web/relay/src/loader.js';
 import { TABLES } from '../../web/relay/src/words.js';
+// The client's own words, so a label this check presses is read from the table the client draws it
+// from, and the suite ties this group to the file (test/helpers/affected.mjs follows the import).
+import en from '../../web/ui/words/en.js';
+import es from '../../web/ui/words/es.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -811,7 +815,7 @@ try {
   // client raises its sign-in sheet before anything else, which starts the sign-in's own pane on
   // the ghosts fleet's tmux server. That is the process this check used to leave running; it is up
   // by now, and the sheet is put off ("Later") so the chat below is reachable.
-  const LATER = ES ? 'Más tarde' : 'Later';
+  const LATER = (ES ? es : en)['claudeSignin.later'];
   const sheetUp = await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 15000);
   is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, !!sheetUp);
   await frameEval((l) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === l)?.click(); }, LATER);
