@@ -464,6 +464,33 @@ HOME="$TMUX_TMPDIR/home"; export HOME; mkdir -p "$HOME"
 # AFTER the sweep above, which takes every CLAUDE_FLEET_ name this file exported before it too.
 CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
 
+# THE SUITE NEVER REACHES THE REAL `claude` ON THE MACHINE RUNNING IT. CI has none, so the app's
+# own question — `claude auth status --json`, run by lib/ghosts.mjs claudeAccount() — dies with
+# ENOENT and reads as UNKNOWN, and the "Sign in to Claude" sheet stays shut. On a machine with
+# Claude installed the same question reached the real one, which answered "not signed in" in each
+# check's fresh HOME: the sheet rose over every browser check (42 reds in 9 groups), and its
+# sign-in path started a real `claude --dangerously-skip-permissions` from a scrubbed environment,
+# which has auto-updated the shared binary under a live fleet. So this run puts a `claude` of its
+# own first on PATH that is exactly what CI has: it prints nothing and exits 127, "command not
+# found", which claudeAccount() reads as {signedIn: null} the way it reads ENOENT. A group that
+# needs a claude puts its own stub first, in front of this one, as the groups always did.
+#   And a wall is a promise, so the real one is resolved BEFORE the stand-in goes on PATH and
+# watched for by path (test/helpers/real-claude-watch.mjs); the row at the end of the suite fails
+# when any process of this run was it. DISABLE_AUTOUPDATER stays on as the second wall.
+#   SUITE_KEEP_REAL_CLAUDE=1 leaves the stand-in off, which is how that row is watched going red.
+REAL_CLAUDE="$(command -v claude 2>/dev/null || true)"
+[ -n "$REAL_CLAUDE" ] && command -v node >/dev/null 2>&1 && REAL_CLAUDE="$(node -p 'require("fs").realpathSync(process.argv[1])' "$REAL_CLAUDE" 2>/dev/null || printf '%s' "$REAL_CLAUDE")"
+mkdir -p "$TMUX_TMPDIR/no-claude"
+printf '#!/bin/sh\nexit 127\n' > "$TMUX_TMPDIR/no-claude/claude"; chmod +x "$TMUX_TMPDIR/no-claude/claude"
+if [ "${SUITE_KEEP_REAL_CLAUDE:-}" != 1 ]; then PATH="$TMUX_TMPDIR/no-claude:$PATH"; export PATH; fi
+DISABLE_AUTOUPDATER=1; export DISABLE_AUTOUPDATER
+RC_SEEN="$TMUX_TMPDIR/real-claude.seen"; : > "$RC_SEEN"
+RC_WATCH=""
+if [ -n "$REAL_CLAUDE" ] && command -v node >/dev/null 2>&1 && [ -f "$ROOT/test/helpers/real-claude-watch.mjs" ]; then
+  node "$ROOT/test/helpers/real-claude-watch.mjs" watch "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE" "$RC_SEEN" >/dev/null 2>&1 &
+  RC_WATCH=$!
+fi
+
 # A fixed name is self-limiting: the next run kills the server. A unique one is
 # not, so a run that dies half way leaks its servers for good. Two guards — our
 # own teardown, on the failing path as much as the passing one (this suite exits
@@ -39193,6 +39220,16 @@ if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1;
     printf '\n%s✗ this run left processes running:%s\n' "$R" "$N"
     while IFS= read -r lrow; do printf '    %s\n' "$lrow"; done <<< "$LEFT"
   fi
+fi
+# THE REAL claude WAS NOT REACHED (§0). One more look, then the watcher is ended by its pid.
+if [ -n "${RC_WATCH:-}" ]; then
+  node "$ROOT/test/helpers/real-claude-watch.mjs" scan "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE" >> "$RC_SEEN" 2>/dev/null
+  kill "$RC_WATCH" 2>/dev/null
+  if [ -s "$RC_SEEN" ]; then
+    FAIL=$((FAIL+1))
+    printf '\n%s✗ this run started the real claude (%s), which the suite never does:%s\n' "$R" "$REAL_CLAUDE" "$N"
+    while IFS= read -r rrow; do printf '    %s\n' "$rrow"; done < "$RC_SEEN"
+  else printf '%sreal claude reached: never%s\n' "$D" "$N"; fi
 fi
 # A COUNTER THAT IS NOT A NUMBER WAS OVERWRITTEN by a group, and printing it would put a
 # path where a count belongs (see "the suite's counters are assigned by the suite alone").
