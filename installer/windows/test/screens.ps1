@@ -70,8 +70,34 @@ function Shoot([string]$Name) {
   $barRoom = $script:Bar.ClientSize.Width
   # A button with no words is a button a screen reader cannot name.
   $unnamed = @($script:Body.Controls + $script:Bar.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and -not $_.Text -and -not $_.AccessibleName }).Count
-  $ok = ($low -le $room) -and ($right -le $across) -and ($wide -le $barRoom) -and ($unnamed -eq 0)
-  $verdict = 'fits'; if (-not $ok) { $verdict = 'DOES NOT FIT' } elseif (-not $qrOk) { $verdict = 'QR NOT AS ITS ROWS' }
+  # What a box cannot show of its own words. A control can sit inside the body and still cut its text:
+  # a CheckBox or a Button does not wrap, so a sentence longer than it is wide stops at its edge, and a
+  # label that is shorter than its wrapped text loses the last lines. Each one's text is measured the way
+  # the window draws it (TextRenderer, the control's font) against the control's own client size.
+  $clipped = New-Object Collections.ArrayList
+  function Short([string]$s) { $s = $s -replace '\s+', ' '; return $s.Substring(0, [math]::Min(40, $s.Length)) }
+  $wrapsToo = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::NoPadding
+  $oneLine = [Windows.Forms.TextFormatFlags]::NoPadding
+  $stack = New-Object Collections.Stack
+  foreach ($c in @($script:Body.Controls + $script:Bar.Controls)) { $stack.Push($c) }
+  while ($stack.Count) {
+    $c = $stack.Pop()
+    foreach ($k in $c.Controls) { $stack.Push($k) }
+    if (-not $c.Visible -or -not $c.Text) { continue }
+    if (-not ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.ButtonBase])) { continue }
+    $w = $c.ClientSize.Width; $h = $c.ClientSize.Height
+    if ($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]) { $w -= 20 }
+    if ($c -is [Windows.Forms.Label]) {
+      $m = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font, [Drawing.Size]::new([math]::Max($w, 1), 0), $wrapsToo)
+      if ($m.Height -gt $h + 1) { [void]$clipped.Add(('{0} "{1}" needs {2}px, has {3}' -f $c.GetType().Name, (Short $c.Text), $m.Height, $h)) }
+    } else {
+      $m = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font, [Drawing.Size]::new([int]::MaxValue, 0), $oneLine)
+      if ($m.Width -gt $w -or $m.Height -gt $h + 1) { [void]$clipped.Add(('{0} "{1}" needs {2}x{3}px, has {4}x{5}' -f $c.GetType().Name, (Short $c.Text), $m.Width, $m.Height, $w, $h)) }
+    }
+  }
+  $ok = ($low -le $room) -and ($right -le $across) -and ($wide -le $barRoom) -and ($unnamed -eq 0) -and ($clipped.Count -eq 0)
+  $verdict = 'fits'; if ($clipped.Count -and $low -le $room -and $right -le $across) { $verdict = 'CLIPPED' } elseif (-not $ok) { $verdict = 'DOES NOT FIT' } elseif (-not $qrOk) { $verdict = 'QR NOT AS ITS ROWS' }
+  if ($clipped.Count) { $qrNote += ', clipped: ' + ($clipped -join '; ') }
   [void]$fitRows.Add(("{0}`t{1}`tbody {2}/{3}px, {4}/{5}px across, bar {6}/{7}px, unnamed buttons {8}{9}" -f $Name, $verdict, $low, $room, $right, $across, $wide, $barRoom, $unnamed, $qrNote))
 }
 
