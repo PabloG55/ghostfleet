@@ -119,7 +119,7 @@ $script:Table = @{
     'k.restart.do' = 'Restart the PC, sign in, and open this installer again.'
     'k.disk.what' = 'The disk is full.'
     'k.disk.do' = 'Free some space on drive C: (at least 8 GB), then press Try again.'
-    'k.net.what' = 'This PC could not reach the internet (port 53, WSL).'
+    'k.net.what' = 'This PC could not reach the internet.'
     'k.net.do' = 'Check the connection, then press Try again.'
     'k.busy.what' = 'Windows is busy with another installation.'
     'k.busy.do' = 'Windows is busy installing something else (often Windows Update). Wait a few minutes, then press Try again.'
@@ -249,7 +249,7 @@ $script:Table = @{
     'pf.title' = 'Esta computadora a\u00fan no est\u00e1 lista'
     'pf.lead' = 'Se encontr\u00f3 algo que hay que cambiar primero. No se ha descargado ni instalado nada.'
     'pf.again' = 'Revisar de nuevo'
-    'pf.moreX' = 'Y {0} m\u00e1s. Corrige primero estos y luego pulsa Revisar de nuevo para ver el resto.'
+    'pf.more' = 'Y {0} m\u00e1s. Corrige primero estos y luego pulsa Revisar de nuevo para ver el resto.'
     'pf.close' = 'Cerrar'
     'pf.do' = 'Qu\u00e9 hacer: {0}'
 
