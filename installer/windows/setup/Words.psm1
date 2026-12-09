@@ -3,7 +3,7 @@
 # The window (Ui.ps1) and the engine (Engine.psm1, which words what went wrong and what each step is
 # called) both read from here, so a screen cannot be translated half way: a string that is not in
 # this table is not on a screen. The language is the person's Windows display language
-# (Get-UICulture): es-* gives Spanish, anything else English. GF_LANG=es|en overrides it, for the
+# (the thread's CurrentUICulture, which is what Get-UICulture reports on a PC): es-* gives Spanish, anything else English. GF_LANG=es|en overrides it, for the
 # tests that draw both.
 #
 # Spanish is neutral Latin American (tu, "computadora", "telefono"), the register the phone app
@@ -437,7 +437,7 @@ function Get-WordsLanguage {
   $l = ''
   if ($env:GF_LANG -eq 'es' -or $env:GF_LANG -eq 'en') { $l = $env:GF_LANG }
   else {
-    try { if ((Get-UICulture).TwoLetterISOLanguageName -eq 'es') { $l = 'es' } } catch {}
+    try { if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'es') { $l = 'es' } } catch {}
   }
   if (-not $l) { $l = 'en' }
   $script:Lang = $l
