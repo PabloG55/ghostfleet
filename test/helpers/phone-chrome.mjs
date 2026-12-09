@@ -34,8 +34,8 @@ export async function phoneChrome({ b, is, until, open, shots = '' }) {
   const lock = () => b.evaluate(() => ({ line: [...document.querySelectorAll('.auth-card .gate-origin')].map(n => n.textContent).join(' | '), origin: location.origin,
     notes: [...document.querySelectorAll('.auth-card .gate-notes p')].map(n => n.textContent.trim()).filter(x => x !== location.origin && !/^Demo data|^Datos de/.test(x)).join(' | ') }));
   const enter = async () => {
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-    await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent))?.click());
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)));
+    await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent))?.click());
     await until(() => !!document.querySelector('.app'));
   };
   const reload = async () => {

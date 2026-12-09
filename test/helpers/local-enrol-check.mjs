@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { launch, sleep } from '../../lib/browser.mjs';
+import en from '../../web/ui/words/en.js';
 
 const [serveJs, port, clientId = 'mac'] = process.argv.slice(2);
 const URL_ = `http://localhost:${port}/`;
@@ -82,20 +83,20 @@ try {
     await b.call('Emulation.setUserAgentOverride', { userAgent: ua, platform });
     await b.call('Emulation.setTouchEmulationEnabled', touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
     await b.call('Page.navigate', { url: URL_ });
-    await until(async () => (await page()).buttons.some(x => /^enrol /i.test(x)));
-    return (await page()).buttons.find(x => /^enrol /i.test(x)) || '(no enrol button)';
+    await until(async () => (await page()).buttons.some(x => x === en['dev.phone.enrolBtn'] || x === en['dev.mac.enrolBtn']));
+    return (await page()).buttons.find(x => x === en['dev.phone.enrolBtn'] || x === en['dev.mac.enrolBtn']) || '(no enrol button)';
   };
-  is('a phone is offered "Enrol this phone"', 'Enrol this phone', await as('iPhone', true));
-  is('an iPad is not mistaken for a Mac', 'Enrol this phone', await as('MacIntel', true));
+  is('a phone is offered to set up this phone', en['dev.phone.enrolBtn'], await as('iPhone', true));
+  is('an iPad is not mistaken for a Mac', en['dev.phone.enrolBtn'], await as('MacIntel', true));
   const enrolLabel = await as('MacIntel', false);
   const p0 = await page();
   is('the page at localhost is a secure context', true, p0.secure);
   is('...whose origin is http://localhost:<port>', `http://localhost:${port}`, p0.origin);
-  is('a Mac with no passkey is offered "Enrol this Mac"', 'Enrol this Mac', enrolLabel);
+  is('a Mac with no unlock is offered to set up this Mac', en['dev.mac.enrolBtn'], enrolLabel);
   // With no window open, the card says where to open one. It asks the server before anything
   // is typed, so the sentence arrives a moment after the button does.
   is('...and the card says where to run the command', true,
-     !!(await until(async () => /In a terminal on this Mac: fleet-serve enroll mac/.test((await page()).card))));
+     !!(await until(async () => (await page()).card.includes(en['dev.mac.enrol']))));
 
   const code = (execFileSync(process.execPath, [serveJs, 'enroll', clientId], { encoding: 'utf8' })
     .match(/[A-Z0-9]{5}-[A-Z0-9]{5}/) || [''])[0];
@@ -103,14 +104,14 @@ try {
   // The card asks once per open, so the window it can see is the one open when it was drawn.
   await b.call('Page.reload', {});
   is('...and a card drawn after it says the window is open', true,
-     !!(await until(async () => /An enrolment window is open for mac/.test((await page()).card))));
+     !!(await until(async () => (await page()).card.includes(en['lock.windowOpen'].replace('{client}', 'mac')))));
   // Typed the way a person types it: into the card's code field, then its button.
   await until(() => b.evaluate((s) => !!document.querySelector(s), CODE_FIELD));
   await b.evaluate((c, s) => {
     const i = document.querySelector(s);
     i.value = c; i.dispatchEvent(new Event('input', { bubbles: true }));
   }, code, CODE_FIELD);
-  await until(() => click('Enrol this Mac'));
+  await until(() => click(en['dev.mac.enrolBtn']));
   const unlocked = await until(async () => (await page()).in);
   const p1 = await page();
   is('the code field enrols the Mac and unlocks it', true, unlocked || p1.err || p1.buttons.join(', '));

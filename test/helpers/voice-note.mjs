@@ -81,8 +81,8 @@ export async function voiceNote({ b, is }) {
   await b.call('Page.navigate', { url: 'about:blank' });
   await sleep(300);
   await b.call('Page.navigate', { url: here + '#/p/acme-api/s/docs-pass' });
-  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)), null, 15000);
-  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent))?.click());
+  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)), null, 15000);
+  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent))?.click());
   await until(() => !!document.querySelector('.composer .mic-btn, .composer .speak-btn') && !!document.querySelector('.chat > .thinking'), null, 15000);
   await sleep(400);
   await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }).catch(() => {});

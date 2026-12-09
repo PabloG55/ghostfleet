@@ -134,17 +134,17 @@ try {
       await b.call('Page.navigate', { url: 'about:blank' });
       await until(() => location.href === 'about:blank');
       await b.call('Page.navigate', { url: srv.base + '/' + hash });
-      const lock = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+      const lock = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)));
       if (!lock) { out.push({ w, name, error: 'the lock never drew' }); continue; }
       if (FIXTURE) await b.evaluate((f) => localStorage.setItem('gf.fixture', f), FIXTURE);
       if (name === 'warm') {
-        await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent)).click());
+        await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent)).click());
         await sleep(5000);
         continue;
       }
       await b.evaluate(() => {
         window.__m.t0 = performance.now();
-        [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent)).click();
+        [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent)).click();
       });
       await until(() => window.__m.paint > 0);
       await sleep(Math.min(HOLD, 250));

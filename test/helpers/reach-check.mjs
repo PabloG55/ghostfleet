@@ -85,7 +85,7 @@ const open = async (query = '') => {
   await b.call('Page.navigate', { url: 'about:blank' });
   await b.call('Page.navigate', { url: `${srv.base}/index.html${query}#/` });
   return until(() => {
-    const e = [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent));
+    const e = [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent));
     if (e) e.click();
     return !!document.querySelector('nav.side .brand');
   }, 15000);

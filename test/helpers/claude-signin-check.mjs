@@ -15,6 +15,7 @@
 // the screenshots, if anywhere.
 import fs from 'node:fs';
 import path from 'node:path';
+import en from '../../web/ui/words/en.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -143,7 +144,7 @@ try {
         hint: s?.querySelector('p.muted')?.textContent, top: Math.round(s?.getBoundingClientRect().top || 0) };
     });
     is(`${width}: a ghost that needs a sign-in has Sign in to Claude as its one button, where Start was`,
-       [true, 'Needs sign-in', [['Sign in to Claude', true]], 'Sign in to Claude here. It starts again by itself once you have.'],
+       [true, 'Needs sign-in', [['Sign in to Claude', true]], en['claudeSignin.hint']],
        [btn, box.status, box.buttons, box.hint]);
     await shot(`${width}-ghost-needs-signin`);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-stopped button')].find(b => b.textContent.trim() === 'Sign in to Claude').click());

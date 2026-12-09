@@ -159,7 +159,7 @@ try {
       // element and says nothing of why it is not there. Seen on a starved runner, where the whole
       // check ran twice as long as on a desk. A fixture read held 16 s reproduces it every time.
       const drawn = await until(() => {
-        const e = [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent));
+        const e = [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent));
         if (e) e.click();
         return !!document.querySelector('.sea-map .sea-stage:not(.sk) .sea-flag');
       }, 15000);

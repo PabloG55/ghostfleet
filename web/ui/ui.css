@@ -869,6 +869,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .pair-left { font-variant-numeric: tabular-nums; }
 .pair-url { overflow-wrap: anywhere; }
 .pair-body .pair-missing { padding: 4px 0 8px; align-self: stretch; text-align: left; }
+/* The command behind "How to fix it on the computer": the same ground as a permission card's command. */
+.pair-cmd { margin: 8px 0 0; padding: 10px 12px; overflow-x: auto; white-space: pre; background: var(--gf-abyss); }
 /* A SHEET (Modal `sheet`): the dialog docked to the bottom edge at a phone's width, where the
  * thumb is, full width, over the home indicator's inset. At a desk it stays the centred dialog. */
 @media (max-width: 900px) {

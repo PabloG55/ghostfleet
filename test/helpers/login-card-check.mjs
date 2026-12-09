@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import en from '../../web/ui/words/en.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -99,7 +100,7 @@ try {
         // repaint has nothing to put back over what was pasted.
         await sleep(1300);
         is(`${width} pasted field survives the countdown's repaint`, true, await browser.evaluate(() => (document.querySelector('.login-card input')?.value || '').includes('callback-secret-browser')));
-        await browser.evaluate(() => [...document.querySelectorAll('.login-card button')].find(b => /^Finish/.test(b.textContent.trim())).click());
+        await browser.evaluate((fin) => [...document.querySelectorAll('.login-card button')].find(b => b.textContent.trim() === fin).click(), en['phone.finishLogin']);
         is(`${width} callback cleared immediately`, true, await browser.evaluate(() => !document.querySelector('.login-card input')?.value));
         await sleep(400);
         is(`${width} callback absent from page and storage`, false, await browser.evaluate(() => document.body.textContent.includes('callback-secret-browser') || JSON.stringify(localStorage).includes('callback-secret-browser') || JSON.stringify(sessionStorage).includes('callback-secret-browser')));

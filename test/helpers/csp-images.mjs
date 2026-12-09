@@ -55,8 +55,8 @@ try {
   });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: INIT });
   await b.call('Page.navigate', { url: BASE + '/' });
-  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent))?.click());
+  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)));
+  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent))?.click());
   is("the daemon's page runs, on demo data", true, !!(await until(() => !!document.querySelector('.app'))));
 
   // ── a picture attached to the composer, at a phone's width and a desk's ─────────────────

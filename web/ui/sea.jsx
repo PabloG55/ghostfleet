@@ -850,7 +850,7 @@ export function Sea({ projects, hosts }) {
       {loaded ? (
         <div class="sea-stage" ref={stage}>
           <div class="sea-world" ref={world}>{fleets.map(fleetEl)}</div>
-          {!fleets.length ? <p class="sea-empty muted">{t('sea.empty')}</p> : null}
+          {!fleets.length ? <p class="sea-empty muted">{t('sea.empty')} <a href="#/ghosts">{t('sea.emptyGhosts')}</a></p> : null}
         </div>
       ) : <Skeleton shape="fleets" box="sea-stage" n={3} />}
       <p class="sea-sr" role="status" aria-live="polite">{q.trim() ? t('sea.found', { n: results.length }) : ''}</p>

@@ -59,6 +59,8 @@ export async function chooseMode(fleet, mode) {
   emit({ state: 'ready', mode });
 }
 
+export { skipsChooser, awaitsProjects } from './mode-skip.js';
+
 export function resetUiMode() { cur = { state: 'idle', mode: null }; }
 
 // The card. Two true peers (data-hick="equal"): neither is the default, so neither is drawn as

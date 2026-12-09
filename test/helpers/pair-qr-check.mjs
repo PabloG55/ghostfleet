@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import en from '../../web/ui/words/en.js';
 import { fileURLToPath } from 'node:url';
 import { Authenticator, request } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
@@ -305,7 +306,7 @@ try {
   is('scanned again, the card says the code was used', true,
      !!(await until(async () => /That code was already used\./.test((await page()).card))) || (await page()).card);
   const p2 = await page();
-  is('...and how to get a new one', true, /Connect a phone on the computer/.test(p2.card));
+  is('...and how to get a new one', true, p2.card.includes(en['lock.scan.again']));
   is('...with the field empty for it', '', p2.field);
   is('...without spending Face ID on it', 0, await creds());
   is('...and the code out of the address there too', '', p2.hash);
@@ -369,7 +370,7 @@ try {
   await until(async () => !(await said()));
   await click('Connect a phone');
   is('with no address for a phone, the sheet says what is missing', true,
-     !!(await until(async () => /No QR yet: this computer has no HTTPS name/.test(await said()))) || await said());
+     !!(await until(async () => (await said()).includes(en['pair.missing.name']))) || await said());
   is('...and draws no QR', false, !!(await drawn()));
   patch(named);
 } finally {
