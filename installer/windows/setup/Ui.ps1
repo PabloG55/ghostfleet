@@ -49,14 +49,14 @@ $script:F = @{
   Code   = New-Object Drawing.Font('Consolas', 22, [Drawing.FontStyle]::Bold)
   Mono   = New-Object Drawing.Font('Consolas', 11)
 }
-$script:W = 680; $script:H = 600; $script:Pad = 40; $script:BarH = 72
+$script:W = 680; $script:H = 640; $script:Pad = 40; $script:BarH = 72
 $script:Inner = $script:W - 2 * $script:Pad
 $script:G = @{ Done = [string][char]0x2713; Run = [string][char]0x25CF; Todo = [string][char]0x25CB; Fail = [string][char]0x2715; Reboot = [string][char]0x21BB }
 
 # ---- the window -------------------------------------------------------------------------------
 function New-SetupForm([string]$BuildText = '') {
   $f = New-Object Windows.Forms.Form
-  $f.Text = 'ghostfleet setup'
+  $f.Text = (W 'win.title')
   $f.AutoScaleMode = [Windows.Forms.AutoScaleMode]::None
   $f.ClientSize = [Drawing.Size]::new((S $script:W), (S $script:H))
   $f.FormBorderStyle = [Windows.Forms.FormBorderStyle]::FixedSingle
@@ -123,7 +123,7 @@ function Clear-Screen {
   $script:BarLink.Visible = $false; $script:BarLink.Tag = $null
   $script:Form.AcceptButton = $null
   $script:Rows = @{}; $script:Detail = $null; $script:WaitLabel = $null
-  $script:WaitText = 'Waiting for you'; $script:PcWaiting = $false
+  $script:WaitText = (W 'wt.waiting'); $script:PcWaiting = $false; $script:AwakeBox = $null
 }
 function Complete-Screen { $script:Body.ResumeLayout($true) }
 function Add-Label([string]$Text, $Font = $script:F.Body, [string]$Color = $script:T.Fg, [int]$After = 12, [int]$Indent = 0) {
@@ -152,6 +152,32 @@ function Add-Copyable([string]$Text, $Font, [string]$Color, [int]$After = 12, [i
   $t.Margin = New-Object Windows.Forms.Padding((S $Indent), 0, 0, (S $After))
   $script:Body.Controls.Add($t)
   return $t
+}
+# A yes/no the person can leave as it is. A CheckBox draws its text on one line and cuts it at its own
+# edge, and a sentence in Spanish is longer than the body is wide, so the box carries no text: a label
+# beside it wraps at the body's width and a click on it ticks the box. The box keeps the sentence as its
+# accessible name, and is the control that takes the keyboard (Tab, Space).
+function Add-Check([string]$Text, [bool]$Checked, [int]$After = 12) {
+  $gutter = 26
+  $row = New-Object Windows.Forms.Panel
+  $row.BackColor = C $script:T.Bg
+  $row.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S $After))
+  $l = New-Object Windows.Forms.Label
+  $l.AutoSize = $true; $l.MaximumSize = [Drawing.Size]::new((S ($script:Inner - $gutter)), 0)
+  $l.Font = $script:F.Body; $l.ForeColor = C $script:T.Fg; $l.BackColor = C $script:T.Bg
+  $l.UseMnemonic = $false; $l.Text = $Text
+  $l.Location = [Drawing.Point]::new((S $gutter), 0)
+  $c = New-Object Windows.Forms.CheckBox
+  $c.AutoSize = $false; $c.Size = [Drawing.Size]::new((S 20), (S 22)); $c.Location = [Drawing.Point]::new(0, 0)
+  $c.BackColor = C $script:T.Bg; $c.Text = ''; $c.Checked = $Checked
+  $c.AccessibleName = $Text; $c.TabStop = $true
+  $l.Tag = $c
+  $l.Add_Click({ $b = $this.Tag; $b.Checked = -not $b.Checked; $b.Focus() })
+  $row.Controls.Add($c); $row.Controls.Add($l)
+  $h = $l.GetPreferredSize([Drawing.Size]::new((S ($script:Inner - $gutter)), 0)).Height
+  $row.Size = [Drawing.Size]::new((S $script:Inner), [math]::Max($h, (S 22)))
+  $script:Body.Controls.Add($row)
+  return $c
 }
 function Set-ButtonLook($b, [bool]$Primary) {
   $b.FlatStyle = [Windows.Forms.FlatStyle]::Flat
@@ -219,34 +245,52 @@ function Add-Choice([string]$Title, [string]$Line, [scriptblock]$OnClick, [switc
 # ---- screens ----------------------------------------------------------------------------------
 # Each takes what it shows as arguments, so screens.ps1 can draw it with nothing running.
 
-# Mode: first | add-phone | repair
-function Show-Welcome([string]$Mode = 'first', [scriptblock]$OnStart, [scriptblock]$OnCancel) {
+# Mode: first | add-phone | repair. Ready: the first screen's check of this PC found nothing in the way.
+function Show-Welcome([string]$Mode = 'first', [scriptblock]$OnStart, [scriptblock]$OnCancel, [bool]$Ready = $true) {
   Clear-Screen
   switch ($Mode) {
     'add-phone' {
-      [void](Add-Title 'Add your phone')
-      [void](Add-Label 'ghostfleet is already set up on this PC. Setup first checks that it is all still in place, then asks about your phone.')
-      $go = 'Continue'
+      [void](Add-Title (W 'w.add.title'))
+      [void](Add-Label (W 'w.add.body'))
+      $go = W 'w.add.go'
     }
     'repair' {
-      [void](Add-Title 'Check ghostfleet')
-      [void](Add-Label 'ghostfleet is already set up on this PC. Setup checks that everything is still in place and fixes anything that is not. Nothing you made with it is changed.')
-      $go = 'Check and repair'
+      [void](Add-Title (W 'w.rep.title'))
+      [void](Add-Label (W 'w.rep.body'))
+      $go = W 'w.rep.go'
     }
     default {
-      [void](Add-Title 'Set up ghostfleet')
-      [void](Add-Label 'This installs ghostfleet and what it needs to run on this PC:' -After 8)
-      foreach ($i in @("Windows' Linux support (WSL)", 'Ubuntu 24.04, its own copy, used only by ghostfleet', 'Node.js, git and Claude Code', 'ghostfleet, started each time you sign in to Windows')) {
-        [void](Add-Label ([string][char]0x2022 + '  ' + $i) -After 4 -Indent 8)
+      [void](Add-Title (W 'w.first.title'))
+      [void](Add-Label (W 'w.first.adds'))
+      [void](Add-Label (W 'w.first.time') -After 16)
+      [void](Add-Label (W 'w.need.head') $script:F.Strong $script:T.White 6)
+      foreach ($k in @('w.need.pc', 'w.need.admin', 'w.need.space', 'w.need.plan')) {
+        [void](Add-Label ([string][char]0x2022 + '  ' + (W $k)) -After 4 -Indent 8)
       }
-      Add-Gap 12
-      [void](Add-Label 'It takes about 20 minutes. Windows may need to restart once; setup carries on by itself when you sign in again.')
-      [void](Add-Label 'Keep this PC plugged in and connected to the internet until it finishes.' -Color $script:T.Dim)
-      $go = 'Install'
+      if ($Ready) { Add-Gap 8; [void](Add-Label ($script:G.Done + '  ' + (W 'w.ready')) -Color $script:T.Green) }
+      $go = W 'w.install'
     }
   }
   [void](Add-BarButton $go $OnStart -Primary)
-  [void](Add-BarButton 'Cancel' $OnCancel)
+  [void](Add-BarButton (W 'w.cancel') $OnCancel)
+  Complete-Screen
+}
+
+# What stops setup on this PC, before anything is downloaded: each as a sentence and what to do.
+# Problems: the engine's (Get-PcCheck), each @{ What; Advice }.
+function Show-Preflight($Problems, [scriptblock]$OnAgain, [scriptblock]$OnClose) {
+  Clear-Screen
+  [void](Add-Title (W 'pf.title'))
+  [void](Add-Label (W 'pf.lead') -After 16)
+  $all = @($Problems)
+  # Three at most: a fourth would run past the window, and fixing these shows the rest on Check again.
+  foreach ($p in @($all | Select-Object -First 3)) {
+    [void](Add-Label ($script:G.Fail + '  ' + [string]$p.What) $script:F.Strong $script:T.White 4)
+    [void](Add-Label (W 'pf.do' ([string]$p.Advice)) -After 16 -Indent 22)
+  }
+  if ($all.Count -gt 3) { [void](Add-Label (W 'pf.more' ($all.Count - 3)) -Color $script:T.Dim) }
+  [void](Add-BarButton (W 'pf.again') $OnAgain -Primary)
+  [void](Add-BarButton (W 'pf.close') $OnClose)
   Complete-Screen
 }
 
@@ -277,7 +321,7 @@ function Show-Progress([string]$Title, $Steps, [hashtable]$States, [string]$Deta
   }
   $script:Detail = Add-Label $Detail $script:F.Small $script:T.Dim 0
   $script:Detail.Margin = New-Object Windows.Forms.Padding((S 26), (S 10), 0, 0)
-  Set-BarLink 'Show the log' { Open-Log }
+  Set-BarLink (W 'log.show') { Open-Log }
   Complete-Screen
 }
 function Set-StepRow([string]$Id, [string]$State) {
@@ -295,65 +339,86 @@ function Set-StepRow([string]$Id, [string]$State) {
 
 function Show-Restart([scriptblock]$OnRestart, [scriptblock]$OnLater) {
   Clear-Screen
-  [void](Add-Title 'Restart to continue')
-  [void](Add-Label "Windows needs to restart to finish turning on its Linux support.")
-  [void](Add-Label 'After you sign in again, setup opens by itself and carries on from here. You do not need to run the installer again.')
-  [void](Add-Label 'Save your work in other apps first.' -Color $script:T.Dim)
-  [void](Add-BarButton 'Restart now' $OnRestart -Primary)
-  [void](Add-BarButton 'Restart later' $OnLater)
+  [void](Add-Title (W 'rs.title'))
+  [void](Add-Label (W 'rs.a'))
+  [void](Add-Label (W 'rs.b'))
+  [void](Add-Label (W 'rs.c') -Color $script:T.Dim)
+  [void](Add-BarButton (W 'rs.now') $OnRestart -Primary)
+  [void](Add-BarButton (W 'rs.later') $OnLater)
   Complete-Screen
 }
 
 # Tailscale: @{ Installed; SignedIn; Login } from Get-TailscaleInfo, or $null when not looked at.
-function Show-PhoneChoice($Tailscale, [scriptblock]$OnYes, [scriptblock]$OnNotNow) {
+# Awake: whether "keep this PC awake while it is plugged in" starts ticked.
+function Show-PhoneChoice($Tailscale, [scriptblock]$OnYes, [scriptblock]$OnNotNow, [bool]$Awake = $true) {
   Clear-Screen
-  [void](Add-Title 'Use it from your phone too?')
-  [void](Add-Label 'Tailscale is a free app that links your phone and this PC privately, wherever you are. ghostfleet uses it so your phone can open it securely.')
-  $yesTitle = 'Yes, install Tailscale (recommended)'
-  $yesLine = 'Free. You sign in with a Google, Microsoft or Apple account.'
+  [void](Add-Title (W 'ph.title'))
+  [void](Add-Label (W 'ph.intro'))
+  $yesTitle = W 'ph.yes.install'
+  $yesLine = W 'ph.yes.line.new'
   if ($Tailscale -and $Tailscale.Installed) {
-    $found = [string][char]0x2713 + '  Tailscale is already on this PC.'
-    if ($Tailscale.SignedIn) { $found += ' It is signed in.' }
+    $found = [string][char]0x2713 + '  ' + (W 'ph.found')
+    if ($Tailscale.SignedIn) { $found += (W 'ph.signed') }
     [void](Add-Label $found -Color $script:T.Green)
-    $yesTitle = 'Yes, use Tailscale (recommended)'
-    if ($Tailscale.SignedIn) { $yesLine = 'Nothing new is installed. Setup lets your Tailscale devices reach ghostfleet.' }
-    else { $yesLine = 'Nothing new is installed. You sign in to Tailscale next.' }
+    $yesTitle = W 'ph.yes.use'
+    if ($Tailscale.SignedIn) { $yesLine = W 'ph.yes.line.in' }
+    else { $yesLine = W 'ph.yes.line.out' }
   } else {
-    [void](Add-Label 'Nothing is installed until you choose.' -Color $script:T.Dim)
+    [void](Add-Label (W 'ph.none') -Color $script:T.Dim)
   }
   Add-Gap 4
+  $script:AwakeBox = Add-Check (W 'ph.awake') $Awake 16
   $yes = Add-Choice $yesTitle $yesLine $OnYes -Primary
-  [void](Add-Choice 'Not now (only on this PC)' 'You can add your phone later by running this installer again.' $OnNotNow)
-  # A third answer goes here (another way to reach this PC from the phone); the screen has room
-  # for it below these two.
+  [void](Add-Choice (W 'ph.no') (W 'ph.no.line') $OnNotNow)
   $yes.Select()
   Complete-Screen
 }
 
 function Show-Waiting([string]$Text, [string]$Url, [scriptblock]$OnOpenAgain) {
   Clear-Screen
-  [void](Add-Title 'Finish in your browser')
+  [void](Add-Title (W 'wt.title'))
   [void](Add-Label $Text)
-  $script:WaitLabel = Add-Label 'Waiting for you...' $script:F.Small $script:T.Dim 0
-  if ($Url) { [void](Add-BarButton 'Open the page again' $OnOpenAgain) }
-  Set-BarLink 'Show the log' { Open-Log }
+  $script:WaitLabel = Add-Label ((W 'wt.waiting') + '...') $script:F.Small $script:T.Dim 0
+  if ($Url) { [void](Add-BarButton (W 'wt.again') $OnOpenAgain) }
+  Set-BarLink (W 'log.show') { Open-Log }
   Complete-Screen
 }
 
-# Result: @{ What; Advice; Title } from the engine.
-function Show-Failed($Result, [scriptblock]$OnRetry, [scriptblock]$OnSaveLog, [scriptblock]$OnClose) {
+# Result: @{ What; Advice; Title; Detail } from the engine. What is a sentence a person can read;
+# Detail is whatever the tools printed, kept out of sight under a "Details" link (and in the log).
+function Show-Failed($Result, [scriptblock]$OnRetry, [scriptblock]$OnSaveLog, [scriptblock]$OnClose, [switch]$Expanded) {
   Clear-Screen
-  $t = 'Setup stopped'
-  if ($Result.Title) { $t = "Setup stopped at: $($Result.Title)" }
-  [void](Add-Title $t)
-  [void](Add-Label 'What happened' $script:F.Strong $script:T.Red 4)
+  [void](Add-Title (W 'fail.title'))
+  if ($Result.Title) { [void](Add-Label (W 'fail.at' ([string]$Result.Title)) $script:F.Small $script:T.Dim 14) }
+  [void](Add-Label (W 'fail.what.h') $script:F.Strong $script:T.Red 4)
   [void](Add-Label ([string]$Result.What) -After 16)
-  [void](Add-Label 'What to do' $script:F.Strong $script:T.White 4)
+  [void](Add-Label (W 'fail.do.h') $script:F.Strong $script:T.White 4)
   [void](Add-Label ([string]$Result.Advice) -After 16)
-  [void](Add-Label 'Everything that is already done stays done: trying again picks up from here.' -Color $script:T.Dim)
-  [void](Add-BarButton 'Try again' $OnRetry -Primary)
-  [void](Add-BarButton 'Save log to Desktop' $OnSaveLog)
-  Set-BarLink 'Close' $OnClose
+  [void](Add-Label (W 'fail.keep') -Color $script:T.Dim -After 10)
+  $detail = ([string]$Result.Detail).Trim()
+  if ($detail) {
+    if ($detail.Length -gt 4000) { $detail = $detail.Substring(0, 4000) + '...' }
+    $box = New-Object Windows.Forms.TextBox
+    $box.Multiline = $true; $box.ReadOnly = $true; $box.ScrollBars = [Windows.Forms.ScrollBars]::Vertical
+    $box.BorderStyle = [Windows.Forms.BorderStyle]::FixedSingle
+    $box.BackColor = C $script:T.Panel; $box.ForeColor = C $script:T.Fg; $box.Font = $script:F.Small
+    $box.Text = ($detail -replace "`r?`n", "`r`n")
+    $box.Width = S $script:Inner; $box.Height = S 84
+    $box.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S 8))
+    $box.Visible = [bool]$Expanded
+    $l = New-Object Windows.Forms.LinkLabel
+    $l.AutoSize = $true; $l.Font = $script:F.Body
+    $l.LinkColor = C $script:T.Teal; $l.ActiveLinkColor = C $script:T.TealHover; $l.VisitedLinkColor = C $script:T.Teal
+    $l.Text = $(if ($Expanded) { W 'fail.details.hide' } else { W 'fail.details' })
+    $l.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S 6))
+    $l.Tag = $box
+    $l.Add_LinkClicked({ $b = $this.Tag; $b.Visible = -not $b.Visible; $this.Text = $(if ($b.Visible) { W 'fail.details.hide' } else { W 'fail.details' }) })
+    $script:Body.Controls.Add($l)
+    $script:Body.Controls.Add($box)
+  }
+  [void](Add-BarButton (W 'fail.retry') $OnRetry -Primary)
+  [void](Add-BarButton (W 'fail.save') $OnSaveLog)
+  Set-BarLink (W 'fail.close') $OnClose
   Complete-Screen
 }
 
@@ -369,18 +434,18 @@ function Add-Code($Result, [int]$Indent) {
 # address; Linked when the link it opened carries the code (Get-PairLink).
 function Show-PcWaiting($Pc, [scriptblock]$OnOpenAgain, [scriptblock]$OnSkip) {
   Clear-Screen
-  [void](Add-Title 'ghostfleet is ready')
-  [void](Add-Label 'On this PC' $script:F.Strong $script:T.White 4)
-  $say = 'Your browser has opened ghostfleet. Enter this code there, then make a passkey with Windows Hello (your PIN, face or fingerprint):'
-  if ($Pc.Linked) { $say = 'Your browser has opened ghostfleet, and should already be asking for Windows Hello (your PIN, face or fingerprint). If it asks for a code instead, enter this one:' }
+  [void](Add-Title (W 'pw.title'))
+  [void](Add-Label (W 'pw.pc') $script:F.Strong $script:T.White 4)
+  $say = W 'pw.say'
+  if ($Pc.Linked) { $say = W 'pw.say.linked' }
   [void](Add-Label $say -After 8)
   Add-Code $Pc 0
-  $script:WaitText = 'Waiting for Windows Hello on this PC'
+  $script:WaitText = W 'pw.wait'
   $script:WaitLabel = Add-Label ($script:WaitText + '...') $script:F.Small $script:T.Dim 22
-  [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 4)
-  [void](Add-Label 'Its code appears here once this PC has its passkey.' -Color $script:T.Dim)
-  [void](Add-BarButton 'Open ghostfleet again' $OnOpenAgain)
-  Set-BarLink 'Skip this PC' $OnSkip
+  [void](Add-Label (W 'pw.phone') $script:F.Strong $script:T.White 4)
+  [void](Add-Label (W 'pw.phone.soon') -Color $script:T.Dim)
+  [void](Add-BarButton (W 'pw.open') $OnOpenAgain)
+  Set-BarLink (W 'pw.skip') $OnSkip
   $script:PcWaiting = $true
   Complete-Screen
 }
@@ -405,7 +470,7 @@ function New-QrPicture($Rows, [int]$Quiet) {
   $p = New-Object Windows.Forms.PictureBox
   $p.Image = $bmp; $p.Size = $bmp.Size
   $p.SizeMode = [Windows.Forms.PictureBoxSizeMode]::Normal
-  $p.AccessibleName = 'QR code for your phone'
+  $p.AccessibleName = (W 'qr.name')
   $p.AccessibleRole = [Windows.Forms.AccessibleRole]::Graphic
   $p.Margin = New-Object Windows.Forms.Padding(0)
   $p.Tag = @{ Module = $m; Quiet = $Quiet; Rows = @($Rows) }
@@ -436,51 +501,59 @@ function Add-QrRow($Rows, [int]$Quiet, [scriptblock]$Fill) {
 # Result: @{ Mode = phone|local; Url; Code; Printed; Linked; PcState; QrQuiet; QrRows } from
 # Invoke-Finish. PcState, after Yes: made or had (this PC signs in at the tailnet address),
 # skipped, or expired. QrRows, when there are any, are the phone's pairing QR for Code.
-function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary) {
+# OnNewCode: the "New code" button, a fresh code without running setup again.
+function Show-Done($Result, [scriptblock]$OnDone, [scriptblock]$OnSecondary, [scriptblock]$OnNewCode) {
   Clear-Screen
-  $back = 'The ghostfleet shortcut on the desktop and in Start opens it.'
+  if (-not $OnNewCode) { $OnNewCode = { } }
+  $back = W 'dn.back'
   if ($Result.Mode -eq 'phone') {
-    [void](Add-Title 'ghostfleet is ready')
-    [void](Add-Label 'On this PC' $script:F.Strong $script:T.White 4)
-    $pc = [string][char]0x2713 + '  Its passkey is made. ' + $back
-    if ($Result.PcState -eq 'skipped') { $pc = 'Skipped: run this installer again to make its passkey. ' + $back }
-    elseif ($Result.PcState -eq 'expired') { $pc = 'Its code ran out: run this installer again for a new one. ' + $back }
+    [void](Add-Title (W 'dn.title'))
+    [void](Add-Label (W 'dn.next') $script:F.Strong $script:T.White 14)
+    [void](Add-Label (W 'pw.pc') $script:F.Strong $script:T.White 4)
+    $pc = [string][char]0x2713 + '  ' + (W 'dn.pc.made') + ' ' + $back
+    if ($Result.PcState -eq 'skipped') { $pc = (W 'dn.pc.skipped') + ' ' + $back }
+    elseif ($Result.PcState -eq 'expired') { $pc = (W 'dn.pc.expired') + ' ' + $back }
     [void](Add-Label $pc -After 14)
     $qr = @($Result.QrRows | Where-Object { $_ })
     if ($qr.Count -and $Result.Code) {
       # Scanning is the way; the address and the code stay on screen for a phone that cannot.
       Add-QrRow $qr ([int]$Result.QrQuiet) {
-        [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
-        [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
-        [void](Add-Label '2.  Open the phone''s camera and point it at the QR code. Tap the link it shows, then make a passkey when it asks.' -After 0)
+        [void](Add-Label (W 'dn.phone.h') $script:F.Strong $script:T.White 8)
+        [void](Add-Label (W 'dn.step1') -After 10)
+        [void](Add-Label (W 'dn.step2.qr') -After 0)
       }
-      [void](Add-Label ('Cannot scan it? On the phone, open {0} and enter {1}.' -f $Result.Url, $Result.Code) -After 6)
-      [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' $script:F.Small $script:T.Dim)
+      # A code is typed, so it has a line of its own below the sentence: it cannot split at its hyphen.
+      [void](Add-Label (W 'dn.cant' ([string]$Result.Url)) -After 2)
+      [void](Add-Label ([string]$Result.Code) $script:F.Strong $script:T.White 6)
+      [void](Add-Label (W 'dn.once') $script:F.Small $script:T.Dim)
     } else {
-      [void](Add-Label 'Your phone' $script:F.Strong $script:T.White 8)
-      [void](Add-Label '1.  Install Tailscale on the phone (App Store or Google Play) and sign in with the same account you used here.' -After 10)
-      [void](Add-Label '2.  On the phone, open this address:' -After 4)
+      [void](Add-Label (W 'dn.phone.h') $script:F.Strong $script:T.White 8)
+      [void](Add-Label (W 'dn.step1') -After 10)
+      [void](Add-Label (W 'dn.step2.addr') -After 4)
       [void](Add-Copyable ([string]$Result.Url) $script:F.Mono $script:T.Teal 10 24)
-      [void](Add-Label '3.  When it asks, enter this code:' -After 4)
+      [void](Add-Label (W 'dn.step3.code') -After 4)
       Add-Code $Result 24
-      [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim)
+      [void](Add-Label (W 'dn.once') -Color $script:T.Dim)
     }
-    [void](Add-BarButton 'Done' $OnDone -Primary)
-    [void](Add-BarButton 'Copy address' $OnSecondary)
+    [void](Add-BarButton (W 'dn.done') $OnDone -Primary)
+    [void](Add-BarButton (W 'dn.copy') $OnSecondary)
+    [void](Add-BarButton (W 'dn.newcode') $OnNewCode)
   } else {
-    [void](Add-Title 'ghostfleet is ready on this PC')
-    $say = 'Your browser has opened ghostfleet. When it asks, enter this code to make a passkey for this PC:'
-    if ($Result.Linked) { $say = 'Your browser has opened ghostfleet, and should already be asking for Windows Hello (your PIN, face or fingerprint) to make a passkey for this PC. If it asks for a code instead, enter this one:' }
+    [void](Add-Title (W 'dn.local.title'))
+    [void](Add-Label (W 'dn.next') $script:F.Strong $script:T.White 14)
+    $say = W 'dn.local.say'
+    if ($Result.Linked) { $say = W 'dn.local.say.linked' }
     [void](Add-Label $say -After 8)
     Add-Code $Result 0
-    [void](Add-Label 'The code works once, within 15 minutes. If it runs out, run this installer again for a new one.' -Color $script:T.Dim -After 20)
-    [void](Add-Label ($back + ' To use it from your phone later, run this installer again: it offers just the phone step.'))
-    [void](Add-BarButton 'Done' $OnDone -Primary)
-    [void](Add-BarButton 'Open ghostfleet' $OnSecondary)
+    [void](Add-Label (W 'dn.once') -Color $script:T.Dim -After 20)
+    [void](Add-Label ($back + ' ' + (W 'dn.local.later')))
+    [void](Add-BarButton (W 'dn.done') $OnDone -Primary)
+    [void](Add-BarButton (W 'dn.open') $OnSecondary)
+    [void](Add-BarButton (W 'dn.newcode') $OnNewCode)
   }
   # The log is asked for after a good run too (docs/windows-installer-test.md ends with sending
   # it), and from here it is one click instead of a folder to find.
-  Set-BarLink 'Save log to Desktop' { Save-LogToDesktop $script:BarLink }
+  Set-BarLink (W 'log.save') { Save-LogToDesktop $script:BarLink }
   Complete-Screen
 }
 
@@ -502,11 +575,11 @@ function Save-LogToDesktop($Button) {
   try {
     $dest = Join-Path ([Environment]::GetFolderPath('Desktop')) ('ghostfleet-setup-log-{0}.txt' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
     Copy-Item -LiteralPath $script:LogPath -Destination $dest -Force
-    $Button.Text = 'Saved to Desktop ' + [string][char]0x2713
+    $Button.Text = (W 'log.saved') + ' ' + [string][char]0x2713
     $Button.Enabled = $false
     Write-UiLog "log saved to $dest"
   } catch {
-    $Button.Text = 'Could not save the log'
+    $Button.Text = (W 'log.failed')
   }
 }
 function Open-InBrowser([string]$Url) { if ($Url) { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList ('"{0}"' -f $Url) } }
@@ -528,10 +601,11 @@ function Start-Phase([string]$Phase) {
   $script:GotResult = $false
   Write-UiLog "starting $Phase"
   switch ($Phase) {
-    'core'         { $script:PhaseTitle = 'Setting up ghostfleet'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'core') $script:States 'Checking what is already in place...' }
-    'phone'        { $script:PhaseTitle = 'Setting up your phone''s access'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'phone') $script:States 'Checking what is already in place...' }
-    'finish-local' { $script:PhaseTitle = 'Finishing'; Show-Busy 'Finishing' 'Opening a one-time code for this PC...' }
-    'finish-phone' { $script:PhaseTitle = 'Finishing'; Show-Busy 'Finishing' 'Opening your one-time codes...' }
+    'core'         { $script:PhaseTitle = W 'ph.run.core'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'core') $script:States (W 'd.checking') }
+    'phone'        { $script:PhaseTitle = W 'ph.run.phone'; Show-Progress $script:PhaseTitle (Get-PhaseSteps 'phone') $script:States (W 'd.checking') }
+    'finish-local' { $script:PhaseTitle = W 'ph.run.finish'; Show-Busy $script:PhaseTitle (W 'd.code.pc') }
+    'finish-phone' { $script:PhaseTitle = W 'ph.run.finish'; Show-Busy $script:PhaseTitle (W 'd.code.phone') }
+    'new-code'     { $script:PhaseTitle = W 'ph.run.finish'; Show-Busy $script:PhaseTitle (W 'd.code.new') }
   }
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -569,7 +643,7 @@ function On-Tick {
     if (-not $script:GotResult) {
       $script:Timer.Stop()
       Write-UiLog "worker for $($script:Phase) exited ($($script:Worker.ExitCode)) without a result"
-      Show-FailedNow @{ Title = $script:PhaseTitle; What = 'Setup''s worker stopped unexpectedly.'; Advice = 'Press Try again. If it happens again, save the log and send it.' }
+      Show-FailedNow @{ Title = $script:PhaseTitle; What = (W 'fail.worker'); Advice = (W 'fail.worker.do'); Detail = "The setup worker exited ($($script:Worker.ExitCode)) without a result." }
     }
   }
   if ($script:WaitLabel) {
@@ -617,7 +691,7 @@ function On-Event($e) {
 function Skip-PcPasskey {
   try { [IO.File]::WriteAllText($script:Ctx.SkipPcPath, 'skip') } catch { Write-UiLog "skip: $($_.Exception.Message)" }
   Write-UiLog 'skip this PC'
-  $script:BarLink.Text = 'Skipping...'
+  $script:BarLink.Text = (W 'pw.skipping')
   $script:BarLink.Enabled = $false
 }
 # No closures in this file: a GetNewClosure() block is bound to a module of its own and cannot see
@@ -632,7 +706,7 @@ function On-Result($r) {
     'reboot' {
       Show-Restart {
         Write-UiLog 'restarting now'
-        Start-Process -FilePath (Join-Path $env:windir 'System32\shutdown.exe') -ArgumentList '/r /t 10 /c "ghostfleet setup carries on after you sign in again."' -WindowStyle Hidden
+        Start-Process -FilePath (Join-Path $env:windir 'System32\shutdown.exe') -ArgumentList ('/r /t 10 /c "{0}"' -f (W 'rs.shutdown')) -WindowStyle Hidden
         $script:Form.Close()
       } { $script:Form.Close() }
     }
@@ -644,10 +718,12 @@ function On-Result($r) {
         }
         'phone' { Start-Phase 'finish-phone' }
         default {
+          # A new code keeps what the first run found about this PC's own passkey.
+          if ($script:Phase -eq 'new-code' -and $script:Final -and $script:Final.ContainsKey('PcState') -and -not $r.ContainsKey('PcState')) { $r.PcState = $script:Final.PcState }
           $script:Final = $r
-          $sec = { param($b) [Windows.Forms.Clipboard]::SetText([string]$script:Final.Url); $b.Text = 'Copied ' + [string][char]0x2713 }
+          $sec = { param($b) [Windows.Forms.Clipboard]::SetText([string]$script:Final.Url); $b.Text = (W 'copied') + ' ' + [string][char]0x2713 }
           if ($r.Mode -ne 'phone') { $sec = { Open-PcPage ([string]$script:Final.Url) ([string]$script:Final.OpenLink) } }
-          Show-Done $r { $script:Form.Close() } $sec
+          Show-Done $r { $script:Form.Close() } $sec { param($b) $b.Enabled = $false; Start-Phase 'new-code' }
         }
       }
     }
@@ -657,12 +733,33 @@ function Set-PhoneChoice([string]$Choice) {
   $script:Ctx.State = Read-SetupState $script:Ctx
   $script:Ctx.State.Phone = $Choice
   Save-SetupState $script:Ctx
-  Write-UiLog "phone: $Choice"
+  $awake = 'no'
+  if ($script:AwakeBox -and $script:AwakeBox.Checked) { $awake = 'yes' }
+  $script:Ctx.State.Awake = $awake
+  Save-SetupState $script:Ctx
+  Write-UiLog "phone: $Choice, keep awake: $awake"
 }
 function Show-PhoneQuestion {
   $ts = $null
   try { $ts = Get-TailscaleInfo $script:Ctx } catch { Write-UiLog "tailscale status: $($_.Exception.Message)" }
-  Show-PhoneChoice $ts { Set-PhoneChoice 'yes'; Start-Phase 'phone' } { Set-PhoneChoice 'not-now'; Start-Phase 'finish-local' }
+  Show-PhoneChoice $ts { Set-PhoneChoice 'yes'; Start-Phase 'phone' } { Set-PhoneChoice 'not-now'; Start-Phase 'finish-local' } ($script:Ctx.State.Awake -ne 'no')
+}
+
+# The first screen: what can stop the install, asked before anything is downloaded. Nothing in
+# the way goes on to the welcome screen; something does, to a screen that says what and what to do,
+# and asks again on the button (the person fixes it and does not have to open the installer again).
+function Start-Preflight {
+  Show-Busy (W 'pf.checking.title') (W 'pf.checking.text')
+  [Windows.Forms.Application]::DoEvents()
+  $problems = @()
+  try { $problems = @(Get-PcCheck $script:Ctx) } catch { Write-UiLog "pc check: $($_.Exception.Message)" }
+  if ($problems.Count) {
+    Write-UiLog ('pc check: in the way: ' + ((@($problems | ForEach-Object { $_.Id })) -join ', '))
+    Show-Preflight $problems { Start-Preflight } { $script:Form.Close() }
+    return
+  }
+  Write-UiLog 'pc check: nothing in the way'
+  Show-Welcome 'first' { param($b) $b.Enabled = $false; Start-Phase 'core' } { $script:Form.Close() }
 }
 
 function Start-SetupUi([switch]$Resume) {
@@ -685,9 +782,9 @@ function Start-SetupUi([switch]$Resume) {
   $script:Timer.Add_Tick({ try { On-Tick } catch { Write-UiLog "tick: $($_ | Out-String)" } })
   $form.Add_FormClosing({
     if ($script:Worker -and -not $script:Worker.HasExited) {
-      $q = 'Setup is still working. Stop it now? You can run the installer again later to finish: it picks up where it stopped.'
-      if ($script:PcWaiting) { $q = 'Your phone''s code has not appeared yet: it comes once this PC has its passkey, or when you press Skip this PC. Close setup anyway? Running the installer again gives you new codes.' }
-      $a = [Windows.Forms.MessageBox]::Show($script:Form, $q, 'ghostfleet setup', 'YesNo', 'Warning')
+      $q = W 'q.work'
+      if ($script:PcWaiting) { $q = W 'pw.q.skip' }
+      $a = [Windows.Forms.MessageBox]::Show($script:Form, $q, (W 'win.title'), 'YesNo', 'Warning')
       if ($a -ne [Windows.Forms.DialogResult]::Yes) { $_.Cancel = $true; return }
       Write-UiLog 'stopped by the person while working'
       Start-Process -FilePath (Join-Path $env:windir 'System32\taskkill.exe') -ArgumentList "/PID $($script:Worker.Id) /T /F" -WindowStyle Hidden -Wait
@@ -703,6 +800,7 @@ function Start-SetupUi([switch]$Resume) {
   $form.Add_Shown({
     $script:Form.Activate()
     if ($script:Resuming) { Start-Phase 'core'; return }
+    if ($script:WelcomeMode -eq 'first') { Start-Preflight; return }
     Show-Welcome $script:WelcomeMode { param($b) $b.Enabled = $false; Start-Phase 'core' } { $script:Form.Close() }
   })
   [void]$form.ShowDialog()
@@ -715,6 +813,9 @@ if ($env:GF_UI_NO_MAIN -ne '1') {
   catch {
     $msg = $_.Exception.Message
     try { Write-UiLog "fatal: $($_ | Out-String)" } catch {}
-    [void][Windows.Forms.MessageBox]::Show("ghostfleet setup could not start: $msg`n`nThe log is in %LOCALAPPDATA%\ghostfleet\logs.", 'ghostfleet setup', 'OK', 'Error')
+    # The words may be what failed to load, so this one box can speak English without them.
+    $head = 'ghostfleet setup could not start. Close it and open the installer again.'; $more = 'Details:'; $ttl = 'ghostfleet setup'
+    try { $head = W 'fail.fatal'; $more = W 'fail.fatal.details'; $ttl = W 'win.title' } catch {}
+    [void][Windows.Forms.MessageBox]::Show($head + "`n`n" + $more + "`n" + $msg, $ttl, 'OK', 'Error')
   }
 }

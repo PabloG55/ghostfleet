@@ -63,6 +63,7 @@ SetupIconFile={#Payload}\icon.ico
 
 [Files]
 Source: "setup\Engine.psm1";     DestDir: "{app}\setup"; Flags: ignoreversion
+Source: "setup\Words.psm1";      DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "setup\Run.ps1";         DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "setup\Ui.ps1";          DestDir: "{app}\setup"; Flags: ignoreversion
 Source: "setup\Uninstall.ps1";   DestDir: "{app}\setup"; Flags: ignoreversion

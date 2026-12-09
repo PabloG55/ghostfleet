@@ -17,6 +17,9 @@
 # in the machine's ANSI code page, so one curly quote in a string would arrive as two characters
 # of something else. A glyph the screens need is spelled [char]0x2713.
 Set-StrictMode -Version 2.0
+# Every sentence the window shows is in Words.psm1 (English and Spanish); W looks one up. Global, so
+# the window and the tests, which import only this file, can call it too.
+Import-Module (Join-Path $PSScriptRoot 'Words.psm1') -Force -Global
 
 $script:Distro = 'ghostfleet-ubuntu'
 $script:Port = 8787
@@ -34,35 +37,34 @@ $script:TailscaleExe = 'C:\Program Files\Tailscale\tailscale.exe'
 # -- errors in words ---------------------------------------------------------------------------
 # A step that fails throws one of these. What = what failed, in a sentence a person can read;
 # Advice = what to do about it; Detail = the raw output, for the log only.
+# A What left empty means "the step's own name": the caller that catches it words the headline
+# ("<step> did not finish.") and the raw output goes under Details, never into the headline.
 function New-SetupError {
-  param([string]$What, [string]$Advice = '', [string]$Detail = '')
-  $e = New-Object System.Exception $What
+  param([string]$What = '', [string]$Advice = '', [string]$Detail = '')
+  $e = New-Object System.Exception $(if ($What) { $What } else { 'setup step failed' })
   $e.Data['setup'] = $true
+  $e.Data['generic'] = (-not $What)
   $e.Data['advice'] = $Advice
   $e.Data['detail'] = $Detail
   return $e
 }
 
-# Known failures, from what the tools print, to what a person can do. Checked in order; the
+# Known failures, from what the tools print, to a headline and what to do. Checked in order; the
 # first match wins. Output is matched as text because the codes are the one part of a WSL or
 # Windows message that is the same in every language.
-$script:Known = @(
-  @{ Re = '0x80370102|HCS_E_HYPERV_NOT_INSTALLED|enable the Virtual Machine Platform|virtualization';
-     Advice = "This PC's virtualization is turned off in its firmware (the BIOS or UEFI settings). WSL needs it. It is usually called Intel VT-x, Intel Virtualization Technology or AMD SVM. Ask whoever looks after this PC to turn it on, then run this installer again." },
-  @{ Re = '0x8007019e|0x8000000d|WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED';
-     Advice = 'Windows has not finished turning on its Linux support. Restart the PC, sign in, and run this installer again.' },
-  @{ Re = '0x80070070|No space left on device|ERROR_DISK_FULL';
-     Advice = 'The disk is full. Free some space on drive C: (at least 8 GB), then press Try again.' },
-  @{ Re = 'Temporary failure resolving|Could not resolve|Name or service not known|The remote name could not be resolved|Unable to connect|timed out|0x80072ee7|0x80072efd';
-     Advice = 'This PC could not reach the internet. Check the connection, then press Try again.' },
-  @{ Re = '\b1618\b|ERROR_INSTALL_ALREADY_RUNNING|Another installation is already in progress';
-     Advice = 'Windows is busy installing something else (often Windows Update). Wait a few minutes, then press Try again.' }
-)
-$script:DefaultAdvice = 'Press Try again: setup picks up where it stopped. If it stops at the same place, save the log and send it.'
+function Get-KnownFailure([string]$Text) {
+  if ($Text -match '0x80370102|HCS_E_HYPERV_NOT_INSTALLED|enable the Virtual Machine Platform|virtualization') { return @{ What = (W 'pc.virt.what'); Advice = (W 'pc.virt.do') } }
+  if ($Text -match '0x8007019e|0x8000000d|WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED') { return @{ What = (W 'k.restart.what'); Advice = (W 'k.restart.do') } }
+  if ($Text -match '0x80070070|No space left on device|ERROR_DISK_FULL') { return @{ What = (W 'k.disk.what'); Advice = (W 'k.disk.do') } }
+  if ($Text -match 'Temporary failure resolving|Could not resolve|Name or service not known|The remote name could not be resolved|Unable to connect|timed out|0x80072ee7|0x80072efd') { return @{ What = (W 'k.net.what'); Advice = (W 'k.net.do') } }
+  if ($Text -match '\b1618\b|ERROR_INSTALL_ALREADY_RUNNING|Another installation is already in progress') { return @{ What = (W 'k.busy.what'); Advice = (W 'k.busy.do') } }
+  return $null
+}
 function Get-Advice([string]$Text, [string]$Fallback = '') {
-  foreach ($k in $script:Known) { if ($Text -match $k.Re) { return $k.Advice } }
+  $k = Get-KnownFailure $Text
+  if ($k) { return $k.Advice }
   if ($Fallback) { return $Fallback }
-  return $script:DefaultAdvice
+  return (W 'fail.default.do')
 }
 
 # Whether an object read from JSON has a property. Not `.PSObject.Properties.Name -contains`:
@@ -76,7 +78,7 @@ function Test-Prop($Object, [string]$Name) { return [bool]($null -ne $Object -an
 # program running as them can write; the elevated installer therefore takes nothing from it
 # that it has not checked, and a user name that would not be valid is derived again.
 function Get-DefaultState {
-  return @{ Schema = 1; LinuxUser = ''; Phone = ''; ServeHost = ''; ServePort = 0; ResumePending = $false; UpdatedAt = '' }
+  return @{ Schema = 1; LinuxUser = ''; Phone = ''; ServeHost = ''; ServePort = 0; ResumePending = $false; Awake = ''; AwakeOldMin = -1; UpdatedAt = '' }
 }
 function Test-LinuxUserName([string]$Name) { return [bool]($Name -cmatch '^[a-z_][a-z0-9_-]{0,31}$') }
 function Test-DnsName([string]$Name) { return [bool]($Name -cmatch '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$') }
@@ -89,6 +91,11 @@ function ConvertTo-SafeState($raw) {
   $h = & $get 'ServeHost'; if ($h -is [string] -and (Test-DnsName $h)) { $s.ServeHost = $h }
   $sp = & $get 'ServePort'; if ($sp -eq 443 -or $sp -eq 8443) { $s.ServePort = [int]$sp }
   $r = & $get 'ResumePending'; if ($r -eq $true) { $s.ResumePending = $true }
+  $a = & $get 'Awake'; if ($a -eq 'yes' -or $a -eq 'no') { $s.Awake = $a }
+  # Minutes of AC standby timeout found before ghostfleet set it to never; -1 when it changed none.
+  # Read by the uninstaller, which is elevated, from a file the person can write: a number in a
+  # sane range or nothing, so a hand-edited file can at worst set an ordinary timeout.
+  $o = & $get 'AwakeOldMin'; if (($o -is [int] -or $o -is [long]) -and $o -ge 0 -and $o -le 100000) { $s.AwakeOldMin = [int]$o }
   return $s
 }
 function Read-SetupState($Ctx) {
@@ -162,7 +169,7 @@ function Test-PinShape($PinsText) {
 function Get-PinnedFile {
   param($Ctx, [string]$Name)
   $pin = $Ctx.Pins[$Name]
-  if (-not $pin) { throw (New-SetupError "There is no pinned download called '$Name'.") }
+  if (-not $pin) { throw (New-SetupError (W 'e.nopin') '' "There is no pinned download called '$Name'.") }
   $final = Join-WinPath $Ctx.CacheDir $pin.file
   $part = "$final.part"
   & $Ctx.Sys.EnsureDir $Ctx.CacheDir
@@ -172,15 +179,17 @@ function Get-PinnedFile {
     & $Ctx.Sys.Remove $final
   }
   $why = New-Object Collections.ArrayList
+  $title = W "dl.$Name"
+  if ($title -eq "dl.$Name") { $title = $pin.title }
   foreach ($url in @($pin.urls)) {
     $mb = [math]::Round($pin.size / 1MB)
-    $title = $pin.title
+    $tmpl = W 'd.download'
     $emit = $Ctx.Emit
     # A closure, so it carries its own copies of what it uses and calls nothing of this module:
     # the downloader that runs it may be another module's (the tests' fake machine is).
     $onProgress = {
       param($done, $total)
-      if ($emit -and $total -gt 0) { & $emit @{ t = 'detail'; text = ('Downloading {0}: {1} of {2} MB' -f $title, [math]::Floor($done / 1MB), $mb) } }
+      if ($emit -and $total -gt 0) { & $emit @{ t = 'detail'; text = ($tmpl -f $title, [math]::Floor($done / 1MB), $mb) } }
     }.GetNewClosure()
     try {
       Write-SetupLog $Ctx "pin ${Name}: downloading $url"
@@ -203,10 +212,9 @@ function Get-PinnedFile {
   }
   $mismatch = (@($why) -join "`n") -match 'got SHA-256'
   if ($mismatch) {
-    throw (New-SetupError "The download of $($pin.title) $($pin.version) was not the file this installer expects, so it was deleted and not used." `
-      'This can happen when a network filters or changes downloads. Try again on another connection. If it happens again, send the log.' (@($why) -join "`n"))
+    throw (New-SetupError (W 'e.dlbad.what' $title) (W 'e.dlbad.do') (@($why) -join "`n"))
   }
-  throw (New-SetupError "Could not download $($pin.title) $($pin.version)." (Get-Advice (@($why) -join "`n") 'Check the internet connection, then press Try again.') (@($why) -join "`n"))
+  throw (New-SetupError (W 'e.dlfail.what' $title) (Get-Advice (@($why) -join "`n") (W 'e.dlfail.do')) (@($why) -join "`n"))
 }
 function Remove-PinnedFile($Ctx, [string]$Name) {
   $pin = $Ctx.Pins[$Name]
@@ -229,7 +237,7 @@ function Join-WinPath([string]$A, [string]$B) { return $A.TrimEnd('\', '/') + '\
 # -- WSL from Windows --------------------------------------------------------------------------
 # A Windows path as the installer's Ubuntu sees it, where WSL mounts the drives.
 function ConvertTo-WslPath([string]$WinPath) {
-  if ($WinPath -notmatch '^([A-Za-z]):\\(.*)$') { throw (New-SetupError "Not a drive path: $WinPath") }
+  if ($WinPath -notmatch '^([A-Za-z]):\\(.*)$') { throw (New-SetupError '' '' "Not a drive path: $WinPath") }
   return '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + ($Matches[2] -replace '\\', '/')
 }
 function Invoke-Wsl {
@@ -251,11 +259,19 @@ function Test-Check($r) { if ($r.Code -eq 0) { return 'done' } return 'todo' }
 # Runs a script command, and turns a failure into a sentence. What = what was being done.
 function Assert-Ran($r, [string]$What, [string]$AdviceFallback = '') {
   if ($r.Code -eq 0) { return }
-  $text = ($r.Out + "`n" + $r.Err).Trim()
-  $last = @($text -split "`n" | Where-Object { $_.Trim() })
+  $text = ($r.Out + "`
+" + $r.Err).Trim()
+  $last = @($text -split "`
+" | Where-Object { $_.Trim() })
   $tail = ''
   if ($last.Count) { $tail = $last[-1].Trim() }
-  throw (New-SetupError ("{0} failed{1}" -f $What, $(if ($tail) { ": $tail" } else { '.' })) (Get-Advice $text $AdviceFallback) $text)
+  # What was being done, and the last line it said, are for the log and the Details fold. The
+  # headline is a known failure in plain words, or the step's own name (see New-SetupError).
+  $detail = ("{0} failed{1}" -f $What, $(if ($tail) { ": $tail" } else { '.' })) + "`
+" + $text
+  $k = Get-KnownFailure $text
+  if ($k) { throw (New-SetupError $k.What $k.Advice $detail) }
+  throw (New-SetupError '' (Get-Advice $text $AdviceFallback) $detail)
 }
 function Get-WslVersion($Ctx) {
   $r = Invoke-Wsl $Ctx @('--version') 60
@@ -343,7 +359,7 @@ function Wait-ForBrowserStep {
         $code = & $Ctx.Sys.BackgroundExitCode $bg
         if ($code -ne 0) {
           $o = & $Ctx.Sys.ReadBackground $bg
-          throw (New-SetupError ('tailscale {0} stopped with code {1}: {2}' -f ($Arguments -join ' '), $code, ($o.Trim() -split "`n")[-1]) (Get-Advice $o) $o)
+          throw (New-SetupError (W 'e.ts.stopped') (Get-Advice $o) (('tailscale {0} stopped with code {1}: {2}' -f ($Arguments -join ' '), $code, ($o.Trim() -split "`n")[-1]) + "`n" + $o))
         }
       }
       & $Ctx.Sys.Sleep 2
@@ -358,29 +374,32 @@ function Wait-ForBrowserStep {
 function New-Step([string]$Id, [string]$Phase, [string]$Title, [scriptblock]$Test, [scriptblock]$Apply, [switch]$BeforeRestart) {
   return New-Object PSObject -Property @{ Id = $Id; Phase = $Phase; Title = $Title; Test = $Test; Apply = $Apply; BeforeRestart = [bool]$BeforeRestart }
 }
+# What can stop the install, in the order a person can fix it, each as plain words: @{ Id; What;
+# Advice }. The first screen asks for these before anything is downloaded (Get-PcCheck), and the
+# first step asks again (a restart is a good time for the disk to have filled).
+function Get-PcProblems($pc) {
+  $out = New-Object Collections.ArrayList
+  if ($pc.Arch -ne 'AMD64') { [void]$out.Add(@{ Id = 'arch'; What = (W 'pc.arch.what' $pc.Arch); Advice = (W 'pc.arch.do') }) }
+  if ($pc.Build -lt $script:MinBuild) { [void]$out.Add(@{ Id = 'build'; What = (W 'pc.build.what'); Advice = (W 'pc.build.do') }) }
+  if (-not $pc.IsAdmin) { [void]$out.Add(@{ Id = 'admin'; What = (W 'pc.admin.what'); Advice = (W 'pc.admin.do') }) }
+  elseif (-not $pc.SameUser) { [void]$out.Add(@{ Id = 'user'; What = (W 'pc.user.what' $pc.ElevatedAs $pc.SignedIn); Advice = (W 'pc.user.do') }) }
+  # 'off' only when Windows says so and no hypervisor is running (a PC where WSL already works
+  # has one); a PC that cannot say is let through, and the step that needs it says so if it fails.
+  if ($pc.ContainsKey('Virtualization') -and $pc.Virtualization -eq 'off') { [void]$out.Add(@{ Id = 'virt'; What = (W 'pc.virt.what'); Advice = (W 'pc.virt.do') }) }
+  if ($pc.FreeBytes -lt $script:MinFreeBytes) { [void]$out.Add(@{ Id = 'space'; What = (W 'pc.space.what' ([math]::Floor($pc.FreeBytes / 1GB))); Advice = (W 'pc.space.do') }) }
+  return @($out)
+}
+function Get-PcCheck($Ctx) { return @(Get-PcProblems (& $Ctx.Sys.PcInfo)) }
 function Get-SetupSteps {
   return @(
-    (New-Step 'check-pc' 'core' 'Checking this PC' {
+    (New-Step 'check-pc' 'core' (W 'st.check-pc') {
       param($Ctx)
-      $pc = & $Ctx.Sys.PcInfo
-      if ($pc.Arch -ne 'AMD64') {
-        throw (New-SetupError "This PC has a $($pc.Arch) processor, and this installer is for Intel and AMD PCs." 'There is no version for this PC yet.')
-      }
-      if ($pc.Build -lt $script:MinBuild) {
-        throw (New-SetupError "This version of Windows (build $($pc.Build)) is too old for WSL 2." 'Update Windows (Settings, Windows Update), restart, and run this installer again. It needs Windows 10 version 21H2 or later, or Windows 11.')
-      }
-      if (-not $pc.IsAdmin) { throw (New-SetupError 'Setup is not running as an administrator.' 'Close it and open the installer again; when Windows asks whether to allow it, answer Yes.') }
-      if (-not $pc.SameUser) {
-        throw (New-SetupError "Setup was allowed with another account ($($pc.ElevatedAs)), so it would set ghostfleet up for that account and not for $($pc.SignedIn)." `
-          "Sign in to Windows as the person who will use ghostfleet, with an account that is an administrator on this PC, and run the installer from there.")
-      }
-      if ($pc.FreeBytes -lt $script:MinFreeBytes) {
-        throw (New-SetupError ('Drive C: has {0} GB free, and setup needs about 8 GB.' -f [math]::Floor($pc.FreeBytes / 1GB)) 'Free some space on drive C:, then run the installer again.')
-      }
+      $p = @(Get-PcProblems (& $Ctx.Sys.PcInfo))
+      if ($p.Count) { throw (New-SetupError $p[0].What $p[0].Advice) }
       return 'done'
     } { param($Ctx) return 'done' }),
 
-    (New-Step 'features' 'core' "Turning on Windows' Linux support" {
+    (New-Step 'features' 'core' (W 'st.features') {
       param($Ctx)
       $states = @($script:Features | ForEach-Object { & $Ctx.Sys.FeatureState $_ })
       if (@($states | Where-Object { $_ -ne 'Enabled' }).Count -eq 0) { return 'done' }
@@ -397,7 +416,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'wsl' 'core' 'Installing WSL' {
+    (New-Step 'wsl' 'core' (W 'st.wsl') {
       param($Ctx)
       $v = Get-WslVersion $Ctx
       if ($v -and $v -ge $script:MinWsl) { return 'done' }
@@ -412,7 +431,7 @@ function Get-SetupSteps {
       return 'done'
     } -BeforeRestart),
 
-    (New-Step 'ubuntu' 'core' 'Adding Ubuntu 24.04' {
+    (New-Step 'ubuntu' 'core' (W 'st.ubuntu') {
       param($Ctx)
       if (@(Get-WslDistros $Ctx) -notcontains $script:Distro) { return 'todo' }
       $r = Invoke-InDistro $Ctx 'root' @('true') 120
@@ -420,7 +439,7 @@ function Get-SetupSteps {
       # Registered, and it does not start. Unregistering would delete whatever is in it, so this
       # never does that on its own: it says so, and stops.
       $text = ($r.Out + "`n" + $r.Err).Trim()
-      throw (New-SetupError "The Ubuntu that ghostfleet uses ($script:Distro) is installed but does not start." (Get-Advice $text 'Restart the PC and run the installer again. If it still does not start, send the log.') $text)
+      throw (New-SetupError (W 'e.ubuntu.start.what') (Get-Advice $text (W 'e.ubuntu.start.do')) $text)
     } {
       param($Ctx)
       $img = Get-PinnedFile $Ctx 'ubuntu'
@@ -435,14 +454,14 @@ function Get-SetupSteps {
         Write-SetupLog $Ctx "an unregistered $vhd from an earlier attempt: moved to $aside"
         & $Ctx.Sys.Move $vhd $aside
       }
-      Send-SetupEvent $Ctx @{ t = 'detail'; text = 'Unpacking Ubuntu (a few minutes)' }
+      Send-SetupEvent $Ctx @{ t = 'detail'; text = (W 'd.ubuntu') }
       $r = Invoke-Wsl $Ctx @('--import', $script:Distro, $dir, $img, '--version', '2') 1800
       Assert-Ran $r 'Adding Ubuntu to WSL'
       Remove-PinnedFile $Ctx 'ubuntu'
       return 'done'
     }),
 
-    (New-Step 'linux-user' 'core' 'Making your Linux account' {
+    (New-Step 'linux-user' 'core' (W 'st.linux-user') {
       param($Ctx)
       if (-not $Ctx.State.LinuxUser) { return 'todo' }
       foreach ($c in @(@('oobe'), @('binfmt'), @('user', $Ctx.State.LinuxUser), @('wslconf', $Ctx.State.LinuxUser))) {
@@ -468,7 +487,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'default-user' 'core' 'Opening Ubuntu as you, not as root' {
+    (New-Step 'default-user' 'core' (W 'st.default-user') {
       param($Ctx)
       if (-not $Ctx.State.LinuxUser) { return 'todo' }
       # No -u: this asks WSL who it opens the distro as, which is what a terminal gets.
@@ -486,16 +505,16 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'packages' 'core' 'Installing git, tmux and other Linux tools' {
+    (New-Step 'packages' 'core' (W 'st.packages') {
       param($Ctx) return Test-Check (Invoke-RootScript $Ctx @('check', 'packages') 120)
     } {
       param($Ctx)
-      Send-SetupEvent $Ctx @{ t = 'detail'; text = 'From Ubuntu''s own servers (a few minutes)' }
+      Send-SetupEvent $Ctx @{ t = 'detail'; text = (W 'd.packages') }
       Assert-Ran (Invoke-RootScript $Ctx @('packages') 2400) 'Installing the Linux tools'
       return 'done'
     }),
 
-    (New-Step 'node' 'core' 'Installing Node.js' {
+    (New-Step 'node' 'core' (W 'st.node') {
       param($Ctx) return Test-Check (Invoke-RootScript $Ctx @('check', 'node', '-', '-', $Ctx.Pins['node'].version) 120)
     } {
       param($Ctx)
@@ -505,7 +524,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'claude' 'core' 'Installing Claude Code' {
+    (New-Step 'claude' 'core' (W 'st.claude') {
       param($Ctx) return Test-Check (Invoke-UserScript $Ctx @('check', 'claude') 120)
     } {
       param($Ctx)
@@ -515,7 +534,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'ghostfleet' 'core' 'Installing ghostfleet' {
+    (New-Step 'ghostfleet' 'core' (W 'st.ghostfleet') {
       param($Ctx) return Test-Check (Invoke-UserScript $Ctx @('check', 'ghostfleet', '-', $Ctx.Build.commit) 120)
     } {
       param($Ctx)
@@ -523,7 +542,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'serve-config' 'core' "Setting up ghostfleet's app" {
+    (New-Step 'serve-config' 'core' (W 'st.serve-config') {
       param($Ctx) return Test-Check (Invoke-UserScript $Ctx @('check', 'serve-local') 120)
     } {
       param($Ctx)
@@ -531,7 +550,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'keepalive' 'core' 'Keeping ghostfleet running' {
+    (New-Step 'keepalive' 'core' (W 'st.keepalive') {
       param($Ctx) return Test-Check (Invoke-RootScript $Ctx @('check', 'keepalive', (ConvertTo-WslPath (Join-WinPath $Ctx.LinuxDir 'keepalive'))) 120)
     } {
       param($Ctx)
@@ -539,7 +558,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'autostart' 'core' 'Starting ghostfleet whenever you sign in' {
+    (New-Step 'autostart' 'core' (W 'st.autostart') {
       param($Ctx)
       $want = Get-ServeTaskSpec $Ctx
       $have = & $Ctx.Sys.GetTask $script:ServeTask
@@ -551,7 +570,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'start' 'core' 'Starting ghostfleet' {
+    (New-Step 'start' 'core' (W 'st.start') {
       param($Ctx)
       if ((& $Ctx.Sys.TaskRunning $script:ServeTask) -and (& $Ctx.Sys.HttpOk "http://127.0.0.1:$($script:Port)/healthz")) { return 'done' }
       return 'todo'
@@ -566,13 +585,12 @@ function Get-SetupSteps {
       $inside = Invoke-InDistro $Ctx $Ctx.State.LinuxUser @('curl', '-fsS', '--max-time', '5', "http://127.0.0.1:$($script:Port)/healthz") 60
       $log = Invoke-InDistro $Ctx $Ctx.State.LinuxUser @('tail', '-n', '40', ".local/state/ghostfleet-windows/fleet-serve.log") 60
       if ($inside.Code -eq 0) {
-        throw (New-SetupError "ghostfleet is running inside Ubuntu, but Windows cannot reach it at localhost:$($script:Port)." `
-          "Another program on this PC may be using port $($script:Port), or WSL's localhost forwarding is turned off. Send the log." ($log.Out))
+        throw (New-SetupError (W 'e.start.unreach.what') (W 'e.start.unreach.do') ("ghostfleet answers inside Ubuntu, but Windows cannot reach it at localhost:$($script:Port).`n" + $log.Out))
       }
-      throw (New-SetupError 'ghostfleet did not start.' $script:DefaultAdvice ($log.Out + "`n" + $log.Err))
+      throw (New-SetupError (W 'e.start.what') (W 'fail.default.do') ($log.Out + "`n" + $log.Err))
     }),
 
-    (New-Step 'tailscale-install' 'phone' 'Installing Tailscale' {
+    (New-Step 'tailscale-install' 'phone' (W 'st.tailscale-install') {
       param($Ctx) if ((Get-TailscaleInfo $Ctx).Installed) { return 'done' } return 'todo'
     } {
       param($Ctx)
@@ -585,7 +603,7 @@ function Get-SetupSteps {
       return 'done'
     }),
 
-    (New-Step 'tailscale-signin' 'phone' 'Signing in to Tailscale' {
+    (New-Step 'tailscale-signin' 'phone' (W 'st.tailscale-signin') {
       param($Ctx) if ((Get-TailscaleInfo $Ctx).SignedIn) { return 'done' } return 'todo'
     } {
       param($Ctx)
@@ -595,59 +613,59 @@ function Get-SetupSteps {
         # settings differ from the defaults it refuses, and then the person turns it on.
         $r = & $Ctx.Sys.Exec $script:TailscaleExe @('up') 120
         if ((Get-TailscaleInfo $Ctx).SignedIn) { return 'done' }
-        throw (New-SetupError 'Tailscale is installed on this PC, but it is turned off.' 'Click the Tailscale icon by the clock, choose Connect, then press Try again.' ($r.Out + $r.Err))
+        throw (New-SetupError (W 'e.ts.off.what') (W 'e.ts.off.do') ($r.Out + $r.Err))
       }
-      Send-SetupEvent $Ctx @{ t = 'wait'; text = 'Opening Tailscale''s sign-in page in your browser...' }
+      Send-SetupEvent $Ctx @{ t = 'wait'; text = (W 'wait.ts.open') }
       $ok = Wait-ForBrowserStep $Ctx @('login') { (Get-TailscaleInfo $Ctx).SignedIn } `
-        'Sign in to Tailscale in the browser window that opened. Any Google, Microsoft or Apple account works. Setup carries on by itself when you are signed in.'
-      if (-not $ok) { throw (New-SetupError 'The Tailscale sign-in did not finish.' 'Press Try again to open the sign-in page again.') }
+        (W 'wait.ts.signin')
+      if (-not $ok) { throw (New-SetupError (W 'e.ts.signin.what') (W 'e.ts.signin.do')) }
       return 'done'
     }),
 
-    (New-Step 'tailscale-serve' 'phone' 'Letting your devices reach ghostfleet' {
+    (New-Step 'tailscale-serve' 'phone' (W 'st.tailscale-serve') {
       param($Ctx)
       $info = Get-TailscaleInfo $Ctx
       $m = Get-ServeMapping $Ctx $info.DnsName
       if ($m.Funnel) {
-        throw (New-SetupError 'Tailscale Funnel is on for this PC, which would put ghostfleet on the open internet.' 'Turn Funnel off in Tailscale, then press Try again. ghostfleet refuses to run while it is on.')
+        throw (New-SetupError (W 'e.ts.funnel.what') (W 'e.ts.funnel.do'))
       }
       if ($m.Ours) { $Ctx.State.ServePort = $m.Ours; $Ctx.State.ServeHost = $info.DnsName; Save-SetupState $Ctx; return 'done' }
       return 'todo'
     } {
       param($Ctx)
       $info = Get-TailscaleInfo $Ctx
-      if (-not (Test-DnsName $info.DnsName)) { throw (New-SetupError "Tailscale did not say this PC's name on your tailnet." 'Press Try again in a minute.' ($info | Out-String)) }
+      if (-not (Test-DnsName $info.DnsName)) { throw (New-SetupError (W 'e.ts.dns.what') (W 'e.ts.dns.do') ($info | Out-String)) }
       $m = Get-ServeMapping $Ctx $info.DnsName
       # 443 unless something of the person's own already answers there; then 8443.
       $port = 443
       if ($m.Taken443) { $port = 8443 }
       if ($m.Taken443 -and $m.Taken8443) {
-        throw (New-SetupError 'Tailscale Serve on this PC already answers on ports 443 and 8443 for something else.' 'Free one of them in Tailscale, then press Try again.')
+        throw (New-SetupError (W 'e.ts.ports.what') (W 'e.ts.ports.do') 'Tailscale Serve already answers on ports 443 and 8443 for something else.')
       }
       Write-SetupLog $Ctx "tailscale serve: https $port -> http://127.0.0.1:$($script:Port)"
       $ok = Wait-ForBrowserStep $Ctx @('serve', '--bg', "--https=$port", "http://127.0.0.1:$($script:Port)") { (Get-ServeMapping $Ctx $info.DnsName).Ours -ne 0 } `
-        'One more click in the browser: allow HTTPS for your Tailscale devices. That is what lets your phone open ghostfleet securely. Setup carries on by itself.' 600
-      if (-not $ok) { throw (New-SetupError 'Tailscale did not start serving ghostfleet.' 'Press Try again. If the browser asked you to enable HTTPS, enable it first.') }
+        (W 'wait.ts.https') 600
+      if (-not $ok) { throw (New-SetupError (W 'e.ts.serve.what') (W 'e.ts.serve.do')) }
       return 'done'
     }),
 
-    (New-Step 'phone-config' 'phone' 'Giving ghostfleet its Tailscale address' {
+    (New-Step 'phone-config' 'phone' (W 'st.phone-config') {
       param($Ctx)
       if (-not $Ctx.State.ServeHost -or -not $Ctx.State.ServePort) { return 'todo' }
       if ((Test-Check (Invoke-RootScript $Ctx @('check', 'tailscale-shim') 120)) -ne 'done') { return 'todo' }
       return Test-Check (Invoke-UserScript $Ctx @('check', 'serve-phone', $Ctx.State.ServeHost, [string]$Ctx.State.ServePort) 120)
     } {
       param($Ctx)
-      if (-not $Ctx.State.ServeHost -or -not $Ctx.State.ServePort) { throw (New-SetupError 'Tailscale Serve is not set up yet.' $script:DefaultAdvice) }
+      if (-not $Ctx.State.ServeHost -or -not $Ctx.State.ServePort) { throw (New-SetupError (W 'e.ts.noserve.what') (W 'fail.default.do')) }
       Assert-Ran (Invoke-RootScript $Ctx @('tailscale-shim') 120) 'Linking Linux to Windows'' Tailscale'
       Assert-Ran (Invoke-UserScript $Ctx @('serve-phone', $Ctx.State.ServeHost, [string]$Ctx.State.ServePort) 120) 'Configuring fleet-serve for Tailscale'
       [void](Invoke-UserScript $Ctx @('restart-serve') 60)
       & $Ctx.Sys.Sleep 3
-      if (-not (Wait-Http $Ctx "http://127.0.0.1:$($script:Port)/healthz" 90)) { throw (New-SetupError 'ghostfleet did not come back after its address changed.' $script:DefaultAdvice) }
+      if (-not (Wait-Http $Ctx "http://127.0.0.1:$($script:Port)/healthz" 90)) { throw (New-SetupError (W 'e.back.what') (W 'fail.default.do')) }
       return 'done'
     }),
 
-    (New-Step 'phone-reach' 'phone' 'Checking your devices can reach it' {
+    (New-Step 'phone-reach' 'phone' (W 'st.phone-reach') {
       param($Ctx)
       if (-not $Ctx.State.ServeHost) { return 'todo' }
       if (& $Ctx.Sys.HttpOk ((Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort) + '/healthz')) { return 'done' }
@@ -656,9 +674,9 @@ function Get-SetupSteps {
       param($Ctx)
       # The first HTTPS request to a tailnet name makes Tailscale fetch its certificate, which can
       # take up to a minute or two.
-      Send-SetupEvent $Ctx @{ t = 'detail'; text = 'Tailscale is getting a certificate for this PC (up to two minutes)' }
+      Send-SetupEvent $Ctx @{ t = 'detail'; text = (W 'd.cert') }
       if (Wait-Http $Ctx ((Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort) + '/healthz') 180) { return 'done' }
-      throw (New-SetupError ("This PC could not open ghostfleet at {0} through Tailscale yet." -f (Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort)) 'Wait a minute, then press Try again.')
+      throw (New-SetupError (W 'e.reach.what') (W 'e.reach.do') ('No answer from ' + (Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort)))
     })
   )
 }
@@ -719,26 +737,27 @@ function Invoke-SetupPhase {
         Send-SetupEvent $Ctx @{ t = 'step'; id = $s.Id; state = 'reboot' }
         continue
       }
-      if ($r2 -ne 'done') { throw (New-SetupError "$($s.Title) did not take: it ran, and what it sets up is still not there." $script:DefaultAdvice) }
+      if ($r2 -ne 'done') { throw (New-SetupError (W 'fail.step' $s.Title) (W 'fail.default.do') "$($s.Title) did not take: it ran, and what it sets up is still not there.") }
       Send-SetupEvent $Ctx @{ t = 'step'; id = $s.Id; state = 'done' }
     } catch {
       $ex = $_.Exception
-      $what = $ex.Message; $advice = $script:DefaultAdvice; $detail = ''
+      $what = $ex.Message; $advice = (W 'fail.default.do'); $detail = ''
       if ($ex.Data['setup']) {
         if ($ex.Data['advice']) { $advice = [string]$ex.Data['advice'] }
         $detail = [string]$ex.Data['detail']
+        if ($ex.Data['generic']) { $what = W 'fail.step' $s.Title }
       } else {
         # Not one of ours: a bug, or a cmdlet that threw. The person gets the step and the plain
-        # advice; the log gets the rest.
-        $what = "$($s.Title) failed: $($ex.Message)"
-        $detail = ($_ | Out-String)
+        # advice; the message and the rest go under Details and into the log.
+        $what = W 'fail.step' $s.Title
+        $detail = $ex.Message + "`n" + ($_ | Out-String)
       }
       Write-SetupLog $Ctx "step $($s.Id): FAILED: $what"
       if ($detail) { Write-SetupLog $Ctx ("  " + ($detail.Trim() -replace "`n", "`n  ")) }
       Write-SetupLog $Ctx "  advice: $advice"
       Send-SetupEvent $Ctx @{ t = 'step'; id = $s.Id; state = 'failed' }
       Save-SetupState $Ctx
-      return @{ Result = 'failed'; Step = $s.Id; Title = $s.Title; What = $what; Advice = $advice }
+      return @{ Result = 'failed'; Step = $s.Id; Title = $s.Title; What = $what; Advice = $advice; Detail = $detail.Trim() }
     }
   }
   if ($pending) { return (Request-Reboot $Ctx $pending) }
@@ -858,6 +877,8 @@ function Get-ReopenUrl($Ctx, [string]$Url, [string]$Link) {
 # that address (a rerun after Yes) goes straight to the phone.
 function Invoke-Finish {
   param($Ctx, [ValidateSet('phone', 'local')][string]$Mode)
+  # The person's answer on the phone screen. Never a reason to stop: the codes are what they came for.
+  try { [void](Set-KeepAwake $Ctx) } catch { Write-SetupLog $Ctx "keep awake: $($_.Exception.Message)" }
   if ($Mode -eq 'local') {
     $url = "http://localhost:$($script:Port)"
     [void](Set-Shortcuts $Ctx $url)
@@ -926,6 +947,58 @@ function Get-PairQr($Ctx, [string]$Code, [string]$Url) {
   Write-SetupLog $Ctx "finish phone: a $n-module QR for $Url"
   return @{ Link = [string]$q.link; Quiet = [int]$q.quiet; Rows = $rows }
 }
+# -- keeping the PC awake while it is plugged in ----------------------------------------------------
+# The phone reaches ghostfleet only while the PC is awake, and Windows puts a plugged-in PC to
+# sleep after its standby timeout. On yes, the AC timeout becomes "never" and the value found is
+# written down FIRST (AwakeOldMin) so the uninstaller can put it back; only the plugged-in timeout
+# changes, a laptop on battery still sleeps. Asked again later (add your phone, repair) it changes
+# nothing it already changed.
+function Set-KeepAwake($Ctx) {
+  $now = & $Ctx.Sys.GetAcStandby
+  if ($null -eq $now) { Write-SetupLog $Ctx 'keep awake: could not read the standby timeout; left alone'; return 'unknown' }
+  if ($Ctx.State.Awake -eq 'yes') {
+    if ($Ctx.State.AwakeOldMin -lt 0) { $Ctx.State.AwakeOldMin = [int]$now; Save-SetupState $Ctx }
+    if ($now -ne 0) {
+      & $Ctx.Sys.SetAcStandby 0
+      Write-SetupLog $Ctx "keep awake: plugged-in standby timeout $now min -> never"
+    }
+    return 'on'
+  }
+  if ($Ctx.State.Awake -eq 'no') { return (Restore-KeepAwake $Ctx) }
+  return 'asked-not'
+}
+# Puts back what was found, unless the person changed it since: a timeout that is no longer
+# "never" is theirs now.
+function Restore-KeepAwake($Ctx) {
+  if ($Ctx.State.AwakeOldMin -lt 0) { return 'nothing' }
+  $now = & $Ctx.Sys.GetAcStandby
+  if ($null -ne $now -and $now -eq 0) {
+    & $Ctx.Sys.SetAcStandby ([int]$Ctx.State.AwakeOldMin)
+    Write-SetupLog $Ctx "keep awake: plugged-in standby timeout back to $($Ctx.State.AwakeOldMin) min"
+  } else { Write-SetupLog $Ctx 'keep awake: the timeout is not the one setup set, so it is left as it is' }
+  $Ctx.State.AwakeOldMin = -1
+  Save-SetupState $Ctx
+  return 'restored'
+}
+# A fresh pairing code without running setup again: what Settings > Connect a phone does with its
+# New code button (fleet-serve opens another one-time enrolment). The phone's, with its QR, or
+# this PC's own, opened in this PC's browser as setup opened the first.
+function Invoke-NewCode($Ctx) {
+  if ($Ctx.State.Phone -eq 'yes' -and $Ctx.State.ServeHost -and $Ctx.State.ServePort) {
+    $url = Get-PhoneOrigin $Ctx.State.ServeHost $Ctx.State.ServePort
+    $e = Open-Enrolment $Ctx 'phone'
+    Write-SetupLog $Ctx "new code: enrolment open for 'phone' at $url"
+    $qr = Get-PairQr $Ctx $e.Code $url
+    return @{ Result = 'done'; Mode = 'phone'; Url = $url; Code = $e.Code; Printed = $e.Printed; QrLink = $qr.Link; QrQuiet = $qr.Quiet; QrRows = $qr.Rows }
+  }
+  $url = "http://localhost:$($script:Port)"
+  $e = Open-Enrolment $Ctx 'pc'
+  Write-SetupLog $Ctx "new code: enrolment open for 'pc' at $url"
+  $link = Get-PairLink $Ctx $e.Code $url
+  & $Ctx.Sys.OpenUrl $link
+  return @{ Result = 'done'; Mode = 'local'; Url = $url; Code = $e.Code; Printed = $e.Printed; OpenLink = $link; Linked = ($link -ne $url) }
+}
+
 # fleet-serve's enrolment lasts 15 minutes (enroll_ttl 900); the wait ends a little after it.
 $script:EnrolWaitSec = 930
 
@@ -962,6 +1035,7 @@ function Invoke-Uninstall($Ctx) {
       [void]$notes.Add(("tailscale serve on {0} off: code {1}" -f $m.Ours, $r.Code))
     }
   }
+  try { [void](Restore-KeepAwake $Ctx); [void]$notes.Add('plugged-in standby timeout put back') } catch { [void]$notes.Add("standby timeout: $($_.Exception.Message)") }
   & $Ctx.Sys.Remove $Ctx.StatePath
   foreach ($n in $notes) { Write-SetupLog $Ctx "uninstall: $n" }
   return ,$notes
@@ -972,7 +1046,7 @@ function Invoke-Uninstall($Ctx) {
 # here ever needs a double quote inside an argument, so one is refused rather than escaped.
 function ConvertTo-CommandLine([string[]]$Arguments) {
   $out = foreach ($a in $Arguments) {
-    if ($a -match '"') { throw (New-SetupError "An argument with a double quote in it: $a") }
+    if ($a -match '"') { throw (New-SetupError '' '' "An argument with a double quote in it: $a") }
     if ($a -eq '' -or $a -match '[\s]') {
       # Backslashes before the closing quote are doubled, or they would escape it.
       '"' + ($a -replace '(\\+)$', '$1$1') + '"'
@@ -1071,12 +1145,34 @@ function New-RealSys {
     $arch = $env:PROCESSOR_ARCHITECTURE
     if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
     $drive = Get-PSDrive -Name ($env:LOCALAPPDATA.Substring(0, 1))
+    # Whether the PC can run a virtual machine: a hypervisor already running says yes; otherwise the
+    # firmware setting says. 'unknown' when Windows will not say.
+    $virt = 'unknown'
+    try {
+      if ((Get-CimInstance Win32_ComputerSystem).HypervisorPresent) { $virt = 'on' }
+      else {
+        $fw = (Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled
+        if ($fw -eq $true) { $virt = 'on' } elseif ($fw -eq $false) { $virt = 'off' }
+      }
+    } catch {}
     return @{
+      Virtualization = $virt
       Build = [int]$cv.CurrentBuildNumber; Arch = $arch; IsAdmin = $admin
       SignedIn = $signed; ElevatedAs = $env:USERNAME; SameUser = ($signed -eq $env:USERNAME)
       FreeBytes = [long]$drive.Free
     }
   }
+  # The plugged-in standby timeout of the active power plan, in minutes (0 is never); null if it
+  # cannot be read. powercfg prints the index in seconds as 0x..., the same in every language.
+  $sys.GetAcStandby = {
+    $r = & $sys.Exec 'powercfg.exe' @('/getacvalueindex', 'SCHEME_CURRENT', 'SUB_SLEEP', 'STANDBYIDLE') 30
+    if ($r.Code -ne 0) { return $null }
+    $m = [regex]::Matches($r.Out, '0x([0-9a-fA-F]{1,8})')
+    if (-not $m.Count) { return $null }
+    $sec = [Convert]::ToInt64($m[$m.Count - 1].Groups[1].Value, 16)
+    return [int][math]::Ceiling($sec / 60.0)
+  }.GetNewClosure()
+  $sys.SetAcStandby = { param([int]$Minutes) [void](& $sys.Exec 'powercfg.exe' @('/change', 'standby-timeout-ac', [string]$Minutes) 30) }.GetNewClosure()
   $sys.SystemDir = [Environment]::SystemDirectory
   $sys.GetTask = {
     param($name)
