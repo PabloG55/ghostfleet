@@ -101,6 +101,8 @@ const done = async (code = 0) => {
 };
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); done(1); });
 process.on('unhandledRejection', (e) => { console.error(String(e && e.stack || e)); done(1); });
+// A kill is an end like any other: the servers it started go with it.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { done(sig === 'SIGINT' ? 130 : 143); });
 
 const until = async (cond, ms = 15000, step = 100) => {
   const t0 = Date.now();
@@ -119,7 +121,9 @@ if (!fs.existsSync(path.join(ROOT, 'web', 'phone.css'))) {
   await done(1);
 }
 
-const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-boot-'));
+// RELAY_BOOT_PARENT: where the run's directory is made. The suite names a directory of its own, so
+// its leftover sweep can see a process this check leaves under it (test/helpers/leftovers.mjs).
+const D = fs.mkdtempSync(path.join(process.env.RELAY_BOOT_PARENT || os.tmpdir(), 'relay-boot-'));
 // RELAY_BOOT_KEEP=1 keeps it, with every machine's serve.log, for a run that needs reading after.
 if (process.env.RELAY_BOOT_KEEP) process.stderr.write(`keeping ${D}\n`);
 else cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
@@ -226,6 +230,26 @@ function oldTree() {
 // to fit in sun_path.
 const TMUXD = path.join(D, 't');
 fs.mkdirSync(TMUXD, { recursive: true });
+// THE CHECK OWNS WHAT IT STARTS. The phone client raises its Claude sign-in by itself on a machine
+// whose Claude has no account (every machine here: a home of its own), and that starts a pane on
+// the ghosts fleet's tmux server (`cf-ghosts`) under TMUXD, which nothing here ever named. Every
+// socket under TMUXD is killed by its path when the check ends, however it ends (this runs last:
+// the daemons are stopped first, so none can start another).
+cleanups.push(async () => {
+  let socks = [];
+  try { for (const d of fs.readdirSync(TMUXD)) for (const f of fs.readdirSync(path.join(TMUXD, d))) socks.push(path.join(TMUXD, d, f)); } catch {}
+  await Promise.all(socks.map((s) => new Promise((res) => execFile('tmux', ['-S', s, 'kill-server'], () => res()))));
+});
+// No real agent in a check: `claude` on the machines' PATH is a stub that says it is signed out (what
+// raises the sheet), draws a ready composer (what the sign-in's pane waits for) and then waits, so a leak could never be a live Claude with permissions skipped.
+const STUB = path.join(D, 'stub-bin');
+fs.mkdirSync(STUB, { recursive: true });
+const RULE = '─'.repeat(60);
+fs.writeFileSync(path.join(STUB, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn": false}'; exit 1; }
+printf '%s\\n' ' Welcome' '' '${RULE}' '❯ ' '${RULE}'
+exec sleep 3600
+`, { mode: 0o755 });
 const FLEET = { project: 'acme-api', session: 'api-fix', sid: '11111111-2222-3333-4444-555555555555' };
 async function startMachine(name, { old = false, fleet = false } = {}) {
   const M = path.join(D, name);
@@ -238,7 +262,7 @@ async function startMachine(name, { old = false, fleet = false } = {}) {
   fs.writeFileSync(SH, '#!/bin/sh\nfor a; do shift; [ "$a" = -l ] || set -- "$@" "$a"; done\nPS1=\'$ \' ENV= exec /bin/sh "$@"\n', { mode: 0o755 });
   const env = { ...process.env, HOME: path.join(M, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(M, 'serve.json'),
     GHOSTFLEET_SERVE_AUDIT: path.join(M, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
-    SHELL: SH, ENV: '', PS1: '$ ', GHOSTFLEET_SERVE_RETRY_MS: '100', TMUX_TMPDIR: TMUXD };
+    SHELL: SH, ENV: '', PS1: '$ ', GHOSTFLEET_SERVE_RETRY_MS: '100', TMUX_TMPDIR: TMUXD, PATH: `${STUB}:${process.env.PATH}` };
   for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE', 'CLAUDE_CONFIG_DIR']) delete env[k];
   let transcript = null;
   if (fleet) {
@@ -782,6 +806,16 @@ try {
   const net0 = await frameEval(() => fetch('http://127.0.0.1:9/').then(() => 'fetched', () => 'refused'));
   is('...nor the network', 'refused', net0);
 
+  // ── Claude's sign-in, raised by itself ──────────────────────────────────────────────────
+  // Every machine here has a home of its own, so its Claude (the stub) reads signed out, and the
+  // client raises its sign-in sheet before anything else, which starts the sign-in's own pane on
+  // the ghosts fleet's tmux server. That is the process this check used to leave running; it is up
+  // by now, and the sheet is put off ("Later") so the chat below is reachable.
+  const LATER = ES ? 'Más tarde' : 'Later';
+  const sheetUp = await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 15000);
+  is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, !!sheetUp);
+  await frameEval((l) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === l)?.click(); }, LATER);
+  is('...and Later puts it off', true, !!(await until(() => frameTrue((l) => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 5000)));
   // ── a session's chat: sent from the frame, answered by the machine ─────────────────────
   const turns = (text) => fs.readFileSync(acme.transcript, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } })
     .filter((r) => r.type === 'user' && String(r.message?.content || '').includes(text)).length;
