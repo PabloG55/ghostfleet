@@ -1110,6 +1110,19 @@ export async function getGhosts() {
   return get('/api/ghosts');
 }
 export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+// ── Claude on this machine: signed in or not, and a sign-in to finish (web/ui/claude-signin.jsx) ──
+// { signedIn: true|false|null, waiting }. null is unknown, which opens nothing: a daemon from before
+// the route (404), and the demo, whose fixture says it is signed in. The sign-in itself comes from
+// a fixture in the demo too, which has none: the sheet says so instead of pretending.
+export async function getClaudeAccount() {
+  if ((await ready()).mode !== 'server') return fixture('claude-account.json').catch(() => ({ signedIn: null, waiting: [] }));
+  try { return await get('/api/ghosts/claude'); }
+  catch (e) { if (e?.status === 404) return { signedIn: null, waiting: [] }; throw e; }
+}
+export async function openClaudeSignin() {
+  if ((await ready()).mode !== 'server') return fixture('claude-signin.json');
+  return ghostVerb('signin', {});
+}
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────
 // Whether the Mac can transcribe, and whether it reads replies with Kokoro. NOT Jarvis's:

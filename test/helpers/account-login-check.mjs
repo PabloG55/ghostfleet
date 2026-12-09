@@ -154,6 +154,34 @@ export async function checkAccountLogin({ home, remote, rt, T, pushed, is, read,
         && (h === home ? x.confirmed === 'passkey' && x.via === 'proxy' : x.via === 'pair' && x.origin_host === 'vm')));
     }
     is('paired pane history contains no sentinel', false, tm(remote, 'capture-pane', '-p', '-S', '-', '-t', 'api-1').includes('phone-sentinel-'));
+    // A CLAUDE WITH NO ACCOUNT IS A SIGN-IN, whichever of its screens it is on. Never run, it opens
+    // on its theme picker; signed out, at a prompt whose footer says so. Each is offered, and a
+    // start on the picker answers it (and the login method after it) with Enter, its default,
+    // rather than typing /login into a list.
+    const offered = async () => {
+      for (let i = 0; i < 40; i++) {
+        const got = (await home.auth.api(home.base, 'GET', '/api/logins')).json?.items?.find(x => x.kind === 'account' && x.session === 'api-1' && x.status === 'needs-login');
+        if (got) return got;
+        await sleep(150);
+      }
+      return null;
+    };
+    await mode('firstrun');
+    is('a never-run Claude is offered as an account sign-in', ['laptop', 'api-1'], [(await offered())?.host, (await offered())?.session]);
+    const before = await state();
+    r = await start();
+    const after = await state();
+    is('its start answers the theme picker and the login method with Enter, and reaches the code', [200, 'prompt', 2, 0, before.commands],
+      [r.status, after.mode, after.enters - before.enters, after.stray, after.commands]);
+    const firstFile = path.join(remote.fleet, 'logins', `${r.json?.id}.json`), firstRec = read(firstFile);
+    is('a first-run start records a sign-in to finish', true, /^https:\/\/claude\.com\//.test(firstRec.authorize || ''));
+    // A live sign-in for a session stands in for its need (lib/logins.mjs loginList): gone, the
+    // next screen is offered on its own.
+    fs.writeFileSync(firstFile, JSON.stringify({ ...firstRec, expires: Date.now() - 1 }));
+    await mode('loggedout');
+    is('a Claude signed out at its prompt is offered as an account sign-in', 'api-1', (await offered())?.session);
+    r = await start();
+    is('its start types /login and reaches the code', [200, 'prompt', before.commands + 1], [r.status, (await state()).mode, (await state()).commands]);
     tm(remote, 'kill-server'); currentSocket = 'cf-personal-acme-api'; fs.unlinkSync(control);
     const personalFleet = path.join(remote.home, '.claude-personal/fleet'); fs.mkdirSync(personalFleet, { recursive: true });
     fs.writeFileSync(path.join(remote.home, '.config/ghostfleet/projects'), `acme-api\t${remote.project}\twork\nacme-api\t${remote.project}\tpersonal\n`);

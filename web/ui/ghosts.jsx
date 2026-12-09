@@ -37,6 +37,7 @@ import { settleHeight } from './motion.js';
 import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
+import { claudeSignin } from './claude-signin.jsx';
 import './ghosts.css';
 
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
@@ -593,8 +594,14 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   // a ghost (session.jsx `simple`), and a square that only stops is the kind of control Pause was.
   // Stop is the ghost's own route (lib/ghosts.mjs stop-turn), so it reaches a ghost on a paired
   // machine as a ghost's Stop; Reopen is the session's, which already crosses for every project.
+  // SIGN IN TO CLAUDE: a sheet over the page (claude-signin.jsx), and only for a ghost on this
+  // machine, which is the Claude that sheet signs in. Once it is signed in the ghost starts again by
+  // itself (lib/ghosts.mjs keep), so there is no Start to press after it.
+  const signinHere = status === 'signin' && !g.host_key && !!fleet.openClaudeSignin;
+  const signIn = () => claudeSignin.open({ name: g.name });
   const turnAct = async (tool) => {
     if (busy) return;
+    if (tool === 'signin') { signIn(); return; }
     setBusy(true);
     try {
       if (tool === 'stop') await fleet.ghostVerb('stop-turn', onHost(g, { slug: g.slug }));
@@ -605,6 +612,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     finally { setBusy(false); }
   };
   const control = !card ? null
+    : signinHere ? ['signin', t('claudeSignin.btn')]
     : status === 'working' ? ['stop', t('sess.stopTurn')]
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
   const answer = async (ans) => {
@@ -693,7 +701,8 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
           <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status, g)}</span>
-            {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
+            {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined}
+                               aria-haspopup={control[0] === 'signin' ? 'dialog' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
             <span class="ghost-role muted">{g.about}</span></p>
         </div>
         {/* Nor how often it checks in or how many routines it has: a ghost sets its own, and says so
@@ -726,7 +735,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
             : status === 'signin' ? (
               <>
                 <p>{t('ghosts.signinSay', { name: g.name })}</p>
-                <p class="muted small">{t('ghosts.signinHint')}</p>
+                <p class="muted small">{signinHere ? t('claudeSignin.hint') : t('ghosts.signinHint')}</p>
               </>
             )
             : status === 'memory' ? (
@@ -735,8 +744,10 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
                 {g.waitingFor ? <p class="muted small">{locale() === 'es' ? g.waitingFor.es : g.waitingFor.en}</p> : null}
               </>
             ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
-          <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>
-            {KEPT[status]?.ship === 'starting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>
+          {/* Its one button stays where Start is: Sign in to Claude while that is what it waits for. */}
+          {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t('claudeSignin.btn')}</Btn>
+            : <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>
+              {KEPT[status]?.ship === 'starting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>}
         </div>
       )}
     </div>

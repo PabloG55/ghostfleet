@@ -1,0 +1,191 @@
+// SIGN IN TO CLAUDE, without a terminal. Every ghost runs on Claude, and a new machine's Claude has
+// no account: the first ghost said "Needs sign-in", and the only way on was /login typed into a
+// shell. This is that sign-in as three steps in a sheet, in the words of what to do:
+//   1 Open Claude — its sign-in page, which leaves this app; 2 Copy the code it shows; 3 Paste it
+//   here. The code is finished through the account sign-in's own verb (fleet_account_login_finish),
+//   so it meets the same fresh passkey it does on the Sign-ins screen, and nothing else.
+// The machine side is lib/ghosts.mjs (openSignin, claudeAccount, keep): the sign-in runs in a Claude
+// of its own, and once Claude reads signed in the keeper starts every ghost that was waiting again,
+// by itself — nobody presses Start a second time.
+//
+// RAISED TWICE, BOTH AS A SHEET: by a ghost that needs it (ghosts.jsx, its Sign in button), and once
+// by itself on a device where Claude reads NOT signed in (ClaudeSigninHost), before anything else on
+// the page. Later puts it off; the ghost goes on saying it needs a sign-in until one is done.
+// Signed in, or unknown (no daemon route, the demo), it never opens by itself.
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { useFleet } from './adapter.jsx';
+import { Btn, Modal } from './ui.jsx';
+import { Icon } from './icon.jsx';
+import { t } from './i18n.js';
+import './claude-signin.css';
+
+// ── the store: which sheet is open, if any ─────────────────────────────────────────────────────
+// open: null, or { name } (raised by that ghost) or { first: true } (raised by itself).
+const S = { open: null };
+const subs = new Set();
+const set = (o) => { Object.assign(S, o); for (const f of subs) f(); };
+export const claudeSignin = {
+  get: () => S,
+  subscribe(f) { subs.add(f); return () => { subs.delete(f); }; },
+  open(o = {}) { set({ open: { ...o } }); },
+  close() { set({ open: null }); },
+};
+function useStore() {
+  const [, bump] = useState(0);
+  useEffect(() => claudeSignin.subscribe(() => bump(n => n + 1)), []);
+  return S;
+}
+// ONCE PER DEVICE: shown by itself once, however it was closed; never again here after that.
+const OFFERED = 'gf.claudeSignin.offered';
+const offered = () => { try { return localStorage.getItem(OFFERED) === '1'; } catch { return true; } };
+const markOffered = () => { try { localStorage.setItem(OFFERED, '1'); } catch {} };
+
+// ── the numbered steps, drawn the same in the sheet and on a Sign-ins card ────────────────────
+// A step is a numbered square, a check once done; the current one is the accent, filled, and the
+// rest wait dim. Every step's body is there from the start, so nothing below moves as one
+// becomes the next.
+export function SigninSteps({ items, at, H = 'h3' }) {
+  const mark = (i) => (i < at ? 'done' : i === at ? 'now' : 'todo');
+  return (
+    <ol class="cs-steps">
+      {items.map((it, i) => (
+        <li key={i} class={mark(i)} aria-current={mark(i) === 'now' ? 'step' : undefined}>
+          <span class="cs-dot" aria-hidden="true">{mark(i) === 'done' ? <Icon name="check" /> : i + 1}</span>
+          <div class="cs-step">
+            <H>{it.title}{mark(i) === 'done' ? <span class="sr"> · {t('claudeSignin.stepDone')}</span> : null}</H>
+            {it.body}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+// Only an https page goes behind Open; anything else draws the step without its link.
+const safeUrl = (u) => (/^https:\/\//.test(String(u || '')) ? u : null);
+
+// ── the sheet ──────────────────────────────────────────────────────────────────────────────────
+// state: 'starting' (Claude coming up for the sign-in), 'code' (its page to open, the code to
+// paste), 'sending', 'checking' (the code is in; waiting for Claude to read signed in), 'done',
+// 'failed'. One primary at a time: Open until it is opened, then Finish, then Done.
+export function ClaudeSigninSheet({ name = null, onClose }) {
+  const fleet = useFleet(), input = useRef(null);
+  const [st, setSt] = useState('starting');
+  const [rec, setRec] = useState(null);
+  const [opened, setOpened] = useState(false);
+  const [typed, setTyped] = useState(false);
+  const [why, setWhy] = useState('');
+  const [already, setAlready] = useState(false);
+  const live = useRef(true);
+  useEffect(() => () => { live.current = false; if (input.current) input.current.value = ''; }, []);
+  const begin = async () => {
+    setSt('starting'); setWhy(''); setOpened(false); setTyped(false); setRec(null);
+    if (input.current) input.current.value = '';
+    try {
+      const r = await fleet.openClaudeSignin();
+      if (!live.current) return;
+      if (r && r.signedIn) { setAlready(true); setSt('done'); return; }
+      if (!r || !safeUrl(r.url) || !r.id) throw new Error('no sign-in');
+      setRec(r); setSt('code');
+    } catch { if (live.current) { setWhy(t('claudeSignin.failedOpen')); setSt('failed'); } }
+  };
+  useEffect(() => { begin(); }, []);
+  // Signed in as Claude itself says (true, false, or null where nothing here can say). An accepted
+  // code is read again for a while, since Claude exchanges it after it is typed; a refused one is
+  // read once, for the finish that landed as its pane was ended, and says so at once otherwise.
+  const confirm = async (tries) => {
+    let a = null;
+    for (let i = 0; i < tries && live.current; i++) {
+      if (i) await new Promise(res => setTimeout(res, 1500));
+      try { a = await fleet.claudeAccount(); } catch { a = null; }
+      if (a && a.signedIn === true) return true;
+      if (a && a.signedIn == null) return null;
+    }
+    return false;
+  };
+  const finish = async (e) => {
+    e.preventDefault();
+    // The DOM alone owns a pasted code. Read and cleared BEFORE the first await: no state, history
+    // entry, error, toast or log may ever receive it (sign-ins.jsx SignInCard, the same rule).
+    let secret = input.current?.value || '';
+    if (input.current) input.current.value = '';
+    setTyped(false);
+    if (!secret.trim() || !rec) return;
+    setSt('sending');
+    let ok = false;
+    try { ok = (await fleet.finishAccountLogin(rec.project, rec.id, secret.trim())).ok === true; }
+    catch { ok = false; }
+    finally { secret = ''; }
+    if (!live.current) return;
+    setSt('checking');
+    const signed = await confirm(ok ? 20 : 1);
+    if (!live.current) return;
+    if (signed === true || (signed === null && ok)) { setSt('done'); return; }
+    setWhy(ok ? t('claudeSignin.failedCheck') : t('claudeSignin.failedCode'));
+    setSt('failed');
+  };
+  const done = st === 'done';
+  const at = done ? 3 : st === 'checking' || st === 'sending' ? 2 : st === 'code' && (opened || typed) ? 2 : 0;
+  const url = rec && safeUrl(rec.url);
+  const status = st === 'starting' ? t('claudeSignin.starting')
+    : st === 'sending' || st === 'checking' ? t('claudeSignin.checking')
+    : done ? (already ? t('claudeSignin.already') : name ? t('claudeSignin.doneGhost', { name }) : t('claudeSignin.doneAll'))
+    : st === 'failed' ? why : '';
+  const items = [
+    { title: t('claudeSignin.step1'), body: <>
+      <p class="muted">{t('claudeSignin.step1Say')}</p>
+      <div class="cs-act">
+        {url && !done ? (
+          <a class={`btn${at === 0 ? ' primary' : ''}`} href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+             onClick={() => setOpened(true)} onAuxClick={() => setOpened(true)}>{opened ? t('claudeSignin.openAgain') : t('claudeSignin.open')}</a>
+        ) : <button type="button" class={`btn${at === 0 && !done ? ' primary' : ''}`} disabled>{t('claudeSignin.open')}</button>}
+      </div>
+    </> },
+    { title: t('claudeSignin.step2'), body: <p class="muted">{t('claudeSignin.step2Say')}</p> },
+    { title: t('claudeSignin.step3'), body: (
+      <form class="cs-act cs-paste" onSubmit={finish}>
+        <input ref={input} type="password" class="mono" aria-label={t('claudeSignin.code')} placeholder={t('claudeSignin.code')}
+               autoComplete="off" autoCapitalize="off" autoCorrect="off" spellcheck={false} enterkeyhint="go"
+               disabled={st !== 'code'} onInput={(e) => setTyped(!!e.currentTarget.value)} />
+        <Btn kind={at === 2 && st === 'code' ? 'primary' : ''} type="submit" disabled={st !== 'code' || !typed}
+             aria-busy={st === 'sending' ? 'true' : undefined}>{t('claudeSignin.finish')}</Btn>
+      </form>
+    ) },
+  ];
+  return (
+    <Modal sheet title={t('claudeSignin.title')} onClose={onClose}>
+      <div class="modal-body cs">
+        <p>{name ? t('claudeSignin.leadGhost', { name }) : t('claudeSignin.leadFirst')}</p>
+        <p class="muted small">{t('claudeSignin.plan')}</p>
+        <SigninSteps items={items} at={at} />
+        <p class={`cs-status${st === 'failed' ? ' err' : done ? ' cs-ok' : ' muted'}`} role="status" aria-live="polite">
+          {st === 'starting' || st === 'checking' || st === 'sending' ? <span class="cs-wait" aria-hidden="true"><i /></span> : null}{status}
+        </p>
+        <footer>
+          {done ? <Btn kind="primary" onClick={onClose}>{t('claudeSignin.doneBtn')}</Btn> : <>
+            <Btn onClick={onClose}>{t('claudeSignin.later')}</Btn>
+            {st === 'failed' ? <Btn kind="primary" onClick={begin}>{t('claudeSignin.again')}</Btn> : null}
+          </>}
+        </footer>
+      </div>
+    </Modal>
+  );
+}
+
+// ── mounted once at the app's root (app.jsx): the sheet, and the first open ────────────────────
+// Only an adapter that can say whether Claude is signed in has this (the solo app's); the Team's
+// first run does its own.
+export function ClaudeSigninHost() {
+  const fleet = useFleet(), s = useStore();
+  useEffect(() => {
+    if (!fleet.claudeAccount || offered()) return undefined;
+    let on = true;
+    fleet.claudeAccount().then((a) => {
+      if (!on || !a || a.signedIn !== false || offered() || S.open) return;
+      markOffered();
+      claudeSignin.open({ first: true });
+    }).catch(() => {});
+    return () => { on = false; };
+  }, []);
+  if (!s.open || !fleet.openClaudeSignin) return null;
+  return <ClaudeSigninSheet name={s.open.name || null} onClose={() => claudeSignin.close()} />;
+}

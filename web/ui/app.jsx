@@ -26,6 +26,7 @@ import { FleetMap } from './map.jsx';
 import { Activity, Settings } from './views.jsx';
 import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
+import { ClaudeSigninHost } from './claude-signin.jsx';
 import { ModeChooser, useUiMode, resetUiMode } from './mode.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
@@ -175,7 +176,9 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // Not read yet: the ground the gate stood on, for the moment it takes, rather than the whole
   // fleet drawn and then taken away again from someone who chose Ghosts.
   if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
-  if (ui.mode === null) return <ModeChooser name={name} sub={sub} fleet={fleet} />;
+  // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
+  // first question a new install asks, as over every page after it.
+  if (ui.mode === null) return <><ModeChooser name={name} sub={sub} fleet={fleet} /><ClaudeSigninHost /></>;
   const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
@@ -223,6 +226,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            listNote={frame.listNote}
            banner={frame.banner}
            after={<>
+             <ClaudeSigninHost />
              {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
                ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={tasked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />

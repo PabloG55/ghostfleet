@@ -99,6 +99,18 @@ while :; do
   fi
 done
 `, { mode: 0o755 });
+// CLAUDE'S OWN WORD ON ITS ACCOUNT (lib/ghosts.mjs claudeAccount): `claude auth status --json`,
+// answered from a file a row writes, signed out until it does, as a Claude with no account answers
+// it (2.1.336: loggedIn false, exit 1). Every question is written down with the config dir it was
+// asked about and whether it could update itself, which it must never be let do.
+const ACCOUNT = path.join(tmp, 'account.json'), ASKED = path.join(tmp, 'asked');
+fs.writeFileSync(path.join(RT, 'bin/claude'), `#!/bin/sh
+printf '%s %s %s\\n' "$*" "\${CLAUDE_CONFIG_DIR:-none}" "\${DISABLE_AUTOUPDATER:-unset}" >> '${ASKED}'
+[ "$1 $2 $3" = "auth status --json" ] || exit 2
+if [ -f '${ACCOUNT}' ]; then cat '${ACCOUNT}'; grep -q '"loggedIn": true' '${ACCOUNT}' && exit 0; exit 1; fi
+printf '%s\\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'
+exit 1
+`, { mode: 0o755 });
 const setMemory = (name) => { fs.rmSync(MEM, { recursive: true, force: true }); fs.cpSync(path.join(FIX, name), MEM, { recursive: true }); };
 setMemory('linux-host');
 
@@ -411,7 +423,84 @@ try {
   fs.rmSync(path.join(FLEET, `${SOCK}.ash-wren.stopped`), { force: true });
   is('a ghost found running signed out, started some other way, is read once and written down', [{ slug: 'ash-wren', signin: 'Claude account sign-in' }], await keep3(5));
   is('...and not read as one more time after that', [], await keep3(5));
-  for (const g of ['ash-wren', 'moss-kite']) mode(g, null);
+
+  // ── SIGNED IN FROM THE SHEET: every ghost waiting on it starts again by itself ──
+  // The sign-in is done in a pane of its own (lib/ghosts.mjs SIGNIN_PANE), never a ghost's, so no
+  // ghost's pane changes when it lands: what changes is Claude's own answer about its account. A
+  // ghost on the picker (moss-kite) and one at a signed-out prompt (ash-wren) are each started again
+  // on their own conversation, with no Start pressed, and what moss-kite was made to help with,
+  // held while it could not be said, is said then. The sheet's pane goes once nobody is typing in it.
+  // A ghost made through its introduction, where Claude never ran: the last answer starts it, and
+  // what it was told to help with is its first message — not typed into a picker, held instead.
+  const toldAt = [];
+  const sdeps = { assertion: () => ({ ok: true }), send: async (tt, slug) => { toldAt.push(slug); return { ok: true }; } };
+  const intro = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps: sdeps });
+  const owl = (await intro({ new: true })).json?.ghost?.slug;
+  mode(owl, 'firstrun');
+  await intro({ slug: owl, answer: { step: 'name', name: 'Reed Owl' } });
+  await intro({ slug: owl, answer: { step: 'color', color: 'teal' } });
+  const owlLast = await intro({ slug: owl, answer: { step: 'role', role: 'Waters the plants' } });
+  is('a ghost introduced where Claude never ran holds what it was told to help with, and types none of it into the picker',
+     [200, FIRST, true, []], [owlLast.status, meta(owl)?.signin?.why, meta(owl)?.signin?.role, toldAt]);
+  // WHAT THE SHEET IS HANDED. Its first read says who waits; its sign-in is started in the sign-in's
+  // own pane, here a signed-out Claude at its prompt (account-login-stub), and comes back as the page
+  // to open and the record its code is finished against. Signed in, it opens nothing and types nothing.
+  {
+    const out = (account, paneUp) => ({ account: async () => ({ signedIn: account }), signinPane: paneUp });
+    const viewed = await G.route({ method: 'GET', p: '/api/ghosts/claude', deps: out(false) });
+    is('the sheet reads Claude signed out, and every ghost waiting on it',
+       [200, false, [...['ash-wren', 'moss-kite', 'pale-finch', owl].sort()]], [viewed.status, viewed.json?.signedIn, (viewed.json?.waiting || []).map(w => w.slug).sort()]);
+    const control = path.join(tmp, 'signin-stub-port');
+    spawnSync('tmux', ['-u', '-L', SOCK, 'new-session', '-d', '-s', G.SIGNIN_PANE, '-x', '120', '-y', '36', process.execPath,
+      fileURLToPath(new URL('./account-login-stub.mjs', import.meta.url)), control, 'f'.repeat(64)], { timeout: 10000 });
+    for (let i = 0; i < 100 && !fs.existsSync(control); i++) await sleep(50);
+    const stub = async (q = '') => JSON.parse(execFileSync('curl', ['-s', `http://127.0.0.1:${fs.readFileSync(control, 'utf8')}/${q}`], { encoding: 'utf8' }));
+    await stub('mode?value=loggedout'); await sleep(100);
+    let ups = 0;
+    const opened = await G.route({ method: 'POST', p: '/api/ghosts/signin', body: {}, deps: out(false, async () => { ups++; return { ok: true }; }) });
+    const rec = opened.json?.id ? JSON.parse(fs.readFileSync(path.join(t.cfg, 'fleet', 'logins', `${opened.json.id}.json`), 'utf8')) : null;
+    is('...its sign-in is started in the sign-in\'s own pane, and hands back Claude\'s page and the record to finish',
+       [200, false, true, t.name, G.SIGNIN_PANE, true, 1, 1],
+       [opened.status, opened.json?.signedIn, /^https:\/\/claude\.com\/cai\/oauth\/authorize\?/.test(opened.json?.url || ''), opened.json?.project,
+        opened.json?.session, rec?.authorize === opened.json?.url, ups, (await stub()).commands]);
+    const again = await G.route({ method: 'POST', p: '/api/ghosts/signin', body: {}, deps: out(true, async () => { ups++; return { ok: true }; }) });
+    is('...and signed in, it says so, with no pane opened and nothing typed', [200, true, 1, 1], [again.status, again.json?.signedIn, ups, (await stub()).commands]);
+    spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', G.SIGNIN_PANE], { timeout: 10000 });
+  }
+  const askedOf = () => { try { return fs.readFileSync(ASKED, 'utf8').trim().split('\n'); } catch { return []; } };
+  const heard = [];
+  const keepIn = (dt = 0) => { clock += dt; return G.keep({ now: () => clock, audit: (r) => audit.push({ ...r, at: clock }),
+    account: (tt) => G.claudeAccount(tt, { fresh: true }), say: async (tt, slug) => { heard.push(slug); return { code: 0 }; } }); };
+  const settle = () => sleep(1700);   // past claudeAccount's own keep of a fresh answer
+  const byName = (out) => [...out].sort((a, b) => a.slug.localeCompare(b.slug));
+  spawnSync('tmux', ['-u', '-L', SOCK, 'new-session', '-d', '-s', G.SIGNIN_PANE, 'sleep', '300'], { timeout: 10000 });
+  const waiting = ['ash-wren', 'moss-kite', 'pale-finch', owl].sort();
+  const was = Object.fromEntries(waiting.map(g => [g, startsOf(g).length]));
+  await settle();
+  is('while Claude says it is signed out, nobody waiting is started, and the sign-in\'s pane stays', [[], 0, 0, true],
+     [await keepIn(700), waiting.filter(g => startsOf(g).length > was[g]).length, heard.length, sessions().includes(G.SIGNIN_PANE)]);
+  is('...Claude was asked about the ghosts\' account, never let update itself', `auth status --json ${t.cfg} 1`, askedOf().at(-1));
+  for (const g of waiting) mode(g, null);   // what a Claude with an account draws
+  fs.writeFileSync(ACCOUNT, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
+  const mark = path.join(FLEET, `${SOCK}.${G.SIGNIN_PANE}.account-private`);
+  fs.writeFileSync(mark, '');
+  await settle();
+  // The four waiting: one on the picker, one at a signed-out prompt, one dead with its held pane
+  // asking (pale-finch, above), and the one just introduced.
+  const ticks = [];
+  for (let i = 0; i < waiting.length; i++) ticks.push((await keepIn(5)).map(x => x.slug));
+  is('signed in, each ghost waiting is started again by itself, one a tick', waiting.map(g => [g]), [...ticks].sort());
+  is('...each on its own conversation, once', waiting.map(() => ['resume']), waiting.map(g => startsOf(g).slice(was[g])));
+  is('...none waits on a sign-in any more, and all are up', waiting.map(() => [null, true]),
+     waiting.map(g => [meta(g)?.signin ?? null, sessions().includes(g)]));
+  is('...what the introduced one was told to help with is said to it, once, and nothing to the rest', [owl], heard);
+  is('...audited as signed in and started again', waiting.length,
+     audit.filter(r => r.verb === 'ghost_signin' && r.ok && /started again on its own conversation/.test(r.output || '')).length);
+  is('...the sign-in\'s pane stays while a code is being typed into it', true, sessions().includes(G.SIGNIN_PANE));
+  fs.rmSync(mark, { force: true });
+  is('...and goes once nobody is, with nothing more started', [[], false], [await keepIn(5), sessions().includes(G.SIGNIN_PANE)]);
+  is('...nor anything after that', [], await keepIn(600));
+  fs.rmSync(ACCOUNT, { force: true });
   process.env.CLAUDE_FLEET_START_TIMEOUT = '20';
 
   // ── ONE SLOW START HOLDS UP NOBODY ──
