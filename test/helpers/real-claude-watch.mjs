@@ -58,15 +58,41 @@ export function scan() {
   }
   for (const pid of verdicts.keys()) if (!rows.has(pid)) verdicts.delete(pid);
   const hits = [];
+  // AN OPTED-IN START COVERS WHAT IT STARTS. `claude plugin test` is a launcher named `claude`
+  // that runs one `claude.exe` worker per test file; the launcher carries the mark and the workers
+  // do not, and a start caught mid-exec has no readable environment at all. So a pid is exempt if
+  // it carries the mark or an ancestor named like a claude does. Only ancestors named `claude…`
+  // are read, so the cost stays at one read per new pid; each pid's mark is read once.
+  const MARK = /(^|\s)GF_REAL_CLAUDE_OK=1(\s|$)/;
+  const marks = scan.marks || (scan.marks = new Map());
+  for (const pid of marks.keys()) if (!rows.has(pid)) marks.delete(pid);
+  const markOf = (pid) => { if (!marks.has(pid)) marks.set(pid, MARK.test(envOf(pid))); return marks.get(pid); };
+  const exempt = (pid) => {
+    if (markOf(pid)) return true;
+    for (let p = rows.get(pid)?.ppid, i = 0; p > 1 && p !== Number(suite) && i < 10; p = rows.get(p)?.ppid, i++) {
+      if (rows.has(p) && markOf(p)) return true;
+    }
+    return false;
+  };
+  const verdictOf = (pid) => {
+    let v = verdicts.get(pid);
+    if (v) return v;
+    const r = rows.get(pid);
+    const e = envOf(pid);
+    const under = (() => { for (let p = pid, i = 0; p > 1 && i < 64; p = rows.get(p)?.ppid, i++) if (p === Number(suite)) return true; return false; })();
+    v = { mine: !exempt(pid) && (under || e.includes(run)), cmd: e.slice(0, 160) || r.comm };
+    verdicts.set(pid, v);
+    return v;
+  };
   for (const r of rows.values()) {
     if (r.pid === process.pid || !isRealExe(r.pid, r.comm)) continue;
-    let v = verdicts.get(r.pid);
-    if (!v) {
-      const under = (() => { for (let p = r.pid, i = 0; p > 1 && i < 64; p = rows.get(p)?.ppid, i++) if (p === Number(suite)) return true; return false; })();
-      if (under) v = { mine: true, cmd: sh('ps', ['-ww', '-p', String(r.pid), '-o', 'command=']).trim().slice(0, 160) || r.comm };
-      else { const e = envOf(r.pid); v = { mine: e.includes(run), cmd: e.slice(0, 160) || r.comm }; }
-      verdicts.set(r.pid, v);
-    }
+    // A ZOMBIE HAS NO ENVIRONMENT. macOS prints one as `(claude.exe)` and `ps -E` shows it nothing,
+    // and most of what matters here is quick: `claude auth status` is a zombie by the next sample.
+    // So its owner is read from its parent chain instead, which is alive and has one: it is this
+    // run's when the suite is above it, and an opted-in start's when a parent carries the mark —
+    // which is why run.sh starts those through a shell that has it (real_claude), not as a bare
+    // `VAR=1 claude` whose mark only the child would hold.
+    const v = verdictOf(r.pid);
     if (v.mine) hits.push(`${r.pid} ${v.cmd.replace(run, '<run>')}`);
   }
   return hits;

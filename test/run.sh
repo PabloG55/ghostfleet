@@ -470,24 +470,58 @@ CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
 # Claude installed the same question reached the real one, which answered "not signed in" in each
 # check's fresh HOME: the sheet rose over every browser check (42 reds in 9 groups), and its
 # sign-in path started a real `claude --dangerously-skip-permissions` from a scrubbed environment,
-# which has auto-updated the shared binary under a live fleet. So this run puts a `claude` of its
-# own first on PATH that is exactly what CI has: it prints nothing and exits 127, "command not
-# found", which claudeAccount() reads as {signedIn: null} the way it reads ENOENT. A group that
-# needs a claude puts its own stub first, in front of this one, as the groups always did.
-#   And a wall is a promise, so the real one is resolved BEFORE the stand-in goes on PATH and
-# watched for by path (test/helpers/real-claude-watch.mjs); the row at the end of the suite fails
-# when any process of this run was it. DISABLE_AUTOUPDATER stays on as the second wall.
-#   SUITE_KEEP_REAL_CLAUDE=1 leaves the stand-in off, which is how that row is watched going red.
+# which has auto-updated the shared binary under a live fleet.
+#   CI'S ANSWER IS "ABSENT", NOT "EXITS 127". A first version put an exit-127 `claude` first on
+# PATH; that made `command -v claude` succeed, so every group gated on it (the installer's first
+# screen, the model fixture, the wake bench, `claude plugin test`) stopped skipping and ran
+# against a script that exits 127 — 19 reds on a runner that has no claude at all. So each PATH
+# directory that holds a `claude` is replaced, in place and in order, by a directory of this
+# run's own holding a symlink to every OTHER entry of it: `command -v claude` fails exactly as
+# on CI, and every other tool in that directory stays reachable. A group that needs a claude puts
+# its own stub first, in front of this, as the groups always did.
+#   THE GROUPS THAT DELIBERATELY DRIVE THE REAL BINARY OPT IN. The model fixture, the wake bench
+# and `claude plugin test` are developer-machine checks that skip on CI. They get the binary the
+# machine has by its own path ($REAL_CLAUDE, resolved before any of this), and mark what they
+# start with GF_REAL_CLAUDE_OK=1 in its environment, which the watcher reads and exempts. Only a
+# start that carries the mark is exempt: anything else that reaches the real binary is the red
+# row at the end. Where no claude is installed they skip as before.
+#   And a wall is a promise, so the real one is watched for by path
+# (test/helpers/real-claude-watch.mjs); the row at the end of the suite fails when any process of
+# this run was it without the mark. DISABLE_AUTOUPDATER stays on as the second wall.
+#   SUITE_KEEP_REAL_CLAUDE=1 leaves the PATH alone, which is how that row is watched going red.
 REAL_CLAUDE="$(command -v claude 2>/dev/null || true)"
-[ -n "$REAL_CLAUDE" ] && command -v node >/dev/null 2>&1 && REAL_CLAUDE="$(node -p 'require("fs").realpathSync(process.argv[1])' "$REAL_CLAUDE" 2>/dev/null || printf '%s' "$REAL_CLAUDE")"
-mkdir -p "$TMUX_TMPDIR/no-claude"
-printf '#!/bin/sh\nexit 127\n' > "$TMUX_TMPDIR/no-claude/claude"; chmod +x "$TMUX_TMPDIR/no-claude/claude"
-if [ "${SUITE_KEEP_REAL_CLAUDE:-}" != 1 ]; then PATH="$TMUX_TMPDIR/no-claude:$PATH"; export PATH; fi
+case "$REAL_CLAUDE" in /*) ;; *) REAL_CLAUDE="" ;; esac     # an alias or function is not a binary
+REAL_CLAUDE_EXE="$REAL_CLAUDE"
+[ -n "$REAL_CLAUDE" ] && command -v node >/dev/null 2>&1 && REAL_CLAUDE_EXE="$(node -p 'require("fs").realpathSync(process.argv[1])' "$REAL_CLAUDE" 2>/dev/null || printf '%s' "$REAL_CLAUDE")"
+# The real binary under its own name in a directory of its own, for the one helper that finds
+# `claude` by PATH (the model fixture drives bin/claude-here, which execs `claude`).
+# real_claude runs it as the CHILD OF A SHELL THAT CARRIES THE MARK (the trailing `exit` stops bash
+# from exec-ing the command in place): a quick start is a zombie the next moment, with no
+# environment of its own, and the watcher reads whose it was from the parent that is still there.
+real_claude() { GF_REAL_CLAUDE_OK=1 bash -c '"$@"; exit $?' _ "$REAL_CLAUDE" "$@"; }
+REAL_CLAUDE_DIR="$TMUX_TMPDIR/real-claude-bin"
+[ -n "$REAL_CLAUDE" ] && { mkdir -p "$REAL_CLAUDE_DIR"; ln -s "$REAL_CLAUDE" "$REAL_CLAUDE_DIR/claude"; }
+if [ "${SUITE_KEEP_REAL_CLAUDE:-}" != 1 ] && [ -n "$REAL_CLAUDE" ]; then
+  cf_new=""; cf_n=0; cf_ifs="$IFS"; IFS=:
+  for cf_d in $PATH; do
+    if [ -n "$cf_d" ] && [ -d "$cf_d" ] && { [ -e "$cf_d/claude" ] || [ -L "$cf_d/claude" ]; }; then
+      cf_n=$((cf_n+1)); cf_sd="$TMUX_TMPDIR/shadow/$cf_n"; mkdir -p "$cf_sd"
+      for cf_e in "$cf_d"/* "$cf_d"/.[!.]*; do
+        [ -e "$cf_e" ] || [ -L "$cf_e" ] || continue
+        [ "${cf_e##*/}" = claude ] && continue
+        ln -s "$cf_e" "$cf_sd/${cf_e##*/}"
+      done
+      cf_d="$cf_sd"
+    fi
+    cf_new="${cf_new:+$cf_new:}$cf_d"
+  done
+  IFS="$cf_ifs"; PATH="$cf_new"; export PATH
+fi
 DISABLE_AUTOUPDATER=1; export DISABLE_AUTOUPDATER
 RC_SEEN="$TMUX_TMPDIR/real-claude.seen"; : > "$RC_SEEN"
 RC_WATCH=""
 if [ -n "$REAL_CLAUDE" ] && command -v node >/dev/null 2>&1 && [ -f "$ROOT/test/helpers/real-claude-watch.mjs" ]; then
-  node "$ROOT/test/helpers/real-claude-watch.mjs" watch "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE" "$RC_SEEN" >/dev/null 2>&1 &
+  node "$ROOT/test/helpers/real-claude-watch.mjs" watch "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE_EXE" "$RC_SEEN" >/dev/null 2>&1 &
   RC_WATCH=$!
 fi
 
@@ -6981,9 +7015,10 @@ STUB
      "$(grep -cE '^for d in .* mods \.claude-plugin; do' "$ROOT/bin/cf-sync" || true)"
 
   # The mod's own harness and the engine's validator, where there is an engine to ask.
-  if command -v claude >/dev/null 2>&1 && grep -qE '^  test ' <<< "$(claude plugin --help 2>/dev/null)"; then
-    eng() { if [ -n "$SUITE_CLAUDE_CONFIG_DIR" ]; then HOME="$SUITE_HOME" CLAUDE_CONFIG_DIR="$SUITE_CLAUDE_CONFIG_DIR" claude "$@"
-            else HOME="$SUITE_HOME" claude "$@"; fi; }
+  # (An opted-in start of the real binary: $REAL_CLAUDE by path, through real_claude.)
+  eng() { if [ -n "$SUITE_CLAUDE_CONFIG_DIR" ]; then HOME="$SUITE_HOME" CLAUDE_CONFIG_DIR="$SUITE_CLAUDE_CONFIG_DIR" real_claude "$@"
+          else HOME="$SUITE_HOME" real_claude "$@"; fi; }
+  if [ -n "$REAL_CLAUDE" ] && grep -qE '^  test ' <<< "$(eng plugin --help 2>/dev/null)"; then
     is "mod: claude plugin validate passes" "1" "$(eng plugin validate "$ROOT/mods/ghostfleet" 2>&1 | grep -c 'Validation passed' || true)"
     mdt="$(eng plugin test "$ROOT/mods/ghostfleet" 2>&1)"
     # The engine can have mods switched off for the whole process (a rollout switch it
@@ -29222,7 +29257,7 @@ fi
 #   It needs a real agent binary, so it skips where there is none. A green CI leg is not
 # evidence this ran.
 group "how long a wake actually takes"
-if command -v claude >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+if [ -n "$REAL_CLAUDE" ] && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   BN="$(mktemp -d "$TEST_RUNS.$$.bench.XXXXXX")"
   mkdir -p "$BN/cfg" "$BN/wt"
   BSID="$(node -e 'process.stdout.write(require("crypto").randomUUID())')"
@@ -29238,7 +29273,7 @@ if command -v claude >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && comma
   tmux -L cf-toolbox kill-server 2>/dev/null
   BT0="$(node -e 'process.stdout.write(String(Date.now()))')"
   tmux -L cf-toolbox new-session -d -s toolbox -x 200 -y 50 -c "$BN/wt" \
-    "CLAUDE_CONFIG_DIR=$BN/cfg claude --resume $BSID" 2>/dev/null
+    "GF_REAL_CLAUDE_OK=1 bash -c 'CLAUDE_CONFIG_DIR=$BN/cfg \"$REAL_CLAUDE\" --resume $BSID; exit'" 2>/dev/null
   BREADY=no
   for _ in $(seq 1 120); do
     if tmux -L cf-toolbox capture-pane -p -t toolbox 2>/dev/null > "$BN/pane"; then
@@ -31421,7 +31456,12 @@ done
 # rather than left to be discovered.
 group "a scripted model drives a real session"
 MFX="$(mktemp -d "$TEST_RUNS.$$.mfx.XXXXXX")"
-node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
+# The one group that finds `claude` by PATH: it is given the machine's own, marked as opted in.
+if [ -n "$REAL_CLAUDE" ]; then
+  GF_REAL_CLAUDE_OK=1 PATH="$REAL_CLAUDE_DIR:$PATH" node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
+else
+  node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
+fi
 mfxrc=$?
 if grep -q '^#SKIP' "$MFX/out" 2>/dev/null; then
   skip "a scripted model drives a real session" \
@@ -39223,7 +39263,7 @@ if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1;
 fi
 # THE REAL claude WAS NOT REACHED (§0). One more look, then the watcher is ended by its pid.
 if [ -n "${RC_WATCH:-}" ]; then
-  node "$ROOT/test/helpers/real-claude-watch.mjs" scan "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE" >> "$RC_SEEN" 2>/dev/null
+  node "$ROOT/test/helpers/real-claude-watch.mjs" scan "$TMUX_TMPDIR" "$$" "$REAL_CLAUDE_EXE" >> "$RC_SEEN" 2>/dev/null
   kill "$RC_WATCH" 2>/dev/null
   if [ -s "$RC_SEEN" ]; then
     FAIL=$((FAIL+1))
