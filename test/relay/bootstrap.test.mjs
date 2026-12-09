@@ -12,65 +12,122 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const { FAIL, W, ago } = await import('../../web/relay/src/words.js');
+const { FAIL, W, ago, TABLES, setLanguage, language } = await import('../../web/relay/src/words.js');
 
-// ── §11, word for word ──────────────────────────────────────────────────────────────────────
+// ── §11, word for word, in both languages ───────────────────────────────────────────────────
 // The table is parsed out of docs/relay.md, so a change to either side is a red row here: the
 // words are the design (words.js says why), and a paraphrase on the phone is a second design.
+// Three columns: the row's name (English, the key), what the phone says in English, in Spanish.
 function table() {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'relay.md'), 'utf8');
   const at = doc.indexOf('## 11. Failure modes, in the words the person sees');
   assert.ok(at >= 0, 'relay.md has §11');
   const rows = new Map();
   for (const line of doc.slice(at).split('\n').slice(0, 40)) {
-    const m = line.match(/^\| (.+?) \| (.+) \|$/);
-    if (m && !/^-+$/.test(m[1]) && m[1] !== 'what happened') rows.set(m[1], m[2]);
+    const m = line.match(/^\| (.+?) \| (.+) \| (.+) \|$/);
+    if (m && !/^-+$/.test(m[1]) && m[1] !== 'what happened') rows.set(m[1], { en: m[2], es: m[3] });
     if (line.startsWith('The relay\'s own answers')) break;
   }
   return rows;
 }
-// What the phone draws, written back as the table writes it: the bold sentence, then the rest,
-// with the command in backticks.
-const md = (f) => `**${f.title}** ${f.text}${f.code ? `\`${f.code}\`${f.after}` : ''}`;
+// What the phone draws, written back as the table writes it: the bold sentence, then the rest.
+const md = (f) => `**${f.title}** ${f.text}`;
 const threeHoursAgo = new Date(Date.now() - 3 * 3600e3).toISOString();
+const SAYS = {
+  en: { then: 'Then the stored answer:', or: 'Or', never: 'Never twice.', today: ', as today.', addr: 'The address, then' },
+  es: { then: 'Luego la respuesta guardada:', or: 'O bien:', never: 'Nunca dos veces.', today: ', como siempre.', addr: 'La dirección, y luego' },
+};
 
-test('§11: every phone row the bootstrap says is the table\'s, word for word', () => {
-  const rows = table();
-  const said = {
-    'the machine is not connected to the relay': md(FAIL.offline('vm', threeHoursAgo)),
-    'the relay cannot be reached': md(FAIL.relay_down('vm')),
-    'the machine that answered does not hold the pinned key': md(FAIL.wrong_key('vm')),
-    'the machine does not know this phone': md(FAIL.forgotten('vm')),
-    'the QR\'s code was used or has expired': md(FAIL.code_spent('vm')),
-    'the relay refused because of a limit': md(FAIL.busy('vm')),
-    'the machine used up its monthly transfer': md(FAIL.allowance('vm')),
-    'the app\'s storage on this phone was cleared': md(FAIL.none('vm')),
-    'the machine\'s ghostfleet is too old for this app': md(FAIL.too_old('vm')),
-    '15 minutes without a request': `${W.unlock('Face ID')}, as today.`,
-    // The bridge's rows (2c): the page asks on the frame's behalf, and these are its sheets.
-    'the connection dropped after a change was sent and before its answer came':
-      `${md(FAIL.checking('vm'))} Then the stored answer: ${md(FAIL.ran_once('vm'))} Or ${md(FAIL.not_run('vm'))} Never twice.`,
-    'a machine\'s page opened a ninth stream': md(FAIL.streams('vm')),
-    'a stream sent 1 MB more than the page read': md(FAIL.slow('vm')),
-    'a destructive verb, when the tap on vm\'s page does not carry over to the bootstrap': `${W.confirmWhy('vm', 'Face ID')} **${W.confirm('Face ID')}**`,
-    'vm\'s page asked to open a link': `**${W.openLink.title}** ${W.openLink.why('vm')} The address, then ${W.openLink.go} or ${W.cancel}.`,
-  };
-  for (const [row, words] of Object.entries(said)) {
-    assert.ok(rows.has(row), `§11 still has the row "${row}"`);
-    assert.equal(words, rows.get(row), row);
-  }
-  // Every phone row is the bootstrap's now: a row added to §11 is a red here until it is said.
-  const left = [...rows.keys()].filter((r) => !(r in said));
-  assert.deepEqual(left, []);
+for (const lang of ['en', 'es']) {
+  test(`§11 (${lang}): every phone row the bootstrap says is the table's, word for word`, () => {
+    setLanguage(lang);
+    try {
+      const rows = table();
+      const x = SAYS[lang];
+      const said = {
+        'the machine is not connected to the relay': md(FAIL.offline('vm', threeHoursAgo)),
+        'the relay cannot be reached': md(FAIL.relay_down('vm')),
+        'the machine that answered does not hold the pinned key': md(FAIL.wrong_key('vm')),
+        'the machine does not know this phone': md(FAIL.forgotten('vm')),
+        'the QR\'s code was used or has expired': md(FAIL.code_spent('vm')),
+        'the relay refused because of a limit': md(FAIL.busy('vm')),
+        'the machine used up its monthly transfer': md(FAIL.allowance('vm')),
+        'the app\'s storage on this phone was cleared': md(FAIL.none('vm')),
+        'the machine\'s ghostfleet is too old for this app': md(FAIL.too_old('vm')),
+        '15 minutes without a request': `${W.unlock('Face ID')}${x.today.replace(/^, /, ', ')}`,
+        // The bridge's rows (2c): the page asks on the frame's behalf, and these are its sheets.
+        'the connection dropped after a change was sent and before its answer came':
+          `${md(FAIL.checking('vm'))} ${x.then} ${md(FAIL.ran_once('vm'))} ${x.or} ${md(FAIL.not_run('vm'))} ${x.never}`,
+        'a machine\'s page opened a ninth stream': md(FAIL.streams('vm')),
+        'a stream sent 1 MB more than the page read': md(FAIL.slow('vm')),
+        'a destructive verb, when the tap on vm\'s page does not carry over to the bootstrap': `${W.confirmWhy('vm', 'Face ID')} **${W.confirm('Face ID')}**`,
+        'vm\'s page asked to open a link': `**${W.openLink.title}** ${W.openLink.why('vm')} ${x.addr} ${W.openLink.go}${lang === 'es' ? ' o ' : ' or '}${W.cancel}.`,
+      };
+      for (const [row, words] of Object.entries(said)) {
+        assert.ok(rows.has(row), `§11 still has the row "${row}"`);
+        assert.equal(words, rows.get(row)[lang], `${lang}: ${row}`);
+      }
+      // Every phone row is the bootstrap's now: a row added to §11 is a red here until it is said.
+      const left = [...rows.keys()].filter((r) => !(r in said));
+      assert.deepEqual(left, []);
+    } finally { setLanguage(null); }
+  });
+}
+
+test('words: a phone set to es-* is spoken to in Spanish, every other in English (the client\'s own rule)', () => {
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    for (const [tag, want] of [['es', 'es'], ['es-MX', 'es'], ['es_EC', 'es'], ['en-US', 'en'], ['pt-BR', 'en'], ['', 'en'], ['esperanto', 'en']]) {
+      Object.defineProperty(globalThis, 'navigator', { value: { language: tag, userAgent: '' }, configurable: true });
+      assert.equal(language(), want, tag);
+    }
+  } finally { if (was) Object.defineProperty(globalThis, 'navigator', was); else delete globalThis.navigator; }
 });
 
-test('§11: "the relay says ... last connected" counts as the table does', () => {
+// ── what the person must never read ─────────────────────────────────────────────────────────
+// The audit's list of words that belong to the person who runs the machine, not the one who owns
+// it (a command, a port, a protocol, the thing in the middle). Every string the page can say, in
+// both languages, is walked: a new line that names one is red here before a phone shows it.
+const NEVER = [/terminal/i, /command/i, /\bport\b/i, /localhost/i, /\bsession/i, /worktree/i, /tmux/i, /socket/i, /token/i,
+  /fleet profile/i, /\bhost\b/i, /\bserver/i, /daemon/i, /\bWSL\b/, /ubuntu/i, /linux/i, /\broot\b/i, /node\.?js/i, /https/i,
+  /tailnet/i, /\bserve\b/i, /funnel/i, /\benrol/i, /redirect url/i, /\brelay/i, /quota/i, /\b[57][hd]\b/, /hibernat/i,
+  /fleet-serve/i, /passkey/i, /llave de acceso/i, /\bstream/i, /\bmachine/i, /servidor/i, /comando/i, /puerto/i, /sesión/i, /\bm[áa]quina/i];
+function strings(node, out = []) {
+  if (typeof node === 'string') out.push(node);
+  else if (typeof node === 'function') {
+    const probes = [['vm', threeHoursAgo], ['vm', 'Face ID'], ['vm', 'acme.example'], ['vm']];
+    for (const a of probes) { try { strings(node(...a), out); } catch { /* wrong arity for this probe */ } }
+  } else if (node && typeof node === 'object') for (const v of Object.values(node)) strings(v, out);
+  return out;
+}
+for (const lang of ['en', 'es']) {
+  test(`words (${lang}): no line names a command, a port or a technical word`, () => {
+    setLanguage(lang);
+    try {
+      const all = strings({ F: TABLES[lang].FAIL, W: TABLES[lang].W });
+      assert.ok(all.length > 80, `walked the page's words (${all.length})`);
+      const hits = [];
+      for (const s of all) for (const re of NEVER) if (re.test(s)) hits.push(`${re}: ${s}`);
+      assert.deepEqual(hits, []);
+    } finally { setLanguage(null); }
+  });
+}
+
+test('§11: "last connected" counts as the table does, in both languages', () => {
   assert.equal(ago(new Date(Date.now() - 20e3).toISOString()), 'a moment ago');
   assert.equal(ago(new Date(Date.now() - 60e3).toISOString()), '1 minute ago');
   assert.equal(ago(threeHoursAgo), '3 hours ago');
   assert.equal(ago(new Date(Date.now() - 50 * 3600e3).toISOString()), '2 days ago');
-  // No time from the relay: the sentence says what the relay said and nothing it did not.
-  assert.equal(md(FAIL.offline('vm', null)), '**vm is not reachable.** The relay says vm is not connected. vm may be asleep, offline, or not running fleet-serve.');
+  // No time from the relay: the sentence says what it was told and nothing it was not.
+  assert.equal(md(FAIL.offline('vm', null)), '**vm isn\'t answering.** It may be asleep, off or offline.');
+  setLanguage('es');
+  try {
+    assert.equal(ago(new Date(Date.now() - 20e3).toISOString()), 'hace un momento');
+    assert.equal(ago(new Date(Date.now() - 60e3).toISOString()), 'hace 1 minuto');
+    assert.equal(ago(threeHoursAgo), 'hace 3 horas');
+    assert.equal(ago(new Date(Date.now() - 50 * 3600e3).toISOString()), 'hace 2 días');
+    assert.equal(md(FAIL.offline('vm', null)), '**vm no responde.** Puede estar dormida, apagada o sin internet.');
+  } finally { setLanguage(null); }
 });
 
 // ── the loader, against a machine that cannot send its document ─────────────────────────────

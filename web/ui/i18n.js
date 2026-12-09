@@ -12,6 +12,7 @@
 // Node test can import it.
 import en from './words/en.js';
 import es from './words/es.js';
+import { pickLang } from './pick-lang.js';
 
 export const CATALOGS = { en: { ...en }, es: { ...es } };
 export const LANGS = ['en', 'es'];
@@ -22,8 +23,8 @@ export function addWords(cats) {
   for (const l of LANGS) Object.assign(CATALOGS[l], cats[l] || {});
 }
 
-// 'es', 'es-MX', 'es_AR' → es; anything else, including nothing, → en.
-export const pickLang = (s) => (/^es(\b|[-_])/i.test(String(s || '').trim()) ? 'es' : 'en');
+// 'es', 'es-MX', 'es_AR' → es; anything else, including nothing, → en. (pick-lang.js says why it is apart.)
+export { pickLang };
 // A value that names one of ours exactly, or null.
 export const normLang = (s) => (LANGS.includes(s) ? s : null);
 

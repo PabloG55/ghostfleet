@@ -74,10 +74,22 @@ import { wsAccept, wsConnect } from '../../lib/relay/ws.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { uiDoc } from '../../lib/relay/ui-doc.mjs';
 import { PART } from '../../web/relay/src/loader.js';
+import { TABLES } from '../../web/relay/src/words.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
 const US = '\x1f';
+// RELAY_CHECK_LANG=es runs the same flow on a phone set to Spanish, for the screenshots: the buttons
+// it presses are found by their Spanish labels. Every sentence row below is English's, so those
+// rows are red in that run and mean nothing; the shots are what it is for.
+const ES = process.env.RELAY_CHECK_LANG === 'es';
+const SPOKEN = {
+  '‹ Computers': `‹ ${TABLES.es.W.back}`, 'Copy link': TABLES.es.W.install.copy, 'Copied': TABLES.es.W.install.copied,
+  'Set up the unlock for acme-api': TABLES.es.W.makePasskey('acme-api'), 'Paste a pairing link': TABLES.es.W.paste.button,
+  'Pair': TABLES.es.W.paste.go, 'Cancel': TABLES.es.W.cancel, 'Continue with Face ID': TABLES.es.W.confirm('Face ID'),
+  'Unlock with Face ID': TABLES.es.W.unlock('Face ID'), 'The link from the computer': 'El enlace del código QR de la computadora',
+};
+const L = (en) => (ES ? SPOKEN[en] ?? en : en);
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
 const skip = (what, why) => { rows.push('#SKIP' + US + what + US + why); };
@@ -301,14 +313,15 @@ let b;
 try {
   // cspRow off: the frame's refused fetch below is deliberate, and this check asserts its own row
   // (that refusal, and no other).
-  b = await launch({ width: 390, height: 844, scale: 2, mobile: true, cspRow: false, args: ['--host-resolver-rules=MAP localhost 127.0.0.1'] });
+  b = await launch({ width: 390, height: 844, scale: 2, mobile: true, cspRow: false, args: ['--host-resolver-rules=MAP localhost 127.0.0.1', ...(ES ? ['--lang=es-MX'] : [])] });
 } catch (e) {
   if (/no chrome/i.test(String(e && e.message))) { skip('the bootstrap in a browser', 'no chrome'); await done(0); }
   throw e;
 }
 cleanups.push(() => b.close());
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
-await b.call('Emulation.setUserAgentOverride', { userAgent: IPHONE_UA, platform: 'iPhone' });
+await b.call('Emulation.setUserAgentOverride', { userAgent: IPHONE_UA, platform: 'iPhone', ...(ES ? { acceptLanguage: 'es-MX' } : {}) });
+if (ES) await b.call('Emulation.setLocaleOverride', { locale: 'es-MX' }).catch(() => {});
 await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 await b.call('WebAuthn.enable', { enableUI: false });
 const { authenticatorId } = await b.call('WebAuthn.addVirtualAuthenticator', { options: {
@@ -573,16 +586,16 @@ const idb = (what) => b.evaluate(async (w) => {
   return out;
 }, what);
 const openRow = (id) => b.evaluate((i) => { const x = document.querySelector(`[data-machine="${i}"]`); if (!x) return false; x.click(); return true; }, id);
-const backToList = async () => { await click('‹ Machines'); await until(async () => (await page()).machines.length > 0, 5000); };
+const backToList = async () => { await click(L('‹ Computers')); await until(async () => (await page()).machines.length > 0, 5000); };
 
 try {
   // ── nothing paired ─────────────────────────────────────────────────────────────────────
   await as({ standalone: true });
   await go(`${SITE}/`);
-  await until(async () => /No machines are paired/.test((await page()).card));
+  await until(async () => /No computers are paired/.test((await page()).card));
   const p0 = await page();
-  is('with nothing paired, the page says so in §11\'s words', 'No machines are paired on this phone. Scan the QR on a machine to add it.',
-     (p0.card.match(/No machines are paired on this phone\. Scan the QR on a machine to add it\./) || [p0.card])[0]);
+  is('with nothing paired, the page says so in §11\'s words', 'No computers are paired with this phone. Scan the QR code on a computer to add it.',
+     (p0.card.match(/No computers are paired with this phone\. Scan the QR code on a computer to add it\./) || [p0.card])[0]);
   await shot('01-none');
 
   // ── the Safari landing ─────────────────────────────────────────────────────────────────
@@ -596,10 +609,10 @@ try {
   // app's first launch opens it. So the landing gives the link back to the address it was read from.
   is('...and the link is back in the address, for Add to Home Screen to take', `#pair=${L0.code}`, (new URL(pl.href).hash.match(/^#pair=[A-Z2-7]+/) || ['none'])[0]);
   is('...and no handshake was tried from the tab', 0, tap.conns.length);
-  is('...and a phone that already has the app can copy the link instead', true, await click('Copy link'));
-  await until(async () => (await page()).buttons.includes('Copied'), 3000);
+  is('...and a phone that already has the app can copy the link instead', true, await click(L('Copy link')));
+  await until(async () => (await page()).buttons.includes(L('Copied')), 3000);
   is('...which copies this same link and says so', `${L0.code} Copied`,
-     `${(await b.evaluate(() => window.__gf.copied || '')).match(/#pair=([A-Z2-7]+)/)?.[1] || 'nothing'} ${(await page()).buttons.includes('Copied') ? 'Copied' : 'no answer'}`);
+     `${(await b.evaluate(() => window.__gf.copied || '')).match(/#pair=([A-Z2-7]+)/)?.[1] || 'nothing'} ${(await page()).buttons.includes(L('Copied')) ? 'Copied' : 'no answer'}`);
   await shot('02-safari-landing');
   await as({ standalone: true });
 
@@ -615,7 +628,7 @@ try {
   const cw = tap.last();
   tap.bin = null;
   is('a wrong key: the phone says this is not the machine it paired with', 'wrong_key', pw.fail);
-  is('...in §11\'s words', 'This is not the acme-api you paired with. Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on acme-api, pair again from acme-api\'s screen. If not, something between this phone and acme-api is pretending to be acme-api. Do not pair from a link anyone sends you.', pw.sheet);
+  is('...in §11\'s words', 'This is not the acme-api you paired with. Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on acme-api, open ghostfleet there and choose Connect a phone to pair again. If not, something between this phone and acme-api is pretending to be acme-api. Do not pair from a link anyone sends you.', pw.sheet);
   is('...and sent nothing after its first handshake message (96 bytes)', '1 message, 96 bytes', `${tap.count(cw, 'up')} message${tap.count(cw, 'up') === 1 ? '' : 's'}, ${cw.frames.filter((f) => f.dir === 'up' && f.bin).map((f) => f.len).join('+')} bytes`);
   is('...and closed the connection itself', 'phone', cw.closed?.by || 'still open');
   is('...and the warning\'s only buttons close it (no accept)', '["Close","Close"]', JSON.stringify(pw.sheetButtons));
@@ -629,10 +642,10 @@ try {
   await go(`${SITE}/`);
   await b.evaluate(() => { window.__gf.denyCreate = 1; });
   await b.evaluate((l) => { location.href = l; }, L2.link);       // a fragment navigation: hashchange
-  const stepShown = await until(async () => (await page()).buttons.includes('Make a passkey for acme-api'), 10000);
+  const stepShown = await until(async () => (await page()).buttons.includes(L('Set up the unlock for acme-api')), 10000);
   is('when the system wants a tap, the passkey step is one button', true, !!stepShown);
   await shot('04-passkey-step');
-  await click('Make a passkey for acme-api');
+  await click(L('Set up the unlock for acme-api'));
   const listed = await until(async () => (await page()).machines.includes('acme-api'), 15000);
   is('a valid code pairs: the machine is listed', true, !!listed);
   const s1 = await idb();
@@ -659,7 +672,7 @@ try {
   await until(async () => (await page()).fail, 10000);
   const pu = await page();
   is('the same code again is refused', 'code_spent', pu.fail);
-  is('...in §11\'s words', 'That code has expired or was already used. Show a new one on acme-api (fleet-serve relay pair) and scan it.', pu.sheet);
+  is('...in §11\'s words', 'That code has expired or was already used. On acme-api, open ghostfleet and choose Connect a phone, then scan the new code.', pu.sheet);
   await shot('06-code-spent');
   await closeSheet();
   const L3 = await acme.pair();
@@ -677,17 +690,17 @@ try {
   // something else: the sheet opens for the link by hand, and shows none of what it read.
   const T1 = await tool.pair();
   await go(`${SITE}/`);
-  await until(async () => (await page()).buttons.includes('Paste a pairing link'), 5000);
+  await until(async () => (await page()).buttons.includes(L('Paste a pairing link')), 5000);
   await b.evaluate(() => { window.__gf.clip = 'a shopping list: bread, coffee'; });
   const c0 = tap.conns.length;
-  await click('Paste a pairing link');
-  const ps = await until(async () => { const p = await page(); return p.sheet.includes('The link from the machine') ? p : null; }, 5000);
+  await click(L('Paste a pairing link'));
+  const ps = await until(async () => { const p = await page(); return p.sheet.includes(L('The link from the computer')) ? p : null; }, 5000);
   is('a clipboard with no link in it: a sheet takes the link by hand', true, !!ps);
   is('...and nothing it read is shown', false, ((await b.evaluate(() => document.body.innerText)) || '').includes('shopping'));
   is('...and nothing was sent', c0, tap.conns.length);
   await shot('06b-paste-sheet');
   await b.evaluate((l) => { const i = document.getElementById('relay-paste'); i.value = l; }, T1.link);
-  await click('Pair');
+  await click(L('Pair'));
   const two = await until(async () => (await page()).machines.length === 2, 15000);
   is('the link pasted into the sheet pairs the second machine', true, !!two);
   is('the list holds both paired machines, by name', '["acme-api","toolbox"]', JSON.stringify(two ? (await page()).machines : (await page()).machines));
@@ -804,7 +817,7 @@ try {
   is('...and the frame is where it was', true, await frameEval(() => location.hash.endsWith('/s/api-fix')));
   await shot('08c-link');
   await debugStop('link');
-  await click('Cancel');
+  await click(L('Cancel'));
 
   // ── a drop with a change on its way: asked about, never sent again ─────────────────────
   // The send's request crosses the port and goes out; before its answer can come back the
@@ -876,7 +889,7 @@ try {
   await frameEval(() => { const t = Date.now(); while (Date.now() - t < 6000) { /* the frame is busy: it reads nothing */ } return true; });
   const slow = await until(async () => { const p = await page(); return p.fail === 'slow' ? p : null; }, 15000);
   is('a stream the frame stopped reading is closed at 1 MB, and the phone says so in §11\'s words',
-     'acme-api sent more than this screen could keep up with. That stream was closed so it would not fill this phone. Open it again.', slow?.sheet || (await page()).sheet || 'no sheet');
+     'acme-api sent more than this screen could keep up with. That screen was closed so it would not fill this phone. Open it again.', slow?.sheet || (await page()).sheet || 'no sheet');
   is('...the frame\'s socket was closed with it, with the slow reader\'s code', true,
      await b.evaluate(() => window.__gf.port.some((x) => x.startsWith('down ') && x.includes('"t":"wsclose"') && x.includes('"code":4009'))));
   await shot('08g-slow');
@@ -892,8 +905,8 @@ try {
   }));
   const ps9 = await until(async () => { const p = await page(); return p.fail === 'streams' ? p : null; }, 5000);
   is('a ninth stream to one machine is closed at the port, in §11\'s words',
-     '4008 Too many streams to acme-api are open. This phone keeps at most eight open to one machine. Close one, then try again.', `${ninth.code} ${ninth.reason || ''}`.trim());
-  is('...and the phone says so too', 'Too many streams to acme-api are open. This phone keeps at most eight open to one machine. Close one, then try again.', ps9?.sheet || 'no sheet');
+     '4008 Too many screens to acme-api are open. This phone keeps at most eight open to one computer. Close one, then try again.', `${ninth.code} ${ninth.reason || ''}`.trim());
+  is('...and the phone says so too', 'Too many screens to acme-api are open. This phone keeps at most eight open to one computer. Close one, then try again.', ps9?.sheet || 'no sheet');
   await shot('08h-streams');
   await closeSheet();
 
@@ -904,10 +917,10 @@ try {
     window.gfBridge.post({ t: 'assert', id: 'a1', purpose: 'fleet_rename api-fix' });
     setTimeout(() => res({ ok: 'no answer' }), 20000);
   }));
-  const confirmSheet = await until(async () => (await page()).buttons.includes('Continue with Face ID'), 10000);
+  const confirmSheet = await until(async () => (await page()).buttons.includes(L('Continue with Face ID')), 10000);
   is('a destructive verb asked from the frame: when its tap does not count, the page asks on a sheet of its own', true, !!confirmSheet);
   await shot('08i-confirm');
-  await click('Continue with Face ID');
+  await click(L('Continue with Face ID'));
   const handed = await asking;
   is('...and the frame gets a handle, never the assertion', 'ok handle', `${handed.ok === true ? 'ok' : JSON.stringify(handed)} ${typeof handed.handle === 'string' && !('signature' in handed) && !('client_data' in handed) ? 'handle' : 'more'}`);
   // The verb itself is refused further in (renaming a session to its own name), so the gate is
@@ -934,13 +947,26 @@ try {
   await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
   const locked = await until(() => frameTrue(() => [...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
   is('a session the machine no longer holds: the client shows its own lock, in the frame', true, !!locked || await frameText());
+  // The card names the machine this frame belongs to, not the address the machine is served at
+  // here, and has nothing to ask "which server?" of: no link, no field. (Outside a frame the same
+  // card keeps both: test/helpers/phone-check.mjs clicks its "Which server?".)
+  const card = await frameEval(() => ({
+    origin: document.querySelector('.auth-card .gate-origin')?.textContent || '',
+    links: [...document.querySelectorAll('.auth-card .link-btn')].map((x) => x.textContent.trim()),
+    fields: document.querySelectorAll('.auth-card input, .auth-card select').length,
+    which: /which server|qué servidor/i.test(document.querySelector('.auth-card')?.textContent || ''),
+  }));
+  await shot('08i-lock-card');
+  is('the lock card in the frame names the machine, not an address', 'acme-api', card && card.origin);
+  is('...and has no server to choose: no "Which server?", no link, no field', '{"links":[],"fields":0,"which":false}',
+     JSON.stringify({ links: card && card.links, fields: card && card.fields, which: card && card.which }));
   await sleep(1200);                                             // past any automatic try
   await b.evaluate(() => { window.__gf.denyGet = 1; });
   await frameEval(() => [...document.querySelectorAll('button')].find((x) => /^Unlock with /.test(x.textContent.trim()))?.click());
-  const unlockSheet = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
+  const unlockSheet = await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
   is('...its unlock is the page\'s passkey: a sheet of the page\'s own when the tap does not carry', true, !!unlockSheet);
   await shot('08j-unlock');
-  await click('Unlock with Face ID');
+  await click(L('Unlock with Face ID'));
   const back = await until(() => frameTrue(() => ![...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
   is('...and the frame is unlocked again', true, !!back || await frameText());
 
@@ -1066,13 +1092,13 @@ try {
   await until(async () => (await page()).machines.length === 3);
   await b.evaluate(() => { window.__gf.denyGet = 1; });
   await openRow(acme.id);
-  const ub = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
+  const ub = await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
   is('with no live token the machine asks for the passkey: "Unlock with Face ID"', true, !!ub);
   await shot('10-unlock');
   const connA = tap.last(), sentA = tap.count(connA, 'up');
   await b.evaluate(() => { window.__gf.capture = true; });
-  await click('Unlock with Face ID');
-  await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
+  await click(L('Unlock with Face ID'));
+  await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
   await sleep(500);
   is('session A: its challenge was signed and kept, and nothing was sent with it', `kept, ${sentA} sent`,
      `${(await b.evaluate(() => !!sessionStorage.getItem('__gf_assert'))) ? 'kept' : 'not kept'}, ${tap.count(connA, 'up')} sent`);
@@ -1085,14 +1111,14 @@ try {
   is('session A\'s assertion, presented in session B, is refused', 'refused', pr.fail);
   // §11's words and nothing else: the machine's reason ("not one this listener issued", a counter, a
   // flag) is for the console. Said on the sheet it would read as advice, and it is the machine's.
-  is('...in §11\'s words only', 'acme-api did not accept the passkey. Try again.', pr.sheet);
+  is('...in §11\'s words only', 'acme-api did not accept that unlock. Try again.', pr.sheet);
   is('...and nothing was opened with it', false, pr.frame);
   is('...and B was a session of its own', true, tap.last() !== connA);
   await shot('11-assertion-refused');
   await closeSheet();
   await b.evaluate(() => { window.__gf.replay = false; });
-  const ub2 = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
-  if (ub2) await click('Unlock with Face ID');
+  const ub2 = await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
+  if (ub2) await click(L('Unlock with Face ID'));
   is('...while the passkey asked in B opens it', true, !!(await until(async () => (await page()).frame, 15000)));
 
   // ── the frame navigates itself: its new load is asked about, nobody can answer, it goes ─────
@@ -1129,7 +1155,7 @@ try {
       + `console: ${consoleLines.slice(-8).join(' | ')}; toolbox: ${tool.log().slice(-400).replace(/\s+/g, ' ')}\n`);
   }
   is('a machine without the ui-doc route: "needs a newer ghostfleet"', 'too_old', po.fail || `none${late}`);
-  is('...in §11\'s words', 'toolbox needs a newer ghostfleet before it can be reached through the relay. Update it on toolbox.', po.sheet);
+  is('...in §11\'s words', 'toolbox needs a newer ghostfleet before this phone can connect to it. Update it on toolbox.', po.sheet);
   await shot('12-too-old');
   await closeSheet();
 
@@ -1145,7 +1171,7 @@ try {
   await openRow(acme.id);
   await until(async () => (await page()).fail, 10000);
   const pm = await page();
-  is('the month\'s allowance is spent: §11\'s words', 'acme-api has used this month\'s relay allowance. It can be reached through the relay again on the 1st.', pm.sheet);
+  is('the month\'s allowance is spent: §11\'s words', 'acme-api has used up this month\'s phone connections. It can connect to this phone again on the 1st.', pm.sheet);
   await shot('14-allowance');
   await closeSheet();
 
@@ -1154,7 +1180,7 @@ try {
   await until(async () => (await page()).fail, 15000);
   const pd = await page();
   tap.refuse = false;
-  is('the relay cannot be reached: §11\'s words', 'Can\'t reach the relay. Check this phone\'s connection. If the phone is online, the relay may be down. acme-api itself may be fine.', pd.sheet);
+  is('the relay cannot be reached: §11\'s words', 'Can\'t connect right now. Check this phone\'s internet. If it is online, the problem may be on ghostfleet\'s side. acme-api itself may be fine.', pd.sheet);
   await shot('15-relay-down');
   await closeSheet();
 
@@ -1164,7 +1190,7 @@ try {
   await openRow(acme.id);
   await until(async () => (await page()).fail, 10000);
   const pf = await page();
-  is('a machine that no longer knows this phone: §11\'s words', 'acme-api no longer knows this phone. It may have been removed from acme-api\'s devices. Pair again from acme-api\'s screen.', pf.sheet);
+  is('a machine that no longer knows this phone: §11\'s words', 'acme-api no longer knows this phone. It may have been removed from acme-api\'s phones. On acme-api, open ghostfleet and choose Connect a phone to pair again.', pf.sheet);
   await shot('16-forgotten');
   await closeSheet();
 
@@ -1173,8 +1199,8 @@ try {
   await openRow(tool.id);
   await until(async () => (await page()).fail, 10000);
   const pn = await page();
-  is('a machine that is not connected: "the relay says", with when', true,
-     /^toolbox is not reachable\. The relay says toolbox was last connected (a moment|\d+ minutes?) ago\. toolbox may be asleep, offline, or not running fleet-serve\.$/.test(pn.sheet) || pn.sheet);
+  is('a machine that is not connected: "as far as ghostfleet can tell", with when', true,
+     /^toolbox isn't answering\. As far as ghostfleet can tell, it was last connected (a moment|\d+ minutes?) ago\. It may be asleep, off or offline\.$/.test(pn.sheet) || pn.sheet);
   await shot('17-offline');
   await closeSheet();
   is('the run reached its end', 'yes', 'yes');
