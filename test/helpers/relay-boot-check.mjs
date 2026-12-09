@@ -1096,8 +1096,8 @@ try {
   is('...while the passkey asked in B opens it', true, !!(await until(async () => (await page()).frame, 15000)));
 
   // ── the frame navigates itself: its new load is asked about, nobody can answer, it goes ─────
-  // frame.html is the one address the page's frame-src lets it reach, and the document there has
-  // no port: it is asked like any load, and the answer never comes.
+  // To frame.html: an address on the page's own origin, the only kind the page's frame-src 'self'
+  // lets it reach. The document there has no port: it is asked like any load, and never answers.
   await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
   const nav0 = await alive();
   await frameEval(() => { location.href = '/frame.html'; return true; });
