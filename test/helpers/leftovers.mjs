@@ -7,7 +7,7 @@
 //
 // A SURVIVOR is a process the suite is no longer an ancestor of (it was re-parented, so no
 // teardown that walks the run's children can reach it) and that is this run's by either:
-//   its environment or argv names the run directory, which no other run has; or
+//   its environment or argv names the run directory (or one of LEFTOVERS_ALSO), which no other run has; or
 //   it did not exist when the run began, it hangs off init, and its working directory or argv
 //   is in this checkout. This second rule is for what hides its environment: macOS shows none
 //   for Chrome or for a system binary.
@@ -59,6 +59,11 @@ function cwds(pids) {
   return out;
 }
 
+// LEFTOVERS_ALSO: more directories, ':'-separated, that are this run's. A check that makes a
+// directory of its own and gives its children a TMUX_TMPDIR inside it (relay-boot-check) is in
+// none of them by the run directory: a tmux server it leaves behind names only that one, which
+// is how five of them went unseen. The suite names the directory it handed such a check.
+const dirs = [run, ...(process.env.LEFTOVERS_ALSO || '').split(':').filter(Boolean)];
 function survivors() {
   const rows = table();
   const mine = (pid) => {                    // is the suite (or this scan) above it, or is it one
@@ -67,7 +72,7 @@ function survivors() {
   };
   const orphan = (r) => r.ppid === 1 || /(^|\/)systemd( |$)/.test(rows.get(r.ppid)?.cmd || '');
   const loose = [...rows.values()].filter((r) => !mine(r.pid));
-  const named = loose.filter((r) => r.cmd.includes(run) || r.env.includes(run));
+  const named = loose.filter((r) => dirs.some((d) => r.cmd.includes(d) || r.env.includes(d)));
   const maybe = loose.filter((r) => !named.includes(r) && !before.has(r.pid) && orphan(r) && !installed(r) && !/\/ghostfleet-test\.\d+\./.test(r.env + r.cmd));
   const at = cwds(maybe.map((r) => r.pid));
   const inside = (d) => d === root || String(d).startsWith(root + '/');

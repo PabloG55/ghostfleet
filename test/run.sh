@@ -37506,7 +37506,12 @@ if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
 else
   RBC="$(cd "$(mktemp -d "$TEST_RUNS.$$.rboot.XXXXXX")" && pwd -P)"
-  node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBC/rows" 2> "$RBC/err"; rbrc=$?
+  # The check's own directory is made under $RBC and KEPT (RELAY_BOOT_KEEP), so that what it left
+  # running can be asked about by path afterwards; it is removed after those rows, below. $RBC is also what the
+  # leftover sweep at the end of the run is told to read (LEFTOVERS_ALSO).
+  RELAY_BOOT_PARENT="$RBC" RELAY_BOOT_KEEP=1 node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBC/rows" 2> "$RBC/err.all"; rbrc=$?
+  grep -v '^keeping ' "$RBC/err.all" > "$RBC/err"
+  RBC_LEFT="$(node "$ROOT/test/helpers/under-dir.mjs" "$RBC" 2>&1)"
   if grep -q '^#SKIP' "$RBC/rows" 2>/dev/null; then
     skip "the phone's bootstrap in a browser" "$(grep '^#SKIP' "$RBC/rows" | head -1 | cut -d$'\x1f' -f3)"
   else
@@ -37516,6 +37521,20 @@ else
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"
+    # THE CHECK OWNS WHAT IT STARTS. The phone client raises a Claude sign-in by itself on a machine
+    # with no account, which starts a tmux server (cf-ghosts) and an agent in it. A check that ends
+    # leaves neither: no process has a working directory or a socket under its directory...
+    is "relay-boot-check: after it ends, nothing holds a path under its directory" "" "$RBC_LEFT"
+    # ...and the same when it is killed mid-run: the signal ends it through the same cleanup.
+    RBK="$(cd "$(mktemp -d "$TEST_RUNS.$$.rkill.XXXXXX")" && pwd -P)"
+    RELAY_BOOT_PARENT="$RBK" RELAY_BOOT_KEEP=1 node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBK/rows" 2> "$RBK/err" & RBKPID=$!
+    wait_for 100 "the check's ghosts server" '[ -S "$(echo "$RBK"/relay-boot-*/t/tmux-*/cf-ghosts)" ]' || true
+    is "relay-boot-check: killed mid-run, its sign-in server had come up first" "yes" "$([ -S "$(echo "$RBK"/relay-boot-*/t/tmux-*/cf-ghosts)" ] && echo yes || echo no)"
+    kill -TERM "$RBKPID" 2>/dev/null; wait "$RBKPID" 2>/dev/null
+    is "relay-boot-check: killed mid-run, nothing holds a path under its directory" "" "$(node "$ROOT/test/helpers/under-dir.mjs" "$RBK" 2>&1)"
+    # Both directories were kept for those two questions; they go now, each by its own name. The
+    # sweep at the end of the run matches argv and environment text, so it does not need them.
+    rm -rf "${RBC:?}" "${RBK:?}"
   fi
 fi
 
@@ -39135,7 +39154,7 @@ rm -rf "$WI"
 # under a second. Something still alive is asked about again for up to 45s before it is named.
 if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1; then
   reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"
-  LEFT="$(node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
+  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
   if [ -z "$LEFT" ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
   else
     FAIL=$((FAIL+1))
