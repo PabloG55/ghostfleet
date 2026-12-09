@@ -7,8 +7,10 @@
      sandboxed without allow-same-origin, so it already has no storage and no reach into the page
      that holds it; this takes the network away as well. Inline script and style are allowed
      because the machine's document is ONE self-contained file (lib/relay/ui-doc.mjs): nothing it
-     runs can arrive any other way. Images and fonts from data: only. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+     runs can arrive any other way. Its modules arrive inside it too, as data: URLs an import map
+     names (a module has to be a URL to be imported), which is why script-src takes data: and
+     nothing else from outside the document. Images and fonts from data: only. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="color-scheme" content="dark">
 <style>html,body{background:#0b0d10;margin:0}</style>
 <script src="frame.js"></script>

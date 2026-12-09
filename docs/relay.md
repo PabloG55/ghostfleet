@@ -246,6 +246,8 @@ Once the handshake is done, the phone and the machine exchange records, one per 
   `res {id, status, headers}` with its body the same way. These are fleet-serve's own HTTP
   routes, unchanged (§9);
 - `ws {id, path}`, `wsmsg`, `wsclose`: the terminal's WebSocket, carried as records;
+- `recheck {id, idem}` and `rechecked {id, ran}`: after a drop, what the machine kept for a
+  change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`;
 - `ping` and `pong`, every 15 seconds while the app is open;
 - `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8).
 
@@ -272,9 +274,15 @@ It cannot tell which route a record is for.
   then `auth {token}` inside. If the token is still live (15 minutes since the last request, as
   today), there is no Face ID. There is no session-resumption ticket: a fresh handshake costs two
   key agreements, and a ticket would be one more thing someone could replay.
-- **A request in flight when the connection drops:** a read is sent again. A change is sent again
-  with the same `idem`, and the machine answers a repeated `idem` with the answer it stored
-  instead of running it twice (§6.4).
+- **A request in flight when the connection drops:** a read is sent again, and so is a change
+  none of which had left the phone. A change that had left is never sent again: on the new
+  session the phone sends `recheck {idem}` and shows "Checking whether vm got it…" (§11). The
+  machine answers from what it kept for that `idem`: the stored answer when the change ran, or
+  `ran: false` when nothing arrived whole, and the phone says which. A change cut off partway
+  through its body is forgotten on the machine, never run, so `ran: false` is the truth. (Sending
+  it again with the same `idem` would be safe too, because the machine answers a repeated `idem`
+  from what it stored (§6.4); asking instead means the phone never has to decide whether that
+  holds for a body that arrived in pieces.)
 - **A session ends** after 45 seconds with no record from the other side, and after 60 minutes in
   any case. The next request makes a new handshake, and the person sees nothing.
 
@@ -420,11 +428,11 @@ It cannot complete a handshake as either side.
 | a passkey assertion | its challenge is used once and bound to the session it was issued on (§8) |
 | the QR | the code is good once and for five minutes, so a screenshot taken after pairing is dead |
 | the machine's sign-in at the relay | a fresh challenge every time, with the relay's URL inside the signature |
-| a change, after a reconnect | `idem`: for 10 minutes the machine answers a repeat with its stored result and runs nothing |
+| a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
 
 The last row is not the relay resending ciphertext. It is the relay cutting the connection just
-after a request crosses, in the hope that the phone sends it again. `idem` makes that harmless:
-a prompt reaches its session once.
+after a request crosses, in the hope that the phone sends it again. The phone never does, and
+`idem` would make it harmless if it did: a prompt reaches its session once.
 
 ### 6.5 Rotation
 
@@ -549,18 +557,92 @@ tag `connect-v*` and on nothing else.
   Add to Home Screen to take (§6.2), and iOS then keeps that address in the clip it adds. What it
   keeps is a code the first launch spends, or one that lapses five minutes after it was shown.
 - **The machine's document** is `GET /api/ui-doc` (its hash) and `GET /api/ui-doc/<hash>` (the
-  bytes), through the tunnel. `lib/relay/ui-doc.mjs` composes it from `web/relay-ui/`, inlining
-  the phone client's stylesheet, its fonts as `data:` URLs and the frame's script, because the
-  frame can fetch nothing. A machine without the route answers 404, which the phone shows as
-  "needs a newer ghostfleet" (§11).
-- **The frame** is `frame.html` on the client host with its own policy (no network at all, fonts
-  and images from `data:` only), sandboxed `allow-scripts` without `allow-same-origin`. The
-  bootstrap writes the machine's document into it once and hands it one `MessagePort`. In 2b the
-  port carries `hello` and `ping` to that machine's tunnel and refuses everything else, and any
-  message naming another machine is refused before it reaches a tunnel.
-- **Waiting for later:** push (the service worker caches the shell and handles no push yet,
-  §14), and the bridge (2c): `web/api.js` as a transport over the port, so the phone client runs
-  in the frame.
+  bytes), through the tunnel. It is the phone client itself: `lib/relay/ui-doc.mjs` takes the
+  `web/index.html` fleet-serve already serves and puts inside it what it would fetch, its
+  stylesheets as `<style>` with their fonts as `data:` URLs, and its module graph (the built
+  `phone.js` and every module it imports) as an import map of `data:` URLs, each relative
+  specifier renamed to a bare `gf/<path>`. There is one copy of the client, not a fork for the
+  relay: a module's bytes are the ones a phone on the tailnet runs, less their specifiers. A
+  machine without the route answers 404, which the phone shows as "needs a newer ghostfleet"
+  (§11). The bytes come in 256 KB parts, one request at a time (`Range: bytes=a-b`, answered
+  206), each checked to be the part asked for, and the whole checked against the hash. The
+  client is about two megabytes, and sent as one response it went past the relay's slow-reader
+  limit (§10) whenever the phone read slower than the machine sent: on loopback in some runs, on
+  a phone's link in every one. A machine from before parts sends its document whole, which is
+  taken as it is.
+- **The frame** is `frame.html` on the client host with its own policy (no network at all;
+  scripts inline or from `data:`, which is how the import map's modules load; fonts and images
+  from `data:` only), sandboxed `allow-scripts` without `allow-same-origin`. The bootstrap writes
+  the machine's document into it once and hands it one `MessagePort`. A frame that loads again
+  may have navigated, so every load after the handover is asked about over the port. The
+  document that was handed over answers (`frame.js`, with the page's random nonce). A document
+  the frame navigated to has no port and cannot answer, and a load unanswered for 10 s is taken
+  down. Until a load is answered the frame is hidden and inert, so a navigated frame is never
+  seen or tapped while that wait runs. The two are never told apart by time. The frame's element fires its load only after the
+  document's own load handlers have run, and the client boots in them. A grace of a second,
+  from the handover and then from the document saying it had loaded, was outlasted twice on a
+  slow runner, and the page took its own frame down before the client drew anything.
+
+**The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
+(set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,
+`web/api.js` sends everything it would have fetched over the port instead; without it, nothing
+changes. The bootstrap's half is `web/relay/src/loader.js`, and every rule below is enforced
+there, not in the frame:
+
+- **One frame, one machine.** Each port message is answered for the frame's own machine or
+  refused. A message that names any other machine is refused before it reaches a tunnel, and the
+  bootstrap never takes a URL, a host or a machine id from the frame to route by: a request is a
+  method and a path on this machine (no scheme, no `//`, at most 4 KB), and one that carries a
+  `url` or a `host` is refused and sent nowhere.
+- **Requests** are fetch-shaped: method, path, headers, body. The bootstrap drops every header
+  the frame may not choose (`Authorization`, `Cookie`, `Host`, `Origin`, `Referer`,
+  `X-Fleet-Assertion`, the hop-by-hop and length ones, `sec-*`, `proxy-*`, `x-relay-*`), and the machine adds the session token itself
+  (§9). At most 16 in flight and 16 MB a body. A change (anything but GET, HEAD and OPTIONS)
+  gets an `idem` the bootstrap makes, so a drop after it left is asked about and never sent
+  again (§5.5).
+- **Streams** carry the terminal and the chat's live socket. At most eight to a machine: the
+  ninth is closed at the port with §11's words. Every message down to the frame is counted until
+  the frame says it read it, and a stream with more than 1 MB unread is closed, at the frame and
+  at the machine, never buffered without bound.
+- **Storage.** The frame's `localStorage` is a copy the bootstrap gives it at start, of this
+  machine's settings only, kept in the bootstrap's IndexedDB under the machine's id and capped at
+  1 MB. A name that could hold a secret (`session`, `token`, `cred`, `secret`, `passkey`, `key`,
+  `push`) is refused, so a key, a token or a credential id can never be put there.
+  `sessionStorage` is the frame's own and lasts as long as the frame.
+- **Passkeys.** The frame never runs a ceremony and never sees a challenge. Its unlock asks the
+  bootstrap, which runs §8 on the tunnel and tells the frame only that it is unlocked and until
+  when. A destructive verb's fresh assertion is made by the bootstrap too, with a challenge it
+  asks the machine for on this tunnel, and the frame gets a handle that its next request spends,
+  once, within 100 seconds: the assertion itself stays in the bootstrap. When the frame's tap
+  does not carry over to the bootstrap, the bootstrap asks on a sheet of its own, with a button
+  whose tap does.
+- **What the frame cannot have, and what it gets instead:**
+
+  | the client reaches for | in the frame |
+  |---|---|
+  | `fetch`, `WebSocket` | the bridge, above |
+  | `localStorage` | this machine's settings, above |
+  | `navigator.credentials` | the bootstrap's ceremony, above |
+  | a link that leaves the page | the bootstrap shows the address and asks; Open goes to the phone's browser, Cancel stays |
+  | the clipboard | writing is allowed to the frame (`allow="clipboard-write"`); reading is not used |
+  | the service worker | not registered in the frame; the bootstrap has its own (§14 for push) |
+  | push | out of the pilot (§14); the client says notifications do not come through the relay yet |
+  | the microphone (voice notes) | not delegated to the frame; the composer says voice notes do not go through the relay yet |
+  | `navigator.vibrate`, the wake lock | absent in a sandboxed frame; the client already treats both as optional |
+  | `caches` | absent; the client's only use is push's, which is out |
+  | audio playback | works: from `blob:` URLs, which the frame makes itself |
+
+**The trust root, after the bridge.** The release channel still chooses the bootstrap, and the
+machine still chooses the client: the bridge moves neither. What it adds is a channel between
+them, so the question is what a hostile document can do with it. It holds the machine's UI, so
+it can already do anything that machine's session can: a machine that is compromised is
+compromised. What it cannot do is reach past its own machine: it never sees the device key (a
+non-extractable `CryptoKey` in the bootstrap), the session token, the credential id, a challenge
+or an assertion; it cannot name another machine, an address or a header that carries
+authority; it cannot make the bootstrap hold requests, streams, unread bytes or settings for
+it without bound; and it cannot leave the frame for another page without the person seeing the
+address first (the frame has no `allow-popups` and no `allow-top-navigation`). `test/helpers/relay-boot-check.mjs` records
+every message that crosses the port in both directions and searches it for each of those.
 
 **Holding the relay host:** it serves no code to the phone, so it has nothing to swap. It can
 serve its own pages at `<pilot-host>`, but the bootstrap never sends anyone there, and no passkey
@@ -701,10 +783,14 @@ On the phone:
 | the QR's code was used or has expired | **That code has expired or was already used.** Show a new one on vm (`fleet-serve relay pair`) and scan it. |
 | the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. |
 | the machine used up its monthly transfer | **vm has used this month's relay allowance.** It can be reached through the relay again on the 1st. |
-| the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** and then the stored answer: it ran once, or it did not run. Never twice. |
+| the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. |
+| a machine's page opened a ninth stream | **Too many streams to vm are open.** This phone keeps at most eight open to one machine. Close one, then try again. |
+| a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That stream was closed so it would not fill this phone. Open it again. |
 | the app's storage on this phone was cleared | **No machines are paired on this phone.** Scan the QR on a machine to add it. |
 | the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before it can be reached through the relay. Update it on vm. |
 | 15 minutes without a request | Unlock with Face ID, as today. |
+| a destructive verb, when the tap on vm's page does not carry over to the bootstrap | vm asks for Face ID again before it does this. **Continue with Face ID** |
+| vm's page asked to open a link | **Open this link?** vm's page asked to open it in your browser. The address, then Open or Cancel. |
 
 The relay's own answers (offline, busy, the allowance) are its word and nothing authenticates
 them. The first row says "the relay says" for that reason: a compromised relay can claim a
@@ -814,11 +900,20 @@ Each check runs in both directions:
   paired machine, and is shown on local trust and after a fresh assertion with user
   verification;
 - the ninth stream is refused, a reader that never reads is closed at 1 MB, and the other streams
-  carry on.
+  carry on;
+- a sandboxed machine UI that asks the bridge for a URL, a host or a `//` path reaches no machine,
+  while its own path reaches its own;
+- nothing that crosses the port, in either direction, carries the session token, the credential
+  id, a challenge, an assertion's signature, an `Authorization` or `X-Fleet-Assertion` header, or
+  a key;
+- a change whose answer is cut off is asked about after the reconnect, never sent again, and the
+  prompt reaches its session once;
+- one machine's settings are not readable from another machine's frame.
 
-The phone's rows (the pinned key, the codes, the assertion, the frame, the flipped byte) run from
-the bootstrap's own page in a real browser, against the real relay and two real machines:
-`test/helpers/relay-boot-check.mjs`. The rest run in `test/relay/` and `ee/relay/test/`.
+The phone's rows (the pinned key, the codes, the assertion, the frame, the flipped byte, and the
+bridge's: isolation, secrets, streams, the drop, settings) run from the bootstrap's own page in a
+real browser, against the real relay and three real machines, with the real phone client in the
+frame talking to a fleet session: `test/helpers/relay-boot-check.mjs`. The rest run in `test/relay/` and `ee/relay/test/`.
 
 ## Decisions
 

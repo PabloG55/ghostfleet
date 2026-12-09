@@ -187,7 +187,10 @@ function Root() {
 // an event: it is the typing rule's shape, and a ceremony lasts at most the sheet's timeout.
 //   Disarmed as it goes, so the page on its way out does not start a sheet of its own in the
 // moment between location.reload() and the new page committing.
-if ('serviceWorker' in navigator) {
+// Not in the relay's frame: its origin is opaque, so there is no worker to register, and merely
+// reading navigator.serviceWorker there throws, which would end this module before render().
+// The bootstrap around the frame is the installed app, with a worker of its own.
+if (!api.bridged() && 'serviceWorker' in navigator) {
   let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
   push.askShellVersion();

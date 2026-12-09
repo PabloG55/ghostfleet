@@ -98,7 +98,11 @@ const transcribe = async (blob) => {
 };
 const failed = (e) => (e?.shown ? '' : t('voice.transcribeFailed', { why: e.message }));
 const rmsOf = (d) => { let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i]; return Math.sqrt(s / d.length); };
-const micDenied = () => t('voice.micDenied');
+// In the relay's frame the microphone is not delegated (web/relay/src/loader.js mount), so the
+// refusal is the relay's and not this browser's padlock: said as that. Asked of the frame's own
+// switch (web/api.js `gfBridge`) and not of api.js, which this shared file does not import.
+const inRelayFrame = () => { try { return !!globalThis.gfBridge; } catch { return false; } };
+const micDenied = () => t(inRelayFrame() ? 'voice.micRelay' : 'voice.micDenied');
 
 // ── when has the person finished? Silero VAD, a model of human speech ───────────────────
 // Loudness cannot tell a breath, a keyboard or a fan from a word, so the old meter both cut

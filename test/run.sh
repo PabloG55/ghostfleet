@@ -37431,19 +37431,29 @@ else
   skip "the phone relay" "node or ee/relay not present"
 fi
 
-# ── the phone's bootstrap, in a real browser, against the real relay and two real machines ──
+# ── the phone's bootstrap, in a real browser, against the real relay and three real machines ──
 # test/helpers/relay-boot-check.mjs builds web/relay/ as it ships (scripts/build-relay.mjs, its
-# relays a loopback build input), serves it at localhost, joins two fleet-serve daemons to a real
+# relays a loopback build input), serves it at localhost, joins three fleet-serve daemons to a real
 # ee/relay with `--client` naming that page, and drives headless Chrome as the installed iPhone app
-# with a virtual authenticator. A tap between the page and the relay counts what is sent and is
-# where the network attacks happen. docs/relay.md §15's phone rows, each from the page:
+# with a virtual authenticator. One machine runs a fleet (a tmux server under the run's own
+# $TMUX_TMPDIR, its one session a fake agent, test/helpers/relay-agent.mjs), so the phone client
+# the frame mounts is the real one, talking to a real session through the bridge. A tap between
+# the page and the relay counts what is sent and is where the network attacks happen. docs/relay.md §15's phone rows, each from the page:
 #   - a wrong pinned key sends nothing after handshake message 0, and the page has no accept button
 #   - a used code and an expired one are refused, and a valid one pairs
 #   - an assertion from one session, presented in another, is refused
 #   - the frame's message naming another machine is refused, and reaches no tunnel
 #   - one flipped byte closes the session
-# and §11's words read back off the page, the frame's sandbox (no parent, no storage, no network,
-# the phone client's faces carried in its one document), the document kept under its sha256. And
+#   - the bridge: a request naming another machine, a URL, a host or a `//` path reaches no
+#     machine; no token, credential id, challenge, signature or authority header crosses the port
+#     either way; the ninth stream and a reader 1 MB behind are closed with §11's words; a change
+#     cut off after it left is asked about, not sent again, and its prompt arrives once; and one
+#     machine's settings are not readable from another's frame, nor a secret's name kept at all
+# and the client in the frame end to end (the fleet, a chat sent and answered, the terminal's keys
+# and output, a link, a fresh assertion, the lock), §11's words read back off the page, the
+# frame's sandbox (no parent, no storage, no network, the phone client's faces carried in its one
+# document), the document fetched in parts the relay never holds a megabyte of and kept under its
+# sha256. And
 # the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
 # the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
 # once, and a later machine's link is pasted.
@@ -37451,7 +37461,12 @@ fi
 # failure taken as success, the decrypt failure read past, the frame's other-machine refusal, the
 # challenge's session binding on the machine, the pairing window left open after use, and its
 # expiry not checked; an accept button on the wrong-key sheet, a message sent after the wrong
-# key, the landing keeping the link out of the address, and the launch link acted on twice.
+# key, the landing keeping the link out of the address, and the launch link acted on twice. For
+# the bridge: the document sent whole, the other-machine check at the port, the path check for a
+# request and for a stream, the token handed to the frame at boot and with an unlock, a secret's
+# name kept, the port's settings cap, the stream cap, the unread-byte limit, a change re-sent
+# after a drop, settings keyed by nothing, the tunnel's socket without setNoDelay, a kept
+# challenge used on a newer tunnel, and the refused sheet in the machine's words, not §11's.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -37463,7 +37478,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 63 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 95 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

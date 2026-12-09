@@ -121,6 +121,7 @@ export class Tunnel {
     this.inbox = []; this.waiters = []; this.closed = null; this.n = 0;
     this.q = Promise.resolve();
     this.listeners = new Set();
+    this.claims = new Set();
     const onMessage = (data, bin) => {
       if (!bin) return this._end('protocol');
       this.q = this.q.then(async () => {
@@ -132,7 +133,12 @@ export class Tunnel {
         try { rec = R.decodeRecord(await session.open(new Uint8Array(data))); }
         catch { return this._end('tampered'); }
         if (rec.header.t === 'bye') return this._end(BYE[rec.header.reason] || 'closed', rec.header.reason);
-        this.inbox.push(rec);
+        // A record somebody claimed (the bridge's requests and streams, loader.js) goes to them
+        // and is not kept: nothing would ever take it out of the inbox, and a terminal's output
+        // would pile up there for as long as the session lasts.
+        let claimed = false;
+        for (const c of this.claims) if (c.pred(rec.header)) { claimed = true; try { c.f(rec); } catch {} break; }
+        if (!claimed) this.inbox.push(rec);
         for (const f of this.listeners) try { f(rec); } catch {}
         this._wake();
       });
@@ -151,6 +157,9 @@ export class Tunnel {
     for (const f of this.listeners) try { f(null); } catch {}
   }
   onRecord(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  // Every later record `pred` accepts is handed to `f` as it arrives instead of being kept for
+  // next(). Returns the function that lets go.
+  claim(pred, f) { const c = { pred, f }; this.claims.add(c); return () => this.claims.delete(c); }
   async send(header, body) {
     if (this.closed) throw new TunnelError(this.closed.code);
     const sealed = await this.session.seal(R.encodeRecord(header, body));

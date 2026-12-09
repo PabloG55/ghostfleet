@@ -8,13 +8,17 @@
 //             this one included, can read its bytes back out (relay.md §6.1).
 //   ui        each machine's UI document, under its sha256 (lib/relay/ui-doc.mjs). Used only when
 //             the machine names that hash again, so a stale or altered copy is never mounted.
+//   settings  per machine, the phone client's own settings (language, the terminal's font, what it
+//             last showed): what its localStorage would hold on the tailnet, kept here because the
+//             frame it runs in has none (loader.js). Capped, and refused any name that could hold
+//             a secret; nothing the frame has is one, and this is where that is enforced.
 //   seen      the pairing links this app has acted on, each as a hash of its code (app.js seenKey),
 //             so the link the installed app reopens on every cold launch is acted on once. The hash
 //             is domain-separated and one-way: it is not the code, nor the key derived from it.
 // The pairing code is never stored: it lives in the page's memory from the moment the address
 // lets go of it until the handshake has used it.
 const NAME = 'ghostfleet-relay';
-const VERSION = 2;
+const VERSION = 3;
 
 let dbp = null;
 function db() {
@@ -26,6 +30,7 @@ function db() {
       if (!d.objectStoreNames.contains('machines')) d.createObjectStore('machines', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('ui')) d.createObjectStore('ui', { keyPath: 'hash' });
       if (!d.objectStoreNames.contains('seen')) d.createObjectStore('seen', { keyPath: 'hash' });
+      if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'id' });
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => { dbp = null; reject(r.error); };
@@ -52,7 +57,10 @@ export const listMachines = async () => ((await tx('machines', 'readonly', (s) =
   .sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.paired_at - b.paired_at);
 export const getMachine = (id) => tx('machines', 'readonly', (s) => s.get(id));
 export const putMachine = (m) => tx('machines', 'readwrite', (s) => s.put(m));
-export const deleteMachine = (id) => tx('machines', 'readwrite', (s) => s.delete(id));
+export async function deleteMachine(id) {
+  await tx('machines', 'readwrite', (s) => s.delete(id));
+  await tx('settings', 'readwrite', (s) => s.delete(id));
+}
 export async function patchMachine(id, patch) {
   const m = await getMachine(id);
   if (!m) return null;
@@ -74,3 +82,7 @@ export async function putDoc(hash, text) {
 export const wasSeen = async (hash) => !!(await tx('seen', 'readonly', (s) => s.get(hash)));
 export const markSeen = (hash) => tx('seen', 'readwrite', (s) => s.put({ hash, at: Date.now() }));
 export const forgetSeen = (hash) => tx('seen', 'readwrite', (s) => s.delete(hash));
+
+// One machine's settings, as { name: value }; {} when it has none yet.
+export async function getSettings(id) { return ((await tx('settings', 'readonly', (s) => s.get(id))) || {}).kv || {}; }
+export const putSettings = (id, kv) => tx('settings', 'readwrite', (s) => s.put({ id, kv, at: Date.now() }));

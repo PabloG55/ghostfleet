@@ -51,6 +51,147 @@
 
 import { setHome, bareName } from './grid.js';
 
+// ── inside the relay's frame (docs/relay.md §7, "The bridge") ─────────────
+// A phone with no tailnet runs THIS client inside the relay bootstrap's sandboxed frame: an
+// opaque origin with no network, no storage of its own and no reach into the page around it.
+// What it has instead is `gfBridge`, one MessagePort to that page, which the frame's loader
+// (web/relay/public/frame.js) defines before this module runs and which nothing can replace.
+// It is read ONCE, here, and it is the only switch: the same bytes on the tailnet find no
+// gfBridge and take every branch they always took.
+//   What crosses the port is a PATH on the one machine this frame belongs to, never a URL: the
+// page around it answers for that machine or refuses (web/relay/src/loader.js), adds the
+// session token itself, and runs the passkey ceremonies. So nothing this file holds in the
+// frame is a secret: its "token" is a word that means "the page says this machine is
+// unlocked", and the Authorization header every call site builds out of it is dropped in
+// bridgeFetch, before the port, and again on the far side.
+const BRIDGE = (() => {
+  try { const b = globalThis.gfBridge; return b && typeof b.post === 'function' && typeof b.on === 'function' ? b : null; }
+  catch { return null; }
+})();
+export const bridged = () => !!BRIDGE;
+const BOOT = BRIDGE && BRIDGE.boot && typeof BRIDGE.boot === 'object' ? BRIDGE.boot : {};
+// { id, name } of the machine this frame was opened for, or null off the relay.
+export const bridgeMachine = () => (BRIDGE ? { id: String(BOOT.machine?.id || ''), name: String(BOOT.machine?.name || '') } : null);
+const RELAY_TOKEN = 'relay';                     // a word, not a credential (above)
+let bn = 0;
+const waiting = new Map();                       // id -> resolve, for every question asked of the page
+const sockets = new Map();                       // id -> BridgeSocket
+const nextId = (p) => `${p}${++bn}`;
+// The page only ever answers, so the port is listened to from the first thing this frame sends.
+// Attached up here as a statement, it ran above every declaration after it, which this client
+// keeps none of (test/helpers/pwa-check.mjs, 5b, says why).
+let listening = false;
+function post(msg) {
+  if (!listening) { listening = true; BRIDGE.on(fromPage); }
+  BRIDGE.post(msg);
+}
+function fromPage(m) {
+  if (!m || typeof m !== 'object' || typeof m.id !== 'string') return;
+  if (m.t === 'res' || m.t === 'answer') { const f = waiting.get(m.id); if (f) { waiting.delete(m.id); f(m); } return; }
+  // Refused outright (an id or a shape the page would not take): the question is answered "no".
+  if (m.t === 'refused') { const f = waiting.get(m.id); if (f) { waiting.delete(m.id); f({ ok: false, error: `refused: ${m.reason || 'by the page'}`, name: 'Error', message: 'refused' }); } return; }
+  if (m.t === 'wsopen' || m.t === 'wsmsg' || m.t === 'wsclose') { const s = sockets.get(m.id); if (s) s._event(m); }
+}
+const ask = (msg) => new Promise((resolve) => { const id = nextId('q'); waiting.set(id, resolve); post({ ...msg, id }); });
+
+// fetch(), for a path on this frame's machine. Everything a call site can hand fetch (a string,
+// FormData, a Blob) is turned into bytes by the platform's own Request, so no caller changes.
+// An X-Fleet-Assertion this frame made (passkey.js, `{ bridge: <handle> }`) is not an assertion:
+// it names the one the page made for this action (bridgeAssert), which the page attaches.
+async function bridgeFetch(url, init = {}) {
+  const path = String(url);
+  if (!path.startsWith('/') || path.startsWith('//')) throw new TypeError('the relay carries a path on this machine, not an address');
+  const req = new Request('https://machine.invalid' + path, { method: init.method || 'GET', headers: init.headers, body: init.body });
+  const headers = {};
+  let assert = '';
+  for (const [k, v] of req.headers) {
+    if (k === 'authorization') continue;
+    if (k === 'x-fleet-assertion') {
+      let a = null; try { a = JSON.parse(v); } catch {}
+      if (a && typeof a.bridge === 'string') assert = a.bridge.slice(0, 64);
+      continue;
+    }
+    headers[k] = v;
+  }
+  const body = req.method === 'GET' || req.method === 'HEAD' ? null : await req.arrayBuffer();
+  const signal = init.signal;
+  const aborted = () => new DOMException('The operation was aborted.', 'AbortError');
+  if (signal && signal.aborted) throw aborted();
+  const id = nextId('r');
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { waiting.delete(id); post({ t: 'abort', id }); reject(aborted()); };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    waiting.set(id, (m) => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      // Refused or lost on the way: what fetch says when there is no answer, so every caller's
+      // OfflineError path is the one it takes.
+      if (m.error || !Number.isInteger(m.status) || m.status < 200 || m.status > 599) return reject(new TypeError(String(m.error || 'no answer')));
+      const empty = m.status === 204 || m.status === 205 || m.status === 304 || req.method === 'HEAD';
+      resolve(new Response(empty ? null : m.body, { status: m.status, headers: m.headers || {} }));
+    });
+    post({ t: 'req', id, method: req.method, path, headers, body, ...(assert ? { assert } : {}) });
+  });
+}
+const net = (url, init) => (BRIDGE ? bridgeFetch(url, init) : fetch(url, init));
+
+// The terminal's WebSocket, as the page carries it: the same events and the same calls term.js
+// makes on a real one. Each message is acknowledged once it has been handed on, and that count
+// is how the page knows this frame is still reading (it closes a stream that stops).
+class BridgeSocket {
+  constructor(path) {
+    this.readyState = 0; this.binaryType = 'arraybuffer';
+    this.onopen = this.onmessage = this.onclose = this.onerror = null;
+    this.id = nextId('s'); sockets.set(this.id, this);
+    post({ t: 'ws', id: this.id, path });
+  }
+  send(data) {
+    if (this.readyState !== 1) return;
+    const bin = typeof data !== 'string';
+    const bytes = !bin ? data : data instanceof ArrayBuffer ? data.slice(0)
+      : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
+    post({ t: 'wsmsg', id: this.id, bin, data: bytes });
+  }
+  close(code = 1000) {
+    if (this.readyState >= 2) return;
+    this.readyState = 2;
+    post({ t: 'wsclose', id: this.id, code: Number.isInteger(code) ? code : 1000 });
+  }
+  _event(m) {
+    if (m.t === 'wsopen') { this.readyState = 1; if (this.onopen) this.onopen({ type: 'open' }); return; }
+    if (m.t === 'wsmsg') {
+      try { if (this.onmessage) this.onmessage({ data: m.bin ? m.data : String(m.data) }); }
+      finally { post({ t: 'ack', id: this.id, n: Number(m.n) || 0 }); }
+      return;
+    }
+    sockets.delete(this.id);
+    this.readyState = 3;
+    if (this.onclose) this.onclose({ code: Number(m.code) || 1006, reason: String(m.reason || ''), wasClean: false });
+  }
+}
+
+// THE PASSKEY, ASKED OF THE PAGE. The page holds this machine's credential and runs §8's
+// ceremony against a challenge the machine issued to it; the machine verifies. What comes back
+// here is whether it worked and until when, never a challenge, an assertion or a token.
+export async function bridgeUnlock({ auto = false } = {}) {
+  const a = await ask({ t: 'unlock', auto: !!auto });
+  if (!a.ok) throw Object.assign(new Error(String(a.message || 'the passkey did not finish')), { name: String(a.name || 'Error') });
+  setToken(RELAY_TOKEN, Number(a.exp) || 0);
+  return true;
+}
+// A destructive verb's fresh assertion (§7), made by the page: what comes back is a handle the next
+// request spends, and a cancelled sensor rejects here as it would have on the tailnet.
+export async function bridgeAssert(purpose) {
+  const a = await ask({ t: 'assert', purpose: String(purpose || 'action').slice(0, 40) });
+  if (!a.ok) throw Object.assign(new Error(String(a.message || 'the passkey did not finish')), { name: String(a.name || 'Error') });
+  return { bridge: String(a.handle) };
+}
+// "Have a challenge ready for the next destructive tap" (passkey.js prepareFresh), so the page
+// can call the authenticator inside the tap instead of after a round trip.
+export function bridgePrepare() { if (BRIDGE) post({ t: 'prepare', id: nextId('p') }); }
+// In the frame the session is the page's: locking is asking it to drop the one it holds.
+function lockPage() { if (BRIDGE) post({ t: 'lock', id: nextId('l') }); }
+let bootLeft = !!BOOT.unlocked;                  // the page's "unlocked" at mount, read once
+
 const LS = {
   base: 'gf.base',          // absent = ask this page's own origin; see pref()
   fixture: 'gf.fixture',    // which grid fixture the fixture backend serves
@@ -173,7 +314,7 @@ async function probeFetch(url) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const t = setTimeout(() => { if (ctl) ctl.abort(); }, PROBE_TIMEOUT);
   try {
-    const r = await fetch(url, { cache: 'no-store', headers: { accept: 'application/json' },
+    const r = await net(url, { cache: 'no-store', headers: { accept: 'application/json' },
                                  signal: ctl ? ctl.signal : undefined });
     const contentType = r.headers.get('content-type') || '';
     let body = null;
@@ -199,7 +340,9 @@ async function detect(origin) {
 // and only the auto case has to wait. 'probing' is a real third mode rather than an
 // optimistic 'fixtures' — guessing fixtures for a few hundred milliseconds is how the
 // screens end up drawing sample data on a real fleet, which is the bug.
+const BRIDGED = { mode: 'server', base: '', source: 'bridge', localTrust: false, detail: 'through the relay' };
 export function resolution() {
+  if (BRIDGE) return BRIDGED;
   if (resolved) return resolved;
   const p = pref();
   if (p.kind === 'fixtures') return { mode: 'fixtures', base: '', source: 'setting', detail: 'fixtures — chosen in settings' };
@@ -215,6 +358,7 @@ export function mode() { return resolution().mode; }
 export function baseUrl() { return resolution().base; }
 // The short form for the header, so every screen can say which fleet it is showing.
 export function modeLabel() {
+  if (BRIDGE) return bridgeMachine().name || 'this machine';
   const r = resolution();
   if (r.mode === 'server') return r.base.replace(/^https?:\/\//, '');
   return r.mode === 'probing' ? 'looking for a fleet…' : 'fixtures';
@@ -222,6 +366,7 @@ export function modeLabel() {
 // Awaited by every call below, so no request can be made before it is known where
 // requests go. Memoised: the probe happens once per load.
 export async function ready() {
+  if (BRIDGE) { resolved = BRIDGED; return resolved; }
   if (resolved) return resolved;
   if (pref().kind !== 'auto') {
     const chosen = resolution();
@@ -281,6 +426,7 @@ export function setToken(t, expiresAt) { token = t || null; tokenExp = expiresAt
 export function haveToken() { return !!token && Date.now() / 1000 < tokenExp; }
 export function clearToken() {
   if (resolved) resolved.localTrust = false;
+  if (token) lockPage();
   token = null; tokenExp = 0; storeToken();
 }
 // A REFUSAL IS ABOUT WHAT THE REFUSED REQUEST CARRIED, and nothing else. Every 401 used to
@@ -305,6 +451,13 @@ function refused(sent) {
 // has not visibly expired. Nothing is trusted from it but the string — passkey.resume()
 // asks the server.
 export function restoreToken() {
+  // In the frame: the page's word that the machine was unlocked when it mounted this, once.
+  if (BRIDGE) {
+    const ok = bootLeft && Date.now() / 1000 < Number(BOOT.exp);
+    bootLeft = false;
+    if (ok) { token = RELAY_TOKEN; tokenExp = Number(BOOT.exp); }
+    return ok;
+  }
   const k = tokenKey();
   if (!k) return false;
   let j = null;
@@ -329,7 +482,7 @@ export async function retireStoredToken() {
   try { j = JSON.parse(localStorage.getItem(k) || 'null'); localStorage.removeItem(k); } catch {}
   if (!j || typeof j.t !== 'string' || !(Date.now() / 1000 < Number(j.exp))) return false;
   try {
-    const r = await fetch(baseUrl() + '/api/auth/end',
+    const r = await net(baseUrl() + '/api/auth/end',
       { method: 'POST', headers: { Authorization: `Bearer ${j.t}` }, cache: 'no-store' });
     return r.ok;
   } catch { return false; }
@@ -404,7 +557,7 @@ async function get(pathAndQuery, { etag = '', signal } = {}) {
   if (etag) headers['If-None-Match'] = etag;
   let r;
   try {
-    r = await fetch(url, { headers, cache: 'no-store', signal });
+    r = await net(url, { headers, cache: 'no-store', signal });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
   if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
@@ -420,7 +573,7 @@ async function get(pathAndQuery, { etag = '', signal } = {}) {
 // The fixture backend. Same shapes, same pagination, no server: the screens cannot tell
 // which one answered them, which is the property that makes this worth doing.
 async function fixture(file) {
-  const r = await fetch(`./fixtures/${file}`, { cache: 'no-store' });
+  const r = await net(`./fixtures/${file}`, { cache: 'no-store' });
   if (!r.ok) throw new OfflineError(`fixture ${file} is not available`);
   return r.json();
 }
@@ -542,7 +695,7 @@ export async function finishAccountLogin(project, id, code, assertion) {
 }
 async function loginRequest(tool, args, assertion) {
   try {
-    const r = await fetch(baseUrl() + '/api/verb', { method: 'POST',
+    const r = await net(baseUrl() + '/api/verb', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`,
         ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
       body: JSON.stringify({ tool, args }) });
@@ -565,7 +718,7 @@ export async function getShots() {
   // of ids so a verdict given in fixture mode moves the card it belongs to, and so the card
   // and the run it opens cannot disagree about its state.
   let r;
-  try { r = await fetch('./fixtures/shots.json', { cache: 'no-store' }); }
+  try { r = await net('./fixtures/shots.json', { cache: 'no-store' }); }
   catch (e) { throw new OfflineError(String(e && e.message || e)); }
   if (r.status === 404) return null;
   if (!r.ok) throw new OfflineError('fixture shots.json is not available');
@@ -642,7 +795,7 @@ export async function postShotsVerdict(body) {
     const sent = token;
     let r;
     try {
-      r = await fetch(baseUrl() + '/api/shots/verdict', {
+      r = await net(baseUrl() + '/api/shots/verdict', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` }, body: JSON.stringify(body),
       });
     } catch (e) { throw new OfflineError(String(e && e.message || e)); }
@@ -788,7 +941,7 @@ export async function refreshPorts(project) {
   if ((await ready()).mode === 'server') {
     let r;
     try {
-      r = await fetch(baseUrl() + `/api/ports/refresh?project=${encodeURIComponent(project || '')}`,
+      r = await net(baseUrl() + `/api/ports/refresh?project=${encodeURIComponent(project || '')}`,
         { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(haveToken() ? { Authorization: `Bearer ${token}` } : {}) }, body: '{}' });
     } catch (e) { throw new OfflineError(String(e && e.message || e)); }
     const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
@@ -805,7 +958,7 @@ export async function stopPorts(project, session, want, kill = false) {
   if ((await ready()).mode === 'server') {
     let r;
     try {
-      r = await fetch(baseUrl() + `/api/ports/stop?project=${encodeURIComponent(project || '')}&session=${encodeURIComponent(session)}`,
+      r = await net(baseUrl() + `/api/ports/stop?project=${encodeURIComponent(project || '')}&session=${encodeURIComponent(session)}`,
         { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json', ...(haveToken() ? { Authorization: `Bearer ${token}` } : {}) },
           body: JSON.stringify({ want, kill: kill === true }) });
     } catch (e) { throw new OfflineError(String(e && e.message || e)); }
@@ -941,7 +1094,7 @@ export async function getAudit(limit = 100) {
 // like from the phone.
 async function authFetch(kind, path, init) {
   let r;
-  try { r = await fetch(baseUrl() + path, init); }
+  try { r = await net(baseUrl() + path, init); }
   catch (e) { throw new OfflineError(String((e && e.message) || e)); }
   slid(r);
   const j = await r.json().catch(() => null);
@@ -1143,7 +1296,7 @@ export async function getVoice() {
 // is said as what it is rather than as "hearing failed".
 async function postHear(path, wav, sent) {
   try {
-    return await fetch(baseUrl() + path, { method: 'POST',
+    return await net(baseUrl() + path, { method: 'POST',
       headers: { 'Content-Type': 'audio/wav', Authorization: `Bearer ${sent}` }, body: wav });
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
 }
@@ -1188,7 +1341,7 @@ export async function speakPlan(text, { more = false, plan = '', total = 0 } = {
   const sent = token;
   let r;
   try {
-    r = await fetch(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
+    r = await net(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` },
       body: JSON.stringify(more ? { text, more: true, plan } : total ? { text, total } : { text }) });
   } catch (e) { throw new OfflineError(String((e && e.message) || e)); }
@@ -1204,7 +1357,7 @@ export async function speakPlan(text, { more = false, plan = '', total = 0 } = {
 export async function speakStop(plan) {
   if (!plan || (await ready()).mode !== 'server' || !haveAccess()) return;
   try {
-    await fetch(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
+    await net(baseUrl() + '/api/speak', { method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ stop: true, plan }) });
   } catch {}
 }
@@ -1212,7 +1365,7 @@ export async function speakAudio(id, plan = '') {
   let r;
   const q = plan ? `?plan=${encodeURIComponent(plan)}` : '';
   const sent = token;
-  try { r = await fetch(baseUrl() + '/api/speak/' + encodeURIComponent(id) + q, { headers: { Authorization: `Bearer ${sent}` } }); }
+  try { r = await net(baseUrl() + '/api/speak/' + encodeURIComponent(id) + q, { headers: { Authorization: `Bearer ${sent}` } }); }
   catch (e) { throw new OfflineError(String((e && e.message) || e)); }
   if (r.status === 401) { refused(sent); throw new AuthError('the server rejected the session token'); }
   slid(r);
@@ -1264,7 +1417,7 @@ export async function attach(project, session, file) {
   let r;
   const sent = token;
   try {
-    r = await fetch(baseUrl() + '/api/attach', {
+    r = await net(baseUrl() + '/api/attach', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}` },
       body: JSON.stringify({ project, session, data }),
@@ -1291,7 +1444,7 @@ async function termCall(path, method, body, assertion) {
   const sent = token;
   let r;
   try {
-    r = await fetch(baseUrl() + path, {
+    r = await net(baseUrl() + path, {
       method, cache: 'no-store',
       headers: { Authorization: `Bearer ${sent}`, ...(body ? { 'Content-Type': 'application/json' } : {}),
                  ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
@@ -1312,6 +1465,7 @@ export const getTerm = () => termCall('/api/term', 'GET');
 export const termOpen = (project, size, assertion, kind = 'term') =>
   termCall('/api/term/open', 'POST', { project, ...size, ...(kind === 'term' ? {} : { kind }) }, assertion);
 export function termSocket(ticket) {
+  if (BRIDGE) return new BridgeSocket('/api/term/ws?ticket=' + encodeURIComponent(ticket));
   const u = new URL(baseUrl() + '/api/term/ws');
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   u.searchParams.set('ticket', ticket);
@@ -1328,7 +1482,7 @@ async function postPairs(path, body, extra = {}) {
   const sent = token;
   let r;
   try {
-    r = await fetch(baseUrl() + path, { method: 'POST', cache: 'no-store',
+    r = await net(baseUrl() + path, { method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`, ...extra }, body: JSON.stringify(body) });
   } catch (e) { throw new OfflineError(String(e && e.message || e)); }
   if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
@@ -1354,7 +1508,7 @@ async function connectFetch(path, { method = 'GET', body, assertion = null } = {
   const sent = token;
   let r;
   try {
-    r = await fetch(baseUrl() + path, { method, cache: 'no-store',
+    r = await net(baseUrl() + path, { method, cache: 'no-store',
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(sent ? { Authorization: `Bearer ${sent}` } : {}),
                  ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -1440,7 +1594,7 @@ export async function verb(tool, args, assertion = null) {
     const sent = token;
     let r;
     try {
-      r = await fetch(baseUrl() + '/api/verb', {
+      r = await net(baseUrl() + '/api/verb', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
