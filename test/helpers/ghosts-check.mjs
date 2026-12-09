@@ -20,6 +20,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
+import en from '../../web/ui/words/en.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-')));
@@ -1164,8 +1165,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('Ghostfleet: a project, and Ghosts as one more page in the sidebar',
      ['#/p/acme-api', true, true, true], [proj, full.nav.some(n => n.includes('acme-api')), both.nav.includes('Ghosts'), both.roster]);
   await browser.evaluate(() => { location.hash = '#/settings'; });
-  await until(() => browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].some(b => b.textContent.trim() === 'Ghosts')));
-  await browser.evaluate(() => [...document.querySelectorAll('[role=radio]')].find(b => b.textContent.trim() === 'Ghosts').click());
+  // The switch's label is read from the words table, not typed here: the label changed from
+  // "Ghosts" to a plain sentence, and a literal here turned this whole group into one
+  // "cannot read 'click'" row on a change that broke nothing.
+  const ghostsLabel = en['mode.ghosts'];
+  await until(() => browser.evaluate((l) => [...document.querySelectorAll('[role=radio]')].some(b => b.textContent.trim() === l), ghostsLabel));
+  await browser.evaluate((l) => [...document.querySelectorAll('[role=radio]')].find(b => b.textContent.trim() === l).click(), ghostsLabel);
   await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
   is('Settings changes it, on the server', ['ghosts', true], [(read(path.join(CFG, 'ui-mode')) || '').trim(), (await page()).only]);
 
