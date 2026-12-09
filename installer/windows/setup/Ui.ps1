@@ -266,10 +266,13 @@ function Show-Preflight($Problems, [scriptblock]$OnAgain, [scriptblock]$OnClose)
   Clear-Screen
   [void](Add-Title (W 'pf.title'))
   [void](Add-Label (W 'pf.lead') -After 16)
-  foreach ($p in @($Problems)) {
+  $all = @($Problems)
+  # Three at most: a fourth would run past the window, and fixing these shows the rest on Check again.
+  foreach ($p in @($all | Select-Object -First 3)) {
     [void](Add-Label ($script:G.Fail + '  ' + [string]$p.What) $script:F.Strong $script:T.White 4)
     [void](Add-Label (W 'pf.do' ([string]$p.Advice)) -After 16 -Indent 22)
   }
+  if ($all.Count -gt 3) { [void](Add-Label (W 'pf.more' ($all.Count - 3)) -Color $script:T.Dim) }
   [void](Add-BarButton (W 'pf.again') $OnAgain -Primary)
   [void](Add-BarButton (W 'pf.close') $OnClose)
   Complete-Screen

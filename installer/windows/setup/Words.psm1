@@ -42,6 +42,7 @@ $script:Table = @{
     'pf.title' = 'This PC is not ready yet'
     'pf.lead' = 'Setup found something that has to change first. Nothing has been downloaded or installed.'
     'pf.again' = 'Check again'
+    'pf.more' = 'And {0} more. Fix these first, then press Check again to see the rest.'
     'pf.close' = 'Close'
     'pf.do' = 'What to do: {0}'
 
@@ -248,6 +249,7 @@ $script:Table = @{
     'pf.title' = 'Esta computadora a\u00fan no est\u00e1 lista'
     'pf.lead' = 'Se encontr\u00f3 algo que hay que cambiar primero. No se ha descargado ni instalado nada.'
     'pf.again' = 'Revisar de nuevo'
+    'pf.more' = 'Y {0} m\u00e1s. Corrige primero estos y luego pulsa Revisar de nuevo para ver el resto.'
     'pf.close' = 'Cerrar'
     'pf.do' = 'Qu\u00e9 hacer: {0}'
 
