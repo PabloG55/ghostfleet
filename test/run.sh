@@ -15961,7 +15961,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   tmux -L cfstksm send-keys -l -- "$(printf '\033[<0;5;%sM' "${t27row:-1}")" 2>/dev/null
   # Waits for the EFFECT, as step() does: under a loaded machine the poll can hold the
   # loop past any fixed sleep, and a read before the click lands is not a wrong click.
-  n=0; until [ "$(scount .)" != 0 ] || [ "$n" -ge 25 ]; do sleep 0.1; n=$((n+1)); done; settle
+  n=0; until [ "$(scount .)" != 0 ] || [ "$n" -ge 30 ]; do sleep 0.1; n=$((n+1)); done; settle
   is "a click on it stacks it"             "1" "$(scount "^cf-ops-bot	task-27$")"
   is "...and nothing else"                 "1" "$(scount .)"
   is "...and the cursor followed the click" "task-27" "$(cur "$(pane)")"
@@ -23921,7 +23921,7 @@ if sv_start origin; then
   node "$ROOT/test/helpers/pwa-unlock.mjs" "$BASE" "$PWU_CODE" > "$PWO/unlock" 2> "$PWO/unlock.err"
   is "pwa-unlock ran"                 "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PWO/unlock.err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PWO/unlock")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PWO/unlock") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PWO/unlock")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$PWO/unlock") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PWO/unlock"
@@ -25588,7 +25588,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 25 ] && echo yes || echo no)"
+  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 30 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -25612,7 +25612,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (at least 20)" "yes" "$([ "${pw_n:-0}" -ge 20 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 23)" "yes" "$([ "${pw_n:-0}" -ge 23 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -25622,7 +25622,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$PW_D/berr"; then
 else
   is "plain-words-browser ran headlessly" "0" "$rc"
   pw_b="$(grep -c "$US" "$PW_D/brows" || true)"
-  is "...and produced its rows (at least 25)" "yes" "$([ "${pw_b:-0}" -ge 25 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 31)" "yes" "$([ "${pw_b:-0}" -ge 31 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$PW_D/brows"
@@ -25969,7 +25969,7 @@ if command -v node >/dev/null 2>&1; then
   HOME="$PH/home" node "$ROOT/test/helpers/push-hold-check.mjs" > "$PH/out" 2> "$PH/err"
   is "push-hold-check ran"            "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PH/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PH/out")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$PH/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PH/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$PH/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PH/out"
