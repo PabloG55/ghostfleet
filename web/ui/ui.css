@@ -90,7 +90,7 @@ html { cursor: default; -webkit-user-select: none; user-select: none; }
    said on the ship's card a finger holds open (a mouse goes through the hovered one, .ship-tip).
    Not a session card's last message: the card opens the session on a press, and a drag to select
    it ended in that press. */
-:where(:is(.msg .bubble, .md, pre, code, .err, .notice, .ask-cmd, .held .tip-said):not(:is(a[href], button, summary, [role=button], [role=option], [role=menuitem], .card) *)) {
+:where(:is(.msg .bubble, .md, pre, code, .err, .notice, .ask-cmd, .pair-cmd, .held .tip-said):not(:is(a[href], button, summary, [role=button], [role=option], [role=menuitem], .card) *)) {
   cursor: auto; -webkit-user-select: text; user-select: text; }
 a { color: var(--cyan); }
 code, pre { font-family: var(--mono); }
@@ -869,8 +869,15 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .pair-left { font-variant-numeric: tabular-nums; }
 .pair-url { overflow-wrap: anywhere; }
 .pair-body .pair-missing { padding: 4px 0 8px; align-self: stretch; text-align: left; }
-/* The command behind "How to fix it on the computer": the same ground as a permission card's command. */
-.pair-cmd { margin: 8px 0 0; padding: 10px 12px; overflow-x: auto; white-space: pre; background: var(--gf-abyss); }
+/* "How to fix it on the computer" is a second dialog opened from the first. The first is not drawn
+ * while it is up (its place and text stay, so closing the second gives it back as it was): two boxes
+ * at a desk, one edge sticking out around the other, read as a glitch. The second's own dimming is
+ * dropped, since the first's still holds the page. */
+.modal:has(.pair-body .scrim) { visibility: hidden; }
+.pair-body .scrim { visibility: visible; background: none; }
+/* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
+.pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+.pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }
 /* A SHEET (Modal `sheet`): the dialog docked to the bottom edge at a phone's width, where the
  * thumb is, full width, over the home indicator's inset. At a desk it stays the centred dialog. */
 @media (max-width: 900px) {

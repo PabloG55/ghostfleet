@@ -25622,7 +25622,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$PW_D/berr"; then
 else
   is "plain-words-browser ran headlessly" "0" "$rc"
   pw_b="$(grep -c "$US" "$PW_D/brows" || true)"
-  is "...and produced its rows (exactly what it prints: 31)" "yes" "$([ "${pw_b:-0}" -ge 31 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 63)" "yes" "$([ "${pw_b:-0}" -ge 63 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$PW_D/brows"
