@@ -18,6 +18,16 @@
 
 import * as api from './api.js';
 
+// IN THE RELAY'S FRAME THE CEREMONY IS THE PAGE'S (docs/relay.md §7, §8). The frame has an
+// opaque origin, so it can hold no credential and the authenticator would not answer it for
+// the relay's rp id anyway; the bootstrap page around it holds this machine's credential, asks
+// the machine for a challenge, runs the sensor and hands the machine the assertion. So here
+// "registered" and "prepared" are the page's to know (always yes: a frame exists only for a
+// machine the page has paired), open() asks the page to unlock, and a destructive verb's
+// assertion is a request for one, which the page signs for that request alone (api.js
+// bridgeFetch). Nothing a ceremony produces ever reaches this file.
+const inFrame = () => api.bridged();
+
 // The fixture stub's life. A server's token is the server's: an IDLE window of
 // session_ttl (15 minutes) that every request slides, never a deadline from Face ID.
 export const TOKEN_TTL = 15 * 60;
@@ -89,18 +99,21 @@ export function device() {
 }
 
 export function available() {
+  if (inFrame()) return true;
   return typeof window !== 'undefined' && !!window.PublicKeyCredential && window.isSecureContext === true;
 }
 // Why the gate cannot run, in the words that tell you how to fix it. A phone on the
 // tailnet reaching http://100.x.y.z is NOT a secure context, and that is the likely
 // way to meet this — hence a name for it rather than a silent fallback.
 export function unavailableReason() {
+  if (inFrame()) return '';
   if (typeof window === 'undefined') return 'no browser';
   if (!window.isSecureContext) return 'not a secure context — WebAuthn needs https:// or localhost';
   if (!window.PublicKeyCredential) return 'this browser has no WebAuthn';
   return '';
 }
 export function registered() {
+  if (inFrame()) return true;
   const k = credKey();
   if (!k) return false;
   try { return !!localStorage.getItem(k); } catch { return false; }
@@ -297,12 +310,13 @@ let wanted = false;       // the lock screen is up and wants a challenge kept wa
 let inflight = null;      // the one unlock ceremony allowed at a time
 const PREP_MARGIN_MS = 20_000;   // refreshed this long before the server's TTL runs out
 
-export function prepared() { return !!prepped && prepped.exp - PREP_MARGIN_MS > Date.now(); }
+export function prepared() { if (inFrame()) return true; return !!prepped && prepped.exp - PREP_MARGIN_MS > Date.now(); }
 export function preparing() { return !!prepping; }
 export function prepareError() { return prepErr; }
 export function unlocking() { return !!inflight; }
 
 export function prepare() {
+  if (inFrame()) return Promise.resolve(true);
   wanted = true;
   if (prepared()) return Promise.resolve(true);
   if (prepping) return prepping;
@@ -347,6 +361,16 @@ export function release() {
 // mints are the gate's own; only the list of keys offered is wider, and the page asks for it.
 export function open({ auto = false, anyKey = false } = {}) {
   if (inflight) return inflight;
+  if (inFrame()) {
+    // Posted inside the tap, with nothing awaited first: the page may still hold the tap's
+    // activation when the message lands, and asks the sensor at once if so (loader.js).
+    ceremonies++;
+    inflight = (async () => {
+      try { await api.bridgeUnlock({ auto }); return true; }
+      finally { ceremonies--; inflight = null; }
+    })();
+    return inflight;
+  }
   if (!available()) return Promise.reject(new Error(unavailableReason()));
   if (!registered() && !anyKey) return Promise.reject(new Error('no passkey on this device yet'));
   if (!prepared()) {
@@ -459,7 +483,7 @@ export function describe(e) {
 // The destructive-verb prompt. A separate ceremony every time — never a cached "you
 // asserted a minute ago", because the thing it is standing in front of is a deleted
 // checkout (§12).
-export async function fresh(purpose) { return assert(purpose); }
+export async function fresh(purpose) { return inFrame() ? api.bridgeAssert(purpose) : assert(purpose); }
 
 // ── A FRESH ASSERTION INSIDE THE TAP ────────────────────────────────────────
 // fresh() above fetches its challenge and THEN calls get() — the shape the unlock button
@@ -470,8 +494,9 @@ export async function fresh(purpose) { return assert(purpose); }
 // and a get() made synchronously inside it (freshNow). Its own slot, not the lock screen's:
 // that one is released at unlock, and the two must never sign the same challenge.
 let fprep = null, fprepping = null;
-export function freshReady() { return !!fprep && fprep.exp - PREP_MARGIN_MS > Date.now(); }
+export function freshReady() { if (inFrame()) return true; return !!fprep && fprep.exp - PREP_MARGIN_MS > Date.now(); }
 export function prepareFresh() {
+  if (inFrame()) { api.bridgePrepare(); return Promise.resolve(true); }
   if (freshReady()) return Promise.resolve(true);
   if (fprepping) return fprepping;
   fprepping = (async () => {
@@ -487,6 +512,7 @@ export function prepareFresh() {
 // sensor when no challenge is ready, so the caller can say "tap again" instead of spending
 // the tap on a sheet WebKit will refuse to show.
 export function freshNow(purpose) {
+  if (inFrame()) return api.bridgeAssert(purpose);           // posted inside the tap, as open() is
   if (!available()) return Promise.reject(new Error(unavailableReason()));
   if (!registered()) return Promise.reject(new Error('no passkey on this device yet'));
   if (!freshReady()) {

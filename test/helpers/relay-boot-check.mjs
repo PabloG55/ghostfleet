@@ -33,12 +33,33 @@
 //     clipboard was measured on the simulator; the bytes are the browser's to carry.
 //   - A cold launch of the installed app is a navigation to the address it was added with, link
 //     and all (measured on iOS 26.5), so the relaunch row is a navigation to a link already used.
+//   - THE BRIDGE (phase 2c). The frame runs the phone client itself (web/index.html, composed by
+//     lib/relay/ui-doc.mjs), and `acme-api` has a fleet: a tmux server under this check's own
+//     TMUX_TMPDIR with one session, `api-fix`, and the project's terminal tab is a real /bin/sh.
+//     The session's agent is test/helpers/relay-agent.mjs, which answers a message by saying it
+//     back: the send (fleet-send), the transcript read (fleet-read) and every byte between the
+//     phone and them are the shipping ones; the model is the one thing that is not.
+//   - What crosses the port is recorded by this page (MessagePort's postMessage and onmessage,
+//     wrapped before the app runs), as is every challenge and signature the authenticator
+//     handled: the "never holds a secret" rows search the one for the other.
+//   - A frame that stops reading is a frame whose thread is busy: the check holds the frame's
+//     thread for six seconds while its terminal prints 3 MB.
+//   - A third machine, `acme-web`, is there to be the other machine whose settings acme-api's
+//     frame must not see.
 //
 // Watched red, one change at a time (the PR lists each): the readMessage failure taken as success,
 // the decrypt failure read on, the other-machine refusal removed, the challenge's session binding
 // removed on the machine, the used and the expired window's checks removed on the machine, an
 // accept button added to the wrong-key sheet, a message sent after the wrong key, the landing's
 // link not given back to the address, and the launch link acted on again.
+//   The bridge's rows, each watched red the same way (the PR lists each): the document sent whole
+// instead of in parts; the other-machine check at the port removed; the path check removed, for a
+// request and for a stream (a URL or a host taken as a path); the session token handed to the
+// frame at boot, and with an unlock; a setting with a secret's name kept; the port's settings cap
+// removed; the stream cap raised past eight; the unacknowledged-byte limit removed; a change
+// re-sent after a drop instead of asked about; the settings store keyed by nothing instead of by
+// machine; the tunnel's socket without setNoDelay; a kept challenge used on a newer tunnel; and
+// the refused sheet carrying the machine's own reason instead of §11's words.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,6 +73,7 @@ import { launch, sleep } from '../../lib/browser.mjs';
 import { wsAccept, wsConnect } from '../../lib/relay/ws.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { uiDoc } from '../../lib/relay/ui-doc.mjs';
+import { PART } from '../../web/relay/src/loader.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
@@ -86,7 +108,9 @@ if (!fs.existsSync(path.join(ROOT, 'web', 'phone.css'))) {
 }
 
 const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-boot-'));
-cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
+// RELAY_BOOT_KEEP=1 keeps it, with every machine's serve.log, for a run that needs reading after.
+if (process.env.RELAY_BOOT_KEEP) process.stderr.write(`keeping ${D}\n`);
+else cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
 
 // ── the relay ─────────────────────────────────────────────────────────────────────────────
 const { startRelay } = await import('../../ee/relay/server.mjs');
@@ -99,7 +123,9 @@ cleanups.push(() => relay.close());
 // Every phone socket the browser opens lands here and is piped to the relay's phone endpoint.
 // conns[i] = { frames: [{dir, bin, len, text}], down, up, closed }.
 function startTap(upstream) {
-  const t = { conns: [], bin: null, text: null, refuse: false };
+  // hold: ms to hold each record on its way down to the phone, in order (a later record never
+  // overtakes a held one: the session's counters would read that as tampering).
+  const t = { conns: [], bin: null, text: null, refuse: false, hold: 0 };
   const srv = http.createServer((q, s) => { s.writeHead(404); s.end(); });
   srv.on('upgrade', async (req, sock, head) => {
     if (t.refuse || new URL(req.url, 'http://x').pathname !== P.PATH_PHONE) { sock.destroy(); return; }
@@ -120,7 +146,10 @@ function startTap(upstream) {
       const idx = c.frames.filter((f) => f.dir === dir && f.bin).length;
       c.frames.push({ dir, bin: true, len: bytes.length, idx });
       const out = t.bin ? t.bin(dir, idx, bytes, c) : bytes;
-      if (out != null) to.send(out);
+      if (out == null) return;
+      if (dir !== 'down' || (!t.hold && !c.held)) return to.send(out);
+      const ms = t.hold;
+      c.held = (c.held || Promise.resolve()).then(() => new Promise((r) => setTimeout(r, ms))).then(() => { try { to.send(out); } catch {} });
     };
     down.on('message', (m, bin) => (c.up ? fwd('up', m, bin, c.up) : early.push([m, bin])));
     down.on('close', (code) => { c.closed = c.closed || { by: 'phone', code }; try { c.up?.close(1000); } catch {} });
@@ -177,13 +206,45 @@ function oldTree() {
   fs.writeFileSync(path.join(T, 'bin', 'fleet-serve.mjs'), src.replace(ROUTE, 'if (false) {'));
   return { serve: path.join(T, 'bin', 'fleet-serve.mjs'), n };
 }
-async function startMachine(name, { old = false } = {}) {
+// Every tmux server this check starts lives under a directory of its own, so it is reachable from
+// here and from nowhere else (and never from the live fleet). A short path: a socket's name has
+// to fit in sun_path.
+const TMUXD = path.join(D, 't');
+fs.mkdirSync(TMUXD, { recursive: true });
+const FLEET = { project: 'acme-api', session: 'api-fix', sid: '11111111-2222-3333-4444-555555555555' };
+async function startMachine(name, { old = false, fleet = false } = {}) {
   const M = path.join(D, name);
   fs.mkdirSync(path.join(M, 'home'), { recursive: true });
+  // The machine's shell. A terminal tab is `$SHELL -l` (bin/fleet-tab), and a login shell reads
+  // the system profile, whose prompt names the computer and the account running this check:
+  // in a screenshot, that is this desk's name published. This one drops -l, so the prompt is
+  // `$ ` wherever the check runs.
+  const SH = path.join(M, 'sh');
+  fs.writeFileSync(SH, '#!/bin/sh\nfor a; do shift; [ "$a" = -l ] || set -- "$@" "$a"; done\nPS1=\'$ \' ENV= exec /bin/sh "$@"\n', { mode: 0o755 });
   const env = { ...process.env, HOME: path.join(M, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(M, 'serve.json'),
     GHOSTFLEET_SERVE_AUDIT: path.join(M, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
-    SHELL: '/bin/sh', GHOSTFLEET_SERVE_RETRY_MS: '100' };
-  for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE']) delete env[k];
+    SHELL: SH, ENV: '', PS1: '$ ', GHOSTFLEET_SERVE_RETRY_MS: '100', TMUX_TMPDIR: TMUXD };
+  for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE', 'CLAUDE_CONFIG_DIR']) delete env[k];
+  let transcript = null;
+  if (fleet) {
+    // A fleet of one project and one session, as fleet-serve finds any: the projects file, the
+    // fleet's tmux server (cf-<project>), and the session's record pointing at its transcript.
+    const work = path.join(M, 'work');
+    fs.mkdirSync(work, { recursive: true });
+    fs.mkdirSync(path.join(M, 'home', '.config', 'ghostfleet'), { recursive: true });
+    fs.writeFileSync(path.join(M, 'home', '.config', 'ghostfleet', 'projects'), `${FLEET.project}\t${work}\twork\n`);
+    const tdir = path.join(M, 'home', '.claude', 'projects', work.replace(/[^A-Za-z0-9]/g, '-'));
+    fs.mkdirSync(tdir, { recursive: true });
+    transcript = path.join(tdir, `${FLEET.sid}.jsonl`);
+    fs.writeFileSync(transcript, '');
+    const sock = `cf-${FLEET.project}`;
+    await new Promise((res, rej) => execFile('tmux', ['-L', sock, '-f', '/dev/null', 'new-session', '-d', '-s', FLEET.session, '-x', '100', '-y', '30', '-c', work,
+      `${process.execPath} ${path.join(ROOT, 'test', 'helpers', 'relay-agent.mjs')} '${transcript}' ${FLEET.sid}`], { env }, (e) => (e ? rej(e) : res())));
+    cleanups.push(() => new Promise((res) => execFile('tmux', ['-L', sock, 'kill-server'], { env }, () => res())));
+    fs.mkdirSync(path.join(M, 'home', '.claude', 'fleet'), { recursive: true });
+    fs.writeFileSync(path.join(M, 'home', '.claude', 'fleet', `${FLEET.sid}.json`), JSON.stringify({ session_id: FLEET.sid, sock, slot: FLEET.session,
+      status: 'idle', state: 'idle', ts: Math.floor(Date.now() / 1000), transcript, cwd: work }));
+  }
   let serve = path.join(ROOT, 'bin', 'fleet-serve.mjs'), routes = 1;
   if (old) ({ serve, n: routes } = oldTree());
   const cli = (...args) => new Promise((res) => execFile(process.execPath, [serve, ...args], { env, encoding: 'utf8', timeout: 20000 },
@@ -217,13 +278,15 @@ async function startMachine(name, { old = false } = {}) {
     f.set('r', tap.url);
     return { link: `${u.origin}/#${f}`, code, raw };
   };
-  return { name, id, cli, pair, stop, relayJson: RJ, routes, devices: () => readJson(RJ)?.devices || [] };
+  return { name, id, cli, pair, stop, relayJson: RJ, routes, devices: () => readJson(RJ)?.devices || [], transcript,
+           log: () => { try { return fs.readFileSync(path.join(M, 'serve.log'), 'utf8'); } catch { return ''; } } };
 }
 
-let acme, tool;
+let acme, tool, web;
 try {
-  acme = await startMachine('acme-api');
+  acme = await startMachine('acme-api', { fleet: true });
   tool = await startMachine('toolbox', { old: true });
+  web = await startMachine('acme-web');
 } catch (e) {
   is('both machines joined the relay', 'joined', String(e.message).slice(0, 300));
   await done(1);
@@ -254,6 +317,7 @@ const { authenticatorId } = await b.call('WebAuthn.addVirtualAuthenticator', { o
 // page instead; that path is kept so the check does not depend on which one this Chrome does.)
 const frames = [];
 const ctxs = new Map();
+const consoleLines = [];                                         // the page's console, for a row that failed
 b.onEvent((m, p) => {
   if (m === 'Target.attachedToTarget' && p.targetInfo?.type === 'iframe') {
     const s = b.session(p.sessionId);
@@ -263,6 +327,8 @@ b.onEvent((m, p) => {
   } else if (m === 'Target.detachedFromTarget') {
     const i = frames.findIndex((f) => f.sid === p.sessionId);
     if (i >= 0) frames.splice(i, 1);
+  } else if (m === 'Runtime.consoleAPICalled') {
+    consoleLines.push(`${p.type}: ${(p.args || []).map((x) => x.value ?? x.description).join(' ').slice(0, 300)}`);
   } else if (m === 'Runtime.executionContextCreated') ctxs.set(p.context.id, p.context);
   else if (m === 'Runtime.executionContextDestroyed') ctxs.delete(p.executionContextId);
   else if (m === 'Runtime.executionContextsCleared') ctxs.clear();
@@ -286,6 +352,57 @@ async function frameEval(fn, ...args) {
   return r.result?.value;
 }
 
+// Typing and keys, as the person's own: a tap where the element is on the screen (which is what
+// moves the browser's focus into the frame; a script's focus() inside it does not), then CDP's
+// input, which the browser hands to whatever has focus.
+async function frameTap(sel) {
+  const r = await frameEval((q) => {
+    const e = document.querySelector(q);
+    if (!e) return null;
+    e.scrollIntoView({ block: 'center' });
+    const x = e.getBoundingClientRect();
+    return { x: x.left + x.width / 2, y: x.top + x.height / 2 };
+  }, sel);
+  if (!r || r.none) return false;
+  const f = await b.evaluate(() => { const x = document.querySelector('iframe.relay-frame').getBoundingClientRect(); return { x: x.left, y: x.top }; });
+  const at = { x: f.x + r.x, y: f.y + r.y, button: 'left', clickCount: 1 };
+  await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+  await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+  await sleep(120);
+  return true;
+}
+// The tap is retried until the element really has the focus: a chat that is still settling an
+// answer in can move the box between measuring it and tapping it.
+async function frameType(sel, text) {
+  for (let i = 0; i < 5; i++) {
+    await frameTap(sel);
+    if (await frameTrue((q) => { const e = document.querySelector(q); return !!e && document.hasFocus() && (e === document.activeElement || e.contains(document.activeElement)); }, sel)) break;
+    await sleep(300);
+  }
+  await b.call('Input.insertText', { text });
+  await sleep(80);
+}
+async function frameKey(key) {
+  const k = { Enter: { code: 'Enter', vk: 13, text: '\r' } }[key];
+  await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code: k.code, windowsVirtualKeyCode: k.vk, text: k.text, unmodifiedText: k.text });
+  await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code: k.code, windowsVirtualKeyCode: k.vk });
+  await sleep(80);
+}
+// RELAY_BOOT_STOP=<tag> ends the run at that point and prints what the frame had: a debugging aid.
+async function debugStop(tag) {
+  if (process.env.RELAY_BOOT_STOP !== tag) return;
+  await shot(`debug-${tag}`);
+  process.stderr.write(`DEBUG composer=${JSON.stringify(await frameEval(() => ({ v: document.querySelector('.composer textarea')?.value, msgs: [...document.querySelectorAll('.chat .msg')].map((m) => m.className + ': ' + m.textContent.slice(0, 80)) })))}\n`);
+  process.stderr.write(`DEBUG console=\n${consoleLines.slice(-25).join('\n')}\n`);
+  process.stderr.write(`DEBUG port=\n${(await b.evaluate(() => window.__gf.port.filter((x) => !/api\/(pane|grid|projects|secrets|session)\b/.test(x)).slice(-14))).map((x) => x.slice(0, 260)).join('\n')}\n`);
+  throw new Error(`stopped at ${tag}`);
+}
+// A wait on the frame: only a real true counts (frameEval answers an object when there is no frame).
+const frameTrue = async (fn, ...args) => (await frameEval(fn, ...args)) === true;
+// What the frame shows, for a row that failed to say what it found instead.
+// With no frame, frameEval says so as an object: show that, not "[object Object]".
+const frameText = async () => { const t = await frameEval(() => document.body.innerText); return `found: ${(typeof t === 'string' ? t : JSON.stringify(t)).replace(/\s+/g, ' ').slice(0, 200)}`; };
+
 // The page as the installed app (standalone) or as a Safari tab, with the credentials wrapper.
 let scriptId = null;
 async function as({ standalone }) {
@@ -293,7 +410,31 @@ async function as({ standalone }) {
   ({ identifier: scriptId } = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
     if (window.top !== window) return;
     ${standalone ? "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" : ''}
-    const G = window.__gf = { denyCreate: 0, denyGet: 0, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0 };
+    const G = window.__gf = { denyCreate: 0, denyGet: 0, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
+                              port: [], seen: [], fails: [] };
+    // Everything that crosses a MessagePort in either direction, as text (bytes as latin1), for the
+    // rows that ask what the frame was given. The page's one port is the frame's.
+    const asText = (d) => { try { return JSON.stringify(d, (k, v) => v instanceof ArrayBuffer ? new TextDecoder('latin1').decode(v)
+      : ArrayBuffer.isView(v) ? new TextDecoder('latin1').decode(v) : (typeof CryptoKey === 'function' && v instanceof CryptoKey) ? '[CryptoKey]' : v); }
+      catch (e) { return '[unserializable]'; } };
+    const pm = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (m, t) { G.port.push('down ' + asText(m)); return pm.call(this, m, t); };
+    const om = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+    Object.defineProperty(MessagePort.prototype, 'onmessage', { configurable: true, get() { return om.get.call(this); },
+      set(f) { return om.set.call(this, typeof f === 'function' ? function (e) { G.port.push('up ' + asText(e.data)); return f.call(this, e); } : f); } });
+    // ...and the one message that goes to the frame's window instead: the document and its boot.
+    // The document is the client's own bytes, so it is recorded by its length.
+    const cw = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { configurable: true, get() {
+      const w = cw.get.call(this);
+      return w && { postMessage(m, o, t) { G.port.push('down ' + asText(m && typeof m.doc === 'string' ? { ...m, doc: '[' + m.doc.length + ' chars]' } : m)); return w.postMessage(m, o, t); } };
+    } });
+    // Every sheet the page raises, in order, with its words: a sheet replaced quickly is still seen.
+    new MutationObserver(() => {
+      const f = document.querySelector('[role=dialog][data-fail]');
+      const v = f ? f.dataset.fail + ' ' + (f.querySelector('.modal-body')?.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+      if (v && G.fails[G.fails.length - 1] !== v) G.fails.push(v);
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-fail'] });
     // The clipboard, as iOS gives it to a page: read on a tap (the system's Paste), written on one.
     // clip null is a refusal; anything else is what the person copied.
     if (navigator.clipboard) {
@@ -316,6 +457,10 @@ async function as({ standalone }) {
         return { id: k.id, type: 'public-key', rawId: U(k.raw), response: { clientDataJSON: U(k.cd), authenticatorData: U(k.ad), signature: U(k.sig), userHandle: U(k.uh) } };
       }
       const r = await og(o);
+      // What the authenticator was asked and what it signed, for the rows that look for either
+      // anywhere the frame could have seen it.
+      const b64u = (x) => B(x).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+      G.seen.push(b64u(o.publicKey.challenge), b64u(r.response.signature), B(r.response.signature), r.id);
       if (G.capture) {
         G.capture = false;
         sessionStorage.setItem('__gf_assert', JSON.stringify({ id: r.id, raw: B(r.rawId), cd: B(r.response.clientDataJSON),
@@ -353,6 +498,13 @@ const click = (label) => b.evaluate((l) => {
   x.click(); return true;
 }, label);
 const closeSheet = async () => { await b.evaluate(() => document.querySelector('[role=dialog] footer .btn:last-child')?.click()); await until(async () => !(await page()).fail, 3000); };
+// At once, for a sheet that is up only while something is in flight.
+const shotNow = async (name) => {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+};
 const shot = async (name) => {
   if (!SHOTS) return;
   await sleep(350);                                              // the sheet's slide
@@ -493,55 +645,332 @@ try {
   const two = await until(async () => (await page()).machines.length === 2, 15000);
   is('the link pasted into the sheet pairs the second machine', true, !!two);
   is('the list holds both paired machines, by name', '["acme-api","toolbox"]', JSON.stringify(two ? (await page()).machines : (await page()).machines));
+  // A third, the other machine for the settings rows: a link arriving as a new one does.
+  const W1 = await web.pair();
+  await b.evaluate((l) => { location.href = l; }, W1.link);
+  is('a third machine pairs the same way', true, !!(await until(async () => (await page()).machines.length === 3, 15000)));
   await shot('07-machines');
 
-  // ── open a machine: its document in the frame, a ping through the port ─────────────────
-  const want = uiDoc(path.join(ROOT, 'web')).hash;
+  // ── open a machine: the phone client itself, in the frame ─────────────────────────────
+  const { hash: want, size: wantSize } = uiDoc(path.join(ROOT, 'web'));
   await openRow(acme.id);
   const mounted = await until(async () => (await page()).frame, 15000);
   is('opening a paired machine mounts its document in a frame', true, !!mounted);
+  // Every frame row below rests on this one, so when it fails, say what the page was doing instead.
+  if (!mounted) process.stderr.write(`the frame did not mount: ${JSON.stringify(await page())}\n${consoleLines.slice(-20).join('\n')}\n`);
+  // Every session token the page holds while the frame is up, not only the last one: the lock row
+  // below is answered with a new token, and one handed over at mount would be missed by a search
+  // for the newest alone. (Watched: a token put into the frame's boot passed that search.)
+  const tokens = new Set();
+  const noteToken = async () => {
+    const t = await b.evaluate(async (id) => {
+      const db = await new Promise((res) => { const r = indexedDB.open('ghostfleet-relay'); r.onsuccess = () => res(r.result); });
+      const m = await new Promise((res) => { const q = db.transaction('machines').objectStore('machines').get(id); q.onsuccess = () => res(q.result); });
+      db.close();
+      return m?.token || '';
+    }, acme.id);
+    if (t) tokens.add(t);
+  };
+  await noteToken();
   is('...sandboxed with scripts only (no same-origin)', 'allow-scripts', (await page()).sandbox);
-  const pong = await until(async () => { const r = await frameEval(() => document.getElementById('rtt')?.textContent || ''); return /^\d+ ms$/.test(r) ? r : null; }, 15000);
-  is('the frame got its port, and a ping crossed to the machine and back', true, !!pong);
-  is('...and the frame shows that machine\'s name', 'Connected to acme-api', await frameEval(() => document.getElementById('title').textContent));
   const s2 = await idb();
   is('the document is kept in IndexedDB under the sha256 the machine named', want, s2.docs.join(','));
-  const fr = await frameEval(() => {
-    const out = {};
-    try { out.parent = !!parent.document; } catch { out.parent = 'blocked'; }
-    try { localStorage.length; out.storage = 'open'; } catch { out.storage = 'blocked'; }
-    out.origin = String(self.origin);
-    return out;
-  });
+  // It crossed in parts, each a quarter of the relay's slow-reader limit (loader.js docBytes): the
+  // whole client sent as one response was closed as a slow reader partway through, 30 ms in, in
+  // runs that otherwise passed. Counted at the machine, which is where a part is either asked for
+  // or not; the count is the document's size over PART, so one whole 200 is a different failure.
+  const parts = [...acme.log().matchAll(/GET \/api\/ui-doc\/[0-9a-f]{64} -> (\d+)/g)].map((x) => x[1]);
+  is('...fetched from the machine in parts the relay never holds a megabyte of, each a 206',
+     `${Math.ceil(wantSize / PART)} x 206 (${wantSize} bytes)`, `${parts.length} x ${[...new Set(parts)].join(',')} (${wantSize} bytes)`);
+  // Its first screen, on a machine whose owner has not chosen yet, is the client's own chooser:
+  // drawn from what it asked the machine through the port. Choosing is a change, carried the same way.
+  const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 25000);
+  is('the frame runs the phone client: its first screen is the machine\'s answer, through the port', true, !!chooser);
+  await frameEval(() => document.querySelector('.mode-opt')?.click());
+  const board = await until(() => frameTrue((p) => !document.querySelector('.mode-opt') && document.body.innerText.includes(p), FLEET.project), 20000);
+  is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
+  await shot('08a-fleet');
   is('...in the phone client\'s faces, carried in the document', 'loaded loaded loaded',
      await frameEval(() => {
        const faces = ['Inter Variable', 'JetBrains Mono Variable', 'Silkscreen'];   // a face loads on first use: ask for each
        return Promise.all(faces.map((f) => document.fonts.load(`16px "${f}"`).catch(() => []))).then(() => faces
          .map((f) => ([...document.fonts].find((x) => x.family.replace(/"/g, '') === f) || { status: 'missing' }).status).join(' '));
      }));
-  is('the frame cannot reach the page or storage (an opaque origin)', '{"parent":"blocked","storage":"blocked","origin":"null"}', JSON.stringify(fr));
+  const fr = await frameEval(() => {
+    const out = {};
+    try { out.parent = !!parent.document; } catch { out.parent = 'blocked'; }
+    out.origin = String(self.origin);
+    out.storage = localStorage === window.localStorage && typeof localStorage.setItem === 'function' && Object.isFrozen(localStorage) ? 'the page\'s' : 'other';
+    return out;
+  });
+  is('the frame cannot reach the page (an opaque origin); its storage is the page\'s, for this machine', '{"parent":"blocked","origin":"null","storage":"the page\'s"}', JSON.stringify(fr));
   const net0 = await frameEval(() => fetch('http://127.0.0.1:9/').then(() => 'fetched', () => 'refused'));
   is('...nor the network', 'refused', net0);
-  await shot('08-machine');
+
+  // ── a session's chat: sent from the frame, answered by the machine ─────────────────────
+  const turns = (text) => fs.readFileSync(acme.transcript, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } })
+    .filter((r) => r.type === 'user' && String(r.message?.content || '').includes(text)).length;
+  const openChat = async () => {
+    await frameEval((h) => { location.hash = h; }, `#/p/${FLEET.project}/s/${FLEET.session}`);
+    return until(() => frameTrue(() => !!document.querySelector('.composer textarea')), 15000);
+  };
+  // A message typed and sent with Enter, as a keyboard sends it; the box empties when the
+  // client has taken it.
+  const say = async (text) => {
+    await frameType('.composer textarea', text);
+    const typed = await until(() => frameTrue((t) => document.querySelector('.composer textarea')?.value === t, text), 3000);
+    await frameKey('Enter');
+    const taken = await until(() => frameTrue(() => document.querySelector('.composer textarea')?.value === ''), 5000);
+    return typed && taken ? 'sent' : `not sent (${typed ? 'typed' : 'not typed'}: ${JSON.stringify(await frameEval(() => document.querySelector('.composer textarea')?.value))})`;
+  };
+  const answered = (text) => until(() => frameTrue((t) => [...document.querySelectorAll('.chat .msg')].some((m) => m.textContent.includes(t)), text), 25000);
+  is('a session\'s chat opens in the frame', true, !!(await openChat()));
+  const ASK = 'list the acme-api routes';
+  is('...a message typed in it is taken by the client', 'sent', await say(ASK));
+  is('...a message sent from it reaches the session, and the session\'s answer comes back', true, !!(await answered(`Heard: ${ASK}`)));
+  is('...one turn, on the machine', 1, turns(ASK));
+  await debugStop('chat');
+  await shot('08b-chat');
+
+  // ── a link in a message: the page asks before it opens anything ────────────────────────
+  const LINKED = 'read [the acme-api docs](https://docs.example/acme-api)';
+  is('...and a second one', 'sent', await say(LINKED));
+  const link = await until(() => frameTrue(() => { const a = [...document.querySelectorAll('.chat a[href^="https://docs.example/"]')].pop(); if (!a) return false; a.click(); return true; }), 25000);
+  const ls = await until(async () => { const p = await page(); return p.sheet.includes('docs.example') ? p : null; }, 5000);
+  is('a link tapped in the frame is not followed there: the page shows it and asks', 'Open this link? https://docs.example/acme-api',
+     ls ? `${await b.evaluate(() => document.querySelector('[role=dialog] h2')?.textContent || '')} ${await b.evaluate(() => document.querySelector('[role=dialog] code')?.textContent || '')}` : `no sheet (${!!link})`);
+  is('...and the frame is where it was', true, await frameEval(() => location.hash.endsWith('/s/api-fix')));
+  await shot('08c-link');
+  await debugStop('link');
+  await click('Cancel');
+
+  // ── a drop with a change on its way: asked about, never sent again ─────────────────────
+  // The send's request crosses the port and goes out; before its answer can come back the
+  // connection is cut. The page reconnects, asks the machine what it kept for that change, and
+  // shows the answer it kept. The session's own transcript says how many times it ran.
+  const ASK2 = 'run the acme-api migrations once';
+  const cut = tap.last();
+  const fails0 = await b.evaluate(() => window.__gf.fails.length);
+  await frameType('.composer textarea', ASK2);
+  await until(() => frameTrue((t) => document.querySelector('.composer textarea')?.value === t, ASK2), 3000);
+  await frameKey('Enter');
+  const went = await until(() => b.evaluate((a) => window.__gf.port.some((x) => x.startsWith('up ') && x.includes('"t":"req"') && x.includes(a)), ASK2), 5000);
+  await sleep(150);                                              // on the wire; fleet-send takes longer than this
+  tap.hold = 1500;                                               // the machine's answers, slowed: long enough to see the sheet
+  try { cut.down.close(1001, 'gone'); } catch {}
+  try { cut.up.close(1000); } catch {}
+  // Shot after its slide, like every other sheet: the held answers keep it up for 1.5 s, and taken
+  // the moment it appeared, its button was still below the screen's edge.
+  const checkShot = until(async () => ((await page()).fail === 'checking' ? (await shot('08d-checking'), true) : false), 20000, 30);
+  const settled = await until(async () => { const p = await page(); return ['ran_once', 'not_run', 'checked'].includes(p.fail) ? p : null; }, 25000);
+  await checkShot;
+  tap.hold = 0;
+  const seenFails = await b.evaluate((n) => window.__gf.fails.slice(n), fails0);
+  is('a drop with a change on its way: the request had crossed the port', true, !!went);
+  is('...the phone says it is checking, in §11\'s words', 'checking Checking whether acme-api got it… This phone asks; it does not send the change again.',
+     seenFails.find((x) => x.startsWith('checking ')) || seenFails.join(' | ') || 'no sheet');
+  is('...and then that it ran once', 'acme-api got it. It ran once.', settled?.sheet || seenFails.join(' | ') || 'no sheet');
+  is('...the page stayed where it was: same frame, on a new connection', 'frame, new connection', `${(await page()).frame ? 'frame' : 'no frame'}, ${tap.last() !== cut ? 'new connection' : 'same connection'}`);
+  // The answer the machine kept is the send's own (fleet_send's 200): delivered to the frame, it
+  // is the client's message going from "Sending…" to accepted, never to failed or to a retry.
+  const accepted = await until(() => frameEval((t) => { const m = [...document.querySelectorAll('.chat .msg.me')].find((x) => x.textContent.includes(t));
+    return m && !m.classList.contains('sending') && !m.classList.contains('failed') ? 'accepted' : null; }, ASK2), 15000);
+  is('...and the frame takes the answer the machine kept: the message is accepted', 'accepted',
+     accepted || await frameEval((t) => [...document.querySelectorAll('.chat .msg.me')].filter((x) => x.textContent.includes(t)).map((x) => x.className).join(' | ') || 'not shown', ASK2));
+  is('...and the session\'s reply to it follows', true, !!(await until(() => frameTrue((t) => [...document.querySelectorAll('.chat .msg')].some((m) => m.textContent.includes(t)), `Heard: ${ASK2}`), 45000)));
+  await sleep(2500);                                             // anything sent again would have landed by now
+  is('...and the machine ran it once: one turn for that message', 1, turns(ASK2));
+  await shot('08e-ran-once');
+  await closeSheet();
+
+  // ── the terminal: keys in, output back ────────────────────────────────────────────────
+  const termRows = () => frameEval(() => [...document.querySelectorAll('.tool-host .xterm-rows > div')].map((d) => d.textContent).join('\n'));
+  const openTerm = async () => {
+    await frameEval((h) => { location.hash = h; }, `#/p/${FLEET.project}`);
+    await until(() => frameTrue(() => [...document.querySelectorAll('.page-tabs a')].some((a) => a.textContent.trim() === 'Terminal')), 10000);
+    await frameEval(() => [...document.querySelectorAll('.page-tabs a')].find((a) => a.textContent.trim() === 'Terminal')?.click());
+    return until(async () => /\$ *$/m.test(await termRows() || ''), 15000);
+  };
+  is('the project\'s terminal opens in the frame, on a shell', true, !!(await openTerm()));
+  await frameType('.tool-host .xterm-screen', 'echo relay-$((6*7))');
+  await frameKey('Enter');
+  const echoed = await until(async () => /^relay-42\s*$/m.test(await termRows() || ''), 10000);
+  is('...keys typed in the frame reach the machine\'s shell, and its output comes back', true, !!echoed || await termRows());
+  await shot('08f-terminal');
+
+  // ── a stream the frame stops reading is closed, not kept for it ───────────────────────
+  await frameType('.tool-host .xterm-screen', "head -c 3000000 /dev/zero | tr '\\0' x; echo flood-done");
+  await frameKey('Enter');
+  await frameEval(() => { const t = Date.now(); while (Date.now() - t < 6000) { /* the frame is busy: it reads nothing */ } return true; });
+  const slow = await until(async () => { const p = await page(); return p.fail === 'slow' ? p : null; }, 15000);
+  is('a stream the frame stopped reading is closed at 1 MB, and the phone says so in §11\'s words',
+     'acme-api sent more than this screen could keep up with. That stream was closed so it would not fill this phone. Open it again.', slow?.sheet || (await page()).sheet || 'no sheet');
+  is('...the frame\'s socket was closed with it, with the slow reader\'s code', true,
+     await b.evaluate(() => window.__gf.port.some((x) => x.startsWith('down ') && x.includes('"t":"wsclose"') && x.includes('"code":4009'))));
+  await shot('08g-slow');
+  await closeSheet();
+  await frameEval(() => { location.hash = '#/'; });
+  await sleep(800);
+
+  // ── the ninth stream is refused at the port ───────────────────────────────────────────
+  const ninth = await frameEval(() => new Promise((res) => {
+    const off = window.gfBridge.on((m) => { if (m.t === 'wsclose' && m.id === 'p9') { off(); res({ code: m.code, reason: m.reason }); } });
+    for (let i = 1; i <= 9; i++) window.gfBridge.post({ t: 'ws', id: `p${i}`, path: '/api/term/ws?ticket=relay-probe' });
+    setTimeout(() => res({ code: 'no answer' }), 5000);
+  }));
+  const ps9 = await until(async () => { const p = await page(); return p.fail === 'streams' ? p : null; }, 5000);
+  is('a ninth stream to one machine is closed at the port, in §11\'s words',
+     '4008 Too many streams to acme-api are open. This phone keeps at most eight open to one machine. Close one, then try again.', `${ninth.code} ${ninth.reason || ''}`.trim());
+  is('...and the phone says so too', 'Too many streams to acme-api are open. This phone keeps at most eight open to one machine. Close one, then try again.', ps9?.sheet || 'no sheet');
+  await shot('08h-streams');
+  await closeSheet();
+
+  // ── a destructive verb's passkey: the page's sheet, and a handle the frame can spend once ─
+  await b.evaluate(() => { window.__gf.denyGet = 1; });         // the frame's tap does not count by the time it reaches the page
+  const asking = frameEval(() => new Promise((res) => {
+    const off = window.gfBridge.on((m) => { if (m.t === 'answer' && m.id === 'a1') { off(); res(m); } });
+    window.gfBridge.post({ t: 'assert', id: 'a1', purpose: 'fleet_rename api-fix' });
+    setTimeout(() => res({ ok: 'no answer' }), 20000);
+  }));
+  const confirmSheet = await until(async () => (await page()).buttons.includes('Continue with Face ID'), 10000);
+  is('a destructive verb asked from the frame: when its tap does not count, the page asks on a sheet of its own', true, !!confirmSheet);
+  await shot('08i-confirm');
+  await click('Continue with Face ID');
+  const handed = await asking;
+  is('...and the frame gets a handle, never the assertion', 'ok handle', `${handed.ok === true ? 'ok' : JSON.stringify(handed)} ${typeof handed.handle === 'string' && !('signature' in handed) && !('client_data' in handed) ? 'handle' : 'more'}`);
+  // The verb itself is refused further in (renaming a session to its own name), so the gate is
+  // read off the answer: a passkey refusal says `needs: passkey`; anything else got past it.
+  const rename = (h) => frameEval((h) => new Promise((res) => {
+    const id = `v${Math.random().toString(36).slice(2, 8)}`;
+    const off = window.gfBridge.on((m) => {
+      if (m.id !== id || m.t !== 'res') return;
+      off();
+      let j = {};
+      try { j = JSON.parse(new TextDecoder().decode(m.body)); } catch {}
+      res({ said: m.error ? `refused at the port (${m.error})` : j.needs === 'passkey' ? 'asked for a passkey' : 'past the passkey', text: String(j.text || m.error || '') });
+    });
+    window.gfBridge.post({ t: 'req', id, method: 'POST', path: '/api/verb', headers: { 'content-type': 'application/json' },
+      body: new TextEncoder().encode(JSON.stringify({ tool: 'fleet_rename', args: { project: 'acme-api', session: 'api-fix', new_name: 'api-fix' } })).buffer, ...(h ? { assert: h } : {}) });
+    setTimeout(() => res({ said: 'no answer', text: '' }), 20000);
+  }), h);
+  const r1 = await rename(handed.handle);
+  const r2 = await rename(handed.handle);
+  is('...which the machine takes as that verb\'s passkey, once', 'past the passkey, then asked for a passkey',
+     `${r1.said}${r1.said === 'past the passkey' ? '' : ` (${r1.text})`}, then ${r2.said}`);
+
+  // ── the frame locks; the page unlocks it ──────────────────────────────────────────────
+  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
+  const locked = await until(() => frameTrue(() => [...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
+  is('a session the machine no longer holds: the client shows its own lock, in the frame', true, !!locked || await frameText());
+  await sleep(1200);                                             // past any automatic try
+  await b.evaluate(() => { window.__gf.denyGet = 1; });
+  await frameEval(() => [...document.querySelectorAll('button')].find((x) => /^Unlock with /.test(x.textContent.trim()))?.click());
+  const unlockSheet = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
+  is('...its unlock is the page\'s passkey: a sheet of the page\'s own when the tap does not carry', true, !!unlockSheet);
+  await shot('08j-unlock');
+  await click('Unlock with Face ID');
+  const back = await until(() => frameTrue(() => ![...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
+  is('...and the frame is unlocked again', true, !!back || await frameText());
+
+  // ── ONE FRAME, ONE MACHINE ────────────────────────────────────────────────────────────
+  // Each probe is a path no client asks for, so the machine's own request log says which
+  // reached it: a refused one reaches no tunnel, and the one for this machine reaches only it.
+  const probe = (msg) => frameEval((m) => new Promise((res) => {
+    const off = window.gfBridge.on((x) => { if (x.id === m.id && (x.t === 'res' || x.t === 'refused')) { off(); res({ status: x.status ?? null, refused: x.refused || x.reason || null }); } });
+    window.gfBridge.post(m);
+    setTimeout(() => res({ status: 'no answer' }), 8000);
+  }), msg);
+  const other = await probe({ t: 'req', id: 'x1', method: 'GET', path: '/api/probe-other-machine', machine: tool.id });
+  const viaUrl = await probe({ t: 'req', id: 'x2', method: 'GET', url: 'http://127.0.0.1:9/api/probe-by-url', path: '/api/probe-by-url' });
+  const viaHost = await probe({ t: 'req', id: 'x3', method: 'GET', path: '//relay.example/api/probe-by-host' });
+  const own = await probe({ t: 'req', id: 'x4', method: 'GET', path: '/api/probe-own-machine', machine: acme.id });
+  await sleep(800);
+  const reached = (m) => ['probe-other-machine', 'probe-by-url', 'probe-by-host', 'probe-own-machine'].filter((x) => m.log().includes(`/api/${x} `));
+  is('a request from the frame naming another machine is refused', 'other_machine', other.refused);
+  is('...and so is one carrying a URL, and one naming a host', 'not_a_path not_a_path', `${viaUrl.refused} ${viaHost.refused}`);
+  is('...and none of them reached a machine; the same request for its own machine reached only it',
+     '{"acme-api":["probe-own-machine"],"toolbox":[],"acme-web":[]}', JSON.stringify({ 'acme-api': reached(acme), toolbox: reached(tool), 'acme-web': reached(web) }));
+  is('...answered by that machine', 404, own.status);
+  // A stream is held to the same rule as a request: it is refused at the port, with the port's own
+  // reason, rather than opened and closed by whatever answered it.
+  const streamProbe = (msg) => frameEval((m) => new Promise((res) => {
+    const off = window.gfBridge.on((x) => { if (x.id === m.id && (x.t === 'wsclose' || x.t === 'wsopen' || x.t === 'refused')) { off(); res(`${x.t} ${x.code ?? ''} ${/not an address/.test(x.reason || '') ? 'by the port' : 'by something else'}`); } });
+    window.gfBridge.post(m);
+    setTimeout(() => res('no answer'), 8000);
+  }), msg);
+  is('...and a stream carrying a URL, or naming a host, is refused at the port as well',
+     'wsclose 1008 by the port | wsclose 1008 by the port',
+     `${await streamProbe({ t: 'ws', id: 'xs1', url: 'ws://127.0.0.1:9/api/term', path: '/api/term' })} | ${await streamProbe({ t: 'ws', id: 'xs2', path: '//relay.example/api/term' })}`);
+
+  // ── nothing secret crosses the port ───────────────────────────────────────────────────
+  const held = await b.evaluate(async (id) => {
+    const db = await new Promise((res) => { const r = indexedDB.open('ghostfleet-relay'); r.onsuccess = () => res(r.result); });
+    const m = await new Promise((res) => { const q = db.transaction('machines').objectStore('machines').get(id); q.onsuccess = () => res(q.result); });
+    db.close();
+    return { token: m.token || '', cred: m.cred || '' };
+  }, acme.id);
+  const found = await b.evaluate((secrets) => {
+    const all = window.__gf.port.join('\n');
+    return { n: window.__gf.port.length, hits: secrets.filter(([, v]) => v && v.length >= 8 && all.includes(v)).map(([k]) => k),
+             words: ['[CryptoKey]', 'Bearer ', '"authorization"', '"x-fleet-assertion"', 'client_data', 'authenticator_data', '"challenge"'].filter((w) => all.toLowerCase().includes(w.toLowerCase())) };
+  }, [...[...tokens, held.token].map((t, i) => [`a session token the page held (#${i})`, t]), ['the credential id', held.cred], ...(await b.evaluate(() => window.__gf.seen)).map((v, i) => [`what the authenticator saw or made (#${i})`, v])]);
+  is('nothing that crossed the port holds the session token, the credential, a challenge or a signature',
+     'none', found.n > 50 ? ([...found.hits, ...found.words].join(', ') || 'none') : `only ${found.n} messages recorded`);
+  is('...and the frame\'s own storage holds none of them either', 'none',
+     await frameEval((s) => { const all = Object.keys(Object.assign({}, ...Array.from({ length: localStorage.length }, (_, i) => ({ [localStorage.key(i)]: 1 })))).map((k) => k + '=' + localStorage.getItem(k)).join('\n');
+       return s.filter((v) => v && v.length >= 8 && all.includes(v)).length ? 'some' : 'none'; }, [...tokens, held.token, held.cred]));
+
+  // ── settings are this machine's ───────────────────────────────────────────────────────
+  await frameEval(() => { localStorage.setItem('gfw.relayProbe', 'kept for acme-api'); try { localStorage.setItem('gf.cred', 'not-a-credential'); } catch {} return true; });
+  await sleep(600);
+  const kept = await b.evaluate(async (id) => {
+    const db = await new Promise((res) => { const r = indexedDB.open('ghostfleet-relay'); r.onsuccess = () => res(r.result); });
+    const v = await new Promise((res) => { const q = db.transaction('settings').objectStore('settings').get(id); q.onsuccess = () => res(q.result); });
+    db.close();
+    return v?.kv || {};
+  }, acme.id);
+  is('the frame\'s settings are kept by the page, for that machine', 'kept for acme-api', kept['gfw.relayProbe'] || 'not kept');
+  is('...and a name that could hold a secret is not kept at all', '', Object.keys(kept).filter((k) => /(^|[.:_-])(session|token|cred|credential|secret|passkey|key|push)([.:_-]|$)/i.test(k)).join(', '));
+  // A hostile document need not go through frame.js's Storage: it can post on the port itself. So
+  // the page's own refusals are asked directly, past the frame's cap and its shim.
+  const rawStore = (msg) => frameEval((x) => new Promise((res) => {
+    const off = window.gfBridge.on((r) => { if (r.id === x.id) { off(); res(r.t === 'refused' ? r.reason : r.t); } });
+    window.gfBridge.post(x);
+    setTimeout(() => { off(); res('kept'); }, 1500);
+  }), msg);
+  is('...and a name that could hold one, posted straight to the port, is refused there', 'secret_name',
+     await rawStore({ t: 'store', id: 'raw-secret', op: 'set', k: 'session', v: 'not-a-session' }));
+  is('...as is a machine\'s settings past 1 MB', 'full',
+     await rawStore({ t: 'store', id: 'raw-full', op: 'set', k: 'gfw.big', v: 'x'.repeat(1100 * 1024) }));
+  await backToList();
+  await openRow(web.id);
+  await until(async () => (await page()).frame, 15000);
+  await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 15000);
+  is('another machine\'s frame does not see them', 'acme-web: null',
+     `${await frameEval(() => window.gfBridge.boot.machine.name)}: ${JSON.stringify(await frameEval(() => localStorage.getItem('gfw.relayProbe')))}`);
+  await backToList();
+  await openRow(acme.id);
+  await until(async () => (await page()).frame, 15000);
+  await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 15000);
+  is('...while acme-api\'s frame finds its own again', 'kept for acme-api', await frameEval(() => localStorage.getItem('gfw.relayProbe')));
+  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
 
   // ── the frame asks for another machine: refused, and nothing crosses ───────────────────
   const conn = tap.last();
-  const before = tap.count(conn, 'up');
   const refused = await frameEval((other) => new Promise((res) => {
-    const off = window.gfBridge.on((m) => { if (m.t === 'refused' || m.t === 'pong') { off(); res(m); } });
+    const off = window.gfBridge.on((m) => { if (m.t === 'refused' || (m.t === 'pong' && m.n === 4242)) { off(); res(m); } });
     window.gfBridge.post({ t: 'ping', n: 4242, machine: other });
     setTimeout(() => res({ t: 'no answer' }), 3000);
   }), tool.id);
-  await sleep(800);
-  is('a message from the frame naming another machine is refused', '{"t":"refused","id":4242,"reason":"other_machine"}', JSON.stringify(refused));
-  is('...and nothing crossed to any tunnel for it', before, tap.count(conn, 'up'));
-  const own = await frameEval((me) => new Promise((res) => {
+  is('a message of any kind naming another machine is refused', 'refused other_machine', `${refused.t} ${refused.reason || ''}`.trim());
+  const ownPing = await frameEval((me) => new Promise((res) => {
     const off = window.gfBridge.on((m) => { if (m.n === 4243) { off(); res(m.t); } });
     window.gfBridge.post({ t: 'ping', n: 4243, machine: me });
     setTimeout(() => res('no answer'), 5000);
   }), acme.id);
-  is('...while the same message naming its own machine crosses and comes back', 'pong', own);
-  is('...as one more message up', before + 1, tap.count(conn, 'up'));
+  is('...while the same message naming its own machine crosses and comes back', 'pong', ownPing);
+  await shot('08-machine');
+  await debugStop('bridge');
 
   // ── a flipped byte closes the session ──────────────────────────────────────────────────
   tap.bin = (dir, idx, bytes, c) => { if (dir !== 'down' || c !== conn) return bytes; const x = Uint8Array.from(bytes); x[x.length >> 1] ^= 0x01; tap.bin = null; return x; };
@@ -562,7 +991,7 @@ try {
   // that A had already spent would be refused for being spent, and prove nothing about B.)
   await idb('drop-tokens');
   await go(`${SITE}/`);
-  await until(async () => (await page()).machines.length === 2);
+  await until(async () => (await page()).machines.length === 3);
   await b.evaluate(() => { window.__gf.denyGet = 1; });
   await openRow(acme.id);
   const ub = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
@@ -576,12 +1005,15 @@ try {
   is('session A: its challenge was signed and kept, and nothing was sent with it', `kept, ${sentA} sent`,
      `${(await b.evaluate(() => !!sessionStorage.getItem('__gf_assert'))) ? 'kept' : 'not kept'}, ${tap.count(connA, 'up')} sent`);
   await go(`${SITE}/`);                                          // session A ends; its challenge does not
-  await until(async () => (await page()).machines.length === 2);
+  await until(async () => (await page()).machines.length === 3);
   await b.evaluate(() => { window.__gf.replay = true; });
   await openRow(acme.id);
   await until(async () => (await page()).fail, 10000);
   const pr = await page();
   is('session A\'s assertion, presented in session B, is refused', 'refused', pr.fail);
+  // §11's words and nothing else: the machine's reason ("not one this listener issued", a counter, a
+  // flag) is for the console. Said on the sheet it would read as advice, and it is the machine's.
+  is('...in §11\'s words only', 'acme-api did not accept the passkey. Try again.', pr.sheet);
   is('...and nothing was opened with it', false, pr.frame);
   is('...and B was a session of its own', true, tap.last() !== connA);
   await shot('11-assertion-refused');

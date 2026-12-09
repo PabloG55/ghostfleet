@@ -13,7 +13,11 @@
 //     system wants a tap (NotAllowedError) a button whose tap asks at once (web/src/lock.jsx's rule).
 //   - Anything raised opens as a sheet over the page; nothing is drawn inline where it would move
 //     what is already there (the phone client's rule).
-//   - The words for what went wrong are §11's, exactly (words.js).
+//   - The words for what went wrong are §11's, exactly (words.js). A machine's own reason for a
+//     refusal goes to the console, never into the sheet beside them.
+//   - Inside a machine, its page runs in a sandboxed frame (loader.js). What that page cannot do
+//     for itself, this one does for it, for that machine only: the passkey (unlock, and a
+//     destructive verb's assertion), opening a link, and a sheet when a stream hits a limit.
 import * as store from './store.js';
 import * as pk from './passkey.js';
 import { openTunnel, backend, socketOrigin, TunnelError } from './tunnel.js';
@@ -206,7 +210,7 @@ async function pair(L) {
     L.code = null;                                              // used: the window it opened is spent
     await tun.send({ t: 'pair', name: phoneName() });
     const p = (await tun.next((x) => x.t === 'paired' || x.t === 'auth_fail')).header;
-    if (p.t !== 'paired') throw new TunnelError('refused', { reason: p.reason || p.text });
+    if (p.t !== 'paired') { log('pairing refused:', p.reason || p.text || '(no reason)'); throw new TunnelError('refused'); }
     if (p.rp_id !== location.hostname) throw new TunnelError('other_host', { rp_id: p.rp_id });
     let challenge = p.challenge;
     const finish = async (reg) => {
@@ -221,7 +225,8 @@ async function pair(L) {
       }
       // Refused, with a fresh challenge while tries remain; after the last the machine says bye.
       if (r.challenge) challenge = r.challenge;
-      fail('refused', L, { info: { reason: r.reason } });
+      log('pairing refused:', r.reason || '(no reason)');
+      fail('refused', L);
       ask();
     };
     const ceremony = () => pk.create({ challenge, rpId: p.rp_id, user: p.user, label: L.name });
@@ -271,8 +276,8 @@ async function openMachine(m, { retry = 0 } = {}) {
     // the machine asks for the passkey on a challenge bound to this tunnel (relay.md §8).
     await tun.send({ t: 'auth', token: m.token || '' });
     let r = (await tun.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
-    if (r.t === 'auth_ok') return enter(m, tun);
-    if (r.t === 'auth_fail') throw new TunnelError('refused', { reason: r.reason });
+    if (r.t === 'auth_ok') return enter(m, tun, r.expires_at);
+    if (r.t === 'auth_fail') { log(`${m.name} refused:`, r.reason || '(no reason)'); throw new TunnelError('refused'); }
     let ask = r;
     const unlockBtn = () => btn('primary', W.unlock(sensor()), tapped, { 'data-unlock': '1' });
     const finish = async (a) => {
@@ -281,10 +286,12 @@ async function openMachine(m, { retry = 0 } = {}) {
       const ok = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
       if (ok.t === 'auth_ok') {
         const fresh = await store.patchMachine(m.id, { token: ok.token || m.token, token_exp: ok.expires_at || null });
-        return enter(fresh || m, tun);
+        return enter(fresh || m, tun, ok.expires_at);
       }
-      // Refused: say why, and ask the machine for a new challenge for the next tap.
-      fail('refused', m, { info: { reason: ok.reason } });
+      // Refused: §11's words, the machine's reason to the console, and a new challenge for the
+      // next tap.
+      log(`${m.name} refused the passkey:`, ok.reason || '(no reason)');
+      fail('refused', m);
       await tun.send({ t: 'auth', token: '' });
       ask = (await tun.next((x) => x.t === 'need_passkey')).header;
       card.line(W.locked(m.name, sensor())); card.button(unlockBtn());
@@ -317,7 +324,7 @@ async function openMachine(m, { retry = 0 } = {}) {
   }
 }
 
-async function enter(m, tun) {
+async function enter(m, tun, exp = null) {
   const bar = h('header', { class: 'relay-bar' },
     h('button', { type: 'button', class: 'btn ghost sm relay-back', onclick: () => home() }, `‹ ${W.back}`),
     h('b', { class: 'relay-bar-name' }, m.name),
@@ -325,25 +332,218 @@ async function enter(m, tun) {
   const body = h('div', { class: 'relay-body' });
   show(h('div', { class: 'relay-shell', 'data-machine': m.id }, bar, body));
   document.body.dataset.machine = m.id;
-  current = { tun };
-  // The tunnel ending takes the frame down with it, and says why.
-  tun.onRecord((rec) => {
-    if (rec !== null || current?.tun !== tun) return;
-    const why = tun.closed?.code || 'closed';
-    leaveMachine();
-    fail(why, m, { again: why === 'forgotten' ? null : () => openMachine(m), onClose: () => { if (!current) home(); } });
-  });
+  const c = current = { tun, m };
+  watch(c, tun);
   try {
     const doc = await uiDocument(tun, m);
-    if (current?.tun !== tun) return;
+    if (current !== c) return;
     log(`${m.name}: document ${doc.hash.slice(0, 12)} (${doc.cached ? 'kept' : 'fetched'})`);
-    current.frame = mount(body, { text: doc.text, m, tun, log,
+    const settings = await store.getSettings(m.id).catch(() => ({}));
+    if (current !== c) return;
+    c.frame = mount(body, { text: doc.text, m, tun, log, ui: bridgeUi(c),
+      boot: { unlocked: true, exp: Number(exp) || Number(m.token_exp) || 0, settings },
       onGone: (why) => { leaveMachine(); fail('closed', m, { info: { reason: `its page ${why}` }, onClose: () => home() }); } });
   } catch (e) {
-    if (current?.tun !== tun) return;
+    if (current !== c) return;
     leaveMachine();
     fail(e instanceof TunnelError ? e.code : 'closed', m, { info: e.info || {}, onClose: () => home() });
   }
+}
+
+// ── a machine's page, served ───────────────────────────────────────────────────────────────
+// The tunnel ending takes the frame down with it and says why, unless the frame is up and the
+// cut is one a new connection can mend: then the page stays where it is, the tunnel is opened
+// again with the session it had (relay.md §5.5), reads go again, and a change that was already
+// out is asked about rather than sent again (loader.js attach).
+const MENDABLE = new Set(['closed', 'relay_down', 'timeout', 'offline']);
+function watch(c, tun) {
+  tun.onRecord((rec) => {
+    if (rec !== null || current !== c || c.tun !== tun) return;
+    const why = tun.closed?.code || 'closed';
+    if (c.frame && MENDABLE.has(why)) return mend(c, why);
+    leaveMachine();
+    fail(why, c.m, { again: why === 'forgotten' ? null : () => openMachine(c.m), onClose: () => { if (!current) home(); } });
+  });
+}
+async function mend(c, why) {
+  c.frame.dropped();
+  c.locked = null;
+  for (let i = 0; i < 3 && current === c; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** (i - 1)));
+    if (current !== c) return;
+    let t = null;
+    try {
+      const m = (await store.getMachine(c.m.id)) || c.m;
+      t = await openTunnel({ relay: m.relay, machine: m.id, pin: m.pin, device: m.device });
+      await t.send({ t: 'auth', token: m.token || '' });
+      const r = (await t.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
+      if (current !== c) { t.close(); return; }
+      // A session that lapsed meanwhile: the frame finds out on its next request and shows its
+      // own lock, and this challenge is kept for that unlock.
+      if (r.t === 'need_passkey') c.locked = { ...r, at: Date.now() };
+      c.tun = t;
+      watch(c, t);
+      log(`${c.m.name}: reconnected after the connection ${why === 'closed' ? 'closed' : `failed (${why})`}`);
+      c.frame.attach(t);
+      return;
+    } catch (e) {
+      t?.close();
+      if (e?.code === 'wrong_key' || e?.code === 'forgotten') { why = e.code; break; }
+      why = e?.code || why;
+    }
+  }
+  if (current !== c) return;
+  leaveMachine();
+  fail(why, c.m, { again: why === 'forgotten' || why === 'wrong_key' ? null : () => openMachine(c.m), onClose: () => { if (!current) home(); } });
+}
+
+// A sheet whose one button asks for the passkey inside its own tap: for when the tap the frame
+// took no longer counts by the time it reached this page (NotAllowedError, at once, no sheet).
+// Cancelled, it rejects as the sensor would have.
+const cancelled = () => Object.assign(new Error('the passkey sheet was closed'), { name: 'NotAllowedError' });
+function tapFor(m, line, label, run) {
+  return new Promise((resolve, reject) => {
+    sheet?.close();
+    let settled = false;
+    const go = () => {
+      b.disabled = true; b.textContent = W.waitingFor(sensor());
+      run().then((a) => { settled = true; s.close(); resolve(a); }, (e) => {
+        if (e?.code === 'not_allowed') { b.disabled = false; b.textContent = label; return; }
+        settled = true; s.close(); reject(e);
+      });
+    };
+    const b = btn('primary', label, go);
+    const s = modal({ title: m.name, label, body: [h('p', { class: 'relay-say' }, line)], actions: [b, btn('ghost', W.cancel, () => s.close())],
+      onClose: () => { sheet = null; if (!settled) { settled = true; reject(cancelled()); } } });
+    s.box.dataset.ask = 'passkey';
+    sheet = s;
+  });
+}
+// The sensor's error, as the frame's client names one (web/passkey.js describe).
+const named = (e) => Object.assign(new Error(e?.cause?.message || e?.message || 'the passkey did not finish'),
+  { name: e?.code === 'not_allowed' ? 'NotAllowedError' : e?.code === 'other_host' ? 'SecurityError' : 'Error' });
+
+// What the frame asks of this page, for the machine `c` holds and no other (loader.js `ui`).
+function bridgeUi(c) {
+  const m = c.m;
+  // A challenge for the next destructive tap. The machine binds each one to the tunnel session
+  // that asked for it (§8), so one kept across a reconnect is refused on the new tunnel ("not one
+  // this listener issued"), and the verb it was kept for fails at the moment of the tap. Kept
+  // with its tunnel, it is used only on that tunnel.
+  let fresh = null;
+  let q = Promise.resolve();                       // auth records on one tunnel, one at a time
+  const serial = (f) => { const p = q.then(f, f); q = p.catch(() => {}); return p; };
+  const ttlOk = (x, ms) => x && Date.now() - x.at < ms;
+  // A challenge to unlock with, from the machine, on the tunnel open now (bound to it, §8).
+  const askUnlock = () => serial(async () => {
+    const t = c.tun;
+    await t.send({ t: 'auth', token: '' });
+    const r = (await t.next((x) => x.t === 'need_passkey' || x.t === 'auth_fail')).header;
+    if (r.t !== 'need_passkey') throw Object.assign(new Error(FAIL.refused(m.name).title), { name: 'Error' });
+    c.locked = { ...r, at: Date.now() };
+    return c.locked;
+  });
+  const signIn = (a) => serial(async () => {
+    const t = c.tun;
+    await t.send(a);
+    const ok = (await t.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
+    if (ok.t !== 'auth_ok') {
+      log(`${m.name} refused the passkey:`, ok.reason || '(no reason)');
+      c.locked = null;
+      fail('refused', m);
+      throw Object.assign(new Error(FAIL.refused(m.name).title), { name: 'Error' });
+    }
+    c.locked = null;
+    await store.patchMachine(m.id, { token: ok.token || null, token_exp: ok.expires_at || null });
+    return ok.expires_at;
+  });
+  const challenge = async () => {
+    const tun = c.tun;
+    const r = await tun.request('GET', '/api/auth/challenge');
+    const j = r.status === 200 ? r.json() : null;
+    if (!j?.challenge) throw Object.assign(new Error(`${m.name} did not issue a challenge (HTTP ${r.status})`), { name: 'Error' });
+    return { challenge: j.challenge, rp_id: j.rp_id, allow: (j.allow || []).map((x) => x.id || x), ttl: Number(j.ttl) || 120, at: Date.now(), tun };
+  };
+  return {
+    // Unlock: the sensor at once, while the frame's tap may still count, with a challenge kept
+    // from when it locked; a sheet with a button of this page's own when it does not count.
+    async unlock({ auto }) {
+      let ask = ttlOk(c.locked, 100000) ? c.locked : null;
+      // A stored token may still be live (a frame that locked on a hiccup): then no sensor at all.
+      const kept = (await store.getMachine(m.id))?.token;
+      if (!ask && kept) {
+        const r = await serial(async () => {
+          await c.tun.send({ t: 'auth', token: kept });
+          return (await c.tun.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
+        });
+        if (r.t === 'auth_ok') return r.expires_at;
+        if (r.t === 'need_passkey') ask = c.locked = { ...r, at: Date.now() };
+      }
+      if (!ask) ask = await askUnlock();
+      const get = () => pk.get({ challenge: ask.challenge, rpId: ask.rp_id, allow: ask.allow });
+      let a;
+      try { a = await get(); }
+      catch (e) {
+        if (e.code !== 'not_allowed' || auto) throw named(e);
+        a = await tapFor(m, W.locked(m.name, sensor()), W.unlock(sensor()), get).catch((x) => { throw x.name ? x : named(x); });
+      }
+      return signIn(a);
+    },
+    // A destructive verb's second passkey (§7): a challenge for this session from the machine,
+    // signed here; the header is the page's to attach, and the frame gets only a handle.
+    async assertion(purpose) {
+      let ch = fresh && fresh.tun === c.tun && ttlOk(fresh, fresh.ttl * 1000 - 20000) ? fresh : null;
+      fresh = null;
+      if (!ch) ch = await challenge();
+      const get = () => pk.get({ challenge: ch.challenge, rpId: ch.rp_id, allow: ch.allow });
+      let a;
+      try { a = await get(); }
+      catch (e) {
+        if (e.code !== 'not_allowed') throw named(e);
+        a = await tapFor(m, W.confirmWhy(m.name, sensor()), W.confirm(sensor()), get).catch((x) => { throw x.name ? x : named(x); });
+      }
+      this.prepare();
+      return JSON.stringify({ id: a.id, purpose, client_data: a.client_data, authenticator_data: a.authenticator_data, signature: a.signature });
+    },
+    prepare() { if (!fresh) challenge().then((x) => { fresh = x; }, (e) => log('challenge:', e?.message || e)); },
+    // The frame locked (its 401, or the person): the session is dropped here and on the machine,
+    // and a challenge is kept for the unlock that follows.
+    lock() {
+      store.patchMachine(m.id, { token: null, token_exp: null }).catch(() => {});
+      if (!c.tun.closed) askUnlock().catch((e) => log('lock:', e?.message || e));
+    },
+    slid(exp) { store.patchMachine(m.id, { token_exp: exp }).catch(() => {}); },
+    limit(kind) { const f = FAIL[kind](m.name); fail(kind, m); return f; },
+    // §11's last phone row, as one sheet for however many changes were out.
+    checking(n) {
+      sheet?.close();
+      const f = FAIL.checking(m.name);
+      const lines = h('div', { class: 'stack' }, ...say(f));
+      const s = modal({ title: m.name, label: f.title, body: [lines], actions: [btn('primary', W.close, () => s.close())], onClose: () => { sheet = null; } });
+      s.box.dataset.fail = 'checking';
+      sheet = s;
+      let left = n;
+      const got = [];
+      return {
+        done(ran) {
+          got.push(ran === true ? FAIL.ran_once(m.name) : ran === false ? FAIL.not_run(m.name) : FAIL.timeout(m.name));
+          if (--left > 0 || !s.el.isConnected) return;
+          lines.replaceChildren(...got.flatMap((x) => say(x)));
+          s.box.setAttribute('aria-label', got[got.length - 1].title);
+          s.box.dataset.fail = got.every((x) => x.title === FAIL.ran_once(m.name).title) ? 'ran_once' : got.every((x) => x.title === FAIL.not_run(m.name).title) ? 'not_run' : 'checked';
+        },
+      };
+    },
+    // A link the page asked to open: shown, and opened only from this page's own tap.
+    openLink(url) {
+      sheet?.close();
+      const s = modal({ title: W.openLink.title, body: [h('p', { class: 'muted small' }, W.openLink.why(m.name)), h('p', { class: 'relay-url' }, h('code', {}, url))],
+        actions: [btn('primary', W.openLink.go, () => { window.open(url, '_blank', 'noopener,noreferrer'); s.close(); }), btn('ghost', W.cancel, () => s.close())],
+        onClose: () => { sheet = null; } });
+      s.box.dataset.ask = 'link';
+      sheet = s;
+    },
+  };
 }
 
 // ── start ──────────────────────────────────────────────────────────────────────────────────

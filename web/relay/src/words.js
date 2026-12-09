@@ -43,6 +43,15 @@ export const FAIL = {
     text: `Show a new one on ${m} (`, code: 'fleet-serve relay pair', after: ') and scan it.' }),
   busy: (m) => ({ title: `Too many connections to ${m} right now.`, text: 'Trying again in 30 seconds.' }),
   allowance: (m) => ({ title: `${m} has used this month's relay allowance.`, text: 'It can be reached through the relay again on the 1st.' }),
+  // The connection dropped after a change was sent and before its answer came. The phone asks the
+  // machine what it kept for that change, and never sends it again (loader.js, `recheck`).
+  checking: (m) => ({ title: `Checking whether ${m} got it…`, text: 'This phone asks; it does not send the change again.' }),
+  ran_once: (m) => ({ title: `${m} got it.`, text: 'It ran once.' }),
+  not_run: (m) => ({ title: `${m} did not get it.`, text: 'It did not run.' }),
+  // A stream past the relay's limits (§10): eight open to one machine, and 1 MB waiting for a
+  // screen that stopped reading. Said where the stream was (the terminal's own line) and as a sheet.
+  streams: (m) => ({ title: `Too many streams to ${m} are open.`, text: 'This phone keeps at most eight open to one machine. Close one, then try again.' }),
+  slow: (m) => ({ title: `${m} sent more than this screen could keep up with.`, text: 'That stream was closed so it would not fill this phone. Open it again.' }),
   none: () => ({ title: 'No machines are paired on this phone.', text: 'Scan the QR on a machine to add it.' }),
   too_old: (m) => ({ title: `${m} needs a newer ghostfleet`, text: `before it can be reached through the relay. Update it on ${m}.` }),
 
@@ -61,7 +70,8 @@ export const FAIL = {
     text: 'A message arrived that this phone could not verify, so it closed the connection. Try again.' }),
   // The session ended on the machine's side for a reason that needs no more than a reconnect.
   closed: (m) => ({ title: `${m} closed the connection.`, text: 'Open it again to reconnect.' }),
-  // A passkey step the machine refused (its reason is shown below the line).
+  // A passkey step the machine refused. Only these words: what the machine said is for the
+  // console, where the person who can act on it will look (app.js).
   refused: (m) => ({ title: `${m} did not accept the passkey.`, text: 'Try again.' }),
   // The machine answered, but could not put its app together (its reason is shown below the line).
   ui_failed: (m) => ({ title: `${m} could not send its app.`, text: `Its ghostfleet answered with an error. Update ghostfleet on ${m}, or try again.` }),
@@ -90,6 +100,10 @@ export const W = {
   addAnother: 'To add a machine, scan the QR it shows with fleet-serve relay pair.',
   close: 'Close',
   tryAgain: 'Try again',
+  // Asked by the machine's page (the frame), answered by this one (loader.js).
+  confirmWhy: (m, sensor) => `${m} asks for ${sensor} again before it does this.`,
+  confirm: (sensor) => `Continue with ${sensor}`,
+  openLink: { title: 'Open this link?', why: (m) => `${m}'s page asked to open it in your browser.`, go: 'Open' },
   cancel: 'Cancel',
   pairedOn: (d) => `paired ${d}`,
   via: (host) => `through ${host}`,

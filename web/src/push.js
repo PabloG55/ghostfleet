@@ -12,8 +12,14 @@ export function standalone() {
   try { if (matchMedia('(display-mode: standalone)').matches) return true; } catch {}
   return navigator.standalone === true;                  // iOS's own, older spelling
 }
-const supported = () => !!(navigator.serviceWorker && typeof window !== 'undefined' && 'PushManager' in window
-  && typeof Notification !== 'undefined');
+// In the relay's frame there is no service worker to hold a subscription (its origin is opaque,
+// and reading navigator.serviceWorker there throws), and push through the relay is not built
+// (docs/relay.md §14): so it is unsupported, said so in blockedReason, and never asked.
+const supported = () => {
+  if (api.bridged()) return false;
+  try { return !!(navigator.serviceWorker && typeof window !== 'undefined' && 'PushManager' in window && typeof Notification !== 'undefined'); }
+  catch { return false; }
+};
 export function permission() {
   try { return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission; }
   catch { return 'unsupported'; }
@@ -29,6 +35,7 @@ export function iosLike() {
 //   The home-screen rule is iOS's, so only iOS is told it: a desktop browser in a tab subscribes
 // perfectly well. The capability check goes first because it is the measured half.
 export function blockedReason(tr) {
+  if (api.bridged()) return tr('push.relay');
   if (api.mode() === 'probing') return tr('push.probing');
   if (api.mode() !== 'server') return tr('push.fixtures');
   if (!supported()) return iosLike() && !standalone() ? tr('push.iosTab') : tr('push.noApi');
@@ -59,7 +66,7 @@ const b64uToBytes = (s) => {
   return Uint8Array.from(raw, ch => ch.charCodeAt(0));
 };
 async function registration() {
-  if (!navigator.serviceWorker) return null;
+  if (!supported()) return null;
   try { return await navigator.serviceWorker.ready; } catch { return null; }
 }
 export async function current() {

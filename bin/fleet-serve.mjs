@@ -4488,6 +4488,17 @@ async function api(req, res, url, ip) {
     if (p === '/api/ui-doc') return send(res, 200, { ok: true, hash: doc.hash, size: doc.size });
     const want = p.slice('/api/ui-doc/'.length);
     if (!UI_HASH_RE.test(want) || want !== doc.hash) return send(res, 404, { ok: false, text: 'not the current document — ask /api/ui-doc for its hash' });
+    // In parts, as the bootstrap asks for it (web/relay/src/loader.js docBytes): the whole client
+    // is more than the relay lets queue for one phone, so sent whole it is closed as a slow reader.
+    // One range, `bytes=a-b` or `bytes=a-`; anything else gets the whole document, as before.
+    const rg = /^bytes=(\d{1,12})-(\d{0,12})$/.exec(String(req.headers.range || ''));
+    if (rg) {
+      const a = Number(rg[1]), b = Math.min(rg[2] === '' ? doc.size - 1 : Number(rg[2]), doc.size - 1);
+      if (a >= doc.size || b < a) { res.writeHead(416, { 'content-range': `bytes */${doc.size}`, 'cache-control': 'no-store' }); return res.end(); }
+      res.writeHead(206, { 'content-type': 'text/html; charset=utf-8', 'content-range': `bytes ${a}-${b}/${doc.size}`,
+                           'content-length': b - a + 1, 'cache-control': 'no-store' });
+      return res.end(doc.bytes.subarray(a, b + 1));
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': doc.size, 'cache-control': 'no-store' });
     return res.end(doc.bytes);
   }
@@ -6288,6 +6299,10 @@ function relayHooks(server) {
       const s = sc();
       const ses = typeof h.token === 'string' && h.token ? liveSession(h.token, s.rp_id) : null;
       if (ses && ses.via === 'relay' && ses.client === tun.device.client) { tun.token = h.token; return { reply: { t: 'auth_ok', expires_at: ses.exp } }; }
+      // Asked to authenticate again and not given a live session: the tunnel is locked from here
+      // on. It was already locked for a token that died; this also covers the phone LOCKING an
+      // open machine (auth with no token), which before this went on carrying the old session.
+      tun.token = null;
       const cl = clientById(tun.device.client);
       return { reply: { t: 'need_passkey', challenge: newChallenge(s.rp_id, tun.hash), rp_id: s.rp_id,
                         allow: (cl && !cl.revoked ? cl.creds || [] : []).map((x) => x.id) } };

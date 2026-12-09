@@ -47,14 +47,21 @@ test('§11: every phone row the bootstrap says is the table\'s, word for word', 
     'the app\'s storage on this phone was cleared': md(FAIL.none('vm')),
     'the machine\'s ghostfleet is too old for this app': md(FAIL.too_old('vm')),
     '15 minutes without a request': `${W.unlock('Face ID')}, as today.`,
+    // The bridge's rows (2c): the page asks on the frame's behalf, and these are its sheets.
+    'the connection dropped after a change was sent and before its answer came':
+      `${md(FAIL.checking('vm'))} Then the stored answer: ${md(FAIL.ran_once('vm'))} Or ${md(FAIL.not_run('vm'))} Never twice.`,
+    'a machine\'s page opened a ninth stream': md(FAIL.streams('vm')),
+    'a stream sent 1 MB more than the page read': md(FAIL.slow('vm')),
+    'a destructive verb, when the tap on vm\'s page does not carry over to the bootstrap': `${W.confirmWhy('vm', 'Face ID')} **${W.confirm('Face ID')}**`,
+    'vm\'s page asked to open a link': `**${W.openLink.title}** ${W.openLink.why('vm')} The address, then ${W.openLink.go} or ${W.cancel}.`,
   };
   for (const [row, words] of Object.entries(said)) {
     assert.ok(rows.has(row), `§11 still has the row "${row}"`);
     assert.equal(words, rows.get(row), row);
   }
-  // The one phone row the bootstrap does not say yet is the bridge's (2c): a change in flight.
+  // Every phone row is the bootstrap's now: a row added to §11 is a red here until it is said.
   const left = [...rows.keys()].filter((r) => !(r in said));
-  assert.deepEqual(left, ['the connection dropped after a change was sent and before its answer came']);
+  assert.deepEqual(left, []);
 });
 
 test('§11: "the relay says ... last connected" counts as the table does', () => {
@@ -68,7 +75,7 @@ test('§11: "the relay says ... last connected" counts as the table does', () =>
 
 // ── the loader, against a machine that cannot send its document ─────────────────────────────
 // globalThis.crypto is node's WebCrypto, which is all uiDocument needs before it reaches storage.
-const { uiDocument } = await import('../../web/relay/src/loader.js');
+const { uiDocument, docBytes, PART, DOC_MAX } = await import('../../web/relay/src/loader.js');
 const fake = (answers) => ({
   asked: [],
   async request(method, p) {
@@ -90,6 +97,56 @@ test('the loader: any other refusal is the machine\'s own, with its words', asyn
   await assert.rejects(uiDocument(t, { id: 'x', name: 'vm' }), (e) => e.code === 'ui_failed' && /phone\.css is missing/.test(e.info.text));
 });
 
+// The document crosses in parts (relay.md §10: the relay closes a phone's stream with more than a
+// megabyte queued for it, and the whole client is two). `serve` answers ranges the way fleet-serve's
+// route does; `bend` changes one answer, so each refusal below is one wrong part and nothing else.
+const ranged = (doc, bend = (a) => a) => ({
+  asked: [],
+  async request(method, p, { headers = {} } = {}) {
+    this.asked.push(headers.range);
+    const m = /^bytes=(\d+)-(\d+)$/.exec(headers.range || '');
+    const a = Number(m[1]), b = Math.min(Number(m[2]), doc.length - 1);
+    return bend({ status: 206, headers: { 'content-range': `bytes ${a}-${b}/${doc.length}` }, bytes: doc.subarray(a, b + 1), json: () => null }, a);
+  },
+});
+
+test('the loader: the document is asked for in parts no larger than PART, in order, and put back together', async () => {
+  const doc = crypto.randomBytes(PART * 2 + 1234);
+  const t = ranged(doc);
+  assert.ok(Buffer.from(await docBytes(t, 'h')).equals(doc));
+  assert.deepEqual(t.asked, [`bytes=0-${PART - 1}`, `bytes=${PART}-${2 * PART - 1}`, `bytes=${2 * PART}-${3 * PART - 1}`]);
+  // A document of exactly one part is one request, not one and an empty second.
+  const one = ranged(doc.subarray(0, PART));
+  assert.equal((await docBytes(one, 'h')).length, PART);
+  assert.equal(one.asked.length, 1);
+});
+
+test('the loader: a machine from before parts sends its document whole, and that is taken as it is', async () => {
+  const doc = Buffer.from('<!doctype html><title>small</title>');
+  const t = ranged(doc, (r) => ({ ...r, status: 200, headers: {}, bytes: doc }));
+  assert.ok(Buffer.from(await docBytes(t, 'h')).equals(doc));
+  assert.equal(t.asked.length, 1);
+});
+
+test('the loader: a part that is not the one asked for is refused, and nothing after it is asked', async () => {
+  const doc = crypto.randomBytes(PART + 10);
+  const bends = {
+    'a later offset': (r, a) => (a ? { ...r, headers: { 'content-range': `bytes ${a + 1}-${doc.length - 1}/${doc.length}` }, bytes: doc.subarray(a + 1) } : r),
+    'fewer bytes than its range': (r, a) => (a ? { ...r, bytes: r.bytes.subarray(1) } : r),
+    'no range at all': (r, a) => (a ? { ...r, headers: {} } : r),
+    'the whole document after the first part': (r, a) => (a ? { ...r, status: 200, headers: {}, bytes: doc } : r),
+    // Every part right but the size, so the cap is the only thing that can refuse it.
+    'a size past DOC_MAX': (r, a) => { const b = Math.min(a + PART - 1, DOC_MAX); return { ...r, headers: { 'content-range': `bytes ${a}-${b}/${DOC_MAX + 1}` }, bytes: Buffer.alloc(b - a + 1) }; },
+    'a size that changes partway': (r, a) => (a ? r : { ...r, headers: { 'content-range': `bytes 0-${PART - 1}/${doc.length + 10}` } }),
+    'a range past its own size': (r, a) => (a ? r : { ...r, headers: { 'content-range': `bytes 0-${PART - 1}/${PART - 1}` } }),
+  };
+  for (const [what, bend] of Object.entries(bends)) {
+    const t = ranged(doc, bend);
+    await assert.rejects(docBytes(t, 'h'), (e) => e.code === 'ui_failed', what);
+    assert.ok(t.asked.length <= 2, what);
+  }
+});
+
 test('the loader: an answer that names no document fetches nothing', async () => {
   for (const hash of [undefined, '', 'ABC', 'a'.repeat(63), '../../etc/passwd']) {
     const t = fake({ '/api/ui-doc': { status: 200, body: { ok: true, hash } } });
@@ -108,42 +165,82 @@ function webTree(files) {
   }
   return web;
 }
-const TPL = '<!doctype html><head><link rel="stylesheet" href="../fonts/f.css"><link rel="stylesheet" href="../app.css"></head><body><script src="a.js"></script></body>';
+// A shell shaped like web/index.html: the installed app's icon and manifest, two stylesheets (one
+// with a font beside it), and one module, whose graph reaches a dynamic import in a subfolder.
+const SHELL = '<!doctype html><html><head><link rel="icon" href="icon.png">\n<link rel="manifest" href="app.webmanifest">\n' +
+  '<link rel="stylesheet" href="fonts/f.css"><link rel="stylesheet" href="app.css"></head>' +
+  '<body><div id="app"></div><script type="module" src="phone.js"></script></body></html>';
+const CLIENT = {
+  'index.html': SHELL,
+  'phone.js': 'import { x } from "./api.js";\nconst late = () => import("./ui/late.js");\nexport { x, late };',
+  'api.js': 'export const x = "</script><script>alert(1)</script>";',
+  'ui/late.js': 'import "../api.js";\nexport default 1;',
+  'app.css': 'b { color: red } /* </style> */',
+};
+const imported = (t) => JSON.parse(t.match(/<script type="importmap">([^<]*)<\/script>/)[1]).imports;
+const moduleText = (url) => Buffer.from(url.replace(/^data:text\/javascript;base64,/, ''), 'base64').toString('utf8');
 
-test('ui-doc: one document, its stylesheets, fonts and script inlined, named by its sha256', () => {
+test('ui-doc: the phone client as one document: stylesheets and fonts inlined, its modules as an import map, named by its sha256', () => {
   const font = crypto.randomBytes(64);
-  const web = webTree({ 'relay-ui/index.html': TPL, 'relay-ui/a.js': 'x = "</script>";',
-    'fonts/f.css': '@font-face{src:url(./f.woff2) format("woff2")} .a{background:url("data:image/png;base64,AA==")}',
-    'fonts/f.woff2': font, 'app.css': 'b { color: red } /* </style> */' });
+  const web = webTree({ ...CLIENT, 'fonts/f.css': '@font-face{src:url(./f.woff2) format("woff2")} .a{background:url("data:image/png;base64,AA==")}',
+    'fonts/f.woff2': font });
   try {
     const d = uiDoc(web);
     const t = d.bytes.toString();
     assert.match(d.hash, HASH_RE);
     assert.equal(d.hash, crypto.createHash('sha256').update(d.bytes).digest('hex'));
     assert.equal(d.size, d.bytes.length);
-    assert.doesNotMatch(t, /<link|<script src/, 'nothing is left to fetch');
+    assert.doesNotMatch(t, /<link|<script[^>]*\bsrc=/, 'nothing is left to fetch');
+    assert.doesNotMatch(t, /icon\.png|webmanifest/, "the installed app's icon and manifest are the bootstrap's, and are dropped");
     assert.ok(t.includes(`url(data:font/woff2;base64,${font.toString('base64')})`), 'the font is in the document');
     assert.ok(t.includes('url("data:image/png;base64,AA==")'), 'a data: URL is left as it was');
     assert.ok(t.includes('b { color: red }'));
     assert.equal((t.match(/<\/style>/g) || []).length, 2, 'a stylesheet cannot end its own element early');
-    assert.equal((t.match(/<\/script>/g) || []).length, 1, 'nor can a script');
-    // A changed font is a new document, with a new name.
+    assert.equal((t.match(/<\/script>/g) || []).length, 2, 'the import map and the one module that starts it; a module\'s own text cannot end either');
+    assert.match(t, /<script type="module">import "gf\/phone\.js";<\/script>/);
+    // Every module the client reaches, by a bare name, and each relative specifier renamed to one.
+    const map = imported(t);
+    assert.deepEqual(Object.keys(map).sort(), ['gf/api.js', 'gf/phone.js', 'gf/ui/late.js']);
+    assert.deepEqual([...d.modules].sort(), Object.keys(map).sort());
+    assert.match(moduleText(map['gf/phone.js']), /from "gf\/api\.js"/);
+    assert.match(moduleText(map['gf/phone.js']), /import\("gf\/ui\/late\.js"\)/);
+    assert.match(moduleText(map['gf/ui/late.js']), /^import "gf\/api\.js";/);
+    assert.equal(moduleText(map['gf/api.js']), CLIENT['api.js'], "a module's bytes are the ones the client ships, less its specifiers");
+    // A changed font, or a changed module, is a new document with a new name.
     fs.writeFileSync(path.join(web, 'fonts/f.woff2'), crypto.randomBytes(65));
-    assert.notEqual(uiDoc(web).hash, d.hash);
+    const d2 = uiDoc(web);
+    assert.notEqual(d2.hash, d.hash);
+    fs.writeFileSync(path.join(web, 'ui/late.js'), 'import "../api.js";\nexport default 2;');
+    assert.notEqual(uiDoc(web).hash, d2.hash);
   } finally { fs.rmSync(web, { recursive: true, force: true }); }
 });
 
-test('ui-doc: nothing outside web/ is read into a document, and a missing file is named', () => {
-  const out = webTree({ 'relay-ui/index.html': TPL.replace('../app.css', '../../secret.css'), 'relay-ui/a.js': '', 'fonts/f.css': '', 'app.css': '' });
-  const font = webTree({ 'relay-ui/index.html': TPL, 'relay-ui/a.js': '', 'fonts/f.css': '@font-face{src:url(../../../k.woff2)}', 'app.css': '' });
-  const kind = webTree({ 'relay-ui/index.html': TPL, 'relay-ui/a.js': '', 'fonts/f.css': '.a{background:url(x.html)}', 'fonts/x.html': 'x', 'app.css': '' });
-  const gone = webTree({ 'relay-ui/index.html': TPL, 'relay-ui/a.js': '', 'fonts/f.css': '' });
-  try {
-    assert.throws(() => uiDoc(out), (e) => e instanceof UiDocError && /outside web/.test(e.message));
-    assert.throws(() => uiDoc(font), (e) => e instanceof UiDocError && /outside web/.test(e.message));
-    assert.throws(() => uiDoc(kind), (e) => e instanceof UiDocError && /not a font or an image/.test(e.message));
-    assert.throws(() => uiDoc(gone), (e) => e instanceof UiDocError && /app\.css is missing/.test(e.message));
-  } finally { for (const d of [out, font, kind, gone]) fs.rmSync(d, { recursive: true, force: true }); }
+test('ui-doc: nothing outside web/ is read into a document, nothing is left to fetch, and a missing file is named', () => {
+  const css = { 'fonts/f.css': '' };
+  const cases = [
+    ['a stylesheet outside web/', { ...CLIENT, ...css, 'index.html': SHELL.replace('href="app.css"', 'href="../secret.css"') }, /outside web/],
+    ['a font outside web/', { ...CLIENT, 'fonts/f.css': '@font-face{src:url(../../../k.woff2)}' }, /outside web/],
+    ['a stylesheet naming a page', { ...CLIENT, 'fonts/f.css': '.a{background:url(x.html)}', 'fonts/x.html': 'x' }, /not a font or an image/],
+    ['a missing stylesheet', { ...CLIENT, ...css, 'app.css': undefined }, /app\.css is missing/],
+    ['an import outside web/', { ...CLIENT, ...css, 'ui/late.js': 'import "../../../etc/x.js";' }, /outside web/],
+    ['a module not built', { ...CLIENT, ...css, 'api.js': undefined }, /api\.js is missing — is the phone client built/],
+    ['the shell naming something else to fetch', { ...CLIENT, ...css, 'index.html': SHELL.replace('<div id="app">', '<img src="logo.png"><div id="app">') }, /still names something to fetch/],
+    ['a shell with no module', { ...CLIENT, ...css, 'index.html': SHELL.replace(/<script[^]*<\/script>/, '') }, /names no module to run/],
+  ];
+  for (const [what, files, why] of cases) {
+    const web = webTree(Object.fromEntries(Object.entries(files).filter(([, v]) => v !== undefined)));
+    try { assert.throws(() => uiDoc(web), (e) => e instanceof UiDocError && why.test(e.message), what); }
+    finally { fs.rmSync(web, { recursive: true, force: true }); }
+  }
+});
+
+test('ui-doc: the client this checkout ships composes, and every module it names is a file under web/', (t) => {
+  const web = path.join(ROOT, 'web');
+  if (!fs.existsSync(path.join(web, 'phone.js'))) return t.skip('web/phone.js is not built (node scripts/build-client.mjs)');
+  const d = uiDoc(web);
+  assert.match(d.hash, HASH_RE);
+  assert.ok(d.modules.includes('gf/phone.js') && d.modules.includes('gf/api.js'), d.modules.join(' '));
+  for (const m of d.modules) assert.ok(fs.existsSync(path.join(web, m.slice(3))), m);
 });
 
 // ── the build: what the page may reach ──────────────────────────────────────────────────────
