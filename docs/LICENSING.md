@@ -28,8 +28,9 @@ The rules:
 - **You may not** offer it to others as a hosted service, redistribute it, or work around the
   user count.
 
-A "user" is a person with an account in the Team edition's multi-person mode, or who has used
-it in the last 30 days.
+A "user" is a person with an account in the Team edition's multi-person mode, who has used
+it in the last 30 days, or who has enrolled a machine on, or paired a device with, a relay run
+from it in the last 30 days. A person counts once, however many machines they use.
 
 ## How ghostfleet team applies it
 
@@ -76,6 +77,28 @@ to paste a key every month, the server can ask the license service for the newes
   the License page says automatic renewal is not available yet.
 
 No request is made while there is no key stored, and none in the demo.
+
+## The relay: reaching your machine from a phone
+
+A relay lets a phone reach your machine without a VPN. It forwards bytes it cannot read.
+
+- **Tailscale stays free.** Reaching your machine over Tailscale is the MIT core and uses no
+  server of ours. Nothing here changes it.
+- **The hosted relay is paid, from the first person.** It is a server we run, so it is not part
+  of the free tier. It costs **$5 per person per month, or $48 per person per year**, and starts
+  with a **14-day trial that needs no card**.
+- **What a price covers.** One person: all of their machines and phones, within the limits in
+  [`relay.md`](relay.md) §10.
+- **What counts is people, not machines.** One person with three machines and two phones is one
+  User.
+- **A Team seat includes it.** A company on a Team Subscription does not pay twice. A free Team
+  (one or two Users) gets the multi-person features free, but a person on it who uses our hosted
+  relay pays the relay's price.
+- **The Team Subscription** is **$10 per User per month billed yearly, or $12 month to month**.
+  It is still free in production for up to two Users, and it includes the hosted relay.
+- **Running `ee/relay` yourself** is covered by the Team License like the rest of `ee/`. You
+  count people the same way, and the same rule holds: free in production for up to two Users, a
+  subscription from the third.
 
 ## The npm package
 
