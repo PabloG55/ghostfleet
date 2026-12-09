@@ -16,8 +16,9 @@
 //     also the half that refuses a name that could hold a secret (loader.js). Nothing the frame
 //     holds is one: the session, the device key and the credential stay in the page.
 //   - sessionStorage: memory only, for the life of the frame, which is all it ever promised.
-//   - a link: the sandbox opens no window and the frame must not navigate (a second load closes
-//     it, loader.js). A tap on an http(s) link is handed to the page, which asks before opening.
+//   - a link: the sandbox opens no window and the frame must not navigate (a load this port does
+//     not answer for closes it, loader.js). A tap on an http(s) link is handed to the page, which
+//     asks before opening.
 (function () {
   'use strict';
   var taken = false;
@@ -62,7 +63,14 @@
     taken = true;
     window.removeEventListener('message', take);
     var port = e.ports[0], subs = [], n = 0;
-    port.onmessage = function (ev) { for (var i = 0; i < subs.length; i++) { try { subs[i](ev.data); } catch (err) {} } };
+    port.onmessage = function (ev) {
+      var x = ev.data;
+      // After a load of this frame the page asks whether this is still the document it handed
+      // over (loader.js mount). This port answers, so the document is never mistaken for a page
+      // the frame navigated to, which has no port to answer from. The document is not shown it.
+      if (x && x.t === 'alive' && typeof x.id === 'string') { port.postMessage({ t: 'alive', id: x.id }); return; }
+      for (var i = 0; i < subs.length; i++) { try { subs[i](x); } catch (err) {} }
+    };
     var b = d.boot && typeof d.boot === 'object' ? d.boot : {};
     var m = b.machine && typeof b.machine === 'object' ? b.machine : {};
     var bridge = Object.freeze({
@@ -79,11 +87,6 @@
     document.write(d.doc);
     document.close();
     // After the write: document.open() erases the listeners the old document had.
-    // The page counts what is a navigation from this document's own load, not from the handover
-    // (loader.js mount), so it is told when that was: a slow phone is still parsing a second in.
-    function loaded() { port.postMessage({ t: 'loaded', id: 'd' + (++n) }); }
-    if (document.readyState === 'complete') loaded();
-    else window.addEventListener('load', loaded, { once: true });
     window.addEventListener('click', function (ev) {
       var t = ev.target, a = t && t.closest ? t.closest('a[href]') : null;
       if (!a) return;

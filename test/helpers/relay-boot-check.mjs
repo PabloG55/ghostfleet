@@ -321,15 +321,24 @@ const { authenticatorId } = await b.call('WebAuthn.addVirtualAuthenticator', { o
 const frames = [];
 const ctxs = new Map();
 const consoleLines = [];                                         // the page's console, for a row that failed
+// The first machine's frame runs at an eighth of this machine's speed until its first screen: a
+// slow phone. The page once told the frame's own load from a navigation by TIME, and the macOS
+// runner was slow enough to lose that race twice (loader.js mount); a frame this slow loses it on
+// any machine, so the rows below hold the page to telling them apart some other way.
+const SLOW = 8;
+let slowNext = false;
 b.onEvent((m, p) => {
   if (m === 'Target.attachedToTarget' && p.targetInfo?.type === 'iframe') {
     const s = b.session(p.sessionId);
-    frames.push({ id: p.targetInfo.targetId, sid: p.sessionId, s });
+    let left;
+    const gone = new Promise((r) => { left = r; });
+    frames.push({ id: p.targetInfo.targetId, sid: p.sessionId, s, gone, left });
+    if (slowNext) { slowNext = false; s.call('Emulation.setCPUThrottlingRate', { rate: SLOW }).catch(() => {}); }
     s.call('Log.enable').catch(() => {});
     s.call('Runtime.runIfWaitingForDebugger').catch(() => {});
   } else if (m === 'Target.detachedFromTarget') {
     const i = frames.findIndex((f) => f.sid === p.sessionId);
-    if (i >= 0) frames.splice(i, 1);
+    if (i >= 0) { frames[i].left(); frames.splice(i, 1); }
   } else if (m === 'Runtime.consoleAPICalled') {
     consoleLines.push(`${p.type}: ${(p.args || []).map((x) => x.value ?? x.description).join(' ').slice(0, 300)}`);
   } else if (m === 'Runtime.executionContextCreated') ctxs.set(p.context.id, p.context);
@@ -338,19 +347,36 @@ b.onEvent((m, p) => {
 });
 await b.call('Runtime.enable');
 await b.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+// A call to the frame is answered, or says why not, within FRAME_MS. Chrome never answers an
+// evaluate that was waiting on a frame when the frame's iframe was removed: measured, a sandboxed
+// frame busy for 4 s and removed 800 ms into a call left that call unanswered until the deadline.
+// On the macOS leg that was the page taking its frame down mid-call, and the run ended at lib/
+// browser.mjs's 60 s with 39 rows and nothing said. A frame that went is an answer; one still
+// there and silent is a red, and it says what the page, the frame and the port were doing.
+const FRAME_MS = 30000;
+async function frameCall(call, gone) {
+  let t;
+  const r = await Promise.race([call, gone.then(() => ({ gone: true })),
+    new Promise((res) => { t = setTimeout(() => res({ silent: true }), FRAME_MS); })]).finally(() => clearTimeout(t));
+  if (r.gone) return { none: 'the frame went away while it was asked' };
+  if (r.silent) { await tell(`the frame did not answer a call in ${FRAME_MS / 1000} s`); return { none: `the frame did not answer in ${FRAME_MS / 1000} s` }; }
+  return r;
+}
 async function frameEval(fn, ...args) {
   const expression = `(${fn})(${args.map((a) => JSON.stringify(a)).join(',')})`;
   let r;
   if (frames.length) {
-    r = await frames[frames.length - 1].s.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    const f = frames[frames.length - 1];
+    r = await frameCall(f.s.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }), f.gone);
   } else {
     const { frameTree } = await b.call('Page.getFrameTree');
     const child = (frameTree.childFrames || [])[0]?.frame;
     if (!child) return { none: 'no frame' };
     const ctx = [...ctxs.values()].find((c) => c.auxData?.frameId === child.id && c.auxData?.isDefault);
     if (!ctx) return { none: 'no context for the frame' };
-    r = await b.call('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true });
+    r = await frameCall(b.call('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true }), new Promise(() => {}));
   }
+  if (r.none) return r;
   if (r.exceptionDetails) return { none: r.exceptionDetails.exception?.description || r.exceptionDetails.text };
   return r.result?.value;
 }
@@ -399,6 +425,23 @@ async function debugStop(tag) {
   process.stderr.write(`DEBUG console=\n${consoleLines.slice(-25).join('\n')}\n`);
   process.stderr.write(`DEBUG port=\n${(await b.evaluate(() => window.__gf.port.filter((x) => !/api\/(pane|grid|projects|secrets|session)\b/.test(x)).slice(-14))).map((x) => x.slice(0, 260)).join('\n')}\n`);
   throw new Error(`stopped at ${tag}`);
+}
+// What the page, the frame and the port were doing, on stderr (which turns "...without
+// complaining" red with it): for a row the others rest on, a frame call nobody answered, and a run
+// that stopped early, which is where a CDP call that timed out lands. Once per cause, and each
+// read under its own deadline, since what is being described may be what is not answering.
+const told = new Set();
+async function tell(why) {
+  if (told.has(why)) return;
+  told.add(why);
+  const q = (p) => Promise.race([Promise.resolve().then(p).catch((e) => `(${String(e?.message || e).slice(0, 100)})`), sleep(5000).then(() => '(no answer in 5 s)')]);
+  const pg = await q(async () => JSON.stringify(await page()));
+  const f = frames[frames.length - 1];
+  const fr = f ? await q(async () => JSON.stringify((await f.s.call('Runtime.evaluate', { returnByValue: true,
+    expression: 'document.readyState + " " + (document.body ? document.body.innerText : "").replace(/\\s+/g, " ").slice(0, 160)' })).result?.value))
+    : `no frame target (${frames.length})`;
+  const port = await q(async () => JSON.stringify((await b.evaluate(() => window.__gf.port.slice(-12))).map((x) => x.slice(0, 160))));
+  process.stderr.write(`${why}: page ${pg}; frame ${fr}; port ${port}\n${consoleLines.slice(-20).join('\n')}\n`);
 }
 // A wait on the frame: only a real true counts (frameEval answers an object when there is no frame).
 const frameTrue = async (fn, ...args) => (await frameEval(fn, ...args)) === true;
@@ -656,11 +699,12 @@ try {
 
   // ── open a machine: the phone client itself, in the frame ─────────────────────────────
   const { hash: want, size: wantSize } = uiDoc(path.join(ROOT, 'web'));
+  slowNext = true;                                               // SLOW, above
   await openRow(acme.id);
   const mounted = await until(async () => (await page()).frame, 15000);
   is('opening a paired machine mounts its document in a frame', true, !!mounted);
   // Every frame row below rests on this one, so when it fails, say what the page was doing instead.
-  if (!mounted) process.stderr.write(`the frame did not mount: ${JSON.stringify(await page())}\n${consoleLines.slice(-20).join('\n')}\n`);
+  if (!mounted) await tell('the frame did not mount');
   // Every session token the page holds while the frame is up, not only the last one: the lock row
   // below is answered with a new token, and one handed over at mount would be missed by a search
   // for the newest alone. (Watched: a token put into the frame's boot passed that search.)
@@ -687,17 +731,23 @@ try {
      `${Math.ceil(wantSize / PART)} x 206 (${wantSize} bytes)`, `${parts.length} x ${[...new Set(parts)].join(',')} (${wantSize} bytes)`);
   // Its first screen, on a machine whose owner has not chosen yet, is the client's own chooser:
   // drawn from what it asked the machine through the port. Choosing is a change, carried the same way.
-  const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 25000);
+  const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 40000);
   is('the frame runs the phone client: its first screen is the machine\'s answer, through the port', true, !!chooser);
   // Every client row below rests on this one too. Red once on one leg, with the frame gone by the
   // next row and nothing printed: so a red here says what the page, the frame and the port were doing.
-  if (!chooser) process.stderr.write(`the client drew no first screen: page ${JSON.stringify(await page())}; frame ${await frameText()}; `
-    + `port ${JSON.stringify((await b.evaluate(() => window.__gf.port.slice(-12))).map((x) => x.slice(0, 160)))}\n${consoleLines.slice(-20).join('\n')}\n`);
-  // The page counts a navigation from the document's own load, which the frame says over the port
-  // (frame.js): counted from the handover instead, a slow runner's parse outlasted it.
-  const loads = () => b.evaluate(() => window.__gf.port.filter((x) => x.startsWith('up ') && x.includes('"t":"loaded"')).length);
-  await until(async () => (await loads()) > 0, 10000);
-  is('...and the frame said when its document had loaded, once', 1, await loads());
+  if (!chooser) await tell('the client drew no first screen');
+  // The frame's load after the handover is asked about over the port, by nonce, and the document
+  // that was handed over answers (loader.js mount, frame.js): slow as it is, it is not taken for a
+  // navigation. Each answer is counted against its own question.
+  const alive = () => b.evaluate(() => {
+    const ids = (dir) => window.__gf.port.filter((x) => x.startsWith(dir + ' ') && x.includes('"t":"alive"')).map((x) => JSON.parse(x.slice(dir.length + 1)).id);
+    const q = ids('down'), a = ids('up');
+    return { asked: q.length, answered: q.filter((i) => a.includes(i)).length };
+  });
+  const said = (x, x0 = { asked: 0, answered: 0 }) => `asked ${x.asked - x0.asked}, answered ${x.answered - x0.answered}`;
+  await until(async () => said(await alive()) === 'asked 1, answered 1', 10000);
+  is('...and its load was asked about once over the port, and the document answered', 'asked 1, answered 1', said(await alive()));
+  if (frames.length) await frames[frames.length - 1].s.call('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
   await frameEval(() => document.querySelector('.mode-opt')?.click());
   const board = await until(() => frameTrue((p) => !document.querySelector('.mode-opt') && document.body.innerText.includes(p), FLEET.project), 20000);
   is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
@@ -1044,7 +1094,24 @@ try {
   const ub2 = await until(async () => (await page()).buttons.includes('Unlock with Face ID'), 10000);
   if (ub2) await click('Unlock with Face ID');
   is('...while the passkey asked in B opens it', true, !!(await until(async () => (await page()).frame, 15000)));
-  await backToList();
+
+  // ── the frame navigates itself: its new load is asked about, nobody can answer, it goes ─────
+  // frame.html is the one address the page's frame-src lets it reach, and the document there has
+  // no port: it is asked like any load, and the answer never comes.
+  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  const nav0 = await alive();
+  await frameEval(() => { location.href = '/frame.html'; return true; });
+  await until(async () => (await alive()).asked > nav0.asked, 10000);
+  const hid = await b.evaluate(() => { const f = document.querySelector('iframe.relay-frame'); return f ? `${f.style.visibility || 'visible'}${f.inert ? ', inert' : ''}` : 'no frame'; });
+  await shot('11b-navigating');
+  const pv = await until(async () => { const x = await page(); return x.fail ? x : null; }, 20000);
+  is('a frame that navigates itself is taken down', 'closed, its page navigated, no frame',
+     pv ? `${pv.fail}, ${/its page navigated/.test(pv.sheet) ? 'its page navigated' : pv.sheet}, ${pv.frame ? 'frame still up' : 'no frame'}` : 'no sheet');
+  is('...its new load was asked about over the port, and nothing answered', 'asked 1, answered 0', said(await alive(), nav0));
+  is('...and while it was asked, the frame was hidden and could not be tapped', 'hidden, inert', hid);
+  await shot('11c-navigated');
+  await closeSheet();
+  await until(async () => (await page()).machines.length === 3, 5000);
 
   // ── §11, the rest ──────────────────────────────────────────────────────────────────────
   await openRow(tool.id);
@@ -1113,6 +1180,7 @@ try {
   is('the run reached its end', 'yes', 'yes');
 } catch (e) {
   is('the run reached its end', 'yes', String(e && e.message || e).slice(0, 300));
+  await tell(`the run stopped: ${String(e && e.message || e).slice(0, 160)}`);
 }
 const csp = b.cspViolations();
 is('the frame\'s own policy refused its fetch', true, csp.some((v) => /127\.0\.0\.1:9\//.test(v)));

@@ -574,9 +574,14 @@ tag `connect-v*` and on nothing else.
   scripts inline or from `data:`, which is how the import map's modules load; fonts and images
   from `data:` only), sandboxed `allow-scripts` without `allow-same-origin`. The bootstrap writes
   the machine's document into it once and hands it one `MessagePort`. A frame that loads again
-  has navigated and is taken down. "Again" is counted from the document's own load, which
-  `frame.js` reports over the port as `loaded`, never from the handover: a phone still parsing
-  the client a second later has not navigated anywhere.
+  may have navigated, so every load after the handover is asked about over the port. The
+  document that was handed over answers (`frame.js`, with the page's random nonce). A document
+  the frame navigated to has no port and cannot answer, and a load unanswered for 10 s is taken
+  down. Until a load is answered the frame is hidden and inert, so a navigated frame is never
+  seen or tapped while that wait runs. The two are never told apart by time. The frame's element fires its load only after the
+  document's own load handlers have run, and the client boots in them. A grace of a second,
+  from the handover and then from the document saying it had loaded, was outlasted twice on a
+  slow runner, and the page took its own frame down before the client drew anything.
 
 **The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
 (set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,

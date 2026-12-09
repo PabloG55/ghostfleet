@@ -110,6 +110,7 @@ export const LIMITS = Object.freeze({
   settings: 1024 * 1024,         // characters of names and values kept per machine (frame.js CAP)
   wait: 120000,                  // a request with no answer at all
   handle: 100000,                // an assertion made for a request, before its challenge lapses
+  alive: 10000,                  // a load of the frame unanswered for this long was a navigation (mount)
 });
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 // What the frame may not say for itself. The machine sets host, origin and authorization anyway
@@ -146,16 +147,22 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   frame.className = 'relay-frame';
   const ch = new MessageChannel();
   const port = ch.port1;
-  // boot -> (frame.html loaded, document and port handed over) mounting -> (the document's own
-  // load) mounted. Any other load is a navigation of the frame, and the frame is taken down:
-  // whatever it navigated to does not get the port, which never leaves this page again.
-  //   The document's own load is the frame's load event, and an engine may fire none for a
-  // written document, so frame.js also says `loaded` once the document's window has loaded; a
-  // second after that, the frame is mounted either way. That second used to start at the handover,
-  // so it held the whole parse of the client: on a slow runner the document's own load came after
-  // it, was taken for a navigation, and the page took its own frame down before the client drew
-  // anything. A phone slower than that runner would do the same.
-  let state = 'boot', grace = null, closed = false;
+  // boot -> (frame.html loaded) up: the document and the port are handed over. Every load after
+  // that is ASKED about, over the port, with a nonce: the document that was handed over answers
+  // (frame.js), and one the frame navigated to cannot, since the port never leaves this page
+  // again. A load nobody answers in LIMITS.alive was a navigation, and the frame is taken down.
+  //   It used to be told apart by TIME: the document's own load was expected within a second (of
+  // the handover, then of the document saying it had loaded), and a later one was a navigation.
+  // But the frame element's load comes only after the document's own load handlers have run, and
+  // the client boots in them: on the macOS runner that outlasted the second twice, and the page
+  // took its own frame down before the client drew anything (a 20x CPU throttle does it on any
+  // machine). Asking cannot take a slow document for a navigation, and a navigation can never
+  // answer. Until a load is answered the frame is hidden and inert, so whatever the frame
+  // navigated to is never seen or tapped while the wait runs out. The document's own load costs
+  // it the moment its answer takes. An engine that fires no load for a written document is never
+  // asked.
+  let state = 'boot', closed = false;
+  const asked = new Map();                        // nonce -> the timer that takes the frame down
   let cur = tun;                                  // requests go over this; a reconnect replaces it
   const reqs = new Map();                         // the frame's id -> request
   const streams = new Map();                      // the frame's id -> stream
@@ -174,7 +181,8 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   const close = (why = 'closed') => {
     if (closed) return;
     closed = true;
-    clearTimeout(grace);
+    for (const t of asked.values()) clearTimeout(t);
+    asked.clear();
     if (saving) save(true);
     for (const s of [...streams.values()]) endStream(s, 1001, '', true);
     for (const r of reqs.values()) { clearTimeout(r.timer); r.off?.(); }
@@ -186,14 +194,20 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   frame.addEventListener('load', () => {
     if (closed) return;
     if (state === 'boot') {
-      state = 'mounting';
+      state = 'up';
       frame.contentWindow.postMessage({ t: 'gf-doc', doc: text, boot: {
         machine: { id: m.id, name: m.name }, unlocked: !!boot.unlocked, exp: Number(boot.exp) || 0, settings: kv } }, '*', [ch.port2]);
       return;
     }
-    if (state === 'mounting') { state = 'mounted'; clearTimeout(grace); return; }
-    log('the frame navigated away; it was taken down');
-    close('navigated');
+    const id = token16();
+    frame.style.visibility = 'hidden';
+    frame.inert = true;
+    asked.set(id, setTimeout(() => {
+      if (closed) return;
+      log('the frame navigated away; it was taken down');
+      close('navigated');
+    }, LIMITS.alive));
+    post({ t: 'alive', id });
   });
 
   const post = (msg, transfer = []) => { if (!closed) port.postMessage(msg, transfer); };
@@ -454,11 +468,15 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
       case 'store': return storeOp(d);
       case 'unlock': return okId(d.id) ? unlock(d) : refuse(d, 'bad_id');
       case 'assert': return okId(d.id) ? assertion(d) : refuse(d, 'bad_id');
-      // The document's window has loaded (frame.js): its own load event, if the engine fires one,
-      // is already on its way. Said again, or after the mount, it starts nothing.
-      case 'loaded':
-        if (state === 'mounting' && !grace) grace = setTimeout(() => { if (state === 'mounting') state = 'mounted'; }, 1000);
+      // The answer to a load asked about (above): only a nonce this page asked with clears anything.
+      case 'alive': {
+        const t = typeof d.id === 'string' ? asked.get(d.id) : undefined;
+        if (!t) return;
+        clearTimeout(t);
+        asked.delete(d.id);
+        if (!asked.size) { frame.style.visibility = ''; frame.inert = false; }
         return;
+      }
       case 'prepare': ui.prepare?.(); return;
       case 'lock': ui.lock?.(); return;
       case 'open': {
