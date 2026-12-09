@@ -1,0 +1,199 @@
+// SIGN IN TO CLAUDE in the app (web/ui/claude-signin.jsx), on the demo backend in a headless Chrome,
+// at a phone's width and a computer's. Claude's own answer about its account, the sign-in the sheet
+// opens and the finish it sends are this page's fetches, answered here, so nothing reaches a real
+// Claude and every call is counted. What it holds:
+//   - opened on a machine where Claude says it is NOT signed in, the sheet is raised by itself, as a
+//     sheet, and once: closed with Later, the next open draws nothing;
+//   - signed in, or not known (no route to ask, the demo), it never opens by itself;
+//   - a ghost that needs a sign-in has Sign in to Claude as its one button, where Start was, and it
+//     opens the sheet without moving the page under it;
+//   - the sheet's code goes to the account sign-in's own finish (fleet_account_login_finish), the
+//     field is emptied before anything is awaited, the code is nowhere on the page or in storage
+//     after, and once Claude says it is signed in the sheet says the ghost is starting again;
+//   - a code Claude refused says so, with Try again.
+// Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put
+// the screenshots, if anywhere.
+import fs from 'node:fs';
+import path from 'node:path';
+import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+
+const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
+const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
+const shots = process.argv[3];
+if (shots) fs.mkdirSync(shots, { recursive: true });
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const OFFERED = 'gf.claudeSignin.offered';
+const CODE = 'sheet-sentinel-4f1c9a#placeholder-state';
+const srv = await serveDir(WEB);
+let browser;
+try {
+  browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  // The sheet's own entrance is a slide; a frame of it half in is not what a person sees for long.
+  await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('gf.base','fixtures');
+    const q = new URLSearchParams(location.search);
+    window.__account = q.get('account'); window.__calls = []; window.__opens = 0;
+    const finishOk = q.get('finish') !== 'fail';
+    const real = window.fetch.bind(window);
+    const json = (v, ms = 0) => new Promise(res => setTimeout(() => res(new Response(JSON.stringify(v), { status: 200 })), ms));
+    window.fetch = (url, opts) => {
+      const u = String(url);
+      if (u.includes('/fixtures/claude-account.json')) {
+        window.__asked = (window.__asked || 0) + 1;
+        return json({ signedIn: window.__account === 'true' ? true : window.__account === 'false' ? false : null, waiting: [] });
+      }
+      if (u.includes('/fixtures/claude-signin.json')) {
+        window.__opens++;
+        return json({ signedIn: false, id: '0123abcd', url: 'https://claude.com/cai/oauth/authorize?code=true&state=placeholder-state&code_challenge=placeholder',
+          expires: Date.now() + 600000, project: 'ghosts', session: 'claude_signin' }, 400);
+      }
+      if (u.includes('/fixtures/ghosts.json'))
+        return real(url, opts).then(r => r.json()).then(j => {
+          const base = j.ghosts.find(g => g.slug === 'amber-otter');
+          j.ghosts = [...j.ghosts, { ...base, name: 'Pale Finch', slug: 'pale-finch', color: 'teal', routines: [], status: 'signin', card: null,
+            msg: '', role: 'Sorts the mail every morning.', about: 'Sorts the mail' }];
+          return new Response(JSON.stringify(j), { status: 200 });
+        });
+      if (u.includes('/api/verb')) {
+        const b = JSON.parse(opts.body), h = opts.headers || {};
+        window.__calls.push({ tool: b.tool, project: b.args.project, id: b.args.id, code: b.args.code === ${JSON.stringify(CODE)},
+          assertion: !!(h['X-Fleet-Assertion'] || h['x-fleet-assertion']) });
+        if (finishOk) window.__account = 'true';
+        return json({ ok: finishOk, text: finishOk ? 'signed in' : 'the code was refused' }, 250);
+      }
+      return real(url, opts);
+    };` });
+  const shot = async (name) => {
+    if (!shots) return;
+    const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+  };
+  const until = async (fn, n = 60) => { for (let i = 0; i < n; i++) { if (await browser.evaluate(fn)) return true; await sleep(100); } return false; };
+  // A reload, not a navigation to the same address: that is only a change of hash, and the page
+  // the last row left would answer for this one.
+  // Past the demo's lock, as every fixture page is, and on to the ghosts themselves: a row that
+  // asks what did NOT open is only worth something on a page where the sheet's host is mounted.
+  const unlock = () => until(() => {
+    const b = [...document.querySelectorAll('button')].find(b => /continue without/i.test(b.textContent)); if (b) b.click();
+    return !!document.querySelector('.ghosts-split');
+  }, 80);
+  const reload = async () => { await browser.call('Page.reload', { ignoreCache: true }); await sleep(300); await until(() => document.readyState === 'complete'); return unlock(); };
+  const open = async (query, hash, { offered = false } = {}) => {
+    await browser.call('Page.navigate', { url: `${srv.base}/blank?${query}` });
+    await until(() => document.readyState === 'complete');
+    await browser.evaluate((k, o) => { for (const key of Object.keys(localStorage)) if (key !== 'gf.base') localStorage.removeItem(key); if (o) localStorage.setItem(k, '1'); }, OFFERED, offered);
+    await browser.call('Page.navigate', { url: `${srv.base}/?${query}#${hash}` });
+    await sleep(300);
+    return unlock();
+  };
+  const sheet = () => browser.evaluate(() => {
+    const m = document.querySelector('.modal.sheet');
+    return m ? { title: m.querySelector('h2')?.textContent || '', inScrim: !!m.closest('.sheet-scrim'), text: m.textContent } : null;
+  });
+
+  for (const [width, height] of [[390, 844], [1280, 800]]) {
+    await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
+    await sleep(300);
+
+    // ── the first open, where Claude is not signed in ──
+    await open('account=false', '/ghosts');
+    const first = await until(async () => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80) && await sheet();
+    is(`${width}: signed out, the first open raises Sign in to Claude by itself, as a sheet`, ['Sign in to Claude', true], [first?.title, first?.inScrim]);
+    const read = await browser.evaluate((k) => {
+      const m = document.querySelector('.modal.sheet');
+      const a = m?.querySelector('.cs-steps a.btn');
+      return { lead: m?.querySelector('.cs > p')?.textContent, plan: /paid Claude plan: Pro, Max, Ultra, Team or Enterprise/.test(m?.textContent || ''),
+        steps: [...(m?.querySelectorAll('.cs-steps > li h3') || [])].map(h => h.textContent), href: a?.href, target: a?.target, rel: a?.rel,
+        later: [...(m?.querySelectorAll('button') || [])].some(b => b.textContent.trim() === 'Later'), offered: localStorage.getItem(k),
+        overflow: m ? m.getBoundingClientRect().right > innerWidth + 1 : null };
+    }, OFFERED);
+    is(`${width}: ...it says why, which plan it needs, and the three steps in words`,
+       ['Your ghosts run on Claude. Sign in once on this computer, and they can start working.', true, ['Open Claude', 'Copy the code it shows', 'Paste it here']],
+       [read.lead, read.plan, read.steps]);
+    is(`${width}: ...Open is Claude's own page, in a new tab, and Later puts it off`,
+       [true, '_blank', true, true, false], [/^https:\/\/claude\.com\/cai\/oauth\/authorize\?/.test(read.href || ''), read.target, /noopener/.test(read.rel || ''), read.later, read.overflow]);
+    await shot(`${width}-first-open`);
+    is(`${width}: ...and it is written down as offered on this device`, '1', read.offered);
+    await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet button')].find(b => b.textContent.trim() === 'Later').click());
+    await sleep(400);
+    is(`${width}: Later closes it`, null, await sheet());
+    const drawn = await reload();
+    await sleep(2500);
+    is(`${width}: ...and the next open, ghosts drawn, does not raise it again or even ask`, [true, null, 0, 0],
+       [drawn, await sheet(), await browser.evaluate(() => window.__opens), await browser.evaluate(() => window.__asked || 0)]);
+
+    // ── signed in, or not known: never by itself ──
+    for (const [account, label] of [['true', 'signed in'], ['null', 'not known']]) {
+      const shown = await open(`account=${account}`, '/ghosts');
+      await sleep(2500);
+      is(`${width}: ${label}, the first open asks, raises nothing, and writes nothing down`, [true, 1, null, 0, null],
+         [shown, await browser.evaluate(() => window.__asked || 0), await sheet(), await browser.evaluate(() => window.__opens), await browser.evaluate((k) => localStorage.getItem(k), OFFERED)]);
+    }
+
+    // ── a ghost that needs the sign-in ──
+    await open('account=false', '/ghosts/pale-finch', { offered: true });
+    const btn = await until(() => [...document.querySelectorAll('.ghost-stopped button')].some(b => b.textContent.trim() === 'Sign in to Claude'), 80);
+    const box = await browser.evaluate(() => {
+      const s = document.querySelector('.ghost-stopped');
+      const bs = [...(s?.querySelectorAll('button') || [])];
+      return { status: document.querySelector('.ghost-head .ghost-st')?.textContent, buttons: bs.map(b => [b.textContent.trim(), b.classList.contains('primary')]),
+        hint: s?.querySelector('p.muted')?.textContent, top: Math.round(s?.getBoundingClientRect().top || 0) };
+    });
+    is(`${width}: a ghost that needs a sign-in has Sign in to Claude as its one button, where Start was`,
+       [true, 'Needs sign-in', [['Sign in to Claude', true]], 'Sign in to Claude here. It starts again by itself once you have.'],
+       [btn, box.status, box.buttons, box.hint]);
+    await shot(`${width}-ghost-needs-signin`);
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-stopped button')].find(b => b.textContent.trim() === 'Sign in to Claude').click());
+    await shot(`${width}-sheet-starting`);
+    const ready = await until(() => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80);
+    const opened = await sheet();
+    is(`${width}: ...it opens the sheet, naming the ghost, over a page that did not move`,
+       [true, 'Sign in to Claude', true, true, box.top],
+       [ready, opened?.title, opened?.inScrim, /Pale Finch runs on Claude, and Claude isn't signed in on this computer yet\./.test(opened?.text || ''),
+        await browser.evaluate(() => Math.round(document.querySelector('.ghost-stopped')?.getBoundingClientRect().top || 0))]);
+    is(`${width}: ...with one sign-in opened for it`, 1, await browser.evaluate(() => window.__opens));
+    const now = () => browser.evaluate(() => [...document.querySelectorAll('.modal.sheet .cs-steps > li')].map(li => li.className));
+    is(`${width}: ...step one is the one to do, and the paste waits`, [['now', 'todo', 'todo'], true],
+       [await now(), await browser.evaluate(() => document.querySelector('.modal.sheet .cs-paste button').disabled)]);
+    await shot(`${width}-sheet-step1`);
+    // Open, without leaving: the link's own click, its navigation held back.
+    await browser.evaluate(() => { const a = document.querySelector('.modal.sheet .cs-steps a.btn'); a.addEventListener('click', e => e.preventDefault(), { once: true }); a.click(); });
+    await sleep(200);
+    is(`${width}: once Claude is opened, the paste is the step to do`, [['done', 'done', 'now'], 'Open it again'],
+       [await now(), await browser.evaluate(() => document.querySelector('.modal.sheet .cs-steps a.btn')?.textContent)]);
+    await browser.evaluate((code) => { const i = document.querySelector('.modal.sheet .cs-paste input'); i.focus(); i.value = code; i.dispatchEvent(new Event('input', { bubbles: true })); }, CODE);
+    await sleep(150);
+    await shot(`${width}-sheet-step3`);
+    await browser.evaluate(() => document.querySelector('.modal.sheet .cs-paste button').click());
+    is(`${width}: Finish empties the field before anything is awaited`, '', await browser.evaluate(() => document.querySelector('.modal.sheet .cs-paste input')?.value));
+    await shot(`${width}-sheet-checking`);
+    const done = await until(() => /Claude is signed in\. Pale Finch is starting again\./.test(document.querySelector('.modal.sheet .cs-status')?.textContent || ''), 80);
+    const call = await browser.evaluate(() => window.__calls.at(-1));
+    is(`${width}: ...the code goes to the account sign-in's own finish, for the sheet's sign-in, once`,
+       [{ tool: 'fleet_account_login_finish', project: 'ghosts', id: '0123abcd', code: true }, 1],
+       [call ? { tool: call.tool, project: call.project, id: call.id, code: call.code } : null, await browser.evaluate(() => window.__calls.length)]);
+    is(`${width}: ...and once Claude says it is signed in, the sheet says the ghost is starting again, with Done`,
+       [true, [['done', 'done', 'done']], true],
+       [done, [await now()], await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].map(b => b.textContent.trim()).join() === 'Done')]);
+    await shot(`${width}-sheet-done`);
+    is(`${width}: the code is nowhere on the page or in storage`, false, await browser.evaluate((c) =>
+      document.body.innerHTML.includes(c) || JSON.stringify(localStorage).includes(c) || JSON.stringify(sessionStorage).includes(c), CODE));
+
+    // ── a code Claude refused ──
+    await open('account=false&finish=fail', '/ghosts/pale-finch', { offered: true });
+    await until(() => [...document.querySelectorAll('.ghost-stopped button')].some(b => b.textContent.trim() === 'Sign in to Claude'), 80);
+    await browser.evaluate(() => [...document.querySelectorAll('.ghost-stopped button')].find(b => b.textContent.trim() === 'Sign in to Claude').click());
+    await until(() => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80);
+    await browser.evaluate((code) => { const i = document.querySelector('.modal.sheet .cs-paste input'); i.value = code; i.dispatchEvent(new Event('input', { bubbles: true })); }, CODE);
+    await sleep(100);
+    await browser.evaluate(() => document.querySelector('.modal.sheet .cs-paste button').click());
+    const refused = await until(() => /That code didn't work/.test(document.querySelector('.modal.sheet .cs-status')?.textContent || ''), 80);
+    is(`${width}: a refused code says so, with Try again`, [true, true],
+       [refused, await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].some(b => b.textContent.trim() === 'Try again'))]);
+    await shot(`${width}-sheet-refused`);
+  }
+} catch (e) { console.error(e.stack); process.exitCode = 1; }
+finally { if (browser) await browser.close(); await new Promise(r => (srv.close(), r())); console.log(rows.join('\n')); }

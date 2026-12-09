@@ -237,6 +237,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [G.trustHome(pc), json(f)?.projects?.[GH]?.hasTrustDialogAccepted === true, fs.existsSync(`${f}.lock`)]);
       fs.writeFileSync(f, '{ not json');
       is('trust: a file that is not JSON is left alone', ['unreadable', '{ not json'], [G.trustHome(pc), read(f)]);
+      // NEVER RUN: the first run's theme picker is answered with its default, which (measured on
+      // 2.1.336) records the onboarding done and no theme at all. Written beside what is there, once.
+      fs.writeFileSync(f, JSON.stringify({ numStartups: 0, projects: { [GH]: { hasTrustDialogAccepted: true } } }));
+      const o1 = G.onboardHome(pc), oj = json(f) || {};
+      is('first run: answered with its default, beside what the file held, no theme chosen',
+         ['recorded', true, 0, true, false], [o1, oj.hasCompletedOnboarding, oj.numStartups, oj.projects?.[GH]?.hasTrustDialogAccepted, 'theme' in oj]);
+      is('first run: a second start writes nothing', 'already', G.onboardHome(pc));
+      const fresh = path.join(tmp, 'profile-new'); fs.mkdirSync(fresh);
+      is('first run: a config dir with no .claude.json yet gets one saying so, mode 600', ['recorded', { hasCompletedOnboarding: true }, '600'],
+         [G.onboardHome(fresh), json(path.join(fresh, '.claude.json')), (fs.statSync(path.join(fresh, '.claude.json')).mode & 0o777).toString(8)]);
+      is('first run: no config dir, nothing written', 'no config dir', G.onboardHome(path.join(tmp, 'no-such-cfg')));
     } finally {
       if (keepHome === undefined) delete process.env.CLAUDE_FLEET_GHOSTS_HOME; else process.env.CLAUDE_FLEET_GHOSTS_HOME = keepHome;
     }

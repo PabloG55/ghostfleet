@@ -1,0 +1,34 @@
+/* Sign in to Claude (claude-signin.jsx), and the numbered steps a Sign-ins card draws for an account
+   sign-in (sign-ins.jsx). A step is a numbered square, a check once done; the current one is the
+   accent, filled, and the rest wait in the dim colour. Every step's room is there from the start
+   and the status line keeps one line of its own, so nothing below moves as the sign-in goes on. */
+.cs { display: flex; flex-direction: column; gap: 14px; }
+.cs > p { margin: 0; text-wrap: pretty; }
+.cs-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cs-steps > li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; padding-bottom: 18px; }
+.cs-steps > li:last-child { padding-bottom: 0; }
+.cs-steps > li:not(:last-child)::before { content: ''; position: absolute; left: 12px; top: 30px; bottom: 6px; width: 1px; background: var(--line); }
+.cs-steps > li.done:not(:last-child)::before { background: var(--green); }
+.cs-dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--panel); color: var(--dim); font: 600 12px/1 var(--mono); }
+.cs-steps li.now .cs-dot { background: var(--cyan); border-color: var(--cyan); color: var(--gf-teal-ink); }
+.cs-steps li.done .cs-dot { border-color: var(--green); color: var(--green); }
+.cs-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 3px; }
+.cs-step > * { margin: 0; }
+.cs-step h3, .cs-step h4 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.cs-steps li.todo :is(h3, h4) { color: var(--dim); font-weight: 500; }
+.cs-step p { margin: 0; text-wrap: pretty; }
+.cs-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A link drawn as a button: the global link underline is not a button's. */
+.cs-act a.btn { text-decoration: none; }
+.cs-paste input { flex: 1 1 12em; min-width: 0; }
+.cs-status { margin: 0; min-height: 1.4em; display: flex; align-items: center; gap: 8px; }
+.cs-status.cs-ok { color: var(--green); font-weight: 600; }
+.cs-status:empty { visibility: hidden; }
+/* A wait with no number to say is a bar that moves; with reduced motion it is a still bar, and the
+   wait itself is the words beside it. */
+.cs-wait { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--panel2); overflow: hidden; }
+.cs-wait i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--cyan); animation: cs-wait 1.6s ease-in-out infinite; }
+@keyframes cs-wait { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .cs-wait i { animation: none; width: 100%; opacity: .45; } }
+.cs footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 0; }

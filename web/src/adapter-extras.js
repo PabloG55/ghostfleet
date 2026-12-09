@@ -59,6 +59,10 @@ export const adapterExtras = {
   uiMode: api.getUiMode,
   setUiMode: api.setUiMode,
   ghosts: api.getGhosts,
+  // Claude on this machine (web/ui/claude-signin.jsx): its finish is finishAccountLogin above, so
+  // the sheet's code meets the same fresh passkey every account sign-in does.
+  claudeAccount: api.getClaudeAccount,
+  openClaudeSignin: api.openClaudeSignin,
   async ghostVerb(verb, body) {
     const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen') && body?.on === true);
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);

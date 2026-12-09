@@ -24,18 +24,19 @@ try {
     window.setInterval=(fn,ms,...args)=>ms===5000?0:interval(fn,ms,...args);
     window.__loginCalls=[];
     let loginState=new URLSearchParams(location.search).get('login-state')||'pending';
+    const oneOfEach=new URLSearchParams(location.search).get('one')==='1';
     const real=window.fetch.bind(window);
     window.fetch=(url,opts)=>{
       if(String(url).includes('/fixtures/logins.json')) {
         const state=loginState;
         const connector=state==='claude.ai';
-        const row={id:innerWidth+'-'+state,project:'acme-api@laptop',host:'laptop',server:connector?'claude_ai_Example':'example',
+        const row={id:innerWidth+'-'+state,project:oneOfEach?'acme-api':'acme-api@laptop',host:'laptop',server:connector?'claude_ai_Example':'example',
           provider:connector?'claude.ai':'auth.example.com',session:'api-1',expires:Date.now()+(state==='expired'?-1000:600000),
           status:state==='done'?'done':state==='expired'?'expired':'pending',kind:connector?'connector':'loopback',connector:'Example',
           first_site:state==='first-time-site',authorize:connector?'https://claude.ai/settings/connectors':'https://auth.example.com/oauth/authorize?state=placeholder'};
         if (${account}) Object.assign(row,{kind:'account',profile:'work',sock:'cf-acme-api',provider:'Claude account sign-in',server:'Claude account',
           status:state==='needs-login'?'needs-login':row.status,first_site:false,authorize:'https://claude.com/cai/oauth/authorize?state=placeholder'});
-        return Promise.resolve(new Response(JSON.stringify({items:[row]}),{status:200}));
+        return Promise.resolve(new Response(JSON.stringify({items:[row],...(oneOfEach?{accounts:1,hosts:1}:{accounts:2,hosts:2})}),{status:200}));
       }
       if(String(url).includes('/api/verb')) {
         const b=JSON.parse(opts.body); window.__loginCalls.push({tool:b.tool,project:b.args.project,session:b.args.session,...(b.args.sock?{sock:b.args.sock}:{}),assertion:!!opts.headers['X-Fleet-Assertion']});
@@ -105,6 +106,26 @@ try {
         is(`${width} callback absent from client audit`, false, await browser.evaluate(async () => JSON.stringify((await import('./api.js')).auditLog()).includes('callback-secret-browser')));
         is(`${width} finish uses dedicated verb`, account ? 'fleet_account_login_finish' : 'fleet_login_finish', await browser.evaluate(() => window.__loginCalls.at(-1)?.tool));
       }
+    }
+    if (account) {
+      // The same three steps as the sheet (web/ui/claude-signin.jsx). And on a machine with one
+      // account and no other host, which profile and which host answer nothing nobody asked:
+      // the line goes, and with two of either it is back (every row above). A project carries
+      // `@host` only from a paired machine, so with none it is the bare name.
+      const steps = () => browser.evaluate(() => [...document.querySelectorAll('.login-card .cs-steps > li h4')].map(h => h.textContent));
+      is(`${width} pending: an account sign-in is the three steps`, ['Open Claude', 'Copy the code it shows', 'Paste it here'], await steps());
+      await browser.call('Page.navigate', { url: `${srv.base}/?login-state=pending&one=1#/sign-ins` });
+      for (let i = 0; i < 80; i++) {
+        if (await browser.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => /continue without/i.test(b.textContent)); if (b) b.click();
+          return !!document.querySelector('.login-card .cs-steps'); })) break;
+        await sleep(100);
+      }
+      is(`${width} one account, one host: no profile or host line, the steps and the session still there`,
+         [false, false, true, ['Open Claude', 'Copy the code it shows', 'Paste it here']],
+         [await browser.evaluate(() => !!document.querySelector('.login-card .login-profile')),
+          await browser.evaluate(() => document.querySelector('.login-card')?.textContent.includes('laptop')),
+          await browser.evaluate(() => document.querySelector('.login-card')?.textContent.includes('api-1')), await steps()]);
+      if (shots) { const { data } = await browser.call('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, `${width}x${height}-one-account.png`), Buffer.from(data, 'base64')); }
     }
   }
 } catch (e) { console.error(e.stack); process.exitCode = 1; }

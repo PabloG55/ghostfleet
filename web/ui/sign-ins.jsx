@@ -4,9 +4,13 @@ import { useFleet } from './adapter.jsx';
 import { usePoll, Btn, STATUS } from './ui.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, CardStatePill, joinMeta } from './phone-screen.jsx';
-export function SignInCard({ row, onChanged = () => {} }) {
+import { SigninSteps } from './claude-signin.jsx';
+// `one`: this machine has one Claude account and no other machine paired (fleet-serve /api/logins),
+// so the card leaves out the profile (".claude") and "This host": there is nothing to tell apart.
+export function SignInCard({ row, one = false, onChanged = () => {} }) {
   const fleet = useFleet(), input = useRef();
   const [busy, setBusy] = useState(false), [result, setResult] = useState(''), [done, setDone] = useState(false), [now, setNow] = useState(Date.now());
+  const [opened, setOpened] = useState(false), [typed, setTyped] = useState(false);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => { clearInterval(timer); if (input.current) input.current.value = ''; }; }, []);
   const left = Math.max(0, Math.ceil(((Number(row.expires) || 0) - now) / 1000));
   const pending = row.status === 'pending' && left > 0 && !done;
@@ -33,15 +37,36 @@ export function SignInCard({ row, onChanged = () => {} }) {
       setResult(t(r.ok ? 'phone.loginDone' : 'phone.loginFailed'));
       if (r.ok) { setDone(true); onChanged(); }
     } catch { setResult(t('phone.loginFailed')); }
-    finally { secret = ''; if (input.current) input.current.value = ''; setBusy(false); }
+    finally { secret = ''; if (input.current) input.current.value = ''; setTyped(false); setBusy(false); }
   };
+  const authorize = /^https?:\/\//.test(row.authorize || '') ? row.authorize : null;
+  const clock = <small class="muted">{t('phone.expires', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}</small>;
+  // AN ACCOUNT SIGN-IN IS THREE STEPS, in the words of what to do (claude-signin.jsx draws the same):
+  // open Claude's page, which leaves the app; copy the code it shows; paste it here.
+  const steps = pending && account ? <SigninSteps H="h4" at={opened || typed ? 2 : 0} items={[
+    { title: t('claudeSignin.step1'), body: <>
+      <p class="muted small">{t('claudeSignin.step1Say')}</p>
+      {authorize ? <div class="cs-act"><a class="btn" href={authorize} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+                                          onClick={() => setOpened(true)} onAuxClick={() => setOpened(true)}>{opened ? t('claudeSignin.openAgain') : t('claudeSignin.open')}</a></div> : null}
+    </> },
+    { title: t('claudeSignin.step2'), body: <p class="muted small">{t('claudeSignin.step2Say')}</p> },
+    { title: t('claudeSignin.step3'), body: <>
+      <div class="cs-act cs-paste">
+        <input ref={input} type="password" aria-label={t('phone.code')} placeholder={t('claudeSignin.code')} autoComplete="off" autoCapitalize="off" spellcheck={false}
+               onInput={(e) => setTyped(!!e.currentTarget.value)} />
+        <Btn disabled={busy || !left} onClick={finish}>{t('phone.finishLogin')}</Btn>
+      </div>
+      {clock}
+    </> },
+  ]} /> : null;
   return <article class={`card extra-card s-${STATUS[status].color} login-card`} data-login={row.id}>
-    <CardStatePill status={status} label={stateLabel} /><h3>{row.provider}</h3><p>{joinMeta(row.server, row.session, row.host || t('phone.thisHost'), row.project)}</p>
-    {account ? <p class="login-profile">{row.profile}</p> : null}{row.first_site ? <p class="err">{t('phone.firstSite')}</p> : null}
+    <CardStatePill status={status} label={stateLabel} /><h3>{row.provider}</h3><p>{joinMeta(row.server, row.session, one ? null : row.host || t('phone.thisHost'), row.project)}</p>
+    {account && !one ? <p class="login-profile">{row.profile}</p> : null}{row.first_site ? <p class="err">{t('phone.firstSite')}</p> : null}
     {row.kind === 'connector' ? <p>{joinMeta('claude.ai', row.connector)}</p> : null}
     {account && row.status === 'needs-login' ? <Btn disabled={busy} onClick={start}>{t('phone.signIn')}</Btn> : null}
-    {(pending || row.kind === 'connector') && /^https?:\/\//.test(row.authorize || '') ? <a class="btn" href={row.authorize} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t(row.kind === 'connector' ? 'phone.openConnector' : 'phone.open')}</a> : null}
-    {pending && (account || row.kind === 'loopback') ? <><label class="field"><span>{t(account ? 'phone.code' : 'phone.callback')}</span><input ref={input} type={account ? 'password' : 'text'} autoComplete="off" autoCapitalize="off" spellcheck={false} /></label><Btn disabled={busy || !left} onClick={finish}>{t('phone.finishLogin')}</Btn><small class="muted">{t('phone.expires', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` })}</small></> : null}
+    {steps}
+    {(pending && !account || row.kind === 'connector') && authorize ? <a class="btn" href={row.authorize} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t(row.kind === 'connector' ? 'phone.openConnector' : 'phone.open')}</a> : null}
+    {pending && row.kind === 'loopback' ? <><label class="field"><span>{t('phone.callback')}</span><input ref={input} type="text" autoComplete="off" autoCapitalize="off" spellcheck={false} /></label><Btn disabled={busy || !left} onClick={finish}>{t('phone.finishLogin')}</Btn>{clock}</> : null}
     {!pending && row.kind !== 'connector' && row.status === 'pending' && !done ? <p>{t('phone.expired')}</p> : null}<p role="status">{result || (done ? t('phone.loginDone') : '')}</p>
   </article>;
 }
@@ -51,6 +76,6 @@ export function PendingSignIns({ empty = false }) {
   const fleet = useFleet();
   const { data, error, reload } = usePoll(() => fleet.pendingSignIns(), 5000, []);
   const items = data?.items || [];
-  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{items.map(r => <SignInCard key={r.id} row={r} onChanged={reload} />)}</div>{empty && data && !items.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
+  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{items.map(r => <SignInCard key={r.id} row={r} one={data?.accounts === 1 && data?.hosts === 1} onChanged={reload} />)}</div>{empty && data && !items.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
 }
 export function SignIns() { return <PhoneScreen title={t('phone.signIns')}><PendingSignIns empty /></PhoneScreen>; }

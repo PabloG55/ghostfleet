@@ -2486,6 +2486,9 @@ async function loginPushEvents() {
   for (const item of items) {
     const key = item.kind === 'account' ? accountKey(item) : `${item.sock}/${item.id}`;
     if (item.kind === 'account' && saidByGhost.has(key)) continue;
+    // The sign-in sheet's own pane (lib/ghosts.mjs SIGNIN_PANE) is asked for by a person at that
+    // sheet: a push telling them so is noise.
+    if (item.kind === 'account' && item.session === ghosts.SIGNIN_PANE && item.project.split('@')[0] === ghosts.projectName()) continue;
     if (item.used || (item.status !== 'needs-login' && item.expires <= Date.now()) || loginSeen.has(key)) continue;
     loginSeen.add(key);
     events.push({ kind: 'needs-you', login: true, server: item.server, project: item.project.split('@')[0], session: item.session, sock: item.sock });
@@ -4829,7 +4832,11 @@ async function api(req, res, url, ip) {
       if (r.status === 200 && Array.isArray(r.json?.items))
         for (const item of r.json.items) if (!project || project === `${item.project}@${peer.key}`)
           items.push({ ...item, project: addrOf(item.project, peer), host: peer.label, host_key: peer.key });
-    return send(res, 200, { ok: true, items });
+    // HOW MANY CLAUDE ACCOUNTS, and how many machines, there are to tell apart: with one of each a
+    // card naming its profile (".claude") and its host says nothing a person can use, so the
+    // Sign-ins card leaves both out (web/ui/sign-ins.jsx).
+    const accounts = new Set(projects().map(t => t.cfg)).size, hosts = 1 + peers().peers.length;
+    return send(res, 200, { ok: true, items, accounts, hosts });
   }
 
   // The accounts line at the top of Projects, and the sheet behind it (usageReport). Read only:

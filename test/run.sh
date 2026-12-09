@@ -25571,6 +25571,30 @@ else
 fi
 rm -rf "${ACL:?}"
 
+# SIGN IN TO CLAUDE IN THE APP, never in a terminal (web/ui/claude-signin.jsx): the demo backend
+# in a headless Chrome at a phone's width and a computer's, Claude's own answer, the sign-in the
+# sheet opens and its finish all answered by the page's fetch, so nothing reaches a real Claude.
+# Signed out, the first open raises the sheet by itself, once (a reload with the ghosts drawn
+# neither raises it nor asks again); signed in or not known, never. A ghost that needs the
+# sign-in has it as its one button, which opens the sheet over a page that does not move; the
+# code goes to fleet_account_login_finish, the field is emptied before anything is awaited, and
+# the done state names the ghost starting again; a refused code says so. Watched red on clients
+# built with the offered mark, the signed-out test, the early clear and the ghost's button each
+# taken out (8 rows, then the button row and the helper's exit).
+group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
+CSS_D="$(mktemp -d "$TEST_RUNS.$$.signin.XXXXXX")"
+node "$ROOT/test/helpers/claude-signin-check.mjs" "$ROOT/web" > "$CSS_D/rows" 2> "$CSS_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
+  skip "Claude sign-in sheet" "no chrome to render it in"
+else
+  is "sign-in sheet helper ran headlessly" "0" "$rc"
+  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CSS_D/rows"
+fi
+rm -rf "${CSS_D:?}"
+
 # ── one web client, several machines: two fleet-serves, paired ───────────────
 # The owner runs a fleet on a laptop and on an always-on VM, and each was an app of its own
 # with a passkey of its own. Now `fleet-serve pair` joins two daemons once, and the one the
