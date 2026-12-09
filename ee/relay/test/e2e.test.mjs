@@ -70,6 +70,10 @@ test.before(async () => {
   assert.ok(joinCode, `relay-admin printed a join code:\n${out.join('\n')}`);
   PORT = await freePort();
   assert.equal((await cli('init', '--bind', '127.0.0.1', '--port', String(PORT))).code, 0);
+  // The test's page is not the official one, so this machine lists it, as an owner who serves their
+  // own does (docs/relay.md §9): the app's join below is refused without it.
+  const conf = readJson(env.GHOSTFLEET_SERVE_CONFIG);
+  fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify({ ...conf, relay_client_origins: [CLIENT] }, null, 2));
   const log = fs.openSync(path.join(D, 'serve.log'), 'w');
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', log, log] });
   await until('the daemon', async () => (await request(`http://127.0.0.1:${PORT}`, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);

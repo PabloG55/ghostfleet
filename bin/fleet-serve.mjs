@@ -78,7 +78,7 @@ import * as RS from '../lib/relay/state.mjs';
 import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
 import { defaultBackend as noiseBackend } from '../lib/relay/noise.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
-import { parseJoinCode } from '../lib/relay/join-code.mjs';
+import { parseJoinCode, DEFAULT_CLIENT_ORIGIN } from '../lib/relay/join-code.mjs';
 import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';
 
 const HOME = os.homedir();
@@ -4460,10 +4460,14 @@ async function api(req, res, url, ip) {
     let cur = null;
     try { cur = RS.readRelay(RELAY_DIR); } catch {}
     const jc = cur ? null : parseJoinCode(body.code);
+    const pages = jc && !jc.why ? relayPages(c) : [];
     const refused = cur ? { status: 409, why: 'joined', text: `this machine is already on ${cur.url} as '${cur.label || cur.machine}'` }
-      : jc.why ? { status: 400, why: jc.why, text: jc.error } : null;
+      : jc.why ? { status: 400, why: jc.why, text: jc.error }
+      : !pages.includes(jc.client) ? { status: 400, why: 'elsewhere', subject: jc.client,
+          text: `this join code names ${jc.client} as the page phones would open, and a join from the app takes only ${pages.join(' or ')} — a page of your own goes in relay_client_origins in ${CONFIG}, or join from the terminal (docs/relay.md §9)` }
+      : null;
     if (refused) {
-      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: '-', result: 'refused', confirmed, output: refused.text });
+      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: refused.subject || '-', result: 'refused', confirmed, output: refused.text });
       return send(res, refused.status, { ok: false, why: refused.why, text: refused.text });
     }
     let j;
@@ -4475,7 +4479,7 @@ async function api(req, res, url, ip) {
       return send(res, why === 'offline' ? 502 : why === 'client' || why === 'url' ? 400 : 409, { ok: false, why, text: e.message });
     }
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: j.machine, result: 'ran', confirmed,
-                  output: `'${req.client.id}' joined ${j.url} as '${j.label}' from Connect a phone` });
+                  output: `'${req.client.id}' joined ${j.url} as '${j.label}' from Connect a phone; phones will open ${j.client}` });
     return send(res, 200, { ok: true, name: j.label || '', machine: j.machine });
   }
   if (p === '/api/relay/pair') {
@@ -6443,6 +6447,19 @@ function relaySweepPending() {
 // What a join can fail on, as a word the app turns into a sentence (web/ui/phonepair.jsx) and a
 // text the terminal prints as it is.
 class RelayJoinError extends Error { constructor(why, text) { super(text); this.why = why; } }
+// THE PAGE A CODE PASTED INTO THE APP MAY NAME (docs/relay.md §9). A join code is opaque, and the
+// page in it is what every phone paired from this machine's relay QR will open, and that page is
+// handed the phone's key to this machine. The relay URL is not the risk: the official page's CSP
+// reaches only our relays, and a relay carries ciphertext. The page is. Before the app could join,
+// naming a page took a terminal and three visible URLs; a paste is one opaque string from whoever
+// says "paste the code you were given". So the app's join takes the official page, or one the
+// owner listed on THIS machine under `relay_client_origins` in serve.json (a self-hosted page),
+// and refuses anything else before the relay is asked. The terminal's join takes any page: the
+// one typing it is the one self-hosting, and it prints the page it joined.
+function relayPages(c) {
+  const listed = Array.isArray(c && c.relay_client_origins) ? c.relay_client_origins : [];
+  return [DEFAULT_CLIENT_ORIGIN, ...listed.map((o) => RS.checkClientOrigin(o)).filter((o) => !o.error).map((o) => o.value)];
+}
 // One join at a time in this process. Two taps on Join (or a paste and a retry) would otherwise
 // both read "not joined", both sign in, and the second relay.json would overwrite the first. The
 // check is made again under relay.json's lock just before the write, for the CLI running beside
@@ -6475,7 +6492,7 @@ async function relayJoin({ url: url0, invite, client }) {
     const raced = relayUpdate((now0) => now0 ? { value: now0 }
       : { write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null }, value: null });
     if (raced) throw new RelayJoinError('joined', `joined ${raced.url} from somewhere else while this join ran; the relay's new entry for this machine (${s.machine}) goes unused`);
-    return { url, machine: s.machine, label: s.label };
+    return { url, machine: s.machine, label: s.label, client: co.value };
   } finally { relayJoining = false; }
 }
 
@@ -6523,8 +6540,11 @@ async function relayCli(argv) {
     let j;
     try { j = await relayJoin(want); }
     catch (e) { return fail(e.message, e.why === 'client' || e.why === 'url' ? 2 : 1); }
-    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: j.machine, result: 'ran', output: `joined ${j.url} as '${j.label}'` });
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: j.machine, result: 'ran', output: `joined ${j.url} as '${j.label}'; phones will open ${j.client}` });
     say(`joined ${j.url} as '${j.label || j.machine}' (machine ${j.machine}).`);
+    // The page, said every time: it is what each phone paired from here opens, and hands its key to.
+    say(`Phones paired from it will open ${j.client}${j.client === DEFAULT_CLIENT_ORIGIN ? ', the official page.'
+      : `. That is not the official page (${DEFAULT_CLIENT_ORIGIN}): every phone paired from this machine trusts it with its key.`}`);
     say('A running fleet-serve connects within a few seconds. Next: fleet-serve relay pair');
     return;
   }

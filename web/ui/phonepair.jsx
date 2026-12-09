@@ -160,8 +160,10 @@ function joinCheck(text) {
   return [j.r, j.i, j.c].every((x) => typeof x === 'string' && x) ? '' : 'bad';
 }
 // The daemon's reason, put into words (bin/fleet-serve.mjs relayJoin). Each says what to do next.
+// `elsewhere` is a code naming a page this computer does not open for its phones (relayPages): to
+// the person, the same as a code made for another computer — ask for a new one.
 const JOIN_WHY = { empty: 'empty', bad: 'bad', version: 'version', used: 'used', refused: 'refused', offline: 'offline',
-                   client: 'elsewhere', url: 'elsewhere', busy: 'busy' };
+                   client: 'elsewhere', url: 'elsewhere', elsewhere: 'elsewhere', busy: 'busy' };
 
 function Join({ part, onJoined }) {
   const [text, setText] = useState('');

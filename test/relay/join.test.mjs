@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { startRouter } from '../helpers/relay-router.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
 import * as PEERS from '../../lib/peers.mjs';
-import { joinCode, parseJoinCode, JOIN_V } from '../../lib/relay/join-code.mjs';
+import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN } from '../../lib/relay/join-code.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
@@ -95,6 +95,13 @@ const assertion = async (purpose, tamper) => JSON.stringify(await mac.signChalle
 const post = (route, headers, body = {}) => request(LBASE, 'POST', route, { headers, body });
 // Off the relay again, as the terminal does it, so the next row joins a machine that has not.
 const leave = async () => { assert.equal((await cli('relay', 'leave', '--force')).code, 0); assert.equal(relayJson(), null); };
+// The pages this machine lists (relay_client_origins), changed under the running daemon, which reads
+// its config again when the file changes.
+const listPages = (list) => {
+  const c = readJson(env.GHOSTFLEET_SERVE_CONFIG);
+  c.relay_client_origins = list;
+  fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c, null, 2));
+};
 
 test.before(async () => {
   router = await startRouter();
@@ -103,6 +110,9 @@ test.before(async () => {
   assert.equal((await cli('init', '--bind', '127.0.0.1', '--port', String(PORT))).code, 0);
   const c = readJson(env.GHOSTFLEET_SERVE_CONFIG);
   c.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
+  // The page the test's codes name is not the official one, so this machine lists it, as an owner
+  // who serves their own does (docs/relay.md §9). Without it every join from the app below is refused.
+  c.relay_client_origins = [CLIENT];
   fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c, null, 2));
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', fs.openSync(path.join(D, 'serve.log'), 'w'), fs.openSync(path.join(D, 'serve.err'), 'w')] });
   await until('the daemon to answer', async () => (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
@@ -196,6 +206,63 @@ test('a bad code is refused before anything reaches the relay, with a reason the
   assert.equal(r.json.why, 'offline');
   assert.equal(relayJson(), null);
   assert.ok(audit('relay_join').some((x) => x.result === 'failed'), 'a join that failed is audited as one');
+});
+
+// The page in a code is what every phone paired from this machine's relay QR opens, with its key.
+// So a code pasted into the app is taken for the official page or one this machine lists, and any
+// other is refused before the relay hears of it: no sign-in there, nothing in relay.json. Each
+// refusal sits beside a 200 for the same route and the same invite, one change away.
+test('a code pasted into the app must name the official page or one this machine lists; the terminal takes any, and says which', async () => {
+  assert.equal(relayJson(), null);
+  router.joined = undefined;
+  const THEIRS = 'https://pages.example';
+  const theirs = joinCode({ url: router.url, invite: INVITE, client: THEIRS });
+  const before = audit('relay_join').length;
+  for (const h of [browser(), { ...tok(), 'x-fleet-assertion': await assertion('relay-join') }]) {
+    const r = await post('/api/relay/join', h, { code: theirs });
+    assert.equal(r.status, 400, JSON.stringify(r.json));
+    assert.equal(r.json.why, 'elsewhere', 'the words for a code that is not for this computer');
+  }
+  assert.equal(relayJson(), null, 'nothing written to relay.json');
+  assert.equal(router.joined, undefined, 'no sign-in reached the relay');
+  const rows = audit('relay_join').slice(before);
+  assert.deepEqual(rows.map((x) => `${x.result} ${x.subject} ${x.confirmed}`),
+    [`refused ${THEIRS} local`, `refused ${THEIRS} passkey:relay-join`], 'each refusal audited, naming the page');
+  assert.ok(rows.every((x) => x.output.includes(THEIRS)), JSON.stringify(rows));
+
+  // The official page, with nothing listed for it.
+  const official = await post('/api/relay/join', browser(), { code: joinCode({ url: router.url, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN }) });
+  assert.equal(official.status, 200, JSON.stringify(official.json));
+  assert.equal(relayJson().client_origin, DEFAULT_CLIENT_ORIGIN);
+  await leave();
+
+  // A listed page, and only while it is listed: the list is what lets it in.
+  const listed = joinCode({ url: router.url, invite: INVITE, client: CLIENT });
+  listPages([]);
+  router.joined = undefined;
+  const unlisted = await post('/api/relay/join', browser(), { code: listed });
+  assert.equal(unlisted.status, 400, JSON.stringify(unlisted.json));
+  assert.equal(unlisted.json.why, 'elsewhere');
+  assert.equal(router.joined, undefined);
+  listPages([`${CLIENT}/`]);                  // as pasted from an address bar: read in the browser's form
+  const ok = await post('/api/relay/join', browser(), { code: listed });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal(relayJson().client_origin, CLIENT);
+  assert.match(audit('relay_join').pop().output, new RegExp(`phones will open ${CLIENT.replace(/\./g, '\\.')}$`));
+  await leave();
+  listPages([CLIENT]);
+
+  // The terminal takes any page: the one typing it is the one self-hosting. It says which.
+  const t = await cli('relay', 'join', theirs);
+  assert.equal(t.code, 0, t.err);
+  assert.ok(t.out.includes(`joined ${router.url} `), t.out);
+  assert.ok(t.out.includes(`Phones paired from it will open ${THEIRS}. That is not the official page`), t.out);
+  assert.equal(relayJson().client_origin, THEIRS);
+  assert.match(audit('relay_join').pop().output, /phones will open https:\/\/pages\.example$/);
+  await leave();
+  const t2 = await cli('relay', 'join', joinCode({ url: router.url, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN }));
+  assert.ok(t2.out.includes(`Phones paired from it will open ${DEFAULT_CLIENT_ORIGIN}, the official page.`), t2.out);
+  await leave();
 });
 
 test('the terminal takes the one code too, and the three parts still work', async () => {

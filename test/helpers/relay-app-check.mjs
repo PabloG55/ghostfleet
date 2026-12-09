@@ -37,7 +37,7 @@ import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep } from '../../lib/browser.mjs';
-import { joinCode } from '../../lib/relay/join-code.mjs';
+import { joinCode, parseJoinCode } from '../../lib/relay/join-code.mjs';
 import { TABLES } from '../../web/relay/src/words.js';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -181,8 +181,11 @@ const LORIGIN = `http://localhost:${PORT}`;
 const healthy = await until(() => fetch(`http://[::1]:${PORT}/healthz`).then((r) => r.ok, () => false), 20000, 200);
 if (!healthy) { is('the machine\'s daemon started', 'up', fs.readFileSync(path.join(M, 'serve.log'), 'utf8').slice(-300)); await done(1); }
 const CONF = env.GHOSTFLEET_SERVE_CONFIG;
-// The suite's limits (run.sh lh_init): a page loaded a dozen times polls past the default's.
-fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), rate: { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 } }, null, 2));
+// The suite's limits (run.sh lh_init): a page loaded a dozen times polls past the default's. And the
+// page this check serves, which is not the official one: this machine lists it, as an owner who
+// serves their own does (docs/relay.md §9), or the app would refuse every code relay-admin prints here.
+fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), rate: { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 },
+                                        relay_client_origins: [SITE] }, null, 2));
 const named = { rp_id: readJson(CONF).rp_id, origins: readJson(CONF).origins };
 // No tailnet: a localhost-only server, which has no name a phone can open (pair-qr-check.mjs).
 const tailnet = (on) => fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), ...(on ? named : { rp_id: 'localhost', origins: [LORIGIN] }) }, null, 2));
@@ -405,11 +408,29 @@ try {
   // ── the code relay-admin printed: joined, and the relay's QR in the same sheet ─────────
   const code = invite();
   is('relay-admin prints a join code with the invite', true, !!code);
+
+  // The same invite in a code naming a page this machine does not list. That page would be what
+  // every phone paired from here opens, with its key, so the app refuses it before the relay is
+  // asked: if it had been, the invite would be spent, and the join just below would fail.
+  const THEIRS = 'https://pages.example';
+  const theirs = joinCode({ ...parseJoinCode(code), client: THEIRS });
+  const audits = audit('relay_join').length;
+  await paste(theirs);
+  await tap(en['pair.join.go']);
+  const els = await sheetWith((s) => s.err === en['pair.join.err.elsewhere'], 20000);
+  is('a code naming a page this computer does not list is refused: ask for a new one', en['pair.join.err.elsewhere'], els?.err ?? await said());
+  await shot(A, 'app-08-elsewhere-en-390');
+  const ref = audit('relay_join').slice(audits);
+  is('...audited as refused, naming that page', `1 | refused ${THEIRS} local | yes`,
+     `${ref.length} | ${ref.map((r) => `${r.result} ${r.subject} ${r.confirmed}`).join(', ')} | ${ref.every((r) => r.output.includes(THEIRS)) ? 'yes' : 'no'}`);
+  is('...and the computer is on no relay', false, fs.existsSync(RJ));
+
   // As it arrives from a chat: wrapped, with a newline after it.
   await paste(`${code.match(/.{1,64}/g).join('\n')}\n`);
   await tap(en['pair.join.go']);
   const q1 = await sheetWith((s) => s.qr, 25000);
   is('the pasted code joins, and the same sheet draws the relay\'s QR', true, !!q1 || await said());
+  is('...with the invite the refused code carried: the relay never heard of that one', 'acme-api', q1 ? readJson(RJ)?.label : await said());
   is('...with five minutes on it, good once', true, /^[45]:\d\d left · works once$/.test(q1?.left || '') || q1?.left || '');
   is('...and no code to type under it: the relay\'s is in the QR alone', false, !!q1?.code);
   is('...and no tailnet to offer beside it, since there is none', '[]', JSON.stringify(q1?.links));

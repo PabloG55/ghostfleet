@@ -99,6 +99,9 @@ a chat adds a line break. A code is refused with a reason the app puts into plai
 - `version`: made by a newer ghostfleet. The version is read before the fields, so a later code
   is answered "update", not "that is not a code".
 
+The app takes a code only for the official page or one this machine lists (§9, "A code pasted into
+the app"); a code for a page of your own needs `relay_client_origins`, or the terminal.
+
 The app checks the code's shape before it asks for anything, so a code cut short never reaches
 the machine, a passkey or the relay.
 
@@ -754,9 +757,30 @@ made to join does not show a QR. A session token alone is answered 428 `{needs: 
 401, because the session is good and the app must not lock over it. A paired machine is refused
 403 whoever it says it acts for. Every outcome is audited as `relay_join`, the CLI's verb, with
 `confirmed` saying `local` or `passkey:relay-join`:
-- `refused`: the gate, a bad code, or already joined;
+- `refused`: the gate, a bad code, a page this machine does not take (below), or already joined;
 - `failed`: the relay said no or never answered;
-- `ran`: joined.
+- `ran`: joined, with the page phones will open.
+
+**A code pasted into the app must name the official page, or one this machine lists.** The page in
+a code (`c`) is what every phone paired from this machine's relay QR opens, and that page is handed
+the phone's key to this machine: whoever serves it has full control. The relay URL is not the risk
+(the official page's CSP reaches only our relays, §7, and a relay carries ciphertext); the page is.
+Naming a page used to take a terminal and three visible URLs, and a paste is one opaque string from
+whoever says "paste the code you were given". So `POST /api/relay/join` takes a code only when its
+page is the official one (`DEFAULT_CLIENT_ORIGIN` in `lib/relay/join-code.mjs`) or one the owner
+listed on this machine, in fleet-serve's config:
+
+```json
+"relay_client_origins": ["https://connect.example"]
+```
+
+Each entry is a scheme and a host, read in a browser's form (a trailing `/` is dropped). Any other
+page is refused 400 `why: "elsewhere"` before the relay is asked: no sign-in there, nothing written
+to `relay.json`, and a `relay_join` row, `refused`, whose subject is the page the code named. The app
+says "This code can't be used on this computer. Ask for a new code." The terminal's
+`fleet-serve relay join` takes any page, because whoever types it is the one self-hosting, and it
+prints the page it joined: "Phones paired from it will open <origin>", saying so when it is not the
+official one. A self-hoster who wants the app to take their codes lists their page once.
 
 A machine already on a relay is refused 409 `joined`: a second join would be a move, which drops
 every paired phone without a word, so leaving stays a terminal step (`fleet-serve relay leave`).
@@ -764,7 +788,7 @@ The relay's refusals keep their reason (`why`), so the app can say the right thi
 - `used`, for a used or expired invite: "Ask for a new code";
 - `offline`, answered 502, when the relay never answered: "Check this computer's internet and
   try again";
-- `refused`, `client` and `url`: each asks for a new code too.
+- `refused`, `client`, `url` and `elsewhere` (the page rule above): each asks for a new code too.
 
 `GET /api/relay/pair` is what the sheet reads when it opens, before any tap: whether the machine
 is on a relay (`joined`, `name`), whether a tailnet QR can be offered beside it (`tailnet`), and the
