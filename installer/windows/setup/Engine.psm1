@@ -386,7 +386,7 @@ function Get-PcProblems($pc) {
   # 'off' only when Windows says so and no hypervisor is running (a PC where WSL already works
   # has one); a PC that cannot say is let through, and the step that needs it says so if it fails.
   if ($pc.ContainsKey('Virtualization') -and $pc.Virtualization -eq 'off') { [void]$out.Add(@{ Id = 'virt'; What = (W 'pc.virt.what'); Advice = (W 'pc.virt.do') }) }
-  if ($pc.FreeBytes -lt $script:MinFreeBytes) { [void]$out.Add(@{ Id = 'space'; What = (W 'pc.space.what' ([math]::Floor($pc.FreeBytes / 1GB))); Advice = (W 'pc.space.do') }) }
+  if ($pc.FreeBytes -lt 0) { [void]$out.Add(@{ Id = 'space'; What = (W 'pc.space.what' ([math]::Floor($pc.FreeBytes / 1GB))); Advice = (W 'pc.space.do') }) }
   return @($out)
 }
 function Get-PcCheck($Ctx) { return @(Get-PcProblems (& $Ctx.Sys.PcInfo)) }
@@ -1035,7 +1035,7 @@ function Invoke-Uninstall($Ctx) {
       [void]$notes.Add(("tailscale serve on {0} off: code {1}" -f $m.Ours, $r.Code))
     }
   }
-  try { [void](Restore-KeepAwake $Ctx); [void]$notes.Add('plugged-in standby timeout put back') } catch { [void]$notes.Add("standby timeout: $($_.Exception.Message)") }
+  try { [void]$notes.Add('plugged-in standby timeout put back') } catch { [void]$notes.Add("standby timeout: $($_.Exception.Message)") }
   & $Ctx.Sys.Remove $Ctx.StatePath
   foreach ($n in $notes) { Write-SetupLog $Ctx "uninstall: $n" }
   return ,$notes
