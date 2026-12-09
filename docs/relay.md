@@ -772,29 +772,29 @@ metadata is the price of a relay, and the pilot should tell the people in it so.
 
 ## 11. Failure modes, in the words the person sees
 
-On the phone:
+On the phone, in the phone's language: Spanish for a phone set to any `es-*`, English for every other (the rule the phone client uses, `web/ui/pick-lang.js`). The page speaks to someone who runs a small business, not a server, so no line names a command, a port or the connection service by its technical name: where a new code is needed it sends the person to the computer ("On vm, open ghostfleet and choose Connect a phone"), and a passkey is "your face, fingerprint or PIN". The suite reads this table back against the page in both languages, and refuses a list of technical words in every string the page can say.
 
-| what happened | what the phone says |
-|---|---|
-| the machine is not connected to the relay | **vm is not reachable.** The relay says vm was last connected 3 hours ago. vm may be asleep, offline, or not running fleet-serve. |
-| the relay cannot be reached | **Can't reach the relay.** Check this phone's connection. If the phone is online, the relay may be down. vm itself may be fine. |
-| the machine that answered does not hold the pinned key | **This is not the vm you paired with.** Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on vm, pair again from vm's screen. If not, something between this phone and vm is pretending to be vm. Do not pair from a link anyone sends you. |
-| the machine does not know this phone | **vm no longer knows this phone.** It may have been removed from vm's devices. Pair again from vm's screen. |
-| the QR's code was used or has expired | **That code has expired or was already used.** Show a new one on vm (`fleet-serve relay pair`) and scan it. |
-| the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. |
-| the machine used up its monthly transfer | **vm has used this month's relay allowance.** It can be reached through the relay again on the 1st. |
-| the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. |
-| a machine's page opened a ninth stream | **Too many streams to vm are open.** This phone keeps at most eight open to one machine. Close one, then try again. |
-| a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That stream was closed so it would not fill this phone. Open it again. |
-| the app's storage on this phone was cleared | **No machines are paired on this phone.** Scan the QR on a machine to add it. |
-| the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before it can be reached through the relay. Update it on vm. |
-| 15 minutes without a request | Unlock with Face ID, as today. |
-| a destructive verb, when the tap on vm's page does not carry over to the bootstrap | vm asks for Face ID again before it does this. **Continue with Face ID** |
-| vm's page asked to open a link | **Open this link?** vm's page asked to open it in your browser. The address, then Open or Cancel. |
+| what happened | what the phone says in English | what it says in Spanish |
+|---|---|---|
+| the machine is not connected to the relay | **vm isn't answering.** As far as ghostfleet can tell, it was last connected 3 hours ago. It may be asleep, off or offline. | **vm no responde.** Por lo que ghostfleet puede ver, se conectó por última vez hace 3 horas. Puede estar dormida, apagada o sin internet. |
+| the relay cannot be reached | **Can't connect right now.** Check this phone's internet. If it is online, the problem may be on ghostfleet's side. vm itself may be fine. | **No se puede conectar ahora.** Revisa el internet de este teléfono. Si tiene conexión, el problema puede estar del lado de ghostfleet. vm puede estar bien. |
+| the machine that answered does not hold the pinned key | **This is not the vm you paired with.** Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on vm, open ghostfleet there and choose Connect a phone to pair again. If not, something between this phone and vm is pretending to be vm. Do not pair from a link anyone sends you. | **Esta computadora no es vm, la que vinculaste.** Su llave no coincide con la del código QR, así que no se envió nada. Si reinstalaste ghostfleet en vm, abre ghostfleet allí y elige Conectar un teléfono para vincular de nuevo. Si no, algo entre este teléfono y vm se está haciendo pasar por vm. No te vincules desde un enlace que te envíe otra persona. |
+| the machine does not know this phone | **vm no longer knows this phone.** It may have been removed from vm's phones. On vm, open ghostfleet and choose Connect a phone to pair again. | **vm ya no reconoce este teléfono.** Puede que lo hayan quitado de los teléfonos de vm. En vm, abre ghostfleet y elige Conectar un teléfono para vincular de nuevo. |
+| the QR's code was used or has expired | **That code has expired or was already used.** On vm, open ghostfleet and choose Connect a phone, then scan the new code. | **Ese código se venció o ya se usó.** En vm, abre ghostfleet y elige Conectar un teléfono, y escanea el código nuevo. |
+| the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. | **Hay demasiadas conexiones con vm en este momento.** Se vuelve a intentar en 30 segundos. |
+| the machine used up its monthly transfer | **vm has used up this month's phone connections.** It can connect to this phone again on the 1st. | **vm ya usó las conexiones de teléfono de este mes.** Podrá conectarse con este teléfono otra vez el día 1. |
+| the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. | **Comprobando si vm lo recibió…** Este teléfono pregunta; no vuelve a enviar el cambio. Luego la respuesta guardada: **vm lo recibió.** Se hizo una sola vez. O bien: **vm no lo recibió.** No se hizo. Nunca dos veces. |
+| a machine's page opened a ninth stream | **Too many screens to vm are open.** This phone keeps at most eight open to one computer. Close one, then try again. | **Hay demasiadas pantallas abiertas con vm.** Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar. |
+| a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That screen was closed so it would not fill this phone. Open it again. | **vm envió más de lo que esta pantalla alcanzaba a mostrar.** Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo. |
+| the app's storage on this phone was cleared | **No computers are paired with this phone.** Scan the QR code on a computer to add it. | **Este teléfono no tiene ninguna computadora vinculada.** Escanea el código QR de una computadora para agregarla. |
+| the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before this phone can connect to it. Update it on vm. | **vm necesita una versión más nueva de ghostfleet** para que este teléfono pueda conectarse. Actualízala en vm. |
+| 15 minutes without a request | Unlock with Face ID, as today. | Desbloquear con Face ID, como siempre. |
+| a destructive verb, when the tap on vm's page does not carry over to the bootstrap | vm asks for Face ID again before it does this. **Continue with Face ID** | vm pide Face ID otra vez antes de hacer esto. **Continuar con Face ID** |
+| vm's page asked to open a link | **Open this link?** vm's page asked to open it in your browser. The address, then Open or Cancel. | **¿Abrir este enlace?** La página de vm pidió abrirlo en tu navegador. La dirección, y luego Abrir o Cancelar. |
 
 The relay's own answers (offline, busy, the allowance) are its word and nothing authenticates
-them. The first row says "the relay says" for that reason: a compromised relay can claim a
-machine is offline when it is not. Only a wrong key gets a warning, and the warning has no button
+them. The first row words the last-seen time as "as far as ghostfleet can tell" for that reason: a compromised relay can claim a
+machine is offline when it is not, or when it was last seen. Only a wrong key gets a warning, and the warning has no button
 that accepts the key.
 
 On the machine, in `fleet-serve relay status` and `serve.log`:

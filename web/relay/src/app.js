@@ -23,7 +23,7 @@ import * as pk from './passkey.js';
 import { openTunnel, backend, socketOrigin, TunnelError } from './tunnel.js';
 import { takeLink, onLink, linkHash, fromText } from './link.js';
 import { uiDocument, mount } from './loader.js';
-import { FAIL, W, sensor } from './words.js';
+import { FAIL, W, sensor, noName, language } from './words.js';
 import { h, btn, gate, modal } from './dom.js';
 
 const root = document.getElementById('app');
@@ -54,6 +54,7 @@ function relayAllowed(relay) {
 function show(screen) {
   root.replaceChildren(screen);
   document.title = 'ghostfleet';
+  document.documentElement.lang = language();
 }
 
 // §11's line for a failure, as one paragraph: the bold sentence and the rest.
@@ -66,7 +67,7 @@ function say(f, extra) {
 // A failure, raised as a sheet. `again` adds a Try again; the wrong key never gets one that would
 // go on with that key (it gets none at all: pairing again starts from a new QR).
 function fail(code, m, { info = {}, again = null, onClose = null } = {}) {
-  const name = m?.name || 'the machine';
+  const name = m?.name || noName();
   const f = code === 'offline' ? FAIL.offline(name, info.last_seen)
     : code === 'other_host' ? FAIL.other_host(name, info.rp_id || '')
     : (FAIL[code] || FAIL.closed)(name);

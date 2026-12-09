@@ -102,11 +102,17 @@ export function Lock({ onIn, connection }) {
   // The line under the name says where this app is talking to, and nothing else: whichever way
   // that was settled (probed, set, demo data), the how of it is not the person's to read here.
   const origin = r.base || (/^https?:$/.test(location.protocol) ? location.origin : '');
+  // Inside the relay's frame there is one machine, chosen on the page around this one, and its
+  // address is a local one the person has never seen. The card names the machine and offers no
+  // other server to ask for: the card in the frame answered "Which server?" with a field that
+  // could only point at something this frame would refuse.
+  const framed = api.bridged();
 
   return (
     <Gate name="ghostfleet" sub={t('lock.tagline')} top={<LangToggle />}>
       <div class="gate-notes">
-        {origin ? <p class="muted small gate-origin">{origin}</p> : null}
+        {framed ? <p class="muted small gate-origin" data-machine>{api.bridgeMachine().name}</p>
+          : origin ? <p class="muted small gate-origin">{origin}</p> : null}
         {!probing && !pk.available() ? <p class="warn">{t('lock.unavailable', { why: pk.unavailableReason() })}</p> : null}
         {r.mode === 'fixtures' ? <p class="warn small">{t('lock.fixturesGate')}</p> : null}
       </div>
@@ -140,8 +146,8 @@ export function Lock({ onIn, connection }) {
         </div>
       )}
       {err ? <p class="err" role="alert">{err}</p> : null}
-      <button type="button" class="link-btn" aria-expanded={where} onClick={() => setWhere(!where)}>{t('lock.where')}</button>
-      {where ? <Connection part={connection} onChange={redraw} /> : null}
+      {framed ? null : <button type="button" class="link-btn" aria-expanded={where} onClick={() => setWhere(!where)}>{t('lock.where')}</button>}
+      {!framed && where ? <Connection part={connection} onChange={redraw} /> : null}
     </Gate>
   );
 }
