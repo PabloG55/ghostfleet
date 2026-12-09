@@ -153,14 +153,30 @@ function Add-Copyable([string]$Text, $Font, [string]$Color, [int]$After = 12, [i
   $script:Body.Controls.Add($t)
   return $t
 }
-# A yes/no the person can leave as it is. Wraps at the body's width.
+# A yes/no the person can leave as it is. A CheckBox draws its text on one line and cuts it at its own
+# edge, and a sentence in Spanish is longer than the body is wide, so the box carries no text: a label
+# beside it wraps at the body's width and a click on it ticks the box. The box keeps the sentence as its
+# accessible name, and is the control that takes the keyboard (Tab, Space).
 function Add-Check([string]$Text, [bool]$Checked, [int]$After = 12) {
+  $gutter = 26
+  $row = New-Object Windows.Forms.Panel
+  $row.BackColor = C $script:T.Bg
+  $row.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S $After))
+  $l = New-Object Windows.Forms.Label
+  $l.AutoSize = $true; $l.MaximumSize = [Drawing.Size]::new((S ($script:Inner - $gutter)), 0)
+  $l.Font = $script:F.Body; $l.ForeColor = C $script:T.Fg; $l.BackColor = C $script:T.Bg
+  $l.UseMnemonic = $false; $l.Text = $Text
+  $l.Location = [Drawing.Point]::new((S $gutter), 0)
   $c = New-Object Windows.Forms.CheckBox
-  $c.AutoSize = $true; $c.MaximumSize = [Drawing.Size]::new((S $script:Inner), 0)
-  $c.Font = $script:F.Body; $c.ForeColor = C $script:T.Fg; $c.BackColor = C $script:T.Bg
-  $c.UseMnemonic = $false; $c.Text = $Text; $c.Checked = $Checked
-  $c.Margin = New-Object Windows.Forms.Padding(0, 0, 0, (S $After))
-  $script:Body.Controls.Add($c)
+  $c.AutoSize = $false; $c.Size = [Drawing.Size]::new((S 20), (S 22)); $c.Location = [Drawing.Point]::new(0, 0)
+  $c.BackColor = C $script:T.Bg; $c.Text = ''; $c.Checked = $Checked
+  $c.AccessibleName = $Text; $c.TabStop = $true
+  $l.Tag = $c
+  $l.Add_Click({ $b = $this.Tag; $b.Checked = -not $b.Checked; $b.Focus() })
+  $row.Controls.Add($c); $row.Controls.Add($l)
+  $h = $l.GetPreferredSize([Drawing.Size]::new((S ($script:Inner - $gutter)), 0)).Height
+  $row.Size = [Drawing.Size]::new((S $script:Inner), [math]::Max($h, (S 22)))
+  $script:Body.Controls.Add($row)
   return $c
 }
 function Set-ButtonLook($b, [bool]$Primary) {

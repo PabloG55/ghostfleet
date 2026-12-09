@@ -88,6 +88,8 @@ function Shoot([string]$Name) {
     $w = $c.ClientSize.Width; $h = $c.ClientSize.Height
     if ($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]) { $w -= 20 }
     if ($c -is [Windows.Forms.Label]) {
+      # An AutoSize label wraps at its MaximumSize, not at the width it ended up with.
+      if ($c.MaximumSize.Width -gt 0) { $w = $c.MaximumSize.Width }
       $m = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font, [Drawing.Size]::new([math]::Max($w, 1), 0), $wrapsToo)
       if ($m.Height -gt $h + 1) { [void]$clipped.Add(('{0} "{1}" needs {2}px, has {3}' -f $c.GetType().Name, (Short $c.Text), $m.Height, $h)) }
     } else {
