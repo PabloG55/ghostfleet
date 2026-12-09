@@ -30,6 +30,7 @@ const F = {
   pins: 'installer/windows/pins.json',
   iss: 'installer/windows/ghostfleet.iss',
   engine: 'installer/windows/setup/Engine.psm1',
+  words: 'installer/windows/setup/Words.psm1',
   run: 'installer/windows/setup/Run.ps1',
   ui: 'installer/windows/setup/Ui.ps1',
   uninstall: 'installer/windows/setup/Uninstall.ps1',
@@ -94,7 +95,7 @@ try {
 
   // ── ASCII, and what the .exe carries ─────────────────────────────────────────────────────────
   const nonAscii = [];
-  for (const f of [F.engine, F.run, F.ui, F.uninstall, F.iss, F.engineCheck, F.screens, F.hidden, F.pinsCheck, F.openLink]) {
+  for (const f of [F.engine, F.words, F.run, F.ui, F.uninstall, F.iss, F.engineCheck, F.screens, F.hidden, F.pinsCheck, F.openLink]) {
     const b = fs.readFileSync(abs(f));
     if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) nonAscii.push(`${path.basename(f)}: BOM`);
     const i = b.findIndex((c) => c > 0x7e || (c < 0x20 && c !== 0x0a && c !== 0x0d && c !== 0x09));

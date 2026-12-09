@@ -186,7 +186,7 @@ jobs:
           $p = Start-Process -FilePath $env:EXE -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
           $app = "$env:ProgramFiles\ghostfleet"
-          foreach ($f in 'setup\Engine.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'setup\linux\pair-qr.mjs', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
+          foreach ($f in 'setup\Engine.psm1', 'setup\Words.psm1', 'setup\Run.ps1', 'setup\Ui.ps1', 'setup\Uninstall.ps1', 'setup\icon.png', 'setup\icon.ico', 'setup\linux\gf-root.sh', 'setup\linux\gf-user.sh', 'setup\linux\keepalive', 'setup\linux\pair-qr.mjs', 'pins.json', 'payload\ghostfleet.tgz', 'payload\build.json') {
             if (-not (Test-Path -LiteralPath "$app\$f")) { throw "not installed: $f" }
           }
           foreach ($f in Get-ChildItem "$app\setup\linux" -File) { if ([IO.File]::ReadAllBytes($f.FullName) -contains [byte]13) { throw "installed $($f.Name) has a CR" } }

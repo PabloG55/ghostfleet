@@ -82,6 +82,9 @@ function New-Machine {
     Build = 22631; Arch = 'AMD64'; IsAdmin = $true; SameUser = $true; SignedIn = 'Pat'; ElevatedAs = 'Pat'; FreeBytes = 100GB
     Features = @{ 'VirtualMachinePlatform' = 'Disabled'; 'Microsoft-Windows-Subsystem-Linux' = 'Disabled' }
     NoVirt = $false; NoNet = $false; WslVersion = ''
+    # What the firmware says (on|off|unknown), and the plugged-in standby timeout in minutes, and every
+    # value the installer set it to.
+    Virt = 'on'; AcStandby = 30; Power = New-Object Collections.ArrayList
     Distros = New-Object Collections.ArrayList
     DefaultUser = ''
     Root = @{ oobe = $false; binfmt = $false; wslconf = ''; packages = $false; node = ''; keepalive = $false; shim = $false }
@@ -327,7 +330,9 @@ function New-FakeSys {
   $s.Wsl = { param($a, $t) GfWsl $a }
   $s.Exec = { param($f, $a, $t) GfExec $f $a $t }
   $s.FeatureState = { param($n) $global:GfM.Features[$n] }
-  $s.PcInfo = { $M = $global:GfM; @{ Build = $M.Build; Arch = $M.Arch; IsAdmin = $M.IsAdmin; SignedIn = $M.SignedIn; ElevatedAs = $M.ElevatedAs; SameUser = $M.SameUser; FreeBytes = $M.FreeBytes } }
+  $s.GetAcStandby = { $global:GfM.AcStandby }
+  $s.SetAcStandby = { param($m) $global:GfM.AcStandby = [int]$m; [void]$global:GfM.Power.Add([int]$m) }
+  $s.PcInfo = { $M = $global:GfM; @{ Virtualization = $M.Virt; Build = $M.Build; Arch = $M.Arch; IsAdmin = $M.IsAdmin; SignedIn = $M.SignedIn; ElevatedAs = $M.ElevatedAs; SameUser = $M.SameUser; FreeBytes = $M.FreeBytes } }
   $s.GetTask = { param($n) $global:GfM.Tasks[$n] }
   $s.RegisterTask = { param($spec) $t = @{}; foreach ($k in $spec.Keys) { $t[$k] = $spec[$k] }; $t.Running = $false; $global:GfM.Tasks[$spec.Name] = $t; [void]$global:GfM.Applied.Add("task $($spec.Name)") }
   $s.StartTask = { param($n) $t = $global:GfM.Tasks[$n]; if ($t) { $t.Running = $true; GfServeUpIfReady } }
@@ -499,7 +504,7 @@ try {
   [void](Get-PinnedFile $c 'claude')
   Check 'a cached download that does not match is fetched again' 'pretend claude 2.1.332' ([IO.File]::ReadAllText((GfPath "$AppDir\cache\claude-2.1.332.bin")))
   $err = ''
-  try { [void](Get-PinnedFile $c 'nonesuch') } catch { $err = $_.Exception.Message }
+  try { [void](Get-PinnedFile $c 'nonesuch') } catch { $err = $_.Exception.Data['detail'] }
   Check 'only a pinned file can be downloaded' 'yes' $(if ($err -like "*no pinned download called 'nonesuch'*") { 'yes' } else { $err })
 
   # ---- failures, in words ---------------------------------------------------------------------------
@@ -509,7 +514,7 @@ try {
   Check 'Windows too old: says what to do' 'yes' $(if ($r.Advice -like '*Windows Update*') { 'yes' } else { $r.Advice })
   New-Machine; $global:GfM.SameUser = $false; $global:GfM.ElevatedAs = 'admin'
   $r = Invoke-SetupPhase (New-Ctx) 'core'
-  Check 'allowed with another account: refused, and says why' 'yes' $(if ($r.Step -eq 'check-pc' -and $r.What -like '*another account (admin)*not for Pat*') { 'yes' } else { $r.What })
+  Check 'allowed with another account: refused, and says why' 'yes' $(if ($r.Step -eq 'check-pc' -and $r.What -like '*another account''s password (admin)*(Pat)*') { 'yes' } else { $r.What })
   New-Machine; $global:GfM.Arch = 'ARM64'
   $r = Invoke-SetupPhase (New-Ctx) 'core'
   Check 'an ARM PC: refused at the check' 'check-pc' $r.Step
@@ -517,18 +522,18 @@ try {
   $c = New-Ctx; [void](Invoke-SetupPhase $c 'core'); Restart-Machine
   $r = Invoke-SetupPhase (New-Ctx) 'core'
   Check 'virtualization off: stops at Ubuntu' 'ubuntu' $r.Step
-  Check 'virtualization off: says where to turn it on' 'yes' $(if ($r.Advice -like '*virtualization is turned off in its firmware*') { 'yes' } else { $r.Advice })
+  Check 'virtualization off: says where to turn it on' 'yes' $(if ($r.Advice -like '*Intel Virtualization Technology*' -and $r.What -like '*virtualization is turned off*') { 'yes' } else { $r.Advice })
   $global:GfM.NoVirt = $false; $global:GfM.NoNet = $true
   $r = Invoke-SetupPhase (New-Ctx) 'core'
   Check 'no internet in Linux: stops at the Linux tools' 'packages' $r.Step
-  Check 'no internet in Linux: says to check the connection' 'yes' $(if ($r.Advice -like '*could not reach the internet*') { 'yes' } else { $r.Advice })
+  Check 'no internet in Linux: says to check the connection' 'yes' $(if ($r.What -like '*could not reach the internet*' -and $r.Advice -like '*Check the connection*') { 'yes' } else { $r.Advice })
   Check 'no internet in Linux: the log has what apt said' 'yes' $(if (Has $global:GfM.Log '*Temporary failure resolving*') { 'yes' } else { 'no' })
   $global:GfM.NoNet = $false
   $r = Invoke-SetupPhase (New-Ctx) 'core'
   Check 'no internet in Linux: trying again once it is back finishes' 'done' $r.Result
   $global:GfM.PortTaken = $true; $global:GfM.Tasks['ghostfleet'].Running = $false
   $r = Invoke-SetupPhase (New-Ctx) 'core'
-  Check 'running inside but unreachable from Windows: says which' 'yes' $(if ($r.Step -eq 'start' -and $r.What -like '*running inside Ubuntu, but Windows cannot reach it*') { 'yes' } else { "$($r.Step): $($r.What)" })
+  Check 'running inside but unreachable from Windows: says which' 'yes' $(if ($r.Step -eq 'start' -and $r.What -like '*started, but this PC could not open it*') { 'yes' } else { "$($r.Step): $($r.What)" })
 
   New-Machine; $global:GfM.SignedIn = 'Daemon'; $global:GfM.ElevatedAs = 'Daemon'
   $c = New-Ctx; [void](Invoke-SetupPhase $c 'core'); Restart-Machine
@@ -707,6 +712,196 @@ try {
     $said = Has $M.Log '*no pair link, opening http://localhost:8787 without the code*'
     Check "pair link ${mode}: the log says so, with no code in it" 'True/0' ("$said/$(CodeInLog)")
   }
+
+  # ---- the first screen's check of this PC: before anything is downloaded ---------------------------
+  # Each thing that can stop the install is found by Get-PcCheck, in plain words, with nothing run.
+  $stop = [ordered]@{
+    'an ARM PC' = @{ Set = { $global:GfM.Arch = 'ARM64' }; Id = 'arch'; Words = '*ARM64 processor*Intel or AMD*' }
+    'an old Windows' = @{ Set = { $global:GfM.Build = 19041 }; Id = 'build'; Words = '*too old*' }
+    'not an administrator' = @{ Set = { $global:GfM.IsAdmin = $false }; Id = 'admin'; Words = '*not running as an administrator*' }
+    'allowed with another account' = @{ Set = { $global:GfM.SameUser = $false; $global:GfM.ElevatedAs = 'boss' }; Id = 'user'; Words = '*password (boss)*(Pat)*' }
+    'virtualization off in the firmware' = @{ Set = { $global:GfM.Virt = 'off' }; Id = 'virt'; Words = '*virtualization is turned off*' }
+    'under 8 GB free' = @{ Set = { $global:GfM.FreeBytes = 3GB }; Id = 'space'; Words = '*3 GB free*8 GB*' }
+  }
+  New-Machine
+  Check 'PC check: a healthy PC has nothing in the way' 0 @(Get-PcCheck (New-Ctx)).Count
+  foreach ($k in $stop.Keys) {
+    New-Machine; & $stop[$k].Set
+    $found = @(Get-PcCheck (New-Ctx))
+    Check "PC check, $k`: found, and by itself" $stop[$k].Id (@($found | ForEach-Object { $_.Id }) -join ',')
+    Check "PC check, $k`: said in words, with what to do" 'yes' $(if ($found.Count -and $found[0].What -like $stop[$k].Words -and $found[0].Advice.Length -gt 20) { 'yes' } else { "$($found[0].What) / $($found[0].Advice)" })
+    Check "PC check, $k`: nothing was downloaded or changed to find out" '0/0' ("$($global:GfM.Downloads.Count)/$($global:GfM.Applied.Count)")
+    $r = Invoke-SetupPhase (New-Ctx) 'core'
+    Check "PC check, $k`: the first step refuses too, so a resume cannot get past it" 'check-pc' $r.Step
+  }
+  New-Machine; $global:GfM.Virt = 'unknown'
+  Check 'PC check: a firmware that will not say is let through' 0 @(Get-PcCheck (New-Ctx)).Count
+  New-Machine; $global:GfM.Arch = 'ARM64'; $global:GfM.Build = 19041; $global:GfM.FreeBytes = 1GB
+  Check 'PC check: several things in the way are all listed' 'arch,build,space' ((@(Get-PcCheck (New-Ctx)) | ForEach-Object { $_.Id }) -join ',')
+
+  # ---- failures read as words: the headline never carries what the tools printed -------------------
+  # What a person must never read in a headline: a port, WSL, a folder variable, a path, an error code.
+  $techRe = 'WSL|\bport\b|localhost|127\.0\.0\.1|%[A-Za-z]+%|0x[0-9A-Fa-f]{4,}|\\\\|/mnt/|Wsl/|msiexec|exit code|code \d'
+  function Headline($r) { return ("$($r.What)") }
+  $fails = New-Object Collections.ArrayList
+  New-Machine; $global:GfM.NoVirt = $true
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'core'); Restart-Machine
+  [void]$fails.Add(@('virtualization off in Ubuntu', (Invoke-SetupPhase (New-Ctx) 'core'), 'Wsl/Service/RegisterDistro/CreateVm/HCS/0x80370102'))
+  $global:GfM.NoVirt = $false; $global:GfM.NoNet = $true
+  [void]$fails.Add(@('no internet in Linux', (Invoke-SetupPhase (New-Ctx) 'core'), 'Temporary failure resolving'))
+  $global:GfM.NoNet = $false
+  [void](Invoke-SetupPhase (New-Ctx) 'core')
+  $global:GfM.PortTaken = $true; $global:GfM.Tasks['ghostfleet'].Running = $false
+  [void]$fails.Add(@('running but not reachable', (Invoke-SetupPhase (New-Ctx) 'core'), 'localhost:8787'))
+  New-Machine; $global:GfM.Root.node = ''
+  $global:GfContent['https://two.example.test/node/22.23.5/node-22.23.5.bin'] = 'something else entirely'
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'core'); Restart-Machine
+  [void]$fails.Add(@('a download that is not the pinned file', (Invoke-SetupPhase (New-Ctx) 'core'), 'got SHA-256'))
+  $global:GfContent['https://two.example.test/node/22.23.5/node-22.23.5.bin'] = 'pretend node 22.23.5'
+  foreach ($f in $fails) {
+    $r = $f[1]
+    Check "failure, $($f[0]): setup stopped" 'failed' $r.Result
+    Check "failure, $($f[0]): the headline carries no port, WSL, path or code" 'yes' $(if ((Headline $r) -notmatch $techRe -and $r.Title -notmatch $techRe) { 'yes' } else { "headline: $(Headline $r) / step: $($r.Title)" })
+    Check "failure, $($f[0]): what to do carries no raw output" 'yes' $(if ($r.Advice -notmatch '0x[0-9A-Fa-f]{4,}|Wsl/|/mnt/') { 'yes' } else { $r.Advice })
+    Check "failure, $($f[0]): the raw text is kept for the Details fold" 'yes' $(if ("$($r.Detail)" -like "*$($f[2])*") { 'yes' } else { "Detail: $($r.Detail)" })
+  }
+  # A step that fails for a reason nobody planned: the step's name in the headline, the message in Details.
+  New-Machine
+  $c = New-Ctx
+  $c.Sys.Exec = { param($f, $a, $t) throw 'boom from a cmdlet: C:\Windows\x.dll 0x8007DEAD' }
+  $r = Invoke-SetupPhase $c 'core'
+  Check 'a step that throws something unexpected: the headline names the step, and nothing else' 'yes' $(if ($r.What -like '*did not finish.' -and (Headline $r) -notmatch $techRe) { 'yes' } else { Headline $r })
+  Check '...and what it threw is under Details' 'yes' $(if ("$($r.Detail)" -like '*boom from a cmdlet*') { 'yes' } else { "Detail: $($r.Detail)" })
+
+  # ---- Spanish, from one table ----------------------------------------------------------------------
+  $en = Get-WordsTable 'en'; $es = Get-WordsTable 'es'
+  $onlyEn = @($en.Keys | Where-Object { -not $es.ContainsKey($_) }) -join ','
+  $onlyEs = @($es.Keys | Where-Object { -not $en.ContainsKey($_) }) -join ','
+  Check 'words: every English sentence has a Spanish one' '' $onlyEn
+  Check 'words: and no Spanish sentence is without an English one' '' $onlyEs
+  $holes = foreach ($k in $en.Keys) {
+    if (-not $es.ContainsKey($k)) { continue }
+    $a = (([regex]::Matches($en[$k], '\{\d+\}') | ForEach-Object { $_.Value } | Sort-Object -Unique) -join '')
+    $b = (([regex]::Matches($es[$k], '\{\d+\}') | ForEach-Object { $_.Value } | Sort-Object -Unique) -join '')
+    if ($a -ne $b) { "$k ($a vs $b)" }
+  }
+  Check 'words: both languages fill the same {n} blanks' '' (@($holes) -join '; ')
+  Check 'words: no sentence is left empty or the same in both languages by accident' '' ((@($en.Keys | Where-Object { -not $en[$_].Trim() -or ($es.ContainsKey($_) -and -not $es[$_].Trim()) })) -join ',')
+  # Every key the window and the engine ask for is in the table (a W 'typo' prints its own key).
+  $asked = New-Object Collections.Generic.HashSet[string]
+  foreach ($f in @('Engine.psm1', 'Ui.ps1', 'Run.ps1')) {
+    $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\setup\$f"))
+    foreach ($m in [regex]::Matches($src, "\(W '([A-Za-z0-9._-]+)'|\bW '([A-Za-z0-9._-]+)'")) { [void]$asked.Add(($m.Groups[1].Value + $m.Groups[2].Value)) }
+  }
+  Check 'words: every key the window and the engine use is in the table' '' ((@($asked | Where-Object { -not $en.ContainsKey($_) }) | Sort-Object) -join ',')
+  Check 'words: and every step has its name' '' ((@(Get-SetupSteps | Where-Object { -not $en.ContainsKey("st.$($_.Id)") } | ForEach-Object { $_.Id })) -join ',')
+  # Which language: the Windows display language, es-anything is Spanish, the rest English.
+  $env:GF_LANG = ''
+  $was = [Threading.Thread]::CurrentThread.CurrentUICulture
+  $lang = New-Object Collections.ArrayList
+  try {
+    foreach ($cn in @('es-EC', 'es-MX', 'es-ES', 'es', 'en-US', 'en-GB', 'fr-FR', 'pt-BR')) {
+      [Threading.Thread]::CurrentThread.CurrentUICulture = [Globalization.CultureInfo]::GetCultureInfo($cn)
+      Set-WordsLanguage ''
+      [void]$lang.Add("$cn=$(Get-WordsLanguage)")
+    }
+  } finally { [Threading.Thread]::CurrentThread.CurrentUICulture = $was }
+  Check 'language: chosen by the display language' 'es-EC=es es-MX=es es-ES=es es=es en-US=en en-GB=en fr-FR=en pt-BR=en' ($lang -join ' ')
+  Set-WordsLanguage 'es'
+  Check 'Spanish: a sentence with a blank, accents and all' ('El disco tiene 3 GB libres y la instalaci' + [char]0x00f3 + 'n necesita unos 8 GB.') (W 'pc.space.what' 3)
+  New-Machine; $global:GfM.NoNet = $true
+  $c = New-Ctx; [void](Invoke-SetupPhase $c 'core'); Restart-Machine
+  $r = Invoke-SetupPhase (New-Ctx) 'core'
+  Check 'Spanish: a failure is worded in Spanish, its step too' ('Esta computadora no pudo conectarse a internet.|Instalando git, tmux y otras herramientas de Linux') ("$($r.What)|$($r.Title)")
+  $hasEnglish = @((Get-SetupSteps) | Where-Object { $_.Title -match '^(Installing|Checking|Adding|Turning|Starting|Keeping|Making|Opening|Setting|Signing|Letting|Giving)\b' })
+  Check 'Spanish: no step is still named in English' 0 $hasEnglish.Count
+  Set-WordsLanguage 'en'
+
+  # ---- a new code, without running setup again -------------------------------------------------------
+  New-InstalledMachine
+  $M = $global:GfM; $M.TsInstalled = $true; $M.TsState = 'Running'
+  $c = New-Ctx; $c.State.Phone = 'yes'; Save-SetupState $c
+  [void](Invoke-SetupPhase $c 'phone')
+  $f = Invoke-Finish $c 'phone'
+  $opened = $M.Opened.Count; $enrolled = $M.Enrolled.Count
+  $n = Invoke-NewCode (New-Ctx)
+  Check 'new code (after Yes): another one-time code for the phone, not for this PC' 'phone/ABCDE-23456/phone' ("$(@($M.Enrolled)[-1])/$($n.Code)/$($n.Mode)")
+  Check 'new code (after Yes): it comes with its QR, for the address on the screen' "21x21/https://$Dns" ("$(@($n.QrRows).Count)x$(@($n.QrRows)[0].Length)/$($n.Url)")
+  Check 'new code (after Yes): exactly one enrolment was opened, and no browser' '1/0' ("$($M.Enrolled.Count - $enrolled)/$($M.Opened.Count - $opened)")
+  Check 'new code (after Yes): no code in the log' 0 (CodeInLog)
+  New-InstalledMachine
+  $M = $global:GfM
+  $c = New-Ctx; $c.State.Phone = 'not-now'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  $opened = $M.Opened.Count
+  $n = Invoke-NewCode (New-Ctx)
+  Check 'new code (only this PC): a code for this PC, opened in its browser' 'local/PCKEY-77777/http://localhost:8787/#pair=PCKEY77777' ("$($n.Mode)/$($n.Code)/$(@($M.Opened)[-1])")
+  Check 'new code (only this PC): one browser page, and no code in the log' '1/0' ("$($M.Opened.Count - $opened)/$(CodeInLog)")
+
+  # ---- keeping the PC awake while it is plugged in ----------------------------------------------------
+  $sane = New-Ctx
+  GfWrite $sane.StatePath '{"Awake":"maybe","AwakeOldMin":-5}'
+  Check 'state: an answer that is not yes or no is dropped' '' (Read-SetupState $sane).Awake
+  foreach ($bad in @('-5', '"30"', '99999999', 'null', '2.5')) {
+    GfWrite $sane.StatePath ('{"AwakeOldMin":' + $bad + '}')
+    Check "state: a standby timeout of $bad is not trusted" '-1' (Read-SetupState $sane).AwakeOldMin
+  }
+  GfWrite $sane.StatePath '{"Awake":"yes","AwakeOldMin":45}'
+  Check 'state: a plain yes and a number of minutes are kept' 'yes/45' ("$((Read-SetupState $sane).Awake)/$((Read-SetupState $sane).AwakeOldMin)")
+
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = 30
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'yes'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  Check 'keep awake, yes: the plugged-in timeout is never' 0 $M.AcStandby
+  Check 'keep awake, yes: what it was is written down, for the uninstaller' 30 (Read-SetupState (New-Ctx)).AwakeOldMin
+  Check 'keep awake, yes: set once' '0' ($M.Power -join ',')
+  [void](Invoke-Finish (New-Ctx) 'local')
+  Check 'keep awake, yes, again: nothing is set twice, and the first value is not overwritten by "never"' '0/30' ("$($M.Power -join ',')/$((Read-SetupState (New-Ctx)).AwakeOldMin)")
+  $M.AcStandby = 10
+  [void](Invoke-Finish (New-Ctx) 'local')
+  Check 'keep awake, yes, after something changed it: set to never again, the first value kept' '0/30' ("$($M.AcStandby)/$((Read-SetupState (New-Ctx)).AwakeOldMin)")
+  Check 'keep awake: the log says what was done, with no code' 'yes/0' ("$(if (Has $M.Log '*keep awake: plugged-in standby timeout*never*') { 'yes' } else { 'no' })/$(CodeInLog)")
+  $notes = Invoke-Uninstall (New-Ctx)
+  Check 'keep awake: the uninstaller puts back the timeout it found' 30 $M.AcStandby
+  Check 'keep awake: and the state goes with the uninstall' 'False' (Test-Path -LiteralPath (GfPath "$LocalAppData\ghostfleet\setup-state.json"))
+  # Changed by the person since: theirs now.
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = 30
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'yes'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  $M.AcStandby = 15
+  [void](Invoke-Uninstall (New-Ctx))
+  Check 'keep awake: a timeout the person changed afterwards is left as they set it' 15 $M.AcStandby
+  # Already never: nothing to put back but never.
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = 0
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'yes'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  [void](Invoke-Uninstall (New-Ctx))
+  Check 'keep awake: a PC that already never slept still never sleeps after the uninstall' 0 $M.AcStandby
+  # No: untouched.
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = 30
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'no'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  Check 'keep awake, no: the timeout is not touched' '30/0' ("$($M.AcStandby)/$($M.Power.Count)")
+  [void](Invoke-Uninstall (New-Ctx))
+  Check 'keep awake, no: the uninstaller leaves it as it was' '30/0' ("$($M.AcStandby)/$($M.Power.Count)")
+  # Yes, then no on a later run: put back.
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = 30
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'yes'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  $c = New-Ctx; $c.State.Awake = 'no'; Save-SetupState $c
+  [void](Invoke-Finish $c 'local')
+  Check 'keep awake: yes, then no on a later run: the timeout comes back' '30/-1' ("$($M.AcStandby)/$((Read-SetupState (New-Ctx)).AwakeOldMin)")
+  # A PC that will not say its timeout is left alone, and the install goes on.
+  New-InstalledMachine
+  $M = $global:GfM; $M.AcStandby = $null
+  $c = New-Ctx; $c.State.Phone = 'not-now'; $c.State.Awake = 'yes'; Save-SetupState $c
+  $f = Invoke-Finish $c 'local'
+  Check 'keep awake: a timeout that cannot be read is left alone, and setup still finishes' 'done/0' ("$($f.Result)/$($M.Power.Count)")
 
   # ---- the log, written by two processes at once ------------------------------------------------
   # The real machine's Log, on a real file that something else holds closed to writers.

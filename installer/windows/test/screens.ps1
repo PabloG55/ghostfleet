@@ -84,8 +84,6 @@ Remove-Item -LiteralPath $serveJson
 $qr = $qrJson | ConvertFrom-Json
 "pairing QR for the Done screens: $(@($qr.rows).Count) modules across, for $($qr.link -replace '#.*$', '#...')"
 
-$core = Get-PhaseSteps 'core'
-$phone = Get-PhaseSteps 'phone'
 function States([string[]]$Done, [string]$Now, [string]$NowState = 'running') {
   $h = @{}
   foreach ($d in $Done) { $h[$d] = 'done' }
@@ -93,50 +91,74 @@ function States([string[]]$Done, [string]$Now, [string]$NowState = 'running') {
   return $h
 }
 
-Show-Welcome 'first' $none $none; Shoot '01-welcome'
-Show-Progress 'Setting up ghostfleet' $core (States @('check-pc') 'features') 'Checking what is already in place...'; Shoot '02-progress-start'
-Show-Progress 'Setting up ghostfleet' $core (States @('check-pc', 'features') 'wsl') 'Downloading WSL (Windows Subsystem for Linux): 212 of 351 MB'; Shoot '03-progress-download'
-$s = States @('check-pc', 'wsl') 'features' 'reboot'
-Show-Progress 'Setting up ghostfleet' $core $s ''; Shoot '04-progress-needs-restart'
-Show-Restart $none $none; Shoot '05-restart'
-Show-Progress 'Setting up ghostfleet' $core (States @('check-pc', 'features', 'wsl', 'ubuntu', 'linux-user', 'default-user') 'packages') 'From Ubuntu''s own servers (a few minutes)'; Shoot '06-progress-after-restart'
+# Every screen, in each language the window speaks: the name carries the language, so the artifact
+# holds both and a screen that fits in English but not in Spanish (longer, on the whole) is a failed row.
+foreach ($lang in @('en', 'es')) {
+  Set-WordsLanguage $lang
+  $sx = "-$lang"
+  $core = Get-PhaseSteps 'core'
+  $phone = Get-PhaseSteps 'phone'
+  $tCore = W 'ph.run.core'; $tPhone = W 'ph.run.phone'; $tFin = W 'ph.run.finish'
 
-$ts = @{ Installed = $false; SignedIn = $false }
-Show-PhoneChoice $ts $none $none; Shoot '07-phone-question'
-Show-PhoneChoice @{ Installed = $true; SignedIn = $true } $none $none; Shoot '08-phone-question-tailscale-signed-in'
-Show-PhoneChoice @{ Installed = $true; SignedIn = $false } $none $none; Shoot '09-phone-question-tailscale-signed-out'
-Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-install') 'tailscale-signin') ''; Shoot '10-progress-phone'
-# The words the engine sends with each wait (tailscale-signin, tailscale-serve in Engine.psm1).
-Show-Waiting 'Sign in to Tailscale in the browser window that opened. Any Google, Microsoft or Apple account works. Setup carries on by itself when you are signed in.' 'https://login.tailscale.com/a/1a2b3c4d5e' $none; Shoot '11-waiting-tailscale-sign-in'
-Show-Waiting 'One more click in the browser: allow HTTPS for your Tailscale devices. That is what lets your phone open ghostfleet securely. Setup carries on by itself.' 'https://login.tailscale.com/f/serve?node=n1234' $none; Shoot '11b-waiting-tailscale-https'
-Show-Progress 'Setting up your phone''s access' $phone (States @('tailscale-install', 'tailscale-signin', 'tailscale-serve', 'phone-config') 'phone-reach') 'Tailscale is getting a certificate for this PC (up to two minutes)'; Shoot '12-progress-phone-certificate'
-Show-Busy 'Finishing' 'Opening your one-time codes...'; Shoot '13-finishing'
-# After Yes this PC is enrolled first, at the tailnet address; the phone's code waits for it.
-Show-PcWaiting @{ Code = 'P4WN7-HX2QD'; Linked = $true } $none $none; Shoot '13b-done-waiting-for-this-pc'
-# The bare address was opened (Get-PairLink could not build the link): the code is typed.
-Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot '13c-done-waiting-no-link'
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14-done-phone'
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14b-done-phone-this-pc-skipped'
-# The longest line this PC can have beside the QR.
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'expired'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none; Shoot '14c-done-phone-this-pc-expired'
-# No QR to draw (Get-PairQr found no address a phone can open): the address and the code alone.
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none; Shoot '14d-done-phone-no-qr'
-Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR'; Linked = $true } $none $none; Shoot '15-done-this-pc-only'
-Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none; Shoot '15b-done-this-pc-only-no-link'
-# What the screen shows when the code could not be read out of what fleet-serve printed.
-$printed = "enrolment open for 'phone' - 15 minutes, one use.`r`n`r`n    code:  K7QX2-M9PLR`r`n`r`nOpen https://pat-pc.example.ts.net on the phone and enter it."
-# The tallest Done there is: the printed text in its box, and this PC's longest line.
-Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = ''; Printed = $printed; PcState = 'expired' } $none $none; Shoot '16-done-phone-code-unparsed'
+  # What the first screen says while it looks at this PC, what it says when something is in the way
+  # (every kind of thing, so the longest sentences are measured), and the welcome with the list of what
+  # the person needs.
+  Show-Busy (W 'pf.checking.title') (W 'pf.checking.text'); Shoot "00a-checking-this-pc$sx"
+  $stops = @(
+    @{ Id = 'arch'; What = (W 'pc.arch.what' 'ARM64'); Advice = (W 'pc.arch.do') }
+    @{ Id = 'build'; What = (W 'pc.build.what'); Advice = (W 'pc.build.do') }
+    @{ Id = 'admin'; What = (W 'pc.admin.what'); Advice = (W 'pc.admin.do') }
+    @{ Id = 'virt'; What = (W 'pc.virt.what'); Advice = (W 'pc.virt.do') }
+    @{ Id = 'space'; What = (W 'pc.space.what' 3); Advice = (W 'pc.space.do') }
+  )
+  Show-Preflight @($stops[4]) $none $none; Shoot "00b-pc-check-one-thing$sx"
+  Show-Preflight @($stops[0], $stops[2], $stops[3]) $none $none; Shoot "00c-pc-check-three-things$sx"
+  Show-Preflight $stops $none $none; Shoot "00d-pc-check-everything$sx"
+  Show-Welcome 'first' $none $none; Shoot "01-welcome$sx"
+  Show-Progress $tCore $core (States @('check-pc') 'features') (W 'd.checking'); Shoot "02-progress-start$sx"
+  Show-Progress $tCore $core (States @('check-pc', 'features') 'wsl') ((W 'd.download') -f (W 'dl.wsl'), 212, 351); Shoot "03-progress-download$sx"
+  $s = States @('check-pc', 'wsl') 'features' 'reboot'
+  Show-Progress $tCore $core $s ''; Shoot "04-progress-needs-restart$sx"
+  Show-Restart $none $none; Shoot "05-restart$sx"
+  Show-Progress $tCore $core (States @('check-pc', 'features', 'wsl', 'ubuntu', 'linux-user', 'default-user') 'packages') (W 'd.packages'); Shoot "06-progress-after-restart$sx"
 
-$virt = @{ Title = 'Adding Ubuntu 24.04'; What = 'Adding Ubuntu 24.04 failed: WSL could not start a virtual machine.'; Advice = (Get-Advice 'Wsl/Service/RegisterDistro/CreateVm/HCS/0x80370102') }
-Show-Failed $virt $none $none $none; Shoot '17-failed-virtualization'
-$bad = @{ Title = 'Installing Node.js'; What = 'The download of Node.js was not the file this installer expects, so it was deleted and not used.'; Advice = (Get-Advice '') }
-Show-Failed $bad $none $none $none; Shoot '18-failed-download'
-$net = @{ Title = 'Installing git, tmux and other Linux tools'; What = 'Installing git, tmux and other Linux tools failed: Ubuntu could not download its packages.'; Advice = (Get-Advice 'Temporary failure resolving archive.ubuntu.com') }
-Show-Failed $net $none $none $none; Shoot '19-failed-no-internet'
+  $ts = @{ Installed = $false; SignedIn = $false }
+  Show-PhoneChoice $ts $none $none; Shoot "07-phone-question$sx"
+  Show-PhoneChoice $ts $none $none $false; Shoot "07b-phone-question-awake-unticked$sx"
+  Show-PhoneChoice @{ Installed = $true; SignedIn = $true } $none $none; Shoot "08-phone-question-tailscale-signed-in$sx"
+  Show-PhoneChoice @{ Installed = $true; SignedIn = $false } $none $none; Shoot "09-phone-question-tailscale-signed-out$sx"
+  Show-Progress $tPhone $phone (States @('tailscale-install') 'tailscale-signin') ''; Shoot "10-progress-phone$sx"
+  Show-Waiting (W 'wait.ts.signin') 'https://login.tailscale.com/a/1a2b3c4d5e' $none; Shoot "11-waiting-tailscale-sign-in$sx"
+  Show-Waiting (W 'wait.ts.https') 'https://login.tailscale.com/f/serve?node=n1234' $none; Shoot "11b-waiting-tailscale-https$sx"
+  Show-Progress $tPhone $phone (States @('tailscale-install', 'tailscale-signin', 'tailscale-serve', 'phone-config') 'phone-reach') (W 'd.cert'); Shoot "12-progress-phone-certificate$sx"
+  Show-Busy $tFin (W 'd.code.phone'); Shoot "13-finishing$sx"
+  Show-Busy $tFin (W 'd.code.new'); Shoot "13a-new-code$sx"
+  Show-PcWaiting @{ Code = 'P4WN7-HX2QD'; Linked = $true } $none $none; Shoot "13b-done-waiting-for-this-pc$sx"
+  Show-PcWaiting @{ Code = 'P4WN7-HX2QD' } $none $none; Shoot "13c-done-waiting-no-link$sx"
+  Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none $none; Shoot "14-done-phone$sx"
+  Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'skipped'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none $none; Shoot "14b-done-phone-this-pc-skipped$sx"
+  Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'expired'; QrRows = $qr.rows; QrQuiet = $qr.quiet } $none $none $none; Shoot "14c-done-phone-this-pc-expired$sx"
+  Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = 'K7QX2-M9PLR'; PcState = 'made' } $none $none $none; Shoot "14d-done-phone-no-qr$sx"
+  Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR'; Linked = $true } $none $none $none; Shoot "15-done-this-pc-only$sx"
+  Show-Done @{ Mode = 'local'; Url = 'http://localhost:8787'; Code = 'K7QX2-M9PLR' } $none $none $none; Shoot "15b-done-this-pc-only-no-link$sx"
+  $printed = "enrolment open for 'phone' - 15 minutes, one use.`r`n`r`n    code:  K7QX2-M9PLR`r`n`r`nOpen https://pat-pc.example.ts.net on the phone and enter it."
+  Show-Done @{ Mode = 'phone'; Url = 'https://pat-pc.example.ts.net'; Code = ''; Printed = $printed; PcState = 'expired' } $none $none $none; Shoot "16-done-phone-code-unparsed$sx"
 
-Show-Welcome 'add-phone' $none $none; Shoot '20-welcome-add-phone'
-Show-Welcome 'repair' $none $none; Shoot '21-welcome-repair'
+  # The failure screens, as the engine words them: a plain headline, what to do, and what the tools
+  # printed under a "Details" link, folded and then open (the open one is the tallest the screen gets).
+  $virt = @{ Title = (W 'st.ubuntu'); What = (W 'pc.virt.what'); Advice = (W 'pc.virt.do'); Detail = "Wsl/Service/RegisterDistro/CreateVm/HCS/0x80370102`r`nError code: 0x80370102" }
+  Show-Failed $virt $none $none $none; Shoot "17-failed-virtualization$sx"
+  Show-Failed $virt $none $none $none -Expanded; Shoot "17b-failed-virtualization-details$sx"
+  $bad = @{ Title = (W 'st.node'); What = (W 'e.dlbad.what' (W 'dl.node')); Advice = (W 'e.dlbad.do'); Detail = 'The Node.js download gave SHA-256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08, not the pinned 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae.' }
+  Show-Failed $bad $none $none $none; Shoot "18-failed-download$sx"
+  $net = @{ Title = (W 'st.packages'); What = (W 'k.net.what'); Advice = (W 'k.net.do'); Detail = "E: Failed to fetch http://archive.ubuntu.com/ubuntu/pool/main/g/git/git_2.43.0-1ubuntu7.1_amd64.deb  Temporary failure resolving 'archive.ubuntu.com'`r`nE: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?" }
+  Show-Failed $net $none $none $none; Shoot "19-failed-no-internet$sx"
+  Show-Failed $net $none $none $none -Expanded; Shoot "19b-failed-no-internet-details$sx"
+
+  Show-Welcome 'add-phone' $none $none; Shoot "20-welcome-add-phone$sx"
+  Show-Welcome 'repair' $none $none; Shoot "21-welcome-repair$sx"
+}
+Set-WordsLanguage ''
 
 $form.Close()
 $lines = @($fitRows)

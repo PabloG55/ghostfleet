@@ -15,7 +15,7 @@ The **core** steps, every time:
 
 | Step | What it does |
 |---|---|
-| `check-pc` | an Intel or AMD PC (not ARM), Windows 10 21H2+ (build 19044), running elevated, allowed with the account that is signed in (not another administrator's), about 8 GB free. Virtualization off in the firmware and no internet are caught where they fail, and said in plain words (`Get-Advice`) |
+| `check-pc` | an Intel or AMD PC (not ARM), Windows 10 21H2+ (build 19044), running elevated, allowed with the account that is signed in (not another administrator's), virtualization not turned off in the firmware, about 8 GB free. The first screen asks the same question (`Get-PcCheck`) before anything is downloaded and says what is missing and what to do; the step asks it again, so a resume cannot get past it. No internet is caught where it fails |
 | `features` | turns on *Microsoft-Windows-Subsystem-Linux* and *VirtualMachinePlatform* with DISM; **this is the one that may need a restart** |
 | `wsl` | the pinned WSL MSI, when the WSL there is older than the one with `wsl --manage` |
 | `ubuntu` | imports the pinned Ubuntu 24.04 image as **`ghostfleet-ubuntu`**, its own distro, beside any Ubuntu the person already has, under `%LOCALAPPDATA%\ghostfleet\wsl\ghostfleet-ubuntu` |
@@ -208,3 +208,20 @@ Installing again picks up where it was.
 
 Filled in from the `installer-measurements` artifact of the first run on `windows-latest`; see the
 pull request that added this directory for the numbers until then.
+
+## Words, and what a failure says
+
+Every string the window shows is in `setup/Words.psm1`, in English and Spanish, chosen by the
+display language (`es-*` is Spanish, anything else English; `GF_LANG=es|en` overrides it). `W 'key'
+args` fills the `{n}` blanks; a missing Spanish key falls back to English. Spanish is stored as
+`\uXXXX` escapes so every file stays ASCII. A failure's headline is a sentence (`Get-KnownFailure`
+maps what the tools print to one); what they printed goes in `Detail`, under a "Details" link and in
+the log. `engine-check.ps1` asserts both tables have the same keys and blanks, and that no headline
+carries a port, WSL, a path or an error code.
+
+## Keeping the PC awake
+
+The phone question has a ticked box, "Keep this PC awake while it is plugged in". On yes, the finish
+sets the plugged-in standby timeout to never (`powercfg /change standby-timeout-ac 0`) after writing
+the value it found to `setup-state.json` (`AwakeOldMin`); the uninstaller puts it back, unless the
+person changed it since.
