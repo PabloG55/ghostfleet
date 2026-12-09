@@ -1028,7 +1028,18 @@ try {
   await openRow(tool.id);
   await until(async () => (await page()).fail, 15000);
   const po = await page();
-  is('a machine without the ui-doc route: "needs a newer ghostfleet"', 'too_old', po.fail);
+  // Red once on one leg with nothing to say but "": the page had raised no sheet in 15 s, and every
+  // step it takes to get there (the tunnel's 12 s, a record's 15, a request's 20) may outlast that.
+  // So a red here waits on to see what the page does say, and names where it was.
+  let late = '';
+  if (!po.fail) {
+    const end = await until(async () => (await page()).fail, 30000);
+    const seen = await b.evaluate(() => window.__gf.fails.slice(-3));
+    late = ` (none in 15 s; the card said "${po.card.slice(0, 120)}"; 30 s later: ${end ? (await page()).fail : 'still none'})`;
+    process.stderr.write(`toolbox: no sheet in 15 s. card "${po.card}", buttons ${JSON.stringify(po.buttons)}, sheets ${JSON.stringify(seen)}; `
+      + `console: ${consoleLines.slice(-8).join(' | ')}; toolbox: ${tool.log().slice(-400).replace(/\s+/g, ' ')}\n`);
+  }
+  is('a machine without the ui-doc route: "needs a newer ghostfleet"', 'too_old', po.fail || `none${late}`);
   is('...in §11\'s words', 'toolbox needs a newer ghostfleet before it can be reached through the relay. Update it on toolbox.', po.sheet);
   await shot('12-too-old');
   await closeSheet();

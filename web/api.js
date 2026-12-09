@@ -77,14 +77,22 @@ let bn = 0;
 const waiting = new Map();                       // id -> resolve, for every question asked of the page
 const sockets = new Map();                       // id -> BridgeSocket
 const nextId = (p) => `${p}${++bn}`;
-if (BRIDGE) BRIDGE.on((m) => {
+// The page only ever answers, so the port is listened to from the first thing this frame sends.
+// Attached up here as a statement, it ran above every declaration after it, which this client
+// keeps none of (test/helpers/pwa-check.mjs, 5b, says why).
+let listening = false;
+function post(msg) {
+  if (!listening) { listening = true; BRIDGE.on(fromPage); }
+  BRIDGE.post(msg);
+}
+function fromPage(m) {
   if (!m || typeof m !== 'object' || typeof m.id !== 'string') return;
   if (m.t === 'res' || m.t === 'answer') { const f = waiting.get(m.id); if (f) { waiting.delete(m.id); f(m); } return; }
   // Refused outright (an id or a shape the page would not take): the question is answered "no".
   if (m.t === 'refused') { const f = waiting.get(m.id); if (f) { waiting.delete(m.id); f({ ok: false, error: `refused: ${m.reason || 'by the page'}`, name: 'Error', message: 'refused' }); } return; }
   if (m.t === 'wsopen' || m.t === 'wsmsg' || m.t === 'wsclose') { const s = sockets.get(m.id); if (s) s._event(m); }
-});
-const ask = (msg) => new Promise((resolve) => { const id = nextId('q'); waiting.set(id, resolve); BRIDGE.post({ ...msg, id }); });
+}
+const ask = (msg) => new Promise((resolve) => { const id = nextId('q'); waiting.set(id, resolve); post({ ...msg, id }); });
 
 // fetch(), for a path on this frame's machine. Everything a call site can hand fetch (a string,
 // FormData, a Blob) is turned into bytes by the platform's own Request, so no caller changes.
@@ -111,7 +119,7 @@ async function bridgeFetch(url, init = {}) {
   if (signal && signal.aborted) throw aborted();
   const id = nextId('r');
   return new Promise((resolve, reject) => {
-    const onAbort = () => { waiting.delete(id); BRIDGE.post({ t: 'abort', id }); reject(aborted()); };
+    const onAbort = () => { waiting.delete(id); post({ t: 'abort', id }); reject(aborted()); };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
     waiting.set(id, (m) => {
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -121,7 +129,7 @@ async function bridgeFetch(url, init = {}) {
       const empty = m.status === 204 || m.status === 205 || m.status === 304 || req.method === 'HEAD';
       resolve(new Response(empty ? null : m.body, { status: m.status, headers: m.headers || {} }));
     });
-    BRIDGE.post({ t: 'req', id, method: req.method, path, headers, body, ...(assert ? { assert } : {}) });
+    post({ t: 'req', id, method: req.method, path, headers, body, ...(assert ? { assert } : {}) });
   });
 }
 const net = (url, init) => (BRIDGE ? bridgeFetch(url, init) : fetch(url, init));
@@ -134,25 +142,25 @@ class BridgeSocket {
     this.readyState = 0; this.binaryType = 'arraybuffer';
     this.onopen = this.onmessage = this.onclose = this.onerror = null;
     this.id = nextId('s'); sockets.set(this.id, this);
-    BRIDGE.post({ t: 'ws', id: this.id, path });
+    post({ t: 'ws', id: this.id, path });
   }
   send(data) {
     if (this.readyState !== 1) return;
     const bin = typeof data !== 'string';
     const bytes = !bin ? data : data instanceof ArrayBuffer ? data.slice(0)
       : new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
-    BRIDGE.post({ t: 'wsmsg', id: this.id, bin, data: bytes });
+    post({ t: 'wsmsg', id: this.id, bin, data: bytes });
   }
   close(code = 1000) {
     if (this.readyState >= 2) return;
     this.readyState = 2;
-    BRIDGE.post({ t: 'wsclose', id: this.id, code: Number.isInteger(code) ? code : 1000 });
+    post({ t: 'wsclose', id: this.id, code: Number.isInteger(code) ? code : 1000 });
   }
   _event(m) {
     if (m.t === 'wsopen') { this.readyState = 1; if (this.onopen) this.onopen({ type: 'open' }); return; }
     if (m.t === 'wsmsg') {
       try { if (this.onmessage) this.onmessage({ data: m.bin ? m.data : String(m.data) }); }
-      finally { BRIDGE.post({ t: 'ack', id: this.id, n: Number(m.n) || 0 }); }
+      finally { post({ t: 'ack', id: this.id, n: Number(m.n) || 0 }); }
       return;
     }
     sockets.delete(this.id);
@@ -179,7 +187,9 @@ export async function bridgeAssert(purpose) {
 }
 // "Have a challenge ready for the next destructive tap" (passkey.js prepareFresh), so the page
 // can call the authenticator inside the tap instead of after a round trip.
-export function bridgePrepare() { if (BRIDGE) BRIDGE.post({ t: 'prepare', id: nextId('p') }); }
+export function bridgePrepare() { if (BRIDGE) post({ t: 'prepare', id: nextId('p') }); }
+// In the frame the session is the page's: locking is asking it to drop the one it holds.
+function lockPage() { if (BRIDGE) post({ t: 'lock', id: nextId('l') }); }
 let bootLeft = !!BOOT.unlocked;                  // the page's "unlocked" at mount, read once
 
 const LS = {
@@ -416,8 +426,7 @@ export function setToken(t, expiresAt) { token = t || null; tokenExp = expiresAt
 export function haveToken() { return !!token && Date.now() / 1000 < tokenExp; }
 export function clearToken() {
   if (resolved) resolved.localTrust = false;
-  // In the frame the session is the page's: locking is asking it to drop the one it holds.
-  if (BRIDGE && token) BRIDGE.post({ t: 'lock', id: nextId('l') });
+  if (token) lockPage();
   token = null; tokenExp = 0; storeToken();
 }
 // A REFUSAL IS ABOUT WHAT THE REFUSED REQUEST CARRIED, and nothing else. Every 401 used to
