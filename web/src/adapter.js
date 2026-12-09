@@ -328,6 +328,15 @@ export function phoneAdapter({ lock, go, place }) {
           prepare: () => (local ? Promise.resolve() : pk.prepareFresh()),
           open: () => assertFor('phone-pair').then((a) => guard(api.openPhonePair(a))),
           status: () => guard(api.phonePairStatus()),
+          // The same sheet through the relay (docs/relay.md §3, §6.2): read when the section is
+          // drawn, so the tap already knows which code to ask for; each POST under its own
+          // purpose, so an assertion made to show the QR cannot join and the other way round.
+          relay: {
+            state: () => guard(api.relayPairState()),
+            open: () => assertFor('relay-pair').then((a) => guard(api.openRelayPair(a))),
+            status: () => guard(api.relayPairState()),
+            join: (code) => assertFor('relay-join').then((a) => guard(api.joinRelay(code, a))),
+          },
         };
       },
       hosts: {

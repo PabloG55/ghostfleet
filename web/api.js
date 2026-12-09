@@ -1488,7 +1488,10 @@ async function postPairs(path, body, extra = {}) {
   if (r.status === 401) { refused(sent); throw new AuthError('the server refused the session'); }
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
-  if (!j.ok) throw new Error(j.text || `HTTP ${r.status}`);
+  // The server's own word for what went wrong rides on the error beside its text, so a screen
+  // can put it into words in the person's language (web/ui/phonepair.jsx) instead of showing a
+  // daemon's English.
+  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', needs: j.needs || '' });
   return j;
 }
 // "Connect a phone" (fleet-serve /api/phone-pair). POST opens a one-use enrolment window and
@@ -1498,6 +1501,18 @@ export async function openPhonePair(assertion = null) {
   return postPairs('/api/phone-pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function phonePairStatus() { return get('/api/phone-pair'); }
+// The same sheet, through the relay (fleet-serve /api/relay/pair and /api/relay/join,
+// docs/relay.md §3 and §6.2). GET is what the sheet reads before the tap: whether this computer is
+// on a relay, whether the tailnet's QR can be offered beside it, and the relay window. POST opens
+// the relay's QR, and the join takes the code relay-admin printed; each on local trust or with a
+// fresh passkey assertion made for it.
+export async function relayPairState() { return get('/api/relay/pair'); }
+export async function openRelayPair(assertion = null) {
+  return postPairs('/api/relay/pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+}
+export async function joinRelay(code, assertion = null) {
+  return postPairs('/api/relay/join', { code }, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+}
 // ── connected apps (docs/CONNECT.md) ──────────────────────────────────────
 // The sign-in page an app opens (web/connect.js) and Settings' "Connected apps". The page
 // answers for the server that served it and nothing else: a browser whose own copy of this app

@@ -78,6 +78,7 @@ import * as RS from '../lib/relay/state.mjs';
 import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
 import { defaultBackend as noiseBackend } from '../lib/relay/noise.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
+import { parseJoinCode, DEFAULT_CLIENT_ORIGIN } from '../lib/relay/join-code.mjs';
 import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';
 
 const HOME = os.homedir();
@@ -4425,35 +4426,89 @@ async function api(req, res, url, ip) {
       qr: qrMatrix(link).map(row => row.map(d => (d ? '1' : '0')).join('')) });
   }
 
-  // ── the relay's QR, for the desktop client (RELAY, below) ──────────────────
-  // The answer carries a live pairing code, which makes a LASTING device. So the same gate as
-  // the one that opens an enrolment code: this computer's own client on local trust, or an
-  // enrolled device that has just passed its passkey again WITH user verification. Never a
-  // session token alone, which would let a stolen session outlive itself, and never a paired
-  // machine, whoever it says it acts for. On Windows the PC's browser is not local trust (the
-  // daemon runs in WSL), and the passkey is how it gets here.
-  if (p === '/api/relay/pair') {
+  // ── the relay's QR, and joining one, for the desktop client (RELAY, below) ───
+  // Both answers make something LASTING: the QR's code a device, and a join this machine's
+  // place on a relay, through which every phone it pairs will reach it. So both take the gate
+  // that opens an enrolment code: this computer's own client on local trust, or an enrolled
+  // device that has just passed its passkey again WITH user verification, for THIS purpose (an
+  // assertion made to show the QR does not join, and the other way round). Never a session token
+  // alone, which would let a stolen session outlive itself, and never a paired machine, whoever
+  // it says it acts for. On Windows the PC's browser is not local trust (the daemon runs in
+  // WSL), and the passkey is how it gets here. The tunnel reaches neither (relayRefused).
+  //   The refusal is a 428, not a 401: the session is good, and the app must not lock over this.
+  const relayGate = (purpose, verb, needs) => {
+    if (req.localTrust) return '';
+    const a = headerAssertion(req, c);
+    const why = !a ? `${needs} needs a fresh passkey assertion in X-Fleet-Assertion`
+      : a.error ? a.error
+      : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
+      : a.purpose !== purpose ? 'that assertion was made for something else' : '';
+    if (why) {
+      auditAppend({ ts: now(), client: req.client.id, ip, verb, subject: '-', result: 'refused', output: why });
+      send(res, 428, { ok: false, needs: 'passkey', text: why });
+    }
+    return why;
+  };
+  if (p === '/api/relay/join') {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot put this one on a relay' });
+    if (relayGate('relay-join', 'relay_join', 'joining a relay')) return;
+    const by = req.localTrust ? null : req.client.id;
+    const confirmed = by ? 'passkey:relay-join' : 'local';
+    // Leaving is a terminal step for now (relay leave), so a second join is refused rather than
+    // taken as "move this machine": that would drop every paired phone without a word.
+    let cur = null;
+    try { cur = RS.readRelay(RELAY_DIR); } catch {}
+    const jc = cur ? null : parseJoinCode(body.code);
+    const pages = jc && !jc.why ? relayPages(c) : [];
+    const refused = cur ? { status: 409, why: 'joined', text: `this machine is already on ${cur.url} as '${cur.label || cur.machine}'` }
+      : jc.why ? { status: 400, why: jc.why, text: jc.error }
+      : !pages.includes(jc.client) ? { status: 400, why: 'elsewhere', subject: jc.client,
+          text: `this join code names ${jc.client} as the page phones would open, and a join from the app takes only ${pages.join(' or ')} — a page of your own goes in relay_client_origins in ${CONFIG}, or join from the terminal (docs/relay.md §9)` }
+      : null;
+    if (refused) {
+      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: refused.subject || '-', result: 'refused', confirmed, output: refused.text });
+      return send(res, refused.status, { ok: false, why: refused.why, text: refused.text });
+    }
+    let j;
+    try { j = await relayJoin(jc); }
+    catch (e) {
+      const why = e.why || 'offline';
+      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: '-', result: 'failed', confirmed, output: e.message });
+      // 502 when the relay never answered; 409 when it, or this machine, said no.
+      return send(res, why === 'offline' ? 502 : why === 'client' || why === 'url' ? 400 : 409, { ok: false, why, text: e.message });
+    }
+    auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: j.machine, result: 'ran', confirmed,
+                  output: `'${req.client.id}' joined ${j.url} as '${j.label}' from Connect a phone; phones will open ${j.client}` });
+    return send(res, 200, { ok: true, name: j.label || '', machine: j.machine });
+  }
+  if (p === '/api/relay/pair') {
     if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot pair a phone to this one' });
     const by = req.localTrust ? null : req.client.id;
-    if (by) {
-      // 428 and not 401: the session is good, and the app must not lock over this.
-      const a = headerAssertion(req, c);
-      const why = !a ? 'pairing a phone needs a fresh passkey assertion in X-Fleet-Assertion'
-        : a.error ? a.error
-        : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
-        : a.purpose !== 'relay-pair' ? 'that assertion was made for something else' : '';
-      if (why) {
-        auditAppend({ ts: now(), client: by, ip, verb: 'relay_pair_open', subject: '-', result: 'refused', output: why });
-        return send(res, 428, { ok: false, needs: 'passkey', text: why });
-      }
+    // What Connect a phone reads when it opens, before the tap that may ask for a passkey: whether
+    // this machine is on a relay (the sheet offers to join it if not), whether the tailnet route
+    // can be offered beside it, and the window, to whoever may know of it (local trust any, a
+    // device only the one it opened). Nothing here can pair anything: the code is never kept.
+    if (req.method === 'GET') {
+      let r = null;
+      try { r = relayState(); } catch {}
+      const mine = (x) => x && (!by || x.by === by);
+      const w = r?.pair && r.pair.exp > now() && (r.pair.fails || 0) < RS.PAIR_FAILS && mine(r.pair) ? r.pair : null;
+      const u = mine(r?.pair_used) ? r.pair_used : null, ud = u && r.devices.find((d) => d.id === u.device);
+      return send(res, 200, { ok: true, joined: !!r, name: r?.label || '', tailnet: !phoneAt(c).missing,
+        // A phone that has the code and is still making its passkey has spent the window, and
+        // the sheet keeps waiting for it rather than calling the code replaced.
+        window: w ? { id: w.wid, left: w.exp - now() } : ud?.pending ? { id: u.wid, left: 0, pending: true } : null,
+        used: ud && !ud.pending ? u.wid : null });
     }
-    const w = relayOpenPair(typeof body.name === 'string' ? body.name : '');
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+    if (relayGate('relay-pair', 'relay_pair_open', 'pairing a phone')) return;
+    const w = relayOpenPair(typeof body.name === 'string' ? body.name : '', by || '');
     if (w.error) return send(res, 409, { ok: false, text: w.error });
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_pair_open', subject: w.wid, result: 'ran',
                   confirmed: by ? 'passkey:relay-pair' : 'local', output: `'${req.client.id}' opened a relay pairing window` });
-    // The QR as /api/phone-pair gives it: rows of '1' and '0', drawn by whatever shows it (the
-    // desktop sheet is phase 2b). A link too long for one says so instead of failing the window.
+    // The QR as /api/phone-pair gives it: rows of '1' and '0', drawn by whatever shows it (Connect
+    // a phone, web/ui/phonepair.jsx). A link too long for one says so instead of failing the window.
     let qr = null, no_qr = '';
     try { qr = qrMatrix(w.link).map(row => row.map(d => (d ? '1' : '0')).join('')); } catch (e) { no_qr = e.message; }
     return send(res, 200, { ok: true, link: w.link, expires_at: w.exp, left: w.exp - now(), id: w.wid, ...(qr ? { qr } : { no_qr }) });
@@ -6182,12 +6237,14 @@ function relayHeaderRefused(req) {
 
 // The pairing window: five minutes, one phone, five wrong tries (relay.md §6.2). The code itself
 // goes into the link and is not kept; only the key it makes is.
-function relayOpenPair(name = '') {
+// `by` is the device that opened it from Connect a phone ('' for local trust and the terminal), so
+// GET /api/relay/pair tells only that device about it, as /api/phone-pair does.
+function relayOpenPair(name = '', by = '') {
   const code = RS.newPairCode(), wid = rand(9), exp = now() + RS.PAIR_TTL;
   const r = relayUpdate((cur) => {
-    if (!cur) return { value: { error: 'this machine has not joined a relay — fleet-serve relay join <url> <invite> --client https://<client-host>' } };
+    if (!cur) return { value: { error: 'this machine has not joined a relay — fleet-serve relay join <join-code>' } };
     if (!cur.identity) return { value: { error: `${RELAY_JSON} has no identity — run fleet-serve relay rotate --identity` } };
-    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid };
+    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid, by };
     return { write: cur, value: cur };
   });
   if (r.error) return r;
@@ -6265,6 +6322,8 @@ function relayHooks(server) {
         if (cur.devices.some((d) => d.pub === tun.pub)) { cur.pair = null; return { write: cur, value: null }; }
         const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true };
         cur.devices.push(d); cur.pair = null;
+        // Which window this phone spent, for the sheet that showed its QR (GET /api/relay/pair).
+        cur.pair_used = { wid: w.wid, by: w.by || '', device: id };
         return { write: cur, value: d };
       });
       if (!dev) return { reply: { t: 'bye', reason: 'pair_closed' }, close: true };
@@ -6384,9 +6443,63 @@ function relaySweepPending() {
   for (const d of r?.devices || []) if (d.pending) relayUndoPair(d.id);
 }
 
+// ── joining: the CLI's and Connect a phone's (POST /api/relay/join) ─────────
+// What a join can fail on, as a word the app turns into a sentence (web/ui/phonepair.jsx) and a
+// text the terminal prints as it is.
+class RelayJoinError extends Error { constructor(why, text) { super(text); this.why = why; } }
+// THE PAGE A CODE PASTED INTO THE APP MAY NAME (docs/relay.md §9). A join code is opaque, and the
+// page in it is what every phone paired from this machine's relay QR will open, and that page is
+// handed the phone's key to this machine. The relay URL is not the risk: the official page's CSP
+// reaches only our relays, and a relay carries ciphertext. The page is. Before the app could join,
+// naming a page took a terminal and three visible URLs; a paste is one opaque string from whoever
+// says "paste the code you were given". So the app's join takes the official page, or one the
+// owner listed on THIS machine under `relay_client_origins` in serve.json (a self-hosted page),
+// and refuses anything else before the relay is asked. The terminal's join takes any page: the
+// one typing it is the one self-hosting, and it prints the page it joined.
+function relayPages(c) {
+  const listed = Array.isArray(c && c.relay_client_origins) ? c.relay_client_origins : [];
+  return [DEFAULT_CLIENT_ORIGIN, ...listed.map((o) => RS.checkClientOrigin(o)).filter((o) => !o.error).map((o) => o.value)];
+}
+// One join at a time in this process. Two taps on Join (or a paste and a retry) would otherwise
+// both read "not joined", both sign in, and the second relay.json would overwrite the first. The
+// check is made again under relay.json's lock just before the write, for the CLI running beside
+// the daemon: the loser's enrolment at the relay is then left unused, and it says so.
+let relayJoining = false;
+async function relayJoin({ url: url0, invite, client }) {
+  if (relayJoining) throw new RelayJoinError('busy', 'this machine is already joining a relay');
+  relayJoining = true;
+  try {
+    let cur;
+    try { cur = RS.readRelay(RELAY_DIR); } catch (e) { throw new RelayJoinError('broken', e.message); }
+    if (cur) throw new RelayJoinError('joined', `already joined to ${cur.url} as ${cur.label || cur.machine} — fleet-serve relay leave first`);
+    const co = RS.checkClientOrigin(client);
+    if (co.error) throw new RelayJoinError('client', co.error);
+    let url;
+    try { url = normalizeRelayUrl(url0); } catch (e) { throw new RelayJoinError('url', e.message); }
+    const keys = RS.ensureKeys(RELAY_DIR);
+    let s;
+    try { s = await relaySignIn({ url, kind: 'join', invite, linkKey: keys.link }); }
+    catch (e) {
+      // The relay answered and said no (e.reason is its word), or it never answered at all. Only
+      // the second is this computer's network; an invite the relay will not take is never that.
+      if (e.reason === 'invite' || e.reason === 'refused') throw new RelayJoinError('used', `the relay refused that invite (${e.message}) — it is single use and good for 24 hours; ask for a new one`);
+      if (e.reason) throw new RelayJoinError('refused', `${url} refused to let this machine join (${e.message}) — ask for a new invite`);
+      throw new RelayJoinError('offline', `could not join ${url}: ${e.message}`);
+    }
+    try { s.ws.close(1000, 'joined'); } catch {}
+    const backend = await noiseBackend();
+    const identity = b64u((await backend.keyPairFromPrivate(keys.noise)).pub);
+    const raced = relayUpdate((now0) => now0 ? { value: now0 }
+      : { write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null }, value: null });
+    if (raced) throw new RelayJoinError('joined', `joined ${raced.url} from somewhere else while this join ran; the relay's new entry for this machine (${s.machine}) goes unused`);
+    return { url, machine: s.machine, label: s.label, client: co.value };
+  } finally { relayJoining = false; }
+}
+
 // ── fleet-serve relay … ─────────────────────────────────────────────────────
 const RELAY_USAGE = `fleet-serve relay — reach this machine from anywhere, through a relay (docs/relay.md)
 
+  fleet-serve relay join <join-code>                       the one code relay-admin prints
   fleet-serve relay join <relay-url> <invite> --client https://<client-host>
   fleet-serve relay pair [--name <shown on the phone>] [--qr]   a five-minute, one-phone pairing QR and link
   fleet-serve relay status                                the link, the devices, an open window
@@ -6408,29 +6521,35 @@ async function relayCli(argv) {
   if (!sub || sub === 'help' || sub === '-h' || sub === '--help') { say(RELAY_USAGE); return; }
 
   if (sub === 'join') {
-    const url0 = argv[2], invite = argv[3], client = flag('--client');
-    if (!url0 || !invite || url0.startsWith('-') || invite.startsWith('-')) return fail(`join needs a relay URL and an invite\n\n${RELAY_USAGE}`, 2);
-    if (r) return fail(`already joined to ${r.url} as ${r.label || r.machine} — fleet-serve relay leave first`);
-    if (!client) return fail('join needs --client https://<client-host>: the page the phone opens, and the host its passkey is made for', 2);
-    const co = RS.checkClientOrigin(client);
-    if (co.error) return fail(co.error, 2);
-    let url;
-    try { url = normalizeRelayUrl(url0); } catch (e) { return fail(e.message, 2); }
-    const keys = RS.ensureKeys(RELAY_DIR);
-    let s;
-    try { s = await relaySignIn({ url, kind: 'join', invite, linkKey: keys.link }); }
-    catch (e) { return fail(e.reason === 'invite' || e.reason === 'refused' ? `the relay refused that invite (${e.message}) — it is single use and good for 24 hours; ask for a new one` : `could not join ${url}: ${e.message}`); }
-    try { s.ws.close(1000, 'joined'); } catch {}
-    const backend = await noiseBackend();
-    const identity = b64u((await backend.keyPairFromPrivate(keys.noise)).pub);
-    relayUpdate(() => ({ write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null }, value: null }));
-    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: s.machine, result: 'ran', output: `joined ${url} as '${s.label}'` });
-    say(`joined ${url} as '${s.label || s.machine}' (machine ${s.machine}).`);
+    // Two forms: the three parts, or the one join code relay-admin prints that carries them
+    // (lib/relay/join-code.mjs). A code is one argument with no --client beside it: it already
+    // names the page, and a second answer to "which page" would have to lose to one of them.
+    const a2 = argv[2], a3 = argv[3], client = flag('--client');
+    const oneCode = a2 && !a2.startsWith('-') && (!a3 || a3.startsWith('-'));
+    let want;
+    if (oneCode) {
+      if (client) return fail('a join code already names the page the phone opens: give it alone, without --client', 2);
+      const jc = parseJoinCode(a2);
+      if (jc.why) return fail(jc.error, 2);
+      want = jc;
+    } else {
+      if (!a2 || !a3 || a2.startsWith('-') || a3.startsWith('-')) return fail(`join needs a join code, or a relay URL and an invite\n\n${RELAY_USAGE}`, 2);
+      if (!client) return fail('join needs --client https://<client-host>: the page the phone opens, and the host its passkey is made for', 2);
+      want = { url: a2, invite: a3, client };
+    }
+    let j;
+    try { j = await relayJoin(want); }
+    catch (e) { return fail(e.message, e.why === 'client' || e.why === 'url' ? 2 : 1); }
+    auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: j.machine, result: 'ran', output: `joined ${j.url} as '${j.label}'; phones will open ${j.client}` });
+    say(`joined ${j.url} as '${j.label || j.machine}' (machine ${j.machine}).`);
+    // The page, said every time: it is what each phone paired from here opens, and hands its key to.
+    say(`Phones paired from it will open ${j.client}${j.client === DEFAULT_CLIENT_ORIGIN ? ', the official page.'
+      : `. That is not the official page (${DEFAULT_CLIENT_ORIGIN}): every phone paired from this machine trusts it with its key.`}`);
     say('A running fleet-serve connects within a few seconds. Next: fleet-serve relay pair');
     return;
   }
   if (!r && !(sub === 'leave' && argv.includes('--force')))
-    return fail(`this machine has not joined a relay${sub === 'leave' ? ` (or ${RELAY_JSON} is unreadable: --force removes what is there)` : ''} — fleet-serve relay join <relay-url> <invite> --client https://<client-host>`);
+    return fail(`this machine has not joined a relay${sub === 'leave' ? ` (or ${RELAY_JSON} is unreadable: --force removes what is there)` : ''} — fleet-serve relay join <join-code>, the code relay-admin prints`);
 
   if (sub === 'pair') {
     const w = relayOpenPair(flag('--name') || '');

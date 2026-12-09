@@ -1,6 +1,7 @@
 // web/ui/lang.js — which language the page shows, for every app built on web/ui.
 //
-// The person's saved choice (localStorage), and before that the browser's. Everything on screen
+// The person's saved choice (localStorage), and before that the relay page's around a frame, and
+// before that the browser's. Everything on screen
 // reads it through t(), so switching re-renders the app: each app keys its tree on useLang().
 // An app that also keeps the choice somewhere else (the team app saves it on the account) does
 // that through its adapter's `saveLang`; this file only owns the page's copy.
@@ -9,7 +10,11 @@ import { setLangSource, pickLang, normLang } from './i18n.js';
 
 const KEY = 'gfw.lang';
 const saved = () => { try { return normLang(localStorage.getItem(KEY)); } catch { return null; } };
-let cur = saved() || pickLang(typeof navigator !== 'undefined' ? navigator.language : '');
+// Inside the relay's frame, the language the page around it speaks (web/relay/public/frame.js boot),
+// so the phone never shows a page in one language holding a client in the other. A choice saved in
+// this machine's settings still comes first: that one the person made, and the page's is a guess.
+const framed = () => { try { return normLang(globalThis.gfBridge?.boot?.lang); } catch { return null; } };
+let cur = saved() || framed() || pickLang(typeof navigator !== 'undefined' ? navigator.language : '');
 setLangSource(() => cur);
 if (typeof document !== 'undefined') document.documentElement.lang = cur;
 

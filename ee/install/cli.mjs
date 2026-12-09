@@ -166,9 +166,12 @@ async function run(argv, io) {
   }
   if (problems.length || (invite && !invite.ok)) return 1;
   if (answers.relay) {
+    // --url, so relay-admin prints the join code as well as the invite (lib/relay/join-code.mjs):
+    // the relay's URL is the one thing in the code it cannot know on its own.
     out(`\nThe relay is at https://${answers.domain}/relay. A machine joins it with a one-use invite:`);
-    out(`    ${relayAdminCommand('invite --label <name>')}`);
-    out(`and then, on that machine:  fleet-serve relay join https://${answers.domain}/relay <invite> --client <client origin>`);
+    out(`    ${relayAdminCommand(`invite --label <name> --url https://${answers.domain}/relay`)}`);
+    out('It prints a join code: on that machine, paste it in ghostfleet under Connect a phone, or run');
+    out(`fleet-serve relay join <join code>  (or: fleet-serve relay join https://${answers.domain}/relay <invite> --client <client origin>)`);
   }
   out(`\nDone. Ghosts for a company is at https://${answers.domain}/`);
   return 0;

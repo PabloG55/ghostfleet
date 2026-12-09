@@ -46,7 +46,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `reviews.jsx`, `stacks.jsx`, `search.jsx`, `automations.jsx` | recorded runs and their verdicts, several sessions at once, finding a project or a session, and automations |
 | `phone-screen.jsx`, `phone-places.js` | the frame those screens share, and their names for the back link |
 | `views.jsx` | Activity and Settings |
-| `phonepair.jsx` | Settings' Connect a phone: the sheet with the QR, the code and the time left (an adapter with `phonePair`) |
+| `phonepair.jsx` | Settings' Connect a phone: the sheet with the QR, the code and the time left, over the tailnet or the relay, and the join-code field that puts the computer on a relay (an adapter with `phonePair`, its `relay` half included) |
 | `gate.jsx` | the card in front of the app: the team's sign-in and the phone's passkey lock look like one product |
 | `select.jsx` | the app's own select and popover. No screen draws a native `<select>`: phone-check counts them on every page at both widths, and the team's `select.test.mjs` reads the source and the built bundle |
 | `i18n.js`, `lang.js`, `words/` | the words in English and Spanish, `t()`, and which one the page shows |

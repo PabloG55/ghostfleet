@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // ee/relay/admin.mjs — relay-admin: who may link to this relay (docs/relay.md §5.1, §13).
 //
-//   invite --label <name> [--ttl <hours>]   print a one-use invite for `fleet-serve relay join`
+//   invite --label <name> [--ttl <hours>] [--url <relay URL>] [--client <origin>]
+//                                           print a one-use invite for `fleet-serve relay join`,
+//                                           and the join code that carries it (below)
 //   list                                    the machines, and the invites not yet used
 //   disable <machine> | enable <machine>    refuse a machine's link, or allow it again
 //   remove <machine>                        forget a machine; it must be invited again
@@ -11,6 +13,12 @@
 // The data directory is --data, else GFR_DATA, else the installed one. A machine is named by
 // its id or by a label that only it has.
 //
+// THE JOIN CODE (lib/relay/join-code.mjs) is the invite with the relay's URL and the phone page's
+// origin beside it, as one string a person pastes into Connect a phone on their machine. The URL
+// is --url, else GFR_URL: the one the relay signs machines in at, so a code always names the relay
+// that made its invite. The origin is --client, else GFR_CLIENT, else the published bootstrap.
+// Without a URL there is no code, and the invite is printed as before.
+//
 // AN INVITE IS PRINTED ONCE AND STORED AS ITS HASH. Whoever holds the code can enrol one
 // machine within 24 hours, and a copy of the relay's files cannot (§5.1). The running relay
 // reads every change here within a second: a disabled or removed machine's live link is cut
@@ -19,10 +27,11 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as S from './store.mjs';
 import { LIMITS, CAPS } from './server.mjs';
+import { joinCode, DEFAULT_CLIENT_ORIGIN } from '../../lib/relay/join-code.mjs';
 
 export const DEFAULT_DATA = '/var/lib/ghostfleet/relay';
 const USAGE = `usage: relay-admin [--data <dir>] <command>
-  invite --label <name> [--ttl <hours>]
+  invite --label <name> [--ttl <hours>] [--url <relay URL>] [--client <origin>]
   list
   disable <machine>
   enable <machine>
@@ -55,20 +64,38 @@ export function run(argv, { env = process.env, out = (s) => process.stdout.write
   if (cmd === 'invite') {
     const label = flag('--label');
     const ttlH = flag('--ttl');
+    const url = flag('--url') || env.GFR_URL || '';
+    const client = flag('--client') || env.GFR_CLIENT || DEFAULT_CLIENT_ORIGIN;
     if (!label || !label.trim()) throw new Error('invite needs --label <name>: the name the machine is listed under');
     if (label.length > 64) throw new Error('a label is at most 64 characters');
     const ttl = ttlH === undefined ? S.INVITE_TTL : Number(ttlH) * 3600 * 1000;
     if (!(ttl > 0 && ttl <= S.INVITE_TTL)) throw new Error('--ttl is a number of hours, at most 24');
     if (rest.length) throw new Error(`unexpected: ${rest.join(' ')}`);
     const code = S.newInviteCode();
+    // Made before the invite is stored, so a URL or an origin that does not parse leaves no
+    // invite behind that nobody was shown a way to use.
+    const join = url ? joinCode({ url, invite: code, client }) : '';
     S.updateDb(dir, (db) => {
       // Used and expired invites are kept a day for `list`, then dropped.
       db.invites = db.invites.filter((i) => Date.parse(i.expires) + 24 * 3600 * 1000 > now());
       db.invites.push({ hash: S.inviteHash(code), label: label.trim(), created: new Date(now()).toISOString(), expires: new Date(now() + ttl).toISOString() });
     });
     log().write('admin', { verb: 'invite', label: label.trim() });
+    const hours = Math.round(ttl / 3600000);
+    // The invite stays the first line: scripts read it there.
     out(code);
-    out(`One machine may join with it, within ${Math.round(ttl / 3600000)} hours:  fleet-serve relay join <relay URL> ${code} --client <client origin>`);
+    if (!join) {
+      out(`One machine may join with it, within ${hours} hours:  fleet-serve relay join <relay URL> ${code} --client <client origin>`);
+      out('No join code: give --url https://<host>/relay (or set GFR_URL) to print one.');
+      return 0;
+    }
+    out('');
+    out(`Join code (one machine, within ${hours} hours):`);
+    out('');
+    out(`    ${join}`);
+    out('');
+    out('On that machine, open ghostfleet, choose Connect a phone, then Use it from anywhere, and paste it.');
+    out(`Or in its terminal:  fleet-serve relay join ${join}`);
     return 0;
   }
   if (cmd === 'list') {
