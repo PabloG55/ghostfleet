@@ -27,7 +27,8 @@ import { Activity, Settings } from './views.jsx';
 import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
-import { ModeChooser, useUiMode, resetUiMode } from './mode.jsx';
+import { ModeChooser, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
+import { skipsChooser, awaitsProjects } from './mode-skip.js';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
@@ -140,6 +141,18 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
   const ui = useUiMode(fleet);
   useEffect(() => () => resetUiMode(), []);
+  // A new install (no projects) goes straight to Ghosts, with no question (mode.jsx skipsChooser).
+  // The chooser still comes if the choice cannot be kept, or if the list never arrives.
+  const [skipFailed, setSkipFailed] = useState(false);
+  const [waited, setWaited] = useState(false);
+  const unasked = ui.state === 'ready' && ui.mode === null;
+  const skip = unasked && !skipFailed && skipsChooser(projects);
+  useEffect(() => { if (skip) chooseMode(fleet, 'ghosts').catch(() => setSkipFailed(true)); }, [skip]);
+  useEffect(() => {
+    if (!unasked || !awaitsProjects(projects)) return;
+    const h = setTimeout(() => setWaited(true), 4000);
+    return () => clearTimeout(h);
+  }, [unasked, awaitsProjects(projects)]);
   const only = ui.mode === 'ghosts';
   const ownKept = extra?.keep || [];
   const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
@@ -178,6 +191,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
   // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
   // first question a new install asks, as over every page after it.
+  if (ui.mode === null && (skip || (!waited && awaitsProjects(projects)))) return <div class="auth" aria-busy="true" />;
   if (ui.mode === null) return <><ModeChooser name={name} sub={sub} fleet={fleet} /><ClaudeSigninHost /></>;
   const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;

@@ -24,8 +24,8 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
     };
     const boot = async () => {
       await b.call('Page.navigate', {url:server.base+'/'});
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(n => /without a passkey/i.test(n.textContent)));
-      await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(n => /without a passkey/i.test(n.textContent)).click());
+      await until(() => [...document.querySelectorAll('.auth-card button')].some(n => /without it/i.test(n.textContent)));
+      await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(n => /without it/i.test(n.textContent)).click());
       await until(() => !!document.querySelector('.main'));
       // Exercise the shipped app; only its adapter data and terminal transport are stand-ins.
       await b.evaluate(() => {

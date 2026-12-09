@@ -41,6 +41,9 @@ import { sendScroll } from './send-scroll.mjs';
 import { chatSend } from './chat-send.mjs';
 import { chatAttach } from './chat-attach.mjs';
 import { voiceNote } from './voice-note.mjs';
+import en from '../../web/ui/words/en.js';
+import es from '../../web/ui/words/es.js';
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');   // the words table's own text, as a pattern
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -111,6 +114,8 @@ async function open(w, h) {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: STUBS });
+  // The words table's own text, for the checks that run inside the page (a regexp source / a label).
+  await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__W = ${JSON.stringify({ bypass: esc(en['lock.bypass']), esBypass: es['lock.bypass'] })};` });
 }
 const until = async (fn, ...a) => {
   for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); }
@@ -144,13 +149,13 @@ try {
     is('...and nothing else on that line: not the status, not why', served.replace(/\/$/, ''), (await texts('.gate-notes .gate-origin')).join(' | '));
     is('...and not claiming demo data', false, /Demo data/.test(notes));
     const btns = (await texts('.auth-card button')).join(' | ');
-    is('it does NOT offer the fixture bypass', false, /without a passkey/i.test(btns));
-    is('...nor "look again", which is for fixtures', false, /Look for the server again/.test(btns));
+    is('it does NOT offer the fixture bypass', false, new RegExp(esc(en['lock.bypass']), 'i').test(btns));
+    is('...nor "look again", which is for fixtures', false, new RegExp(esc(en['lock.lookAgain'])).test(btns));
     const passkeys = await b.evaluate(() => typeof PublicKeyCredential !== 'undefined');
     if (passkeys) {
       is('it offers to enrol, with the code field', true, !!(await until(() => !!document.querySelector('.auth-card input[autocomplete="one-time-code"]'))));
-      is('...and not a bare "register a passkey"', false, /Register a passkey/.test(btns));
-      is('...saying what the window is', true, !!(await until(() => /enrolment window|one-time code/i.test(document.querySelector('.auth-card .stack p')?.textContent || ''))));
+      is('...and not a bare "register a passkey"', false, new RegExp(esc(en['lock.register'])).test(btns));
+      is('...saying what the window is', true, !!(await until(() => /one-time code/i.test(document.querySelector('.auth-card .stack p')?.textContent || ''))));
     }
     is('no page error', '', errors.join(' | '));
   } else {
@@ -159,8 +164,8 @@ try {
     await b.call('Page.navigate', { url: srv.base + '/' });
 
     if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly) {
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-      await clickText('.auth-card button', 'without a passkey');
+      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+      await clickText('.auth-card button', esc(en['lock.bypass']));
       if (fitOnly) {
         await until(() => !!document.querySelector('.app'));
         await phoneFit({ b, is, shots: process.env.PHONE_FIT_SHOTS || '' });
@@ -186,10 +191,10 @@ try {
     } else {
     // ── the lock, in fixture mode ──────────────────────────────────────────────
     is('the lock is drawn', true, !!(await until(() => !!document.querySelector('.auth-card'))));
-    const bypass = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    const bypass = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
     is('...and once the probe answers, demo data offers the way past it', true, !!bypass);
     const lockBtns = (await texts('.auth-card button')).join(' | ');
-    is('...and to look for the server again', true, /Look for the server again/.test(lockBtns));
+    is('...and to look for the server again', true, new RegExp(esc(en['lock.lookAgain'])).test(lockBtns));
     is('...and says the data is not real', true, (await texts('.gate-notes p')).some(x => /Demo data/.test(x)));
     is('...and asks for no enrolment code', 0, await b.evaluate(() => document.querySelectorAll('.auth-card input[autocomplete="one-time-code"]').length));
     // The product's name, as the team app draws it: lowercase, in the pixel face.
@@ -198,17 +203,17 @@ try {
     is('...in the pixel face', true, /Silkscreen/i.test(brand?.f || ''));
     is('...which is loaded, not a fallback', true, await b.evaluate(async () => { await document.fonts.ready; return document.fonts.check('16px Silkscreen'); }));
     // "Which server?" opens the connection picker on the lock itself — web/ui's, not a native one.
-    await clickText('.auth-card .link-btn', 'Which server');
+    await clickText('.auth-card .link-btn', en['lock.where'].replace(/\?$/, ''));
     is('the lock can say which server', true, !!(await until(() => !!document.querySelector('.auth-card [role=combobox]'))));
     is('...with no native <select> on the lock', 0, await b.evaluate(() => document.querySelectorAll('select').length));
     // The language toggle redraws the lock in Spanish, and back.
     await clickText('.auth-card .lang-toggle button', '^es$');
-    is('the lock speaks Spanish', true, !!(await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /Seguir sin llave de acceso/.test(x.textContent)))));
+    is('the lock speaks Spanish', true, !!(await until(() => [...document.querySelectorAll('.auth-card button')].some(x => x.textContent.trim() === __W.esBypass))));
     await clickText('.auth-card .lang-toggle button', '^en$');
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
 
     const histBefore = await b.evaluate(() => history.length);
-    await clickText('.auth-card button', 'without a passkey');
+    await clickText('.auth-card button', esc(en['lock.bypass']));
     is('past the lock is the app', true, !!(await until(() => !!document.querySelector('.app'))));
     // A login lands on the main page, and REPLACES the entry: one pushed while the lock was what
     // was painted is previewed AS the lock by iOS's back swipe.
@@ -443,8 +448,8 @@ try {
       await b.call('Page.navigate', { url: 'about:blank' });
       await until(() => location.href === 'about:blank');
       await b.call('Page.navigate', { url: srv.base + '/' });
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-      await clickText('.auth-card button', 'without a passkey');
+      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+      await clickText('.auth-card button', esc(en['lock.bypass']));
       await until(() => !!document.querySelector('.topbar .icon-btn'));
       await sleep(600);
     };
@@ -749,8 +754,8 @@ try {
       localStorage.setItem('gfw.drafts', JSON.stringify(o));
       location.reload();
     });
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-    await clickText('.auth-card button', 'without a passkey');
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+    await clickText('.auth-card button', esc(en['lock.bypass']));
     await until(() => !!document.querySelector('.app'));
     is('...and after a reload', 'half a sentence', await boxOf('#/p/acme-api/s/master'));
     is('...saying how many of its files the reload dropped', '2 files attached to this draft did not survive the reload. Attach them again. OK',
@@ -768,8 +773,8 @@ try {
     await b.evaluate(() => { location.hash = '#/p/acme-web'; });
     await sleep(400);
     await b.evaluate(() => location.reload());
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-    await clickText('.auth-card button', 'without a passkey');
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+    await clickText('.auth-card button', esc(en['lock.bypass']));
     await until(() => !!document.querySelector('.app'));
     await sleep(600);
     is('...and lands where it was', '#/p/acme-web', await b.evaluate(() => location.hash));
@@ -783,9 +788,9 @@ try {
     // is one frame, so the change is made from inside the page, in the task that sees the app appear;
     // polled from here across a round trip, it lands after the listener and passes on broken code.
     await b.evaluate(() => { location.hash = '#/'; location.reload(); });
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
     await b.evaluate(() => new Promise((ok) => {
-      [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent)).click();
+      [...document.querySelectorAll('.auth-card button')].find(x => new RegExp(__W.bypass, 'i').test(x.textContent)).click();
       const t0 = Date.now();
       const tick = () => {
         if (document.querySelector('.app')) { location.hash = '#/queue'; ok(true); }
@@ -804,8 +809,8 @@ try {
     // only "0". So a count that is not 2 carries which waits ran out and what the page held then.
     for (const mode of ['online', 'offline']) {
       await b.evaluate((m) => { localStorage.setItem('gf.fixture.paired', m); location.hash = '#/'; location.reload(); }, mode);
-      const locked = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-      await clickText('.auth-card button', 'without a passkey');
+      const locked = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+      await clickText('.auth-card button', esc(en['lock.bypass']));
       const drawn = await until(() => !!document.querySelector('.app'));
       await b.evaluate(() => document.querySelector('.topbar .icon-btn')?.click());
       await until(() => document.querySelectorAll('.side.open .side-host').length > 1);
@@ -844,10 +849,10 @@ try {
     await b.call('Page.navigate', { url: 'about:blank' });
     await until(() => location.href === 'about:blank');
     await b.call('Page.navigate', { url: srv.base + '/#/p/acme-api/s/api-fix' });
-    const coldLock = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
+    const coldLock = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
     is('390 session, opened cold from its link: a page of its own, come up locked', 'yes yes',
        `${await b.evaluate(() => (window.__warm ? 'no' : 'yes'))} ${coldLock ? 'yes' : 'no'}`);
-    await clickText('.auth-card button', 'without a passkey');
+    await clickText('.auth-card button', esc(en['lock.bypass']));
     await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.composer'));
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await sleep(300);
@@ -910,8 +915,8 @@ try {
       await b.evaluate(() => { sessionStorage.setItem('gf.test.hold', '2000'); location.hash = '#/'; });
       await sleep(200);
       await b.evaluate(() => location.reload());
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-      await clickText('.auth-card button', 'without a passkey');
+      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+      await clickText('.auth-card button', esc(en['lock.bypass']));
       await until(() => !!document.querySelector('.app .main .page'));
       for (const [name, hash, dataSel, cold] of WAITS) {
         if (!cold) {
@@ -983,8 +988,8 @@ try {
           sessionStorage.setItem('gf.test.holdgrid', '1500'); location.hash = x; }, [`#/p/acme-api/s/${s}`, fx]);
         await sleep(200);
         await b.evaluate(() => location.reload());
-        await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-        await clickText('.auth-card button', 'without a passkey');
+        await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+        await clickText('.auth-card button', esc(en['lock.bypass']));
         await until(() => !!document.querySelector('.main .sess-head'));
         await sleep(700);
         const headNow = () => b.evaluate(() => {
@@ -1068,7 +1073,7 @@ try {
         await sleep(200);
         await b.evaluate(() => location.reload());
         await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
-        await clickText('.auth-card button', 'without a passkey|sin llave');
+        await clickText('.auth-card button', `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
         await mustUntil(`the top bar after the reload (${lang}, ${fx})`, () => !!document.querySelector('.topbar .brand'));
         await sleep(1200);
         seen.push(await b.evaluate(() => {
@@ -1088,7 +1093,7 @@ try {
     await sleep(200);
     await b.evaluate(() => location.reload());
     await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
-    await clickText('.auth-card button', 'without a passkey|sin llave');
+    await clickText('.auth-card button', `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
     await mustUntil('the top bar after the language rows\' reload', () => !!document.querySelector('.topbar .brand'));
 
     // ── a page nobody is looking at asks nothing, and asks once when it is looked at again ──
@@ -1290,8 +1295,8 @@ try {
     const lat = Number(process.env.PHONE_NET_LATENCY) || 0;
     if (lat) await b.call('Network.enable').then(() => b.call('Network.emulateNetworkConditions', { offline: false, latency: lat, downloadThroughput: -1, uploadThroughput: -1 }));
     await b.evaluate(() => { localStorage.setItem('gfw.follow', 'false'); window.__before = 1; location.reload(); }).catch(() => {});
-    await until(() => !window.__before && [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-    await clickText('.auth-card button', 'without a passkey');
+    await until(() => !window.__before && [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+    await clickText('.auth-card button', esc(en['lock.bypass']));
     await until(() => !!document.querySelector('.app') && !document.querySelector('.auth-card'));
     if (lat) await b.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     // What the chat checks stand on, said by name: on macOS CI they once found no box, no chat and

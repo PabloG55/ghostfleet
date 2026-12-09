@@ -11,6 +11,9 @@ import { Btn, Modal } from './ui.jsx';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 
+// What a developer types for each missing reason: not words, so not translated, and shown only in
+// the sheet behind "How to fix it on the computer".
+const FIX_CMD = { name: 'fleet-serve init --bind … --rp-id <name>.ts.net', tls: 'tailscale cert <name>.ts.net', serve: 'tailscale serve --bg', down: '' };
 const QUIET = 4;                     // light modules on every side: a scanner needs them
 export function Qr({ rows, label }) {
   const n = rows.length + QUIET * 2;
@@ -31,6 +34,7 @@ function Sheet({ part, first, onClose }) {
   const [err, setErr] = useState('');
   const [ended, setEnded] = useState('');        // '' | 'expired' | 'used' | 'replaced'
   const [now, setNow] = useState(() => Date.now());
+  const [fix, setFix] = useState(false);       // the developer's way to mend a missing reason, in a sheet of its own
   const busy = useRef(false);
   const ask = async (asked) => {
     if (busy.current) return;
@@ -69,7 +73,19 @@ function Sheet({ part, first, onClose }) {
   return (
     <Modal title={t('pair.title')} onClose={onClose} sheet>
       <div class="modal-body pair-body">
-        {got?.missing ? <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p> : <>
+        {got?.missing ? <>
+          <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p>
+          {/* The commands a developer would type are behind this, never in the sentence: a person
+              who has never opened a terminal reads the sentence and stops there. A sheet, so
+              nothing under it moves. */}
+          <div class="row wrap"><Btn kind="ghost" onClick={() => setFix(true)}>{t('pair.fixHow')}</Btn></div>
+          {fix ? <Modal title={t('pair.fix.title')} onClose={() => setFix(false)} sheet>
+            <div class="modal-body">
+              <p class="pair-fix">{t(`pair.fix.${got.missing}`)}</p>
+              {FIX_CMD[got.missing] ? <pre class="pair-cmd"><code>{FIX_CMD[got.missing]}</code></pre> : null}
+            </div>
+          </Modal> : null}
+        </> : <>
           <p class="muted">{t('pair.scan')}</p>
           <div class="pair-box" aria-busy={!got && !err}>
             {live ? <Qr rows={got.qr} label={t('pair.qr')} />

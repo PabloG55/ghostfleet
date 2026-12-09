@@ -263,8 +263,8 @@ export async function phoneFit({ b, is, shots = '' }) {
     await b.evaluate((x) => { if (x) localStorage.setItem('gfw.lang', x); else localStorage.removeItem('gfw.lang'); }, l);
     await b.evaluate(() => location.reload());
     await sleep(300);
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
-    await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey|sin llave/i.test(x.textContent))?.click());
+    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it|sin eso/i.test(x.textContent)));
+    await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it|sin eso/i.test(x.textContent))?.click());
     await until(() => !!document.querySelector('.app'));
   };
   const rest = () => b.evaluate(() => {

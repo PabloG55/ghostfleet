@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import en from '../../web/ui/words/en.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const US = '\x1f';
@@ -97,7 +98,7 @@ try {
       await b.evaluate(() => { try { localStorage.clear(); } catch {} return null; });
       await b.call('Page.navigate', { url: `${srv.base}/index.html?usage=${variant}` });
       await until(() => b.evaluate(() => {
-        const e = [...document.querySelectorAll('button')].find(x => /^continue without a passkey/i.test(x.textContent.trim()));
+        const e = [...document.querySelectorAll('button')].find(x => /^continue without it/i.test(x.textContent.trim()));
         if (e) e.click();
         return !!document.querySelector('.app .main .page.home');
       }));
@@ -169,7 +170,7 @@ try {
     is(`${size}: ...in the menu, right under the pages it lists`, true, !!l && l.under);
     is(`${size}: ...and in view without scrolling it`, true, !!l && l.inView);
     is(`${size}: one line per profile, each named, in the brief's shape`,
-       ['work | main · 5h 37% (2h10m) · 7d 42% (Sat)', 'personal | all accounts exhausted until 17:00 — workers paused'],
+       ['work | main · 5h 37% (2h10m) · 7d 42% (Sat)', `personal | ${en['acct.exhausted'].replace('{until}', en['acct.until'].replace('{at}', '17:00'))}`],
        l && l.lines.map(x => x.text));
     is(`${size}: ...green for a fresh active account, red for a profile with every account out`, 'green,red', l && l.lines.map(x => x.hue).join(','));
     // THE PALETTE'S OWN COLOURS, read back off the drawn text: a new hue would pass the class row.
@@ -212,7 +213,7 @@ try {
     await shot('sheet');
     const want = ['switch at 97% of the 5h or 7d limit, spending the week that ends first',
       "on 'main' by hand — held there until it reaches the threshold or runs out",
-      'personal — ALL EXHAUSTED until 17:00, workers paused'];
+      'personal' + en['acct.profExhausted'].replace('{until}', en['acct.until'].replace('{at}', '17:00'))];
     for (const p of V.on.profiles) for (const a of p.accounts) {
       want.push(a.state + (a.active && a.state !== 'active' ? ' (active)' : ''));
       for (const [k, lab] of [['five_hour', '5h'], ['seven_day', '7d']]) {
@@ -334,7 +335,7 @@ try {
     // a different row.
     if (size === 'phone') {
       is('phone: a profile with every account out marks ☰', 'true', markOn && String(markOn.badge));
-      is('...and ☰ names it to a reader', true, !!markOn && /^Menu\. Claude accounts: personal: all accounts exhausted/.test(markOn.label) || (markOn && markOn.label));
+      is('...and ☰ names it to a reader', true, !!markOn && markOn.label.startsWith(`Menu. Claude accounts: personal: ${en['acct.exhausted'].split('{until}')[0]}`) || (markOn && markOn.label));
       // The later report is the same fleet read 6.5 hours on: personal is still out, so ☰ stays
       // marked for it, and the stale reading of work adds nothing, being yellow, not a stop.
       is('...a stale reading is yellow in the drawer and adds nothing to the mark', 'true personal-only',

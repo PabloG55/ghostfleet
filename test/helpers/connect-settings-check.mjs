@@ -216,7 +216,7 @@ try {
     await b.evaluate((st) => { try { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); } catch {} return null; }, store);
     await b.call('Page.navigate', { url: base + '/index.html' });
     const up = await until(() => {
-      const e = [...document.querySelectorAll('button')].find(x => /^(continue without a passkey|seguir sin llave de acceso)/i.test(x.textContent.trim()));
+      const e = [...document.querySelectorAll('button')].find(x => /^(continue without it|continuar sin eso)/i.test(x.textContent.trim()));
       if (e) e.click();
       return !!document.querySelector('.app .main');
     }, 60000);

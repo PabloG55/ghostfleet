@@ -22,15 +22,14 @@ import { SwitchAgent } from './switch.jsx';
 import { markFor, numberOf, nextNumber, insertMark, removeMark, stripMarks, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
+import { permissionOption } from './permission-labels.js';
 
-// Claude's dialog speaks English; the buttons say what pressing them does.
+// Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
+// A recognised option shows only the plain sentence: Claude's own line carries key hints and
+// developer words. An unrecognised one keeps its original label.
 function optionText(label) {
-  const l = String(label || '');
-  if (/^yes,? and don.?t ask again/i.test(l)) return { text: t('sess.opt.yesAlways'), sub: l, kind: 'yes' };
-  if (/^yes,? allow all edits/i.test(l)) return { text: t('sess.opt.yesEdits'), sub: l, kind: 'yes' };
-  if (/^yes/i.test(l)) return { text: t('sess.opt.yes'), sub: l, kind: 'yes' };
-  if (/^no/i.test(l)) return { text: t('sess.opt.no'), sub: l, kind: 'no' };
-  return { text: l, sub: '', kind: '' };
+  const o = permissionOption(label);
+  return o.key ? { text: t(o.key), kind: o.kind } : { text: String(label || ''), kind: '' };
 }
 
 function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
@@ -59,7 +58,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
             const op = optionText(o.label);
             return (
               <button key={o.n} disabled={busy} class={`opt ${op.kind}`} onClick={() => onAnswer(String(o.n), false)}>
-                <span class="n">{o.n}</span><span><b>{op.text}</b>{op.sub ? <small>{op.sub}</small> : null}</span>
+                <span class="n">{o.n}</span><span><b>{op.text}</b></span>
               </button>
             );
           })}

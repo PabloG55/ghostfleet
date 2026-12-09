@@ -86,8 +86,8 @@ try {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });
   await b.call('Page.navigate', { url: srv.base + '/' });
-  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey/i.test(x.textContent)));
-  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without a passkey/i.test(x.textContent))?.click());
+  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)));
+  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent))?.click());
   is('past the lock is the app', true, !!(await until(() => !!document.querySelector('.app'))));
 
   // ── the project page, at a desk and on a phone ─────────────────────────────────────────

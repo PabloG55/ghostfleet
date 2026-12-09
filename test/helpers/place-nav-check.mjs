@@ -63,7 +63,7 @@ try {
     const look = () => t.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const tx = (s) => ((q(s) || {}).textContent || '').trim();
-      const lock = [...document.querySelectorAll('button')].some(x => x.textContent.trim().startsWith('continue without a passkey'));
+      const lock = [...document.querySelectorAll('button')].some(x => x.textContent.trim().startsWith('continue without it'));
       let where = '?';
       if (lock) where = 'lock';
       else if (q('#app .sbar .who .nm')) {
@@ -85,8 +85,8 @@ try {
     const navigate = async (u) => { await t.call('Page.navigate', { url: u }); await sleep(500); };
     const reload = async () => { await t.call('Page.reload', {}); await sleep(500); };
     const unlock = async () => {
-      await until(() => t.evaluate(() => [...document.querySelectorAll('button')].some(x => x.textContent.trim().startsWith('continue without a passkey'))));
-      await t.evaluate(() => { const e = [...document.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('continue without a passkey')); if (e) e.click(); return null; });
+      await until(() => t.evaluate(() => [...document.querySelectorAll('button')].some(x => x.textContent.trim().startsWith('continue without it'))));
+      await t.evaluate(() => { const e = [...document.querySelectorAll('button')].find(x => x.textContent.trim().startsWith('continue without it')); if (e) e.click(); return null; });
       await settle(s => s.where !== 'lock' && s.where !== '?');
       await sleep(400);                    // the trail is pushed after the paint (afterPaint)
     };

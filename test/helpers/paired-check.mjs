@@ -128,7 +128,7 @@ try {
     await b.evaluate((pm) => { try { localStorage.clear(); sessionStorage.clear(); if (pm) localStorage.setItem('gf.fixture.paired', pm); } catch {} return null; }, paired);
     await goto(base + '/index.html');
     await until(() => b.evaluate(() => {
-      const e = [...document.querySelectorAll('button')].find(x => /^continue without a passkey/i.test(x.textContent.trim()));
+      const e = [...document.querySelectorAll('button')].find(x => /^continue without it/i.test(x.textContent.trim()));
       if (e) e.click();
       return !!document.querySelector('.app .side .side-list a.nav');
     }));

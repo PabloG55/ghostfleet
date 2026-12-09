@@ -118,7 +118,7 @@ try {
     await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; });
     await b.call('Page.navigate', { url: base + '/index.html' });
     await until(() => b.evaluate(() => {
-      const e = [...document.querySelectorAll('button')].find(x => /^continue without a passkey/i.test(x.textContent.trim()));
+      const e = [...document.querySelectorAll('button')].find(x => /^continue without it/i.test(x.textContent.trim()));
       if (e) e.click();
       return !!document.querySelector('.app .main');
     }), 10000);

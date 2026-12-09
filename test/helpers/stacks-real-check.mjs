@@ -25,8 +25,8 @@ export async function realStackChecks(shots = '', web = WEB) {
       fs.writeFileSync(path.join(shots,name+'.png'),Buffer.from(data,'base64'));
     };
     await b.call('Page.navigate',{url:server.base+'/#/stack-picker'});
-    await until(()=>[...document.querySelectorAll('.auth-card button')].some(n=>/without a passkey/i.test(n.textContent)));
-    await b.evaluate(()=>[...document.querySelectorAll('.auth-card button')].find(n=>/without a passkey/i.test(n.textContent)).click());
+    await until(()=>[...document.querySelectorAll('.auth-card button')].some(n=>/without it/i.test(n.textContent)));
+    await b.evaluate(()=>[...document.querySelectorAll('.auth-card button')].find(n=>/without it/i.test(n.textContent)).click());
     await until(()=>document.querySelectorAll('.stack-choice').length>0);
     await b.evaluate(()=>document.fonts.ready.then(()=>0));
     await b.evaluate(()=>document.querySelector('.stack-group summary')?.click());

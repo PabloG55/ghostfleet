@@ -258,7 +258,7 @@ try {
     await b.evaluate((st) => { try { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); } catch {} return null; }, store);
     if (!size.touch && !deskLoads++) slowApp.wait = slowApp.ms;
     await b.call('Page.navigate', { url: base + '/index.html' });
-    await appUp('^continue without a passkey', '');
+    await appUp('^continue without it', '');
     await sleep(300);
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await tap('.modal .x');
@@ -469,7 +469,7 @@ try {
     // out before the lock was drawn, nobody passed it, and every read after it was of a locked page
     // (the chip "", no flag, no stop), with ~35 s of waits spent and nothing saying why
     // (DIALOGS_SLOW_RELOAD=12000, 3 of 3).
-    await appUp('^seguir sin llave de acceso', ' after the reload into Spanish');
+    await appUp('^continuar sin eso', ' after the reload into Spanish');
     await tap('.modal .x');
     await toPlayground('Más');
     const listed = await openDetails('Más', 'Detalles');

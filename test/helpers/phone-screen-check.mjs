@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fixture } from './phone-screen-fixture.mjs';
+import en from '../../web/ui/words/en.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 test('shared phone screens render and call their adapters', {timeout:120000}, async t => {
  const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'phone-screen-test-'));
@@ -51,7 +52,7 @@ test('shared phone screens render and call their adapters', {timeout:120000}, as
   await go('signins','expired=1');
   assert.equal(await b.evaluate(()=>document.querySelector('[data-login="expired"] .pill').textContent.trim()),'Expired');
   assert.equal(await b.evaluate(()=>document.querySelector('[data-login="expired"] input')),null);
-  await b.evaluate(()=>{const card=document.querySelector('[data-login="mcp"]');card.querySelector('input').value='synthetic-callback';[...card.querySelectorAll('button')].find(b=>b.textContent.startsWith('Finish')).click();});
+  await b.evaluate((fin)=>{const card=document.querySelector('[data-login="mcp"]');card.querySelector('input').value='synthetic-callback';[...card.querySelectorAll('button')].find(b=>b.textContent.trim()===fin).click();},en['phone.finishLogin']);
   await sleep(180);
   assert.equal(await b.evaluate(()=>document.querySelector('[data-login="mcp"] .pill').textContent.trim()),'Ready');
  });
@@ -92,7 +93,7 @@ test('shared phone screens render and call their adapters', {timeout:120000}, as
   for(const [id,method] of [['mcp','finishLogin'],['account','finishAccountLogin']]) for(const failure of [false,true]) {
    await go('signins');
    const secret=`synthetic-secret-${id}-${failure}`;
-   await b.evaluate((id,secret,failure)=>{window.failLogin=failure;const input=document.querySelector(`[data-login="${id}"] input`);input.value=secret;const card=input.closest('article');[...card.querySelectorAll('button')].find(b=>b.textContent.startsWith('Finish')).click();window.inputClearedBeforeAwait=input.value === '';},id,secret,failure);
+   await b.evaluate((id,secret,failure,fin)=>{window.failLogin=failure;const input=document.querySelector(`[data-login="${id}"] input`);input.value=secret;const card=input.closest('article');[...card.querySelectorAll('button')].find(b=>b.textContent.trim()===fin).click();window.inputClearedBeforeAwait=input.value === '';},id,secret,failure,en['phone.finishLogin']);
    await sleep(180);await called(method);
    const result=await b.evaluate(()=>({cleared:window.inputClearedBeforeAwait,text:document.body.textContent,logs:window.consoleOutput,local:{...localStorage},session:{...sessionStorage},history:history.state,calls:window.calls,hooks:(()=>{const out=[],seen=new Set();const visit=v=>{if(!v||seen.has(v))return;seen.add(v);for(const h of v.__c?.__H?.__ || []) {const val=h.__?.[0];if(val!==undefined && typeof val!=='function')out.push(val);}for(const child of v.__k || [])visit(child);};visit(document.getElementById('app').__k);return out;})()}));
    // Preact's tree is cyclic; inspect its hook values separately, without serializing DOM.
