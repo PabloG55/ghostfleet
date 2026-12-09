@@ -764,11 +764,11 @@ should be decided now rather than discovered later:
 2. **The core's tests need a relay.** The core cannot depend on `ee/`, so its tests use a
    deliberately dumb frame router in `test/helpers/`, a few dozen lines long, and `ee/relay` has
    its own tests against the real one. That makes two routers, one of them a test fixture.
-3. **The Team License counts users, and a relay has machines.** LICENSING.md defines a user as an
-   account in the multi-person mode, and a relay has no accounts. Before anyone runs `ee/relay`
-   outside the pilot, the license has to say what counts (an enrolled machine, or the people
-   behind them?), and whether someone running a relay for their own machines is within the free
-   tier. This is still open (decision 6), and it does not block the pilot.
+3. **The Team License counts people, and a relay has machines.** A relay has no accounts, so the
+   license counts the people behind the machines: one person with three machines and two phones
+   is one User (decision 6, closed). Running `ee/relay` yourself is covered by the Team License
+   like the rest of `ee/`, with the same free rule for up to two Users. The hosted relay we
+   operate is paid from the first person; [LICENSING.md](LICENSING.md) has the prices.
 
 ## 14. Pilot scope, and what comes after
 
@@ -835,8 +835,9 @@ The lead's answers to phase 1's open questions. Number 6 is still open.
    upgrade request, and goes through the outer Caddy's owner if anything there must change.
 4. **`install --relay`** is added to `ee/install`, and it writes the unit and the Caddy route.
 5. **The limits in §10** are the pilot's defaults. Phase 2 measures the ones a test can measure.
-6. **What the Team License counts for a relay — open.** The owner decides it later (§13, point
-   3). It does not block the pilot.
+6. **What the Team License counts for a relay — closed.** The license counts people, not
+   machines (§13, point 3). The hosted relay costs $5 per person per month, or $48 per person per
+   year, after a 14-day trial; a paid Team seat includes it.
 7. **Pairing finishes inside the installed app.** The hand-off was measured on iOS (§6.2): the
    first machine's link rides in on the address the app is added with, and a later machine's link
    is copied in Safari and pasted in the app.

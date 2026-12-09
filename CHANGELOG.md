@@ -6,6 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**What the relay costs, and how the license counts it.** The license counts people, not machines:
+one person with three machines and two phones is one User. The hosted relay is $5 per person per
+month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.
+Tailscale stays free, and running `ee/relay` yourself follows the Team License's two-User free
+rule. See `docs/LICENSING.md`. This is a wording change to `ee/LICENSE` ("User"), not code.
+
 **A phone connects by scanning a QR.** `fleet-serve enroll` prints one above the code, and the
 app has Settings, Connect a phone. The phone's camera opens the app and goes straight to the
 passkey. The code is the same one-use, 15-minute code, carried after the `#` so no server sees
