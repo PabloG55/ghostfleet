@@ -11,6 +11,7 @@ import { Authenticator, request } from './serve-client.mjs';
 import * as P from '../../lib/peers.mjs';
 import { createRequest } from '../../lib/secrets.mjs';
 import { launch, findChrome } from '../../lib/browser.mjs';
+import en from '../../web/ui/words/en.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const mode = process.argv[2];
@@ -147,7 +148,10 @@ try {
       for (let n = 0; n < 100; n++) { if (await browser.evaluate(() => !!document.querySelector('#fleet-secret-value'))) break; await pause(100); }
       if (!await browser.evaluate(() => !!document.querySelector('#fleet-secret-value'))) throw new Error('secret sheet did not open on the authenticated relay');
       await browser.call('Network.setExtraHTTPHeaders', { headers: {} });
-      const labeled = await browser.evaluate(() => document.querySelector('.secret-meta')?.textContent.endsWith(' · acme-api') && document.querySelector('#secret-scope')?.textContent.includes('encrypted on acme-api;'));
+      // The scope line is the words table's own sentence with this host in it, so a rewording
+      // of the sentence does not read as the host label going missing.
+      const scopeLine = en['secrets.scopeHost'].replace('{host}', 'acme-api');
+      const labeled = await browser.evaluate((want) => document.querySelector('.secret-meta')?.textContent.endsWith(' · acme-api') && document.querySelector('#secret-scope')?.textContent.trim() === want, scopeLine);
       out.set(labels[5], labeled);
       await browser.evaluate(() => { const input = document.querySelector('#fleet-secret-value'); if (input) input.value = 'sk-test-acme-0000'; });
       if (shots || snapshots) for (const width of [1280, 390]) {
