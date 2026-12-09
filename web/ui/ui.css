@@ -869,6 +869,14 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .pair-left { font-variant-numeric: tabular-nums; }
 .pair-url { overflow-wrap: anywhere; }
 .pair-body .pair-missing { padding: 4px 0 8px; align-self: stretch; text-align: left; }
+/* The other way in, as words under the code: one tap away and never competing with the QR. */
+.pair-body .link-btn { align-self: center; }
+/* Joining from anywhere is a form, so it reads from the left like every other one. The code is one
+ * long word, broken anywhere so a paste shows whole and nothing scrolls sideways. */
+.pair-join { align-self: stretch; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.pair-join textarea { font-family: var(--mono); font-size: 13px; word-break: break-all; resize: none; }
+.pair-join footer { padding: 0; }
+.pair-join .btn { min-width: 9em; justify-content: center; }
 /* "How to fix it on the computer" is a second dialog opened from the first. The first is not drawn
  * while it is up (its place and text stay, so closing the second gives it back as it was): two boxes
  * at a desk, one edge sticking out around the other, read as a glitch. The second's own dimming is

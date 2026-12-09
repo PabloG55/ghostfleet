@@ -37457,9 +37457,9 @@ group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
-          "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
+          "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 114 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 123 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
 else
   skip "the phone relay" "node or ee/relay not present"
@@ -37535,6 +37535,38 @@ else
     # Both directories were kept for those two questions; they go now, each by its own name. The
     # sweep at the end of the run matches argv and environment text, so it does not need them.
     rm -rf "${RBC:?}" "${RBK:?}"
+  fi
+fi
+
+# ── Connect a phone through the relay, from the computer's own app ──
+# test/helpers/relay-app-check.mjs: the join code relay-admin printed, pasted into Settings →
+# Phones → Connect a phone on a machine that is on no relay, at 390 and 1280 wide, in English and
+# Spanish; the relay's QR drawn in that same sheet and read back by jsQR; a headless iPhone opening
+# what it read and pairing through the real ee/relay (a process of its own on loopback); and the
+# client in that phone's frame speaking the page's language, not the browser's, unless the
+# machine's own settings chose one. Also: a code cut short is refused before anything is sent, a
+# code the relay never made and a relay that does not answer each get their own words, and once
+# joined the sheet opens on the relay with the tailnet one tap away and back.
+#   WATCHED RED, one at a time: the page's language left out of the frame's boot (loader.js, and
+# frame.js's frozen copy of it), the client not reading it (web/ui/lang.js), the machine's saved
+# choice read after it, the sheet's check of a pasted code before anything is asked, the sheet
+# opening on the tailnet when the machine is on a relay, and the relay's QR drawn with a typed
+# code under it.
+group "Connect a phone through the relay, from the computer's app"
+if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
+  skip "Connect a phone through the relay, in a browser" "node or ee/relay not present"
+else
+  RAC="$(cd "$(mktemp -d "$TEST_RUNS.$$.rapp.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/relay-app-check.mjs" > "$RAC/rows" 2> "$RAC/err"; rarc=$?
+  if grep -q '^#SKIP' "$RAC/rows" 2>/dev/null; then
+    skip "Connect a phone through the relay, in a browser" "$(grep '^#SKIP' "$RAC/rows" | head -1 | cut -d$'\x1f' -f3)"
+  else
+    is "relay-app-check ran"           "0" "$rarc"
+    is "...without complaining"        ""  "$(head -2 "$RAC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RAC/rows")" -ge 60 ] && echo yes || echo "no: $(wc -l < "$RAC/rows" | tr -d ' ') rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$RAC/rows"
   fi
 fi
 

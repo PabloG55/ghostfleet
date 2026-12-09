@@ -21,14 +21,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CLIENT_HOST } from '../lib/relay/join-code.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'web', 'relay');
 const ICONS = ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 
 // docs/relay.md decision 1: where the bootstrap is served. The relay's passkeys are made for this
-// name (the machine joins its relay with `--client https://<this>`), so it does not change lightly.
-export const CLIENT_HOST = 'connect.ghostfleet.pablogarces.dev';
+// name (the machine joins its relay with `--client https://<this>`, or a join code that names it),
+// so it does not change lightly. Said once, beside the join code relay-admin puts it in.
+export { CLIENT_HOST };
 
 // The relays, as connect-src sources: wss://<host>[:port] and nothing after it. ws:// only for a
 // test's loopback, and only when asked for.

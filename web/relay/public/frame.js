@@ -77,7 +77,8 @@
       post: function (msg) { port.postMessage(msg); },
       on: function (f) { subs.push(f); return function () { var i = subs.indexOf(f); if (i >= 0) subs.splice(i, 1); }; },
       boot: Object.freeze({ machine: Object.freeze({ id: String(m.id || ''), name: String(m.name || '') }),
-                            unlocked: b.unlocked === true, exp: Number(b.exp) || 0 }),
+                            unlocked: b.unlocked === true, exp: Number(b.exp) || 0,
+                            lang: b.lang === 'en' || b.lang === 'es' ? b.lang : '' }),
     });
     Object.defineProperty(window, 'gfBridge', { value: bridge, writable: false, configurable: false, enumerable: false });
     var local = storage(b.settings, function (op, k, v) { port.postMessage({ t: 'store', id: 'k' + (++n), op: op, k: k, v: v }); });

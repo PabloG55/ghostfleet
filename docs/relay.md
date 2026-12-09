@@ -67,14 +67,40 @@ anyone is authenticated:
 
 ## 3. Setup, end to end
 
-1. The owner, on the pilot box: `relay-admin invite --label vm`. It prints a one-time invite,
-   valid for 24 hours.
-2. The person, on their machine: `fleet-serve relay join https://<pilot-host>/relay <invite>`.
-   The machine makes its two keys, enrols `link.key` at the relay, and prints `joined as vm`.
-3. `fleet-serve relay pair` shows a QR in the terminal, and the desktop client shows it in
-   Settings to the clients allowed to see it (§6.2). It is good for one use, for five minutes.
+1. The owner, on the pilot box: `relay-admin invite --label vm --url https://<pilot-host>/relay`.
+   It prints a one-time invite, valid for 24 hours, and under it a **join code** that carries
+   the invite with everything else the machine needs (below).
+2. The person, on their machine, pastes the join code in one of two places:
+   - the app: Settings → Phones → **Connect a phone** → **Use it from anywhere**. It is a
+     paste-only field, and nothing else is asked;
+   - or a terminal: `fleet-serve relay join <join-code>`. The three-argument form,
+     `fleet-serve relay join https://<pilot-host>/relay <invite> --client https://<client-host>`,
+     still works.
+
+   The machine makes its two keys, enrols `link.key` at the relay, and is on it as `vm`.
+3. **Connect a phone** now opens on the relay's QR, with its five-minute countdown, in the sheet
+   that draws the Tailscale one. Where the machine has a tailnet address too, that QR is one tap
+   away and the relay's one tap back. `fleet-serve relay pair` shows the same QR in a terminal.
+   Either is good for one use, for five minutes, and is shown only to the clients allowed to see
+   it (§9).
 4. The phone's camera opens `https://<client-host>/#…`. The person adds it to the home screen,
    opens it, and it pairs and asks for Face ID to create a passkey. The fleet appears.
+
+**The join code** (`lib/relay/join-code.mjs`) is base64url of `{"v":1,"r":<relay URL>,"i":<invite>,
+"c":<client origin>}`, about 200 characters. It replaces three strings that had to be copied
+separately, each a chance to paste the wrong one, with one. Nothing in it is a key: the invite is
+its only secret, and that secret is good once, for 24 hours, and was already handed from one
+person to another. `relay-admin invite` prints a code only when it knows the relay's public URL
+(`--url` or `GFR_URL`). The client origin comes from `--client` or `GFR_CLIENT`, and defaults to
+the client host. Whitespace anywhere in a pasted code is dropped, because a terminal wraps it and
+a chat adds a line break. A code is refused with a reason the app puts into plain words:
+- `empty`;
+- `bad`: not a code, or only part of one;
+- `version`: made by a newer ghostfleet. The version is read before the fields, so a later code
+  is answered "update", not "that is not a code".
+
+The app checks the code's shape before it asks for anything, so a code cut short never reaches
+the machine, a passkey or the relay.
 
 After that, opening the app connects through the relay, and it asks for Face ID under the same
 rule as today: after 15 minutes without a request.
@@ -721,6 +747,29 @@ assertion with user verification. A request that arrives through a tunnel is nei
 phone cannot ask one machine for a QR. A machine-to-machine pairing peer is refused earlier
 still, by the pairing scope it is held to.
 
+**Joining from the app has the same gate** (`POST /api/relay/join {code}`). The code is taken from
+a local-trust client, or from an enrolled client whose fresh assertion has user verification and
+the purpose `relay-join`. An assertion made to show a QR (`relay-pair`) does not join, and one
+made to join does not show a QR. A session token alone is answered 428 `{needs: "passkey"}`, not
+401, because the session is good and the app must not lock over it. A paired machine is refused
+403 whoever it says it acts for. Every outcome is audited as `relay_join`, the CLI's verb, with
+`confirmed` saying `local` or `passkey:relay-join`:
+- `refused`: the gate, a bad code, or already joined;
+- `failed`: the relay said no or never answered;
+- `ran`: joined.
+
+A machine already on a relay is refused 409 `joined`: a second join would be a move, which drops
+every paired phone without a word, so leaving stays a terminal step (`fleet-serve relay leave`).
+The relay's refusals keep their reason (`why`), so the app can say the right thing:
+- `used`, for a used or expired invite: "Ask for a new code";
+- `offline`, answered 502, when the relay never answered: "Check this computer's internet and
+  try again";
+- `refused`, `client` and `url`: each asks for a new code too.
+
+`GET /api/relay/pair` is what the sheet reads when it opens, before any tap: whether the machine
+is on a relay (`joined`, `name`), whether a tailnet QR can be offered beside it (`tailnet`), and the
+window, but only to the client that opened it. It holds no code and pairs nothing.
+
 **What this keeps from mobile.md §11.3.** Content is served unredacted because, under Tailscale,
 no adversary sees it in transit. Under the relay, that premise holds only while the relay cannot
 read the traffic (§6) and does not serve the code (§7). A change that weakens either one reopens
@@ -833,6 +882,8 @@ Proposed for phase 2:
 |---|---|---|
 | Noise IK and the record format, one file for phone and machine | `lib/relay/` | MIT |
 | the machine's link, the relay listener, and `fleet-serve relay join`, `pair`, `status`, `devices`, `revoke`, `rotate`, `leave` | `bin/fleet-serve.mjs` | MIT |
+| the join code | `lib/relay/join-code.mjs` | MIT |
+| Connect a phone: joining from the app, and the relay's QR | `web/ui/phonepair.jsx` | MIT |
 | the bootstrap, its service worker and its manifest | `web/relay/` | MIT |
 | the UI's bridge transport | `web/api.js` | MIT |
 | the relay: sign-in, routing, limits, the log | `ee/relay/server.mjs` | Team |

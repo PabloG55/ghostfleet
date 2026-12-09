@@ -1,0 +1,485 @@
+#!/usr/bin/env node
+// test/helpers/relay-app-check.mjs — Connect a phone through a relay, from the computer's own app,
+// end to end: the join code relay-admin printed, pasted into the sheet; the relay's QR drawn in that
+// same sheet; a phone pairing from what the QR holds; and the client in that phone's frame speaking
+// the phone's language.
+//
+//     node test/helpers/relay-app-check.mjs [<shots dir>]
+//
+// One "name <US> want <US> got" row per check, or one #SKIP with no Chrome or vite. Everything it
+// runs is its own and is stopped by the pid it was given: the relay (ee/relay/server.mjs, a process
+// of its own on loopback, with its own port and data directory), one fleet-serve under a HOME of its
+// own, the bootstrap built as it ships (scripts/build-relay.mjs), and three headless Chromes: the
+// computer's app and two iPhones. `tailscale` is a stand-in first on the daemon's PATH, whose Serve
+// serves the test's name; the tailnet is taken away and given back through the config, as
+// pair-qr-check.mjs does. So is `claude`, which answers nothing: the app offers a sign-in to Claude
+// once per device, and opening it starts a real Claude in a pane of the test's own fleet, which
+// outlived the run when it was let (the test's tmux servers are ended at the end, by name, too).
+//
+// EVERY QR IS READ BY jsQR, from the SVG the sheet drew, and the phone opens what was read.
+//
+// THE PHONE'S LANGUAGE. A sandboxed frame does not see the page's language override (measured:
+// Emulation.setUserAgentOverride's acceptLanguage on the page leaves the frame at the browser's
+// --accept-lang), so each iPhone is a browser of one language holding a page of the other. The
+// client in the frame can then follow the page only if the page tells it, which is the question:
+// a page in Spanish in a browser set to English gets a Spanish client, the other way round gets an
+// English one, and a language chosen in that machine's settings beats both.
+//   WATCHED RED, one at a time: the page's language left out of the frame's boot (loader.js), the
+// boot's language not read by the client (web/ui/lang.js), the machine's saved choice read after
+// the page's, the sheet's check of a pasted code before the passkey, and the relay's QR drawn with
+// the tailnet's typed code under it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import http from 'node:http';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { launch, sleep } from '../../lib/browser.mjs';
+import { joinCode } from '../../lib/relay/join-code.mjs';
+import { TABLES } from '../../web/relay/src/words.js';
+import en from '../../web/ui/words/en.js';
+import es from '../../web/ui/words/es.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
+const US = '\x1f';
+const WORDS = { en, es };
+const rows = [];
+const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+const skip = (what, why) => { rows.push('#SKIP' + US + what + US + why); };
+const cleanups = [];
+const done = async (code = 0) => {
+  for (const f of cleanups.reverse()) { try { await f(); } catch {} }
+  console.log(rows.join('\n'));
+  process.exit(code);
+};
+process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); done(1); });
+process.on('unhandledRejection', (e) => { console.error(String(e && e.stack || e)); done(1); });
+
+const until = async (cond, ms = 15000, step = 100) => {
+  const t0 = Date.now();
+  let v = await cond();
+  while (!v && Date.now() - t0 < ms) { await sleep(step); v = await cond(); }
+  return v;
+};
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+let vite = true;
+try { await import('vite'); } catch { vite = false; }
+if (!vite) { skip('Connect a phone through the relay, in a browser', 'vite is not installed'); await done(0); }
+if (!fs.existsSync(path.join(ROOT, 'web', 'phone.css'))) {
+  is('the phone client is built (the app and the frame are both it)', 'web/phone.css', 'missing: run pnpm run build');
+  await done(1);
+}
+let jsQR;
+try { jsQR = createRequire(import.meta.url)('jsqr'); } catch {
+  is('the QR\'s independent decoder is installed', 'jsqr', 'missing: pnpm install');
+  await done(1);
+}
+// rows of booleans (true = dark), with the quiet zone the SVG already draws
+function decode(m) {
+  const s = 4, n = m.length * s, px = new Uint8ClampedArray(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const v = m[Math.floor(y / s)][Math.floor(x / s)] ? 0 : 255;
+    px.set([v, v, v, 255], (y * n + x) * 4);
+  }
+  return jsQR(px, n, n)?.data ?? null;
+}
+
+const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-app-'));
+// RELAY_APP_KEEP=1 keeps it, with the relay's and the machine's logs, for a run that needs reading.
+if (process.env.RELAY_APP_KEEP) process.stderr.write(`keeping ${D}\n`);
+else cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
+
+// A process of this check's own, stopped by the pid it was given and by nothing broader.
+function own(args, env, log) {
+  const out = fs.openSync(log, 'w');
+  const p = spawn(process.execPath, args, { env, stdio: ['ignore', out, out] });
+  cleanups.push(() => new Promise((res) => {
+    if (p.exitCode !== null || p.signalCode) return res();
+    p.once('exit', res);
+    p.kill('SIGTERM');
+    setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 8000).unref();
+  }));
+  return p;
+}
+const clean = (e) => { for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE', 'CLAUDE_CONFIG_DIR']) delete e[k]; return e; };
+
+// ── the relay, a process of its own ───────────────────────────────────────────────────────
+const RELAY_DATA = path.join(D, 'relay-data');
+const RPORT = await freePort();
+const RELAY_URL = `http://127.0.0.1:${RPORT}/relay`;
+const relayEnv = clean({ ...process.env });
+for (const k of Object.keys(relayEnv)) if (k.startsWith('GFR_')) delete relayEnv[k];
+own([path.join(ROOT, 'ee', 'relay', 'server.mjs'), '--url', RELAY_URL, '--data', RELAY_DATA, '--port', String(RPORT),
+     '--bind', '127.0.0.1', '--limits', '{"dbPoll":50}'], relayEnv, path.join(D, 'relay.log'));
+const relayUp = await until(() => { try { return fs.readFileSync(path.join(D, 'relay.log'), 'utf8').includes('relay: '); } catch { return false; } });
+if (!relayUp) { is('the relay started', 'relay: …', fs.readFileSync(path.join(D, 'relay.log'), 'utf8').slice(0, 300)); await done(1); }
+const { run: admin } = await import('../../ee/relay/admin.mjs');
+
+// ── the site, built as it ships ───────────────────────────────────────────────────────────
+const { buildRelay } = await import('../../scripts/build-relay.mjs');
+const SITE_DIR = path.join(D, 'site');
+await buildRelay({ out: SITE_DIR, origins: `ws://127.0.0.1:${RPORT}`, loopback: true });
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json',
+                '.png': 'image/png', '.woff2': 'font/woff2' };
+const site = http.createServer((req, res) => {
+  const rel = decodeURIComponent((req.url || '/').split('?')[0]);
+  const p = path.join(SITE_DIR, rel === '/' ? 'index.html' : rel.replace(/^\/+/, ''));
+  if (!path.resolve(p).startsWith(SITE_DIR)) { res.writeHead(403); return res.end(); }
+  fs.readFile(p, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+    res.end(buf);
+  });
+});
+await new Promise((r) => site.listen(0, '127.0.0.1', r));
+cleanups.push(() => new Promise((r) => { site.closeAllConnections?.(); site.close(() => r()); }));
+const SITE = `http://localhost:${site.address().port}`;
+// What relay-admin prints for this machine, and the one line of it that is the join code.
+const invite = () => {
+  const out = [];
+  admin(['--data', RELAY_DATA, 'invite', '--label', 'acme-api', '--url', RELAY_URL, '--client', SITE], { env: {}, out: (s) => out.push(s) });
+  return out.map((l) => l.trim()).find((l) => /^eyJ[A-Za-z0-9_-]{100,}$/.test(l)) || '';
+};
+
+// ── the computer: one fleet-serve, not on a relay ─────────────────────────────────────────
+const TAILHOST = 'box.example.ts.net', TAILORIGIN = `https://${TAILHOST}`;
+const M = path.join(D, 'acme-api');
+fs.mkdirSync(path.join(M, 'bin'), { recursive: true });
+fs.writeFileSync(path.join(M, 'bin', 'tailscale'), `#!/bin/sh\necho '{"Web":{"${TAILHOST}:443":{}}}'\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(M, 'bin', 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+const env = clean({ ...process.env, HOME: path.join(M, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(M, 'serve.json'),
+  GHOSTFLEET_SERVE_AUDIT: path.join(M, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
+  SHELL: '/bin/sh', ENV: '', PS1: '$ ', GHOSTFLEET_SERVE_RETRY_MS: '100', TMUX_TMPDIR: path.join(D, 't'),
+  PATH: `${path.join(M, 'bin')}${path.delimiter}${process.env.PATH}` });
+fs.mkdirSync(env.TMUX_TMPDIR, { recursive: true });
+// Every tmux server the daemon started lives under this run's TMUX_TMPDIR, and is ended by its name
+// there: never a pattern, which would reach another run's.
+cleanups.push(() => {
+  let dirs = [];
+  try { dirs = fs.readdirSync(env.TMUX_TMPDIR).filter((d) => d.startsWith('tmux-')); } catch {}
+  for (const d of dirs) for (const name of fs.readdirSync(path.join(env.TMUX_TMPDIR, d)))
+    try { execFileSync('tmux', ['-L', name, 'kill-server'], { env, stdio: 'ignore', timeout: 5000 }); } catch {}
+});
+fs.mkdirSync(path.join(env.HOME, '.config', 'ghostfleet'), { recursive: true });
+fs.writeFileSync(path.join(env.HOME, '.config', 'ghostfleet', 'ui-mode'), 'ghostfleet\n');
+fs.writeFileSync(path.join(env.HOME, '.config', 'ghostfleet', 'local-trust'), 'on\n');
+const SERVE = path.join(ROOT, 'bin', 'fleet-serve.mjs');
+const cli = (...args) => new Promise((res) => execFile(process.execPath, [SERVE, ...args], { env, encoding: 'utf8', timeout: 20000 },
+  (err, stdout, stderr) => res({ code: err ? err.code ?? 1 : 0, out: stdout, err: stderr })));
+const PORT = await freePort();
+// On ::1, as a tailnet's daemon behind Serve is on loopback: the app is then the second listener,
+// localhost's own, on 127.0.0.1 (fleet-serve.mjs localPlan).
+const init = await cli('init', '--bind', '::1', '--port', String(PORT), '--rp-id', TAILHOST, '--origin', TAILORIGIN);
+if (init.code) { is('the machine was set up', 0, init.err.slice(0, 300)); await done(1); }
+own([SERVE], env, path.join(M, 'serve.log'));
+const LORIGIN = `http://localhost:${PORT}`;
+const healthy = await until(() => fetch(`http://[::1]:${PORT}/healthz`).then((r) => r.ok, () => false), 20000, 200);
+if (!healthy) { is('the machine\'s daemon started', 'up', fs.readFileSync(path.join(M, 'serve.log'), 'utf8').slice(-300)); await done(1); }
+const CONF = env.GHOSTFLEET_SERVE_CONFIG;
+// The suite's limits (run.sh lh_init): a page loaded a dozen times polls past the default's.
+fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), rate: { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 } }, null, 2));
+const named = { rp_id: readJson(CONF).rp_id, origins: readJson(CONF).origins };
+// No tailnet: a localhost-only server, which has no name a phone can open (pair-qr-check.mjs).
+const tailnet = (on) => fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), ...(on ? named : { rp_id: 'localhost', origins: [LORIGIN] }) }, null, 2));
+const RJ = path.join(M, 'relay', 'relay.json');
+const audit = (verb) => { try { return fs.readFileSync(env.GHOSTFLEET_SERVE_AUDIT, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.verb === verb); } catch { return []; } };
+
+const shot = async (b, name) => {
+  if (!SHOTS) return;
+  await sleep(400);                                              // the sheet's slide
+  fs.mkdirSync(SHOTS, { recursive: true });
+  const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+};
+
+// ── the computer's app ────────────────────────────────────────────────────────────────────
+let A;
+try {
+  A = await launch({ width: 390, height: 844, scale: 2, mobile: false, args: ['--host-resolver-rules=MAP localhost 127.0.0.1'] });
+} catch (e) {
+  if (/no chrome/i.test(String(e && e.message))) { skip('Connect a phone through the relay, in a browser', 'no chrome'); await done(0); }
+  throw e;
+}
+cleanups.push(() => A.close());
+const app = async (lang, w) => {
+  await A.call('Emulation.setDeviceMetricsOverride', w === 390 ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: false }
+    : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await A.call('Page.navigate', { url: 'about:blank' });
+  await A.call('Page.navigate', { url: `${LORIGIN}/` });
+  await until(() => A.evaluate(() => document.readyState === 'complete'), 10000);
+  // A device that has been offered the sign-in to Claude already, as it is once per device.
+  await A.evaluate((l) => { localStorage.setItem('gfw.lang', l); localStorage.setItem('gf.claudeSignin.offered', '1'); }, lang);
+  await A.call('Page.navigate', { url: 'about:blank' });       // from the same page a # is no reload
+  await A.call('Page.navigate', { url: `${LORIGIN}/#/settings` });
+  const ok = await until(() => A.evaluate((l) => [...document.querySelectorAll('button')].some((e) => e.textContent.trim() === l), WORDS[lang]['pair.title']));
+  // The section reads what this computer is on when it is drawn; the tap that raises the sheet is
+  // the person's, and comes after that.
+  await sleep(900);
+  return ok;
+};
+const sheet = () => A.evaluate(() => {
+  const d = [...document.querySelectorAll('[role=dialog]')].find((x) => x.querySelector('.pair-body, .pair-join'));
+  if (!d) return null;
+  const q = (s) => d.querySelector(s);
+  return {
+    text: (d.textContent || '').replace(/\s+/g, ' ').trim(),
+    qr: !!q('.pair-qr'), code: !!q('.pair-words:not(.pair-gone) .pair-code'),
+    left: q('.pair-words:not(.pair-gone) .pair-left')?.textContent || '',
+    over: (q('.pair-over')?.textContent || '').trim(),
+    links: [...d.querySelectorAll('.link-btn')].map((x) => x.textContent.trim()),
+    lead: q('.pair-body .row .btn.primary')?.textContent.trim() || '',
+    missing: q('.pair-missing')?.textContent || '',
+    field: !!q('.pair-join textarea'), label: q('.pair-join .field > span')?.textContent || '',
+    go: q('.pair-join button[type=submit]')?.textContent.trim() || '',
+    err: q('.pair-join .err')?.textContent || '',
+    others: document.querySelectorAll('[role=dialog]').length - 1,
+  };
+});
+const tap = (label) => A.evaluate((l) => {
+  const x = [...document.querySelectorAll('[role=dialog] button')].find((e) => e.textContent.trim() === l)
+    || [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === l);
+  if (!x || x.disabled) return false;
+  x.click(); return true;
+}, label);
+const raise = (lang) => tap(WORDS[lang]['pair.title']);
+const close = async () => { await A.evaluate(() => document.querySelector('[role=dialog] .x')?.click()); await until(async () => !(await sheet()), 3000); };
+// As a paste arrives: the field takes the whole text at once, replacing what it held.
+const paste = async (text) => {
+  await A.evaluate(() => { const t = document.querySelector('[role=dialog] .pair-join textarea'); t.focus(); t.select(); });
+  await A.call('Input.insertText', { text });
+};
+const drawn = async () => {
+  const s = await A.evaluate(() => {
+    const v = document.querySelector('[role=dialog] .pair-qr');
+    return v && { d: v.querySelector('path').getAttribute('d'), n: Number(v.getAttribute('viewBox').split(' ')[2]) };
+  });
+  if (!s) return null;
+  const m = Array.from({ length: s.n }, () => new Array(s.n).fill(false));
+  for (const [, x, y] of s.d.matchAll(/M(\d+) (\d+)/g)) m[y][x] = true;
+  return decode(m);
+};
+const sheetWith = (pick, ms = 15000) => until(async () => { const s = await sheet(); return s && pick(s) ? s : null; }, ms);
+const said = async () => JSON.stringify(await sheet());
+
+// ── an iPhone: a browser of one language, holding a page of the other ─────────────────────
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+async function phone(browserLang, pageLang) {
+  const b = await launch({ width: 390, height: 844, scale: 2, mobile: true,
+    args: ['--host-resolver-rules=MAP localhost 127.0.0.1', `--accept-lang=${browserLang}`] });
+  cleanups.push(() => b.close());
+  await b.call('Emulation.setUserAgentOverride', { userAgent: IPHONE_UA, platform: 'iPhone', acceptLanguage: pageLang });
+  await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await b.call('WebAuthn.enable', { enableUI: false });
+  await b.call('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  // The installed app: a link it opens pairs, where a Safari tab would only say to install it.
+  await b.call('Page.addScriptToEvaluateOnNewDocument', { source:
+    "if (window.top === window) Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" });
+  // The frame's own world: Chrome runs a sandboxed frame in a process of its own, handed over by
+  // auto-attach; an in-process one is a context of the page instead (relay-boot-check.mjs, same).
+  const frames = [], ctxs = new Map();
+  b.onEvent((m, p) => {
+    if (m === 'Target.attachedToTarget' && p.targetInfo?.type === 'iframe') {
+      frames.push({ sid: p.sessionId, s: b.session(p.sessionId) });
+      b.session(p.sessionId).call('Runtime.runIfWaitingForDebugger').catch(() => {});
+    } else if (m === 'Target.detachedFromTarget') {
+      const i = frames.findIndex((f) => f.sid === p.sessionId);
+      if (i >= 0) frames.splice(i, 1);
+    } else if (m === 'Runtime.executionContextCreated') ctxs.set(p.context.id, p.context);
+    else if (m === 'Runtime.executionContextDestroyed') ctxs.delete(p.executionContextId);
+    else if (m === 'Runtime.executionContextsCleared') ctxs.clear();
+  });
+  await b.call('Runtime.enable');
+  await b.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  const frameEval = async (fn, ...args) => {
+    const expression = `(${fn})(${args.map((a) => JSON.stringify(a)).join(',')})`;
+    let r;
+    try {
+      if (frames.length) r = await frames[frames.length - 1].s.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      else {
+        const { frameTree } = await b.call('Page.getFrameTree');
+        const child = (frameTree.childFrames || [])[0]?.frame;
+        const ctx = child && [...ctxs.values()].find((c) => c.auxData?.frameId === child.id && c.auxData?.isDefault);
+        if (!ctx) return null;
+        r = await b.call('Runtime.evaluate', { expression, contextId: ctx.id, returnByValue: true, awaitPromise: true });
+      }
+    } catch { return null; }
+    return r?.exceptionDetails ? null : r?.result?.value;
+  };
+  const page = () => b.evaluate(() => ({
+    machines: [...document.querySelectorAll('[data-machine] b')].map((x) => x.textContent),
+    buttons: [...document.querySelectorAll('button')].map((x) => x.textContent.trim()),
+    frame: !!document.querySelector('iframe.relay-frame'),
+    fail: document.querySelector('[role=dialog][data-fail]')?.dataset.fail || '',
+    text: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 300),
+  }));
+  const click = (label) => b.evaluate((l) => {
+    const x = [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === l);
+    if (!x || x.disabled) return false;
+    x.click(); return true;
+  }, label);
+  const W = TABLES[pageLang.slice(0, 2)].W;
+  // The scan: a cold load of what the QR held, as a camera opening it is.
+  const scan = async (link) => {
+    await b.call('Page.navigate', { url: 'about:blank' });
+    await b.call('Page.navigate', { url: link });
+    return until(async () => {
+      const p = await page();
+      if (p.buttons.includes(W.makePasskey('acme-api'))) await click(W.makePasskey('acme-api'));
+      return p.machines.includes('acme-api') ? p : (p.fail ? p : null);
+    }, 25000, 200);
+  };
+  const open = async (id) => {
+    await b.evaluate((i) => document.querySelector(`[data-machine="${i}"]`)?.click(), id);
+    await until(async () => (await page()).frame, 15000);
+    // The client's language, once it has drawn: lang.js set it before anything was drawn.
+    return until(() => frameEval(() => (document.querySelector('button') ? document.documentElement.lang : null)), 40000, 200);
+  };
+  const back = async () => { await click(`‹ ${W.back}`); await until(async () => !(await page()).frame && (await page()).machines.length > 0, 8000); };
+  return { b, page, scan, open, back, frameEval, W };
+}
+
+try {
+  // ── not on a relay, with a tailnet: the tailnet's QR as before, the other way under it ──
+  await app('en', 390);
+  await raise('en');
+  const t0 = await sheetWith((s) => s.qr);
+  is('not on a relay: the sheet opens on the tailnet\'s QR and its typed code, as it did', true, !!t0?.code || await said());
+  is('...and offers to use it from anywhere, as words under the code', JSON.stringify([en['pair.anywhere']]), JSON.stringify(t0?.links));
+  is('...with nothing else raised over it', 0, t0?.others);
+  await shot(A, 'app-01-tailnet-offer-en-390');
+  await close();
+
+  // ── no tailnet: the sheet says so, and the other way in is its button ──────────────────
+  tailnet(false);
+  for (const [lang, w] of [['en', 390], ['es', 390], ['en', 1280], ['es', 1280]]) {
+    const W = WORDS[lang], at = `${lang} ${w}`;
+    is(`[${at}] Settings offers Connect a phone`, true, !!(await app(lang, w)));
+    await raise(lang);
+    const m = await sheetWith((s) => s.missing);
+    is(`[${at}] no tailnet and no relay: the sheet says what is missing`, W['pair.missing.name'], m?.missing ?? await said());
+    is(`[${at}] ...and "Use it from anywhere" is the button that leads`, W['pair.anywhere'], m?.lead);
+    await shot(A, `app-02-offer-${lang}-${w}`);
+    await tap(W['pair.anywhere']);
+    const f = await sheetWith((s) => s.field, 5000);
+    is(`[${at}] it opens a field for the code, in the same sheet, and nothing else is asked`, `${W['pair.join.label']} | ${W['pair.join.go']}`,
+       f ? `${f.label} | ${f.go}` : await said());
+    is(`[${at}] ...with nothing on it a person would have to know: no relay, invite, token, server or command`, '',
+       ((f?.text || '').match(/\b(relay|invite|token|WSL|server|servidor|fleet-serve|relay-admin)\b/gi) || []).join(','));
+    await shot(A, `app-03-join-field-${lang}-${w}`);
+    const asked = audit('relay_join').length;
+    await paste('eyJ2IjoxLCJyIjoiaHR0cDovLzEyNy4wLjAuMTo');
+    await tap(W['pair.join.go']);
+    const bad = await sheetWith((s) => s.err, 5000);
+    is(`[${at}] a code cut short is refused in plain words that say what to do`, W['pair.join.err.bad'], bad?.err ?? await said());
+    is(`[${at}] ...before anything is asked of the computer or of a passkey`, asked, audit('relay_join').length);
+    await shot(A, `app-04-bad-code-${lang}-${w}`);
+    await close();
+  }
+
+  // ── the relay's own refusals, worded ────────────────────────────────────────────────────
+  await app('en', 390);
+  await raise('en');
+  await sheetWith((s) => s.missing);
+  await tap(en['pair.anywhere']);
+  await sheetWith((s) => s.field, 5000);
+  // Well formed, so it reaches the relay, which never made that invite.
+  await paste(joinCode({ url: RELAY_URL, invite: 'n0t-an-1nvite-0f-th1s-relay', client: SITE }));
+  await tap(en['pair.join.go']);
+  const used = await sheetWith((s) => s.err, 20000);
+  is('a code the relay will not take: ask for a new one', en['pair.join.err.used'], used?.err ?? await said());
+  is('...and the computer audits the join that failed, on local trust', 'failed local',
+     audit('relay_join').map((r) => `${r.result} ${r.confirmed}`).pop());
+  const dead = await freePort();
+  await paste(joinCode({ url: `http://127.0.0.1:${dead}/relay`, invite: 'n0t-an-1nvite-0f-th1s-relay', client: SITE }));
+  await tap(en['pair.join.go']);
+  const off = await sheetWith((s) => s.err === en['pair.join.err.offline'], 20000);
+  is('a relay that cannot be reached: check this computer\'s internet', en['pair.join.err.offline'], off?.err ?? await said());
+  is('...and the computer is on no relay after either', false, fs.existsSync(RJ));
+
+  // ── the code relay-admin printed: joined, and the relay's QR in the same sheet ─────────
+  const code = invite();
+  is('relay-admin prints a join code with the invite', true, !!code);
+  // As it arrives from a chat: wrapped, with a newline after it.
+  await paste(`${code.match(/.{1,64}/g).join('\n')}\n`);
+  await tap(en['pair.join.go']);
+  const q1 = await sheetWith((s) => s.qr, 25000);
+  is('the pasted code joins, and the same sheet draws the relay\'s QR', true, !!q1 || await said());
+  is('...with five minutes on it, good once', true, /^[45]:\d\d left · works once$/.test(q1?.left || '') || q1?.left || '');
+  is('...and no code to type under it: the relay\'s is in the QR alone', false, !!q1?.code);
+  is('...and no tailnet to offer beside it, since there is none', '[]', JSON.stringify(q1?.links));
+  const link1 = await drawn();
+  is('...which reads back as a pairing link to the page the join code named', true,
+     (!!link1 && link1.startsWith(`${SITE}/#`) && /[#&]pair=/.test(link1)) || link1);
+  is('the join is audited as the app\'s, on local trust', 'ran local', audit('relay_join').map((r) => `${r.result} ${r.confirmed}`).pop());
+  is('...and the computer is on the relay, named as its invite said', 'acme-api', readJson(RJ)?.label);
+  await shot(A, 'app-05-relay-qr-en-390');
+  const linked = await until(() => readJson(path.join(M, 'relay', 'status.json'))?.state === 'up', 20000, 200);
+  is('...and keeps a link to it', true, !!linked);
+  const machine = readJson(RJ)?.machine;
+
+  // ── a phone pairs from what the QR held ─────────────────────────────────────────────────
+  // English browser, Spanish page.
+  const p1 = await phone('en-US', 'es-MX');
+  const paired = await p1.scan(link1);
+  is('a phone opening that QR pairs with this computer, through the relay', JSON.stringify(['acme-api']), JSON.stringify(paired?.machines || paired));
+  is('...and the computer holds one device for it', 1, (readJson(RJ)?.devices || []).filter((d) => !d.pending).length);
+  const told = await sheetWith((s) => s.over.includes(en['pair.used']), 15000);
+  is('the app\'s sheet says a phone connected with its code', true, !!told || await said());
+  await shot(A, 'app-06-used-en-390');
+  await shot(p1.b, 'phone-01-paired-es');
+
+  // ── the client in the phone's frame speaks the phone's language ────────────────────────
+  is('a Spanish page in an English browser: the client in its frame is Spanish', 'es', await p1.open(machine));
+  await p1.frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
+  const lock = await until(() => p1.frameEval(() => [...document.querySelectorAll('.auth-card button')].map((x) => x.textContent.trim()).find((t) => /^(Unlock with|Desbloquear con) /.test(t)) || null), 15000);
+  is('...its lock card too, naming the machine', 'Desbloquear con | acme-api',
+     `${(lock || '').replace(/ .*$/, '') === 'Desbloquear' ? 'Desbloquear con' : lock} | ${await p1.frameEval(() => document.querySelector('.auth-card .gate-origin')?.textContent || '')}`);
+  await shot(p1.b, 'phone-02-lock-card-es');
+  // A language set in this machine's settings, through the frame's storage: the page keeps it for
+  // this machine (loader.js save) and hands it back at the next boot.
+  await p1.frameEval(() => { localStorage.setItem('gfw.lang', 'en'); return true; });
+  await sleep(700);
+  await p1.back();
+  is('a language this machine\'s settings set wins over the page\'s', 'en', await p1.open(machine));
+  await shot(p1.b, 'phone-03-machine-setting-en');
+
+  // ── on the relay, with the tailnet back: the relay first, the tailnet one tap away ─────
+  tailnet(true);
+  await close();
+  for (const [lang, w] of [['es', 390], ['en', 1280], ['es', 1280], ['en', 390]]) {
+    const W = WORDS[lang], at = `${lang} ${w}`;
+    await app(lang, w);
+    await raise(lang);
+    const r = await sheetWith((s) => s.qr, 20000);
+    is(`[${at}] on a relay: the sheet opens on the relay's QR`, 'relay qr, no typed code', r ? `relay qr, ${r.code ? 'a typed code' : 'no typed code'}` : await said());
+    is(`[${at}] ...and the tailnet's is one tap away`, JSON.stringify([W['pair.viaTailnet']]), JSON.stringify(r?.links));
+    await shot(A, `app-07-relay-qr-${lang}-${w}`);
+    if (lang === 'en' && w === 390) break;
+    await close();
+  }
+  await tap(en['pair.viaTailnet']);
+  const t1 = await sheetWith((s) => s.qr && s.code, 15000);
+  is('...which is the tailnet\'s QR, with its typed code', true, !!t1 || await said());
+  is('...and from there, back to the relay is one tap too', JSON.stringify([en['pair.anywhere']]), JSON.stringify(t1?.links));
+  await tap(en['pair.anywhere']);
+  const r2 = await sheetWith((s) => s.qr && !s.code, 15000);
+  is('...which draws a relay QR again', true, !!r2 || await said());
+  const link2 = await drawn();
+  if (!link2) throw new Error('no relay QR to scan the second time');
+
+  // A Spanish browser, an English page.
+  const p2 = await phone('es-MX', 'en-US');
+  const paired2 = await p2.scan(link2);
+  is('a second phone pairs from the newer QR', JSON.stringify(['acme-api']), JSON.stringify(paired2?.machines || paired2));
+  is('an English page in a Spanish browser: the client in its frame is English', 'en', await p2.open(machine));
+  await shot(p2.b, 'phone-04-client-en');
+} catch (e) {
+  is('the check ran to its end', 'no exception', String(e && e.stack || e).slice(0, 400));
+}
+await done(0);

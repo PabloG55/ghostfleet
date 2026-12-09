@@ -515,7 +515,9 @@ Settings, **Connect a phone**, to either:
   a device closes a code it has open; devices it already added stay until revoked themselves.
 
 A paired machine is refused in every case. With no HTTPS name a phone can reach, no QR is
-drawn and one line says what is missing.
+drawn and one line says what is missing. Under it, **Use it from anywhere** takes a join code
+and puts the computer on a relay (docs/relay.md §3), behind this same gate. On a relay, the sheet
+opens on the relay's QR instead, with this one a tap away.
 
 ### Several machines, one app: `fleet-serve pair`
 

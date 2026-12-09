@@ -6,6 +6,15 @@
 // A SHEET, so raising it moves nothing under it. Opening it is what asks for a code: the server
 // keeps only a digest, so a code can be shown once, by the request that made it. The QR's box has
 // one size in every state, so a code arriving, running out or being used moves nothing either.
+//
+// TWO WAYS IN, ONE SHEET. Through the tailnet the QR opens this computer's own address; through a
+// relay (docs/relay.md) it opens the published client, which reaches this computer from any
+// network. A computer on a relay shows that QR first and the tailnet's one tap away; one that is
+// not shows the tailnet's as before, and offers to join one with the code the relay's owner handed
+// out: as words under a QR that works, and as the sheet's own button when the tailnet has no way
+// to this computer, which is the case for most computers outside a developer's. Which of those it
+// is on is read when the section is drawn (part.relay.state), so the tap that raises the sheet
+// already knows which code to ask for, and a passkey sheet that code needs is still the tap's own.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Btn, Modal } from './ui.jsx';
 import { Icon } from './icon.jsx';
@@ -28,11 +37,23 @@ export function Qr({ rows, label }) {
 }
 
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const unconfirmed = (e) => !!e && (e.name === 'NotAllowedError' || e.name === 'NotReady');
 
-function Sheet({ part, first, onClose }) {
+// One QR and its countdown, for either way in. `first` is the answer the raising tap already asked
+// for. With none the box waits for a tap of its own, because the passkey's sheet needs one: that is
+// the state a device with a passkey lands in just after joining, when no tap is left to spend.
+// `swap` is the other way in ({ label, go }), drawn under the code, or null when there is none.
+function Code({ way, part, first, ready, swap, onClose }) {
+  const relay = way === 'relay';
+  const open = relay ? part.relay.open : part.open;
+  const status = relay ? part.relay.status : part.status;
   const [got, setGot] = useState(null);          // the server's answer, with `until` in this clock
   const [err, setErr] = useState('');
   const [ended, setEnded] = useState('');        // '' | 'expired' | 'used' | 'replaced'
+  // The phone has scanned the code and is making its passkey. The window is spent but not yet
+  // used, and the countdown running out under it must not call it expired.
+  const [pending, setPending] = useState(false);
+  const [idle, setIdle] = useState(!first);
   const [now, setNow] = useState(() => Date.now());
   const [fix, setFix] = useState(false);       // the developer's way to mend a missing reason, in a sheet of its own
   const busy = useRef(false);
@@ -40,18 +61,19 @@ function Sheet({ part, first, onClose }) {
     if (busy.current) return;
     busy.current = true;
     // Asked before anything is drawn, so a passkey sheet is raised by the tap itself.
-    const answer = asked || part.open();
-    setErr(''); setGot(null); setEnded('');
+    const answer = asked || open();
+    setIdle(false); setErr(''); setGot(null); setEnded(''); setPending(false);
     try {
       const r = await answer;
+      if (relay && !r.qr) throw new Error(t('pair.noQr'));
       setNow(Date.now());
       setGot({ ...r, until: Date.now() + (r.left || 0) * 1000 });
     } catch (e) {
-      setErr(e && (e.name === 'NotAllowedError' || e.name === 'NotReady') ? t('pair.unconfirmed') : String((e && e.message) || e));
+      setErr(unconfirmed(e) ? t('pair.unconfirmed') : String((e && e.message) || e));
     }
     busy.current = false;
   };
-  useEffect(() => { ask(first); }, []);
+  useEffect(() => { if (first) ask(first); }, []);
   const live = !!got && !got.missing && !ended;
   const left = live ? Math.max(0, Math.ceil((got.until - now) / 1000)) : 0;
   useEffect(() => {
@@ -62,67 +84,168 @@ function Sheet({ part, first, onClose }) {
     let on = true;
     const poll = setInterval(async () => {
       let s;
-      try { s = await part.status(); } catch { return; }
-      if (!on || s.window?.id === got.id) return;
+      try { s = await status(); } catch { return; }
+      if (!on) return;
+      if (s.window?.id === got.id) { setPending(!!s.window.pending); return; }
+      setPending(false);
       setEnded(s.used === got.id ? 'used' : Date.now() >= got.until - 2000 ? 'expired' : 'replaced');
     }, 3000);
     return () => { on = false; clearInterval(tick); clearInterval(poll); };
   }, [live, got]);
-  useEffect(() => { if (live && left === 0) setEnded('expired'); }, [live, left]);
+  useEffect(() => { if (live && left === 0 && !pending) setEnded('expired'); }, [live, left, pending]);
+  const showing = live && !pending;
 
+  if (got?.missing) return <>
+    <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p>
+    {/* The commands a developer would type are behind this, never in the sentence: a person
+        who has never opened a terminal reads the sentence and stops there. A sheet, so
+        nothing under it moves. With no tailnet the other way in is what is left, so it is the
+        button that leads. */}
+    <div class="row wrap">
+      {swap ? <Btn kind="primary" onClick={swap.go}>{swap.label}</Btn> : null}
+      <Btn kind="ghost" onClick={() => setFix(true)}>{t('pair.fixHow')}</Btn>
+    </div>
+    {fix ? <Modal title={t('pair.fix.title')} onClose={() => setFix(false)} sheet>
+      <div class="modal-body">
+        <p class="pair-fix">{t(`pair.fix.${got.missing}`)}</p>
+        {FIX_CMD[got.missing] ? <pre class="pair-cmd"><code>{FIX_CMD[got.missing]}</code></pre> : null}
+      </div>
+    </Modal> : null}
+  </>;
+  return <>
+    <p class="muted">{t('pair.scan')}</p>
+    <div class="pair-box" aria-busy={!got && !err && !idle}>
+      {live && pending ? <div class="pair-over" role="status"><p>{t('pair.pending')}</p></div>
+        : live ? <Qr rows={got.qr} label={t('pair.qr')} />
+        : ended ? <div class="pair-over" role="status">
+            {ended === 'used' ? <Icon name="check" /> : null}
+            <p>{t(`pair.${ended}`)}</p>
+            {ended === 'used' ? <Btn kind="primary" onClick={onClose}>{t('pair.done')}</Btn>
+              : <Btn kind="primary" onClick={() => ask()}>{t('pair.again')}</Btn>}
+          </div>
+        : err ? <div class="pair-over">
+            <p class="err" role="alert">{err}</p>
+            <Btn kind="primary" onClick={() => ask()}>{t('pair.retry')}</Btn>
+          </div>
+        : idle ? <div class="pair-over" role="status">
+            {ready ? <p>{ready}</p> : null}
+            <Btn kind="primary" onClick={() => ask()}>{t('pair.showQr')}</Btn>
+          </div>
+        : <div class="pair-over"><p class="muted">{t(part.passkey ? 'pair.confirming' : 'pair.making')}</p></div>}
+    </div>
+    {/* Kept in place when there is nothing to type, so the sheet keeps its height. The relay's
+        link carries its code inside the QR and nowhere a person could type it, so its way has
+        only the countdown here. */}
+    <div class={`pair-words${showing ? '' : ' pair-gone'}`} aria-hidden={!showing}>
+      {relay ? null : <code class="pair-code">{live ? got.code : 'XXXXX-XXXXX'}</code>}
+      <p class="muted small pair-left">{t('pair.left', { time: mmss(left) })}</p>
+      {relay ? null : <p class="muted small pair-url">{t('pair.type', { url: live ? got.url : '' })}</p>}
+    </div>
+    {swap ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
+  </>;
+}
+
+// A join code is base64url JSON with a version (lib/relay/join-code.mjs). It is read here only so a
+// half-copied paste is caught before the passkey is asked for, which would otherwise spend a face or
+// a fingerprint on a request that cannot succeed. The daemon reads it again and is the one that
+// decides.
+function joinCheck(text) {
+  const s = String(text || '').replace(/\s+/g, '');
+  if (!s) return 'empty';
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return 'bad';
+  let j;
+  try { j = JSON.parse(atob(s.replace(/-/g, '+').replace(/_/g, '/'))); } catch { return 'bad'; }
+  if (!j || typeof j !== 'object') return 'bad';
+  if (j.v !== 1) return Number.isInteger(j.v) ? 'version' : 'bad';
+  return [j.r, j.i, j.c].every((x) => typeof x === 'string' && x) ? '' : 'bad';
+}
+// The daemon's reason, put into words (bin/fleet-serve.mjs relayJoin). Each says what to do next.
+const JOIN_WHY = { empty: 'empty', bad: 'bad', version: 'version', used: 'used', refused: 'refused', offline: 'offline',
+                   client: 'elsewhere', url: 'elsewhere', busy: 'busy' };
+
+function Join({ part, onJoined }) {
+  const [text, setText] = useState('');
+  const [why, setWhy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = useRef(null);
+  const submit = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const bad = joinCheck(text);
+    if (bad) { setWhy(bad); field.current?.focus(); return; }
+    // Asked before anything is drawn, so a passkey sheet is raised by the tap itself.
+    const asked = part.relay.join(text);
+    setBusy(true); setWhy('');
+    asked.then((r) => { setBusy(false); onJoined(r); }, (x) => {
+      setBusy(false);
+      if (x && x.why === 'joined') { onJoined(null); return; }
+      // What was pasted stays, so a retry is one tap.
+      setWhy(unconfirmed(x) || (x && x.needs === 'passkey') ? 'unconfirmed' : JOIN_WHY[x && x.why] || 'other');
+    });
+  };
+  return (
+    <form class="pair-join" onSubmit={submit} noValidate>
+      <p class="muted">{t('pair.join.hint')}</p>
+      <label class="field">
+        <span>{t('pair.join.label')}</span>
+        <textarea ref={field} rows={4} value={text} spellcheck={false} autocomplete="off" autocapitalize="off" autocorrect="off"
+          aria-invalid={why ? 'true' : undefined} aria-describedby={why ? 'pair-join-err' : undefined}
+          onInput={(e) => { setText(e.currentTarget.value); if (why) setWhy(''); }} />
+      </label>
+      {why ? <p id="pair-join-err" class="err" role="alert">{t(why === 'unconfirmed' ? 'pair.unconfirmed' : `pair.join.err.${why}`)}</p> : null}
+      <footer><Btn kind="primary" type="submit" disabled={busy} aria-busy={busy ? 'true' : undefined}>{t(busy ? 'pair.join.going' : 'pair.join.go')}</Btn></footer>
+    </form>
+  );
+}
+
+// `rs` is what this computer is on ({ joined, tailnet }), or null/false where that is not known:
+// then the sheet is the tailnet's alone, as it was before there was a relay.
+function Sheet({ part, rs, onState, start, first, onClose }) {
+  const [way, setWay] = useState({ to: start, first, n: 0, ready: '' });
+  const go = (to, ready = '') => {
+    // Asked inside the tap that chose the way, for the passkey sheet's sake. Just after a join no
+    // tap is left, so a device with a passkey is offered one (Code's idle box) instead.
+    const f = to === 'tailnet' ? part.open() : to === 'relay' && !(ready && part.passkey) ? part.relay.open() : null;
+    if (f) f.catch(() => {});
+    setWay((w) => ({ to, first: f, n: w.n + 1, ready }));
+  };
+  const other = !rs ? null
+    : way.to === 'relay' ? (rs.tailnet ? 'tailnet' : null)
+    : way.to === 'tailnet' ? (rs.joined ? 'relay' : 'join')
+    : 'tailnet';
+  const swap = other ? { label: t(other === 'tailnet' ? 'pair.viaTailnet' : 'pair.anywhere'), go: () => go(other) } : null;
   return (
     <Modal title={t('pair.title')} onClose={onClose} sheet>
       <div class="modal-body pair-body">
-        {got?.missing ? <>
-          <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p>
-          {/* The commands a developer would type are behind this, never in the sentence: a person
-              who has never opened a terminal reads the sentence and stops there. A sheet, so
-              nothing under it moves. */}
-          <div class="row wrap"><Btn kind="ghost" onClick={() => setFix(true)}>{t('pair.fixHow')}</Btn></div>
-          {fix ? <Modal title={t('pair.fix.title')} onClose={() => setFix(false)} sheet>
-            <div class="modal-body">
-              <p class="pair-fix">{t(`pair.fix.${got.missing}`)}</p>
-              {FIX_CMD[got.missing] ? <pre class="pair-cmd"><code>{FIX_CMD[got.missing]}</code></pre> : null}
-            </div>
-          </Modal> : null}
-        </> : <>
-          <p class="muted">{t('pair.scan')}</p>
-          <div class="pair-box" aria-busy={!got && !err}>
-            {live ? <Qr rows={got.qr} label={t('pair.qr')} />
-              : ended ? <div class="pair-over" role="status">
-                  {ended === 'used' ? <Icon name="check" /> : null}
-                  <p>{t(`pair.${ended}`)}</p>
-                  {ended === 'used' ? <Btn kind="primary" onClick={onClose}>{t('pair.done')}</Btn>
-                    : <Btn kind="primary" onClick={() => ask()}>{t('pair.again')}</Btn>}
-                </div>
-              : err ? <div class="pair-over">
-                  <p class="err" role="alert">{err}</p>
-                  <Btn kind="primary" onClick={() => ask()}>{t('pair.retry')}</Btn>
-                </div>
-              : <div class="pair-over"><p class="muted">{t(part.passkey ? 'pair.confirming' : 'pair.making')}</p></div>}
-          </div>
-          {/* Kept in place when there is nothing to type, so the sheet keeps its height. */}
-          <div class={`pair-words${live ? '' : ' pair-gone'}`} aria-hidden={!live}>
-            <code class="pair-code">{live ? got.code : 'XXXXX-XXXXX'}</code>
-            <p class="muted small pair-left">{t('pair.left', { time: mmss(left) })}</p>
-            <p class="muted small pair-url">{t('pair.type', { url: live ? got.url : '' })}</p>
-          </div>
-        </>}
+        {way.to === 'join' ? <>
+          <Join part={part} onJoined={() => { onState({ ...rs, joined: true }); go('relay', t('pair.joined')); }} />
+          {swap ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
+        </> : <Code key={way.n} way={way.to} part={part} first={way.first} ready={way.ready} swap={swap} onClose={onClose} />}
       </div>
     </Modal>
   );
 }
 
 export function PhonePair({ part }) {
-  const [open, setOpen] = useState(null);          // the first answer's promise while the sheet is up
-  useEffect(() => { part.prepare().catch(() => {}); }, []);
-  const raise = () => { const first = part.open(); first.catch(() => {}); setOpen({ first }); };
+  const [open, setOpen] = useState(null);          // the way and the first answer's promise while the sheet is up
+  const [rs, setRs] = useState(null);              // null until read; false where there is no relay to offer
+  // Read again when the sheet closes, in case the computer joined or left meanwhile; a read that
+  // fails then leaves what was known, since it says nothing about the computer.
+  const read = (first) => { if (!part.relay) setRs(false); else part.relay.state().then(setRs, () => { if (first) setRs(false); }); };
+  useEffect(() => { part.prepare().catch(() => {}); read(true); }, []);
+  const raise = () => {
+    const start = rs && rs.joined ? 'relay' : 'tailnet';
+    const first = start === 'relay' ? part.relay.open() : part.open();
+    first.catch(() => {});
+    setOpen({ start, first });
+  };
   return (
     <section class="panel">
       <h2><Icon name="link" /> {t('pair.section')}</h2>
       <p class="muted small">{t('pair.hint')}{part.passkey ? ` ${t('pair.hintPasskey')}` : ''}</p>
       <div class="row wrap"><Btn kind="primary" onClick={raise}>{t('pair.title')}</Btn></div>
-      {open ? <Sheet part={part} first={open.first} onClose={() => setOpen(null)} /> : null}
+      {open ? <Sheet part={part} rs={rs} onState={setRs} start={open.start} first={open.first}
+        onClose={() => { setOpen(null); read(); }} /> : null}
     </section>
   );
 }

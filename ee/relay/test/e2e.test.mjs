@@ -2,8 +2,8 @@
 // (docs/relay.md §15: "a marker string sent through the tunnel appears in no relay log line and
 // in none of the relay's files").
 //
-// Every piece is the one that ships: relay-admin makes the invite, `fleet-serve relay join`
-// spends it, the daemon keeps the link, `fleet-serve relay pair` opens the window, and the node
+// Every piece is the one that ships: relay-admin makes the invite and its join code, the app's
+// Connect a phone spends the code (POST /api/relay/join, on local trust), the daemon keeps the link, `fleet-serve relay pair` opens the window, and the node
 // phone (test/helpers/relay-phone.mjs) pairs, makes its passkey and signs in through
 // ee/relay/server.mjs exactly as it does through the suite's dumb router. Then a marker crosses
 // in a request's path, headers and body, and the relay's whole directory is read for it in four
@@ -33,11 +33,16 @@ const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-e2e-'));
 const env = (() => {
   const e = { ...process.env, HOME: path.join(D, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(D, 'serve.json'),
     GHOSTFLEET_SERVE_AUDIT: path.join(D, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
-    SHELL: '/bin/sh', GHOSTFLEET_SERVE_RETRY_MS: '100' };
+    SHELL: '/bin/sh', GHOSTFLEET_SERVE_RETRY_MS: '100', PATH: `${path.join(D, 'bin')}${path.delimiter}${process.env.PATH}` };
   for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE']) delete e[k];
   return e;
 })();
 fs.mkdirSync(env.HOME, { recursive: true });
+// The daemon asks `tailscale serve status` when it starts and when a phone's address is asked for.
+// A stand-in with no answer keeps it off whatever tailscale this computer has: that one belongs to
+// the person running the test, and what it says is not the test's to depend on either.
+fs.mkdirSync(path.join(D, 'bin'), { recursive: true });
+fs.writeFileSync(path.join(D, 'bin', 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 const MACHINE_DIR = path.join(D, 'relay');
 const RELAY_DATA = path.join(D, 'relay-data');
 
@@ -54,25 +59,48 @@ const logLines = () => {
   return fs.readdirSync(d).flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)));
 };
 
-let relay, daemon, machine;
+let relay, daemon, machine, joinCode, PORT;
+// This computer's own app, exactly: the shape local trust is given to.
+const local = () => ({ host: `localhost:${PORT}`, origin: `http://localhost:${PORT}`, 'user-agent': 'Mozilla/5.0', accept: '*/*', 'sec-fetch-site': 'same-origin' });
 test.before(async () => {
   relay = await startRelay({ data: RELAY_DATA, port: 0, limits: { dbPoll: 50 } });
   const out = [];
-  admin(['--data', RELAY_DATA, 'invite', '--label', 'acme-api'], { env: {}, out: (s) => out.push(s) });
-  const PORT = await freePort();
+  admin(['--data', RELAY_DATA, 'invite', '--label', 'acme-api', '--url', relay.url, '--client', CLIENT], { env: {}, out: (s) => out.push(s) });
+  joinCode = out.map((l) => l.trim()).find((l) => /^eyJ[A-Za-z0-9_-]{100,}$/.test(l));
+  assert.ok(joinCode, `relay-admin printed a join code:\n${out.join('\n')}`);
+  PORT = await freePort();
   assert.equal((await cli('init', '--bind', '127.0.0.1', '--port', String(PORT))).code, 0);
-  const j = await cli('relay', 'join', relay.url, out[0], '--client', CLIENT);
-  assert.equal(j.code, 0, j.err);
-  machine = readJson(path.join(MACHINE_DIR, 'relay.json')).machine;
   const log = fs.openSync(path.join(D, 'serve.log'), 'w');
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', log, log] });
   await until('the daemon', async () => (await request(`http://127.0.0.1:${PORT}`, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
+  // Pasted into Connect a phone: the app sends the code as it was given, and nothing else.
+  const j = await request(`http://127.0.0.1:${PORT}`, 'POST', '/api/relay/join', { headers: local(), body: { code: `${joinCode}\n` } });
+  assert.equal(j.status, 200, JSON.stringify(j.json));
+  assert.equal(j.json.name, 'acme-api', 'the label the invite was made with');
+  machine = readJson(path.join(MACHINE_DIR, 'relay.json')).machine;
+  assert.equal(j.json.machine, machine);
   await until('the link to the real relay', () => readJson(path.join(MACHINE_DIR, 'status.json'))?.state === 'up' && relay.live.has(machine));
 });
 test.after(async () => {
   if (daemon) await new Promise((res) => { daemon.once('exit', res); daemon.kill('SIGTERM'); setTimeout(() => { try { daemon.kill('SIGKILL'); } catch {} }, 8000).unref(); });
   await relay?.close();
   fs.rmSync(D, { recursive: true, force: true });
+});
+
+test('a join code is good once: a second machine pasting it is told to ask for a new one, and this one is told it has joined', async () => {
+  const D2 = path.join(D, 'second');
+  fs.mkdirSync(path.join(D2, 'home'), { recursive: true });
+  const env2 = { ...env, HOME: path.join(D2, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(D2, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(D2, 'audit.jsonl') };
+  const r = await new Promise((res) => execFile(process.execPath, [SERVE, 'relay', 'join', joinCode], { env: env2, encoding: 'utf8', timeout: 20000 },
+    (err, stdout, stderr) => res({ code: err ? err.code ?? 1 : 0, out: stdout, err: stderr })));
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /refused that invite.*ask for a new one/, 'the relay\'s no, said as a used code');
+  assert.equal(readJson(path.join(D2, 'relay', 'relay.json')), null, 'and it did not join');
+  const again = await request(`http://127.0.0.1:${PORT}`, 'POST', '/api/relay/join', { headers: local(), body: { code: joinCode } });
+  assert.equal(again.status, 409);
+  assert.equal(again.json.why, 'joined');
+  const rows = fs.readFileSync(env.GHOSTFLEET_SERVE_AUDIT, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.verb === 'relay_join');
+  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'local' && x.subject === machine), 'the join from the app is audited');
 });
 
 test('through the real relay: join by invite, pair, sign in; and a marker that crossed is in none of the relay\'s files', async () => {

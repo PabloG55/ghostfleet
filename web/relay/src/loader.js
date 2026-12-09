@@ -39,6 +39,7 @@
 //     any name that could hold a secret; a machine's frame is seeded with its own and no other's.
 import { getDoc, putDoc, patchMachine, putSettings } from './store.js';
 import { TunnelError } from './tunnel.js';
+import { language } from './words.js';
 import * as R from '../../../lib/relay/records.mjs';
 
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -134,7 +135,7 @@ const kvSize = (kv) => Object.entries(kv).reduce((n, [k, v]) => n + k.length + v
 
 // Mount `text` for machine `m` over tunnel `tun` inside `host`. Returns { frame, close, attach, dropped }.
 // `onGone(why)` is told when the frame is taken down for a reason of its own (it navigated).
-// `boot` is what the frame starts with: { unlocked, exp, settings }. `ui` is the page's half of what
+// `boot` is what the frame starts with: { unlocked, exp, settings }, and the page's language. `ui` is the page's half of what
 // the frame asks for (app.js): unlock, assertion, prepare, lock, slid, limit, checking, openLink.
 export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = () => {} }) {
   const frame = document.createElement('iframe');
@@ -195,8 +196,10 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     if (closed) return;
     if (state === 'boot') {
       state = 'up';
+      // `lang` is the language this page speaks, so the client inside does not pick one of its own
+      // from the same phone and arrive at a different answer (web/ui/lang.js reads it).
       frame.contentWindow.postMessage({ t: 'gf-doc', doc: text, boot: {
-        machine: { id: m.id, name: m.name }, unlocked: !!boot.unlocked, exp: Number(boot.exp) || 0, settings: kv } }, '*', [ch.port2]);
+        machine: { id: m.id, name: m.name }, unlocked: !!boot.unlocked, exp: Number(boot.exp) || 0, lang: language(), settings: kv } }, '*', [ch.port2]);
       return;
     }
     const id = token16();

@@ -76,7 +76,7 @@ test('--relay on an install: its user, data, settings and unit, the route, and o
     assert.equal(saved(vm).relay, true);
     assert.match(r.out, /relay: {2}https:\/\/ghosts\.acme\.example\/relay/);
     assert.match(r.out, /✓ the relay answers on 127\.0\.0\.1:8791/);
-    assert.match(r.out, /sudo -u ghostfleet-relay env GFR_DATA=\/var\/lib\/ghostfleet\/relay node \/opt\/ghostfleet\/current\/ee\/relay\/admin\.mjs invite --label <name>/);
+    assert.match(r.out, /sudo -u ghostfleet-relay env GFR_DATA=\/var\/lib\/ghostfleet\/relay node \/opt\/ghostfleet\/current\/ee\/relay\/admin\.mjs invite --label <name> --url https:\/\/ghosts\.acme\.example\/relay/);
     assert.match(r.out, /fleet-serve relay join https:\/\/ghosts\.acme\.example\/relay <invite>/);
 
     const again = await install(vm, []);
