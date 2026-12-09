@@ -125,7 +125,9 @@ cleanups.push(() => relay.close());
 function startTap(upstream) {
   // hold: ms to hold each record on its way down to the phone, in order (a later record never
   // overtakes a held one: the session's counters would read that as tampering).
-  const t = { conns: [], bin: null, text: null, refuse: false, hold: 0 };
+  // gate: a promise; while it is set, every record on its way down waits for it, in order, and on
+  // a connection that is cut meanwhile it never arrives (the drop row's answer, kept from the phone).
+  const t = { conns: [], bin: null, text: null, refuse: false, hold: 0, gate: null };
   const srv = http.createServer((q, s) => { s.writeHead(404); s.end(); });
   srv.on('upgrade', async (req, sock, head) => {
     if (t.refuse || new URL(req.url, 'http://x').pathname !== P.PATH_PHONE) { sock.destroy(); return; }
@@ -147,9 +149,10 @@ function startTap(upstream) {
       c.frames.push({ dir, bin: true, len: bytes.length, idx });
       const out = t.bin ? t.bin(dir, idx, bytes, c) : bytes;
       if (out == null) return;
-      if (dir !== 'down' || (!t.hold && !c.held)) return to.send(out);
-      const ms = t.hold;
-      c.held = (c.held || Promise.resolve()).then(() => new Promise((r) => setTimeout(r, ms))).then(() => { try { to.send(out); } catch {} });
+      if (dir !== 'down' || (!t.hold && !c.held && !t.gate)) return to.send(out);
+      const ms = t.hold, gate = t.gate;
+      c.held = (c.held || Promise.resolve()).then(() => gate).then(() => new Promise((r) => setTimeout(r, ms)))
+        .then(() => { if (down.open) to.send(out); }).catch(() => {});
     };
     down.on('message', (m, bin) => (c.up ? fwd('up', m, bin, c.up) : early.push([m, bin])));
     down.on('close', (code) => { c.closed = c.closed || { by: 'phone', code }; try { c.up?.close(1000); } catch {} });
@@ -686,6 +689,15 @@ try {
   // drawn from what it asked the machine through the port. Choosing is a change, carried the same way.
   const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 25000);
   is('the frame runs the phone client: its first screen is the machine\'s answer, through the port', true, !!chooser);
+  // Every client row below rests on this one too. Red once on one leg, with the frame gone by the
+  // next row and nothing printed: so a red here says what the page, the frame and the port were doing.
+  if (!chooser) process.stderr.write(`the client drew no first screen: page ${JSON.stringify(await page())}; frame ${await frameText()}; `
+    + `port ${JSON.stringify((await b.evaluate(() => window.__gf.port.slice(-12))).map((x) => x.slice(0, 160)))}\n${consoleLines.slice(-20).join('\n')}\n`);
+  // The page counts a navigation from the document's own load, which the frame says over the port
+  // (frame.js): counted from the handover instead, a slow runner's parse outlasted it.
+  const loads = () => b.evaluate(() => window.__gf.port.filter((x) => x.startsWith('up ') && x.includes('"t":"loaded"')).length);
+  await until(async () => (await loads()) > 0, 10000);
+  is('...and the frame said when its document had loaded, once', 1, await loads());
   await frameEval(() => document.querySelector('.mode-opt')?.click());
   const board = await until(() => frameTrue((p) => !document.querySelector('.mode-opt') && document.body.innerText.includes(p), FLEET.project), 20000);
   is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
@@ -748,17 +760,26 @@ try {
   // The send's request crosses the port and goes out; before its answer can come back the
   // connection is cut. The page reconnects, asks the machine what it kept for that change, and
   // shows the answer it kept. The session's own transcript says how many times it ran.
+  //   "Before its answer can come back" is made true, not timed: the machine's answers are kept at
+  // the tap from before the send, and the cut waits for the machine's own log to say it answered.
+  // It was a 150 ms sleep, on the word that fleet-send takes longer: on one leg it did not, the
+  // answer was home before the cut, nothing was left to ask about, and there was no sheet to see.
   const ASK2 = 'run the acme-api migrations once';
   const cut = tap.last();
   const fails0 = await b.evaluate(() => window.__gf.fails.length);
+  const verbs = () => (acme.log().match(/ POST \/api\/verb -> /g) || []).length;
+  const verbs0 = verbs();
+  let lift;
+  tap.gate = new Promise((r) => { lift = r; });
   await frameType('.composer textarea', ASK2);
   await until(() => frameTrue((t) => document.querySelector('.composer textarea')?.value === t, ASK2), 3000);
   await frameKey('Enter');
   const went = await until(() => b.evaluate((a) => window.__gf.port.some((x) => x.startsWith('up ') && x.includes('"t":"req"') && x.includes(a)), ASK2), 5000);
-  await sleep(150);                                              // on the wire; fleet-send takes longer than this
+  const ran = await until(() => verbs() > verbs0, 15000);        // the machine took it and answered; the answer is at the tap
   tap.hold = 1500;                                               // the machine's answers, slowed: long enough to see the sheet
   try { cut.down.close(1001, 'gone'); } catch {}
   try { cut.up.close(1000); } catch {}
+  tap.gate = null; lift();
   // Shot after its slide, like every other sheet: the held answers keep it up for 1.5 s, and taken
   // the moment it appeared, its button was still below the screen's edge.
   const checkShot = until(async () => ((await page()).fail === 'checking' ? (await shot('08d-checking'), true) : false), 20000, 30);
@@ -767,6 +788,7 @@ try {
   tap.hold = 0;
   const seenFails = await b.evaluate((n) => window.__gf.fails.slice(n), fails0);
   is('a drop with a change on its way: the request had crossed the port', true, !!went);
+  is('...and the machine had answered it before the cut', true, !!ran);
   is('...the phone says it is checking, in §11\'s words', 'checking Checking whether acme-api got it… This phone asks; it does not send the change again.',
      seenFails.find((x) => x.startsWith('checking ')) || seenFails.join(' | ') || 'no sheet');
   is('...and then that it ran once', 'acme-api got it. It ran once.', settled?.sheet || seenFails.join(' | ') || 'no sheet');

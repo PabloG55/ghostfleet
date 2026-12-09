@@ -573,7 +573,10 @@ tag `connect-v*` and on nothing else.
 - **The frame** is `frame.html` on the client host with its own policy (no network at all;
   scripts inline or from `data:`, which is how the import map's modules load; fonts and images
   from `data:` only), sandboxed `allow-scripts` without `allow-same-origin`. The bootstrap writes
-  the machine's document into it once and hands it one `MessagePort`.
+  the machine's document into it once and hands it one `MessagePort`. A frame that loads again
+  has navigated and is taken down. "Again" is counted from the document's own load, which
+  `frame.js` reports over the port as `loaded`, never from the handover: a phone still parsing
+  the client a second later has not navigated anywhere.
 
 **The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
 (set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,

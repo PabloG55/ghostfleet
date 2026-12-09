@@ -79,6 +79,11 @@
     document.write(d.doc);
     document.close();
     // After the write: document.open() erases the listeners the old document had.
+    // The page counts what is a navigation from this document's own load, not from the handover
+    // (loader.js mount), so it is told when that was: a slow phone is still parsing a second in.
+    function loaded() { port.postMessage({ t: 'loaded', id: 'd' + (++n) }); }
+    if (document.readyState === 'complete') loaded();
+    else window.addEventListener('load', loaded, { once: true });
     window.addEventListener('click', function (ev) {
       var t = ev.target, a = t && t.closest ? t.closest('a[href]') : null;
       if (!a) return;

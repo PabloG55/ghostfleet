@@ -147,9 +147,14 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   const ch = new MessageChannel();
   const port = ch.port1;
   // boot -> (frame.html loaded, document and port handed over) mounting -> (the document's own
-  // load, or a second's grace for an engine that fires none) mounted. Any other load is a
-  // navigation of the frame, and the frame is taken down: whatever it navigated to does not get
-  // the port, which never leaves this page again.
+  // load) mounted. Any other load is a navigation of the frame, and the frame is taken down:
+  // whatever it navigated to does not get the port, which never leaves this page again.
+  //   The document's own load is the frame's load event, and an engine may fire none for a
+  // written document, so frame.js also says `loaded` once the document's window has loaded; a
+  // second after that, the frame is mounted either way. That second used to start at the handover,
+  // so it held the whole parse of the client: on a slow runner the document's own load came after
+  // it, was taken for a navigation, and the page took its own frame down before the client drew
+  // anything. A phone slower than that runner would do the same.
   let state = 'boot', grace = null, closed = false;
   let cur = tun;                                  // requests go over this; a reconnect replaces it
   const reqs = new Map();                         // the frame's id -> request
@@ -184,7 +189,6 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
       state = 'mounting';
       frame.contentWindow.postMessage({ t: 'gf-doc', doc: text, boot: {
         machine: { id: m.id, name: m.name }, unlocked: !!boot.unlocked, exp: Number(boot.exp) || 0, settings: kv } }, '*', [ch.port2]);
-      grace = setTimeout(() => { if (state === 'mounting') state = 'mounted'; }, 1000);
       return;
     }
     if (state === 'mounting') { state = 'mounted'; clearTimeout(grace); return; }
@@ -450,6 +454,11 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
       case 'store': return storeOp(d);
       case 'unlock': return okId(d.id) ? unlock(d) : refuse(d, 'bad_id');
       case 'assert': return okId(d.id) ? assertion(d) : refuse(d, 'bad_id');
+      // The document's window has loaded (frame.js): its own load event, if the engine fires one,
+      // is already on its way. Said again, or after the mount, it starts nothing.
+      case 'loaded':
+        if (state === 'mounting' && !grace) grace = setTimeout(() => { if (state === 'mounting') state = 'mounted'; }, 1000);
+        return;
       case 'prepare': ui.prepare?.(); return;
       case 'lock': ui.lock?.(); return;
       case 'open': {
