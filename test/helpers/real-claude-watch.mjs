@@ -28,11 +28,27 @@ const sh = (cmd, args) => {
   try { return execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }); }
   catch (e) { return String(e.stdout || ''); }
 };
-const isRealExe = (comm) => {
+const linux = fs.existsSync('/proc/self/environ');
+// A candidate by name; on Linux `comm` is only the 15-character name a shell script has as much
+// as the binary, so there the executable itself (/proc/<pid>/exe) is what is compared.
+const isRealExe = (pid, comm) => {
   if (!comm) return false;
   if (real && comm === real) return true;
-  return /(^|\/|\()claude\.exe\)?$/.test(comm.trim());
+  if (/(^|\/|\()claude\.exe\)?$/.test(comm.trim())) return true;
+  if (linux && real && /(^|\/)claude$/.test(comm.trim())) { try { return fs.readlinkSync(`/proc/${pid}/exe`) === real; } catch { return false; } }
+  return false;
 };
+// THE VERDICT IS PER PID AND IS GIVEN ONCE. A dev machine runs dozens of real Claudes that are
+// not this run's, and asking `ps -E` about each of them at every sample is a process spawn per
+// claude per 0.3s for the whole run, on a machine where process creation is taxed. So whether a
+// pid is this run's is decided the first time it is seen and remembered; a pid that leaves the
+// table is forgotten, so a reused one is asked afresh. The ancestor rule needs no spawn at all.
+//   ATTRIBUTION BY ENVIRONMENT (for one re-parented away from the suite): /proc/<pid>/environ on
+// Linux, `ps -E` on macOS. Both say the run directory, which every HOME this run hands out is in.
+const verdicts = new Map();   // pid -> { mine, cmd }
+const envOf = (pid) => linux
+  ? (() => { try { return fs.readFileSync(`/proc/${pid}/environ`, 'utf8').replaceAll('\0', ' '); } catch { return ''; } })()
+  : sh('ps', ['-ww', '-E', '-p', String(pid), '-o', 'command=']);
 
 export function scan() {
   const rows = new Map();
@@ -40,26 +56,30 @@ export function scan() {
     const m = l.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
     if (m) rows.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), comm: m[3] });
   }
-  const cand = [...rows.values()].filter((r) => isRealExe(r.comm) && r.pid !== process.pid);
-  if (!cand.length) return [];
-  const under = (pid) => { for (let p = pid, i = 0; p > 1 && i < 64; p = rows.get(p)?.ppid, i++) if (p === Number(suite)) return true; return false; };
+  for (const pid of verdicts.keys()) if (!rows.has(pid)) verdicts.delete(pid);
   const hits = [];
-  for (const r of cand) {
-    let mine = under(r.pid), cmd = r.comm;
-    if (!mine) {                       // re-parented: its environment says whose it is
-      const e = sh('ps', ['-ww', '-E', '-p', String(r.pid), '-o', 'command=']);
-      mine = e.includes(run);
-      cmd = e.slice(0, 160) || cmd;
-    } else cmd = sh('ps', ['-ww', '-p', String(r.pid), '-o', 'command=']).trim().slice(0, 160) || cmd;
-    if (mine) hits.push(`${r.pid} ${cmd.replace(run, '<run>')}`);
+  for (const r of rows.values()) {
+    if (r.pid === process.pid || !isRealExe(r.pid, r.comm)) continue;
+    let v = verdicts.get(r.pid);
+    if (!v) {
+      const under = (() => { for (let p = r.pid, i = 0; p > 1 && i < 64; p = rows.get(p)?.ppid, i++) if (p === Number(suite)) return true; return false; })();
+      if (under) v = { mine: true, cmd: sh('ps', ['-ww', '-p', String(r.pid), '-o', 'command=']).trim().slice(0, 160) || r.comm };
+      else { const e = envOf(r.pid); v = { mine: e.includes(run), cmd: e.slice(0, 160) || r.comm }; }
+      verdicts.set(r.pid, v);
+    }
+    if (v.mine) hits.push(`${r.pid} ${v.cmd.replace(run, '<run>')}`);
   }
   return hits;
 }
 
 if (mode === 'scan') { for (const h of scan()) console.log(h); }
 else if (mode === 'watch') {
+  // THE SUITE'S END IS THIS ONE'S END. run.sh kills it in its epilogue, but a run that is
+  // interrupted, killed or crashes before it never gets there, and a sampler nobody ends would
+  // read the process table for ever. Each sample asks whether the suite is still there.
+  const alive = () => { try { process.kill(Number(suite), 0); return true; } catch (e) { return e.code === 'EPERM'; } };
   const seen = new Set();
-  for (;;) {
+  while (alive()) {
     for (const h of scan()) {
       const pid = h.split(' ')[0];
       if (!seen.has(pid)) { seen.add(pid); try { fs.appendFileSync(out, h + '\n'); } catch {} }
