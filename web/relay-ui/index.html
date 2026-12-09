@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>ghostfleet</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="../phone.css">
+<link rel="stylesheet" href="frame-ui.css">
+</head>
+<body>
+<!-- The machine's document as the bootstrap mounts it (lib/relay/ui-doc.mjs inlines the
+     stylesheets, their fonts and the script). For now it proves the way in and out: the frame's
+     one port, a ping through this machine's tunnel and back. The phone client itself arrives here with the
+     bridge that carries its requests over that port. -->
+<div id="app"><div class="auth"><div class="auth-card relay-ui">
+  <h1 id="title">Connected</h1>
+  <p id="line" class="muted" role="status" aria-live="polite">Waiting for the app…</p>
+  <dl class="relay-ui-facts">
+    <div><dt>Round trip</dt><dd id="rtt">—</dd></div>
+    <div><dt>Through</dt><dd>the relay, end to end encrypted</dd></div>
+  </dl>
+  <p class="muted small">This machine's screens are not served through the relay yet. This page checks the connection from this phone to the machine and back.</p>
+  <button type="button" class="btn primary" id="again" disabled>Check again</button>
+</div></div></div>
+<script src="frame-ui.js"></script>
+</body>
+</html>

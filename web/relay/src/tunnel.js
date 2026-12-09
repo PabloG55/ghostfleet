@@ -1,0 +1,196 @@
+// web/relay/src/tunnel.js — one connection from this phone to one machine, through its relay
+// (docs/relay.md §5.2, §6.2-§6.3, §6.6).
+//
+// THE CRYPTOGRAPHY IS lib/relay/noise.mjs AND records.mjs THEMSELVES, bundled, never a copy: the
+// machine's end runs the same files, and the suite proves them against published Noise vectors
+// (test/relay/noise.test.mjs). This file only opens the socket, says which machine, runs the
+// handshake with the key this phone pinned from the QR, and then reads and writes records.
+//
+// A WRONG KEY STOPS HERE AND HAS NO OTHER PATH. A message 1 that does not decrypt under the pinned
+// key, or a machine that closes without answering message 0 (it could not read it, so it does not
+// hold that key), throws `wrong_key` after message 0 and before anything else is sent. Nothing in
+// this file, or in the app above it, takes a key that the QR did not give (relay.md §6.6, §11).
+// test/helpers/relay-boot-check.mjs counts the phone's frames at a hostile relay to prove it.
+import * as N from '../../../lib/relay/noise.mjs';
+import * as R from '../../../lib/relay/records.mjs';
+import * as P from '../../../lib/relay/protocol.mjs';
+
+export class TunnelError extends Error {
+  constructor(code, info = {}) { super(code); this.code = code; this.info = info; }
+}
+
+export const backend = () => N.webcryptoBackend(crypto.subtle);
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+export const b64u = {
+  enc(u) { let s = ''; for (const b of new Uint8Array(u)) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec(s) {
+    const t = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(t + '='.repeat((4 - (t.length % 4)) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  },
+};
+
+// The QR's `r` is the relay's URL without https:// (lib/relay/state.mjs relayAddress); a test
+// relay on http keeps its scheme.
+export const relayBase = (r) => (/^https?:\/\//i.test(r) ? r : `https://${r}`);
+export function socketUrl(r) { return P.endpoint(relayBase(r), 'phone'); }
+export const socketOrigin = (r) => { const u = new URL(socketUrl(r)); return `${u.protocol}//${u.host}`; };
+
+// Everything a socket says before the Tunnel takes it over, kept in order from its first byte:
+// the machine may send a record right behind its handshake answer.
+function inbox(ws) {
+  const q = [], waiters = [];
+  let opened = false, closed = null;
+  const wake = () => { for (const w of waiters.splice(0)) w(); };
+  const onMsg = (e) => { q.push({ m: e.data, bin: typeof e.data !== 'string' }); wake(); };
+  const onOpen = () => { opened = true; wake(); };
+  const onClose = (e) => { closed = { code: e.code || 0, reason: e.reason || '' }; wake(); };
+  const onErr = () => { if (!closed) closed = { code: 0, reason: 'error' }; wake(); };
+  ws.addEventListener('message', onMsg); ws.addEventListener('open', onOpen);
+  ws.addEventListener('close', onClose); ws.addEventListener('error', onErr);
+  const wait = (cond, ms) => new Promise((resolve) => {
+    if (cond()) return resolve(true);
+    const t = setTimeout(() => resolve(cond()), ms);
+    const check = () => { if (cond()) { clearTimeout(t); resolve(true); } else if (closed) { clearTimeout(t); resolve(false); } else waiters.push(check); };
+    waiters.push(check);
+  });
+  return {
+    get closed() { return closed; },
+    async open(ms) { return (await wait(() => opened, ms)) && !closed; },
+    async next(ms) { return (await wait(() => q.length > 0, ms)) ? q.shift() : null; },
+    detach() {
+      ws.removeEventListener('message', onMsg); ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('close', onClose); ws.removeEventListener('error', onErr);
+      return { backlog: q.splice(0), closed };
+    },
+  };
+}
+
+// Open a tunnel: `device` is this phone's key pair ({priv: CryptoKey, pub}), `pin` the machine's
+// key from the QR (base64url), `code` the QR's pairing code when this is a pairing.
+export async function openTunnel({ relay, machine, pin, device, code = null, be = backend(), timeout = 12000 }) {
+  const bytes = code ? P.codeBytes(code) : null;
+  if (code && !bytes) throw new TunnelError('bad_link');
+  let ws;
+  try { ws = new WebSocket(socketUrl(relay)); } catch { throw new TunnelError('relay_down'); }
+  ws.binaryType = 'arraybuffer';
+  const box = inbox(ws);
+  const drop = (err) => { box.detach(); try { ws.close(); } catch {} return err; };
+  if (!(await box.open(timeout))) throw drop(new TunnelError('relay_down'));
+
+  ws.send(JSON.stringify({ v: P.PROTOCOL_V, machine }));
+  const first = await box.next(timeout);
+  let a = null;
+  try { a = first && !first.bin ? JSON.parse(first.m) : null; } catch {}
+  if (!a) throw drop(new TunnelError('relay_down'));
+  // The relay's word, which nothing authenticates (relay.md §5.2): shown as "the relay says".
+  if (a.t === 'offline') throw drop(new TunnelError('offline', { last_seen: a.last_seen || null }));
+  if (a.t === 'busy') throw drop(new TunnelError(a.limit === 'month' ? 'allowance' : 'busy', { retry_after: a.retry_after }));
+  if (a.t !== 'ok') throw drop(new TunnelError('relay_down'));
+
+  const hs = await N.Handshake.create({
+    backend: be, pattern: code ? 'IKpsk2' : 'IK', initiator: true, prologue: N.prologueFor(machine),
+    s: device, rs: b64u.dec(pin), psk: code ? await N.pskFromCode(be, bytes) : null,
+  });
+  ws.send(await hs.writeMessage());
+  const m1 = await box.next(timeout);
+  if (!m1 || !m1.bin) {
+    // No message 1. A machine that cannot read message 0 closes the stream at once (lib/relay/
+    // machine.mjs _failedHandshake): for a session that is a machine without the pinned key, and
+    // for a pairing a code that is no longer open. A limit says so with its own close.
+    const why = box.closed?.code;
+    if (why === 4000 + P.WHY.limit) throw drop(new TunnelError('busy', { retry_after: 30 }));
+    if (why === 4000 + P.WHY.machine_closed) throw drop(new TunnelError(code ? 'code_spent' : 'wrong_key'));
+    throw drop(new TunnelError('relay_down'));
+  }
+  try { await hs.readMessage(new Uint8Array(m1.m)); }
+  catch {
+    // Whoever answered does not hold the key the QR named. Stop: nothing more is sent.
+    throw drop(new TunnelError('wrong_key'));
+  }
+  return new Tunnel(ws, hs.result, box.detach(), { machine });
+}
+
+// A `bye` from the machine, as the app's words name it.
+const BYE = { unknown_device: 'forgotten', revoked: 'forgotten', pair_closed: 'code_spent' };
+
+export class Tunnel {
+  constructor(ws, session, { backlog = [], closed = null }, { machine }) {
+    this.ws = ws; this.session = session; this.machine = machine;
+    this.inbox = []; this.waiters = []; this.closed = null; this.n = 0;
+    this.q = Promise.resolve();
+    this.listeners = new Set();
+    const onMessage = (data, bin) => {
+      if (!bin) return this._end('protocol');
+      this.q = this.q.then(async () => {
+        if (this.closed) return;
+        let rec;
+        // ONE BYTE CHANGED ANYWHERE AFTER THE HANDSHAKE AND THE SESSION IS OVER. The Noise session
+        // refuses it (and every message after it), and this end closes the socket rather than
+        // reading on: a relay that can flip bits gets one closed connection out of it, nothing more.
+        try { rec = R.decodeRecord(await session.open(new Uint8Array(data))); }
+        catch { return this._end('tampered'); }
+        if (rec.header.t === 'bye') return this._end(BYE[rec.header.reason] || 'closed', rec.header.reason);
+        this.inbox.push(rec);
+        for (const f of this.listeners) try { f(rec); } catch {}
+        this._wake();
+      });
+    };
+    ws.addEventListener('message', (e) => onMessage(e.data, typeof e.data !== 'string'));
+    ws.addEventListener('close', () => { this.q.then(() => this._end('closed')); });
+    for (const x of backlog) onMessage(x.m, x.bin);
+    if (closed) this.q.then(() => this._end('closed'));
+  }
+  _wake() { for (const w of this.waiters.splice(0)) w(); }
+  _end(code, reason = '') {
+    if (this.closed) return;
+    this.closed = { code, reason };
+    try { this.ws.close(1000); } catch {}
+    this._wake();
+    for (const f of this.listeners) try { f(null); } catch {}
+  }
+  onRecord(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  async send(header, body) {
+    if (this.closed) throw new TunnelError(this.closed.code);
+    const sealed = await this.session.seal(R.encodeRecord(header, body));
+    if (this.closed) throw new TunnelError(this.closed.code);
+    this.ws.send(sealed);
+  }
+  // The next record that matches, or a TunnelError naming why the tunnel ended first.
+  async next(pred = () => true, ms = 15000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      const i = this.inbox.findIndex((r) => pred(r.header));
+      if (i >= 0) return this.inbox.splice(i, 1)[0];
+      // `bye`, not `reason`: what the machine said is a code for the console, and the sheet shows
+      // only words written for a person (§11's, or a machine's auth_fail sentence).
+      if (this.closed) throw new TunnelError(this.closed.code, { bye: this.closed.reason });
+      const left = end - Date.now();
+      if (left <= 0) throw new TunnelError('timeout');
+      await new Promise((res) => { const t = setTimeout(res, left); this.waiters.push(() => { clearTimeout(t); res(); }); });
+    }
+  }
+  // An HTTP request to the machine, as records (relay.md §5.4). The machine adds this tunnel's
+  // session token itself; the phone never puts one in a header.
+  async request(method, path, { headers = {}, body = null, ms = 20000 } = {}) {
+    const id = `r${++this.n}`;
+    const b = body == null ? new Uint8Array(0) : typeof body === 'string' ? enc.encode(body) : body instanceof Uint8Array ? body : enc.encode(JSON.stringify(body));
+    const hd = { ...(body != null && typeof body === 'object' && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers };
+    for (const [h, part] of R.chunked({ t: 'req', id, method, path, headers: hd }, b)) await this.send(h, part);
+    const res = await this.next((h) => h.t === 'res' && h.id === id, ms);
+    const parts = [res.body];
+    let done = !!res.header.end;
+    while (!done) { const d = await this.next((h) => h.t === 'data' && h.id === id, ms); parts.push(d.body); done = !!d.header.end; }
+    const bytes = N.concat(...parts);
+    const text = () => dec.decode(bytes);
+    return { status: res.header.status, headers: res.header.headers || {}, bytes, text, json() { try { return JSON.parse(text()); } catch { return null; } } };
+  }
+  async ping(n) {
+    const t0 = performance.now();
+    await this.send({ t: 'ping', n });
+    await this.next((h) => h.t === 'pong' && h.n === n, 10000);
+    return Math.round(performance.now() - t0);
+  }
+  close() { this._end('closed', 'phone'); }
+}

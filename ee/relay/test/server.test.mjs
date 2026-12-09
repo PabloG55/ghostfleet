@@ -92,6 +92,18 @@ const upgradeStatus = (r, p, headers = {}) => new Promise((res) => {
 });
 
 // ── sign-in ───────────────────────────────────────────────────────────────────────────────────
+// An invite is pasted as a shell argument, and `fleet-serve relay join` reads one that begins with
+// '-' as a misplaced flag, so it refused it as "join needs a relay URL and an invite". Plain
+// base64url begins one code in 64 that way; it surfaced as a browser check whose setup failed
+// about one run in 32, two invites each. 2000 codes from the unfixed generator hold one
+// with a leading '-' all but always ((63/64)^2000 is about 2e-14).
+test('an invite code never begins with a character a command line reads as a flag', () => {
+  const codes = Array.from({ length: 2000 }, () => S.newInviteCode());
+  assert.deepEqual(codes.filter((c) => c.startsWith('-')), []);
+  for (const c of codes.slice(0, 50)) assert.match(c, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal(new Set(codes).size, codes.length);
+});
+
 test('an invite enrols one machine, once; it is stored as a hash; a used, an expired and an unknown one are refused', async () => {
   const r = await relay();
   const code = invite(r);
@@ -285,6 +297,7 @@ test('the ninth stream is refused, and one closing lets the next in', async () =
   for (let i = 0; i < 8; i++) { const p = await phone(r, m.id); assert.deepEqual(p.answer, { t: 'ok' }, `stream ${i + 1}`); phones.push(p); }
   const ninth = await phone(r, m.id);
   assert.equal(ninth.answer.t, 'busy');
+  assert.equal(ninth.answer.limit, 'streams', 'the answer names the limit, so the phone can say which');
   assert.ok(ninth.answer.retry_after >= 1);
   assert.equal((await ninth.done).code, 4000 + P.WHY.limit);
   phones[0].ws.close();
@@ -301,6 +314,7 @@ test('new streams per machine are capped per minute, and the answer says when to
   for (let i = 0; i < 3; i++) { const p = await phone(r, m.id); assert.equal(p.answer.t, 'ok'); p.ws.close(); }
   const p = await phone(r, m.id);
   assert.equal(p.answer.t, 'busy');
+  assert.equal(p.answer.limit, 'new_streams');
   assert.ok(p.answer.retry_after > 0 && p.answer.retry_after <= 60);
 });
 
@@ -381,6 +395,7 @@ test('over its month a machine\'s streams close and new ones are told to come ba
   assert.equal((await ph.done).code, 4000 + P.WHY.limit);
   const next = await phone(r, m.id);
   assert.equal(next.answer.t, 'busy');
+  assert.equal(next.answer.limit, 'month', 'the month says so: the phone tells this apart from a full machine');
   const want = (S.nextMonthStart() - Date.now()) / 1000;
   assert.ok(Math.abs(next.answer.retry_after - want) < 5, `retry_after ${next.answer.retry_after}, the 1st is ${want} s away`);
   // The count survives a restart.

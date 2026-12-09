@@ -1,0 +1,52 @@
+/* web/relay/relay.css — what the bootstrap draws that the phone client does not. Every colour,
+ * face, radius and motion here is a web/ui token (ui.css :root, brand/tokens.css); nothing is new.
+ *
+ * NOTHING THE APP RAISES MOVES THE CARD. The status line keeps room for its longest sentence and
+ * the button slot for one button from the start, so a step replaces words in place, and every
+ * failure opens as a sheet over the page (dom.js modal). */
+
+.relay-h { margin: 0; font-size: 16px; font-weight: 600; color: var(--white); }
+.relay-say { margin: 0; }
+.relay-say b { color: var(--white); }
+.relay-say code { font-family: var(--mono); font-size: .92em; color: var(--white); }
+.relay-reason { margin: 0; overflow-wrap: anywhere; }
+
+/* three lines at the card's narrowest, which holds the longest step (the passkey's why) */
+.relay-status { margin: 0; min-height: calc(3 * 1.5em); }
+.relay-slot { min-height: var(--tap); display: flex; flex-direction: column; }
+.relay-slot > .btn { min-height: var(--tap); justify-content: center; }
+
+.relay-steps { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 6px; }
+
+/* the machine list: web/ui's rows, one per machine */
+.relay-machines { list-style: none; margin: 0; padding: 0; }
+.relay-machine { min-height: var(--tap); }
+.relay-machine-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.relay-machine-text b, .relay-machine-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relay-machine-go { color: var(--dim); font-size: 18px; line-height: 1; }
+
+/* a machine, open: a bar with the way back, and its document filling the rest */
+.relay-shell { height: 100%; display: flex; flex-direction: column; }
+.relay-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: calc(8px + var(--safe-t)) max(12px, var(--safe-r)) 8px max(12px, var(--safe-l));
+  background: var(--gf-abyss); border-bottom: 1px solid var(--line); }
+.relay-bar-name { flex: 1; min-width: 0; text-align: center; font: 400 14px/1.2 var(--px); color: var(--white); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.relay-bar-end, .relay-back { flex: 0 0 96px; }
+.relay-back { justify-content: flex-start; }
+.relay-body { flex: 1; min-height: 0; position: relative; }
+.relay-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+
+/* a button straight in the card (the list's Paste, the landing's Copy): a full-width tap target,
+ * as the step card's slot gives its own */
+.stack > .btn, .relay-already > .btn { min-height: var(--tap); justify-content: center; }
+
+/* the landing's second path, for a phone that already has the app: set apart by space and a
+ * smaller heading, not by a box. Its note is the Copy button's answer when copying is refused,
+ * in a line that is there from the start, so the answer replaces words and moves nothing. */
+.relay-already { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.relay-h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--white); }
+.relay-copy-note, .relay-paste-note { margin: 0; min-height: calc(2 * 1.5em); }
+/* ui.css's `.modal-body p` outranks a single class; the hint belongs to the field above it. */
+.modal-body .relay-paste-note { margin: 8px 0 0; }
+
+/* the paste sheet's field: web/ui's input, the full width of the sheet */
+#relay-paste { width: 100%; font-family: var(--mono); }
