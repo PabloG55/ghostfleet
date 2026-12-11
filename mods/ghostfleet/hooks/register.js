@@ -1510,10 +1510,13 @@ async function knowTurnComplete($, e, blocks) {
   const sid = await $.session.id()
   if (!sid) return
   const dir = await fleetDir($)
-  const asked = await bounded($, $.process.run([bin($, 'fleet-know-event'), 'privacy', `session=${sid}`, `fleet=${dir}`], { timeoutMs: KNOW_MS }), KNOW_MS + 500, null)
+  // The turn goes with the question: one that says something sensitive answers `private`, so
+  // what is about the owner is not sent to a model whatever project it was said in.
+  const turn = blocks.join('\n\n')
+  const asked = await bounded($, $.process.run([bin($, 'fleet-know-event'), 'privacy', `session=${sid}`, `fleet=${dir}`, 'turn=stdin'], { stdin: turn, timeoutMs: KNOW_MS }), KNOW_MS + 500, null)
   const mode = asked && asked.exitCode === 0 ? String(asked.stdout || '').trim() : ''
   const r = await inferFacts({
-    enabled, mode, turn: blocks.join('\n\n'),
+    enabled, mode, turn,
     call: prompt => $.model.complete({ model: INFER_MODEL, prompt, maxTokens: INFER_TOKENS, effort: 'low', timeoutMs: INFER_MS }),
   })
   if (r.failed) void $.ui.log(`ghostfleet know: inferred pass failed (${r.failed}); nothing recorded`, { to: 'debug' })

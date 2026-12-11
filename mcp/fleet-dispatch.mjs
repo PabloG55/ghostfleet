@@ -306,7 +306,7 @@ export const TOOLS = [
   // it briefs on is `about`, NOT `project` — every other tool's `project` names the FLEET to
   // act in and is resolved against this machine's project list, while the memory answers
   // about every profile and every paired machine at once (acme-api@vm is a project here).
-  { name: 'fleet_know', description: "The fleet's memory: what each project is, where it stands and why, recorded from what every session, spawn, merge and ledger item did — across EVERY profile and every paired machine. Answer \"where does X stand\" from here BEFORE reading files. about:<project> is a one-page brief (what it is; live sessions, open branches and PRs, the last deploy; what is open; recent decisions with their source); waiting:true lists everything waiting on the owner; touched:<path> lists the sessions and PRs that touched a file; find:<text> searches the raw events, and when fewer than 3 hold every word the events nearest in meaning follow, each with a score; find:<text> with semantic:true searches by meaning only, ranked (a question in Spanish finds an event written in English); rules:<project> lists the owner's standing rules that apply to a project, most specific first (\"\" for this profile's); about:<project> with fact:<key> reads one keyed fact, and says \"not recorded\" when nothing holds now; history:<project> is what happened to it, newest last and grouped by day, narrowed by since and until. With none of them: every project it knows. at:<time> answers as it stood then. Every decision and description says who said it: [owner], [lead], [worker] or [model]; about:<project> lists the owner's and the lead's decisions and counts the workers' (every worker's fleet-ack is one); all:true lists those too; trusted:true narrows about:<project> to the owner's and the lead's word. An item marked [private] is readable here but must not be pasted into a prompt for another model vendor.",
+  { name: 'fleet_know', description: "The fleet's memory: what each project is, where it stands and why, recorded from what every session, spawn, merge and ledger item did — across EVERY profile and every paired machine. Answer \"where does X stand\" from here BEFORE reading files. about:<project> is a one-page brief (what it is; live sessions, open branches and PRs, the last deploy; what is open; recent decisions with their source); waiting:true lists everything waiting on the owner; touched:<path> lists the sessions and PRs that touched a file; find:<text> searches the raw events, and when fewer than 3 hold every word the events nearest in meaning follow, each with a score; find:<text> with semantic:true searches by meaning only, ranked (a question in Spanish finds an event written in English); rules:<project> lists the owner's standing rules that apply to a project, most specific first (\"\" for this profile's); about:<project> with fact:<key> reads one keyed fact, and says \"not recorded\" when nothing holds now; history:<project> is what happened to it, newest last and grouped by day, narrowed by since and until. With none of them: every project it knows. at:<time> answers as it stood then. Every decision and description says who said it: [owner], [lead], [worker] or [model]; about:<project> lists the owner's and the lead's decisions and counts the workers' (every worker's fleet-ack is one); all:true lists those too; trusted:true narrows about:<project> to the owner's and the lead's word. An item marked [private] is readable here but must not be pasted into a prompt for another model vendor; a line \"N private rows in <project> — ask its lead\" stands for rows this session may not read, and that project's lead is who to ask. mark:[ids] with as:\"sensitive\" or \"plain\" corrects what the memory read those events as: sensitive keeps them to their own project, plain lets the profile's other projects read them (plain takes a lead).",
     inputSchema: { type: 'object', properties: {
       about: { type: 'string', description: 'a project to brief on: name, name@machine (a paired one) or name/profile' },
       all: { type: 'boolean', description: 'with about: list the decisions workers recorded too, which the page otherwise counts and leaves out (json always has them, each with its authority)' },
@@ -321,6 +321,8 @@ export const TOOLS = [
       since: { type: 'string', description: 'with history: from this date or time. A range too long to print says "+N earlier" and how to read those' },
       until: { type: 'string', description: 'with history: up to this date (the whole of that day) or time' },
       at: { type: 'string', description: 'answer as it stood at this time: ISO, epoch, or "3d ago" (default now)' },
+      mark: { type: 'array', items: { type: 'string' }, description: 'event ids (find and the recall print them) to correct, with as' },
+      as: { type: 'string', enum: ['sensitive', 'plain'], description: 'with mark: sensitive (only its own project reads it, marked) or plain (every project of its profile does; a lead only)' },
       json: { type: 'boolean', description: 'return data rather than text' } }, additionalProperties: false } },
 ];
 
@@ -479,6 +481,12 @@ export function plan(name, a = {}) {
       if (a.trusted) args.push('--trusted');
       if (a.all) args.push('--all');
       if (a.json) args.push('--json');
+      // A correction is a write, and the one verb here that is: it goes first, alone.
+      if (a.mark !== undefined) {
+        const ids = (Array.isArray(a.mark) ? a.mark : [a.mark]).map(String);
+        if (!ids.length || ids.some(x => !/^k[0-9a-f]{16}$/.test(x)) || !['sensitive', 'plain'].includes(a.as)) return { kind: 'fail', ...fail('fleet_know: mark takes event ids (k and sixteen hex digits) and as: "sensitive" or "plain"') };
+        return run('fleet-know', ['mark', ...ids, a.as]);
+      }
       if (a.rules !== undefined) { args.push('rule', 'list'); if (a.rules) args.push(String(a.rules)); }
       else if (a.history) args.push('history', String(a.history));
       else if (a.about && a.fact) args.push('fact', String(a.about), String(a.fact));

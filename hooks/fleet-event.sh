@@ -364,7 +364,7 @@ _know_briefing() {                    # $1 = the SessionStart source
   _know_bin
   [ -x "$_kn" ] && [ -d "$FLEET_DIR" ] || return 0
   {
-    "$_kn" brief "fleet=$FLEET_DIR" "sock=$SOCK" "source=$1" </dev/null >"$f" &
+    "$_kn" brief "fleet=$FLEET_DIR" "sock=$SOCK" "source=$1" "agent=${CLAUDE_FLEET_EVENT_AGENT:-claude}" </dev/null >"$f" &
     p=$!
     ( sleep "$(( ms / 1000 )).$(printf '%03d' $(( ms % 1000 )))"; kill -9 "$p" ) >/dev/null 2>&1 &
     w=$!

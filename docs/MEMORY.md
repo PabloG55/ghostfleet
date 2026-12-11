@@ -606,43 +606,161 @@ searched by `find`, which would otherwise start finding its own questions; never
 machine or kept from one. A read still appends a line, so past 64 KB of them the snapshot's mark
 moves on, or a log nobody else writes to would be rescanned from the same place by every read.
 
-## Privacy — include, private, exclude
+## Privacy — what a row says, where it was said, and whose account
 
-The graph connects **every profile** by default. Each profile, and each project, can say
-otherwise, with three values:
+Three things decide who reads an event:
 
-| | recorded | read by this machine's leads | sent to a model vendor (layer 3) | crosses a pairing |
-|---|---|---|---|---|
-| **`include`** (the default) | yes | yes | only with `know-infer` on | yes |
-| **`private`** | yes | yes, and **marked** `[private]` in every answer, text and JSON | **never** | **never** |
-| **`exclude`** | **no** | — | — | — |
+- **what it says**: sensitive or plain, read from its words every time it is read;
+- **the setting of the project and profile it was written in**: `include`, `private`, `sealed` or `exclude`;
+- **the account**: a profile is a boundary of its own.
+
+It used to be the setting alone, which decided two different things with one switch. A plain fact
+recorded in a private project reached every other lead wrapped in a warning, as if it were a
+secret. Meanwhile a line about the owner's own affairs, said in an `include` project, reached
+every lead, every paired machine and the inferred pass's vendor, as if it were not.
+
+### The setting
+
+| | recorded | read by the other projects of its profile | read by another vendor's lead (codex…) | sent to a model vendor (layer 3) | crosses a pairing |
+|---|---|---|---|---|---|
+| **`include`** (the default) | yes | its plain rows, unmarked | its plain rows | its plain rows, with `know-infer` on | its plain rows, when the project is also `share` |
+| **`private`** | yes | its plain rows, unmarked | **no** | **never** | **never** |
+| **`sealed`** | yes | **nothing**: no row, no count, no name | **no** | **never** | **never** |
+| **`exclude`** | **no** | — | — | — | — |
+
+A project's own sessions read everything it wrote, at every level but `exclude`. For a sealed
+**profile**, that means every session of the profile.
 
 ```
-fleet-know privacy                                   # every project, and where its value comes from
-fleet-know privacy scratch private                   # one project
-fleet-project set scratch know private               # the same switch, beside the project's other settings
-fleet-know privacy --profile personal exclude        # a whole profile's default
-fleet-know privacy scratch default                   # back to the profile's default
+fleet-know privacy                                       # every project and profile, and where each value comes from
+fleet-know privacy scratch private                       # one project
+fleet-project set scratch know sealed                    # the same switch, beside the project's other settings
+fleet-know privacy --profile personal sealed             # a whole profile
+fleet-know privacy --profile personal share-with work    # personal's plain rows also reach work's projects
+fleet-know privacy --profile personal share-with work --off
+fleet-know privacy scratch default                       # back to the profile's value
 ```
 
-The project's setting is a marker beside the fleet's others (`<fleet-dir>/<sock>.know`); the
-profile's default is `<fleet-dir>/know.privacy`; with neither, `include`. Every writer reads it
-as it writes, so a change applies from the next event with nothing restarted.
+The settings live in files in the fleet dir:
+
+- a project's setting is a marker beside the fleet's others, `<fleet-dir>/<sock>.know`;
+- a profile's is `<fleet-dir>/know.privacy`;
+- the profiles it shares with are listed in `<fleet-dir>/know.share`;
+- with none of them set, a project is `include`.
+
+A sealed profile is a floor: every project in it reads as `sealed`, unless the project is set to
+`exclude`. Every writer reads the setting as it writes, so a change applies from the next event,
+with nothing restarted.
+
+**Stricter is anybody's to set; looser is not.** A worker may make a project private or seal it.
+Only two may open one again, or name a profile in `share-with`:
+
+- the owner at his own terminal;
+- a lead of that profile.
+
+Anyone else is refused and nothing is written.
 
 **A read applies the stricter of two answers:** the mark an event was written with, and the
-project's setting now. So making a project private hides nothing it had already written from
-this machine's leads but stops it crossing a pairing at once; switching it to `exclude` stops
-new events and hides the old ones from every answer (they stay in the log — nothing is
-deleted — and `include` again shows them). Which projects are private is the owner's call; the
-switch ships set to `include` everywhere.
+setting now. Making a project private stops its rows crossing a pairing at once, and its plain
+rows still reach the profile's other projects. Sealing it hides everything it wrote, from that
+moment on. What was written **under** a seal carries the seal itself (the event's `seal` field),
+so it stays sealed after the seal is lifted. Switching a project to `exclude` stops new events and
+hides the old ones from every answer. They stay in the log, so nothing is deleted, and setting it
+back shows them again. Which projects are private or sealed is the owner's call; the switch ships
+set to `include` everywhere.
 
-**Crossing a pairing takes a second switch as well.** `fleet-project set <name> pair hide` keeps a
-project from paired machines altogether, not only its memory ([mobile.md](mobile.md#several-machines-one-app-fleet-serve-pair)).
-An event crosses only when its project is `include` here **and** `share` there; `private` keeps
-meaning what the table says, whatever the pairing setting is. A relation (`depends-on`) that
-names a hidden project stays on this machine too, even when the project it belongs to is shared.
-As with `private`, an event a paired machine fetched before the project was hidden stays in that
-machine's copy.
+### What a row says: sensitive or plain
+
+`lib/know-sensitive.mjs` reads an event's words for six categories, in English and Spanish:
+
+- immigration and legal status;
+- personal money;
+- health;
+- identity documents and ID numbers;
+- the owner's job (employer, colleagues, work clients);
+- keys and credentials.
+
+A line the secret table already redacted counts as keys, because the `[redacted:…]` mark it left
+is still in it.
+
+The reading has these properties:
+
+- It is deterministic and runs **at read time**, with no model call. It fits the recall's
+  one-second budget.
+- Nothing about it is stored. Extending the list changes every answer from the next read on,
+  with no rewrite of the log.
+- The repo ships only broad, generic words. Words about one particular person, such as a visa
+  class, an employer or a bank, go in a file outside the repo that this machine's owner writes:
+  `$GHOSTFLEET_SENSITIVE_FILE`, else `~/.config/ghostfleet/sensitive.json`, shaped
+  `{ "immigration": ["word", "two words", "prefix*"], "money": […], … }`. A file that does not
+  parse is ignored, and the generic words still apply.
+- **When unsure, sensitive.** A false sensitive costs a lead elsewhere one row, with a line
+  saying it exists. A false plain puts the owner's private life in front of every lead. Pricing a
+  product is not the owner's money, and the list is narrowed so that a database `migración` or a
+  bug's `symptom` is not mistaken for his affairs.
+
+**A sensitive event, at every level:**
+
+- It is shown only to the sessions of the project that wrote it, marked `[private]` with the
+  warning beside it.
+- Every other project's answer drops it: `find`, `find --semantic`, the recall, the briefing,
+  `history`, `waiting` and `fleet_know`.
+  - A text answer says only `N private rows in <project> — ask its lead`.
+  - The JSON adds `withheld: { "<project>": N }`.
+  - The recall counts only what would have been one of its rows: it runs the same pick again
+    with the withheld rows put back, so the floor, a full answer's last row, one row per session,
+    two per project and the quotes all apply. Counting every match put the line on four answers
+    in ten, so it stopped meaning anything.
+  - When the rows shown have spent the recall's cap, the lowest of them makes way for the line.
+  - There is no text and no id. Neither line appears for a sealed project or for another
+    profile, because those are not told the rows exist.
+- It never crosses a pairing, is never sent to `know-infer`, and is never shown to another
+  vendor's lead.
+- A paired machine applies the same rule to what it fetched before. It refuses such a line on
+  arrival, and a line already in its cache reaches no reader there and no count. Removing a copy
+  already on another disk is `forget --purge` on that machine, and that is the owner's call.
+
+**The exception is a rule scoped to the whole profile.** A sensitive rule written with `--scope
+profile` is in the briefing of every project of that profile, marked. It still never reaches
+another profile, a pairing or a vendor.
+
+**A correction wins over the reading.**
+
+```
+fleet-know mark k2b7e0c4d91a6f358 sensitive              # only its own project reads it
+fleet-know mark k9d04a1e7c3b5f682 plain                  # every project of its profile does
+```
+
+- `fleet_know` takes the same, as `mark:[ids], as:"sensitive"|"plain"`.
+- Anyone may mark a row sensitive. Marking one plain takes the owner or a lead, and a worker's
+  attempt is refused with nothing written.
+- The last mark wins.
+- A mark is an event (`privacy.mark`) in every log that holds the id, so a correction carries to
+  every reader at once. Forgetting the event drops its marks too.
+
+### The account is a boundary
+
+"Every project" means every project of the **same profile**. By default nothing crosses between
+profiles: no plain row, no sensitive one, and no count. One profile may let another read its plain
+rows with `share-with`, which is off until it is set and is stated in `fleet-know privacy`'s
+listing (`its plain rows also reach work (share-with)`). It never carries a sensitive row, and a
+sealed profile shares nothing whatever its list says. A rule scoped to a profile stays in that
+profile.
+
+### Crossing a pairing takes a second switch as well
+
+`fleet-project set <name> pair hide` keeps a project from paired machines altogether, not only
+its memory ([mobile.md](mobile.md#several-machines-one-app-fleet-serve-pair)). An event crosses
+only when all three of these hold:
+
+- its project is `include` here;
+- it is `share` there;
+- the event is plain.
+
+`private` and `sealed` keep meaning what the table says, whatever the pairing setting is. A
+relation (`depends-on`) that names a hidden project stays on this machine too, even when the
+project it belongs to is shared. An event a paired machine fetched before the project was hidden
+stays in that machine's copy, as with `private`.
 
 ## Secrets
 
