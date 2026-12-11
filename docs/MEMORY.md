@@ -294,6 +294,136 @@ points at.
 - A markdown section that says `[private]` comes back with `private: true`, and with the mark in
   the text answer, even when the mark is past the end of the snippet.
 
+### Warm model
+
+The recall and the look-first check (below) run inside a hook's second, and loading the model
+takes most of one. So neither ever loads it. They ask a **warm process** that holds the model and
+the vectors, and when none is listening they answer by words, exactly as before.
+
+```
+fleet-experimental enable know-warm    # off on every install
+fleet-know warm                        # running? its pid, memory, vectors, what is left to embed
+fleet-know warm stop                   # stop it now
+```
+
+**What runs.** One process per machine and user, `node lib/know-warm-daemon.mjs
+~/.cache/ghostfleet/semantic/warm`.
+- It holds the model and the vectors of every in-scope event. It uses the same store as `fleet-know
+  index`, keyed by the hash of each text.
+- It listens on a unix socket, `warm/sock` in that folder. The folder is `0700` and the socket
+  `0600`. It never opens a TCP port.
+- One at a time. Its lock (`warm/lock`) is created exclusively. A dead holder's lock is taken over,
+  and a second process started while one runs leaves at once, before it touches the socket.
+- It answers with scores only. For each question it returns the nearest events' ids, their
+  scores, and where each line is in its log. **It never decides what is shown.** The caller reads
+  each line itself and puts it through its own lens, the same one a word match goes through.
+- The work profile is never indexed or read, whatever the scope says. The three checks above apply
+  here too.
+- Of the caller's environment it keeps only where things live: `HOME`, `PATH`, `TMPDIR`, the XDG
+  folders, the locale, the switch folder, and the semantic and warm variables. It never inherits
+  the session that started it: no `CLAUDE_FLEET_DIR`, no `CLAUDE_CONFIG_DIR`, no `CLAUDECODE`, no
+  credentials.
+
+**Start.** Never by hand, and never inside a caller's budget.
+- A recall or look-first check that finds no socket answers by words and launches one in the
+  background, detached in a session of its own, with its output going nowhere.
+- All callers together launch at most one every 15 s.
+- The launch costs the caller a few milliseconds. The process is listening about a second later,
+  and from the next turn on, answers include matches by meaning.
+
+**Stop.** It leaves on its own, removing its socket, lock and pid file:
+- after 30 idle minutes (`CLAUDE_FLEET_WARM_IDLE_MIN`);
+- when the switch is turned off;
+- when its own code changes, so the next caller starts the new code (`cf-sync`);
+- on `SIGTERM`.
+
+To stop it by hand, run `fleet-know warm stop`. It reads the pid from `warm/pid` and signals that
+pid only while it is still a warm process, which it checks by the command line. Never stop it with
+a pattern: `pkill -f know-warm` also reaches another user's warm process and a test run's.
+
+**Memory and CPU.**
+- About 630–850 MB resident while it is up, for the model plus 25k vectors. Nothing stays resident
+  past the idle timeout.
+- Idle time embeds what has no vector yet, in batches of 8, at `nice` 10, on three threads at most.
+  A batch took 140–280 ms.
+- It rests between batches for at least 2 s, or four times the last batch's time if longer.
+- It embeds nothing within 2 s of a question, nor while the load average is above half the cores
+  (`CLAUDE_FLEET_WARM_LOAD_MAX`).
+
+**A question's time.** The caller asks from a worker thread and waits with two deadlines, both well
+inside the hook's second:
+- 400 ms from the ask (`CLAUDE_FLEET_WARM_DEADLINE_MS`);
+- and never past 750 ms of the hook process's life (`CLAUDE_FLEET_WARM_LATEST_MS`).
+
+Unanswered in time, the caller answers by words, and for the next minute no caller asks
+(`warm/slow`). If the socket is there but nothing is listening, the caller answers by words and
+starts a new warm process.
+
+Measured on a copy of the personal profile's log (34k events, 25k vectors) in a fake `HOME`:
+- The process loads the model in 0.55–0.69 s and is listening 1.0–1.1 s after it starts.
+- It answers a question in 22–53 ms.
+- The caller's side costs 0.3 ms with a warm process, and 0.7–1.6 ms on a cold machine, the
+  launch included.
+
+Wall clock of the real commands, started as the hooks start them (a fresh `node` per call), at a
+load average under 3, in ms:
+
+| | n | p50 | p95 | max |
+|---|---|---|---|---|
+| recall, switch off (words only) | 30 | 208 | 323 | 404 |
+| recall, warm | 30 | 207 | 323 | 408 |
+| recall, cold (nothing listening; the call starts one) | 10 | 242 | 425 | 425 |
+| look-first, switch off (words only) | 30 | 497 | 580 | 818 |
+| look-first, warm | 30 | 512 | 576 | 829 |
+| look-first, cold | 10 | 545 | 590 | 590 |
+
+The question costs almost nothing in wall clock, because it is asked from a worker thread while
+the words are still being searched. Nearly all of each figure is starting `node` and reading the
+log, as it was before. Of the 30 warm recalls, 5 ran cold: the code was edited during the run, so
+the process left (as it does when its code changes) and the next caller started a new one.
+
+Resident memory was 631 MB just after loading and 728 MB after the warm runs. Over a day of
+replays it was seen at up to 850 MB.
+
+**What it finds, and how strictly.** The bars come from replays on a copy of that log, cut at each
+message:
+- **The recall** drops a row it found by its words when that row's meaning scores under 0.3
+  against the message. Over 63 of the owner's messages, that dropped 48 rows from 25 of them, and
+  by hand about 45 were noise. "Memoria", meaning the fleet's memory, had brought back three rows
+  about a container's RAM, and all three went; a fourth about RAM still passes, at 0.35. Rows found
+  by meaning alone come in at 0.5 and above, and only
+  what somebody decided or recorded: a decision, a rule, a fact, a purpose, a ledger item's close,
+  or what a project is. From the lead's own project, only what it decided. Its own last words, its
+  prompts and its briefs never come back, which would be the lead's own words echoed back to it.
+- **The look-first check** counts a recorded row as evidence by meaning at 0.65 and above. Its
+  numbers must also agree with the ask's: a row that carries numbers must carry every number the
+  ask names, because an embedding barely tells apart two builds whose numbers differ by one.
+  - Over the lead's last 400 final messages, words alone stopped 8 turns, as before. Meaning
+    stopped 7 more.
+  - Five of the 7 were the same question, asked again for seven hours after the memory had
+    recorded the answer: the build was already uploaded. One named four things, and the memory held
+    the owner's terms for one of them. One was a false stop: a status line met a worker's purpose
+    that said the same thing.
+  - Without the number rule, every stop from 0.55 up was false.
+  - An English decision answering a Spanish question scored 0.698.
+- **A project's line on the map** counts by meaning at the same 0.65. Below that, `fleet-know who`,
+  run by hand, lists the two lines nearest by meaning (from 0.35) as a hint, which never stops a
+  turn. A line is a list of topics, so its meaning stays low even when one topic is the answer. On
+  that log, the line that held the answer scored 0.41–0.54 against four phrasings of the question,
+  and the other line 0.32–0.40: too close to set a bar on.
+
+**Privacy is unchanged.** The warm process serves only scores. Each caller applies its lens after
+ranking, as it does to a word match:
+- a sensitive row from another project shows only as "N private rows in acme-web — ask its lead";
+- a sealed project gives nothing, not even a count;
+- another profile gives nothing unless it shares with this one;
+- a lead on another vendor's agent gets no sensitive text and no count;
+- the work profile is never indexed or read.
+
+The suite proves each of these on a stub embedder (`test/helpers/know-warm-check.mjs`). Each
+proof stands beside its opposite: a warm process answering, then none; one that never answers; one
+that goes idle; two starting at once; the switch on, then off.
+
 ## Who said it
 
 Every decision and fact carries an **`authority`**, which the fold derives from where the event
@@ -567,6 +697,10 @@ compactions. On by default; `CLAUDE_FLEET_RECALL=off` (or `CLAUDE_FLEET_KNOW=off
 
   The lead's own turns stay searchable: the reason it was told once, long since compacted away, is
   the case this exists for.
+- **By meaning too**, with the warm model switched on (Warm model, above). A row that only shares a
+  word with the message and means something else is dropped, and a row that shares no word with it
+  but means the same is added. Nothing that is only the lead's own words comes back. The hook never
+  loads the model: when no warm process is listening, the search is by words and one is started.
 - **How much.** At most 4 rows of one line each, under 1,200 characters, cut by whole rows. Nothing
   when nothing matches well.
 - **Privacy is `find`'s, plus one rule.** An excluded project never shows. A private one shows marked
@@ -649,7 +783,9 @@ fleet-experimental enable know-lookfirst
   evidence already shown to that session is not shown again for twelve hours under a new wording.
 - **It never stops a turn it could not let go.** The hook holds the check to a second from outside
   (`CLAUDE_FLEET_LOOKFIRST_BUDGET_MS`); late, failed, or unable to keep its once-only record, it says
-  nothing and the turn ends as it would have. No model is called.
+  nothing and the turn ends as it would have. No model is loaded. With the warm model on (Warm model,
+  above), the check asks that process, inside the same second, and a recorded row is also evidence
+  by meaning above a measured bar.
 
 Measured on a copy of the personal profile's log (33k events), each message checked against the log
 as it stood when it was written, in a fake `HOME`:

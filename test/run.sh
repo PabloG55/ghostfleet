@@ -604,7 +604,9 @@ reap() {                           # $1.. = pids; returns once none of them exis
 }
 kill_serves_in() {                 # $1 = a run directory
   local p pids=""
-  for p in $(pgrep -f "$1/.*fleet-serve.mjs" 2>/dev/null); do
+  # ...and a warm model (lib/know-warm.mjs): detached and in a session of its own, so nobody's
+  # child either. Its argv ends in its folder, which a test puts inside the run directory.
+  for p in $(pgrep -f "$1/.*fleet-serve.mjs" 2>/dev/null) $(pgrep -f "know-warm-daemon\.mjs $1/" 2>/dev/null); do
     [ "$p" = "$$" ] || pids="$pids $p"
   done
   [ -n "$pids" ] && reap $pids
@@ -34898,6 +34900,34 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mk
   rm -rf "${SMD:?}"
 else
   skip "search by meaning" "node or jq missing, or mktemp failed"
+fi
+
+# ── the warm model: the memory by meaning, inside a hook's budget ───────────
+# The recall and the look-first check find rows by meaning by asking a warm process that holds the
+# vectors (lib/know-warm.mjs), never by loading the model themselves. Each guarantee that makes that
+# safe in a hook, beside its opposite, on the stub embedder: warm, a row that shares no word with a
+# question is found by both callers; cold, the caller answers by words inside its budget and starts
+# one; a process that never answers holds nobody up; it leaves when idle and takes its socket; two
+# that start at once leave one; what it serves passes the reader's lens like a word match (a
+# sensitive row is a count, a sealed project, another account and the work profile are nothing);
+# and switched off, nothing starts. Its folder is inside this run's, so the warm processes it starts
+# are both registered and findable by kill_serves_in if the run is killed. Watched red: each
+# guarantee broken on purpose in a copy of the tree, one break per copy (listed in the PR).
+group "the warm model (lib/know-warm.mjs): by meaning in a hook, cold, hung, idle, one at a time, privacy, the switch"
+if command -v node >/dev/null 2>&1; then
+  WKD="$(mktemp -d "$TMUX_TMPDIR/wk.XXXXXX")"
+  mkdir -p "$WKD/d"
+  node "$ROOT/test/helpers/know-warm-check.mjs" "$WKD/d" > "$WKD/out" 2> "$WKD/err"
+  wkrc=$?
+  is "know-warm-check ran"            "0"   "$wkrc"
+  is "...without complaining"         ""    "$(head -2 "$WKD/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WKD/out")" -ge 27 ] && echo yes || echo "no: $(wc -l < "$WKD/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$WKD/out"
+  rm -rf "${WKD:?}"
+else
+  skip "the warm model" "node missing"
 fi
 
 # ── Telegram: the tool guard ─────────────────────────────────────────────────

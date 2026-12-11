@@ -21,6 +21,9 @@
 //                                      all of them). Which profiles: ~/.config/ghostfleet/semantic.json
 //                                      {"profiles": [...]}, default personal; a work fleet is never
 //                                      indexed, whatever it says
+//   fleet-know warm [stop]             the warm model (`know-warm` switch, lib/know-warm.mjs): is it
+//                                      running, its pid, memory and what is left to embed; `stop`
+//                                      ends it, by the pid its pid file names
 //   fleet-know rule list [<project>]   the standing rules that apply, most specific first
 //   fleet-know fact <project> <key>    one keyed fact; "not recorded" when nothing holds now
 //   fleet-know reads [--since <time>]  what was asked of the memory, zero-hit questions first
@@ -95,6 +98,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as K from '../lib/know.mjs';
 import { who as whoKnows, whoText, askCommand } from '../lib/know-who.mjs';
+import { client as warmClient } from '../lib/know-warm.mjs';
 import { projects, cfgFor } from '../lib/projects.mjs';
 
 const args = process.argv.slice(2);
@@ -307,10 +311,27 @@ switch (verb) {
     const sc = M.scope();
     const items = M.memoryItems(v, { sc });
     const r = await M.refresh(items, emb, { compactAt: 1, progress: (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); } });
-    const texts = new Set(items.map(x => x.h)).size, ms = Date.now() - t0;
-    out(`${sc.profiles.join(', ') || '(no profile)'}: ${items.length} events, ${texts} distinct texts; embedded ${r.embedded} now${r.busy ? ' (another search holds the index: try again)' : ''}, in ${(ms / 1000).toFixed(1)}s. Index: ${M.storeDir()}${sc.refused.length ? `\nnot indexed: ${sc.refused.join(', ')} — a work fleet is never indexed` : ''}`,
-      { profiles: sc.profiles, refused: sc.refused, from: sc.from, events: items.length, texts, embedded: r.embedded, pending: r.pending, busy: r.busy, ms, dir: M.storeDir() });
+    const texts = new Set(items.map(x => x.h)).size, ms = Date.now() - t0, events = items.filter(x => !x.part).length;
+    out(`${sc.profiles.join(', ') || '(no profile)'}: ${events} events, ${texts} distinct texts; embedded ${r.embedded} now${r.busy ? ' (another search holds the index: try again)' : ''}, in ${(ms / 1000).toFixed(1)}s. Index: ${M.storeDir()}${sc.refused.length ? `\nnot indexed: ${sc.refused.join(', ')} — a work fleet is never indexed` : ''}`,
+      { profiles: sc.profiles, refused: sc.refused, from: sc.from, events, texts, embedded: r.embedded, pending: r.pending, busy: r.busy, ms, dir: M.storeDir() });
     process.exit(r.busy ? 1 : 0);
+  }
+  case 'warm': {
+    const W = await import('../lib/know-warm.mjs');
+    if (pos[1] === 'stop') {
+      const r = W.stop();
+      out(r.stopped ? `stopped the warm model (pid ${r.pid})` : `nothing stopped: ${r.why}`, r);
+      process.exit(r.stopped ? 0 : 1);
+    }
+    if (pos.length > 1) die('warm [stop]');
+    const s = W.status();
+    const mb = (b) => `${Math.round(b / 1048576)} MB`;
+    const ago = (t) => (t ? `${Math.round((Date.now() - t) / 1000)}s ago` : 'never');
+    out(!s.on ? `the warm model is off (fleet-experimental know-warm on)${s.alive ? `, and a process is still running: pid ${s.pid}` : ''}`
+      : !s.available ? 'the warm model is on, but the semantic runtime is not installed (fleet-know find --semantic says how)'
+      : !s.alive ? 'the warm model is on and not running: the next recall or look-first starts it'
+      : `running: pid ${s.pid}, ${mb(s.rss || 0)} resident, ${s.vectors} vectors for ${s.events} events, ${s.pending} still to embed; last asked ${ago(s.last)}, leaves after ${s.idleMin} idle minutes`, s);
+    break;
   }
   case 'history': {
     if (!pos[1] || pos.length > 2) die('history <project> [--since <date>] [--until <date>]');
@@ -468,16 +489,16 @@ switch (verb) {
     const q = pos.slice(1).join(' ').trim();
     if (!q) die('who "<question>"');
     const R = reader();
-    const res = whoKnows({ questions: [q], reader: R, sock: R.sock || '', now });
+    const res = whoKnows({ questions: [q], reader: R, sock: R.sock || '', now, warm: warmClient({ env: process.env, deadline: 3000, latest: Infinity }), hints: true });
     const a = res.asks[0];
     noted('who', q, a && a.found ? a.rows.length + Object.keys(a.withheld).length + a.map.length : 0);
     const data = a ? {
       question: a.text, found: a.found, why: a.why || undefined,
-      rows: a.rows, withheld: a.withheld, map: a.map,
+      rows: a.rows, withheld: a.withheld, map: a.map, ...(a.hints && a.hints.length ? { hints: a.hints } : {}),
       ask: Object.fromEntries([...new Set([...a.rows.filter(r => !r.own && !r.machine).map(r => r.project), ...Object.keys(a.withheld), ...a.map.filter(m => m.local).map(m => m.name)])]
         .map(name => [name, a.sockOf(a.map.find(m => m.name === name)?.profile || a.rows.find(r => r.project === name)?.profile || a.profile, name)])
         .filter(([, sock]) => sock).map(([name, sock]) => [name, askCommand(sock, a.text)])),
-      ...(anyPriv(a.rows) || a.map.some(m => m.priv) ? { note: PRIV_JSON } : {}),
+      ...(anyPriv(a.rows) || a.map.some(m => m.priv) || (a.hints || []).some(m => m.priv) ? { note: PRIV_JSON } : {}),
     } : { found: false };
     out(whoText(res), data);
     break;
