@@ -641,6 +641,9 @@ await section('scale', () => {
   row('...waiting, the same', 'yes', yes(grows('waiting') <= 5));
   row('...touched, the same', 'yes', yes(grows('touched') <= 5));
   row('...and the rebuild', 'yes', yes(grows('rebuild') <= 4));
+  // The recall every owner prompt to a lead waits on, held to a 1 s budget by the hook: its worst
+  // prompt is the one made of words every line has, which the prefilter cannot thin.
+  row('...the recall on a lead\'s prompt, at 30k events, under 1 s of CPU, and growing with the log, not its square', 'yes yes', `${under(b.recall, 1000)} ${yes(grows('recall') <= 5)}`);
   // The generator never reaches a real fleet: it refuses a directory it did not make. Refusing
   // the real home is not a row, on purpose: if that guard ever broke, the row would write there.
   const other = path.join(DIR, 'bench-not-empty');
@@ -1914,8 +1917,8 @@ await section('reads', async () => {
   row('...and a miss says so', 'find 0', `${last().f.verb} ${last().f.hits}`);
   kh(X, ['acme-api']);
   row('...the page', 'about acme-api 1', `${last().f.verb} ${last().f.query} ${last().f.hits}`);
-  kh(X, ['no-such-project']);
-  row('...a project nothing knows, though the read fails', 'about no-such-project 0', `${last().f.verb} ${last().f.query} ${last().f.hits}`);
+  kh(X, ['acme-web']);
+  row('...a project of this machine\'s that nothing was recorded for, though the read fails', 'about acme-web 0', `${last().f.verb} ${last().f.query} ${last().f.hits}`);
   kh(X, []);
   row('...the list', 'overview', last().f.verb);
   kh(X, ['waiting']);
@@ -2014,6 +2017,31 @@ await section('reads', async () => {
     };
     tick();
   });
+  {
+    // WHAT IS NOT A QUESTION. Most of a week's zero-hit reads were the interface missing: a verb that
+    // does not exist, an option-looking word, an event id, each looked up as a project and logged as
+    // memory nobody had. Each answers as what it is and leaves no zero-hit line; each stands beside a
+    // read of the same shape that does log, so a log that stopped recording anything would not pass.
+    const m0 = reads().length;
+    const miss = (args) => { const r = kh(X, args); return { r, said: r.stdout + r.stderr, logged: reads().length }; };
+    const dm = /did you mean find <words>, waiting or history <project>\?/;
+    const v1 = miss(['inflight']), v2 = miss(['explain', 'the recall']), v3 = miss(['-s']);
+    row('an unknown verb: did you mean find / waiting / history, and no project lookup logged', '1 yes 2 yes 2 yes 0',
+      `${v1.r.status} ${yes(dm.test(v1.said))} ${v2.r.status} ${yes(dm.test(v2.said))} ${v3.r.status} ${yes(dm.test(v3.said))} ${v3.logged - m0}`);
+    const known = miss(['acme-web']);
+    row('...while a project this machine has, with nothing recorded, is still a miss on the log, with no verb offered', '1 1 no',
+      `${known.r.status} ${known.logged - v3.logged} ${yes(dm.test(known.said))}`);
+    const dec = K.record('decision', { text: 'Exports keep their column order', source: 'stated' }, onApi(X, Date.now(), LEAD_SRC));
+    const n3 = reads().length;
+    const sh = miss(['show', dec.id]), bare = miss([dec.id]);
+    row('show <id>: the event whole, and a bare id is the same', '0 yes yes 0 yes',
+      `${sh.r.status} ${yes(sh.said.startsWith(dec.id) && /^ {2}text: Exports keep their column order$/m.test(sh.said))} ${yes(/^ {2}source: stated$/m.test(sh.said))} ${bare.r.status} ${yes(bare.said === sh.said)}`);
+    row('...logged as the show it was, answered', 'show 1 2', `${last().f.verb} ${last().f.hits} ${reads().length - n3}`);
+    const none = miss(['show', 'k0000000000000000']), bad = miss(['show', 'acme-api']);
+    row('...an id that names nothing says so and is not logged; a word that is not an id is refused', '1 yes 0 2',
+      `${none.r.status} ${yes(/^not recorded: no event k0000000000000000$/m.test(none.said))} ${bad.logged - bare.logged} ${bad.r.status}`);
+    row('...and none of it reaches the zero-hit list', 'no no no no', ['inflight', 'explain', '-s', 'k0000000000000000'].map(q => yes((asJson(kh(X, ['reads', '--json'])).missing || []).some(r => r.query === q))).join(' '));
+  }
 });
 
 // ══ history: what the machine already had on record, and reading it back ══════════════════
@@ -2667,9 +2695,12 @@ await section('recall has a cap', () => {
   noise(B, 1200, t0);
   // Two sets of forty, so each bound is the one that binds: short lines, where four rows fit with
   // room to spare and only the row limit stops a fifth; long ones, where the characters run out.
-  for (let i = 0; i < 40; i++) K.record('decision', { text: `The nightly invoice replay ${i} stays on`, source: 'stated' }, onApi(B, t0 + i, OWNER_SRC));
+  // Spread over five projects, since one project gives two rows at most.
+  const P5 = ['acme-api', 'acme-web', 'toolbox', 'billing-svc', 'scratch'];
+  const onAny = (i, t) => ({ fleetDir: B.fl, project: P5[i % 5], sock: `cf-${P5[i % 5]}`, t, rec: t, src: OWNER_SRC });
+  for (let i = 0; i < 40; i++) K.record('decision', { text: `The nightly invoice replay ${i} stays on`, source: 'stated' }, onAny(i, t0 + i));
   const long = 'and the rest of this decision goes on at length about why, '.repeat(6);
-  for (let i = 0; i < 40; i++) K.record('decision', { text: `The ledger rebuild ${i} keeps every row: ${long}`, source: 'stated' }, onApi(B, t0 + 100 + i, OWNER_SRC));
+  for (let i = 0; i < 40; i++) K.record('decision', { text: `The ledger rebuild ${i} keeps every row: ${long}`, source: 'stated' }, onAny(i, t0 + 100 + i));
   const short = recallOf(B, ups(B, 'Is the invoice replay finished?'));
   row('recall: forty short matches give four rows, the row limit', '4 yes', `${recallRows(short)} ${yes(short.length > 0 && short.length <= 1200)}`);
   const lng = recallOf(B, ups(B, 'Is the ledger rebuild finished?'));
@@ -2758,6 +2789,197 @@ await section('recall and privacy', () => {
   fs.writeFileSync(path.join(B.fl, 'cf-acme-api.know'), 'exclude\n');
   const ex = recallOf(B, ups(B, ASK));
   row('an excluded project\'s memory reaches no lead at all', 'yes no', `${yes(ex.includes(shared.id))} ${yes(ex.includes(priv.id))}`);
+});
+
+// ══ recall: the owner's own words back, and another project's newer outcome ══════
+// THE FAILURE. The owner wrote to a lead quoting three of its own lines from the day before. Those
+// lines matched every quoted word, took the own-project boost and set the floor, and filled the
+// rows; the outcome another project had recorded was not shown. Each fix has its own row here, and
+// each row carries the presence its absence is the opposite of.
+const recallLib = (B, prompt, { session = 's-lead', agent = 'claude', now } = {}) => {
+  const code = `const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))}); const o = R.recall({ prompt: ${JSON.stringify(prompt)}, fleetDir: ${JSON.stringify(B.fl)}, sock: 'cf-acme-api', session: ${JSON.stringify(session)}, agent: ${JSON.stringify(agent)}${now ? `, now: ${now}` : ''} }); process.stdout.write(JSON.stringify(o));`;
+  try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: B.h }).stdout); } catch { return { text: '', ids: [], why: 'failed' }; }
+};
+const onP = (B, project, t, src) => ({ fleetDir: B.fl, project, sock: `cf-${project}`, t, rec: t, src });
+const rowsIn = (t) => (t.match(/^- \d{4}-\d{2}-\d{2} k[0-9a-f]{16} \[[^\]]*\]/gm) || []);
+
+await section('recall: the owner quoting a lead', () => {
+  const B = briefRig('recall-quote');
+  seed(B); seed(B, 'toolbox', 'cf-toolbox');
+  const now = Date.now(), t0 = now - 3 * DAYMS;
+  noise(B, 40, t0);
+  // The lead's status, said in three sentences and repeated over a day of turns, as a lead does.
+  const SAID = 'The invoice webhook retries are still pending on the billing gateway. I left the backoff at thirty seconds until the gateway team answers. Nothing else blocks the release train.';
+  const echoes = ['s-lead', 's-lead', 's-lead-2', 's-lead-3'].map((session, i) =>
+    K.record('turn.end', { status: 'done', said: `${i ? `Turn ${i}: ` : ''}${SAID}${i === 3 ? ' I will check again tomorrow.' : ''}` }, onApi(B, now - DAYMS + i * 60e3, { via: 'hook', session, slot: 'master' })));
+  // Two days earlier, another project recorded the outcome: once as a turn's last words, and once
+  // where "done" is usually written down, a ledger close with its proof.
+  const outTurn = K.record('turn.end', { status: 'done', said: 'Shipped the billing gateway change: invoice webhook retries are on, with a five second backoff.' }, onP(B, 'toolbox', now - 2 * DAYMS, { via: 'hook', session: 's-tb', slot: 'master' }));
+  K.record('request.open', { req: 's-tb2/1', text: 'Turn on invoice webhook retries in the billing gateway', source: 'user' }, onP(B, 'toolbox', now - 2 * DAYMS - 3600e3, { via: 'mod', session: 's-tb2', slot: 'master' }));
+  const outClose = K.record('request.state', { req: 's-tb2/1', state: 'done', text: 'Turn on invoice webhook retries in the billing gateway', proof: 'gateway retries enabled in PR #4812' }, onP(B, 'toolbox', now - 2 * DAYMS + 60e3, { via: 'mod', session: 's-tb2', slot: 'master' }));
+  const QUOTE = `You said yesterday: "${SAID}" Is that still where it stands?`;
+  const rc = recallOf(B, ups(B, QUOTE));
+  row('recall: the owner quoting a lead\'s own lines gets the newer outcome another project recorded', 'yes yes',
+    `${yes(rc.includes(outTurn.id))} ${yes(rc.includes(outClose.id))}`);
+  row('...and not one of the lines the owner quoted', 'no no', `${yes(echoes.some(e => rc.includes(e.id)))} ${yes(/still pending on the billing gateway/.test(rc))}`);
+  // Asked about without being quoted, the same lines are what the lead is reminded of: the skip is
+  // for a quote, not for the lead's own turns.
+  const plain = recallOf(B, ups(B, 'Where do the invoice webhook retries stand on the gateway?'));
+  row('...while the same lines, asked about in other words, are recalled', 'yes', yes(echoes.some(e => plain.includes(e.id))));
+  // THE FLOOR COMES AFTER THE SKIP. A long line pasted back matches every word of the prompt, and
+  // the outcome under it a handful, well under a third of the paste's score. Set by the best match,
+  // the floor stood where the skipped paste put it and held the outcome down with it.
+  const LONG = 'The pallet scanner firmware upgrade stalled because the vendor portal rejected our signing certificate, so courier labels, customs manifests and freight bills are queued at the depot router until procurement renews the certificate.';
+  const pasted = K.record('turn.end', { status: 'done', said: LONG }, onApi(B, now - DAYMS, { via: 'hook', session: 's-lead-4', slot: 'master' }));
+  const after = K.record('turn.end', { status: 'done', said: 'Procurement renewed the signing certificate; the vendor portal takes it again.' }, onP(B, 'toolbox', now - 2 * DAYMS, { via: 'hook', session: 's-tb-4', slot: 'master' }));
+  const fl = recallOf(B, ups(B, `"${LONG}" Where is this now?`));
+  row('the floor is set by the first row shown: a pasted line that matched every word does not hold down the outcome under it', 'yes no',
+    `${yes(fl.includes(after.id))} ${yes(fl.includes(pasted.id))}`);
+  // What counts as a quote, each way: a long run of the prompt's words, or a near copy (one word
+  // dropped, no long run left) whose five-word shingles are mostly in it; and not a line that shares
+  // ordinary phrasing, or one too short to be told from a question about it.
+  const qt = KR.quoter('You wrote: "The backoff stays at thirty seconds until the gateway team answers". Is that still true?');
+  row('a quote is a run of eight of the prompt\'s words, or a near copy; a shared phrase, or a short line asked back, is not', 'yes yes no no',
+    [qt('Earlier: the backoff stays at thirty seconds until the gateway team answers, as before.'), qt('The backoff stays at thirty seconds until gateway team answers'),
+      qt('The backoff stays at thirty seconds on the export retries, not on the webhook.'), qt('Until the gateway team answers')].map(yes).join(' '));
+  // THE CASE THE RECALL EXISTS FOR, with the reason in the lead's own earlier message and not in a
+  // decision: the owner told it once, weeks ago, and it was compacted away.
+  const told = K.record('prompt', { text: 'Run the 80 items one by one, because the auditors need a per-account total for each of them' }, onApi(B, now - 20 * DAYMS, { via: 'hook', session: 's-lead-old', slot: 'master' }));
+  const why80 = recallOf(B, ups(B, 'Should we cancel the 80 items? It looks like a lot of work'));
+  row('the reason a lead was told in its own message weeks ago still comes back', 'yes yes', `${yes(why80.includes(told.id))} ${yes(/auditors need a per-account total/.test(why80))}`);
+  // ABSTENTION: a question the memory holds nothing about gets nothing, beside one it does.
+  row('a question about something the memory does not hold brings no rows', 'yes no no',
+    `${yes(why80 !== '')} ${yes(recallOf(B, ups(B, 'Which volcano erupted during the knitting fair?')) !== '')} ${yes(recallOf(B, ups(B, 'Did the lighthouse keeper repaint the ferry dock?')) !== '')}`);
+});
+
+await section('recall: closes, own project, one voice each, newer first', () => {
+  const B = briefRig('recall-rank');
+  seed(B);
+  const now = Date.now(), t0 = now - 3 * DAYMS;
+  noise(B, 40, t0);
+  // A LEDGER CLOSE WITH ITS PROOF is searched, and stands for the ask it answered. One without a
+  // proof (waiting) is not an outcome, and its ask still shows.
+  K.record('request.open', { req: 's-w1/1', text: 'Rotate the signing keys for the partner portal', source: 'user' }, onP(B, 'acme-web', now - 5 * DAYMS, { via: 'mod', session: 's-w1', slot: 'master' }));
+  const open1 = lines(B.log).filter(e => e.kind === 'request.open').pop();
+  const close1 = K.record('request.state', { req: 's-w1/1', state: 'done', text: 'Rotate the signing keys for the partner portal', proof: 'rotated in PR #5120, old keys revoked' }, onP(B, 'acme-web', now - 4 * DAYMS, { via: 'fleet-ledger', session: 's-w9', slot: 'web-keys' }));
+  const open2 = K.record('request.open', { req: 's-w2/1', text: 'Rotate the signing keys for the vendor portal', source: 'user' }, onP(B, 'billing-svc', now - 5 * DAYMS, { via: 'mod', session: 's-b1', slot: 'master' }));
+  const wait2 = K.record('request.state', { req: 's-w2/1', state: 'waiting', for: 'you', text: 'Rotate the signing keys for the vendor portal' }, onP(B, 'billing-svc', now - 4 * DAYMS, { via: 'mod', session: 's-b1', slot: 'master' }));
+  const kr = recallLib(B, 'Did we rotate the portal signing keys?');
+  row('recall: a ledger close with its proof is recalled, in place of the ask it closed', 'yes yes no',
+    `${yes(kr.ids.includes(close1.id))} ${yes(/done: Rotate the signing keys for the partner portal — proof: rotated in PR #5120/.test(kr.text))} ${yes(kr.ids.includes(open1 && open1.id))}`);
+  row('...a state with no proof is not, and the ask it left open still is', 'no yes', `${yes(kr.ids.includes(wait2.id))} ${yes(kr.ids.includes(open2.id))}`);
+  // The owner asking again in the first message's words: the ask is quoted, the proof is not.
+  const again = recallLib(B, 'Rotate the signing keys for the partner portal — did that ever happen?');
+  row('...and a close is judged by its proof, so the owner repeating the ask still gets it', 'yes', yes(again.ids.includes(close1.id)));
+
+  // THE OWN PROJECT counts for more in what it decided, not in what it said. Same words, the other
+  // project's a second newer: a decision of the lead's own ranks first all the same; a turn of its
+  // own does not.
+  const at = now - 2 * DAYMS;
+  // (Not the same text: one thing said twice is one row, wherever it was said.)
+  const ownD = K.record('decision', { text: 'The quarterly tariff table stays frozen until the audit closes', source: 'stated' }, onApi(B, at, LEAD_SRC));
+  const othD = K.record('decision', { text: 'The quarterly tariff table stays frozen until the audit is closed', source: 'stated' }, onP(B, 'acme-web', at + 1000, LEAD_SRC));
+  const ownT = K.record('turn.end', { status: 'done', said: 'The courier manifest export now pads every parcel weight to grams' }, onApi(B, at, { via: 'hook', session: 's-o1', slot: 'master' }));
+  const othT = K.record('turn.end', { status: 'done', said: 'The courier manifest export pads every parcel weight to whole grams now' }, onP(B, 'acme-web', at + 1000, { via: 'hook', session: 's-o2', slot: 'master' }));
+  const order = (o, a, b) => { const i = o.ids.indexOf(a.id), j = o.ids.indexOf(b.id); return i < 0 || j < 0 ? 'missing' : i < j ? 'first' : 'second'; };
+  row('the lead\'s own decision outranks another project\'s; its own turn does not', 'first second',
+    `${order(recallLib(B, 'Is the quarterly tariff table still frozen?'), ownD, othD)} ${order(recallLib(B, 'Does the courier manifest export pad parcel weight?'), ownT, othT)}`);
+
+  // ONE VOICE EACH: one row per session, two per project. A session that decided it five times (in
+  // a project that could give two), and a project that decided it four times over four sessions,
+  // leave room for the one other project that mentions it, a word short of the rest.
+  const chatty = [0, 1, 2, 3, 4].map(i => K.record('decision', { text: `Pass ${i}: the ledger reconciliation cutoff moves to the twentieth`, source: 'stated' }, onP(B, 'toolbox', now - DAYMS + i * 1000, { via: 'fleet-know', session: 's-chatty', slot: 'master' })));
+  const decided = [0, 1, 2, 3].map(i => K.record('decision', { text: `Ledger reconciliation cutoff, part ${i}: it moves to the twentieth`, source: 'stated' }, onP(B, 'acme-web', now - DAYMS + i * 1000, OWNER_SRC)));
+  const lone = K.record('decision', { text: 'The ledger reconciliation cutoff is announced in the billing newsletter', source: 'stated' }, onP(B, 'billing-svc', now - 3 * DAYMS, OWNER_SRC));
+  const dv = recallLib(B, 'When does the ledger reconciliation cutoff move?');
+  const count = (evs) => evs.filter(e => dv.ids.includes(e.id)).length;
+  row('one row per session, two per project, and the other project that mentions it shows', '1 2 yes',
+    `${count(chatty)} ${count(decided)} ${yes(dv.ids.includes(lone.id))}`);
+
+  // NEWER FIRST between lines about the same thing: an older mention that shares one more of the
+  // words still ranks below an outcome recorded since. A decision does not age.
+  const oldT = K.record('turn.end', { status: 'done', said: 'The barcode scanner firmware rollout is pending at the warehouse' }, onApi(B, now - 40 * DAYMS, { via: 'hook', session: 's-r1', slot: 'master' }));
+  const newT = K.record('turn.end', { status: 'done', said: 'The barcode scanner firmware rollout finished at the warehouse' }, onP(B, 'toolbox', now - 2 * DAYMS, { via: 'hook', session: 's-r2', slot: 'master' }));
+  const oldD = K.record('decision', { text: 'The pallet label printer keeps the thermal ribbon stock from the depot', source: 'stated' }, onP(B, 'acme-web', now - 60 * DAYMS, OWNER_SRC));
+  const newD = K.record('decision', { text: 'The pallet label printer keeps its ribbon', source: 'stated' }, onP(B, 'billing-svc', now - 2 * DAYMS, OWNER_SRC));
+  row('newer first: a recent outcome above an older mention with more of the words; an older decision keeps its place', 'first first',
+    `${order(recallLib(B, 'Is the barcode scanner firmware rollout at the warehouse still pending?'), newT, oldT)} ${order(recallLib(B, 'Does the pallet label printer keep the thermal ribbon stock?'), oldD, newD)}`);
+});
+
+// ══ recall: unchanged where none of that applies ═════════════════════════════════
+// The prompts of the recall rows above, against the same memory written at fixed times, so every id
+// and date is the same on every run: no quote, no project twice, no session twice, nothing that
+// ages. Their output is held to the byte, as the recall printed it before quotes, own-project
+// chatter, diversity and age were weighed. A change that moves one of these is a change to recall
+// itself, and the digest to pin is the one this row prints.
+await section('recall: unchanged where nothing applies', () => {
+  const X = newHome('recall-same');
+  fs.writeFileSync(path.join(X.fl, 'cf-billing-svc.know'), 'private\n');
+  const TG = Date.UTC(2026, 9, 1, 12), NOW = TG + 3 * DAYMS;
+  const on = (t, src = OWNER_SRC, project = 'acme-api') => ({ fleetDir: X.fl, project, sock: `cf-${project}`, t, rec: t, src });
+  K.record('session.start', { branch: 'main' }, on(TG - 100e3, { via: 'hook', session: 's-acme-api', slot: 'master' }));
+  for (let i = 0; i < 40; i++) K.record('turn.end', { status: 'done', said: `Ran the suite on branch fix/n${i}: green, ${i % 7} files touched` }, on(TG - i * 1000, { via: 'hook', session: `s-n${i}`, slot: `api-n${i % 5}` }));
+  const d = (text, t, src = OWNER_SRC, extra = {}, project) => K.record('decision', { text, source: 'stated', ...extra }, on(t, src, project));
+  d('Re-read all 80 renewals one by one: the billing report needs per-account values, so the batch is not cancelled', TG);
+  d('The CSV export keeps its column order', TG + 1, LEAD_SRC);
+  d('The invoice archive holds seven years of PDFs, for the tax audit', TG + 2);
+  d('The closing report of each replacement task stays in the audit binder', TG + 3);
+  const d1 = d('Hibernation parks idle sessions after ten minutes', TG + 10);
+  d('Hibernation parks idle sessions after an hour', TG + 20, OWNER_SRC, { supersedes: d1.id });
+  const ru1 = K.record('rule', { text: 'Workers never push the staging branch directly', scope: 'profile' }, on(TG + 30));
+  K.record('rule', { text: 'Workers push the staging branch only through a pull request', scope: 'profile', supersedes: ru1.id }, on(TG + 40));
+  const ru3 = K.record('rule', { text: 'Every deploy log is kept for a fortnight', scope: 'profile' }, on(TG + 50));
+  K.record('rule.close', { target: ru3.id, reason: 'no longer needed' }, on(TG + 60));
+  K.record('fact', { key: 'release.freeze', value: 'Friday afternoon freeze window' }, on(TG + 70, LEAD_SRC));
+  K.record('fact', { key: 'release.freeze', value: 'Monday morning freeze window' }, on(TG + 80, LEAD_SRC));
+  K.record('fact', { key: 'canary.rollout', value: 'Canary rollout runs on the staging cluster' }, on(TG + 90, LEAD_SRC));
+  K.record('fact', { key: 'canary.rollout', off: true }, on(TG + 100, LEAD_SRC));
+  d('The browser extension is broken on the old build, so memory use stays flat', TG + 110);
+  d('The opencode adapter reads one memory file per session', TG + 111);
+  d('A broken build of opencode left the memory limit unset', TG + 112);
+  d('The memory fixes merged last week stay in the release', TG + 113);
+  d('The 80 renewals are re-read for the billing report', TG + 120, OWNER_SRC, {}, 'billing-svc');
+  d('acme-web shows the 80 renewals on the billing page', TG + 121, OWNER_SRC, {}, 'acme-web');
+  const PROMPTS = [
+    ['Should we cancel the 80 renewals? It looks like a lot of work'],
+    ['[telegram] Should we cancel the 80 renewals? It looks like a lot of work'],
+    ['How long does the invoice archive hold PDFs?'],
+    ['Do hibernation parks still wait for idle sessions?'],
+    ['Can workers push the staging branch directly?'],
+    ['How long is the deploy log kept?'],
+    ['Is the release freeze window Monday morning or Friday afternoon?'],
+    ['Does the canary rollout still run on the staging cluster?'],
+    ['hey bro what is open is the fixes already merged? what about the memory one'],
+    ['What happens to the 80 renewals and the billing report?'],
+    ['What happens to the 80 renewals and the billing report?', 'codex'],
+    ['Is the 2024 tax filing done yet?'],
+    ['Rename the logo colour to teal'],
+    ['Run the suite on the branch again'],
+  ];
+  const code = `import crypto from 'node:crypto'; const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))});
+    const out = ${JSON.stringify(PROMPTS)}.map(([p, agent]) => { const o = R.recall({ prompt: p, fleetDir: ${JSON.stringify(X.fl)}, sock: 'cf-acme-api', session: 's-lead', agent: agent || 'claude', now: ${NOW} });
+      return { d: crypto.createHash('sha256').update(o.text + '\\x1f' + o.ids.join(',')).digest('hex').slice(0, 12), n: o.ids.length }; });
+    process.stdout.write(JSON.stringify(out));`;
+  const got = (() => { try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: X.h }).stdout); } catch { return []; } })();
+  // Pinned from the recall as it was before this change (7306edaa), on this fixture.
+  const PINNED = [
+    'f7fe254b1c75 3',
+    'f7fe254b1c75 3',
+    '801c388fd0bc 1',
+    'f5013ddc75df 1',
+    'b9304f714297 1',
+    'ffe679bb831c 0',
+    '9bbbc8d49b79 1',
+    'ffe679bb831c 0',
+    'd94912b6879b 1',
+    'b1be631888a5 3',
+    'bb4b6777ab70 2',
+    '801c388fd0bc 1',
+    'ffe679bb831c 0',
+    'ffe679bb831c 0',
+  ];
+  row('recall: the fixed prompts recall something, and not everything', 'yes', yes(got.length === PROMPTS.length && got.filter(g => g.n).length >= 8 && got.some(g => !g.n)));
+  PROMPTS.forEach(([p, agent], i) => row(`...unchanged to the byte: "${p.slice(0, 48)}"${agent ? ` (${agent})` : ''}`, PINNED[i] || 'unpinned', got[i] ? `${got[i].d} ${got[i].n}` : 'none'));
 });
 
 // ══ the why: what a brief is FOR, kept beside the task ══════════════════════════
