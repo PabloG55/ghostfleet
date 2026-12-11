@@ -3560,6 +3560,38 @@ await section('who knows what', async () => {
   row('...unable to keep its once-only state it says nothing, rather than stop a turn it cannot let go', '0 empty yes',
     `${bad.status} ${blockOf(bad) || 'empty'} ${yes(blockOf(stopSays(B, CRAWL, { session: 's-bad', turn: 't-2' })).includes(crawl.id))}`);
 
+  // ── a task for the owner is held to its rows ──
+  // What only he can DO, which the memory cannot do for him: a line on the map that names the same
+  // machine says only that a project holds something on it. Measured live: a status reply stopped on
+  // two such tasks through one word each, on a line about the owner's devices. Each task beside the
+  // same subject asked as a question, and as a task that states a fact, both still stopped by the
+  // same line; and a task beside a row the memory recorded, which still stops it.
+  kh(B, ['knows', 'acme-web', 'the Windows test laptop and the Android tablet'], leadOf('cf-acme-web'));
+  const onMap = (r) => /acme-web knows: the Windows test laptop/.test(r);
+  const TQ = ['Which Windows build is on the test laptop now?', '¿Qué build de Windows tiene ahora la laptop de pruebas?'];
+  row('a question on a line of the map still stops the turn, in English and Spanish', 'yes yes',
+    TQ.map((m, i) => yes(onMap(blockOf(stopSays(B, m, { session: `s-tq${i}` }))))).join(' '));
+  const TP = [
+    'Pending on you:\n- Install the toolbox build on the Windows test laptop, since you do not have one set up yet.',
+    'Pendiente de ti:\n- Instalar el build de toolbox en la laptop Windows de pruebas, ya que aún no tienes una.',
+  ];
+  row('...and so does a task that states a fact the memory may hold the other side of', 'yes yes',
+    TP.map((m, i) => yes(onMap(blockOf(stopSays(B, m, { session: `s-tp${i}` }))))).join(' '));
+  const TT = [
+    'Pending on you:\n- Install the toolbox build on the Windows test laptop and open it once.',
+    'Pendiente de ti:\n- Instalar el build de toolbox en la laptop Windows de pruebas y abrirlo una vez.',
+  ];
+  row('...while a task for the owner, through the same line alone, does not', 'empty empty',
+    TT.map((m, i) => blockOf(stopSays(B, m, { session: `s-tt${i}` })) || 'empty').join(' '));
+  const signed = dec('acme-web', 'The toolbox installer is signed with the Sectigo code-signing certificate since Tuesday', t0 + 6);
+  const firmado = dec('acme-web', 'El instalador de toolbox ya se firma con el certificado de Sectigo desde el martes', t0 + 7);
+  const TR = [
+    'Pending on you:\n- Sign the toolbox installer with a Sectigo code-signing certificate.',
+    'Pendiente de ti:\n- Firmar el instalador de toolbox con un certificado de Sectigo.',
+  ];
+  row('...but a task the memory recorded a row on still stops it, pointing at the row', 'yes yes',
+    TR.map((m, i) => yes(blockOf(stopSays(B, m, { session: `s-tr${i}` })).includes([signed, firmado][i].id))).join(' '));
+
 });
 
 // ══ what counts as an ask of the owner (lib/know-who.mjs detectAsks) ══════════════════════════
@@ -3589,6 +3621,28 @@ await section('the asks in a message', async () => {
   const opts = W.detectAsks('Which export format should acme-web use?\n  1. CSV with semicolons\n  2. Excel');
   row('...a question\'s options are part of it, not asks of their own', '1 yes', `${opts.length} ${yes(/Excel/.test((opts[0] || {}).text || ''))}`);
   row('...and a long message is cut at ten', String(W.MAX_ASKS), n(Array.from({ length: 14 }, (_, i) => `- Should acme-web ship change number ${i + 1} today?`).join('\n')));
+  // A task: an ask that tells him to do something, and states no fact (who() holds it to its rows).
+  const form = (t) => W.detectAsks(t).map(a => (a.task ? 'task' : 'ask')).join(',') || 'none';
+  const TASKS = [
+    'Pending on you:\n- Test the Windows installer on your PC',
+    'Pending on you: you will need to scan the pairing QR on your phone.',
+    'Pendiente de ti:\n- Probar el instalador de Windows en tu PC',
+    'Pendiente de ti:\n- Crea los certificados de firma en tu Mac',
+    'Te toca escanear el QR de emparejamiento con tu celular.',
+  ];
+  row('...an ask that tells him to do something is a task, in English and Spanish', 'task task task task task', TASKS.map(form).join(' '));
+  const NOT_TASKS = [
+    'Should I test the Windows installer on your PC?',
+    '¿Pruebo el instalador de Windows en tu PC?',
+    'Pending on you:\n- Decide whether acme-web ships the Windows installer',
+    'Pendiente de ti:\n- Aprobar el cambio de límites en billing-svc',
+    'Pending on you:\n- Create the signing certificates, since you do not have them yet',
+    'Pendiente de ti:\n- Crear los certificados de firma, ya que aún no los tienes',
+    'Do you already have an Apple developer account? If not, enroll in the program.',
+    'Pendiente de ti:\n- acme-web: sigue esperando tu "sí" para el build 111',
+  ];
+  row('...and not: a question, a decision, a task that states or doubts a fact, a status that reads like an order',
+    'ask ask ask ask ask ask ask ask', NOT_TASKS.map(form).join(' '));
 });
 
 // ══ the why: what a brief is FOR, kept beside the task ══════════════════════════
