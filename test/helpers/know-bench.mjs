@@ -328,7 +328,16 @@ async function cpu() {
   let v;
   out.view = await spent(async () => { v = await K.view({ sync: false }); });
   out.brief = await spent(() => K.brief(v, 'acme-api'));
-  out.waiting = await spent(() => K.waiting(v));
+  // The least of several, not one. One sample is the likely reason a linear read went red on some
+  // runs of a slower runner: the first call over the big log is where V8 gets hot enough to
+  // optimise, on its own threads, and cpuUsage counts every thread — on Node 20 about 36 ms of CPU
+  // for 19 ms of work at 30k events, and nothing extra at 10k, which is over in 8. A copy of the
+  // view AND of its graph each time, because what a read remembers is keyed on those two objects:
+  // without the copies every sample after the first would skip the indexes and the classifying,
+  // which is most of what is measured.
+  let least = Infinity;
+  for (let i = 0; i < 7; i++) least = Math.min(least, await spent(() => K.waiting({ ...v, g: { ...v.g } })));
+  out.waiting = least;
   out.touched = await spent(() => K.touched(v, 'src/export/csv.js'));
   // The recall reads the log itself rather than the graph, so it is measured on its own: the
   // costliest of its prompts, which is the one whose words every line has.
