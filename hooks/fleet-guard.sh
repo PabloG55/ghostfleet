@@ -137,6 +137,50 @@ IFS=$'\x1f' read -r EVENT TOOL CWD SUBAGENT < <(
 )
 
 [ "$EVENT" = "PreToolUse" ] || exit 0
+
+# ── LOOK FIRST: a lead's question to the owner (lib/know-who.mjs) ────────────
+# Behind the `know-lookfirst` switch. Before a lead puts a question to the owner, the fleet's
+# memory is searched for it; when it holds something (a row, a private row of another project
+# counted, a project whose line on the map names it), the question is held ONCE with what it
+# holds and the command that asks the project that knows. Asked again, it goes through. Not a
+# refusal like the ones below: the answer is a JSON deny on stdout, exit 0, so a check that is
+# late or fails says nothing and the question is asked. A lead only: the master, in its own
+# checkout (the test _is_lead in fleet-event.sh uses), and Claude only.
+if [ "$TOOL" = AskUserQuestion ]; then
+  _lf_sw="${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/know-lookfirst.enabled"
+  [ "${CLAUDE_FLEET_KNOW:-}" != off ] && grep -qsx on "$_lf_sw" || exit 0
+  _lf_slot="${CLAUDE_FLEET_SLOT:-}"
+  [ "$_lf_slot" = master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] || exit 0
+  case "${CLAUDE_FLEET_EVENT_AGENT:-}" in ""|claude) ;; *) exit 0 ;; esac
+  _lf_cwd="${CWD:-$PWD}"
+  if _lf_gd="$(git -C "$_lf_cwd" rev-parse --absolute-git-dir 2>/dev/null)"; then
+    _lf_gcd="$(git -C "$_lf_cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+    [ "$_lf_gd" = "$_lf_gcd" ] || exit 0
+  fi
+  _lf_bin="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../bin/fleet-know-lookfirst.mjs"
+  command -v node >/dev/null 2>&1 && [ -f "$_lf_bin" ] || exit 0
+  _lf_dir="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
+  [ -d "$_lf_dir" ] || exit 0
+  _lf_ms="${CLAUDE_FLEET_LOOKFIRST_BUDGET_MS:-1000}"
+  case "$_lf_ms" in ''|*[!0-9]*) _lf_ms=1000 ;; esac
+  _lf_out="$_lf_dir/.lookfirst.$$.out"
+  # Held to the budget from outside, as fleet-event.sh holds the briefing (_know_briefing says
+  # why it has to be): the answer goes to a file, and only a whole one is printed.
+  {
+    node --no-warnings "$_lf_bin" ask "fleet=$_lf_dir" "sock=$CLAUDE_FLEET_SOCK" <<<"$input" >"$_lf_out" &
+    _lf_p=$!
+    ( sleep "$(( _lf_ms / 1000 )).$(printf '%03d' $(( _lf_ms % 1000 )))"; kill -9 "$_lf_p" ) >/dev/null 2>&1 &
+    _lf_w=$!
+    wait "$_lf_p"; _lf_rc=$?
+    kill "$_lf_w"; wait "$_lf_w"
+  } 2>/dev/null
+  if [ "$_lf_rc" = 0 ] && [ -s "$_lf_out" ] && jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$_lf_out" >/dev/null 2>&1; then
+    cat "$_lf_out"
+  fi
+  rm -f "$_lf_out" 2>/dev/null
+  exit 0
+fi
+
 case "$TOOL" in EnterWorktree|Agent|Task) ;; Bash|mcp__*__merge_pull_request) MERGE=1 ;; *) exit 0 ;; esac
 
 # ── a held PR does not go in ────────────────────────────────────────────────

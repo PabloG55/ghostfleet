@@ -834,7 +834,8 @@ wire_hooks() {
     # and Agent (Task in older builds) would do the work somewhere the fleet cannot see.
     # Bash and the GitHub MCP merge tool are there for ONE question — is a worker in a
     # linked worktree merging its own PR — and the guard leaves a non-merge Bash call
-    # before it has so much as started jq.
+    # before it has so much as started jq. AskUserQuestion is there for the look before a lead
+    # asks the owner (the `know-lookfirst` switch); with the switch off it leaves at once.
     #   The Telegram guard is a SECOND stanza with an empty matcher, because the question it
     # asks — did the owner start this turn from Telegram — is about every tool, and a regex
     # of the ones to refuse would let through whatever tool shipped after it was written.
@@ -843,7 +844,7 @@ wire_hooks() {
     | .hooks.PreToolUse = (
         [ (.hooks.PreToolUse // [])[]
           | select([.hooks[]?.command] | (index($guard) or index($tgguard)) | not) ]
-        + [ { matcher: "EnterWorktree|Agent|Task|Bash|mcp__.*__merge_pull_request",
+        + [ { matcher: "EnterWorktree|Agent|Task|Bash|AskUserQuestion|mcp__.*__merge_pull_request",
               hooks: [ { type: "command", command: $guard } ] },
             { matcher: "",
               hooks: [ { type: "command", command: $tgguard } ] } ] )
