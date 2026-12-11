@@ -1,0 +1,63 @@
+{
+  "_": "A Mac as the Mac helper's stand-in layer sees it (GHOSTFLEET_SCREEN_FAKE, lib/screen/GhostScreenMac.swift FakeLayer): the person in Notes in front, an Electron chat app that shows its insides only after AXManualAccessibility, a native app with a table and a minimized window, and a browser that needs AXEnhancedUserInterface. Each `on` is what the app does when that action is performed or that attribute is set; {{id}} is that element's value at the moment of the press.",
+  "grants": { "accessibility": true, "recording": true },
+  "front": 500,
+  "cursor": [700, 450],
+  "apps": [
+    { "pid": 500, "name": "Notes", "bundle": "com.example.notes", "focused": "note",
+      "windows": [
+        { "id": 9000, "title": "Notes", "frame": [0, 25, 1440, 875], "children": [
+          { "id": "note", "role": "AXTextArea", "description": "Note", "value": "the person's own note", "frame": [20, 60, 1400, 820], "settable": ["AXValue", "AXSelectedText", "AXSelectedTextRange"] }
+        ] }
+      ] },
+    { "pid": 501, "name": "Acme Chat", "bundle": "com.example.acme-chat", "needs": "AXManualAccessibility", "focused": "prompt",
+      "windows": [
+        { "id": 9001, "title": "Acme Chat", "frame": [200, 120, 900, 640], "children": [
+          { "id": "web", "role": "AXWebArea", "title": "Acme Chat", "frame": [200, 148, 900, 612], "children": [
+            { "id": "log", "role": "AXGroup", "frame": [220, 160, 860, 440], "children": [
+              { "id": "hello", "role": "AXStaticText", "value": "Welcome to Acme Chat", "frame": [230, 170, 300, 20] }
+            ] },
+            { "id": "model", "role": "AXPopUpButton", "title": "Model", "actions": ["AXPress", "AXShowMenu"], "frame": [220, 610, 120, 24] },
+            { "id": "search", "role": "AXCheckBox", "title": "Search the web", "value": 0, "actions": ["AXPress"], "frame": [360, 610, 160, 24] },
+            { "id": "prompt", "role": "AXTextArea", "placeholder": "Ask anything", "value": "", "frame": [220, 650, 740, 60],
+              "settable": ["AXValue", "AXSelectedText", "AXSelectedTextRange", "AXFocused"] },
+            { "id": "send", "role": "AXButton", "title": "Send", "actions": ["AXPress"], "frame": [980, 660, 80, 40],
+              "children": [ { "id": "send-label", "role": "AXStaticText", "value": "Send", "frame": [995, 670, 50, 20] } ],
+              "on": { "AXPress": [
+                { "op": "add", "parent": "log", "node": { "role": "AXStaticText", "value": "You: {{prompt}}", "frame": [230, 200, 600, 20] } },
+                { "op": "add", "parent": "log", "node": { "id": "reply", "role": "AXStaticText", "value": "Acme: you asked about {{prompt}}", "frame": [230, 230, 600, 20] } },
+                { "op": "set", "id": "prompt", "attr": "AXValue", "value": "" }
+              ] } },
+            { "id": "attach", "role": "AXButton", "actions": ["AXPress"], "frame": [1070, 660, 24, 40] },
+            { "id": "key", "role": "AXTextField", "subrole": "AXSecureTextField", "title": "API key", "value": "", "frame": [220, 720, 300, 24],
+              "settable": ["AXValue"] }
+          ] }
+        ] }
+      ] },
+    { "pid": 502, "name": "Toolbox", "bundle": "com.example.toolbox",
+      "windows": [
+        { "id": 9002, "title": "Toolbox — Settings", "frame": [300, 200, 640, 480], "children": [
+          { "id": "table", "role": "AXTable", "description": "Services", "frame": [320, 240, 600, 200], "children": [
+            { "id": "row-api", "role": "AXRow", "selected": false, "settable": ["AXSelected"], "frame": [320, 240, 600, 24],
+              "children": [ { "role": "AXStaticText", "value": "acme-api", "frame": [330, 242, 200, 20] } ] },
+            { "id": "row-web", "role": "AXRow", "selected": true, "settable": ["AXSelected"], "frame": [320, 264, 600, 24],
+              "children": [ { "role": "AXStaticText", "value": "acme-web", "frame": [330, 266, 200, 20] } ] }
+          ] },
+          { "id": "port", "role": "AXTextField", "title": "Port", "value": "8080", "settable": ["AXValue"], "ignores": ["AXValue"], "frame": [320, 460, 200, 24] },
+          { "id": "name", "role": "AXTextField", "title": "Name", "value": "billing-svc", "settable": ["AXValue"], "frame": [320, 500, 200, 24] },
+          { "id": "apply", "role": "AXButton", "title": "Apply", "actions": ["AXPress"], "ignores": ["AXPress"], "frame": [820, 620, 100, 32] }
+        ] },
+        { "id": 9003, "title": "Toolbox — Log", "frame": [320, 220, 640, 480], "minimized": true, "children": [
+          { "role": "AXStaticText", "value": "started", "frame": [340, 260, 200, 20] }
+        ] }
+      ] },
+    { "pid": 503, "name": "Browser", "bundle": "com.example.browser", "needs": "AXEnhancedUserInterface",
+      "windows": [
+        { "id": 9004, "title": "acme-web — Docs", "frame": [100, 80, 1000, 700], "children": [
+          { "id": "page", "role": "AXWebArea", "title": "acme-web", "frame": [100, 160, 1000, 620], "children": [
+            { "id": "docs", "role": "AXLink", "title": "Read the docs", "actions": ["AXPress"], "frame": [120, 180, 140, 20] }
+          ] }
+        ] }
+      ] }
+  ]
+}

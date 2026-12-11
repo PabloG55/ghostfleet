@@ -18,3 +18,5 @@ mods/*/tsconfig.json
 /web/sw.js
 # Where the build assembles and checks the client before it replaces web/'s copy.
 /.client-build-*/
+# The Mac screen helper, made by a check or a hand run in a worktree (GHOSTFLEET_SCREEN_APP).
+/.screen-build/
