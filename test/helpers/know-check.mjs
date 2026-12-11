@@ -95,11 +95,14 @@ await section('brief', () => {
   row('...and read from outside acme-api it is neither counted nor listed: only who holds it', 'no 0 yes',
     `${yes(/^EARLIER/m.test(bo))} ${(bo.match(/Rotate the staging/g) || []).length} ${yes(/^1 private row in acme-api — ask its lead$/m.test(bo))}`);
   // THE SAME BYTES where nothing is sensitive: the briefing of every project of the fixture, as
-  // 240fc713 printed it before what a row says was read at all.
+  // 240fc713 printed it before what a row says was read at all. Less what the look-first added on
+  // purpose (the head's line on memory and current state, and the map as the last section), which
+  // is taken out here by its exact text: anything else that moved is still a change of bytes.
   const BRIEF_PINNED = { 'cf-acme-api': '8a3d33136e85 804', 'cf-acme-web': 'e6bf25aa1d98 286', 'cf-billing-svc': 'aff161373217 289', '': 'd46e433ef411 294' };
   const bcode = `import crypto from 'node:crypto'; const B = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-brief.mjs'))});
     const out = {}; for (const sock of ${JSON.stringify(Object.keys(BRIEF_PINNED))}) { const r = B.compose({ fleetDir: ${JSON.stringify(WORK)}, sock, source: 'startup', now: ${m(120)}, env: { ...process.env, CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_SLOT: 'master' }, agent: 'claude' });
-      out[sock] = crypto.createHash('sha256').update(r.text + '\\x1f' + (r.ids || []).join(',')).digest('hex').slice(0, 12) + ' ' + r.text.length; }
+      const t = r.text.replace('\\n' + B.LOOK_FIRST, '').replace(/\\nWHO KNOWS WHAT \\(ask its lead[^\\n]*(?:\\n- [^\\n]*)*$/, '');
+      out[sock] = crypto.createHash('sha256').update(t + '\\x1f' + (r.ids || []).join(',')).digest('hex').slice(0, 12) + ' ' + t.length; }
     process.stdout.write(JSON.stringify(out));`;
   const bgot = (() => { try { return JSON.parse(run('node', ['--input-type=module', '-e', bcode], { home: FX }).stdout); } catch { return {}; } })();
   for (const [sock, want] of Object.entries(BRIEF_PINNED)) row(`...the briefing unchanged to the byte where nothing is sensitive: ${sock || 'no project'}`, want, bgot[sock] || 'none');
@@ -1785,7 +1788,8 @@ await section('the briefing has a cap', () => {
   row('500 rules and 500 decisions: at or under 2,000 characters', 'yes', c.length > 200 && c.length <= 2000 ? 'yes' : `no: ${c.length}`);
   row('...cut with the tail that was asked for', 'yes', yes(/^\+\d+ more: fleet_know$/m.test(c)));
   row('...one line each, however long the text was', 'yes', yes(c.split('\n').every(l => l.length <= 220)));
-  row('...by whole lines: every line is complete', 'yes', yes(c.split('\n').every(l => /^(\[fleet\]|RULES|DECISIONS|WAITING|- |\+\d+ more: fleet_know$)/.test(l))));
+  // The head's second line, the look-first one, is whole too: it names the tool it ends on.
+  row('...by whole lines: every line is complete', 'yes', yes(c.split('\n').every(l => /^(\[fleet\]|RULES|DECISIONS|WAITING|WHO KNOWS WHAT|- |\+\d+ more: fleet_know$|Memory is a record, not proof of current state: .* ask the project that knows\.$)/.test(l))));
   row('...and the counts add up to the whole', '500', (() => {
     const sec = c.split(/^(?=DECISIONS)/m)[0];
     const shown = sec.split('\n').filter(l => l.startsWith('- ')).length;
@@ -2059,6 +2063,7 @@ await section('reads', async () => {
       const err = (i) => !!((got.get(i) || {}).result || {}).isError;
       const t = (((got.get(1) || {}).result || {}).tools || []).find(x => x.name === 'fleet_know');
       row('fleet_know: rules and fact are in the schema', 'yes yes', `${yes(!!(t && t.inputSchema.properties.rules))} ${yes(!!(t && t.inputSchema.properties.fact))}`);
+      row('...and who, knows and its topics', 'yes yes yes', `${yes(!!(t && t.inputSchema.properties.who))} ${yes(!!(t && t.inputSchema.properties.knows))} ${yes(!!(t && t.inputSchema.properties.topics))}`);
       row('...rules: what applies to a project', 'yes', yes(/most specific wins/.test(txt(2))));
       row('...with an empty name, what applies to every project in this profile', 'yes', yes(/every project in work/.test(txt(3))));
       row('...about with fact: one key, and not recorded when it is not', 'yes', yes(/^not recorded/.test(txt(4))));
@@ -3376,6 +3381,206 @@ await section('the withheld line', () => {
   const r9 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api', { cap: r8.split('\n')[0].length + 1 + first.length + 5 });
   row('...but not where a shown row outranked it and took the room: nothing is missing, so nothing makes way', 'acme-api no 1',
     `${/, acme-api\] /.test(first) ? 'acme-api' : 'other'} ${yes(told(r9))} ${shown(r9)}`);
+});
+
+// ══ who knows what, and the look before a lead asks the owner (lib/know-who.mjs) ═════════════
+// THE FAILURE. A lead told the owner, for days, that something waited on him that another project
+// had recorded as done, and asked him for something another project knew he had. The memory held
+// both, and nothing looked: the recall answers the owner's words, and here the lead was the one
+// asking. Now a lead's ask is looked up first: the map of which project knows what (`knows`,
+// `describe`), and the rows and private counts of every project the lead may read. Every row
+// stands beside its opposite: found beside not found, a block beside the turn that is let go,
+// shown beside withheld, the switch on beside off.
+const lfOn = (B) => fs.writeFileSync(path.join(B.xdir, 'know-lookfirst.enabled'), 'on\n');
+const lfOff = (B) => fs.rmSync(path.join(B.xdir, 'know-lookfirst.enabled'), { force: true });
+const LF = { CLAUDE_FLEET_LOOKFIRST_BUDGET_MS: '30000' };
+const stopSays = (B, said, { session = 's-lead', turn = 't-1', active = false, more = {} } = {}) =>
+  B.fire('Stop', { session_id: session, last_assistant_message: said, prompt_id: turn, stop_hook_active: active }, { ...LF, ...more });
+const blockOf = (r) => { try { const o = JSON.parse(r.stdout); return o.decision === 'block' ? String(o.reason || '') : ''; } catch { return ''; } };
+const guardAsks = (B, questions, { session = 's-lead', cwd = B.repo, more = {} } = {}) => run('bash', [path.join(ROOT, 'hooks', 'fleet-guard.sh')], {
+  home: B.h, env: { ...B.env, ...LF, ...more },
+  input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: session, cwd, tool_name: 'AskUserQuestion',
+    tool_input: { questions: questions.map(q => ({ question: q, header: 'Ask', multiSelect: false, options: [{ label: 'Yes', description: 'go' }, { label: 'No', description: 'wait' }] })) } }) });
+const denyOf = (r) => { try { const o = JSON.parse(r.stdout).hookSpecificOutput; return o.permissionDecision === 'deny' ? String(o.permissionDecisionReason || '') : ''; } catch { return ''; } };
+const whoSays = (B, q, env) => kh(B, ['who', q, '--no-sync'], env).stdout;
+
+await section('who knows what', async () => {
+  const B = briefRig('who');
+  fs.appendFileSync(path.join(B.h, '.config', 'ghostfleet', 'projects'), `toolbox\t${B.h}/gf-demo/toolbox\twork\nscratch\t${B.h}/gf-demo/scratch\twork\n`);
+  fs.writeFileSync(path.join(B.fl, 'cf-toolbox.know'), 'private\n');
+  fs.writeFileSync(path.join(B.fl, 'cf-scratch.know'), 'sealed\n');
+  seed(B); seed(B, 'acme-web', 'cf-acme-web'); seed(B, 'toolbox', 'cf-toolbox'); seed(B, 'scratch', 'cf-scratch');
+  const t0 = Date.now() - 2 * DAYMS;
+  noise(B, 40, t0);
+  const dec = (project, text, t) => K.record('decision', { text, source: 'stated' }, onP(B, project, t, OWNER_SRC));
+  // acme-web: a plain decision and a plain line on the map; toolbox: the same, about money; scratch:
+  // the same again, under a seal; billing-svc: another profile's.
+  const web = dec('acme-web', 'The invoice PDF renderer dropped the wkhtmltopdf path for good', t0 + 1);
+  const tool = dec('toolbox', 'The salary statements go out through the Quickbooks bridge on the first Monday', t0 + 2);
+  const sealed = dec('scratch', 'The Kafka consumer group rebalances every night at two', t0 + 3);
+  const kWeb = kh(B, ['knows', 'acme-web', 'the Grafana dashboards and the alert routing'], leadOf('cf-acme-web'));
+  kh(B, ['knows', 'acme-web', 'a worker guesses: the deploy scripts'], { ...WORKER, CLAUDE_FLEET_SOCK: 'cf-acme-web' });
+  kh(B, ['knows', 'toolbox', 'the salary statements and the payroll export'], leadOf('cf-toolbox'));
+  kh(B, ['knows', 'scratch', 'the Kafka consumer groups and their offsets'], leadOf('cf-scratch'));
+  const PL = path.join(B.h, '.claude-personal');
+  const onPers = { CLAUDE_CONFIG_DIR: PL, CLAUDE_FLEET_SLOT: 'master' };
+  const pers = idOf(kh(B, ['decide', 'billing-svc', 'The Stripe webhook retries three times before it pages', '--json'], onPers));
+  kh(B, ['knows', 'billing-svc', 'the Stripe webhooks and the refund flow'], onPers);
+  const API = leadOf('cf-acme-api');
+
+  // ── knows, and who ──
+  row('knows: a lead records what its project knows', '0 yes', `${kWeb.status} ${yes(/recorded what acme-web knows \(k[0-9a-f]{16}\)/.test(kWeb.stdout))}`);
+  row('...and with no topics it is refused', '2', kh(B, ['knows', 'acme-web'], API).status);
+  const w1 = whoSays(B, 'Should the invoice PDF renderer keep the wkhtmltopdf path?', API);
+  row('who: another project\'s plain row, with the command that asks its lead', 'yes yes',
+    `${yes(w1.includes(web.id))} ${yes(w1.includes('ask its lead: fleet-send -s cf-acme-web --reply-to me'))}`);
+  const w2 = whoSays(B, 'Who set up the alert routing for Grafana?', API);
+  row('...a project whose line on the map names it, by the lead\'s line and not a worker\'s', 'yes no yes',
+    `${yes(/^- acme-web knows: the Grafana dashboards and the alert routing — ask its lead: fleet-send -s cf-acme-web/m.test(w2))} ${yes(/deploy scripts/.test(w2))} ${yes(/^what the memory holds on:/m.test(w2))}`);
+  const w3 = whoSays(B, 'Which colour should the onboarding banner use?', API);
+  row('...and where nothing bears on it, says so', 'yes', yes(/^nothing in the memory bears on it/.test(w3)));
+  const wj = asJson(kh(B, ['who', 'Should the invoice PDF renderer keep the wkhtmltopdf path?', '--no-sync', '--json'], API));
+  row('...as JSON, the rows and the command per project', 'yes yes', `${yes(wj.found === true && (wj.rows || []).some(r => r.id === web.id))} ${yes(/^fleet-send -s cf-acme-web /.test((wj.ask || {})['acme-web'] || ''))}`);
+
+  // ── the lens ──
+  const ASK_T = 'When does the Quickbooks bridge send the statements?';
+  const w4 = whoSays(B, ASK_T, API);
+  row('privacy: another project\'s sensitive row is only counted, with whom to ask: no id, no word of it', 'yes no no',
+    `${yes(/^- 1 private row in toolbox — ask its lead: fleet-send -s cf-toolbox /m.test(w4))} ${yes(w4.includes(tool.id))} ${yes(/salary/.test(w4))}`);
+  const w4o = whoSays(B, ASK_T, leadOf('cf-toolbox'));
+  row('...its own lead reads it, marked', 'yes yes', `${yes(w4o.includes(tool.id))} ${yes(/\[private\]/.test(w4o))}`);
+  const w5 = whoSays(B, 'Who has the payroll export?', API);
+  row('...a sensitive line on the map is counted the same way, its words never shown', 'yes no',
+    `${yes(/^- 1 private row in toolbox — ask its lead/m.test(w5))} ${yes(/salary statements/.test(w5))}`);
+  const w6 = whoSays(B, 'Why does the Kafka consumer group rebalance every night?', API);
+  row('...a sealed project gives nothing: no row, no count, no line, no name', 'no no',
+    `${yes(w6.includes(sealed.id))} ${yes(/scratch|Kafka consumer groups and/.test(w6))}`);
+  row('...while its own lead reads its row', 'yes', yes(whoSays(B, 'Why does the Kafka consumer group rebalance every night?', leadOf('cf-scratch')).includes(sealed.id)));
+  const PERS_Q = 'How many times does the Stripe webhook retry?';
+  const w7 = whoSays(B, PERS_Q, API);
+  row('...another profile gives nothing: no row, no line, no name', 'no no', `${yes(w7.includes(pers))} ${yes(/billing-svc/.test(w7))}`);
+  const cx = whoSays(B, ASK_T, { ...API, CLAUDE_FLEET_AGENT: 'codex' });
+  const cxPlain = whoSays(B, 'Should the invoice PDF renderer keep the wkhtmltopdf path?', { ...API, CLAUDE_FLEET_AGENT: 'codex' });
+  row('...another vendor\'s lead: no sensitive text, nor a count of it, and the plain row still', 'no no no yes',
+    `${yes(cx.includes(tool.id))} ${yes(/salary/.test(cx))} ${yes(/private rows? in toolbox/.test(cx))} ${yes(cxPlain.includes(web.id))}`);
+
+  // ── the briefing ──
+  B.on();
+  const bt = B.ctxOf(B.start('resume'));
+  const whoPart = (t) => { const i = t.indexOf('WHO KNOWS WHAT'); return i < 0 ? '' : t.slice(i); };
+  const wp = whoPart(bt);
+  row('the briefing: a WHO KNOWS WHAT section with another project\'s line, small', 'yes yes',
+    `${yes(/^- acme-web knows: the Grafana dashboards and the alert routing$/m.test(wp))} ${yes(wp.length > 0 && wp.length <= 300 + 80)}`);
+  row('...never a sensitive line, a sealed project, another profile or its own', 'no no no no',
+    `${yes(/salary|payroll|toolbox knows/.test(wp))} ${yes(/scratch/.test(wp))} ${yes(/billing-svc/.test(wp))} ${yes(/^- acme-api /m.test(wp))}`);
+  row('...and its head says memory is no proof of current state, and to look first', 'yes',
+    yes(bt.includes('Memory is a record, not proof of current state') && bt.includes('fleet_know who:')));
+
+  // BEFORE ANY STOP. Each Stop that goes through records the lead's message. The search leaves one
+  // lead's own earlier messages out of how common a word is, but each Stop here is its own session,
+  // so in a log this small a dozen of them make the question's words common enough to be no
+  // evidence (the bar is √N lines; on a real log of 33k a dozen do not move it). The guard and the
+  // tool record nothing.
+  // ── the same look before AskUserQuestion ──
+  const Q = 'Should the invoice PDF renderer keep the wkhtmltopdf path?';
+  lfOn(B);
+  const d1 = guardAsks(B, [Q], { session: 's-q' });
+  const dr = denyOf(d1);
+  row('AskUserQuestion: held once, with the row and whom to ask', '0 yes yes yes',
+    `${d1.status} ${yes(dr.includes(web.id))} ${yes(dr.includes('fleet-send -s cf-acme-web'))} ${yes(/ask the question again and it goes through/.test(dr))}`);
+  row('...asked again, it goes through', 'empty', denyOf(guardAsks(B, [Q], { session: 's-q' })) || 'empty');
+  row('...a question the memory holds nothing on goes through at once', 'empty', denyOf(guardAsks(B, ['Which colour should the onboarding banner use?'], { session: 's-q2' })) || 'empty');
+  row('...a worker\'s, a linked worktree\'s, or any with the switch off, go through', 'empty empty empty',
+    `${denyOf(guardAsks(B, [Q], { session: 's-qw', more: { CLAUDE_FLEET_SLOT: 'api-fix' } })) || 'empty'} ${denyOf(guardAsks(B, [Q], { session: 's-qt', cwd: B.wt })) || 'empty'} ${(lfOff(B), denyOf(guardAsks(B, [Q], { session: 's-qo' })) || 'empty')}`);
+  lfOn(B);
+  row('...and late, it says nothing', 'empty', denyOf(guardAsks(B, [Q], { session: 's-ql', more: { CLAUDE_FLEET_LOOKFIRST_BUDGET_MS: '1' } })) || 'empty');
+  lfOff(B);
+
+  // ── MCP: fleet_know who, and knows ──
+  const [m1, m2, m3] = await mcpAsk(B.h, { CLAUDE_FLEET_SOCK: 'cf-acme-api', CLAUDE_FLEET_SLOT: 'master' },
+    [{ who: Q }, { knows: 'acme-web' }, { who: ASK_T }]);
+  row('fleet_know who: the same answer as the command', 'yes yes', `${yes(m1.text.includes(web.id))} ${yes(m1.text.includes('fleet-send -s cf-acme-web'))}`);
+  row('...knows without topics is refused', 'yes', yes(m2.err));
+  row('...and the lens holds there too', 'yes no', `${yes(/1 private row in toolbox/.test(m3.text))} ${yes(/salary/.test(m3.text))}`);
+  // ── the look first, at a lead's Stop ──
+  const ASKS_EN = 'Merged the CSV fix.\n\nPending on you:\n- Decide whether the invoice PDF renderer keeps the wkhtmltopdf path';
+  const off = stopSays(B, ASKS_EN, { session: 's-off' });
+  row('look-first: off by default, and the Stop passes', '0 empty', `${off.status} ${off.stdout.trim() === '' ? 'empty' : off.stdout.slice(0, 60)}`);
+  lfOn(B);
+  const b1 = stopSays(B, ASKS_EN, { session: 's-en' });
+  const r1 = blockOf(b1);
+  row('...on: a lead\'s ask that the memory holds something on stops the turn, pointing at the row and the project', '0 yes yes yes',
+    `${b1.status} ${yes(r1.includes(web.id))} ${yes(r1.includes('fleet-send -s cf-acme-web --reply-to me'))} ${yes(/keep the question for the owner/.test(r1))}`);
+  // A session that has not looked yet: what lets this one through is the flag alone.
+  row('...ONCE per turn: the continuation\'s own Stop passes, marked as one', 'empty', blockOf(stopSays(B, ASKS_EN, { session: 's-act', active: true })) || 'empty');
+  // Another ask, with evidence of its own: what lets it through is that this turn was stopped once.
+  row('...and so does the same turn\'s Stop from a client that does not mark it, whatever it asks', 'empty',
+    blockOf(stopSays(B, 'Open asks:\n- Who set up the alert routing for Grafana?', { session: 's-en' })) || 'empty');
+  row('...and the same ask in a later turn: it was looked at, while a session that has not looked is still stopped', 'empty yes',
+    `${blockOf(stopSays(B, ASKS_EN, { session: 's-en', turn: 't-2' })) || 'empty'} ${yes(blockOf(stopSays(B, ASKS_EN, { session: 's-en2' })).includes(web.id))}`);
+  const NONE = [
+    'Merged PR #1184; both suite legs are green on the invoice PDF renderer change, and the wkhtmltopdf path is gone.',
+    'Listo: el renderizador de PDF de facturas ya no usa wkhtmltopdf, y los dos legs del suite están en verde.',
+    'Nothing is waiting on you: the invoice PDF renderer and the wkhtmltopdf path are both settled.',
+  ];
+  row('...a message that asks the owner nothing never stops, even when the memory holds its words', 'empty empty empty',
+    NONE.map((m, i) => blockOf(stopSays(B, m, { session: `s-none${i}` })) ? 'BLOCK' : 'empty').join(' '));
+  const ES = '¿Quién arregla el enrutamiento de alertas de Grafana? Te toca decidirlo.';
+  const rEs = blockOf(stopSays(B, ES, { session: 's-es' }));
+  row('...in Spanish too, through a line on the map', 'yes yes', `${yes(/acme-web knows: the Grafana dashboards/.test(rEs))} ${yes(rEs.includes('fleet-send -s cf-acme-web'))}`);
+  const rPriv = blockOf(stopSays(B, 'Open asks:\n- When does the Quickbooks bridge send the statements?', { session: 's-priv' }));
+  row('...another project\'s sensitive row stops it only as a count, with whom to ask', 'yes no no',
+    `${yes(/1 private row in toolbox — ask its lead: fleet-send -s cf-toolbox/.test(rPriv))} ${yes(rPriv.includes(tool.id))} ${yes(/salary/.test(rPriv))}`);
+  row('...a worker is never stopped', 'empty', blockOf(stopSays(B, ASKS_EN, { session: 's-w', more: { CLAUDE_FLEET_SLOT: 'api-fix' } })) || 'empty');
+  row('...nor a lead in a linked worktree, nor a bridged agent\'s lead', 'empty empty',
+    `${blockOf(B.fire('Stop', { session_id: 's-wt', cwd: B.wt, last_assistant_message: ASKS_EN, prompt_id: 't-1' }, LF)) || 'empty'} ${blockOf(stopSays(B, ASKS_EN, { session: 's-cx', more: { CLAUDE_FLEET_EVENT_AGENT: 'codex' } })) || 'empty'}`);
+  // PASS ON ERROR: late, or unable to keep its once-only state, it says nothing, and the Stop is the
+  // ordinary one. Each beside the same Stop going through when nothing is wrong.
+  // Topics of their own: the Stops above have made the renderer's words common in this small log,
+  // and a row about failing quietly has to stand beside the same Stop stopping when nothing fails.
+  const search = dec('acme-web', 'The search index rebuild moved off Elasticsearch onto Meilisearch', t0 + 5);
+  const LATE = 'Pending on you:\n- Decide whether the search index rebuild goes back to Elasticsearch';
+  const late = stopSays(B, LATE, { session: 's-late', more: { CLAUDE_FLEET_LOOKFIRST_BUDGET_MS: '1' } });
+  row('...over its budget it says nothing, and the Stop passes; in time, the same Stop is stopped', '0 empty yes',
+    `${late.status} ${blockOf(late) || 'empty'} ${yes(blockOf(stopSays(B, LATE, { session: 's-ontime' })).includes(search.id))}`);
+  const crawl = dec('acme-web', 'The nightly sitemap builder moved off the Puppeteer crawler', t0 + 4);
+  const CRAWL = 'Pending on you:\n- Say whether the sitemap builder goes back to the Puppeteer crawler';
+  const stuck = path.join(B.fl, 'lookfirst');
+  fs.renameSync(stuck, `${stuck}.away`); fs.writeFileSync(stuck, 'not a directory\n');
+  const bad = stopSays(B, CRAWL, { session: 's-bad' });
+  fs.rmSync(stuck); fs.renameSync(`${stuck}.away`, stuck);
+  row('...unable to keep its once-only state it says nothing, rather than stop a turn it cannot let go', '0 empty yes',
+    `${bad.status} ${blockOf(bad) || 'empty'} ${yes(blockOf(stopSays(B, CRAWL, { session: 's-bad', turn: 't-2' })).includes(crawl.id))}`);
+
+});
+
+// ══ what counts as an ask of the owner (lib/know-who.mjs detectAsks) ══════════════════════════
+// Deterministic, English and Spanish, and in both directions: what asks him and what does not.
+await section('the asks in a message', async () => {
+  const W = await import(path.join(ROOT, 'lib', 'know-who.mjs'));
+  const n = (t) => W.detectAsks(t).length;
+  const ASKS = [
+    'Should I merge the CSV export fix now?',
+    '¿Quieres que despliegue acme-web hoy?',
+    'Done with the export.\n\nPending on you:\n- Approve the billing-svc rate limit change\n- Pick a name for the toolbox release',
+    'Listo el export. Pendiente de ti: aprobar el cambio de límites en billing-svc.',
+    'The deploy waits on your go-ahead for acme-web.',
+    'Me falta tu visto bueno para publicar acme-web.',
+  ];
+  row('asks: a question to him, and what waits on him, in English and Spanish', '1 1 2 1 1 1', ASKS.map(n).join(' '));
+  const NOT = [
+    'Merged PR #1184; both suite legs are green.',
+    'Listo: desplegué acme-web y el suite pasó.',
+    'Nothing is waiting on you.',
+    'No hay nada pendiente de ti.',
+    'The PR is pending its checks; I will merge it when they pass.',
+    'The worker asked "should we retry?" and I told it to retry once.',
+    'Run `fleet-know who "is it done?"` to see what the memory holds.',
+  ];
+  row('...and not: a report, a negation, what is pending on something else, a quotation, code', '0 0 0 0 0 0 0', NOT.map(n).join(' '));
+  const opts = W.detectAsks('Which export format should acme-web use?\n  1. CSV with semicolons\n  2. Excel');
+  row('...a question\'s options are part of it, not asks of their own', '1 yes', `${opts.length} ${yes(/Excel/.test((opts[0] || {}).text || ''))}`);
+  row('...and a long message is cut at ten', String(W.MAX_ASKS), n(Array.from({ length: 14 }, (_, i) => `- Should acme-web ship change number ${i + 1} today?`).join('\n')));
 });
 
 // ══ the why: what a brief is FOR, kept beside the task ══════════════════════════

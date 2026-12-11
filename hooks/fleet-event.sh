@@ -350,6 +350,43 @@ if [ "$EVENT" = PreCompact ]; then
   fi
   exit 0
 fi
+# ── LOOK FIRST (lib/know-who.mjs), behind the `know-lookfirst` switch ────────────
+# A lead whose last message asks the owner something, or tells him something waits on him, is held
+# ONCE when the fleet's memory already holds something on it: Claude Code reads
+# {"decision":"block","reason":…} on a Stop hook's stdout as "go on, with this", and marks the Stop
+# that ends the continuation with stop_hook_active, which always goes through (and the writer keeps
+# one block per turn on disk besides). Exits here, ahead of every record of the Stop, because a
+# held Stop is not the end of the turn: the one that follows is, and it is recorded as any other.
+#   Held to a budget from outside, as the briefing is (_know_briefing, below, says why): a check
+# that is late, fails, or prints anything but a whole answer has said nothing, and the turn stops
+# as it would have. Claude only: a bridged agent's Stop has no block to give.
+_lookfirst_on() {
+  [ "${CLAUDE_FLEET_KNOW:-}" != off ] && [ -z "$NESTED" ] \
+    && grep -qsx on "${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/know-lookfirst.enabled"
+}
+if [ "$EVENT" = Stop ] && [ -z "${CLAUDE_FLEET_EVENT_AGENT:-}" ] && _lookfirst_on && _is_lead; then
+  _know_bin
+  _lf_bin="${_kn%/*}/fleet-know-lookfirst.mjs" _lf_f="$FLEET_DIR/.$SESSION.$$.look"
+  _lf_ms="${CLAUDE_FLEET_LOOKFIRST_BUDGET_MS:-1000}"
+  case "$_lf_ms" in ''|*[!0-9]*) _lf_ms=1000 ;; esac
+  if command -v node >/dev/null 2>&1 && [ -f "$_lf_bin" ]; then
+    {
+      node --no-warnings "$_lf_bin" stop "fleet=$FLEET_DIR" "sock=$SOCK" "session=$SESSION" <<<"$input" >"$_lf_f" &
+      _lf_p=$!
+      ( sleep "$(( _lf_ms / 1000 )).$(printf '%03d' $(( _lf_ms % 1000 )))"; kill -9 "$_lf_p" ) >/dev/null 2>&1 &
+      _lf_w=$!
+      wait "$_lf_p"; _lf_rc=$?
+      kill "$_lf_w"; wait "$_lf_w"
+    } 2>/dev/null
+    if [ "$_lf_rc" = 0 ] && [ -s "$_lf_f" ] && jq -e '.decision == "block" and (.reason | length > 0)' "$_lf_f" >/dev/null 2>&1; then
+      cat "$_lf_f"; rm -f "$_lf_f" 2>/dev/null
+      _dbg "look-first $SESSION: held the stop once"
+      exit 0
+    fi
+    case "$_lf_rc" in 0) ;; 137) _dbg "look-first $SESSION: said nothing — over its ${_lf_ms}ms budget" ;; *) _dbg "look-first $SESSION: said nothing — failed with status $_lf_rc" ;; esac
+    rm -f "$_lf_f" 2>/dev/null
+  fi
+fi
 # THE BUDGET IS HELD FROM OUT HERE. A read that hangs is a synchronous one, which also blocks any
 # timer set inside it, and macOS has no `timeout` to reach for. Output goes to a file rather than
 # through $(…), because a pipe stays open for as long as anything holds its write end, and a

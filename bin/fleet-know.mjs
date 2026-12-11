@@ -24,6 +24,8 @@
 //   fleet-know rule list [<project>]   the standing rules that apply, most specific first
 //   fleet-know fact <project> <key>    one keyed fact; "not recorded" when nothing holds now
 //   fleet-know reads [--since <time>]  what was asked of the memory, zero-hit questions first
+//   fleet-know who "<question>"        which project knows: its rows, the private ones counted,
+//                                      its line on the map, and the command that asks its lead
 //   fleet-know history <project> [--since <date>] [--until <date>]
 //                                      what happened to it, newest last, grouped by day: merges,
 //                                      decisions and rules with who said them, deploys, keyed
@@ -39,6 +41,8 @@
 //                      and the lead's, and counts the rest)
 //
 //   fleet-know describe <project> "<one line>"            what the project is
+//   fleet-know knows <project> "<topics>"                  what it knows, for the map of who knows
+//                                      what: the topics another project would come to it for
 //   fleet-know decide <project> "<decision>" [--words "<verbatim>"] [--why "…"] [--supersedes <id>]
 //                                      --words keeps what the owner said beside the paraphrase,
 //                                      and with it the paraphrase may be left out
@@ -90,6 +94,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as K from '../lib/know.mjs';
+import { who as whoKnows, whoText, askCommand } from '../lib/know-who.mjs';
 import { projects, cfgFor } from '../lib/projects.mjs';
 
 const args = process.argv.slice(2);
@@ -451,6 +456,30 @@ switch (verb) {
     if (!pos[1] || !pos[2]) die('describe <project> "<one line>"');
     const ev = writeTo(target(pos[1]), 'project.about', { text: pos.slice(2).join(' ') });
     out(`recorded what ${pos[1]} is (${ev.id})`, { id: ev.id });
+    break;
+  }
+  case 'knows': {
+    if (!pos[1] || !pos[2]) die('knows <project> "<topics>"');
+    const ev = writeTo(target(pos[1]), 'project.knows', { text: pos.slice(2).join(' ') });
+    out(`recorded what ${pos[1]} knows (${ev.id})`, { id: ev.id });
+    break;
+  }
+  case 'who': {
+    const q = pos.slice(1).join(' ').trim();
+    if (!q) die('who "<question>"');
+    const R = reader();
+    const res = whoKnows({ questions: [q], reader: R, sock: R.sock || '', now });
+    const a = res.asks[0];
+    noted('who', q, a && a.found ? a.rows.length + Object.keys(a.withheld).length + a.map.length : 0);
+    const data = a ? {
+      question: a.text, found: a.found, why: a.why || undefined,
+      rows: a.rows, withheld: a.withheld, map: a.map,
+      ask: Object.fromEntries([...new Set([...a.rows.filter(r => !r.own && !r.machine).map(r => r.project), ...Object.keys(a.withheld), ...a.map.filter(m => m.local).map(m => m.name)])]
+        .map(name => [name, a.sockOf(a.map.find(m => m.name === name)?.profile || a.rows.find(r => r.project === name)?.profile || a.profile, name)])
+        .filter(([, sock]) => sock).map(([name, sock]) => [name, askCommand(sock, a.text)])),
+      ...(anyPriv(a.rows) || a.map.some(m => m.priv) ? { note: PRIV_JSON } : {}),
+    } : { found: false };
+    out(whoText(res), data);
     break;
   }
   case 'decide': {

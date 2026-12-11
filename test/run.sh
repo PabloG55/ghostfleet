@@ -31428,7 +31428,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac

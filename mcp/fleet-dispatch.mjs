@@ -306,7 +306,7 @@ export const TOOLS = [
   // it briefs on is `about`, NOT `project` — every other tool's `project` names the FLEET to
   // act in and is resolved against this machine's project list, while the memory answers
   // about every profile and every paired machine at once (acme-api@vm is a project here).
-  { name: 'fleet_know', description: "The fleet's memory: what each project is, where it stands and why, recorded from what every session, spawn, merge and ledger item did — across EVERY profile and every paired machine. Answer \"where does X stand\" from here BEFORE reading files. about:<project> is a one-page brief (what it is; live sessions, open branches and PRs, the last deploy; what is open; recent decisions with their source); waiting:true lists everything waiting on the owner; touched:<path> lists the sessions and PRs that touched a file; find:<text> searches the raw events, and when fewer than 3 hold every word the events nearest in meaning follow, each with a score; find:<text> with semantic:true searches by meaning only, ranked (a question in Spanish finds an event written in English); rules:<project> lists the owner's standing rules that apply to a project, most specific first (\"\" for this profile's); about:<project> with fact:<key> reads one keyed fact, and says \"not recorded\" when nothing holds now; history:<project> is what happened to it, newest last and grouped by day, narrowed by since and until. With none of them: every project it knows. at:<time> answers as it stood then. Every decision and description says who said it: [owner], [lead], [worker] or [model]; about:<project> lists the owner's and the lead's decisions and counts the workers' (every worker's fleet-ack is one); all:true lists those too; trusted:true narrows about:<project> to the owner's and the lead's word. An item marked [private] is readable here but must not be pasted into a prompt for another model vendor; a line \"N private rows in <project> — ask its lead\" stands for rows this session may not read, and that project's lead is who to ask. mark:[ids] with as:\"sensitive\" or \"plain\" corrects what the memory read those events as: sensitive keeps them to their own project, plain lets the profile's other projects read them (plain takes a lead).",
+  { name: 'fleet_know', description: "The fleet's memory: what each project is, where it stands and why, recorded from what every session, spawn, merge and ledger item did — across EVERY profile and every paired machine. Answer \"where does X stand\" from here BEFORE reading files. about:<project> is a one-page brief (what it is; live sessions, open branches and PRs, the last deploy; what is open; recent decisions with their source); waiting:true lists everything waiting on the owner; touched:<path> lists the sessions and PRs that touched a file; find:<text> searches the raw events, and when fewer than 3 hold every word the events nearest in meaning follow, each with a score; find:<text> with semantic:true searches by meaning only, ranked (a question in Spanish finds an event written in English); rules:<project> lists the owner's standing rules that apply to a project, most specific first (\"\" for this profile's); about:<project> with fact:<key> reads one keyed fact, and says \"not recorded\" when nothing holds now; history:<project> is what happened to it, newest last and grouped by day, narrowed by since and until. With none of them: every project it knows. at:<time> answers as it stood then. Every decision and description says who said it: [owner], [lead], [worker] or [model]; about:<project> lists the owner's and the lead's decisions and counts the workers' (every worker's fleet-ack is one); all:true lists those too; trusted:true narrows about:<project> to the owner's and the lead's word. An item marked [private] is readable here but must not be pasted into a prompt for another model vendor; a line \"N private rows in <project> — ask its lead\" stands for rows this session may not read, and that project's lead is who to ask. who:<question> says which project knows: the rows that bear on it, the private ones counted, the projects whose line on the map names it, and the command that asks that project's lead — call it BEFORE asking the owner something or telling him something waits on him; memory is a record, not proof of current state. knows:<project> with topics:\"…\" records what that project knows, its line on the map. mark:[ids] with as:\"sensitive\" or \"plain\" corrects what the memory read those events as: sensitive keeps them to their own project, plain lets the profile's other projects read them (plain takes a lead).",
     inputSchema: { type: 'object', properties: {
       about: { type: 'string', description: 'a project to brief on: name, name@machine (a paired one) or name/profile' },
       all: { type: 'boolean', description: 'with about: list the decisions workers recorded too, which the page otherwise counts and leaves out (json always has them, each with its authority)' },
@@ -323,6 +323,9 @@ export const TOOLS = [
       at: { type: 'string', description: 'answer as it stood at this time: ISO, epoch, or "3d ago" (default now)' },
       mark: { type: 'array', items: { type: 'string' }, description: 'event ids (find and the recall print them) to correct, with as' },
       as: { type: 'string', enum: ['sensitive', 'plain'], description: 'with mark: sensitive (only its own project reads it, marked) or plain (every project of its profile does; a lead only)' },
+      who: { type: 'string', description: 'a question: which project knows the answer. Its rows, the private ones counted, the map lines that name it, and the fleet-send that asks its lead' },
+      knows: { type: 'string', description: 'a project (name or name/profile) whose line on the map to record, with topics' },
+      topics: { type: 'string', description: 'with knows: what the project knows, the topics another project would come to it for, in a line' },
       json: { type: 'boolean', description: 'return data rather than text' } }, additionalProperties: false } },
 ];
 
@@ -468,7 +471,7 @@ export function plan(name, a = {}) {
     // CLI reads them, so a caller who sets two gets the first rather than a silent mix.
     case 'fleet_know': {
       // A leading '-' must not read as a flag.
-      for (const [k, x] of [['about', a.about], ['rules', a.rules], ['fact', a.fact], ['history', a.history]]) {
+      for (const [k, x] of [['about', a.about], ['rules', a.rules], ['fact', a.fact], ['history', a.history], ['knows', a.knows]]) {
         if (x && String(x).startsWith('-')) return { kind: 'fail', ...fail(`fleet_know: '${x}' is not a ${k === 'fact' ? "fact's key" : 'project name'}`) };
       }
       // The options first: `find` ends in a `--`, and anything after that is a word to search
@@ -487,12 +490,17 @@ export function plan(name, a = {}) {
         if (!ids.length || ids.some(x => !/^k[0-9a-f]{16}$/.test(x)) || !['sensitive', 'plain'].includes(a.as)) return { kind: 'fail', ...fail('fleet_know: mark takes event ids (k and sixteen hex digits) and as: "sensitive" or "plain"') };
         return run('fleet-know', ['mark', ...ids, a.as]);
       }
+      if (a.knows !== undefined) {
+        if (!a.knows || !String(a.topics || '').trim()) return { kind: 'fail', ...fail('fleet_know: knows takes a project and topics: "<what it knows>"') };
+        return run('fleet-know', [...args, 'knows', String(a.knows), String(a.topics)]);
+      }
       if (a.rules !== undefined) { args.push('rule', 'list'); if (a.rules) args.push(String(a.rules)); }
       else if (a.history) args.push('history', String(a.history));
       else if (a.about && a.fact) args.push('fact', String(a.about), String(a.fact));
       else if (a.about) args.push(String(a.about));
       else if (a.waiting) args.push('waiting');
       else if (a.touched) args.push('touched', String(a.touched));
+      else if (a.who) args.push('who', '--', String(a.who));
       else if (a.find) args.push('find', ...(a.semantic === true ? ['--semantic'] : []), '--', ...String(a.find).split(/\s+/).filter(Boolean));
       return run('fleet-know', args);
     }

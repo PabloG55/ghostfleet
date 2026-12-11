@@ -411,10 +411,11 @@ switch, off on every install:
 fleet-experimental enable know-brief
 ```
 
-What the suite's fixture fleet prints, 804 characters:
+What the suite's fixture fleet prints, 984 characters:
 
 ```
 [fleet] Briefing for acme-api, as of 2026-03-05T13:51:00Z. It REPLACES any earlier briefing in this conversation. Live state comes from fleet_know.
+Memory is a record, not proof of current state: before you ask the owner something, or tell him something waits on him, check fleet_know who:"<it>" and ask the project that knows.
 RULES (most specific wins: project: beats profile beats all)
 - k9bca217eb72fdd55 [owner profile] Every change lands through a PR, reviewed
 - k861059144ea1cf70 [lead project:acme-api] Rate limits are per API key, never per account
@@ -437,6 +438,10 @@ WAITING ON THE OWNER
   observed state rather than anybody's word, so it has no authority to filter on. Ids and one line
   each. An excluded project gets nothing; a private one is told to its own lead with the private
   warning.
+- **Who knows what:** the last section, `WHO KNOWS WHAT`, is the other projects of this profile with
+  a line on the map (below, "Who knows what"), each what its lead said it knows or else what it is,
+  in at most 300 characters. A pointer, not the facts. It has none here because no other project of
+  the fixture's work profile has said either.
 - **Whose a request is:** the ledger's own rule, read from the source each request was opened with.
   What a session asked OF the owner (`source: question`: a numbered question, a line of a
   waiting-on-you list, a closing choice, the step a held request waits on) is listed under WAITING
@@ -571,6 +576,104 @@ compactions. On by default; `CLAUDE_FLEET_RECALL=off` (or `CLAUDE_FLEET_KNOW=off
   (`CLAUDE_FLEET_RECALL_BUDGET_MS`). On a 200k-event synthetic log (120 MB) it took 0.35–0.6 s at a
   load average of 5–8. A word common in a long log stops letting its lines through to the parse on
   its own, which is what keeps a query like "fix the api test" from parsing all of it.
+
+## Who knows what
+
+A lead asked the owner, on several days, for things the fleet's memory already held in another
+project's records. Nothing looked: the recall answers the owner's words, and here the lead was the
+one asking, in its own last message. So a lead's own asks are looked up before they reach him. Each project keeps its
+own memory; what is global is a small map of which project knows what, and never a copy of the facts.
+
+**The map** is what each project says about itself, through the same lens as every row:
+
+```
+fleet-know describe acme-web "The customer-facing web app"            # what it is
+fleet-know knows acme-web "the Grafana dashboards and the alert routing"   # what it holds
+```
+
+`knows` takes the authority rules `describe` has: anyone may write one and each says who did, and
+the map takes the owner's or a lead's wherever one was written, so a worker's guess never replaces
+theirs. No topic word is ever mined from rows. A line that is sensitive (what a row says, above) is
+shown only inside its own project and counted everywhere else; a sealed project is not on the map;
+another profile's projects are not on it unless that profile shares with this one; and a lead on
+another vendor's agent is never shown a sensitive line, nor a count of one.
+
+**`fleet-know who "<question>"`** (`fleet_know who:"<question>"`) says what the memory holds on a
+question and whom to ask. It searches as the recall does, in one scan, and adds the map:
+
+```
+what the memory holds on: Should the search index rebuild go back to Elasticsearch?
+- 2026-12-09 k5c6325de091f92d0 [decision, owner, acme-web] The search index rebuild moved off Elasticsearch onto Meilisearch
+  (acme-web: ask its lead: fleet-send -s cf-acme-web --reply-to me --why "look-first: a question about to go to the owner" master "Should the search index rebuild go back to Elasticsearch?")
+
+what the memory holds on: When does the Quickbooks bridge send the statements?
+- 1 private row in toolbox — ask its lead: fleet-send -s cf-toolbox --reply-to me --why "look-first: a question about to go to the owner" master "When does the Quickbooks bridge send the statements?"
+
+what the memory holds on: Who set up the alert routing for Grafana?
+- acme-web knows: the Grafana dashboards and the alert routing — ask its lead: fleet-send -s cf-acme-web --reply-to me --why "look-first: a question about to go to the owner" master "Who set up the alert routing for Grafana?"
+```
+
+- **Evidence is what a project recorded**: a decision, a rule, a fact, a purpose, a ledger item's
+  close, what it is. Never what it only said (a turn's last words, a prompt, a brief), which a recall
+  shows beside an answer, where a weak row costs a line; here a row stops a turn. The asker's own
+  project counts only in what it decided. A row is evidence on two words of the question that the
+  log rarely says, one of them very rarely (in at most √N of the N lines each, one in at most
+  `max(8, ∛N)`), or on one name the ask wrote in capitals that the log says very rarely, which is
+  all a record written in another language may share with the ask. A number never counts.
+- **A line on the map** matches on two words of the question that are not the log's own vocabulary
+  (in at most one line in fifty), or on one the ask wrote as a name, with a capital inside a
+  sentence. A `describe` line needs what a recorded row would.
+- **What may not be shown is counted**, wherever it ranks, with the command that asks its lead.
+
+**The look first** runs it without being asked, for a lead (`master` in its own checkout, Claude
+only), behind an experimental switch, off on every install:
+
+```
+fleet-experimental enable know-lookfirst
+```
+
+- **At the lead's Stop**, the last message is read for asks of the owner: a question to him, or a line
+  that says something waits on him, in English and Spanish ("pending on you", "your call", "up to
+  you", "te toca", "de tu lado", "espera tu…", and a heading such as `Pending:` over a list). Not a
+  report, the same words said in the negative ("nothing waits on you"), what is pending on something
+  else (a PR pending its checks), a quotation or code. A question's options are part of it. At most
+  ten asks of ten words each, names first, then the longest.
+- **When the memory holds something on one**, the turn is stopped ONCE with
+  `{"decision":"block","reason":…}`: what it holds, the command that asks the project that knows,
+  and "if this does not answer it, keep the question for the owner". The lead goes on with that, and
+  the Stop that ends the continuation passes.
+- **Before `AskUserQuestion`** the same look runs on its questions, and a question the memory holds
+  something on is denied once with the same reason. Asked again, it goes through.
+- **Once, and only once.** One stop per turn (Claude Code marks the continuation's own Stop, and the
+  check also keeps it on disk, `<fleet dir>/lookfirst/<session>.json`), one deny per question, and
+  evidence already shown to that session is not shown again for twelve hours under a new wording.
+- **It never stops a turn it could not let go.** The hook holds the check to a second from outside
+  (`CLAUDE_FLEET_LOOKFIRST_BUDGET_MS`); late, failed, or unable to keep its once-only record, it says
+  nothing and the turn ends as it would have. No model is called.
+
+Measured on a copy of the personal profile's log (33k events), each message checked against the log
+as it stood when it was written, in a fake `HOME`:
+
+- **The two misses that started this**, replayed, cut before each was fixed by hand. One held its
+  answer in another project's private rows, and stops the turn in all three messages that carried
+  it, naming the project and counting three rows. The other shares no word with its answer, which
+  another project holds in another language: it stops nothing until that project has a `knows`
+  line, and then stops all five messages that carried it, with the line in English or in Spanish.
+- **The lead's last 400 final messages** (6 days): 116 ask the owner something (200 asks), 284 do
+  not. 8 would stop. By hand: 6 pointed at what answered the ask or at the project that held it, 1
+  at a related record that did not answer it, and 1 was a false stop, a shared name in a record
+  about something else: 1 false stop in 400 messages, none in the 284 that ask nothing. With one
+  `knows` line on the project that held the other miss, 14 would stop, the 6 new ones all
+  pointing at that project. Before only recorded rows counted, 11 stopped and 3 of them over
+  another project's chatter; before a single word on a `knows` line needed to be a name, a plain
+  word of the line matched 5 asks about something else.
+- **Ten that did not stop**, by hand: the five with asks were new decisions the memory held nothing
+  on; of the five without, four ask nothing, and one told the owner to press a button on a settings
+  page, an instruction with no "you" in it, which is not read as an ask.
+- **Time**, wall clock of the real command started as the hook starts it (a fresh `node` per Stop),
+  over the same 400 messages on the whole 33.9k-event log, at a load average under 3: with asks p50
+  350 ms, p95 430 ms, at most 678 ms; without, p50 48 ms and p95 50 ms, which is node starting. None
+  over the second.
 
 ## The why beside the task
 
