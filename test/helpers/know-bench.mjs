@@ -4,13 +4,17 @@
 //   node test/helpers/know-bench.mjs backfill <home> <events> [--now ms]   (on a home gen made)
 //   node test/helpers/know-bench.mjs time <home> [--root <checkout>] [--runs n]
 //   node test/helpers/know-bench.mjs cpu  <home> [--root <checkout>]
+//   node test/helpers/know-bench.mjs recall <home> [--root <checkout>] [--runs n]
 //
 // `gen` builds a fleet under <home>, which must be a scratch directory: it refuses the real
 // HOME and any directory it did not make itself, so it can never reach a live log. `time`
 // prints the wall clock of the real command, cold-started the way a lead runs it. `cpu` prints
 // the CPU the reads spend, in-process, which is what the suite's bound asks: a machine at a
 // load of 25 stretches the wall clock of a read and barely moves its CPU, so a regression back
-// to quadratic goes red and a busy runner does not.
+// to quadratic goes red and a busy runner does not. `recall` times what every owner prompt to a
+// lead waits for (lib/know-recall.mjs), cold-started as the hook starts it, against the budget the
+// hook holds it to: it adds a topic the generator's vocabulary has no word for, said by the lead
+// over and over and settled once elsewhere, and prints the p95 of each kind of prompt.
 //
 // The mix follows what a fleet writes rather than a uniform spray, because what made reads
 // slow was the SHAPE: a project per dozen sessions, about sixty events to a session, a long
@@ -29,7 +33,7 @@ const ROOT = path.resolve(HERE, '..', '..');
 const [verb, homeArg, ...rest] = process.argv.slice(2);
 const die = (m) => { process.stderr.write(`know-bench: ${m}\n`); process.exit(2); };
 const flag = (name, dflt) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : dflt; };
-if (!verb || !homeArg) die('usage: know-bench.mjs gen <home> <events> | backfill <home> <events> | time <home> | cpu <home>');
+if (!verb || !homeArg) die('usage: know-bench.mjs gen <home> <events> | backfill <home> <events> | time <home> | cpu <home> | recall <home>');
 const home = path.resolve(homeArg);
 const MARK = path.join(home, '.know-bench');
 
@@ -258,6 +262,58 @@ async function timeIt() {
   process.stdout.write(JSON.stringify(out) + '\n');
 }
 
+// ── recall ────────────────────────────────────────────────────────────────
+// The prompts a recall meets: one that quotes the lead's own lines, one that asks about the topic in
+// other words, one made only of words every event has (the prefilter passes the whole log, which is
+// the slow case), and one about nothing the memory holds.
+const RECALL_TOPIC = 'The invoice webhook retries are still pending on the billing gateway, and the backoff stays at thirty seconds until the gateway team answers.';
+const RECALL_PROMPTS = {
+  quote: `You said yesterday: "${RECALL_TOPIC}" Is that still where it stands?`,
+  plain: 'Where do the invoice webhook retries stand on the billing gateway?',
+  common: 'the export writer quotes every field that holds a comma and the parser keeps one row per record',
+  abstain: 'Which volcano erupted during the knitting fair?',
+};
+async function recallTopic(K) {
+  const mark = path.join(home, '.know-bench-recall');
+  if (fs.existsSync(mark)) return;
+  const now = Number(flag('now', Date.now()));
+  const names = fs.readFileSync(path.join(home, '.config', 'ghostfleet', 'projects'), 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')[0]);
+  const events = [];
+  const put = (project, kind, f, t, src) => events.push(K.makeEvent({ t, rec: t, kind, machine: 'laptop', profile: 'work', project, src: { ...src, sock: `cf-${project}` }, f }));
+  // The lead saying it, turn after turn, for a week; other projects mentioning it; one settling it.
+  for (let i = 0; i < 60; i++) put('acme-api', 'turn.end', { status: 'done', said: `${i % 3 ? `Turn ${i}: ` : ''}${RECALL_TOPIC}` }, now - 7 * 86400e3 + i * 3 * 3600e3, { via: 'hook', session: 's-acme-api-master', slot: 'master' });
+  for (let i = 0; i < 120; i++) put(names[i % names.length], 'turn.end', { status: 'done', said: `Checked the invoice webhook on the gateway, pass ${i}` }, now - 30 * 86400e3 + i * 6 * 3600e3, { via: 'hook', session: `s-topic-${i}`, slot: 'api-fix' });
+  put('toolbox', 'request.open', { req: 's-topic-close/1', text: 'Turn on invoice webhook retries in the billing gateway', source: 'user' }, now - 2 * 86400e3 - 3600e3, { via: 'mod', session: 's-topic-close', slot: 'master' });
+  put('toolbox', 'request.state', { req: 's-topic-close/1', state: 'done', text: 'Turn on invoice webhook retries in the billing gateway', proof: 'gateway retries enabled in PR #4812' }, now - 2 * 86400e3, { via: 'mod', session: 's-topic-close', slot: 'master' });
+  K.appendMany(path.join(home, '.claude', 'fleet'), events);
+  fs.writeFileSync(mark, '');
+}
+async function recallTime() {
+  if (!fs.existsSync(MARK)) die(`${home} was not made by gen`);
+  const root = path.resolve(flag('root', ROOT));
+  const runs = Number(flag('runs', 10));
+  const K = await import(path.join(root, 'lib', 'know.mjs'));
+  await recallTopic(K);
+  const fleet = path.join(home, '.claude', 'fleet');
+  const one = (prompt) => {
+    const a = process.hrtime.bigint();
+    const r = spawnSync('node', [path.join(root, 'bin', 'fleet-know-event.mjs'), 'recall', `fleet=${fleet}`, 'sock=cf-acme-api', 'slot=master', 'session=s-acme-api-master', 'agent=claude'], { env: cleanEnv(), input: prompt, encoding: 'utf8', maxBuffer: 1 << 26 });
+    const head = (() => { try { return JSON.parse(String(r.stdout).split('\n')[0]); } catch { return {}; } })();
+    return { ms: Number(process.hrtime.bigint() - a) / 1e6, status: r.status, rows: (head.ids || []).length };
+  };
+  const p95 = (xs) => Math.round(xs.sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(xs.length * 0.95) - 1)]);
+  const out = {}, every = [];
+  for (const [name, prompt] of Object.entries(RECALL_PROMPTS)) {
+    const ms = [];
+    let rows = 0;
+    for (let i = 0; i < runs; i++) { const r = one(prompt); if (r.status) die(`recall ${name}: exit ${r.status}`); ms.push(r.ms); rows = r.rows; }
+    every.push(...ms);
+    out[name] = { p95: p95(ms), rows };
+  }
+  out.p95 = p95(every);
+  process.stdout.write(JSON.stringify(out) + '\n');
+}
+
 // ── cpu ───────────────────────────────────────────────────────────────────
 // What the suite bounds. HOME is this process's own, so the caller sets it (and clears the
 // fleet variables): a read in here answers from that HOME and nowhere else.
@@ -274,6 +330,13 @@ async function cpu() {
   out.brief = await spent(() => K.brief(v, 'acme-api'));
   out.waiting = await spent(() => K.waiting(v));
   out.touched = await spent(() => K.touched(v, 'src/export/csv.js'));
+  // The recall reads the log itself rather than the graph, so it is measured on its own: the
+  // costliest of its prompts, which is the one whose words every line has.
+  const R = await import(path.join(root, 'lib', 'know-recall.mjs'));
+  const fleetDir = path.join(home, '.claude', 'fleet');
+  let worst = 0;
+  for (const prompt of Object.values(RECALL_PROMPTS)) worst = Math.max(worst, await spent(() => R.recall({ prompt, fleetDir, sock: 'cf-acme-api', session: 's-acme-api-master', agent: 'claude' })));
+  out.recall = worst;
   process.stdout.write(JSON.stringify(out) + '\n');
 }
 
@@ -281,4 +344,5 @@ if (verb === 'gen') await gen(Number(rest[0]) || die('gen <home> <events>'));
 else if (verb === 'backfill') await syntheticBackfill(Number(rest[0]) || die('backfill <home> <events>'));
 else if (verb === 'time') await timeIt();
 else if (verb === 'cpu') await cpu();
+else if (verb === 'recall') await recallTime();
 else die(`unknown verb ${verb}`);

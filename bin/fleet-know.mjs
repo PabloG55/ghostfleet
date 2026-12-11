@@ -15,6 +15,8 @@
 //                                      once the optional runtime is installed: fleet-find --install
 //   fleet-know find --semantic <text…> by meaning only, ranked, every row with a score; a question
 //                                      in one language finds events written in another
+//   fleet-know show <id…>              one event whole, every field (the id find and the recall
+//                                      print); a bare id does the same: fleet-know <id>
 //   fleet-know index                   embed every recorded event not embedded yet (the first run:
 //                                      all of them). Which profiles: ~/.config/ghostfleet/semantic.json
 //                                      {"profiles": [...]}, default personal; a work fleet is never
@@ -166,7 +168,14 @@ function ruleScope() {
 // anybody learns what it is missing. fleet_know says --via mcp, so the two can be told apart.
 const noted = (verb, query, hits) => K.noteRead(verb, query, hits, { via: flags.via === 'mcp' ? 'mcp' : 'cli' });
 
+// AN EVENT ID IS NOT A PROJECT. A lead handed a row's id by the recall asks for it the obvious
+// way, and that used to fall through to a project lookup, answer "not recorded" and be logged as
+// a question the memory could not answer. On one machine's report, most zero-hit reads were ids
+// and verbs that do not exist, which buried the questions that were real.
+const EVENT_ID = /^k[0-9a-f]{16}$/;
+if (EVENT_ID.test(pos[0] || '')) pos.unshift('show');
 const verb = pos[0];
+const NOT_A_VERB = (w) => `'${w}' is not a verb fleet-know knows — did you mean find <words>, waiting or history <project>? (fleet-know --help lists every verb)`;
 switch (verb) {
   case undefined: {
     const v = await getView();
@@ -221,6 +230,34 @@ switch (verb) {
     const said = m.rows.length || m.pending ? `\n${M.renderMeaning(m, now, { header: `by meaning (${r.total ? `only ${r.total} event${r.total === 1 ? '' : 's'} held` : 'no event held'} every word):` })}` : '';
     out(`${K.renderFind(r, now)}${said}`,
       { ...r, rows, meaning: { thin: M.THIN, floor: M.FLOOR, words: r.total, added: m.rows.length, embedded: m.embedded, pending: m.pending }, ...privNote(rows) });
+    break;
+  }
+  case 'show': {
+    const want = pos.slice(1);
+    if (!want.length || want.some(x => !EVENT_ID.test(x))) die('show <id…>: an event id is k and sixteen hex digits, as find and the recall print them');
+    const v = await getView();
+    const got = new Map();
+    // Privacy as find reads it: what the event was marked, made stricter by its project's setting now.
+    v.scanRaw((e) => {
+      if (!want.includes(e.id) || got.has(e.id)) return;
+      const n = v.g.nodes[K.projectId(e)];
+      const mode = K.stricter(e.priv || 'include', n ? v.modeOf(n) : 'include');
+      if (mode !== 'exclude') got.set(e.id, { e, mode });
+    });
+    // Logged when it found something: an id that names nothing is a typo, not a question the
+    // memory failed to answer, and the reads report is for the second.
+    if (got.size) noted('show', want.join(' '), got.size);
+    const rows = want.filter(id => got.has(id)).map(id => got.get(id));
+    const field = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+    const text = want.map((id) => {
+      const x = got.get(id);
+      if (!x) return `not recorded: no event ${id}`;
+      const { e, mode } = x;
+      const head = `${id}  ${new Date(e.t).toISOString()}  ${e.kind}  ${e.project || '-'}@${e.machine}${e.src && e.src.slot ? `  ${e.src.slot}` : ''}${mode === 'private' ? '  [private]' : ''}`;
+      return [head, ...Object.entries(e.f || {}).map(([k, v]) => `  ${k}: ${field(v)}`)].join('\n');
+    }).join('\n\n') + (rows.some(r => r.mode === 'private') ? `\n${K.PRIV_NOTE}` : '');
+    out(text, { rows: rows.map(({ e, mode }) => ({ ...e, mode })), missing: want.filter(id => !got.has(id)), ...(rows.some(r => r.mode === 'private') ? { note: PRIV_JSON } : {}) });
+    if (!rows.length) process.exit(1);
     break;
   }
   case 'index': {
@@ -466,14 +503,21 @@ switch (verb) {
   default: {
     const q = verb === 'brief' ? pos[1] : verb;
     if (!q) die('brief <project>');
+    // A project's page takes one name. Anything after it, or a word that starts like an option,
+    // was meant as a verb: answered as one, never looked up and never logged as missing memory.
+    if (verb !== 'brief' && (q.startsWith('-') || pos.length > 1)) die(NOT_A_VERB(q));
     const v = await getView();
     const b = K.brief(v, q, { at, known, now, ...(flags.trusted ? { authority: K.TRUSTED } : {}),
       // --json is data an agent reads: every decision stays in it, each with its authority.
       workers: !!(flags.all || flags.json) });
-    noted('about', q, b ? 1 : 0);
+    // A miss is the memory's only when the name is a project this machine has: then it is one
+    // nothing has been recorded for. A name nobody registered or recorded is a mistyped verb
+    // ("show", "inflight", "hold") or a project that does not exist, and neither is missing memory.
+    const mine = projects().some(p => p.name === String(q).split(/[@/]/)[0]);
+    if (b || mine) noted('about', q, b ? 1 : 0);
     if (!b) {
       const names = [...new Set(K.projectsIn(v).map(p => p.name))];
-      die(`not recorded: nothing for '${q}'${names.length ? ` (known: ${names.slice(0, 12).join(', ')})` : ' — events land as sessions run'}`, 1);
+      die(`not recorded: nothing for '${q}'${names.length ? ` (known: ${names.slice(0, 12).join(', ')})` : ' — events land as sessions run'}${mine ? '' : `. ${NOT_A_VERB(q)}`}`, 1);
     }
     out(K.renderBrief(b, now), { ...b, ...(b.mode === 'private' || b.decisions.some(d => d.priv) || b.openRequests.some(r => r.priv) ? { note: PRIV_JSON } : {}) });
   }

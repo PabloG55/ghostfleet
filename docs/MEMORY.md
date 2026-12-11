@@ -169,6 +169,7 @@ most 600 tokens per finished turn while on.
 | `fleet-know touched <path>` | the sessions that touched a file, on which branch, and the PRs that work went into |
 | `fleet-know find <text…>` | searches the **raw events**, not only the graph; when the words are thin, by meaning too (see [Searching by meaning](#searching-by-meaning)) |
 | `fleet-know find --semantic <text…>` · `fleet-know index` | by meaning only, ranked; embed everything not embedded yet |
+| `fleet-know show <id…>` · `fleet-know <id>` | one event whole, every field, by the id `find` and the recall print (`k` and sixteen hex digits) |
 | `fleet-know rule list [<project>]` | the rules that apply there, most specific first, and the proposals nobody has accepted (see [Rules](#rules)) |
 | `fleet-know fact <project> <key>` | one keyed fact, or `not recorded` (see [Closing a fact](#closing-a-fact)) |
 | `fleet-know history <project> [--since <date>] [--until <date>]` | what happened to it, one line each, newest last, grouped by day (see [History](#history)) |
@@ -531,8 +532,29 @@ compactions. On by default; `CLAUDE_FLEET_RECALL=off` (or `CLAUDE_FLEET_KNOW=off
   lines, because a topic is talked about in a few dozen lines whatever the log's size and the
   fleet's own vocabulary is in a share of all of them. The lead's own earlier messages do not count
   towards how common a word is. Only what somebody said or meant is searched (a decision, a rule, a
-  fact, a brief and its why, an ack, a turn's last words, a ledger item), ranked by kind as well:
-  the owner's decision before a worker's passing mention.
+  fact, a brief and its why, an ack, a turn's last words, a ledger item, and a ledger item's close
+  with its proof, which stands in for the ask it answered), ranked by kind as well: the owner's
+  decision before a worker's passing mention.
+- **Not the owner's own words back.** The owner quoting three of a lead's lines from the day before
+  is answering them, not asking what they were. Those lines matched every quoted word, took the
+  lead's own-project weight, set the floor, and filled every row, and the outcome another project
+  had recorded since was not shown. So:
+  - a line the owner's message **quotes** is skipped, at any age and from any session: one that
+    shares a run of eight words in a row with it, or a near copy (eight words or more, half its
+    five-word shingles in the message). Eight because, over a month of the owner's messages to
+    leads, every shared run that long was a copy, and runs of five to seven were as often two
+    people's ordinary phrasing. A close is judged by its proof, so asking again in the first
+    message's words still gets the answer;
+  - the lead's **own project** counts for more only in what it decided (a decision, a rule, a fact,
+    a purpose), not in what it said;
+  - **newer first** between lines about the same thing: what was only said loses half its weight
+    over a 30-day half-life, and never more. A decision, a rule or a fact does not age; whether one
+    still holds is what replaced it, not when it was said;
+  - **one row per session and two per project**, and the floor (a third of the score) is set by
+    the first row shown, after all of that, never by a match that was skipped.
+
+  The lead's own turns stay searchable: the reason it was told once, long since compacted away, is
+  the case this exists for.
 - **How much.** At most 4 rows of one line each, under 1,200 characters, cut by whole rows. Nothing
   when nothing matches well.
 - **Privacy is `find`'s, plus one rule.** An excluded project never shows. A private one shows marked
@@ -572,7 +594,11 @@ fleet-know reads --since 7d
 ```
 
 The zero-hit list is what the memory is missing. The same question twice is one row with a count,
-and asking for the report is not itself a read.
+and asking for the report is not itself a read. What is not a question stays off it: an event id is
+`show` (a bare `fleet-know <id>` too), a word that starts like an option or comes with more words
+after it is answered "did you mean find / waiting / history", and a single name that is neither a
+project of this machine's nor on record is told the same after its "not recorded". None of those
+leaves a line. A project this machine has, with nothing recorded for it yet, still does.
 
 `know.read`, `know.brief` and `session.compact` are notes the memory keeps about itself, and they
 stay out of everything else: never folded, so never on a page and never activity on a project; not
