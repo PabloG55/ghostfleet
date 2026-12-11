@@ -13754,13 +13754,20 @@ AGENT
   qwait() { local i; for i in $(seq 1 "$2"); do [ "$(grep -c . "$Q/turns" 2>/dev/null)" -ge "$1" ] && return 0; sleep 0.25; done; return 1; }
   qlog() { tr '\n' '|' < "$Q/turns" 2>/dev/null | sed 's/|$//'; }
   qctx() { awk -F'\t' -v p="$1" '$1 == p { print $2 }' "$Q/turns.ctx" 2>/dev/null; }
+  # A TURN IS RUNNING WHEN THE PANE SAYS SO, because that is what fleet-send reads (busy(): the
+  # spinner in the live pane). The log line is not the same moment: the agent writes TURN, runs
+  # the real UserPromptSubmit hook, and only then draws its spinner. A send timed off the log
+  # line found the session idle whenever the hook outlasted fleet-send's own start. The nudge
+  # was then pasted instead of held, and both nudge rows read 0 where 1 was expected, on a
+  # loaded runner. So every send below that must arrive mid-turn waits for the spinner.
+  qbusy() { wait_for 20 "w1's spinner" 'pane_has cfq "esc to interrupt" w1' || echo "qbusy: no $WAIT_UNMET in 20s" >&2; }
   for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cfq capture-pane -p -t w1 2>/dev/null)" && break; sleep 0.1; done
   # THE POINT: a send into a working session reaches it BEFORE that turn's Stop, and is
   # labelled queued work behind the task in hand. The queue logged `STOP|TURN task-bravo`.
   #   WATCHED GOING RED against origin/staging's fleet-send: `TURN task-alpha|STOP|TURN
   # task-bravo|STOP`, "queued #1", and no label on task-bravo.
   QS w1 "task-alpha" >/dev/null
-  qwait 1 20
+  qwait 1 20; qbusy
   o2="$(QS w1 "task-bravo")"
   qwait 3 40
   is "a mid-turn send is delivered before the Stop" "TURN task-alpha|FOLD task-bravo|STOP" "$(qlog)"
@@ -13778,7 +13785,7 @@ AGENT
   # the session's name ("no session '--after-turn'").
   sleep 1; : > "$Q/turns"
   QS w1 "task-charlie" >/dev/null
-  qwait 1 20
+  qwait 1 20; qbusy
   o3="$(QS --after-turn w1 "task-delta")"; o4="$(QS --after-turn w1 "task-echo")"
   is "--after-turn queues behind the running turn" "1" "$(grep -c 'queued #1 — it is mid-turn; held, as asked' <<< "$o3" || true)"
   is "...and the next goes behind it"           "1" "$(grep -c 'queued #2' <<< "$o4" || true)"
@@ -13792,7 +13799,7 @@ AGENT
   # A duplicate of a prompt already waiting is not a second task (the automated nudges
   # repeat word for word) — and a nudge is the fleet's own, so it waits for the turn to end.
   sleep 1; : > "$Q/turns"
-  QS w1 "task-foxtrot" >/dev/null; qwait 1 20
+  QS w1 "task-foxtrot" >/dev/null; qwait 1 20; qbusy
   on1="$(QS --nudge w1 "nudge")"; od="$(QS --nudge w1 "nudge")"
   is "the fleet's own nudge waits for the turn"  "1" "$(grep -c "queued #1 — it is mid-turn; the fleet's own nudge" <<< "$on1" || true)"
   is "the same prompt queued twice is held once" "1" "$(grep -c 'already queued' <<< "$od" || true)"
@@ -13800,7 +13807,7 @@ AGENT
   is "...and runs once"                       "1" "$(grep -c 'TURN nudge' "$Q/turns" || true)"
   # --now keeps the paste for the send that MEANS to interrupt: into the turn, unlabelled.
   : > "$Q/turns"
-  QS w1 "task-golf" >/dev/null; qwait 1 20
+  QS w1 "task-golf" >/dev/null; qwait 1 20; qbusy
   on="$(QS --now w1 "task-hotel")"
   for _ in $(seq 1 40); do grep -q hotel "$Q/turns" 2>/dev/null && break; sleep 0.25; done
   is "--now folds into the running turn"      "FOLD task-hotel" "$(grep hotel "$Q/turns" 2>/dev/null)"
