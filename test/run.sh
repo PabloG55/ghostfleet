@@ -15228,6 +15228,127 @@ is "a value that is not a size is refused" "1" "$rc"
 is "...and writes nothing"                 "no" "$([ -f "$CW/home/.claude/fleet/cf-acme-api.context-window" ] && echo yes || echo no)"
 rm -rf "$CW"
 
+
+# ── 4c5. the allocator setting reaches every claude the fleet launches ────────
+# bin/claude-here exports MIMALLOC_PURGE_DELAY=0, so the allocator Bun embeds returns a freed
+# page at once instead of after a delay; the block there has what it saves per session. A launch
+# that misses it is not an error anywhere: the session starts, works, and stays bigger than its
+# neighbours for as long as it lives. So this asserts the ENVIRONMENT THE PROCESS GOT (through
+# claude-here, through agent-here, through the real spawn) and then sweeps the tree for a launch
+# that goes round them. Only claude: agent-here takes OUR value back off any other agent.
+group "allocator purge delay reaches every claude (MIMALLOC_PURGE_DELAY)"
+MP="$(mktemp -d)"
+if [ -d "$MP" ] && command -v node >/dev/null 2>&1; then
+  mkdir -p "$MP/bin" "$MP/cfg" "$MP/work" "$MP/fleet" "$MP/xdir" "$MP/home"
+  printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = --resume ] && r=1; done\nprintf "%%s|%%s|%%s\\n" "${MIMALLOC_PURGE_DELAY-unset}" "${CLAUDE_FLEET_PURGE_DELAY-unset}" "${r:-fresh}"\n' > "$MP/bin/claude"
+  chmod +x "$MP/bin/claude"
+  # Every case starts from neither variable: the suite may itself be running inside a session.
+  MPH() {
+    ( cd "$MP/work" && env -u TMUX -u TMUX_PANE -u ZELLIJ_SESSION_NAME -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH \
+        -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_AGENT -u MIMALLOC_PURGE_DELAY -u CLAUDE_FLEET_PURGE_DELAY HOME="$MP/home" \
+        CLAUDE_CONFIG_DIR="$MP/cfg" CLAUDE_FLEET_DIR="$MP/fleet" CLAUDE_FLEET_EXPERIMENTAL_DIR="$MP/xdir" \
+        CLAUDE_FLEET_SOCK=cf-acme-api "$@" /bin/bash 2>/dev/null ) | tail -n 1
+  }
+  MPC() { MPH PATH="$MP/bin:$PATH" "$@" "$ROOT/bin/claude-here" master; }
+  is "a fresh claude starts with 0, marked as ours"       "0|0|fresh"      "$(MPC)"
+  # The claude that started this fleet's tmux server handed both to it: ours, so still 0.
+  is "one inherited from another claude's launch stays 0" "0|0|fresh"      "$(MPC MIMALLOC_PURGE_DELAY=0 CLAUDE_FLEET_PURGE_DELAY=0)"
+  is "a value someone set themselves is kept"             "25|unset|fresh" "$(MPC MIMALLOC_PURGE_DELAY=25)"
+  is "...even beside a stale mark"                        "25|0|fresh"     "$(MPC MIMALLOC_PURGE_DELAY=25 CLAUDE_FLEET_PURGE_DELAY=0)"
+  # THE PATH A FLEET SESSION ACTUALLY TAKES is resume: set before the branch, not on one side.
+  enc="$(printf '%s' "$MP/work" | sed 's#[/.]#-#g')"; mkdir -p "$MP/cfg/projects/$enc"
+  printf '%s\n' '{"type":"user","message":{"role":"user","content":"hi"}}' > "$MP/cfg/projects/$enc/abc123.jsonl"
+  is "a resumed session gets it too"                      "0|0|1"          "$(MPC)"
+  # agent-here: claude is handed to claude-here; another agent (opencode, a Bun binary, would
+  # read it) must not run with a value nobody measured it with — unless a person set it.
+  printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${MIMALLOC_PURGE_DELAY-unset}" "${CLAUDE_FLEET_PURGE_DELAY-unset}"\n' > "$MP/bin/opencode-here"
+  printf '#!/bin/sh\nexit 0\n' > "$MP/bin/opencode"
+  chmod +x "$MP/bin/opencode-here" "$MP/bin/opencode"
+  MPA() { MPH PATH="$MP/bin:$ROOT/bin:$PATH" "$@" "$ROOT/bin/agent-here"; }
+  is "agent-here hands claude its 0"                      "0|0"            "$(MPA | cut -d'|' -f1,2)"
+  is "...and takes ours off another agent"                "unset|unset"    "$(MPA CLAUDE_FLEET_AGENT=opencode MIMALLOC_PURGE_DELAY=0 CLAUDE_FLEET_PURGE_DELAY=0)"
+  is "...but not a value someone set for it"              "25|unset"       "$(MPA CLAUDE_FLEET_AGENT=opencode MIMALLOC_PURGE_DELAY=25 CLAUDE_FLEET_PURGE_DELAY=0)"
+  is "...nor one with no mark beside it"                  "0|unset"        "$(MPA CLAUDE_FLEET_AGENT=opencode MIMALLOC_PURGE_DELAY=0)"
+
+  # ── through the REAL spawn: fleet-spawn -> tmux -> agent-here -> claude-here -> claude ──
+  # The server is started without the variable, so a 0 here was set on the way, not inherited.
+  if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+    printf '#!/bin/sh\nprintf "%%s|%%s\\n" "${MIMALLOC_PURGE_DELAY-unset}" "${CLAUDE_FLEET_PURGE_DELAY-unset}" > "$MP_OUT"\nsleep 30\n' > "$MP/bin/claude"
+    git init -q -b main "$MP/repo" 2>/dev/null
+    git -C "$MP/repo" config user.email t@t; git -C "$MP/repo" config user.name t
+    : > "$MP/repo/f"; git -C "$MP/repo" add -A; git -C "$MP/repo" commit -qm init 2>/dev/null
+    ( cd "$MP/repo" && HOME="$MP/home" env -u TMUX -u MIMALLOC_PURGE_DELAY -u CLAUDE_FLEET_PURGE_DELAY \
+        MP_OUT="$MP/out" CLAUDE_FLEET_SOCK=cf-mpdelay CLAUDE_FLEET_DIR="$MP/fleet" CLAUDE_CONFIG_DIR="$MP/cfg" \
+        CLAUDE_FLEET_EXPERIMENTAL_DIR="$MP/xdir" CLAUDE_FLEET_SLOTS="$MP/slots" PATH="$MP/bin:$ROOT/bin:$PATH" \
+        "$ROOT/bin/fleet-spawn" w1 --new >/dev/null 2>&1 )
+    for _ in $(seq 1 50); do [ -s "$MP/out" ] && break; sleep 0.1; done
+    tmux -L cf-mpdelay kill-server 2>/dev/null
+    is "a spawned worker starts with it"                  "0|0"            "$(cat "$MP/out" 2>/dev/null || echo none)"
+  else
+    skip "a spawned worker starts with it" "git or tmux missing"
+  fi
+
+  # ── THE NEXT LAUNCH: test/helpers/launch-sweep.mjs ──
+  # Both directions on planted files first, so a sweep that matches nothing cannot read as a
+  # clean tree; then the tree; then proof that it looked at something.
+  mpp="$MP/plant.sh"
+  cat > "$mpp" <<'PLANT'
+tmux -L "$SOCK" new-session -d -s w1 -c "$WT" "exec claude --resume $id"
+sid="$(tmux -L "$S" new-session -d -P -F '#{session_id}' -s "$n" \
+  "exec claude")"
+spawnSync('tmux', ['-L', s, 'new-session', '-d', '-s', n, 'claude']);
+tmux -L "$SOCK" respawn-pane -k -t "$n" 'claude --continue'
+tmux -L "$SOCK" split-window -h "claude"
+exec claude --model haiku "$@"
+out="$(claude -p "$prompt" --output-format json)"
+const c = spawn('claude', ['-p', q], { stdio: 'pipe' });
+execFileSync('claude', ['--print', q]);
+const d = spawn('claude', args);
+exec env FOO=1 claude "$@"
+exec "$HOME/.local/bin/claude" --resume "$id"
+/usr/local/bin/claude -p "$prompt"
+const e = spawn('/opt/acme/bin/claude', ['-p', q]);
+PLANT
+  is "the sweep names a launch that misses it, in every spelling" "14" "$(node "$ROOT/test/helpers/launch-sweep.mjs" "$mpp" | wc -l | tr -d ' ')"
+  cat > "$mpp" <<'PLANT'
+tmux -L "$SOCK" new-session -d -s w1 -c "$WT" \
+  "exec agent-here w1"
+RL_CMD=(env "${penv[@]}" tmux -L "$sock" new-session -d -s "$slot" -c "$cwd"
+  "exec agent-here \"$slot\"")
+r = tmuxAs(m, 'new-session', '-d', '-s', 'master',
+  `exec ${path.join(BIN, 'agent-here')} master`);
+tmux -L "$SOCK" new-window -t "$n" "exec claude-here w2"
+# tmux new-session -d -s x 'claude'
+echo "  && tmux -L $s new-session -d -s $n 'claude'"
+spawnSync('claude', ['mcp', 'add-json', '-s', 'user', name, def]);
+execFile('claude', ['auth', 'status', '--json'], cb);
+claude agents --json > "$f"
+const c = spawn('claude', ['-p', q],
+  // a comment that names MIMALLOC_PURGE_DELAY=0 does not count; the line below does
+  { env: { ...process.env, MIMALLOC_PURGE_DELAY: '0' } });
+MIMALLOC_PURGE_DELAY=0 exec claude "$@"
+exec claude --resume "$id" "$@"
+exec "$HOME/.local/bin/claude" --resume "$id"
+"$HOME/.local/bin/claude" --version
+exec ~/.claude/hooks/notify
+/srv/acme/claude/bin/report -p "$x"
+PLANT
+  is "...and passes the same launches through the launcher, and what is not a launch" "" "$(node "$ROOT/test/helpers/launch-sweep.mjs" "$mpp")"
+  is "...having counted each of them as a launch"        "8"              "$(node "$ROOT/test/helpers/launch-sweep.mjs" --count "$mpp")"
+  # a comment is not the statement: the same spawn with the variable only in a comment is caught
+  printf '%s\n' "const c = spawn('claude', ['-p', q]," "  // MIMALLOC_PURGE_DELAY=0" "  { env: process.env });" > "$mpp"
+  is "...and a comment that names it does not pass it"   "1"              "$(node "$ROOT/test/helpers/launch-sweep.mjs" "$mpp" | wc -l | tr -d ' ')"
+  mpf="$(cd "$ROOT" && git ls-files bin lib hooks mcp web ee installer scripts install.sh \
+         | grep -vE '(^|/)test/|\.(md|json|css|svg|png|html|txt|kdl|iss|tsv)$|^web/fixtures/')"
+  # shellcheck disable=SC2086
+  is "no claude launch in the product goes round claude-here" "" "$(cd "$ROOT" && node test/helpers/launch-sweep.mjs $mpf)"
+  # shellcheck disable=SC2086
+  is "...out of the launches there are"                   "1" "$([ "$(cd "$ROOT" && node test/helpers/launch-sweep.mjs --count $mpf)" -ge 15 ] && echo 1 || echo 0)"
+else
+  skip "the allocator purge delay" "mktemp or node missing"
+fi
+case "$MP" in "${TMPDIR%/}"/?*|/tmp/?*|/var/folders/?*|/private/var/folders/?*) rm -rf "${MP:?}" ;; esac
+
 # ── what a paired machine may have of a project (fleet-project … pair) ──────────
 # One value per project in <sock>.pair, a profile's default in its fleet dir's pair.default,
 # `share` when neither is set — read by lib/projects.mjs pairFor, the one reader the daemon
