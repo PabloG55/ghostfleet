@@ -352,10 +352,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   const INBOX = path.join(FLEET, 'cf-ghosts.inbox');
   const beat = await api('POST', '/api/automations/run', { id: m1.heartbeatId });
   const job = await api('POST', '/api/automations/run', { id: ids[0] });
-  await until(() => (read(SENT) || '').split('\n').filter(Boolean).length >= 2);
-  const sent = (read(SENT) || '').split('\n').filter(Boolean);
-  const inboxRows = (read(INBOX) || '').split('\n').filter(Boolean);
-  const audited = (read(path.join(tmp, 'audit.jsonl')) || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+  // Each thing these rows read is waited for by itself: "run now" may answer that it is still
+  // running, a send is audited and filed after it is delivered, and SENT already holds the notes of
+  // the rows above, so a count of its lines waits for nothing.
+  const sentNow = () => (read(SENT) || '').split('\n').filter(Boolean);
+  const inboxNow = () => (read(INBOX) || '').split('\n').filter(Boolean);
+  const auditNow = () => (read(path.join(tmp, 'audit.jsonl')) || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+  await until(() => sentNow().some(l => l.includes(`[ghostfleet:automation ${m1.heartbeatId}]`)), 5000);
+  await until(() => sentNow().some(l => l.includes(`[ghostfleet:automation ${ids[0]}]`)), 5000);
+  await until(() => auditNow().some(a => a.verb === 'fleet_send' && a.args?.prompt === HEARTBEAT_PROMPT), 5000);
+  await until(() => inboxNow().some(r => r.split('\t')[1] === 'amber-otter' && r.includes('summary')), 5000);
+  const sent = sentNow(), inboxRows = inboxNow(), audited = auditNow();
   is('a heartbeat run: delivered, with no row in the inbox, and kept in the audit log', [200, true, false, true],
      [beat.status, sent.some(l => l.includes('steady-heron') && l.includes('HEARTBEAT_OK')),
       inboxRows.some(r => r.includes('steady-heron') && r.includes('HEARTBEAT')),
@@ -1774,14 +1781,18 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Don\'t')?.click());
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 8000);
     const said = await browser.evaluate(() => [document.querySelector('.ghost-chat .ghost-hold-done')?.textContent.trim(), document.querySelectorAll('.ghost-chat .ghost-hold-answers').length]);
+    // The card says it on the tap, before the server has: the answer is waited for before the page
+    // is reloaded, and the note after it, which is sent once the answer is saved.
+    await until(() => (meta(SH)?.holds || []).at(-1)?.state === 'no', 5000);
     await browser.evaluate(() => location.reload());
     await sleep(300);
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 10000);
     const kept = await browser.evaluate(() => [document.querySelector('.ghost-chat .ghost-hold-done')?.textContent.trim(), document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim()]);
     await docShot('phone-393-hold-no');
+    const noted = await until(() => notesTo(SH).slice(n0).some(l => /said no to/.test(l)), 5000);
     is('...Don\'t, tapped: the answer takes the buttons\' place, the ghost is told, and a reload finds it answered and the ghost back at work',
        ['You said no', 0, 'no', true, ['You said no', 'Working']],
-       [...said, (meta(SH)?.holds || []).at(-1)?.state ?? null, notesTo(SH).slice(n0).some(l => /said no to/.test(l)), kept]);
+       [...said, (meta(SH)?.holds || []).at(-1)?.state ?? null, !!noted, kept]);
     {
       // A held call is not the ghost's last word, as a question is: the machine stopped one call
       // and the turn went on. Run live, the ghost's whole answer came after a held call, and the
