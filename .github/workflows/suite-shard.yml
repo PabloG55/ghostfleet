@@ -53,12 +53,15 @@ jobs:
       # red with an empty `got`, matching CI exactly; with this set it is green.
       CLAUDE_FLEET_EDITOR: vi
 
-    # A hung tmux server would otherwise sit on the runner's 6-hour default. The bound used to
-    # be 45 for a whole 36-minute suite, with the reasoning that it must sit ~50% above a GREEN
-    # run so the clock never cancels a passing one (a cancel reads as red and says nothing about
-    # the code). A macOS shard, the slower, takes about 19 minutes plus ~80 s of setup. At 25
-    # one was cancelled some 15 s after its suite finished green, so 35 keeps that margin.
-    timeout-minutes: 35
+    # A hung tmux server would otherwise sit on the runner's 6-hour default. The bound must sit
+    # ~50% above a GREEN run so the clock never cancels a passing one (a cancel reads as red and
+    # says nothing about the code). At 35 a macOS shard, the slower, was cancelled at 35m22s
+    # still running groups, and its re-run of the same head passed in ~33.5 minutes: the suite
+    # had grown past the timing tables, so one shard was packed far over its estimate. With the
+    # tables measured again (staging run 48710491517) a macOS shard is ~25.5 minutes of suite
+    # plus ~90 s of setup. Runners are not that even (the four shards of one run, planned as
+    # equals, have spread over 10 minutes), so 45 keeps the margin over a slow 30-minute one.
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4

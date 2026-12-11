@@ -1,198 +1,203 @@
 # seconds<TAB>group — read by test/helpers/shard-plan.mjs to balance ./test/run.sh --shard on macOS.
-# The median of the macos shard records of the staging push runs 47290171428, 47312079185,
-# 47330161462 and 47330226579, whole seconds.
+# From the four macos-latest shard records of the staging push run 48710491517 (240fc713), whole seconds.
 # Regenerate from one platform's groups-run artifacts: node test/helpers/shard-plan.mjs times groups-run-*.txt
-1	socket namespace (this run's own)
-1	the orphan sweep takes this checkout's leaks and nobody else's
+0	socket namespace (this run's own)
+0	the orphan sweep takes this checkout's leaks and nobody else's
 0	a skip may only blame the environment
-140	the shards are the suite: every group in exactly one
+193	the shards are the suite: every group in exactly one
+14	affected: a pull request runs what its diff can reach, and all of it when that cannot be said
 0	the harness captures plain bytes
 0	wire format (split_choice)
 0	pane detectors (busy_re)
 0	pane detectors at stack width
 1	agy detectors: every width, and a dialog is not work
-1	cursor detectors: every width, the frames that lie, and a dialog is not work
-4	governor: empty pressure passes wait for a reason to retry
-3	governor usage scrape vs pane width
+2	cursor detectors: every width, the frames that lie, and a dialog is not work
+6	governor: empty pressure passes wait for a reason to retry
+2	governor usage scrape vs pane width
 4	governor: a frozen pane must not pin the fleet
-12	governor: look twice before parking
+11	governor: look twice before parking
 0	busy: prose about a spinner is not a spinner
 1	a running subagent reads as working, not ready
 5	the GRID's own verdict on a real pane
 0	the grid's inline fallback matches the adapter
-1	ready detectors (ready_re)
+0	ready detectors (ready_re)
 0	projects file columns
 0	fleet-project add --agent
-1	fleet-project start: a registered project's lead, by name, and nothing else
+2	fleet-project start: a registered project's lead, by name, and nothing else
+3	a new session takes no identity from whoever started it
 1	fleet-project agent (the edit path)
-2	codex dialog reads as need-you on the card
-44	agent switch: a running master moves, waits for its turn, and comes back resumed
-6	agent handoff: the thread goes over as a budgeted slice, never a summary
-22	agent handoff: a switch moves the thread in place, waits for the turn, and comes back with the delta
-1	fleet-demo builds a demo fleet, and twice is the same as once
+1	codex dialog reads as need-you on the card
+41	agent switch: a running master moves, waits for its turn, and comes back resumed
+5	agent handoff: the thread goes over as a budgeted slice, never a summary
+20	agent handoff: a switch moves the thread in place, waits for the turn, and comes back with the delta
+0	fleet-demo builds a demo fleet, and twice is the same as once
 0	fleet-demo stops rather than repairing
-0	ghostfleet demo is a profile that can build itself
+1	ghostfleet demo is a profile that can build itself
 6	fleet-phone is the step, and it never runs anything
-6	the first-run path mentions the phone, once
-12	an empty projects list guides instead of stalling
-12	the add-project browser clones a repo
-10	the installer's first screen is short, and lands somewhere
-7	an install that is missing prerequisites says so once, and completely
-1	agent capabilities are declared, not hardcoded
-2	install.sh registers the MCP for codex and opencode
+7	the first-run path mentions the phone, once
+13	an empty projects list guides instead of stalling
+13	the add-project browser clones a repo
+6	the installer's first screen is short, and lands somewhere
+5	an install that is missing prerequisites says so once, and completely
+0	agent capabilities are declared, not hardcoded
+1	install.sh registers the MCP for codex and opencode
 4	the shared MCP server answers each session as itself
 3	install leaves a profile marked shared-off exactly as it was
 0	install.sh links the orchestrate skill for codex, and only ours
 3	Kokoro: an optional voice, verified before it counts as installed
 1	whisper.cpp: the cores it is given, where it is found, and a build where there is no Homebrew
 2	a long voice note: heard to its end, a looping phrase cut and marked, one transcriber for every path
-1	agy: the installer, the event bridge and the launcher
+3	agy: the installer, the event bridge and the launcher
 2	cursor: the installer, the event bridge, the compat guard and the launcher
 3	codex: the event bridge files done, need-you and replies the way claude's does
-3	codex: the bridge does nothing in a work profile's fleet, or outside any fleet
-4	codex: a codex lead is briefed, and every codex prompt carries the ledger's open items
-3	install.sh wires codex's hooks once, trusted, after the user's own, and takes them out again
-3	codex: a Telegram turn is held by the guard codex runs, and only a codex that runs it gets one
+4	codex: the bridge does nothing in a work profile's fleet, or outside any fleet
+5	codex: a codex lead is briefed, and every codex prompt carries the ledger's open items
+2	install.sh wires codex's hooks once, trusted, after the user's own, and takes them out again
+2	codex: a Telegram turn is held by the guard codex runs, and only a codex that runs it gets one
 1	codex: an MCP authenticate result becomes a pending login the phone can finish
 0	codex-here runs without the shared daemon, when codex has the flag
-4	codex conversations: the rollout a process holds open becomes its record
-1	the phone's chat shows only what the owner wrote
-4	codex-here records only inside a fleet pane
-6	a lost codex session goes through the same reopen as a lost claude one
-19	after a shutdown every session the machine killed has a card: codex, another profile's dir, idle
-3	fleet-review asks a DIFFERENT model, or says it cannot
+5	codex conversations: the rollout a process holds open becomes its record
+0	the phone's chat shows only what the owner wrote
+5	codex-here records only inside a fleet pane
+5	a lost codex session goes through the same reopen as a lost claude one
+18	after a shutdown every session the machine killed has a card: codex, another profile's dir, idle
+1	fleet-review asks a DIFFERENT model, or says it cannot
 0	every backgrounded daemon is registered for teardown
-4	a daemon that ignores SIGTERM is still reaped
+5	a daemon that ignores SIGTERM is still reaped
 0	projects screen reads the agent column
-4	the agent column says it cycles
+5	the agent column says it cycles
 17	the settings page fits its terminal (real TUI, keys sent)
-174	a burst of keys, and the sessions' settings page (real TUI, keys sent)
+120	a burst of keys, and the sessions' settings page (real TUI, keys sent)
 6	projects banner
 0	session naming
 1	card order (grid vs fleet-cycle)
-1	rename keeps its slot in the card order
+0	rename keeps its slot in the card order
 6	rename carries the conversation
-1	fleet-read finds the transcript in one pass, and can say nothing changed
+0	fleet-read finds the transcript in one pass, and can say nothing changed
 4	a conversation sent to the background keeps its card
 1	an agent started by an agent is not that agent
 0	--order is only offered to a grid that has it
-10	grid clicks land on the card you clicked
-0	stdin splits into events (lib/keys.mjs)
-10	a screen never outlives its launcher
+9	grid clicks land on the card you clicked
+1	stdin splits into events (lib/keys.mjs)
+11	a screen never outlives its launcher
 1	an answered need-you stops being red
-2	the Claude Code mod: the session's own word, and when to believe it
-3	the mod's guards agree with the shell guard; the band fits any width
-2	the mod's ledger: the judge's shape, the loop bound, the band row, fleet-ledger
-7	codex history (rollout -> ready)
+3	a compaction mid-turn does not mark a working session idle
+1	the Claude Code mod: the session's own word, and when to believe it
+1	the mod imports nothing from outside its own folder
+2	the mod's guards agree with the shell guard; the band fits any width
+1	the mod's ledger: the judge's shape, the loop bound, the band row, fleet-ledger
+6	codex history (rollout -> ready)
 16	MCP: fleet_worktrees reaches another project
 0	MCP refuses a missing required argument
 1	fleet-answer refuses an empty text itself
-4	permission dialogs: detected on real panes, and only on those
-3	question pickers: detected on real captures, and only on those
-12	fleet-answer refuses to approve a permission dialog
+3	permission dialogs: detected on real panes, and only on those
+38	the MCP sign-in prompt: detected on real panes, and only on those
+26	the sign-in prompt in a pane too small for it: grown, read, approved, put back
+4	question pickers: detected on real captures, and only on those
+28	fleet-answer refuses to approve a permission dialog
 1	prompt fingerprints: every kind, stable across a resize, distinct across prompts
 7	fleet-answer --expect sends only to the prompt that was showing
 9	fleet-answer sends a picker's digit without Enter
-0	fleet_answer never passes --human-approved on its own
+1	fleet_answer never passes --human-approved on its own
 1	fleet_send marks the owner's words only for the phone's authenticated request
 2	Jarvis: the owner's yes is what approves a permission dialog
 4	agents can approve: project-on and session-on, and only that session
-3	boundary settings: set, carried by rename, cleared by stop
+1	boundary settings: set, carried by rename, cleared by stop
 1	dev-stack slots
 0	dev-stack slots: pinned primary
 2	dev-stack slots: post-create hook
-4	a spawn only says 'started' when it did
-2	spawning from inside a worktree is refused
-39	nested leads
-13	a main-checkout session owns the workers it spawns
-3	a sub-lead's card is its team's state
-7	an explicit socket beats $TMUX
-11	the grid's create lands on the grid's own fleet
-2	a stray ref in the git dir is refused up front
-1	the new-worktree form keeps the advice
+5	a spawn only says 'started' when it did
+1	spawning from inside a worktree is refused
+52	nested leads
+16	a main-checkout session owns the workers it spawns
+4	a sub-lead's card is its team's state
+8	an explicit socket beats $TMUX
+10	the grid's create lands on the grid's own fleet
+3	a stray ref in the git dir is refused up front
+0	the new-worktree form keeps the advice
 12	the worktree form's footer stays put
-0	a container root resolves to its main checkout
-1	EnterWorktree is refused in a fleet
+1	a container root resolves to its main checkout
+0	EnterWorktree is refused in a fleet
 3	a worker in a linked worktree cannot merge a PR
-5	the review gate: a merge needs a pass at the PR's current head
-2	a subagent is refused where a worker was meant
-1	the observation contract reaches claude
-22	fleet-shots walks a flow, and a 404 is not a pass
-18	a fill that the framework ignores is not a fill
-7	the stepper: one at a time, and a flag needs a reason
+4	the review gate: a merge needs a pass at the PR's current head
+3	a subagent is refused where a worker was meant
+0	the observation contract reaches claude
+17	fleet-shots walks a flow, and a 404 is not a pass
+17	a fill that the framework ignores is not a fill
+10	the stepper: one at a time, and a flag needs a reason
 1	fleet-shots: a recorded flow has one verdict
-13	fleet-shots: the review page plays, seeks and decides
+14	fleet-shots: the review page plays, seeks and decides
 0	a foreign manifest.json is not a run
 0	the installer arms the pre-push guard
-0	no withheld name in a PR title or body
+1	no withheld name in a PR title or body
 0	no tracked file carries this machine's home path
 0	an edited PR body re-runs pr-text and never the matrix
 0	nothing a checkout makes for itself is tracked
-2	the pre-push hook refuses to publish a withheld name
+3	the pre-push hook refuses to publish a withheld name
 0	fleet-shots serve is retired, and says where reviews went
 1	fleet-serve: Reviews — off is gone, runs by branch, video by range, a verdict is the gate's
 1	a review that cannot say no is a ceremony
-19	fleet-look photographs, and refuses to photograph nothing
+27	fleet-look photographs, and refuses to photograph nothing
 1	every dir a bin imports from is one cf-sync copies
-3	the npm package ships only files the sweep reads
+4	the npm package ships only files the sweep reads
 0	the npm package's bin survives npm's publish-time fixes
 0	no assertion pipes into a short-circuiting reader
-1	the suite's counters are assigned by the suite alone
-0	a merge cannot quietly undo the local-green fixes
-51	fleet-send records what it dispatched
+0	the suite's counters are assigned by the suite alone
+1	a merge cannot quietly undo the local-green fixes
+53	fleet-send records what it dispatched
 4	a page error is reported by its message, not by CDP's prefix
-21	fleet-look closes what it opened
+15	fleet-look closes what it opened
 22	a browser that stops answering is a red row, not a hung job
-1	free worktrees exclude Claude's own
+0	free worktrees exclude Claude's own
 1	a worktree gets a teardown, not just a setup
 3	the projects card shows the running agent
-0	fleet-clean and Claude's locked worktrees
-11	session display label
-4	grid search: / finds an agent
-1	stack membership (stack.tsv)
+1	fleet-clean and Claude's locked worktrees
+10	session display label
+3	grid search: / finds an agent
+0	stack membership (stack.tsv)
 0	stack config steals only what it must
-8	stack pane focus (real client, keys sent)
+9	stack pane focus (real client, keys sent)
 0	stack reorder (the file's rows)
-1	stack reorder (real panes and the file together)
+0	stack reorder (real panes and the file together)
 5	tmux <= 3.5 escapes what it prints
-7	a tmux read does not depend on the caller's locale
+3	a tmux read does not depend on the caller's locale
 0	an empty field survives \x1f and not a tab
 0	the tmux wire separator is a tab, ours is $'\x1f'
 0	stack reorder chord (fleet prefix table)
-39	a reply that cannot arrive is not promised
-4	reply relay (hook routing)
+41	a reply that cannot arrive is not promised
+3	reply relay (hook routing)
 3	reply relay (a direct answer replaces the row)
-15	reply relay (fleet-send --reply-to)
-33	a send to a busy session goes into its turn, labelled
-3	a send that would do harm in the turn waits, and says why
-13	a busy codex takes a send into its turn, or into codex queue when asked
+13	reply relay (fleet-send --reply-to)
+31	a send to a busy session goes into its turn, labelled
+2	a send that would do harm in the turn waits, and says why
+11	a busy codex takes a send into its turn, or into codex queue when asked
 2	a queued question carries its reply address
 4	the queue can be read, and a waiting prompt taken back out
-20	a queued prompt survives the drain that dies delivering it
+23	a queued prompt survives the drain that dies delivering it
 6	fleet-pause --interrupt ends the turn and parks nothing
-20	a session whose mod is live takes its prompts from the mod
-3	a prompt that does not land says so
+26	a session whose mod is live takes its prompts from the mod
+5	a prompt that does not land says so
 24	a mod record on another tmux server is not this session's mod
-92	a run leaves the fleet that started it untouched
-11	a codex update prompt is skipped at launch and never answered by a spawn
+111	a run leaves the fleet that started it untouched
+10	a codex update prompt is skipped at launch and never answered by a spawn
 1	a send held behind a question says so
 3	the queue moves with a rename and goes with a stop
-3	a prompt typed mid-turn is labelled queued
+4	a prompt typed mid-turn is labelled queued
 1	peer name (claude-here --name)
-5	context ceiling (CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+4	context ceiling (CLAUDE_CODE_AUTO_COMPACT_WINDOW)
 1	fleet-project pair: share or hide, per project and per profile
 22	model by kind (fleet-spawn --kind)
-30	a running session's model (fleet-model)
+29	a running session's model (fleet-model)
 1	fleet-list: a codex session's model, from its rollout
-2	fleet-meter --context
+1	fleet-meter --context
 34	stack screen (real TUI, keys sent)
-54	stack screen in a small window (real TUI, keys sent)
+53	stack screen in a small window (real TUI, keys sent)
 16	stack window (live tmux)
-21	stack reorder through the nest (real keys)
+22	stack reorder through the nest (real keys)
 14	tabs (fleet-tab)
 3	tab bindings (real tmux server)
 1	a tab is a session, so tabs must not beget tabs
-5	your own terminal can be stacked beside your agent
+4	your own terminal can be stacked beside your agent
 1	tabs are not sessions
 2	grid tab keys (real TUI)
 1	worktree removal: the refusal survives, and the wait is visible
@@ -202,213 +207,246 @@
 5	the folder browser filters and makes a folder (real TUI)
 0	tab name is single-sourced
 0	session limit is not ready
-4	codex usage limit
-6	status glyphs are one column
+5	codex usage limit
+5	status glyphs are one column
 0	interrupted is not ready
 0	fleet-send can see the composer
 39	a prompt the pane breaks across rows still goes in
 0	the wake finds the input box, not the last ❯
-14	a skipped wake comes back
+13	a skipped wake comes back
 22	a wake that fails is retried, then said
-25	a worker's DONE waits for a quiet window
-19	a need-you names the worker and the ask
-4	drag to copy
-8	drag to copy in the editor (real nvim)
+24	a worker's DONE waits for a quiet window
+18	a need-you names the worker and the ask
+3	drag to copy
+9	drag to copy in the editor (real nvim)
 2	a pane's pictures reach the terminal through the fleet's tmux
 0	fleet-copy finds a clipboard
 0	fleet sessions don't auto-update
 0	worktree location follows the repo
-1	worktrees span sibling clones
-6	finished worktrees surface to the lead
+2	worktrees span sibling clones
+5	finished worktrees surface to the lead
 1	fleet-merged: numbers as well as names, and never a network call in a draw
-3	the card carries the PR number, and not the default branch's
-5	fleet-stop --reclaim
-2	fleet-stop carries a worker's unfinished ledger items to its lead
+2	the card carries the PR number, and not the default branch's
+4	fleet-stop --reclaim
+3	fleet-stop carries a worker's unfinished ledger items to its lead
 0	the ledger: the owner's words, a day of waiting, a one-line rule, carried work that landed
-5	fleet-stop closes a merged worker's items; fleet-inbox closes carried ones once their PR merges
+4	fleet-stop closes a merged worker's items; fleet-inbox closes carried ones once their PR merges
 6	a hung gh cannot hang fleet-stop: it gives up and carries the items as before
 2	fleet-inbox carries a dead worker's ledger to its lead, once, and never a sleeping one
 4	fleet-stop --reclaim after a squash merge
-5	fleet-send refuses a finished worker's next task
+6	fleet-send refuses a finished worker's next task
 2	fleet-spawn never starts beside a live session
 0	fleet-stop flag order
 0	no node_modules symlink into a workspace
-3	the grid refuses a session that did not start
-3	the grid says both new-session keys
-0	fleet_companion is a tool, and it says what it costs
+2	the grid refuses a session that did not start
+4	the grid says both new-session keys
+3	fleet-companion --as: a named session in a plain folder, refused rather than doubled
+1	fleet_companion is a tool, and it says what it costs
 0	reclaim is reachable from MCP
 1	the lead cannot be stopped from MCP either
 6	--json: the §4 schema
 6	--json: the lead's card
 2	--json: free_worktrees
-2	--json survives a payload bigger than a pipe buffer
-2	a card's message is stripped of markdown, not of meaning
+1	--json survives a payload bigger than a pipe buffer
+1	a card's message is stripped of markdown, not of meaning
 2	governor: a resumed pane is a stopped clock too
 0	governor: recovery ramps, it does not slam
-0	fleet-resume says what it actually cleared
-5	a resume turn that made nothing is RESUMED, not DONE
-16	a turn that ends with its own background job running is WAITING, not DONE
+1	fleet-resume says what it actually cleared
+6	a resume turn that made nothing is RESUMED, not DONE
+3	a ghost's HEARTBEAT_OK turn makes no row, no popup and no push; any other turn does
+15	a turn that ends with its own background job running is WAITING, not DONE
 0	awake mode is persisted, not just an env var
 0	fleet-awake guards
-1	fleet-awake --status: one shape on both platforms
-0	fleet-awake --status: a refusal is not silence
+0	fleet-awake --status: one shape on both platforms
+1	fleet-awake --status: a refusal is not silence
 3	fleet-awake arms the flags its table claims
 0	agent adapter
-3	notification carries the jump chord
-2	fleet-serve refuses a bind that is not the tailnet
+2	notification carries the jump chord
+1	fleet-serve: an origin with a trailing slash is the origin without it
+3	fleet-serve refuses a bind that is not the tailnet
 0	free_port answers in digits, colour or not
-2	fleet-serve: a token exists only because a passkey signed for it
+1	fleet-serve: a token exists only because a passkey signed for it
 11	fleet-serve: a session is an idle window, and outlives a restart
 2	fleet-serve: destructive verbs need a fresh passkey, on the tool name
 1	fleet-serve: the grid is never launched without --json
-1	fleet-serve: reads proxy the grid, per project, and bound the tail
-8	fleet-serve: /api/pane is the pane, and answer keys clears what it shows
-1	fleet-serve: the REAL grid, two projects, one daemon process
+2	fleet-serve: reads proxy the grid, per project, and bound the tail
+7	fleet-serve: /api/pane is the pane, and answer keys clears what it shows
+2	fleet-serve: the REAL grid, two projects, one daemon process
 17	fleet-serve: the open chat's read is cheap, conditional and shared
-1	fleet-serve rate limits a token that leaked
+0	fleet-serve rate limits a token that leaked
 1	fleet-serve: tapping unlock cannot lock the owner out
-9	fleet-serve: localhost is a second listener, and nothing crosses to the tailnet
+10	fleet-serve: localhost is a second listener, and nothing crosses to the tailnet
 1	fleet-serve: the web terminal is judged by the listener it arrives on
 1	ghostfleet web opens the localhost client, and starts nothing
-3	fleet-serve: the Mac enrols a localhost passkey in a real browser
-120	fleet-serve: push tells a phone about the two events, and shuts up otherwise
-0	fleet-serve asserts Tailscale Funnel is off
-4	fleet-serve holds a sleep inhibitor while it runs
-1	fleet-serve serves the client, and says when there is none
+4	fleet-serve: the Mac enrols a localhost passkey in a real browser
+19	fleet-serve: the pairing QR — fragment only, who may open one, used and expired said
+123	fleet-serve: push tells a phone about the two events, and shuts up otherwise
+1	fleet-serve asserts Tailscale Funnel is off
+3	fleet-serve holds a sleep inhibitor while it runs
+2	fleet-serve serves the client, and says when there is none
 0	cf-sync tells the truth about a failed sync
-1	cf-sync will not deploy a client it could not build
-2	stale runtime warning
-3	phone client: served by the daemon means talking to the daemon
-5	phone client: an attached picture shows its preview under the daemon's own policy
+2	cf-sync will not deploy a client it could not build
+1	stale runtime warning
+4	phone client: served by the daemon means talking to the daemon
+6	phone client: an attached picture shows its preview under the daemon's own policy
 3	fleet-serve: Jarvis's digest, its yes, and its ears
-3	fleet-serve: automations — the switch, the passkey at save, a run
+4	fleet-serve: automations — the switch, the passkey at save, a run
 0	the assistant's recording is 16 kHz mono, and whisper.cpp hears it
 0	fleet-serve does not fork the dispatch
 1	fleet-serve: a photo becomes a file, and everything else is refused
 0	fleet-serve: a message of photos never deletes itself
-3	fleet-serve: a phone send wakes a sleeping session first
+4	fleet-serve: a phone send wakes a sleeping session first
 60	fleet-serve: the web terminal is a fleet tab with chat access
 8	MCP: fleet_digest is a tool, and it reads every profile
 2	fleet-digest rolls every profile up, from files
 16	Jarvis's confirm-list waits for a yes the model did not write
-24	a need-you anywhere wakes Jarvis at once; finished work never does
+26	a need-you anywhere wakes Jarvis at once; finished work never does
 1	fleet-jarvis init makes a home outside every repo, and registers it
 3	Jarvis restarts when its conversation outgrows restart_tokens, idle-only, with a handoff
 12	Jarvis is experimental: off by default, and off means gone
 0	Claude account login detector: captures, both directions, both locales
-15	MCP phone login: two hosts, replay refusals, secret hygiene and cards
+12	MCP phone login: two hosts, replay refusals, secret hygiene and cards
 20	Claude account phone login: two hosts, refusals and secret hygiene
-11	fleet-serve: a lead comes up from the phone in every state, here and through a pairing
-34	fleet-serve: an asleep session wakes from the phone before it opens, through a pairing
+33	Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page
+58	Plain words: nothing technical on the first-run path, plain permission labels, no question on a new install
+14	fleet-serve: a lead comes up from the phone in every state, here and through a pairing
+22	fleet-serve: an asleep session wakes from the phone before it opens, through a pairing
+19	phone: the list paints soon after the unlock, and nothing of the fleet is readable before it
+28	phone: a new client takes over without asking for Face ID again
 16	fleet-serve: two machines, paired — proxied, scoped, audited on both, unpaired on both
-17	fleet-serve: Reviews across two paired machines — listed, ranged, a verdict lands on the peer
-48	phone client: one app for every paired machine
-144	phone client: every dialog has an X and closes on a tap beside it, in a real browser
+4	fleet tools: a session works the paired machine — read, send, spawn, switched, scoped, audited on both
+16	fleet-serve: Reviews across two paired machines — listed, ranged, a verdict lands on the peer
+46	phone client: one app for every paired machine
+149	phone client: every dialog has an X and closes on a tap beside it, in a real browser
 4	automations: the clock, the files, the runs, the draft
 2	fleet-phone says notifications: not set up, until a subscription exists
 0	push: held while he is at the Mac, released when he leaves, dropped when seen or old
 1	push: an expired wake is a need-you for its lead
 0	phone: a held wake is a row in the queue until it lands
 0	push: a master's new waiting item rings once per project, and says nothing it should not
-53	accounts on the phone: /api/usage says what fleet-accounts list says, and the line and sheet draw it
+64	accounts on the phone: /api/usage says what fleet-accounts list says, and the line and sheet draw it
 1	push: a subject Apple accepts, and a refusal that says why
 0	fleet-stop and fleet-clean agree on 'remove anyway'
-15	fleet-spawn warns about a thin brief and dispatches anyway
-7	fleet-send --why rides under the brief and into the memory, and a brief without one is warned, never refused
-1	fleet-ack records the worker half beside the lead half
-32	phone client: the card the phone draws is the card the TUI draws
-504	phone client: the app, in a real browser
-5	phone client: the lead heads every list of a project's sessions, and the sidebar scrolls
+16	fleet-spawn warns about a thin brief and dispatches anyway
+36	fleet-send --why rides under the brief and into the memory, and a brief without one is warned, never refused
+5	fleet-send: one ghost's request to another says which ghost sent it, whatever its flags
+2	fleet-ack records the worker half beside the lead half
+39	phone client: the card the phone draws is the card the TUI draws
+679	phone client: the app, in a real browser
+4	phone client: the lead heads every list of a project's sessions, and the sidebar scrolls
 208	phone client: the screen holds still on a touch screen, in a real browser
+199	phone client: the first page is a sea, and every session is on it
+35	phone client: what a person reaches for stays reachable
 0	one base: the phone and the team app are one app
-6	phone client: the suite makes no sound
-2	phone client: web/ ships, parses, and is what its source builds
-1	the brand: the ship, the logo files and the manual agree
-5	no real project name in the tree
-4	no withheld name in what npm actually ships
-2	the utilization meter
-0	fleet-meter --ledger counts states, owed ages and judge calls, and names nothing
-3	the evaluator refuses what it cannot support
-2	recognising an ambiguity is not asking about one
+8	phone client: the suite makes no sound
+3	phone client: web/ ships, parses, and is what its source builds
+0	the brand: the ship, the logo files and the manual agree
+6	no real project name in the tree
+5	no withheld name in what npm actually ships
+1	the utilization meter
+1	fleet-meter --ledger counts states, owed ages and judge calls, and names nothing
+2	the evaluator refuses what it cannot support
+1	recognising an ambiguity is not asking about one
 7	hibernation refuses before it acts
-12	ports: a leftover is tied to its session, and only to this profile's
+11	ports: a leftover is tied to its session, and only to this profile's
 12	a session sleeps and comes back
-6	a wake that cannot reach a prompt fails at once, and says why
-6	Jarvis never sleeps
+8	a wake that cannot reach a prompt fails at once, and says why
+5	Jarvis never sleeps
 0	how long a wake actually takes
-10	the vetoes that made hibernation do nothing
-8	hibernation reads the live conversation
-10	a session sleeps on its threshold: a worker at 24h, a lead behind its own switch
-16	hibernation judges only its own profile's fleets
-7	a send to a sleeping session wakes it first
+12	the vetoes that made hibernation do nothing
+6	hibernation reads the live conversation
+8	a session sleeps on its threshold: a worker at 24h, a lead behind its own switch
+3	a ghosts fleet's principal stays up, and the other ghosts sleep
+14	hibernation judges only its own profile's fleets
+9	a send to a sleeping session wakes it first
 1	the work profile is never hibernated
 5	a session never prompted sleeps by ending, and wakes fresh
-22	a draft sleeps with its session, and comes back byte for byte
+16	a draft sleeps with its session, and comes back byte for byte
 29	a codex session sleeps and wakes on its own conversation
-22	hibernation follows a conversation sent to the background
+23	hibernation follows a conversation sent to the background
 2	a stale asleep marker does not outlive its session
 1	fleet_list shows asleep sessions with their age
 2	fleet-list: a bounded number of processes, whatever the fleet's size
 11	the new-session screen lists parked sessions
-56	a wake that worked must not report failure
-60	a wake stays up, or says it did not
+57	a wake that worked must not report failure
+56	a wake stays up, or says it did not
 0	the phone opens a woken session only when it woke
-1	a hibernated session shows on the grid
-3	a session killed by a crash shows as lost
-0	install list covers every command
+2	a hibernated session shows on the grid
+2	a session killed by a crash shows as lost
+1	install list covers every command
 0	a scripted model drives a real session
 1	the Stop-hook observation check
-5	syntax
+6	syntax
 2	fleet-restart resumes by recorded id, never by --continue
 0	fleet-restart refuses rather than guessing
 9	fleet-restart resumes the live conversation, or refuses
-54	fleet-restart waits out the old process and counts who came back
+50	fleet-restart waits out the old process and counts who came back
 3	fleet-restart --reopen falls back to the restart snapshot
-20	a fleet is restarted and drawn under its own account, not the caller's
+21	a fleet is restarted and drawn under its own account, not the caller's
 58	phone client: an open chat converges to the transcript without reopening
-18	a fleet runs under its own profile, whoever started its server
-92	accounts: several logins per profile, failover at the limit
-15	accounts planner: spend the allowance that expires first
-20	accounts: never switch to an account that is out of usage
-24	accounts: a login is who its token says, and a reading is the login's that took it
-13	fleet-mod reload: idle and empty only, and done is the record
+16	a fleet runs under its own profile, whoever started its server
+99	accounts: several logins per profile, failover at the limit
+18	accounts planner: spend the allowance that expires first
+26	accounts: never switch to an account that is out of usage
+30	accounts: a login is who its token says, and a reading is the login's that took it
+14	fleet-mod reload: idle and empty only, and done is the record
 0	exit keeps the card
 0	an exited session is still a card
 12	a hibernated card says asleep
-9	waking a hibernated session brings it back
+8	waking a hibernated session brings it back
 0	an asleep card wakes before it opens
 2	ghostfleet update
-4	a clean npx install on WSL
-22	one conversation, one slot
+7	a clean npx install on WSL
+24	one conversation, one slot
 1	a run leaves no fleet-serve it did not find
 0	entering master creates it once, and only when it is absent
-73	the fleet's memory (fleet-know): every writer, the graph, --at, find, privacy, MCP, the Stop's cost, rules, facts that close, the lead's briefing, compaction, reads, backfill, history
-8	a Telegram turn is held to the channel's tool allowlist
-2	a Telegram turn is marked at its prompt and unmarked at its end
-4	connected apps: a turn may only use its scope
+77	the fleet's memory (fleet-know): every writer, the graph, --at, find, privacy, MCP, the Stop's cost, rules, facts that close, the lead's briefing, compaction, reads, backfill, history
+2	search by meaning: fleet-find and fleet-know --semantic, on a stub embedder
+11	a Telegram turn is held to the channel's tool allowlist
+3	a Telegram turn is marked at its prompt and unmarked at its end
+7	connected apps: a turn may only use its scope
 1	a Telegram reply is markdown made readable, split under the limit
 0	a file from Telegram is stored under a generated name and its own quota
-5	fleet-telegram keeps its secrets out of every file it writes
-168	a Telegram chat talks to a fleet session, end to end
-65	connected apps: turns queue and reply
-38	connected apps: MCP re-auth
+3	fleet-telegram keeps its secrets out of every file it writes
+169	a Telegram chat talks to a fleet session, end to end
+101	connected apps: turns queue and reply
+1	connected apps: a sign-in callback is written down redacted, wherever the fleet writes it
+103	connected apps: MCP re-auth
 0	tracked paths have no case collisions
 1	offline Team seats
 4	Team seat limit on account additions
-3	the company installer: check, layout, dry run, re-run, uninstall
-167	messages sent together from Telegram are one turn
+2	the company installer: check, layout, dry run, re-run, uninstall
+9	the phone relay: Noise, records, the machine link, the relay server
+132	the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
+30	Connect a phone through the relay, from the computer's app
+24	Team spaces mode: invites, passkeys, leaving, Connect Claude, company key
+6	Ghosts for teams: provisioner, gate and relay
+1	solo Ghosts loads with no ee/ beside it
+26	a message a session cannot take is held, and lands in order
+169	messages sent together from Telegram are one turn
 1	voice Shortcut: 401 for absent, wrong and revoked tokens
-3	voice Shortcut: revocation takes effect immediately
+4	voice Shortcut: revocation takes effect immediately
 4	voice Shortcut: the Telegram guard holds every voice turn
-10	voice Shortcut: a busy desk turn queues voice
+11	voice Shortcut: a busy desk turn queues voice
 15	voice Shortcut: deadline sends the late final through Telegram once
 3	voice Shortcut: bearers never enter logs, ledgers or prompts
 4	voice Shortcut: completed and stale requests are pruned without losing late answers
 5	voice Shortcut: the paired host forwards to the turn host
-4	connected apps: authorize and token
-14	fleet-serve: local trust and chat authorize terminals and editors
+10	connected apps: the picker's search, in a real browser
+43	connected apps: Settings' switch on a paired machine and the setup link, in a real browser
+6	connected apps: authorize and token
+32	connected apps: photos and voice notes
+12	fleet-serve: local trust and chat authorize terminals and editors
+141	Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in
+3	Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse
+0	Ghosts: memory decides how many there can be, read from real captures
+67	Ghosts: one that dies comes back, and one the owner stopped does not
+24	Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home
 3	a file's mtime is one epoch, under a GNU-shaped stat too
-2	fleet-secret: values stay out of conversation and command output
-22	fleet-secret screens: the owner answers in a modal or sheet
+1	fleet-secret: values stay out of conversation and command output
+25	fleet-secret screens: the owner answers in a modal or sheet
 6	fleet-secret review: waiter lifetime, signed relay and isolated Keychain
 8	a held PR does not go in: fleet-hold, the guard, the briefing, --words
+0	the ledger: a pasted callback, connect token or key is never stored or replayed
+2	a killed helper leaves nothing running, and a survivor is named
+16	windows installer: pins, the Linux half, the keepalive, the engine on a pretend PC
