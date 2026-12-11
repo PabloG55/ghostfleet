@@ -340,11 +340,17 @@ async function cpu() {
   out.waiting = least;
   out.touched = await spent(() => K.touched(v, 'src/export/csv.js'));
   // The recall reads the log itself rather than the graph, so it is measured on its own: the
-  // costliest of its prompts, which is the one whose words every line has.
+  // costliest of its prompts, each taken as the least of several for the reason `waiting` is: the
+  // first call also pays for whatever V8 does on its own threads while it runs. Nothing a recall
+  // reads is remembered from one call to the next, so every sample scans the logs again.
   const R = await import(path.join(root, 'lib', 'know-recall.mjs'));
   const fleetDir = path.join(home, '.claude', 'fleet');
   let worst = 0;
-  for (const prompt of Object.values(RECALL_PROMPTS)) worst = Math.max(worst, await spent(() => R.recall({ prompt, fleetDir, sock: 'cf-acme-api', session: 's-acme-api-master', agent: 'claude' })));
+  for (const prompt of Object.values(RECALL_PROMPTS)) {
+    let least = Infinity;
+    for (let i = 0; i < 7; i++) least = Math.min(least, await spent(() => R.recall({ prompt, fleetDir, sock: 'cf-acme-api', session: 's-acme-api-master', agent: 'claude' })));
+    worst = Math.max(worst, least);
+  }
   out.recall = worst;
   process.stdout.write(JSON.stringify(out) + '\n');
 }
