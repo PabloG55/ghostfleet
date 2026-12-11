@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// mcp/ghost-screen.mjs — USE THE SCREEN: the tools a ghost uses a Windows app with.
+// mcp/ghost-screen.mjs — USE THE SCREEN: the tools a ghost uses another app's window with, on a
+// Windows PC or a Mac.
 //
 //   windows   the open windows                    focus   ready a window, without taking the front
 //   look      a picture of one window, covered or not      tree    what a window holds, by name
@@ -13,7 +14,8 @@
 // the low-level hook that hears their Esc while the ghost has their mouse, and what the ghost
 // remembers of a press it tried in the background and of the owner's Allow once for this request. A
 // command that exits after each call would lose all of it between calls. The helper also takes
-// seconds to start (Windows compiles it from source each time), which a server pays once. And the
+// seconds to start (Windows compiles it from source each time), which a server pays once; a Mac's is
+// an app made once, which macOS has let read and press other apps' windows. And the
 // guard sees a named tool call with its arguments, not a command line to take apart.
 //
 // Every call asks the server first (POST /api/ghosts/screen-check, as the guard hook asks
@@ -33,7 +35,7 @@ const WHERE = { type: 'string', description: 'Words from the title of the window
 const AGAIN = { type: 'boolean', description: 'Only when the last answer for this same press said nothing readable changed, and looking shows it did nothing: the next way is tried.' };
 const TOOLS = [
   { name: 'windows', description: 'List the open windows on this computer\'s screen, with the one in front.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'focus', description: 'Make a window ready to work in without bringing it to the front (a minimized one is opened behind the others), so the person keeps the window they are in.',
+  { name: 'focus', description: 'Make a window ready to work in without bringing it to the front, so the person keeps the window they are in. On Windows a minimized one is opened behind the others; on a Mac it is left minimized, since opening it would bring it forward.',
     inputSchema: { type: 'object', properties: { window: WHERE }, required: ['window'] } },
   { name: 'look', description: 'A picture of one window, even one that is covered. Points in it are what click takes as x and y. The whole screen (no window) only while you have the person\'s mouse.',
     inputSchema: { type: 'object', properties: { window: WHERE } } },
@@ -42,7 +44,7 @@ const TOOLS = [
   { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. It is done in the background, without the person\'s mouse, and the answer says which way it went; only when that cannot work is the owner asked for their mouse. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' }, nothingHappened: AGAIN } } },
-  { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt or Shift ("ctrl+s") needs the person\'s keyboard, which the owner is asked for.',
+  { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt, Shift or Cmd ("ctrl+s", "cmd+s") needs the person\'s keyboard, which the owner is asked for, and on a Mac so does every key but Enter and Esc.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, replace: { type: 'boolean', description: 'Replace what the field holds instead of adding to it.' }, nothingHappened: AGAIN } } },
   { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
@@ -75,8 +77,8 @@ async function check(req) {
   return { verdict: 'error', text: r.status ? `HTTP ${r.status}${r.json?.text ? `: ${r.json.text}` : ''}` : 'fleet-serve did not answer' };
 }
 
-// The helper: Windows' own, or — for the suite, which has no Windows — a stand-in that speaks the
-// same lines (GHOSTFLEET_SCREEN_HELPER, a node script).
+// The helper: Windows' own or the Mac's, or — for the suite, which has neither — a stand-in that speaks
+// the same lines (GHOSTFLEET_SCREEN_HELPER, a node script).
 function command() {
   const stub = process.env.GHOSTFLEET_SCREEN_HELPER;
   if (stub) return { file: process.execPath, args: [stub], cwd: undefined };

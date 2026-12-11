@@ -38909,6 +38909,32 @@ else
   skip "Ghosts: Use the screen" "node missing"
 fi
 
+# ── Ghosts: Use the screen on a Mac, without a grant ──
+# test/helpers/mac-screen-check.mjs: lib/screen/GhostScreenMac.swift made from its source the way the
+# owner's button makes it (signed as dev.ghostfleet.screen, its own responsible process, so the two
+# switches in System Settings belong to it and not to the terminal that started node), then driven
+# through lib/ghost-screen.mjs's Screen against test/fixtures/screen/mac-fake-app.json. What it holds:
+# in the background not one event is posted, the pointer never moves and no app comes forward; an
+# Electron app is woken with AXManualAccessibility and a browser with AXEnhancedUserInterface, which is
+# given back; a pop-up, a right click, a Cmd key and a minimized window are never forced; a password's
+# text is never written down; with the person's hands a probe goes first, the pointer is put back,
+# one Esc stops it, and with no event tap nothing is posted at all. #NA off a Mac.
+group "Ghosts: Use the screen on a Mac works through accessibility and never posts an event in the background"
+if command -v node >/dev/null 2>&1; then
+  GM="$(mktemp -d "$TEST_RUNS.$$.gm.XXXXXX")"
+  node "$ROOT/test/helpers/mac-screen-check.mjs" > "$GM/rows" 2> "$GM/err"
+  is "mac screen helper exits cleanly" "0" "$?"
+  is "mac screen helper: no errors" "" "$(cat "$GM/err")"
+  is "mac screen helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GM/rows")" -ge 5 ] && echo yes || echo "no: $(wc -l < "$GM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GM/rows"
+  rm -rf "$GM"
+else
+  skip "Ghosts: Use the screen on a Mac" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
