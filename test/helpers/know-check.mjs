@@ -40,8 +40,8 @@ function base() {
   e.CLAUDE_FLEET_KNOW_MACHINE = 'laptop';
   return e;
 }
-const run = (cmd, args, { home, env = {}, cwd, input } = {}) =>
-  spawnSync(cmd, args, { cwd, input, encoding: 'utf8', timeout: 30000, env: { ...base(), HOME: home, ...env } });
+const run = (cmd, args, { home, env = {}, cwd, input, timeout = 30000 } = {}) =>
+  spawnSync(cmd, args, { cwd, input, encoding: 'utf8', timeout, env: { ...base(), HOME: home, ...env } });
 const lines = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
 // KNOW_CHECK_ONLY=<regex> runs only the sections whose names match: for watching one row go red
 // without the whole file. The suite never sets it, and a row outside any section still runs.
@@ -673,7 +673,9 @@ await section('scale', () => {
   const cpu = (n) => {
     const h = path.join(DIR, `bench-${n}`);
     run('node', [bench, 'gen', h, String(n), '--projects', '8'], { home: h });
-    const r = run('node', [bench, 'cpu', h], { home: h });
+    // Longer than a child's usual 30 s: it times several reads over, so a slow one is that many times
+    // slower here, and a bench killed part way prints no figure for the red to show.
+    const r = run('node', [bench, 'cpu', h], { home: h, timeout: 180000 });
     fs.rmSync(h, { recursive: true, force: true });
     try { return JSON.parse(r.stdout); } catch { return {}; }
   };
@@ -696,8 +698,14 @@ await section('scale', () => {
   row('...touched, the same', 'yes', yes(grows('touched') <= 5));
   row('...and the rebuild', 'yes', yes(grows('rebuild') <= 4));
   // The recall every owner prompt to a lead waits on, held to a 1 s budget by the hook: its worst
-  // prompt is the one made of words every line has, which the prefilter cannot thin.
-  row('...the recall on a lead\'s prompt, at 30k events, under 1 s of CPU, and growing with the log, not its square', 'yes yes', `${under(b.recall, 1000)} ${yes(grows('recall') <= 5)}`);
+  // prompt is the one made of words every line has, which the prefilter cannot thin. Its numbers are
+  // in the name and in the red, as `waiting`'s are: a bare `no` said neither by how much nor at which size.
+  // The recall barely grows from 10k to 30k (the scan stops parsing a word most lines hold, once the log
+  // is long), so the limit of 5 is slack here: a quadratic term only just under 1 s at 30k grows about
+  // 4x and passes the ratio, and it is the 1 s that stops it.
+  const rc = `10k=${a.recall}ms 30k=${b.recall}ms`;
+  const got = `${under(b.recall, 1000)} ${yes(grows('recall') <= 5)}`;
+  row(`...the recall on a lead's prompt, at 30k events, under 1 s of CPU, and growing with the log, not its square (${rc})`, 'yes yes', got === 'yes yes' ? got : `${got}: ${rc}`);
   // The generator never reaches a real fleet: it refuses a directory it did not make. Refusing
   // the real home is not a row, on purpose: if that guard ever broke, the row would write there.
   const other = path.join(DIR, 'bench-not-empty');
