@@ -280,7 +280,14 @@ writes.
 - **Drawn only while the `shots` switch is on.** Off, every `/api/shots*` answers 404
   `disabled`, the sidebar has no Reviews, and the address says this server has none.
 - **One card per branch**, showing its newest run and its state, with the earlier runs under
-  it. Runs come from every profile's fleet dir.
+  it. Runs come from every profile's fleet dir, and from every paired machine's
+  (lib/shots.mjs, "PAIRED HOSTS"). A paired machine's card names it in the meta line, as a
+  project on another machine is named everywhere else. A machine that does not answer in
+  5 s costs only its own runs, with one line saying so. One whose `shots` switch is off, or
+  whose project is kept from paired machines, adds nothing.
+- **Another machine's run** is read, played and given a verdict through this host, which
+  forwards each request signed. The verdict is written on the machine that recorded the
+  run, because that is where its `fleet-shots --check` reads it.
 - **A run**: the video with its chapters, or the stills with a verdict per step, then each
   step's URL and requests, then the provenance (commit, dirty, base, viewport, time and
   session).

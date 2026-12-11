@@ -14,6 +14,11 @@ Example names below are the demo data in `web/fixtures/` (`acme-api`, `api-fix`,
   body blocking its merge, fixed sleeps in two flaky groups, and the queued-work hook
   firing into idle sessions — and the two cleanups (the phone's `__diag` probes, the
   author's home path in fixtures) are fixed in #3.
+- **Reviews: the paired machine's runs too** (was #9) shipped in #126, the PR after the one
+  that wrote the entry. Each paired machine's runs are listed by the machine that recorded
+  them, opened, played in ranges and given a verdict there (web/README.md, *Reviews*). The
+  entry's "not in PAIR_READS yet" stopped being true then, and a brief written from it later
+  asked for the feature again.
 
 ## Features
 
@@ -30,11 +35,6 @@ section in the README, and a one-line notice in `ghostfleet` when npm has a newe
 `fleet_list` lists only live sessions, so an agent asked to "clean up the asleep ones"
 cannot find them. **Done when:** `fleet_list` shows asleep sessions with their age, and the
 `fleet_stop` description names the case.
-
-### 9. Reviews: the paired machine's runs too
-The Reviews screen (web/README.md, *Reviews*) lists the runs in this machine's fleet dirs.
-A paired machine's runs are the next step: the API is shaped for a `host` beside
-`profile`/`run`, and the shots routes are deliberately not in PAIR_READS/PAIR_VERBS yet.
 
 ### 11. Make a folder from the add-project browser
 `n` = new folder here: asks a name, creates it, offers `git init` (a root with no git has
