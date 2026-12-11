@@ -56,8 +56,21 @@
 //   fleet-know rule share-from <profile> [--off]          this profile reads that one's `all`
 //                                      rules too; recorded here, and nothing crosses without it
 //   fleet-know relate <project> depends-on <other> [--off]
-//   fleet-know privacy [<project> [include|private|exclude|default]]
-//   fleet-know privacy --profile <p> [include|private|exclude|default]
+//   fleet-know privacy [<project> [include|private|sealed|exclude|default]]
+//   fleet-know privacy --profile <p> [include|private|sealed|exclude|default]
+//   fleet-know privacy --profile <p> share-with <other> [--off]
+//                                      who reads what (docs/MEMORY.md). include: a plain row reaches
+//                                      every project of the profile and a paired machine; private:
+//                                      the same, on this machine only; sealed: only its own sessions
+//                                      read it; exclude: nothing recorded. A sensitive row stays with
+//                                      its own project whatever the setting. Another profile reads
+//                                      nothing of this one unless share-with names it, and then only
+//                                      plain rows, never a sealed profile's. Stricter is anybody's to
+//                                      set; looser is the owner's or that profile's lead's
+//   fleet-know mark <id…> sensitive|plain
+//                                      correct what the memory read an event as. sensitive: only its
+//                                      own project reads it, marked; plain: the profile's projects do.
+//                                      Anyone may mark sensitive; plain takes the owner or a lead
 //   fleet-know forget <id> [--purge]   an event out of the graph, find and what a paired machine
 //                                      fetches (find prints each id); --purge also rewrites its
 //                                      line in the log, in place and with no backup, for a real
@@ -108,7 +121,12 @@ try { at = K.parseAt(flags.at); known = K.parseAt(flags['known-at']); } catch (e
 // counts its "3h ago" from that time: the page reads as it would have then.
 const now0 = Number(process.env.CLAUDE_FLEET_NOW_MS) || Date.now();
 const now = Number.isFinite(at) ? at : now0;
-const getView = async () => K.asKnown(await K.view({ sync: !flags['no-sync'] }), known);
+// WHO IS ASKING decides what an answer holds (lib/know.mjs reach): the owner at his own terminal
+// reads all of it but what is excluded; anything else is the session its environment names, and a
+// shell that names none is a reader of no project, which is shown no project's sensitive rows.
+const reader = () => (atOwnTerminal() ? K.OWNER : K.readerOf(process.env));
+const getView = async () => K.asKnown(await K.view({ sync: !flags['no-sync'], reader: reader() }), known);
+const anyPriv = (...lists) => lists.some(l => Array.isArray(l) && l.some(x => x && x.priv));
 const PRIV_JSON = 'items marked private are for this machine\'s leads: do not paste them into a prompt for another model vendor';
 
 // A registered project, by name (name/profile when two profiles share one), for the writes.
@@ -187,7 +205,7 @@ switch (verb) {
     const v = await getView();
     const w = K.waiting(v, { at, known, now });
     noted('waiting', '', w.rows.length);
-    out(K.renderWaiting(w, now), { ...w, ...(w.rows.some(r => r.mode === 'private') ? { note: PRIV_JSON } : {}) });
+    out(K.renderWaiting(w, now), { ...w, ...(anyPriv(w.rows) ? { note: PRIV_JSON } : {}) });
     break;
   }
   case 'touched': {
@@ -195,7 +213,7 @@ switch (verb) {
     const v = await getView();
     const r = K.touched(v, pos[1], { at, known });
     noted('touched', pos[1], r.rows.length);
-    out(K.renderTouched(r, now), { ...r, ...(r.rows.some(x => x.mode === 'private') ? { note: PRIV_JSON } : {}) });
+    out(K.renderTouched(r, now), { ...r, ...(anyPriv(r.rows) ? { note: PRIV_JSON } : {}) });
     break;
   }
   case 'find': {
@@ -207,42 +225,50 @@ switch (verb) {
     // Imported here, like backfill's: a word search that is not thin never loads it.
     const KS = () => import('../lib/know-semantic.mjs');
     const progress = (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); };
-    const privNote = (rows) => (rows.some(x => x.mode === 'private') ? { note: PRIV_JSON } : {});
+    const privNote = (rows) => (anyPriv(rows) ? { note: PRIV_JSON } : {});
     if (flags.semantic) {
       const M = await KS();
       const m = await M.meaning(v, q, { at, top, progress });
       if (!m) { process.stderr.write((await import('../lib/semantic.mjs')).HOWTO + '\n'); process.exit(3); }
       noted('find.semantic', q, m.rows.length);
-      out(M.renderMeaning(m, now), { query: q, total: m.rows.length, rows: m.rows, semantic: { profiles: m.profiles, refused: m.refused, events: m.events, embedded: m.embedded, pending: m.pending }, ...privNote(m.rows) });
+      out(M.renderMeaning(m, now), { query: q, total: m.rows.length, rows: m.rows, semantic: { profiles: m.profiles, refused: m.refused, events: m.events, embedded: m.embedded, pending: m.pending },
+        ...(m.withheld && Object.keys(m.withheld).length ? { withheld: m.withheld } : {}), ...privNote(m.rows) });
       break;
     }
-    const r = K.find(v, q, { at, limit: top });
+    const heldIds = new Set();
+    const r = K.find(v, q, { at, limit: top, heldIds });
     noted('find', q, r.total);
     // THIN: the words found fewer than M.THIN events, so the nearest by meaning follow them. Not
     // installed is silence here — find answers exactly as it did before there was a meaning to ask.
     const M = await KS();
     const m = r.total < M.THIN
-      ? await M.meaning(v, q, { at, top: Math.max(1, top - r.rows.length), budget: M.FALLBACK_BUDGET, floor: M.FLOOR, skip: new Set(r.rows.map(x => x.id)), progress })
+      ? await M.meaning(v, q, { at, top: Math.max(1, top - r.rows.length), budget: M.FALLBACK_BUDGET, floor: M.FLOOR, skip: new Set([...r.rows.map(x => x.id), ...heldIds]), progress })
       : null;
     if (!m) { out(K.renderFind(r, now), { ...r, ...privNote(r.rows) }); break; }
     const rows = r.rows.concat(m.rows.map(x => ({ ...x, match: 'meaning' })));
+    // What both halves withheld, said once at the foot: the meaning half skipped what the words held.
+    const withheld = { ...(r.withheld || {}) };
+    for (const [p, n] of Object.entries(m.withheld || {})) withheld[p] = (withheld[p] || 0) + n;
+    const tail = K.withheldLines(withheld).map(x => `\n${x}`).join('');
     // Nothing near enough, and nothing left to embed: the page is the word search's, unchanged.
-    const said = m.rows.length || m.pending ? `\n${M.renderMeaning(m, now, { header: `by meaning (${r.total ? `only ${r.total} event${r.total === 1 ? '' : 's'} held` : 'no event held'} every word):` })}` : '';
-    out(`${K.renderFind(r, now)}${said}`,
-      { ...r, rows, meaning: { thin: M.THIN, floor: M.FLOOR, words: r.total, added: m.rows.length, embedded: m.embedded, pending: m.pending }, ...privNote(rows) });
+    const said = m.rows.length || m.pending ? `\n${M.renderMeaning({ ...m, withheld: null }, now, { header: `by meaning (${r.total ? `only ${r.total} event${r.total === 1 ? '' : 's'} held` : 'no event held'} every word):` })}` : '';
+    out(`${K.renderFind({ ...r, withheld: null }, now)}${said}${tail}`,
+      { ...r, rows, meaning: { thin: M.THIN, floor: M.FLOOR, words: r.total, added: m.rows.length, embedded: m.embedded, pending: m.pending }, ...(Object.keys(withheld).length ? { withheld } : {}), ...privNote(rows) });
     break;
   }
   case 'show': {
     const want = pos.slice(1);
     if (!want.length || want.some(x => !EVENT_ID.test(x))) die('show <id…>: an event id is k and sixteen hex digits, as find and the recall print them');
     const v = await getView();
-    const got = new Map();
-    // Privacy as find reads it: what the event was marked, made stricter by its project's setting now.
+    const L = K.lensOf(v), got = new Map(), held = new Map();
+    // Through the same lens as find: an id is not a key to what this reader may not read. What is
+    // withheld says whose lead to ask; what is hidden reads as an id nobody recorded.
     v.scanRaw((e) => {
-      if (!want.includes(e.id) || got.has(e.id)) return;
-      const n = v.g.nodes[K.projectId(e)];
-      const mode = K.stricter(e.priv || 'include', n ? v.modeOf(n) : 'include');
-      if (mode !== 'exclude') got.set(e.id, { e, mode });
+      if (!want.includes(e.id) || got.has(e.id) || held.has(e.id)) return;
+      const s = L.event(e);
+      if (s === 'hide') return;
+      if (s === 'withhold') { held.set(e.id, e.project); return; }
+      got.set(e.id, { e, mode: K.modeNow(e, L.setting(e.profile, e.src && e.src.sock)).mode, priv: s === 'mark' });
     });
     // Logged when it found something: an id that names nothing is a typo, not a question the
     // memory failed to answer, and the reads report is for the second.
@@ -251,12 +277,15 @@ switch (verb) {
     const field = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
     const text = want.map((id) => {
       const x = got.get(id);
-      if (!x) return `not recorded: no event ${id}`;
-      const { e, mode } = x;
-      const head = `${id}  ${new Date(e.t).toISOString()}  ${e.kind}  ${e.project || '-'}@${e.machine}${e.src && e.src.slot ? `  ${e.src.slot}` : ''}${mode === 'private' ? '  [private]' : ''}`;
+      if (!x) return held.has(id) ? `not shown: a private row in ${held.get(id)} — ask its lead` : `not recorded: no event ${id}`;
+      const { e, priv } = x;
+      const head = `${id}  ${new Date(e.t).toISOString()}  ${e.kind}  ${e.project || '-'}@${e.machine}${e.src && e.src.slot ? `  ${e.src.slot}` : ''}${priv ? '  [private]' : ''}`;
       return [head, ...Object.entries(e.f || {}).map(([k, v]) => `  ${k}: ${field(v)}`)].join('\n');
-    }).join('\n\n') + (rows.some(r => r.mode === 'private') ? `\n${K.PRIV_NOTE}` : '');
-    out(text, { rows: rows.map(({ e, mode }) => ({ ...e, mode })), missing: want.filter(id => !got.has(id)), ...(rows.some(r => r.mode === 'private') ? { note: PRIV_JSON } : {}) });
+    }).join('\n\n') + (anyPriv(rows) ? `\n${K.PRIV_NOTE}` : '');
+    const withheld = {};
+    for (const p of held.values()) withheld[p] = (withheld[p] || 0) + 1;
+    out(text, { rows: rows.map(({ e, mode, priv }) => ({ ...e, mode, ...(priv ? { priv } : {}) })), missing: want.filter(id => !got.has(id) && !held.has(id)),
+      ...(held.size ? { withheld } : {}), ...(anyPriv(rows) ? { note: PRIV_JSON } : {}) });
     if (!rows.length) process.exit(1);
     break;
   }
@@ -267,7 +296,9 @@ switch (verb) {
     const t0 = Date.now();
     const emb = await S.loadEmbedder({ progress: (s) => process.stderr.write(`fleet-know: ${s}\n`) });
     if (!emb) { process.stderr.write(S.HOWTO + '\n'); process.exit(3); }
-    const v = await K.view({ sync: false });
+    // As the owner: every text is embedded, here and only here; what a search may show is decided
+    // when it is read (lib/know-semantic.mjs memoryItems).
+    const v = await K.view({ sync: false, reader: K.OWNER });
     const sc = M.scope();
     const items = M.memoryItems(v, { sc });
     const r = await M.refresh(items, emb, { compactAt: 1, progress: (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); } });
@@ -292,7 +323,7 @@ switch (verb) {
       const names = [...new Set(K.projectsIn(v).map(p => p.name))];
       die(`not recorded: nothing for '${pos[1]}'${names.length ? ` (known: ${names.slice(0, 12).join(', ')})` : ' — events land as sessions run'}`, 1);
     }
-    out(K.renderHistory(r), { ...r, ...(r.mode === 'private' || r.rows.some(x => x.priv) ? { note: PRIV_JSON } : {}) });
+    out(K.renderHistory(r), { ...r, ...(anyPriv(r.rows) ? { note: PRIV_JSON } : {}) });
     break;
   }
   case 'backfill': {
@@ -348,20 +379,72 @@ switch (verb) {
     break;
   }
   case 'privacy': {
-    const mode = pos.length > 1 && K.MODES.concat('default').includes(pos[pos.length - 1]) ? pos[pos.length - 1] : '';
+    const WORDS = `${K.MODES.join('|')}|default`;
+    // STRICTER IS ANYBODY'S, LOOSER IS NOT, as with a mark: a worker may seal what it is working
+    // in, and only the owner, or a lead of that same profile, opens what somebody closed.
+    const who = myAuthority(), here = K.profileOf(K.fleetDirOf());
+    const mayOpen = (profile) => who === 'owner' || (who === 'lead' && profile === here);
+    const opens = (before, after) => before !== after && K.stricter(before, after) === before;
+    const refuse = (what, profile) => die(`nothing changed: ${what}, which is the owner's or ${profile}'s own lead's, and this is a ${who}`, 1);
+    const profileRow = (profile, dir) => {
+      const s = K.resolvePrivacy('', K.readMode(K.profileModeFile(dir))), sealed = s.mode === 'sealed', shares = sealed ? [] : K.sharesWith(dir);
+      return { profile, mode: s.mode, from: s.from, shares,
+        said: sealed ? 'sealed: nothing of it reaches another project' : shares.length ? `its plain rows also reach ${shares.join(', ')} (share-with)` : 'nothing of it reaches another profile' };
+    };
+    const profileText = (r) => `profile ${r.profile}: ${r.mode}${r.from === 'default' ? ' (default)' : ''}; ${r.said}`;
     if (flags.profile !== undefined) {
-      const f = K.profileModeFile(path.join(cfgFor(flags.profile), 'fleet'));
-      if (mode) K.setPrivacy(f, mode);
-      const v = (() => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } })();
-      out(`profile ${flags.profile}: ${v || 'include'}${v ? '' : ' (default)'}`, { profile: flags.profile, mode: v || 'include' });
+      const dir = path.join(cfgFor(flags.profile), 'fleet');
+      if (pos[1] === 'share-with') {
+        const to = pos[2];
+        if (!to || pos.length > 3) die('privacy --profile <p> share-with <other> [--off]');
+        if (to === flags.profile) die(`${to} already reads its own rows`);
+        if (!fs.existsSync(path.join(cfgFor(to), 'fleet'))) die(`no profile '${to}' on this machine`, 1);
+        if (!flags.off && !mayOpen(flags.profile)) refuse(`letting ${to} read ${flags.profile} opens it wider`, flags.profile);
+        try { K.setShareWith(dir, to, !flags.off); } catch (e) { die(e.message); }
+        const r = profileRow(flags.profile, dir);
+        out(`${profileText(r)}${!flags.off && r.mode === 'sealed' ? `\n(the share is kept, and applies once ${flags.profile} is not sealed)` : ''}`, r);
+        break;
+      }
+      const mode = pos.length === 2 && K.MODES.concat('default').includes(pos[1]) ? pos[1] : '';
+      if (pos.length > 1 && !mode) die(`privacy --profile <p> [${WORDS}] | privacy --profile <p> share-with <other> [--off]`);
+      if (mode) {
+        const f = K.profileModeFile(dir), before = K.resolvePrivacy('', K.readMode(f)).mode, after = K.resolvePrivacy('', mode === 'default' ? '' : mode).mode;
+        if (opens(before, after) && !mayOpen(flags.profile)) refuse(`${before} to ${after} opens ${flags.profile} wider`, flags.profile);
+        K.setPrivacy(f, mode);
+      }
+      const r = profileRow(flags.profile, dir);
+      out(profileText(r), r);
       break;
     }
+    const mode = pos.length > 1 && K.MODES.concat('default').includes(pos[pos.length - 1]) ? pos[pos.length - 1] : '';
     const name = mode ? pos.slice(1, -1)[0] : pos[1];
-    if (mode && !name) die('privacy <project> <include|private|exclude|default>');
+    if (mode && !name) die(`privacy <project> <${WORDS}>`);
     const list = name ? [target(name)] : projects().map(p => ({ ...p, fleetDir: path.join(p.cfg, 'fleet') }));
-    if (mode) K.setPrivacy(K.projectModeFile(list[0].fleetDir, list[0].sock), mode);
+    if (mode) {
+      const p = list[0], f = K.projectModeFile(p.fleetDir, p.sock), q = K.readMode(K.profileModeFile(p.fleetDir));
+      const before = K.resolvePrivacy(K.readMode(f), q).mode, after = K.resolvePrivacy(mode === 'default' ? '' : mode, q).mode;
+      if (opens(before, after) && !mayOpen(p.profile)) refuse(`${before} to ${after} opens ${p.name} wider`, p.profile);
+      K.setPrivacy(f, mode);
+    }
     const rows = list.map(p => ({ project: p.name, profile: p.profile, ...K.privacyFor(p.fleetDir, p.sock) }));
-    out(rows.length ? rows.map(r => `${r.project.padEnd(16)} ${r.profile.padEnd(10)} ${r.mode.padEnd(8)} (${r.from})`).join('\n') : 'no projects', { rows });
+    // Each profile's own line: its default, and what of it another profile reads (share-with).
+    const profiles = [...new Map(list.map(p => [p.profile, p.fleetDir])).entries()].map(([pr, d]) => profileRow(pr, d));
+    out([rows.length ? rows.map(r => `${r.project.padEnd(16)} ${r.profile.padEnd(10)} ${r.mode.padEnd(8)} (${r.from})`).join('\n') : 'no projects', ...profiles.map(profileText)].join('\n'),
+      { rows, profiles });
+    break;
+  }
+  case 'mark': {
+    const as = pos[pos.length - 1], ids = pos.slice(1, -1);
+    if (!ids.length || !K.MARK_AS.includes(as)) die('mark <id…> sensitive|plain (fleet-know find <text> prints each event\'s id)');
+    const bad = ids.find(x => !EVENT_ID.test(x));
+    if (bad) die(`'${bad}' is not an event id: k and sixteen hex digits, as find and the recall print them`);
+    const r = K.mark(ids, as, { src: writerSrc() });
+    if (!r.ok) die(`nothing recorded: ${r.why}`, 1);
+    const one = r.ids.length === 1;
+    out(as === 'sensitive'
+      ? `marked sensitive: ${r.ids.join(', ')}. Only ${one ? 'its' : 'their'} own project reads ${one ? 'it' : 'them'} now, marked [private]; nothing of ${one ? 'it' : 'them'} crosses a pairing or reaches a model vendor`
+      : `marked plain: ${r.ids.join(', ')}. Every project of ${one ? 'its' : 'their'} profile reads ${one ? 'it' : 'them'} now, as ${one ? 'its' : 'their'} project's setting allows`,
+      { ok: true, as: r.as, by: r.by, ids: r.ids, marks: r.written.map(x => x.id) });
     break;
   }
   case 'describe': {
@@ -393,19 +476,22 @@ switch (verb) {
     if (!q || !key) die('fact <project> <key> [<value> | --off]');
     if (!K.FACT_KEY.test(key)) die(`a fact's key is letters, digits and . _ : -, not '${key}'`);
     if (!value && !flags.off) {
-      const r = K.factFor(K.asKnown(await K.view({ sync: false }), known), q, key, { at, known });
+      const r = K.factFor(K.asKnown(await K.view({ sync: false, reader: reader() }), known), q, key, { at, known });
       noted('fact', `${q} ${key}`, r.recorded ? 1 : 0);
       out(K.renderFact(r, q, now), r);
       break;
     }
     if (value && flags.off) die('a value or --off, not both');
     const p = target(q);
-    const cur = K.factFor(K.localView(p.fleetDir), `${p.name}/${p.profile}`, key);
+    // Read as the owner: whose word the current value is must be known to refuse an overwrite from
+    // below, whoever may see it. The value itself is echoed only to a reader who may.
+    const cur = K.factFor(K.localView(p.fleetDir, process.env, K.OWNER), `${p.name}/${p.profile}`, key);
     const mine = cur.recorded && !cur.machine ? cur : null;
+    const was = mine && (cur.priv && !atOwnTerminal() ? 'the earlier value' : mine.value);
     if (mine && !K.outranks(myAuthority(), mine.authority)) die(`nothing recorded: ${key} on ${p.name} is the ${mine.authority}'s word, and this is a ${myAuthority()}'s`, 1);
     if (flags.off && !mine) { out(`not recorded: ${p.name} has no current fact '${key}', so there is nothing to close`, { recorded: false, key }); break; }
     const ev = writeTo(p, 'fact', { key, value: value || undefined, off: flags.off || undefined });
-    out(flags.off ? `${key} on ${p.name} no longer holds (${ev.id}); --at still reads it` : `${key} on ${p.name} = ${value}${mine ? ` (replaces ${mine.value})` : ''} (${ev.id})`, { id: ev.id, key, value: value || undefined, off: !!flags.off });
+    out(flags.off ? `${key} on ${p.name} no longer holds (${ev.id}); --at still reads it` : `${key} on ${p.name} = ${value}${mine ? ` (replaces ${was})` : ''} (${ev.id})`, { id: ev.id, key, value: value || undefined, off: !!flags.off });
     break;
   }
   case 'rule': {
@@ -437,7 +523,7 @@ switch (verb) {
         const mine = K.profileOf(K.fleetDirOf());
         const profile = flags.profile || pf || (reg.find(p => p.profile === mine) || reg[0] || {}).profile || mine;
         // Rules do not cross a pairing, so a list of them has no reason to wait on one.
-        const v = K.asKnown(await K.view({ sync: false }), known);
+        const v = K.asKnown(await K.view({ sync: false, reader: reader() }), known);
         const r = K.rulesFor(v, { profile, project: name, at, known });
         noted('rule.list', q, r.live.length);
         const stranger = name && !reg.length && !K.findProject(v, q).hit;
@@ -519,6 +605,6 @@ switch (verb) {
       const names = [...new Set(K.projectsIn(v).map(p => p.name))];
       die(`not recorded: nothing for '${q}'${names.length ? ` (known: ${names.slice(0, 12).join(', ')})` : ' — events land as sessions run'}${mine ? '' : `. ${NOT_A_VERB(q)}`}`, 1);
     }
-    out(K.renderBrief(b, now), { ...b, ...(b.mode === 'private' || b.decisions.some(d => d.priv) || b.openRequests.some(r => r.priv) ? { note: PRIV_JSON } : {}) });
+    out(K.renderBrief(b, now), { ...b, ...(anyPriv(b.decisions, b.facts, b.rules, b.openRequests, b.waiting) ? { note: PRIV_JSON } : {}) });
   }
 }

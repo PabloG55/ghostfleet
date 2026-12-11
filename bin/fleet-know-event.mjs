@@ -15,7 +15,7 @@
 //   fleet-know-event infer   session=<sid> turn=<id>               < [{text, why}]
 //   fleet-know-event deploy  target= cmd= commit= ok=yes|no
 //   fleet-know-event handoff from= to= mode= delivery= bytes= items= kept= omitted= turns_kept= turns_omitted= record=
-//   fleet-know-event privacy session=<sid> | sock=<sock>          prints include|private|exclude
+//   fleet-know-event privacy session=<sid> | sock=<sock>          prints include|private|sealed|exclude
 //   fleet-know-event brief   sock= source=                 prints meta JSON, then the briefing
 //   fleet-know-event recall  sock= slot= session= agent=  < the prompt   prints the matches, or nothing
 //
@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as K from '../lib/know.mjs';
+import { categoryOfText } from '../lib/know-sensitive.mjs';
 
 const [verb, ...rest] = process.argv.slice(2);
 const a = {};
@@ -181,11 +182,17 @@ function prs() {
   if (!first) for (const o of old) if (o.state === 'OPEN' && !now2.has(o.number)) put('pr.close', { repo, number: o.number, branch: o.branch }, c);
 }
 
+// With `turn=stdin`, the turn the caller is about to hand a model is read as well: one that says
+// something sensitive (lib/know-sensitive.mjs) answers `private` however open its project is, so the
+// inferred pass never sends it to a vendor (mods/ghostfleet/hooks/know-shape.js refuses all but
+// `include`). A caller that does not send the turn gets the setting, as before.
 function privacy() {
   let s = sock;
   if (a.session) { const r = K.sessionRecord(fleetDir, a.session); if (r && r.sock) s = r.sock; }
   if (!s && a.cwd) s = K.resolveProject({ cwd: a.cwd }).sock;
-  process.stdout.write(K.privacyFor(fleetDir, s).mode + '\n');
+  const mode = K.privacyFor(fleetDir, s).mode;
+  const said = a.turn === 'stdin' && mode === 'include' && categoryOfText(readStdin());
+  process.stdout.write((said ? 'private' : mode) + '\n');
 }
 
 try {
@@ -216,6 +223,9 @@ try {
       if (K.privacyFor(fleetDir, c.sock).mode !== 'include') break;
       const facts = json(readStdin(), []);
       for (const x of (Array.isArray(facts) ? facts : []).slice(0, 5)) {
+        // A fact the model drew out that says something sensitive is not written as an inference:
+        // the turn it came from should never have been sent, and this is the second door.
+        if (x && typeof x.text === 'string' && categoryOfText([x.text, x.why].filter(Boolean).join('\n'))) continue;
         if (x && typeof x.text === 'string' && x.text.trim()) put('decision', { text: x.text, why: x.why, inferred: true, turn: a.turn, source: 'inferred' }, { ...c, t: now });
       }
       break;
@@ -235,7 +245,7 @@ try {
     case 'brief': {
       if (/^(0|off|no|false)$/i.test(process.env.CLAUDE_FLEET_KNOW || '')) process.exit(0);
       const { compose } = await import('../lib/know-brief.mjs');
-      const r = compose({ fleetDir, sock, source: a.source, now: Number(process.env.CLAUDE_FLEET_NOW_MS) || now });
+      const r = compose({ fleetDir, sock, agent: a.agent || undefined, source: a.source, now: Number(process.env.CLAUDE_FLEET_NOW_MS) || now });
       if (r.text) process.stdout.write(`${JSON.stringify({ chars: r.text.length, ids: r.ids })}\n${r.text}`);
       break;
     }

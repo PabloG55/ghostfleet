@@ -429,6 +429,7 @@ is('...and only the one good photo was written', vmBefore + 1, filesUnder(attach
 const know = (h, bin, ...args) => { try { return { code: 0, out: execFileSync('node', [path.join(RT, 'bin', bin), ...args], { env: h.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }) }; }
                                     catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } };
 const bFleet = path.join(B.home, '.claude', 'fleet');
+const kvm = (worker, branch, task) => know(B, 'fleet-know-event.mjs', 'spawn', `fleet=${bFleet}`, 'sock=cf-acme-api', `cwd=${path.join(B.dir, 'acme-api')}`, `worker=${worker}`, `branch=${branch}`, `task=${task}`, 'parent=master');
 fs.writeFileSync(path.join(bFleet, 'cf-toolbox.know'), 'private\n');
 know(B, 'fleet-know-event.mjs', 'spawn', `fleet=${bFleet}`, 'sock=cf-acme-api', `cwd=${path.join(B.dir, 'acme-api')}`, 'worker=api-fix', 'branch=fix/vm-only', 'task=Retry the vm-only webhook backoff', 'parent=master');
 know(B, 'fleet-know-event.mjs', 'spawn', `fleet=${bFleet}`, 'sock=cf-toolbox', `cwd=${path.join(B.dir, 'toolbox')}`, 'worker=docs-pass', 'branch=docs/private-only', 'task=A private toolbox task', 'parent=master');
@@ -448,13 +449,34 @@ is('...and `find` searches the vm\'s raw events too', true, c.code === 0 && /acm
 c = know(A, 'fleet-know.mjs', 'toolbox@vm');
 is('...but holds nothing of the vm\'s private project', true, c.code === 1 && !/private toolbox task/.test(c.out));
 
+// ── what a line SAYS keeps it on the vm, and so does a seal (lib/know-sensitive.mjs) ──
+// acme-api is include on the vm, so its lines cross. A line about a visa is the vm's owner's and
+// nobody else's: it stays, whatever the project's setting. A seal keeps everything, and what was
+// written under one stays kept after it is lifted.
+const served = async () => JSON.stringify(((await signed(vmOnA.out, 'GET', '/api/know/events?after=0')).res.json || {}).events || []);
+kvm('visa-docs', 'fix/vm-visa', 'Renew the visa paperwork before the move');
+let ks = await served();
+is('a sensitive line of an include project is not served to a paired host, the plain one beside it is', 'no yes', `${ks.includes('visa paperwork') ? 'yes' : 'no'} ${ks.includes('vm-only webhook') ? 'yes' : 'no'}`);
+fs.writeFileSync(path.join(bFleet, 'cf-acme-api.know'), 'sealed\n');
+kvm('seal-proj', 'fix/vm-sealed', 'A task written while acme-api was sealed');
+ks = await served();
+is('a sealed project: nothing of it is served, what it wrote before the seal included', 'no no', `${ks.includes('while acme-api was sealed') ? 'yes' : 'no'} ${ks.includes('vm-only webhook') ? 'yes' : 'no'}`);
+fs.rmSync(path.join(bFleet, 'cf-acme-api.know'));
+fs.writeFileSync(path.join(bFleet, 'know.privacy'), 'sealed\n');
+kvm('seal-prof', 'fix/vm-sealed-profile', 'A task written while the profile was sealed');
+ks = await served();
+is('a sealed profile: nothing of it is served, older lines included', 'no no', `${ks.includes('while the profile was sealed') ? 'yes' : 'no'} ${ks.includes('vm-only webhook') ? 'yes' : 'no'}`);
+fs.rmSync(path.join(bFleet, 'know.privacy'));
+ks = await served();
+is('...lifted, the older lines are served again, and what was written under either seal never is', 'yes no no',
+  `${ks.includes('vm-only webhook') ? 'yes' : 'no'} ${ks.includes('while acme-api was sealed') ? 'yes' : 'no'} ${ks.includes('while the profile was sealed') ? 'yes' : 'no'}`);
+
 // ── what a host forgets, the host that fetched it drops ─────────────────────────────
 // The copy the laptop already fetched is the hard half of forget: a tombstone on the vm alone
 // leaves the text on another disk. So it crosses too, over the same signed read, to the file
 // that holds the copy and nowhere else.
 const aPeerLog = path.join(A.home, '.claude', 'fleet', 'know-peers', 'vm.jsonl');
 const peerLogText = () => { try { return fs.readFileSync(aPeerLog, 'utf8'); } catch { return ''; } };
-const kvm = (worker, branch, task) => know(B, 'fleet-know-event.mjs', 'spawn', `fleet=${bFleet}`, 'sock=cf-acme-api', `cwd=${path.join(B.dir, 'acme-api')}`, `worker=${worker}`, `branch=${branch}`, `task=${task}`, 'parent=master');
 kvm('csv-export', 'fix/vm-forget', 'A staging detail the vm will forget');
 kvm('rate-limit', 'fix/vm-stays', 'A sibling task that stays');
 s = await signed(vmOnA.out, 'GET', '/api/know/events?after=0');
@@ -492,7 +514,10 @@ is('the vm\'s tombstone takes the copy the vm sent, and not this machine\'s own 
 const crossing = `gh${'p'}_${'a1B2'.repeat(9)}`;
 kvm('cache-keys', 'fix/vm-token', `Rotate the deploy key ${crossing} tonight`);
 s = await signed(vmOnA.out, 'GET', '/api/know/events?after=0');
-is('a token in a task is replaced before it can cross', 'no yes', `${JSON.stringify(s.res.json || {}).includes(crossing) ? 'yes' : 'no'} ${JSON.stringify(s.res.json || {}).includes('[redacted:github-token]') ? 'yes' : 'no'}`);
+// The line that held one is about a key, read as sensitive by the mark the redaction leaves: so it
+// does not cross either, even replaced.
+is('a token in a task is replaced, and the line about a key does not cross at all', 'no no', `${JSON.stringify(s.res.json || {}).includes(crossing) ? 'yes' : 'no'} ${JSON.stringify(s.res.json || {}).includes('[redacted:github-token]') ? 'yes' : 'no'}`);
+is('...while on the disk that wrote it the line is there, replaced', 'yes', fs.readFileSync(path.join(bFleet, 'know.jsonl'), 'utf8').includes('[redacted:github-token]') ? 'yes' : 'no');
 is('...and is not on the disk of the machine that wrote it', false, fs.readFileSync(path.join(bFleet, 'know.jsonl'), 'utf8').includes(crossing));
 
 // ── a project this machine keeps from paired machines (fleet-project … pair) ────────

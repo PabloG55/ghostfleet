@@ -15285,6 +15285,23 @@ is "...one session of a project"                 "1" "$rc"
 PFP pair --bogus >/dev/null; rc=$?
 is "...and pair with an option it does not take" "1" "$rc"
 is "...none of which wrote anything"             "$before" "$(pls)"
+# The memory's setting takes sealed as well, and get reads it the way lib/know.mjs resolvePrivacy
+# does: a sealed profile is a floor that only the project's own exclude or seal stands beside.
+kget() { grep -cE "^know +$2 \(from $3" <<< "$(PFP get "$1")"; }
+PFP set acme-api know sealed >/dev/null; rc=$?
+is "know sealed: accepted, and written beside the project's other markers" "0 sealed" \
+   "$rc $(cat "$PS/home/.claude/fleet/cf-acme-api.know" 2>/dev/null)"
+is "...and get shows it, from the project"      "1" "$([ "$(kget acme-api sealed project)" -ge 1 ] && echo 1 || echo 0)"
+PFP set acme-api know default >/dev/null
+PFP set billing-svc know exclude >/dev/null
+printf 'sealed\n' > "$PS/home/.claude/fleet/know.privacy"
+is "a sealed profile floors a project with no seal of its own, and an excluded one stays excluded" "1 1" \
+   "$([ "$(kget acme-api sealed 'profile, which is sealed')" -ge 1 ] && echo 1 || echo 0) $([ "$(kget billing-svc exclude project)" -ge 1 ] && echo 1 || echo 0)"
+rm -f "$PS/home/.claude/fleet/know.privacy" "$PS/home/.claude/fleet/cf-billing-svc.know"
+is "...and lifted, include again, from the default" "1" "$([ "$(kget acme-api include default)" -ge 1 ] && echo 1 || echo 0)"
+kout="$(PFP set acme-api know banana)"; rc=$?
+is "...a value it does not take is refused, the refusal names sealed, and nothing is written" "1 1 no" \
+   "$rc $([ "$(grep -c 'include, private, sealed, exclude or default' <<< "$kout")" -ge 1 ] && echo 1 || echo 0) $([ -f "$PS/home/.claude/fleet/cf-acme-api.know" ] && echo yes || echo no)"
 rm -rf "${PS:?}"
 
 # ── 4c4b. the model by KIND of task (lib/model-kind.sh) ──────────────────────
@@ -34706,8 +34723,9 @@ rm -rf "${EM:?}"
 # a brief of a fixed fixture fleet, the same graph whether it is folded in three reads, with
 # a line landing late, or rebuilt (the fold is in TIME order: detached writers finish out of
 # order), and `--at`/`--known-at` before a merge still showing the PR open. `find` reaches a
-# prompt the graph has replaced, a `private` project is marked and never reaches the
-# inferred-fact call (a stub that counts its calls), and the Stop returns while a writer that
+# prompt the graph has replaced, a `private` or `sealed` project and a sensitive line never reach
+# the inferred-fact call (a stub that counts its calls), what a row says and the account it was
+# said in decide which other projects read it (test/helpers/know-check.mjs, "fact privacy"), and the Stop returns while a writer that
 # sleeps 3s is still running. And the groundwork under it: reads stay linear (bounded on CPU and
 # on how they grow, not on a stopwatch a loaded runner would trip), a log past the 512 MB a
 # string can hold is read a line at a time, a token shape never reaches the log, a forgotten
@@ -34813,7 +34831,9 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mk
   ev s1 1000 studio-work personal toolbox "gym workout planner" > "$KP/know-peers/studio-work.jsonl"
   ev c1 1000 laptop class acme-web "fitness class workout homework" > "$SMD/home/.claude-class/fleet/know.jsonl"
   printf '{"self":"laptop","peers":[{"id":"p1","key":"vm","label":"vm","out":"x","in":"x","url":"http://127.0.0.1:9"},{"id":"p2","key":"studio-work","label":"studio · work","out":"x","in":"x","url":"http://127.0.0.1:9"}]}\n' > "$SMD/home/.config/ghostfleet/serve-peers.json"
-  kn() { sem "$ROOT/bin/fleet-know" --no-sync "$@"; }
+  # A session of the personal profile asks: the account is a boundary (docs/MEMORY.md, privacy), so a
+  # shell of the work profile is told nothing of these, by meaning or by words.
+  kn() { sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude-personal" "$ROOT/bin/fleet-know" --no-sync "$@"; }
   K1="$(kn index --json)"
   is "fleet-know index: the first run embeds everything already recorded"  "5 5" "$(jq -r '"\(.events) \(.embedded)"' <<< "$K1")"
   is "...from the personal profile alone, by default"                  "personal" "$(jq -r '.profiles | join(",")' <<< "$K1")"
@@ -34825,8 +34845,23 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mk
   is "rows are find's own, plus a score"                               "$(kn find deploy --json | jq -r '.rows[0] | keys + ["score"] | sort | join(",")')" \
      "$(jq -r '.rows[0] | keys | join(",")' <<< "$KS")"
   is "a [private] event stays private"                                 "private" "$(jq -r '.rows[] | select(.id == "k4") | .mode' <<< "$KS")"
-  is "...and says so in the text"                                      "1" "$(grep -c 'k4$' <<< "$(kn find --semantic gym workout | grep -F '[private]')" || true)"
-  KW="$(sem env CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout --json)"
+  # ...and what it says is plain, so it reads as any other row of its profile, with no mark.
+  KST="$(kn find --semantic gym workout)"
+  is "...and what it says is plain, so the text shows it unmarked"     "1 0" "$(grep -c 'k4$' <<< "$KST" || true) $(grep -c 'k4$' <<< "$(grep -F '[private]' <<< "$KST")" || true)"
+  # Beside it, one that says something sensitive: kept from a session that is not scratch's, by
+  # meaning as by words, and counted under the project that holds it.
+  ev k8 8000 laptop personal scratch "the gym membership fee comes out of my salary" >> "$KP/know.jsonl"
+  KH="$(kn find --semantic gym workout --json)"
+  is "a sensitive event is not a row of another session's answer, only a count of whose it is" "0 1" \
+     "$(jq -r '[.rows[] | select(.id == "k8")] | length' <<< "$KH") $(jq -r '.withheld.scratch // 0' <<< "$KH")"
+  is "...and the text says whose lead to ask, and nothing of what it says" "1 0" \
+     "$(grep -c '^1 private row in scratch — ask its lead$' <<< "$(kn find --semantic gym workout)" || true) $(grep -c 'salary' <<< "$(kn find --semantic gym workout)" || true)"
+  # Another profile is searched only when it shares with this one: the switch says what is
+  # indexed, the share says who may read it (fleet-know privacy --profile class share-with personal).
+  KX="$(sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude-personal" CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout --json)"
+  is "a profile the switch names is not read from another until it shares with it" "0" "$(jq -r '[.rows[] | select(.id == "c1")] | length' <<< "$KX")"
+  printf 'personal\n' > "$SMD/home/.claude-class/fleet/know.share"
+  KW="$(sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude-personal" CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout --json)"
   is "work, listed in the switch, is refused and said to be"           "personal,class|work" "$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.refused | join(","))"' <<< "$KW")"
   is "...the work profile's log is not read, whatever a line claims"   "0" "$(jq -r '[.rows[] | select(.id == "w1")] | length' <<< "$KW")"
   is "...a paired machine's work fleet is not read"                    "0" "$(jq -r '[.rows[] | select(.id == "v1")] | length' <<< "$KW")"

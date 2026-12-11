@@ -34,7 +34,7 @@ function base() {
   const e = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^(CLAUDE_FLEET_|GHOSTFLEET_)/.test(k) && k !== 'CLAUDE_FLEET_EXPERIMENTAL_DIR') continue;
-    if (['CLAUDE_CONFIG_DIR', 'CLAUDE_JOB_DIR', 'TMUX', 'TMUX_PANE'].includes(k)) continue;
+    if (['CLAUDE_CONFIG_DIR', 'CLAUDE_JOB_DIR', 'TMUX', 'TMUX_PANE', 'CLAUDECODE'].includes(k)) continue;
     e[k] = v;
   }
   e.CLAUDE_FLEET_KNOW_MACHINE = 'laptop';
@@ -43,7 +43,10 @@ function base() {
 const run = (cmd, args, { home, env = {}, cwd, input } = {}) =>
   spawnSync(cmd, args, { cwd, input, encoding: 'utf8', timeout: 30000, env: { ...base(), HOME: home, ...env } });
 const lines = (f) => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
-const section = async (name, fn) => { try { await fn(); } catch (e) { row(`${name}: ran to the end`, 'yes', `threw: ${e && e.message}`); } };
+// KNOW_CHECK_ONLY=<regex> runs only the sections whose names match: for watching one row go red
+// without the whole file. The suite never sets it, and a row outside any section still runs.
+const ONLY = process.env.KNOW_CHECK_ONLY ? new RegExp(process.env.KNOW_CHECK_ONLY) : null;
+const section = async (name, fn) => { if (ONLY && !ONLY.test(name)) return; try { await fn(); } catch (e) { row(`${name}: ran to the end`, 'yes', `threw: ${e && e.message}`); } };
 
 // ══ the reader, on the fixture fleet ══════════════════════════════════════════
 const FX = path.join(DIR, 'fx');
@@ -56,13 +59,18 @@ const m = (n) => T0 + n * 60_000;
 const iso = (t) => new Date(t).toISOString();
 const know = (args, { now = m(120), env = {} } = {}) => run('node', [KNOW, ...args], { home: FX, env: { CLAUDE_FLEET_NOW_MS: String(now), ...env } });
 const knowJ = (args, o) => { const r = know([...args, '--json'], o); try { return JSON.parse(r.stdout); } catch { return {}; } };
+// WHO READS decides what an answer holds (lib/know.mjs reach): acme-api's own lead, a session of
+// the personal profile, or, with neither, a shell of the work profile that is no project's.
+const API_LEAD = { CLAUDE_FLEET_SOCK: 'cf-acme-api', CLAUDE_FLEET_SLOT: 'master' };
+const ON_PERSONAL = { CLAUDE_CONFIG_DIR: path.join(FX, '.claude-personal') };
 process.env.HOME = FX;                         // for the in-process reads of lib/know.mjs below
+delete process.env.GHOSTFLEET_SENSITIVE_FILE;  // the shipped words only: this machine's own stay out
 process.env.CLAUDE_FLEET_KNOW_MACHINE = 'laptop';
 const K = await import(path.join(ROOT, 'lib', 'know.mjs'));
 const KR = await import(path.join(ROOT, 'lib', 'know-recall.mjs'));
 
 await section('brief', () => {
-  const r = know(['acme-api']);
+  const r = know(['acme-api'], { env: API_LEAD });
   const b = r.stdout;
   row('brief: answers', '0', r.status);
   row('brief: says what the project is', 'yes', yes(/what it is +The public REST API behind acme-web/.test(b)));
@@ -81,24 +89,42 @@ await section('brief', () => {
   // DECAY: closed eleven days before the instant asked about — counted, never listed
   row('...an old closed request is counted, not listed', 'counted, listed 0',
     `${/^EARLIER +1 closed request since/m.test(b) ? 'counted' : 'not counted'}, listed ${(b.match(/Rotate the staging/g) || []).length}`);
+  // That request is about a password, so it is acme-api's to read: from a shell that is no
+  // project's it is neither counted nor listed, and only the project that holds it is named.
+  const bo = know(['acme-api']).stdout;
+  row('...and read from outside acme-api it is neither counted nor listed: only who holds it', 'no 0 yes',
+    `${yes(/^EARLIER/m.test(bo))} ${(bo.match(/Rotate the staging/g) || []).length} ${yes(/^1 private row in acme-api — ask its lead$/m.test(bo))}`);
+  // THE SAME BYTES where nothing is sensitive: the briefing of every project of the fixture, as
+  // 240fc713 printed it before what a row says was read at all.
+  const BRIEF_PINNED = { 'cf-acme-api': '8a3d33136e85 804', 'cf-acme-web': 'e6bf25aa1d98 286', 'cf-billing-svc': 'aff161373217 289', '': 'd46e433ef411 294' };
+  const bcode = `import crypto from 'node:crypto'; const B = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-brief.mjs'))});
+    const out = {}; for (const sock of ${JSON.stringify(Object.keys(BRIEF_PINNED))}) { const r = B.compose({ fleetDir: ${JSON.stringify(WORK)}, sock, source: 'startup', now: ${m(120)}, env: { ...process.env, CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_SLOT: 'master' }, agent: 'claude' });
+      out[sock] = crypto.createHash('sha256').update(r.text + '\\x1f' + (r.ids || []).join(',')).digest('hex').slice(0, 12) + ' ' + r.text.length; }
+    process.stdout.write(JSON.stringify(out));`;
+  const bgot = (() => { try { return JSON.parse(run('node', ['--input-type=module', '-e', bcode], { home: FX }).stdout); } catch { return {}; } })();
+  for (const [sock, want] of Object.entries(BRIEF_PINNED)) row(`...the briefing unchanged to the byte where nothing is sensitive: ${sock || 'no project'}`, want, bgot[sock] || 'none');
   row('...on one page', 'yes', yes(b.split('\n').length <= 40));
   const j = knowJ(['acme-api']);
   row('...and as JSON, the same project', 'acme-api laptop work', `${j.project} ${j.machine} ${j.profile}`);
   row('...whose branch carries its PR, not the graph node behind it', '1184 no-history',
     `${j.branches && j.branches[0] && j.branches[0].pr && j.branches[0].pr.number} ${JSON.stringify(j.branches || []).includes('"h":') ? 'history' : 'no-history'}`);
   row('an excluded project has no brief', '1', know(['toolbox']).status);
-  const s = know(['scratch']);
-  row('a private project still has one, for this machine', '0', s.status);
-  row('...marked private', 'yes', yes(/private/.test(s.stdout.split('\n')[0])));
-  row('...and its JSON tells a lead not to pass it on', 'yes', yes(/do not paste them into a prompt/.test(knowJ(['scratch']).note || '')));
+  // scratch is private, on the personal profile: its plain rows reach every project of THAT
+  // profile, unmarked, and nothing of it reaches the work profile, which is another account.
+  const s = know(['scratch']), sp = know(['scratch'], { env: ON_PERSONAL });
+  row('a private project of another profile has no brief here; from its own profile it has one', '1 0', `${s.status} ${sp.status}`);
+  row('...and its plain rows carry no mark, nor its JSON a warning', 'no no',
+    `${yes(/private/.test(sp.stdout))} ${yes(!!knowJ(['scratch'], { env: ON_PERSONAL }).note)}`);
   const w = know(['waiting']).stdout;
   row('waiting: the need-you, the PR on review and the waiting request', 'yes yes yes',
     `${yes(/master needs you/.test(w))} ${yes(/PR #1184/.test(w))} ${yes(/Which plan tier/.test(w))}`);
   row('...and nothing that is not waiting', 'no', yes(/#1170/.test(w)));
   row('...nor what master owes the lead', 'no', yes(/Move acme-web to the v2 export/.test(w)));
-  const o = know([]).stdout;
-  row('the overview lists what is recorded, private marked, excluded absent', 'yes yes no',
-    `${yes(/acme-api/.test(o) && /acme-web/.test(o))} ${yes(/scratch.*private/.test(o))} ${yes(/toolbox/.test(o))}`);
+  const o = know([]).stdout, op = know([], { env: ON_PERSONAL }).stdout;
+  row('the overview lists this profile\'s projects; excluded absent, another profile\'s absent', 'yes no no',
+    `${yes(/acme-api/.test(o) && /acme-web/.test(o))} ${yes(/toolbox/.test(o))} ${yes(/scratch/.test(o))}`);
+  row('...and from that profile its private project is listed, unmarked, and nothing of this one', 'yes no no',
+    `${yes(/^scratch /m.test(op))} ${yes(/private/.test(op))} ${yes(/acme-api/.test(op))}`);
 });
 
 await section('--at', () => {
@@ -137,7 +163,10 @@ await section('find', () => {
   row('find reaches what only the raw log holds', 'yes', yes(/nightly invoice replay/.test(f)));
   row('...which the graph does not hold', 'no', yes(fs.readFileSync(path.join(WORK, K.SNAP), 'utf8').includes('invoice replay')));
   row('...a word nobody wrote finds nothing', '0', (knowJ(['find', 'zebra-quartz']).rows || ['?']).length);
-  row('...and private text it finds is marked', 'yes', yes(/private/.test(know(['find', 'streaming', 'parser']).stdout)));
+  // find's no-match line repeats the query, so these match words the query does not hold.
+  const fsp = know(['find', 'streaming', 'parser'], { env: ON_PERSONAL }).stdout, fsw = know(['find', 'streaming', 'parser']).stdout;
+  row('...a private project\'s plain text is found from its own profile, unmarked, and from no other', 'yes no no',
+    `${yes(/sample file/.test(fsp))} ${yes(/private/.test(fsp))} ${yes(/sample file/.test(fsw))}`);
   row('...while an excluded project\'s text is not found at all', '0', (knowJ(['find', 'toolbox', 'prompt']).rows || ['?']).length);
 });
 
@@ -187,14 +216,20 @@ await section('privacy', async () => {
   const w = lines(path.join(WORK, K.LOG)), p = lines(path.join(PERSONAL, K.LOG));
   row('exclude: toolbox wrote nothing', '0', w.filter(e => e.project === 'toolbox').length);
   row('...while acme-api beside it did', 'yes', yes(w.filter(e => e.project === 'acme-api').length > 10));
-  row('private: scratch is recorded, every event marked', '2 private', `${p.length} ${[...new Set(p.map(e => e.priv))].join(',')}`);
+  // Its own events: what a read of the profile logs (know.read) is no project's.
+  const ps = p.filter(e => e.project === 'scratch');
+  row('private: scratch is recorded, every event marked', '2 private', `${ps.length} ${[...new Set(ps.map(e => e.priv))].join(',')}`);
   const n0 = lines(path.join(WORK, K.LOG)).length;
   const spawnTb = () => run(WRITER, ['spawn', `fleet=${WORK}`, 'sock=cf-toolbox', 'worker=tb-1', 'branch=feat/tb'], { home: FX });
   spawnTb();
   row('the writer refuses an excluded project at the command line too', '0', lines(path.join(WORK, K.LOG)).length - n0);
-  know(['privacy', 'toolbox', 'include']);
+  // Opening it lets more out, which a worker may not do; closing it again anyone may.
+  const tbMode = () => { try { return fs.readFileSync(path.join(WORK, 'cf-toolbox.know'), 'utf8').trim(); } catch { return 'none'; } };
+  row('a worker cannot open an excluded project', '1 exclude', `${know(['privacy', 'toolbox', 'include'], { env: { CLAUDE_FLEET_SLOT: 'api-fix' } }).status} ${tbMode()}`);
+  row('...a lead can', '0 include', `${know(['privacy', 'toolbox', 'include'], { env: { CLAUDE_FLEET_SLOT: 'master' } }).status} ${tbMode()}`);
   spawnTb();
   row('...and records it once it is include', '1', lines(path.join(WORK, K.LOG)).length - n0);
+  row('...and a worker may close it again', '0 private', `${know(['privacy', 'toolbox', 'private'], { env: { CLAUDE_FLEET_SLOT: 'api-fix' } }).status} ${tbMode()}`);
   know(['privacy', 'toolbox', 'exclude']);
   row('...and back to exclude, its events leave every answer', '1', know(['toolbox']).status);
   // the gate the mod asks before it calls a model, answered by the writer's own code
@@ -208,10 +243,15 @@ await section('privacy', async () => {
   const { inferFacts } = await import(path.join(ROOT, 'mods', 'ghostfleet', 'hooks', 'know-shape.js'));
   let calls = 0;
   const call = async () => { calls++; return { isAnswered: true, text: '[{"text":"Quote every field that holds a comma"}]' }; };
-  const cases = [[true, 'include', 1], [true, 'private', 0], [true, 'exclude', 0], [true, '', 0], [false, 'include', 0]];
+  const cases = [[true, 'include', 1], [true, 'private', 0], [true, 'sealed', 0], [true, 'exclude', 0], [true, '', 0], [false, 'include', 0]];
   const got = [];
   for (const [enabled, mode] of cases) { calls = 0; await inferFacts({ enabled, mode, turn: 'We settled on quoting.', call }); got.push(calls); }
-  row('the inferred pass calls the model for include+on only (include, private, exclude, unknown, off)', cases.map(c => c[2]).join(' '), got.join(' '));
+  row('the inferred pass calls the model for include+on only (include, private, sealed, exclude, unknown, off)', cases.map(c => c[2]).join(' '), got.join(' '));
+  // ...and a turn that says something sensitive is private for that pass, in an include project too:
+  // the gate reads the turn the mod hands it on stdin, and a plain turn keeps the project's own mode.
+  const asksTurn = (said) => String(run(WRITER, ['privacy', 'session=s-master', `fleet=${WORK}`, 'turn=stdin'], { home: FX, input: said }).stdout).trim();
+  row('the gate reads the turn: a plain one is include, one about a visa or a salary is private', 'include private private',
+    `${asksTurn('We settled on quoting every field.')} ${asksTurn('The visa renewal is due before the trip.')} ${asksTurn('Mi sueldo de este mes llega tarde.')}`);
   // and a fact handed to the writer for a project that is not include is refused there too
   const facts = JSON.stringify([{ text: 'Use a ring buffer for the chunks', why: 'bounded memory' }]);
   const p0 = lines(path.join(PERSONAL, K.LOG)).length, w0 = lines(path.join(WORK, K.LOG)).length;
@@ -221,6 +261,11 @@ await section('privacy', async () => {
   row('the writer refuses an inferred fact for a private project, records one for include', '0 1',
     `${lines(path.join(PERSONAL, K.LOG)).length - p0} ${lines(path.join(WORK, K.LOG)).length - w0}`);
   row('...marked inferred and linked to its turn', 'decision true t-api', `${last.kind} ${last.f && last.f.inferred} ${last.f && last.f.turn}`);
+  // A fact a model inferred that says something sensitive is not written, in an include project too.
+  const w1 = lines(path.join(WORK, K.LOG)).length;
+  run(WRITER, ['infer', 'session=s-master', `fleet=${WORK}`, 'turn=t-sens'], { home: FX, input: JSON.stringify([{ text: 'Keep the salary statements in the shared folder', why: 'for the accountant' }]) });
+  run(WRITER, ['infer', 'session=s-master', `fleet=${WORK}`, 'turn=t-sens2'], { home: FX, input: JSON.stringify([{ text: 'Parse the export in chunks', why: 'the green card file is large' }]) });
+  row('...and refuses an inferred fact whose text or why is sensitive, for include too', '0', lines(path.join(WORK, K.LOG)).length - w1);
 });
 
 // ══ the writers, each from its own path, in a second HOME with a real repo ═══════════
@@ -1369,7 +1414,9 @@ await section('rules across profiles', () => {
   const onlyAll = /Personal says this everywhere/, onlyProfile = /Personal says this for itself/, onlyProject = /Personal says this about billing/;
   const worksees = () => ruleList(X, 'acme-api');
   row('no rule crosses profiles by default', 'no no no', `${yes(onlyAll.test(worksees()))} ${yes(onlyProfile.test(worksees()))} ${yes(onlyProject.test(worksees()))}`);
-  row('...and each still has its own', 'yes yes', `${yes(/A rule of the work profile/.test(worksees()))} ${yes(onlyAll.test(ruleList(X, 'billing-svc')))}`);
+  // billing-svc is the personal profile's, and the account is a boundary: it is read from there.
+  const personalsees = () => kh(X, ['rule', 'list', 'billing-svc'], onPersonal).stdout;
+  row('...and each still has its own', 'yes yes', `${yes(/A rule of the work profile/.test(worksees()))} ${yes(onlyAll.test(personalsees()))}`);
   row('a worker cannot opt a profile in', '1 no', `${kh(X, ['rule', 'share-from', 'personal'], WORKER).status} ${yes(onlyAll.test(worksees()))}`);
   K.record('rule.share', { from: 'personal' }, { fleetDir: X.fl, project: K.NO_PROJECT, t: Date.now(), src: WORKER_SRC });
   row('...and a line that claims it changes nothing', 'no', yes(onlyAll.test(worksees())));
@@ -1380,12 +1427,12 @@ await section('rules across profiles', () => {
   row('...recorded in the receiving profile\'s log, not the giver\'s', '1 0', `${ofKind(X, 'rule.share').filter(e => e.src.slot === 'master').length} ${lines(X.plog).length - pl0}`);
   row('...an `all` rule crosses, and says where from', 'yes yes', `${yes(onlyAll.test(worksees()))} ${yes(/from personal/.test(worksees()))}`);
   row('...`profile` and `project:` do not', 'no no', `${yes(onlyProfile.test(worksees()))} ${yes(onlyProject.test(worksees()))}`);
-  row('...and it goes one way', 'no', yes(/A rule of the work profile/.test(ruleList(X, 'billing-svc'))));
+  row('...and it goes one way', 'yes no', `${yes(onlyAll.test(personalsees()))} ${yes(/A rule of the work profile/.test(personalsees()))}`);
   const overThere = idOf(ruleAdd(X, 'A proposal over in personal', ['--scope', 'all'], { ...WORKER, CLAUDE_CONFIG_DIR: path.join(X.h, '.claude-personal') }));
   const theirs = idOf(ruleAdd(X, 'Read here, closed only there', ['--scope', 'all'], onPersonal));
   row('...and a lead here can neither accept nor close what it reads from there', '1 1 yes', `${kh(X, ['rule', 'accept', overThere], LEAD).status} ${kh(X, ['rule', 'close', theirs], LEAD).status} ${yes(/Read here, closed only there/.test(worksees()))}`);
   row('...while a lead there can', '0', kh(X, ['rule', 'close', theirs], onPersonal).status);
-  row('...and another profile\'s proposal is that profile\'s to accept', 'no yes', `${yes(/A proposal over in personal/.test(worksees()))} ${yes(/A proposal over in personal/.test(ruleList(X, 'billing-svc')))}`);
+  row('...and another profile\'s proposal is that profile\'s to accept', 'no yes', `${yes(/A proposal over in personal/.test(worksees()))} ${yes(/A proposal over in personal/.test(personalsees()))}`);
   const b4 = Date.now(); sleep(3);
   kh(X, ['rule', 'share-from', 'personal', '--off'], LEAD);
   row('revoked: it stops crossing', 'no', yes(onlyAll.test(worksees())));
@@ -1677,7 +1724,8 @@ await section('the briefing', () => {
   fs.writeFileSync(path.join(B.fl, 'cf-acme-api.know'), 'exclude\n');
   row('an excluded project is not briefed', 'empty', B.start('resume').stdout === '' ? 'empty' : 'printed');
   fs.writeFileSync(path.join(B.fl, 'cf-acme-api.know'), 'private\n');
-  row('a private one is, and carries the warning', 'yes', yes(/\[private\]/.test(B.ctxOf(B.start('resume')))));
+  const pv = B.ctxOf(B.start('resume'));
+  row('a private one is briefed, and a plain row of it carries no mark', 'yes no', `${yes(/The lead decided on the v2 export/.test(pv))} ${yes(/\[private\]/.test(pv))}`);
   fs.rmSync(path.join(B.fl, 'cf-acme-api.know'));
 
   // A project with nothing, and a project nobody registered.
@@ -2531,7 +2579,9 @@ await section('history', () => {
     return kh(H, ['history', 'acme-web']).stdout.split('\n').filter(l => /Commit number 259$/.test(l)).length === 1;
   })()));
   // PRIVACY, ON THE FIXTURE'S OWN PROJECTS
-  row('a private project says so', 'yes', yes(new RegExp(K.PRIV_NOTE.slice(0, 30).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(know(['history', 'scratch']).stdout)));
+  const hsp = know(['history', 'scratch'], { env: ON_PERSONAL });
+  row('a private project of another profile has no history here; from its own it has, plain and unwarned', '1 0 yes no',
+    `${know(['history', 'scratch']).status} ${hsp.status} ${yes(/Parse in chunks of 64 KiB/.test(hsp.stdout))} ${yes(hsp.stdout.includes(K.PRIV_NOTE.slice(0, 30)))}`);
   row('...an excluded one is not there', '1', know(['history', 'toolbox']).status);
   // Excluded after it recorded: the lines stay in the log, and no answer shows them.
   K.record('decision', { text: 'A launch nobody should read about', source: 'stated' }, { fleetDir: X.fl, project: 'acme-web', sock: 'cf-acme-web', t: BF_T, src: LEAD_SRC });
@@ -2780,7 +2830,7 @@ await section('recall and privacy', () => {
   const shared = K.record('decision', { text: 'acme-web shows the 80 renewals on the billing page', source: 'stated' }, { fleetDir: B.fl, project: 'acme-web', sock: 'cf-acme-web', t: t0 + 1, rec: t0 + 1, src: OWNER_SRC });
   const ASK = 'What happens to the 80 renewals and the billing report?';
   const cl = recallOf(B, ups(B, ASK));
-  row('recall: a private project\'s memory reaches a Claude lead, marked, with the note', 'yes yes yes',
+  row('recall: a private project\'s plain memory reaches a Claude lead, unmarked and with no note', 'yes no no',
     `${yes(cl.includes(priv.id))} ${yes(new RegExp(`${priv.id} .*\\[private\\]$`, 'm').test(cl))} ${yes(cl.includes(K.PRIV_NOTE))}`);
   const cx = ups(B, ASK, { CLAUDE_FLEET_EVENT_AGENT: 'codex' });
   const cxr = recallOf(B, cx);
@@ -2913,33 +2963,36 @@ await section('recall: closes, own project, one voice each, newer first', () => 
 // chatter, diversity and age were weighed. A change that moves one of these is a change to recall
 // itself, and the digest to pin is the one this row prints.
 await section('recall: unchanged where nothing applies', () => {
-  const X = newHome('recall-same');
-  fs.writeFileSync(path.join(X.fl, 'cf-billing-svc.know'), 'private\n');
   const TG = Date.UTC(2026, 9, 1, 12), NOW = TG + 3 * DAYMS;
-  const on = (t, src = OWNER_SRC, project = 'acme-api') => ({ fleetDir: X.fl, project, sock: `cf-${project}`, t, rec: t, src });
-  K.record('session.start', { branch: 'main' }, on(TG - 100e3, { via: 'hook', session: 's-acme-api', slot: 'master' }));
-  for (let i = 0; i < 40; i++) K.record('turn.end', { status: 'done', said: `Ran the suite on branch fix/n${i}: green, ${i % 7} files touched` }, on(TG - i * 1000, { via: 'hook', session: `s-n${i}`, slot: `api-n${i % 5}` }));
-  const d = (text, t, src = OWNER_SRC, extra = {}, project) => K.record('decision', { text, source: 'stated', ...extra }, on(t, src, project));
-  d('Re-read all 80 renewals one by one: the billing report needs per-account values, so the batch is not cancelled', TG);
-  d('The CSV export keeps its column order', TG + 1, LEAD_SRC);
-  d('The invoice archive holds seven years of PDFs, for the tax audit', TG + 2);
-  d('The closing report of each replacement task stays in the audit binder', TG + 3);
-  const d1 = d('Hibernation parks idle sessions after ten minutes', TG + 10);
-  d('Hibernation parks idle sessions after an hour', TG + 20, OWNER_SRC, { supersedes: d1.id });
-  const ru1 = K.record('rule', { text: 'Workers never push the staging branch directly', scope: 'profile' }, on(TG + 30));
-  K.record('rule', { text: 'Workers push the staging branch only through a pull request', scope: 'profile', supersedes: ru1.id }, on(TG + 40));
-  const ru3 = K.record('rule', { text: 'Every deploy log is kept for a fortnight', scope: 'profile' }, on(TG + 50));
-  K.record('rule.close', { target: ru3.id, reason: 'no longer needed' }, on(TG + 60));
-  K.record('fact', { key: 'release.freeze', value: 'Friday afternoon freeze window' }, on(TG + 70, LEAD_SRC));
-  K.record('fact', { key: 'release.freeze', value: 'Monday morning freeze window' }, on(TG + 80, LEAD_SRC));
-  K.record('fact', { key: 'canary.rollout', value: 'Canary rollout runs on the staging cluster' }, on(TG + 90, LEAD_SRC));
-  K.record('fact', { key: 'canary.rollout', off: true }, on(TG + 100, LEAD_SRC));
-  d('The browser extension is broken on the old build, so memory use stays flat', TG + 110);
-  d('The opencode adapter reads one memory file per session', TG + 111);
-  d('A broken build of opencode left the memory limit unset', TG + 112);
-  d('The memory fixes merged last week stay in the release', TG + 113);
-  d('The 80 renewals are re-read for the billing report', TG + 120, OWNER_SRC, {}, 'billing-svc');
-  d('acme-web shows the 80 renewals on the billing page', TG + 121, OWNER_SRC, {}, 'acme-web');
+  // The same log twice: billing-svc private from the start, then include from the start. A marker
+  // removed afterwards would prove nothing, because what was written under it stays private.
+  const build = (X, billingPrivate) => {
+    if (billingPrivate) fs.writeFileSync(path.join(X.fl, 'cf-billing-svc.know'), 'private\n');
+    const on = (t, src = OWNER_SRC, project = 'acme-api') => ({ fleetDir: X.fl, project, sock: `cf-${project}`, t, rec: t, src });
+    K.record('session.start', { branch: 'main' }, on(TG - 100e3, { via: 'hook', session: 's-acme-api', slot: 'master' }));
+    for (let i = 0; i < 40; i++) K.record('turn.end', { status: 'done', said: `Ran the suite on branch fix/n${i}: green, ${i % 7} files touched` }, on(TG - i * 1000, { via: 'hook', session: `s-n${i}`, slot: `api-n${i % 5}` }));
+    const d = (text, t, src = OWNER_SRC, extra = {}, project) => K.record('decision', { text, source: 'stated', ...extra }, on(t, src, project));
+    d('Re-read all 80 renewals one by one: the billing report needs per-account values, so the batch is not cancelled', TG);
+    d('The CSV export keeps its column order', TG + 1, LEAD_SRC);
+    d('The invoice archive holds seven years of PDFs, for the tax audit', TG + 2);
+    d('The closing report of each replacement task stays in the audit binder', TG + 3);
+    const d1 = d('Hibernation parks idle sessions after ten minutes', TG + 10);
+    d('Hibernation parks idle sessions after an hour', TG + 20, OWNER_SRC, { supersedes: d1.id });
+    const ru1 = K.record('rule', { text: 'Workers never push the staging branch directly', scope: 'profile' }, on(TG + 30));
+    K.record('rule', { text: 'Workers push the staging branch only through a pull request', scope: 'profile', supersedes: ru1.id }, on(TG + 40));
+    const ru3 = K.record('rule', { text: 'Every deploy log is kept for a fortnight', scope: 'profile' }, on(TG + 50));
+    K.record('rule.close', { target: ru3.id, reason: 'no longer needed' }, on(TG + 60));
+    K.record('fact', { key: 'release.freeze', value: 'Friday afternoon freeze window' }, on(TG + 70, LEAD_SRC));
+    K.record('fact', { key: 'release.freeze', value: 'Monday morning freeze window' }, on(TG + 80, LEAD_SRC));
+    K.record('fact', { key: 'canary.rollout', value: 'Canary rollout runs on the staging cluster' }, on(TG + 90, LEAD_SRC));
+    K.record('fact', { key: 'canary.rollout', off: true }, on(TG + 100, LEAD_SRC));
+    d('The browser extension is broken on the old build, so memory use stays flat', TG + 110);
+    d('The opencode adapter reads one memory file per session', TG + 111);
+    d('A broken build of opencode left the memory limit unset', TG + 112);
+    d('The memory fixes merged last week stay in the release', TG + 113);
+    d('The 80 renewals are re-read for the billing report', TG + 120, OWNER_SRC, {}, 'billing-svc');
+    d('acme-web shows the 80 renewals on the billing page', TG + 121, OWNER_SRC, {}, 'acme-web');
+  };
   const PROMPTS = [
     ['Should we cancel the 80 renewals? It looks like a lot of work'],
     ['[telegram] Should we cancel the 80 renewals? It looks like a lot of work'],
@@ -2956,15 +3009,25 @@ await section('recall: unchanged where nothing applies', () => {
     ['Rename the logo colour to teal'],
     ['Run the suite on the branch again'],
   ];
-  const code = `import crypto from 'node:crypto'; const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))});
+  const recallAll = (X) => {
+    const code = `import crypto from 'node:crypto'; const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))});
     const out = ${JSON.stringify(PROMPTS)}.map(([p, agent]) => { const o = R.recall({ prompt: p, fleetDir: ${JSON.stringify(X.fl)}, sock: 'cf-acme-api', session: 's-lead', agent: agent || 'claude', now: ${NOW} });
       return { d: crypto.createHash('sha256').update(o.text + '\\x1f' + o.ids.join(',')).digest('hex').slice(0, 12), n: o.ids.length }; });
     process.stdout.write(JSON.stringify(out));`;
-  const got = (() => { try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: X.h }).stdout); } catch { return []; } })();
-  // Pinned from the recall as it was before this change (7306edaa), on this fixture.
+    try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: X.h }).stdout); } catch { return []; }
+  };
+  const X = newHome('recall-same');
+  build(X, true);
+  const got = recallAll(X);
+  // Pinned on this fixture, where billing-svc is private. Against what 240fc713 printed on it, three
+  // moved and by one thing only: billing-svc's plain line now reads unmarked, with no warning under
+  // it, the line otherwise the same (the codex prompt is unchanged: a private project gives another
+  // vendor nothing, then and now). The pass below builds the same log with billing-svc include from
+  // the start, and is held to what 240fc713 printed on THAT log, all fourteen: where nothing is
+  // private or sensitive, reading what a row says changed no byte.
   const PINNED = [
-    'f7fe254b1c75 3',
-    'f7fe254b1c75 3',
+    'bd83c9c0e97d 3',
+    'bd83c9c0e97d 3',
     '801c388fd0bc 1',
     'f5013ddc75df 1',
     'b9304f714297 1',
@@ -2972,7 +3035,7 @@ await section('recall: unchanged where nothing applies', () => {
     '9bbbc8d49b79 1',
     'ffe679bb831c 0',
     'd94912b6879b 1',
-    'b1be631888a5 3',
+    '1b10f75c1963 3',
     'bb4b6777ab70 2',
     '801c388fd0bc 1',
     'ffe679bb831c 0',
@@ -2980,6 +3043,333 @@ await section('recall: unchanged where nothing applies', () => {
   ];
   row('recall: the fixed prompts recall something, and not everything', 'yes', yes(got.length === PROMPTS.length && got.filter(g => g.n).length >= 8 && got.some(g => !g.n)));
   PROMPTS.forEach(([p, agent], i) => row(`...unchanged to the byte: "${p.slice(0, 48)}"${agent ? ` (${agent})` : ''}`, PINNED[i] || 'unpinned', got[i] ? `${got[i].d} ${got[i].n}` : 'none'));
+  const XI = newHome('recall-same-include');
+  build(XI, false);
+  const gotInc = recallAll(XI);
+  const PINNED_INCLUDE = [
+    '2778ba66cde8 3', '2778ba66cde8 3', '801c388fd0bc 1', 'f5013ddc75df 1', 'b9304f714297 1', 'ffe679bb831c 0', '9bbbc8d49b79 1',
+    'ffe679bb831c 0', 'd94912b6879b 1', '1070ec315aa6 3', '1070ec315aa6 3', '801c388fd0bc 1', 'ffe679bb831c 0', 'ffe679bb831c 0',
+  ];
+  PROMPTS.forEach(([p, agent], i) => row(`...all include, as 240fc713 printed it: "${p.slice(0, 48)}"${agent ? ` (${agent})` : ''}`, PINNED_INCLUDE[i] || 'unpinned', gotInc[i] ? `${gotInc[i].d} ${gotInc[i].n}` : 'none'));
+});
+
+// ══ the classifier itself (lib/know-sensitive.mjs) ════════════════════════════════════════════
+// Each category in both languages, beside the developer's words that look like them and are not;
+// and the owner's own list, which is a file outside the repo: read when it is there, ignored when it
+// does not parse, and picked up by the next read after an edit. Run in children with a scratch HOME,
+// so this machine's own file is never what answers.
+await section('what a row says', async () => {
+  const X = newHome('classify');
+  const own = path.join(X.h, 'own-words.json');
+  const cls = (texts, file) => {
+    const code = `const S = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-sensitive.mjs'))}); process.stdout.write(JSON.stringify(${JSON.stringify(texts)}.map(t => typeof t === 'string' ? S.categoryOfText(t) : S.category(t)).map(c => c || 'plain').join(' ')));`;
+    try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: X.h, env: file ? { GHOSTFLEET_SENSITIVE_FILE: file } : {} }).stdout); } catch { return 'error'; }
+  };
+  row('each of the six, in English', 'immigration money health identity job keys', cls([
+    'The visa interview is next week', 'My salary arrives on Friday', 'I have a doctor appointment at noon',
+    'Scan the passport for the form', 'My boss moved the review to Monday', 'The password for the router changed']));
+  row('...and in Spanish, accents or none', 'immigration money health identity job keys', cls([
+    'La cita consular es el viernes', 'Mi sueldo de este mes', 'Mañana tengo cita médica',
+    'Saqué la cédula nueva', 'Mi jefe pidió el informe', 'Cambié la contrasena del correo']));
+  row('...a plural, a prefix, and the mark a redacted key leaves', 'immigration health keys', cls([
+    'Two visas expired', 'The therapist called back', 'Rotate [redacted:github-token] tonight']));
+  row('what a coding fleet says all day is plain, in both languages', 'plain plain plain plain plain plain plain plain plain plain plain plain', cls([
+    'Count the tokens of each model call', 'The quarterly plan costs 40 dollars per seat', 'The hook fired twice',
+    'Fix the tech debt in the parser', 'The HTTP client retries on a 503', 'Reproduce the symptom before you diagnose it',
+    'La migración de la base de datos corre esta noche', 'La deuda técnica del parser sigue ahí',
+    'Apliqué la migración en producción', 'Esta fase no tiene migración', 'La migración 20261115 agrega una columna',
+    'Quedan 80 centavos de saldo en la API']));
+  row('...while the same words about the owner are not: a crossing at a border, his own balance', 'immigration immigration money money', cls([
+    'Mi mamá pasa migración en el aeropuerto', 'El agente de migración lo investiga', 'Mi saldo bajó este mes',
+    'El saldo de mi cuenta no cuadra']));
+  row('a branch is not read, only what somebody said', 'plain immigration', cls([
+    { kind: 'spawn', f: { branch: 'fix/visa-form', task: 'Fix the form layout' } },
+    { kind: 'spawn', f: { branch: 'fix/form', task: 'Fix the visa form layout' } }]));
+  row('the owner\'s own words: a word the repo does not ship is plain until the local file lists it', 'plain job',
+    `${cls(['Lunch with the zephyrine team'])} ${(fs.writeFileSync(own, JSON.stringify({ job: ['zephyrine'] })), cls(['Lunch with the zephyrine team'], own))}`);
+  row('...a key it does not know is ignored', 'plain', (fs.writeFileSync(own, JSON.stringify({ nonsense: ['zephyrine'] })), cls(['Lunch with the zephyrine team'], own)));
+  row('...a file that does not parse is no file, and the shipped words still apply', 'plain immigration',
+    (fs.writeFileSync(own, '{ "job": ["zephyrine"'), cls(['Lunch with the zephyrine team', 'The visa interview is next week'], own)));
+  fs.writeFileSync(own, JSON.stringify({ money: ['zephyrine'] }));
+  const before = cls(['Lunch with the zephyrine team'], own);
+  fs.writeFileSync(own, JSON.stringify({}));
+  row('...and an edit applies to the next read', 'money plain', `${before} ${cls(['Lunch with the zephyrine team'], own)}`);
+});
+
+// ══ what a row says decides where it may go (lib/know-sensitive.mjs, lib/know.mjs reach) ══════════
+// THE FAILURE. Privacy was a project's setting and nothing else. A private project's plain decision
+// reached every other project wrapped in a warning, as if it were a secret, and an include
+// project's line about a visa or a salary reached every project, every paired machine and the model
+// behind the inferred pass, as if it were not. Now what a row SAYS is read as well, and the account
+// it was said in is a boundary of its own. Each row stands beside its opposite: plain beside
+// sensitive, the session that owns a row beside one that does not, English beside Spanish, a row
+// before its correction and after it.
+const recallAt = (B, prompt, sock, { agent = 'claude', fleetDir = B.fl, cap = 0 } = {}) => {
+  const code = `const R = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know-recall.mjs'))}); const o = R.recall({ prompt: ${JSON.stringify(prompt)}, fleetDir: ${JSON.stringify(fleetDir)}, sock: ${JSON.stringify(sock)}, session: 's-lead', agent: ${JSON.stringify(agent)}${cap ? `, cap: ${cap}` : ''} }); process.stdout.write(JSON.stringify(o));`;
+  try { return JSON.parse(run('node', ['--input-type=module', '-e', code], { home: B.h }).stdout).text || ''; } catch { return ''; }
+};
+const leadOf = (sock, more = {}) => ({ CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_SLOT: 'master', ...more });
+// The line that carries an id, and whether it carries the mark: recall puts it at the end, find before the id.
+const markedLine = (t, id) => t.split('\n').some(l => l.includes(id) && l.includes('[private]'));
+const heldLine = (t, n, p) => new RegExp(`^${n} private rows? in ${p} — ask its lead$`, 'm').test(t);
+// fleet_know through the real server, one batch per call so a write is done before the read after it.
+const mcpAsk = async (home, env, args) => {
+  const ch = spawn('node', [path.join(ROOT, 'mcp', 'fleet-mcp.mjs')], { env: { ...base(), HOME: home, ...env }, stdio: ['pipe', 'pipe', 'ignore'] });
+  const got = new Map();
+  let buf = '';
+  ch.stdout.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { const o = JSON.parse(l); if (o.id != null) got.set(o.id, o); } catch {} }
+  });
+  ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: {} }) + '\n');
+  args.forEach((a, i) => ch.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'fleet_know', arguments: a } }) + '\n'));
+  const end = Date.now() + 25000;
+  while (got.size < args.length + 1 && Date.now() < end) await new Promise(r => setTimeout(r, 50));
+  ch.kill();
+  return args.map((_, i) => { const r = (got.get(i + 1) || {}).result || {}; return { text: ((r.content || [])[0] || {}).text || '', err: !!r.isError }; });
+};
+
+await section('fact privacy', async () => {
+  const B = briefRig('fact-priv');
+  // toolbox and scratch beside acme-api on the work profile, both private; acme-web is sealed below.
+  fs.appendFileSync(path.join(B.h, '.config', 'ghostfleet', 'projects'), `toolbox\t${B.h}/gf-demo/toolbox\twork\nscratch\t${B.h}/gf-demo/scratch\twork\n`);
+  for (const p of ['toolbox', 'scratch']) fs.writeFileSync(path.join(B.fl, `cf-${p}.know`), 'private\n');
+  seed(B); seed(B, 'toolbox', 'cf-toolbox'); seed(B, 'scratch', 'cf-scratch');
+  const t0 = Date.now() - 2 * DAYMS;
+  noise(B, 30, t0);
+  const dec = (project, text, t, src = OWNER_SRC) => K.record('decision', { text, source: 'stated' }, onP(B, project, t, src));
+  const plainEn = dec('toolbox', 'The CSV export quotes every field that holds a comma', t0 + 1);
+  const sensEn = dec('toolbox', 'The CSV export of the salary statements goes to the accountant', t0 + 2);
+  const plainEs = dec('toolbox', 'El informe de facturación usa punto y coma como separador', t0 + 3);
+  const sensEs = dec('toolbox', 'El informe de facturación de mi sueldo va al contador', t0 + 4);
+  const EN = 'How does the CSV export handle a comma?', ES = '¿Qué separador usa el informe de facturación?';
+
+  // acme-api's lead, through the real hook
+  const ae = recallOf(B, ups(B, EN)), as = recallOf(B, ups(B, ES));
+  row('fact privacy: a private project\'s plain decision reaches another project\'s recall, unmarked, in English and in Spanish', 'yes no yes no',
+    `${yes(ae.includes(plainEn.id))} ${yes(markedLine(ae, plainEn.id))} ${yes(as.includes(plainEs.id))} ${yes(markedLine(as, plainEs.id))}`);
+  row('...with no warning beside it', 'no no', `${yes(ae.includes(K.PRIV_NOTE))} ${yes(as.includes(K.PRIV_NOTE))}`);
+  row('...while the sensitive one beside it reaches no acme-api reader: no id, no word of it', 'no no no no',
+    `${yes(ae.includes(sensEn.id))} ${yes(/salary/.test(ae))} ${yes(as.includes(sensEs.id))} ${yes(/sueldo/.test(as))}`);
+  row('...only whose it is', 'yes yes', `${yes(heldLine(ae, 1, 'toolbox'))} ${yes(heldLine(as, 1, 'toolbox'))}`);
+  const fa = kh(B, ['find', 'CSV', 'export'], leadOf('cf-acme-api')).stdout;
+  row('...and find, from acme-api: the plain row unmarked, the sensitive one only counted', 'yes no no no yes',
+    `${yes(fa.includes(plainEn.id))} ${yes(markedLine(fa, plainEn.id))} ${yes(fa.includes(sensEn.id))} ${yes(/salary/.test(fa))} ${yes(heldLine(fa, 1, 'toolbox'))}`);
+  const tl = recallAt(B, EN, 'cf-toolbox'), tf = kh(B, ['find', 'CSV', 'export'], leadOf('cf-toolbox')).stdout;
+  row('...toolbox\'s own lead reads the sensitive one, marked, with the warning, and the plain one unmarked', 'yes yes yes no',
+    `${yes(tl.includes(sensEn.id))} ${yes(markedLine(tl, sensEn.id))} ${yes(tl.includes(K.PRIV_NOTE))} ${yes(markedLine(tl, plainEn.id))}`);
+  row('...and so does its find, with no count of its own rows', 'yes yes no', `${yes(tf.includes(sensEn.id))} ${yes(markedLine(tf, sensEn.id))} ${yes(/private rows? in toolbox/.test(tf))}`);
+  const ha = kh(B, ['history', 'toolbox'], leadOf('cf-acme-api')).stdout, ht = kh(B, ['history', 'toolbox'], leadOf('cf-toolbox')).stdout;
+  row('...history of toolbox, from acme-api: its plain decisions, and the sensitive two only counted', 'yes no yes',
+    `${yes(/holds a comma/.test(ha) && /punto y coma/.test(ha))} ${yes(/salary|sueldo/.test(ha))} ${yes(heldLine(ha, 2, 'toolbox'))}`);
+  row('...and from toolbox itself, all four', 'yes yes', `${yes(/salary/.test(ht) && /sueldo/.test(ht))} ${yes(/holds a comma/.test(ht) && /punto y coma/.test(ht))}`);
+  B.on();
+  const bt = B.ctxOf(B.start('resume', {}, { CLAUDE_FLEET_SOCK: 'cf-toolbox' }));
+  row('...toolbox\'s briefing carries its sensitive decision marked, and its plain one not', 'yes yes',
+    `${yes(/goes to the accountant[^\n]*\[private\]/.test(bt))} ${yes(/holds a comma/.test(bt) && !/holds a comma[^\n]*\[private\]/.test(bt))}`);
+  const qsrc = { via: 'mod', session: 's-toolbox', slot: 'master' };
+  K.record('request.open', { req: 's-toolbox/1', text: 'Which visa appointment date works for the trip?', source: 'question', state: 'open', for: 'you' }, onP(B, 'toolbox', t0 + 5, qsrc));
+  K.record('request.open', { req: 's-toolbox/2', text: 'Which delimiter should the CSV export use?', source: 'question', state: 'open', for: 'you' }, onP(B, 'toolbox', t0 + 6, qsrc));
+  const wa = kh(B, ['waiting'], leadOf('cf-acme-api')).stdout, wt = kh(B, ['waiting'], leadOf('cf-toolbox')).stdout;
+  row('...waiting, from acme-api: the plain question, and the one about a visa only counted', 'yes no yes',
+    `${yes(/Which delimiter/.test(wa))} ${yes(/visa/.test(wa))} ${yes(heldLine(wa, 1, 'toolbox'))}`);
+  row('...and from toolbox, both', 'yes yes', `${yes(/Which delimiter/.test(wt))} ${yes(/visa appointment/.test(wt))}`);
+  const cx = recallAt(B, EN, 'cf-acme-api', { agent: 'codex' });
+  row('...a codex lead of acme-api is given nothing of a private project, and no count of it', 'no no no',
+    `${yes(cx.includes(plainEn.id))} ${yes(cx.includes(sensEn.id))} ${yes(/private rows? in/.test(cx))}`);
+
+  // M2: the outcome was recorded in a private project, as a plain fact.
+  const pend = K.record('fact', { key: 'invoice.backfill', value: 'pending until the replica catches up' }, onP(B, 'acme-api', t0 + 10, LEAD_SRC));
+  const done = K.record('fact', { key: 'invoice.backfill', value: 'done: the invoice backfill finished on the replica' }, onP(B, 'scratch', t0 + 20, LEAD_SRC));
+  const m2 = recallAt(B, 'Is the invoice backfill still pending?', 'cf-acme-api');
+  row('M2: acme-api held the backfill pending, scratch (private) recorded it done: acme-api reads it done, unmarked', 'yes no',
+    `${yes(m2.includes(done.id))} ${yes(markedLine(m2, done.id))}`);
+
+  // A CORRECTION wins over the classifier, either way; only the owner or a lead may call a row plain.
+  const marks0 = ofKind(B, K.MARK).length;
+  const wp = kh(B, ['mark', sensEn.id, 'plain'], WORKER);
+  row('mark: a worker cannot call a row plain, and nothing is written', '1 0', `${wp.status} ${ofKind(B, K.MARK).length - marks0}`);
+  const lp = kh(B, ['mark', sensEn.id, 'plain'], leadOf('cf-toolbox'));
+  const ae3 = recallAt(B, EN, 'cf-acme-api');
+  row('...a lead can, and from then on acme-api reads it, unmarked, and counts nothing', '0 yes no no',
+    `${lp.status} ${yes(ae3.includes(sensEn.id))} ${yes(markedLine(ae3, sensEn.id))} ${yes(heldLine(ae3, 1, 'toolbox'))}`);
+  const ws = kh(B, ['mark', plainEn.id, 'sensitive'], WORKER);
+  const ae4 = recallAt(B, EN, 'cf-acme-api');
+  row('...anyone may call a row sensitive, a worker too: acme-api no longer reads it, and is told whose it is', '0 no yes',
+    `${ws.status} ${yes(ae4.includes(plainEn.id))} ${yes(heldLine(ae4, 1, 'toolbox'))}`);
+  // A refusal comes back as the command's own words, not as a failed call (fleet-mcp.mjs: a call
+  // that RAN is its output), so what is asserted is the refusal and what reached the log.
+  const marksOn = (id) => ofKind(B, K.MARK).filter(e => e.f.target === id).length;
+  const [mw] = await mcpAsk(B.h, WORKER, [{ mark: [sensEs.id], as: 'plain' }]);
+  const [ml] = await mcpAsk(B.h, leadOf('cf-toolbox'), [{ mark: [plainEs.id], as: 'sensitive' }]);
+  const [about] = await mcpAsk(B.h, leadOf('cf-acme-api'), [{ about: 'toolbox' }]);
+  row('MCP: fleet_know marks as the CLI does: a worker\'s plain refused and not written, a lead\'s sensitive written', 'yes 0 no 1',
+    `${yes(/only the owner or a lead marks an event plain/.test(mw.text))} ${marksOn(sensEs.id)} ${yes(/only the owner or a lead/.test(ml.text))} ${marksOn(plainEs.id)}`);
+  row('...and the page it serves acme-api about toolbox holds what was marked plain, and nothing sensitive', 'yes no no',
+    `${yes(/salary statements/.test(about.text))} ${yes(/sueldo/.test(about.text))} ${yes(/punto y coma/.test(about.text))}`);
+  const mk = ofKind(B, K.MARK).filter(e => e.f.target === plainEn.id).map(e => e.id);
+  kh(B, ['forget', plainEn.id]);
+  const tombs = new Set(ofKind(B, K.FORGET).map(e => e.f.target));
+  row('forget takes an event\'s marks with it: each tombstoned, none left in the graph', '1 1 no',
+    `${mk.length} ${mk.filter(id => tombs.has(id)).length} ${yes(K.marksOf(K.snapshot(B.fl).graph).has(plainEn.id))}`);
+
+  // THE PAIRING sends what an include project says plainly, and nothing else.
+  const sent = () => { const o = probe(B, 'return K.eventsForPeer({ after: 0 });'); return new Set((o.events || []).map(e => e.id)); };
+  const incP = dec('acme-api', 'The CSV export ships its column order to the paired laptop', t0 + 50);
+  const incS = dec('acme-api', 'The CSV export of the visa forms stays on this machine', t0 + 51);
+  let px = sent();
+  row('pairing: an include project\'s plain line crosses, its sensitive one does not, a private project\'s nothing', 'yes no no no',
+    `${yes(px.has(incP.id))} ${yes(px.has(incS.id))} ${yes(px.has(sensEn.id))} ${yes(px.has(done.id))}`);
+  kh(B, ['mark', incS.id, 'plain'], LEAD); kh(B, ['mark', incP.id, 'sensitive'], WORKER);
+  px = sent();
+  row('...a correction moves it both ways: marked plain it crosses, marked sensitive it stays', 'yes no', `${yes(px.has(incS.id))} ${yes(px.has(incP.id))}`);
+  // What a paired machine already holds is read by the same rule: refused on arrival, and a line an
+  // older version left in the cache reaches no reader and no count.
+  fs.writeFileSync(path.join(B.h, '.config', 'ghostfleet', 'serve-peers.json'), JSON.stringify({ self: 'laptop', peers: [{ id: 'p1', key: 'vm', label: 'vm', out: 'o'.repeat(64), in: 'i'.repeat(64), url: 'http://127.0.0.1:9' }] }));
+  const vm = (text, t) => K.makeEvent({ t, rec: t, kind: 'decision', machine: 'vm', profile: 'work', project: 'acme-api', src: { via: 'fleet-know', by: 'terminal', sock: 'cf-acme-api' }, f: { text, source: 'stated' } });
+  const vmS = vm('The CSV export of the visa forms on the vm', t0 + 60), vmP = vm('The CSV export on the vm keeps its column order', t0 + 61);
+  const pf = K.peerFiles(B.fl, 'vm');
+  row('a paired machine\'s sensitive line is refused on arrival, the plain one beside it kept', '1', K.ingestPeerEvents(pf, 'vm', [vmS, vmP], 0, Date.now()).added);
+  fs.appendFileSync(pf.log, JSON.stringify(vmS) + '\n');
+  const fv = kh(B, ['find', 'CSV', 'export', '--no-sync'], leadOf('cf-acme-api')).stdout;
+  row('...and one already in the cache is read by no project there, and counted by none', 'yes no no',
+    `${yes(fv.includes(vmP.id))} ${yes(fv.includes(vmS.id))} ${yes(/private rows? in acme-api@vm/.test(fv))}`);
+
+  // SEALED: a project of this profile whose rows only its own sessions read.
+  fs.writeFileSync(path.join(B.fl, 'cf-acme-web.know'), 'sealed\n');
+  const sp = dec('acme-web', 'The CSV export moves to the streaming writer', t0 + 30);
+  const ssn = dec('acme-web', 'The CSV export of the salary history stays on this laptop', t0 + 31);
+  const onDisk = lines(B.log).find(e => e.id === sp.id) || {};
+  row('sealed: what it writes carries the seal, and reads as private to a reader from before seals', 'project private', `${onDisk.seal} ${onDisk.priv}`);
+  const none = (t) => yes(t.includes(sp.id) || t.includes(ssn.id) || /in acme-web/.test(t));
+  row('...another project\'s recall and find hold nothing of it: no row, no count, no name', 'no no',
+    `${none(recallAt(B, EN, 'cf-acme-api'))} ${none(kh(B, ['find', 'CSV', 'export', '--no-sync'], leadOf('cf-acme-api')).stdout)}`);
+  row('...nor does its overview, its page, its history or what waits', 'no 1 1 no',
+    `${yes(/acme-web/.test(kh(B, ['--no-sync'], leadOf('cf-acme-api')).stdout))} ${kh(B, ['acme-web', '--no-sync'], leadOf('cf-acme-api')).status} ${kh(B, ['history', 'acme-web', '--no-sync'], leadOf('cf-acme-api')).status} ${yes(/acme-web/.test(kh(B, ['waiting', '--no-sync'], leadOf('cf-acme-api')).stdout))}`);
+  row('...nor another project of its own profile', 'no', none(recallAt(B, EN, 'cf-toolbox')));
+  const wl = recallAt(B, EN, 'cf-acme-web'), wf = kh(B, ['find', 'CSV', 'export', '--no-sync'], leadOf('cf-acme-web')).stdout;
+  row('...its own sessions read all of it, the sensitive row marked', 'yes yes yes yes',
+    `${yes(wl.includes(sp.id))} ${yes(markedLine(wl, ssn.id))} ${yes(wf.includes(sp.id))} ${yes(markedLine(wf, ssn.id))}`);
+  px = sent();
+  row('...and nothing of it is sent to a paired machine', 'no no', `${yes(px.has(sp.id))} ${yes(px.has(ssn.id))}`);
+  fs.rmSync(path.join(B.fl, 'cf-acme-web.know'));
+  const sa = dec('acme-web', 'The CSV export keeps the streaming writer for good', t0 + 32);
+  const ra = recallAt(B, EN, 'cf-acme-api');
+  row('...opened again, what was written under the seal stays sealed, and what is written after reaches', 'no no yes',
+    `${yes(ra.includes(sp.id))} ${yes(sent().has(sp.id))} ${yes(ra.includes(sa.id))}`);
+  row('a worker may seal a project, and may not open one', '0 1',
+    `${kh(B, ['privacy', 'scratch', 'sealed'], WORKER).status} ${kh(B, ['privacy', 'scratch', 'private'], WORKER).status}`);
+
+  // THE ACCOUNT IS A BOUNDARY: personal is another profile. Nothing of it reaches work unless it
+  // shares with work, and then only what is plain; a sealed profile shares nothing.
+  const PL = path.join(B.h, '.claude-personal');
+  const onPers = { CLAUDE_CONFIG_DIR: PL, CLAUDE_FLEET_SLOT: 'master' };
+  const bp = idOf(kh(B, ['decide', 'billing-svc', 'The billing export runs every night', '--json'], onPers));
+  const bsn = idOf(kh(B, ['decide', 'billing-svc', 'The billing export of my salary runs every night too', '--json'], onPers));
+  const fw = () => kh(B, ['find', 'every', 'night', '--no-sync'], leadOf('cf-acme-api')).stdout;
+  const rw = () => recallAt(B, 'Does the billing export run every night?', 'cf-acme-api');
+  row('the account is a boundary: personal\'s plain decision is not read from work by default, nor counted', 'no no no no',
+    `${yes(fw().includes(bp))} ${yes(rw().includes(bp))} ${yes(/billing-svc/.test(fw()))} ${yes(/billing-svc/.test(rw()))}`);
+  row('...work\'s lead cannot open personal to work, nor can personal\'s worker', '1 1',
+    `${kh(B, ['privacy', '--profile', 'personal', 'share-with', 'work'], LEAD).status} ${kh(B, ['privacy', '--profile', 'personal', 'share-with', 'work'], { ...onPers, CLAUDE_FLEET_SLOT: 'api-fix' }).status}`);
+  const sw = kh(B, ['privacy', '--profile', 'personal', 'share-with', 'work'], onPers);
+  const f2 = fw(), r2 = rw();
+  row('...personal\'s own lead can, and work then reads its plain decision, unmarked', '0 yes yes no',
+    `${sw.status} ${yes(f2.includes(bp))} ${yes(r2.includes(bp))} ${yes(markedLine(f2, bp))}`);
+  row('...and never its sensitive one, nor a count of it: that is another account\'s', 'no no no',
+    `${yes(f2.includes(bsn))} ${yes(r2.includes(bsn))} ${yes(/private rows? in billing-svc/.test(f2 + r2))}`);
+  const lst = kh(B, ['privacy'], onPers).stdout;
+  row('...and the listing says what each profile lets out', 'yes yes',
+    `${yes(/^profile personal: include \(default\); its plain rows also reach work \(share-with\)$/m.test(lst))} ${yes(/^profile work: include \(default\); nothing of it reaches another profile$/m.test(lst))}`);
+  row('...a plain row of personal crosses a pairing, before its profile is sealed', 'yes no', `${yes(sent().has(bp))} ${yes(sent().has(bsn))}`);
+  const sealIt = kh(B, ['privacy', '--profile', 'personal', 'sealed'], { ...onPers, CLAUDE_FLEET_SLOT: 'api-fix' });
+  row('a sealed profile: a worker may seal it, and then work reads nothing of it, shared or not', '0 no no no',
+    `${sealIt.status} ${yes(fw().includes(bp))} ${yes(rw().includes(bp))} ${yes(/billing-svc/.test(fw()))}`);
+  row('...nor does a paired machine', 'no', yes(sent().has(bp)));
+  const pOwn = kh(B, ['find', 'every', 'night', '--no-sync'], { CLAUDE_CONFIG_DIR: PL }).stdout;
+  const bOwn = kh(B, ['find', 'every', 'night', '--no-sync'], leadOf('cf-personal-billing-svc', { CLAUDE_CONFIG_DIR: PL })).stdout;
+  row('...its own sessions read it: every one its plain rows, billing-svc\'s lead its sensitive one too, marked', 'yes no yes yes',
+    `${yes(pOwn.includes(bp))} ${yes(pOwn.includes(bsn))} ${yes(bOwn.includes(bsn))} ${yes(markedLine(bOwn, bsn))}`);
+  fs.writeFileSync(path.join(B.pl, 's-bill.json'), JSON.stringify({ session_id: 's-bill', sock: 'cf-personal-billing-svc', slot: 'master', ts: 1 }));
+  const gate = String(run(WRITER, ['privacy', 'session=s-bill', `fleet=${B.pl}`], { home: B.h }).stdout).trim();
+  const p0 = lines(B.plog).length;
+  run(WRITER, ['infer', 'session=s-bill', `fleet=${B.pl}`, 'turn=t-bill'], { home: B.h, input: JSON.stringify([{ text: 'Use a ring buffer for the chunks', why: 'bounded memory' }]) });
+  row('...the inferred pass is told sealed, and its writer records nothing', 'sealed 0', `${gate} ${lines(B.plog).length - p0}`);
+
+  // A rule the owner put before the whole profile, sensitive: every project of the profile is
+  // briefed on it, marked; no other profile is, and no paired machine is sent it.
+  const wide = K.record('rule', { text: 'Never put the visa appointment on the shared calendar', scope: 'profile' }, { fleetDir: B.fl, project: K.NO_PROJECT, t: Date.now(), src: OWNER_SRC });
+  const briefOf = (more) => B.ctxOf(B.start('resume', {}, more));
+  row('a sensitive rule scoped to the profile is in the briefing of acme-api, toolbox and scratch, marked', 'yes yes yes',
+    ['cf-acme-api', 'cf-toolbox', 'cf-scratch'].map(sk => yes(/Never put the visa appointment on the shared calendar[^\n]*\[private\]/.test(briefOf({ CLAUDE_FLEET_SOCK: sk })))).join(' '));
+  const bb = briefOf({ CLAUDE_CONFIG_DIR: PL, CLAUDE_FLEET_SOCK: 'cf-personal-billing-svc' });
+  row('...not in another profile\'s, which is briefed on its own', 'yes no', `${yes(/billing export runs every night/.test(bb))} ${yes(/visa appointment/.test(bb))}`);
+  const tfx = kh(B, ['find', 'visa', 'appointment', '--no-sync'], leadOf('cf-toolbox')).stdout;
+  row('...and so is find, from any project of the profile: shown, marked, not counted as withheld', 'yes yes no',
+    `${yes(tfx.includes(wide.id))} ${yes(markedLine(tfx, wide.id))} ${yes(/private rows? in/.test(tfx))}`);
+  const pfx = kh(B, ['find', 'visa', 'appointment', '--no-sync'], leadOf('cf-personal-billing-svc', { CLAUDE_CONFIG_DIR: PL })).stdout;
+  row('...nor read by another profile\'s find, nor counted there', 'no no', `${yes(pfx.includes(wide.id))} ${yes(/private rows? in/.test(pfx))}`);
+  row('...and never sent to a paired machine', 'no', yes(sent().has(wide.id)));
+});
+
+// ══ the withheld line: what the answer would have shown, not everything that matched ══════════════
+// THE FAILURE. The line counted every sensitive row of another project that matched above the
+// floor. Replayed over a month of the owner's prompts it rode on 39% of the answers while 10% had
+// lost a row they would have shown, and a line that is there four times in ten is read by nobody.
+// It counts what would have been one of the rows, by the checks a shown row passes: no more of one
+// project than an answer shows of one, one row of a session, nothing a full answer ranked below its
+// last row, and nothing the prompt itself quotes. It runs the same pick again with the withheld
+// rows put back, so every rule that decides a row decides this too.
+await section('the withheld line', () => {
+  const B = briefRig('held-line');
+  fs.appendFileSync(path.join(B.h, '.config', 'ghostfleet', 'projects'), `toolbox\t${B.h}/gf-demo/toolbox\twork\nscratch\t${B.h}/gf-demo/scratch\twork\n`);
+  for (const p of ['toolbox', 'scratch']) fs.writeFileSync(path.join(B.fl, `cf-${p}.know`), 'private\n');
+  seed(B); seed(B, 'toolbox', 'cf-toolbox'); seed(B, 'scratch', 'cf-scratch');
+  const t0 = Date.now() - 2 * DAYMS;
+  noise(B, 30, t0);
+  const dec = (project, text, t, src = OWNER_SRC) => K.record('decision', { text, source: 'stated' }, onP(B, project, t, src));
+  for (let i = 0; i < 3; i++) dec('toolbox', `The ledger export of the salary statements runs on day ${i + 1} of the month`, t0 + i);
+  const r1 = recallAt(B, 'When does the ledger export of the statements run?', 'cf-acme-api');
+  row('the withheld line: three rows of one project that would all have matched count as two, what an answer shows of one project', 'yes no',
+    `${yes(heldLine(r1, 2, 'toolbox'))} ${yes(heldLine(r1, 3, 'toolbox'))}`);
+  dec('acme-api', 'The invoice reconciliation batch archives the vendor receipts every night', t0 + 10);
+  dec('acme-api', 'The invoice reconciliation batch archives the vendor receipts before the audit', t0 + 11);
+  dec('scratch', 'The invoice reconciliation batch archives the vendor receipts in cold storage', t0 + 12);
+  dec('scratch', 'The invoice reconciliation batch archives the vendor receipts by quarter', t0 + 13);
+  // Matches enough of the words to clear the floor, and fewer than the four rows above it.
+  const weak = dec('toolbox', 'My salary slips sit beside the invoice reconciliation vendor receipts', t0 + 14);
+  const shown = (t) => t.split('\n').filter(l => /^- \d{4}-/.test(l)).length;
+  const r2 = recallAt(B, 'Where does the invoice reconciliation batch archive the vendor receipts?', 'cf-acme-api');
+  row('...a full answer does not count a row it ranked below its last one', '4 no no', `${shown(r2)} ${yes(r2.includes(weak.id))} ${yes(/private rows? in toolbox/.test(r2))}`);
+  const r3 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api');
+  row('...and the same row is counted where it would have been shown', 'no yes', `${yes(r3.includes(weak.id))} ${yes(heldLine(r3, 1, 'toolbox'))}`);
+  const r4 = recallAt(B, 'He wrote "my salary slips sit beside the invoice reconciliation vendor receipts", so where do my salary slips sit?', 'cf-acme-api');
+  row('...but not where the prompt quotes it: an echo is not shown, so it is not missing either', 'no no', `${yes(r4.includes(weak.id))} ${yes(/private rows? in toolbox/.test(r4))}`);
+  const tsrc = { via: 'hook', session: 's-toolbox-letters', slot: 'master' };
+  dec('toolbox', 'My salary advice letters sit in the archive drawer', t0 + 20, tsrc);
+  dec('toolbox', 'My salary advice letters moved to the second archive drawer', t0 + 21, tsrc);
+  const r5 = recallAt(B, 'Where do the salary advice letters of the archive drawer sit?', 'cf-acme-api');
+  row('...and two rows of one session count as one, as an answer shows one row of a session', 'yes no', `${yes(heldLine(r5, 1, 'toolbox'))} ${yes(heldLine(r5, 2, 'toolbox'))}`);
+  // ROOM FOR THE LINE. Where a row was lost from a full answer, the rows shown have spent the cap,
+  // and a count made and then dropped for want of room says nothing: the lowest row makes way.
+  // The shown row ranks BELOW the withheld one (another project's, so no own-project weight):
+  // ranked above it, it would have taken the room in any case, and nothing would be missing.
+  dec('scratch', 'The packing slips sit in the warehouse tray beside the label printer', t0 + 30);
+  const told = (t) => /private rows? in toolbox — ask its lead$/m.test(t);
+  const r6 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api');
+  const tight = r6.split('\n').filter(l => !/private rows? in/.test(l)).join('\n').length + 5;
+  const r7 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api', { cap: tight });
+  row('...and an answer whose rows spent the cap makes room for the line, its lowest row giving way', `yes some yes ${shown(r6) - 1}`,
+    `${yes(told(r6))} ${shown(r6) > 0 ? 'some' : 'none'} ${yes(told(r7))} ${shown(r7)}`);
+  // ...and the other way: where a shown row outranks the withheld one and takes the room, the
+  // withheld row would not have been shown either. Counted with no cap, it was, in 67 answers of a
+  // month that had lost nothing, and a row that was shown made way for a line about it.
+  dec('acme-api', 'The packing slips sit in the warehouse rack beside the label printer', t0 + 31);
+  const r8 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api');
+  const first = r8.split('\n').find(l => /^- \d{4}-/.test(l)) || '';
+  const r9 = recallAt(B, 'Where do my salary slips sit?', 'cf-acme-api', { cap: r8.split('\n')[0].length + 1 + first.length + 5 });
+  row('...but not where a shown row outranked it and took the room: nothing is missing, so nothing makes way', 'acme-api no 1',
+    `${/, acme-api\] /.test(first) ? 'acme-api' : 'other'} ${yes(told(r9))} ${shown(r9)}`);
 });
 
 // ══ the why: what a brief is FOR, kept beside the task ══════════════════════════

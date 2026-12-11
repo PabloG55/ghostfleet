@@ -6,6 +6,33 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**The memory reads what a row says, and an account is a boundary.** Who may read an event used to
+be its project's setting alone. A plain fact from a private project now reaches every project of
+the same profile unmarked. A line about the owner's own affairs (immigration, personal money,
+health, identity documents, his job, keys) stays with the project that wrote it, at every setting.
+Other projects are told only how many rows they are missing and whose lead to ask, and such a line
+never crosses a pairing or reaches a model vendor. The reading is a word list in English and
+Spanish, run at read time with no model call. The words that are about you go in
+`~/.config/ghostfleet/sensitive.json`, which never leaves the machine. `fleet-know mark <id>
+sensitive|plain` corrects one row. A new setting, `sealed`, keeps a project's or a profile's
+memory to its own sessions. And nothing crosses from one profile to another unless that profile
+names the other with `fleet-know privacy --profile <p> share-with <q>`, which carries plain rows
+only.
+
+What it changes for you:
+
+- **A profile's plain rows no longer reach another profile's projects.** If you relied on that,
+  set `share-with`.
+- **No existing setting gets looser.** A private project's plain rows lose the `[private]` mark
+  in this profile's answers, and they still never cross a pairing or reach a vendor.
+- **Upgrade both machines of a pairing.** A machine on the old version still sends what the old
+  rule sent. The new one refuses sensitive lines on arrival, and does not show ones already in
+  its cache.
+- **Restart `fleet-serve` after the sync.**
+- **The phone's `fleet_know` cannot mark rows yet.**
+
+See [docs/MEMORY.md](docs/MEMORY.md#privacy--what-a-row-says-where-it-was-said-and-whose-account).
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.
