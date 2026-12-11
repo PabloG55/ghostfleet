@@ -47,7 +47,17 @@ const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
 const US = '\x1f';
 const WORDS = { en, es };
 const rows = [];
-const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+// A wait that ran out (until, below) is kept until the next row, and a row that is red names it:
+// the line that waited and what it waited for. Some waits only settle the page and may run out on
+// a green run, so it is said only where a row is red. It used to be said nowhere: until() answered
+// a bare falsy value, and a red row read as "nothing happened" with no hint which wait was unmet.
+const waited = [];
+const is = (name, want, got) => {
+  const w = JSON.stringify(want), g = JSON.stringify(got);
+  const why = w !== g && waited.length ? ` (${waited.join('; ')})`.replace(/[\x00-\x1f]+/g, ' ') : '';
+  waited.length = 0;
+  rows.push(name + US + w + US + g + why);
+};
 const skip = (what, why) => { rows.push('#SKIP' + US + what + US + why); };
 const cleanups = [];
 const done = async (code = 0) => {
@@ -58,10 +68,18 @@ const done = async (code = 0) => {
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); done(1); });
 process.on('unhandledRejection', (e) => { console.error(String(e && e.stack || e)); done(1); });
 
-const until = async (cond, ms = 15000, step = 100) => {
+// The lines of this file a wait was called from, nearest first: the frames past callers() and
+// until() themselves. Taken before the wait's first await, so the stack is still the caller's.
+const HERE = fileURLToPath(import.meta.url);
+const callers = () => (new Error().stack || '').split('\n').filter((l) => l.includes(HERE))
+  .map((l) => (l.match(/:(\d+):\d+\)?$/) || [])[1]).filter(Boolean).slice(2, 4);
+// `what` names the wait for a red row (is, above); without it the condition's own source does.
+const until = async (cond, ms = 15000, step = 100, what = '') => {
+  const at = callers();
   const t0 = Date.now();
   let v = await cond();
   while (!v && Date.now() - t0 < ms) { await sleep(step); v = await cond(); }
+  if (!v) waited.push(`the wait at line ${at.join(' from ')} ran out in ${ms / 1000} s: ${what || String(cond).replace(/\s+/g, ' ').slice(0, 160)}`);
   return v;
 };
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -315,7 +333,9 @@ async function phone(browserLang, pageLang) {
     return r?.exceptionDetails ? null : r?.result?.value;
   };
   const page = () => b.evaluate(() => ({
-    machines: [...document.querySelectorAll('[data-machine] b')].map((x) => x.textContent),
+    // The list's rows, and only theirs: a machine's own screen carries data-machine too, with its
+    // name in a <b> in the bar, so `[data-machine] b` counted one machine while no list was drawn.
+    machines: [...document.querySelectorAll('.relay-machines [data-machine] b')].map((x) => x.textContent),
     buttons: [...document.querySelectorAll('button')].map((x) => x.textContent.trim()),
     frame: !!document.querySelector('iframe.relay-frame'),
     fail: document.querySelector('[role=dialog][data-fail]')?.dataset.fail || '',
@@ -337,13 +357,21 @@ async function phone(browserLang, pageLang) {
       return p.machines.includes('acme-api') ? p : (p.fail ? p : null);
     }, 25000, 200);
   };
+  // A row is pressed on the LIST, which is drawn after a read of IndexedDB (app.js home) that
+  // ‹ back starts. Until it lands the screen is still the machine's own, whose shell carries the
+  // same data-machine: pressing that opened nothing and the language read timed out to null. So the
+  // list's row is waited for, and pressed once it is there.
   const open = async (id) => {
-    await b.evaluate((i) => document.querySelector(`[data-machine="${i}"]`)?.click(), id);
+    await until(() => b.evaluate((i) => {
+      const x = document.querySelector(`.relay-machines [data-machine="${i}"]`);
+      if (!x) return false;
+      x.click(); return true;
+    }, id), 10000, 50, 'the list\'s row for the machine, to open it');
     await until(async () => (await page()).frame, 15000);
     // The client's language, once it has drawn: lang.js set it before anything was drawn.
     return until(() => frameEval(() => (document.querySelector('button') ? document.documentElement.lang : null)), 40000, 200);
   };
-  const back = async () => { await click(`‹ ${W.back}`); await until(async () => !(await page()).frame && (await page()).machines.length > 0, 8000); };
+  const back = async () => { await click(`‹ ${W.back}`); await until(async () => { const p = await page(); return !p.frame && p.machines.length > 0; }, 8000, 100, 'the list, after back'); };
   return { b, page, scan, open, back, frameEval, W };
 }
 
