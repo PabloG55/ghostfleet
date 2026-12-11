@@ -316,7 +316,23 @@ matches() { grep -cE -- "$1" "$2" 2>/dev/null || true; }
 # and writes null, the daemon falls back to its built-in 8787 and is abandoned there
 # holding the port, and the next group dies EADDRINUSE. Six groups skipped as "server did
 # not come up" while the daemon was up the whole time on a port nobody asked for.
-free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(String(p)))})' 2>/dev/null; }
+#   NEVER THE SAME PORT TWICE IN ONE RUN. The kernel's answer is free when it is asked and is
+# released at once, so nothing stopped the next call from getting the same number. A group that
+# asks for eight in a row and only then starts a listener on each had two listeners racing for
+# one port. The loser died of EADDRINUSE, the port still answered, and every row about the loser
+# read the winner. Seen on an Ubuntu runner: another profile's listener read as a stopped
+# worktree's, six rows went red, and the stop meant to be refused killed the other listener. So
+# every port handed out is written down in the run's own directory and never handed out again.
+free_port() {
+  local p i given="${GF_TEST_RUN:-${TMPDIR:-/tmp}}/ports.given"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    p="$(node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(String(p)))})' 2>/dev/null)"
+    [ -n "$p" ] || continue
+    grep -qxF "$p" "$given" 2>/dev/null && continue
+    printf '%s\n' "$p" >> "$given"; printf '%s\n' "$p"; return 0
+  done
+  return 1
+}
 # The provider's read-only profile request, stood in for (test/helpers/profile-stub.mjs), for
 # the accounts groups: who a login is comes from its token, and nothing in the suite may ask
 # the real provider. Starts one under <dir> on a port it picks and prints "<pid> <api url>";
@@ -13754,13 +13770,20 @@ AGENT
   qwait() { local i; for i in $(seq 1 "$2"); do [ "$(grep -c . "$Q/turns" 2>/dev/null)" -ge "$1" ] && return 0; sleep 0.25; done; return 1; }
   qlog() { tr '\n' '|' < "$Q/turns" 2>/dev/null | sed 's/|$//'; }
   qctx() { awk -F'\t' -v p="$1" '$1 == p { print $2 }' "$Q/turns.ctx" 2>/dev/null; }
+  # A TURN IS RUNNING WHEN THE PANE SAYS SO, because that is what fleet-send reads (busy(): the
+  # spinner in the live pane). The log line is not the same moment: the agent writes TURN, runs
+  # the real UserPromptSubmit hook, and only then draws its spinner. A send timed off the log
+  # line found the session idle whenever the hook outlasted fleet-send's own start. The nudge
+  # was then pasted instead of held, and both nudge rows read 0 where 1 was expected, on a
+  # loaded runner. So every send below that must arrive mid-turn waits for the spinner.
+  qbusy() { wait_for 20 "w1's spinner" 'pane_has cfq "esc to interrupt" w1' || echo "qbusy: no $WAIT_UNMET in 20s" >&2; }
   for _ in $(seq 1 20); do grep -q '❯' <<< "$(tmux -L cfq capture-pane -p -t w1 2>/dev/null)" && break; sleep 0.1; done
   # THE POINT: a send into a working session reaches it BEFORE that turn's Stop, and is
   # labelled queued work behind the task in hand. The queue logged `STOP|TURN task-bravo`.
   #   WATCHED GOING RED against origin/staging's fleet-send: `TURN task-alpha|STOP|TURN
   # task-bravo|STOP`, "queued #1", and no label on task-bravo.
   QS w1 "task-alpha" >/dev/null
-  qwait 1 20
+  qwait 1 20; qbusy
   o2="$(QS w1 "task-bravo")"
   qwait 3 40
   is "a mid-turn send is delivered before the Stop" "TURN task-alpha|FOLD task-bravo|STOP" "$(qlog)"
@@ -13778,7 +13801,7 @@ AGENT
   # the session's name ("no session '--after-turn'").
   sleep 1; : > "$Q/turns"
   QS w1 "task-charlie" >/dev/null
-  qwait 1 20
+  qwait 1 20; qbusy
   o3="$(QS --after-turn w1 "task-delta")"; o4="$(QS --after-turn w1 "task-echo")"
   is "--after-turn queues behind the running turn" "1" "$(grep -c 'queued #1 — it is mid-turn; held, as asked' <<< "$o3" || true)"
   is "...and the next goes behind it"           "1" "$(grep -c 'queued #2' <<< "$o4" || true)"
@@ -13792,7 +13815,7 @@ AGENT
   # A duplicate of a prompt already waiting is not a second task (the automated nudges
   # repeat word for word) — and a nudge is the fleet's own, so it waits for the turn to end.
   sleep 1; : > "$Q/turns"
-  QS w1 "task-foxtrot" >/dev/null; qwait 1 20
+  QS w1 "task-foxtrot" >/dev/null; qwait 1 20; qbusy
   on1="$(QS --nudge w1 "nudge")"; od="$(QS --nudge w1 "nudge")"
   is "the fleet's own nudge waits for the turn"  "1" "$(grep -c "queued #1 — it is mid-turn; the fleet's own nudge" <<< "$on1" || true)"
   is "the same prompt queued twice is held once" "1" "$(grep -c 'already queued' <<< "$od" || true)"
@@ -13800,7 +13823,7 @@ AGENT
   is "...and runs once"                       "1" "$(grep -c 'TURN nudge' "$Q/turns" || true)"
   # --now keeps the paste for the send that MEANS to interrupt: into the turn, unlabelled.
   : > "$Q/turns"
-  QS w1 "task-golf" >/dev/null; qwait 1 20
+  QS w1 "task-golf" >/dev/null; qwait 1 20; qbusy
   on="$(QS --now w1 "task-hotel")"
   for _ in $(seq 1 40); do grep -q hotel "$Q/turns" 2>/dev/null && break; sleep 0.25; done
   is "--now folds into the running turn"      "FOLD task-hotel" "$(grep hotel "$Q/turns" 2>/dev/null)"
@@ -28649,12 +28672,19 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   for w in api-fix docs-pass types old-task; do git -C "$PT/toolbox" worktree add -q "$PT/toolbox-$w" -b "$w" 2>/dev/null; done
   printf 'acme-api\t%s\twork\n' "$PT/acme-api" > "$PTH/.config/ghostfleet/projects"
   printf 'toolbox\t%s\tpersonal\n' "$PT/toolbox" > "$PTH/.config/ghostfleet/projects.personal"
+  # Each listener says it holds its port from the listen callback (up.<its name>, its pid), so
+  # only the process that bound the port can write it, and a listener that lost the bind writes
+  # nothing. A port that answers proves nothing about WHICH process answers: with two listeners
+  # handed one port, the loser was dead, the port answered for the winner, and the row below said
+  # all eight were up. Named, not keyed by port, because the port is exactly what the two shared.
   cat > "$PT/listen.js" <<'JS'
-const s = require('net').createServer(c => c.end()).listen(+process.argv[2], '127.0.0.1');
+const s = require('net').createServer(c => c.end()).listen(+process.argv[2], '127.0.0.1',
+  () => require('fs').writeFileSync(`${__dirname}/up.${process.argv[3] || process.argv[2]}`, String(process.pid)));
 setTimeout(() => process.exit(0), 120000).unref();
 JS
   ln -s "$(command -v node)" "$PT/bin/claude"
-  ptup() { local i=0; while [ "$i" -lt 100 ]; do (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 0.05; i=$((i + 1)); done; return 1; }
+  ptport() { local i=0; while [ "$i" -lt 100 ]; do (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 0.05; i=$((i + 1)); done; return 1; }
+  ptup() { wait_for 10 "listener ${2:-$1} on :$1" "[ -s '$PT/up.${2:-$1}' ]" && ptport "$1"; }   # <port> [name]
   # As the personal profile, from outside any fleet, with the shims first on PATH.
   ports() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_PROFILE \
               HOME="$PTH" PATH="$PT/bin:$PATH" CLAUDE_FLEET_DIR="$PTP/fleet" CLAUDE_CONFIG_DIR="$PTP" \
@@ -28662,26 +28692,28 @@ JS
   PTP1="$(free_port)"; PTP2="$(free_port)"; PTP3="$(free_port)"; PTP4="$(free_port)"
   PTP5="$(free_port)"; PTP6="$(free_port)"; PTP7="$(free_port)"; PTP8="$(free_port)"
   # in a session's pane, as its child: tied by the parent walk
-  tmux -L cf-personal-toolbox new-session -d -s api-fix -c "$PT/toolbox-api-fix" -x 80 -y 24 "node '$PT/listen.js' $PTP1; sleep 600"
+  tmux -L cf-personal-toolbox new-session -d -s api-fix -c "$PT/toolbox-api-fix" -x 80 -y 24 "node '$PT/listen.js' $PTP1 p1; sleep 600"
   # in a done session's pane: its record says ready, and its last inbox row says done
-  tmux -L cf-personal-toolbox new-session -d -s types -c "$PT/toolbox-types" -x 80 -y 24 "node '$PT/listen.js' $PTP3; sleep 600"
+  tmux -L cf-personal-toolbox new-session -d -s types -c "$PT/toolbox-types" -x 80 -y 24 "node '$PT/listen.js' $PTP3 p3; sleep 600"
   jq -n --arg s cf-personal-toolbox --arg cwd "$PT/toolbox-types" --argjson ts "$(date +%s)" \
     '{session_id:"eeeeeeee-0000-0000-0000-000000000003", sock:$s, slot:"types", cwd:$cwd, status:"ready", ts:$ts}' \
     > "$PTP/fleet/eeeeeeee-0000-0000-0000-000000000003.json"
   printf '%s\ttypes\tdone\tshipped the types\n' "$(date +%s)" >> "$PTP/fleet/cf-personal-toolbox.inbox"
   # in another profile's pane
-  tmux -L cf-acme-api new-session -d -s master -c "$PT/acme-api" -x 80 -y 24 "node '$PT/listen.js' $PTP5; sleep 600"
+  tmux -L cf-acme-api new-session -d -s master -c "$PT/acme-api" -x 80 -y 24 "node '$PT/listen.js' $PTP5 p5; sleep 600"
   # detached, cwd in an asleep session's folder: the marker keeps the folder
   printf '%s\teeeeeeee-0000-0000-0000-000000000002\t%s\t3\n' "$(date +%s)" "$PT/toolbox-docs-pass" > "$PTP/fleet/cf-personal-toolbox.docs-pass.asleep"
-  ( cd "$PT/toolbox-docs-pass" && exec node "$PT/listen.js" "$PTP2" ) >/dev/null 2>&1 & PTK2=$!
+  ( cd "$PT/toolbox-docs-pass" && exec node "$PT/listen.js" "$PTP2" p2 ) >/dev/null 2>&1 & PTK2=$!
   # detached, in a worktree no session holds; in a folder no project owns; under an agent's name
-  ( cd "$PT/toolbox-old-task" && exec node "$PT/listen.js" "$PTP4" ) >/dev/null 2>&1 & PTK4=$!
-  ( cd "$PT/elsewhere" && exec node "$PT/listen.js" "$PTP6" ) >/dev/null 2>&1 & PTK6=$!
-  ( cd "$PT/toolbox-api-fix" && exec "$PT/bin/claude" "$PT/listen.js" "$PTP7" ) >/dev/null 2>&1 & PTK7=$!
+  ( cd "$PT/toolbox-old-task" && exec node "$PT/listen.js" "$PTP4" p4 ) >/dev/null 2>&1 & PTK4=$!
+  ( cd "$PT/elsewhere" && exec node "$PT/listen.js" "$PTP6" p6 ) >/dev/null 2>&1 & PTK6=$!
+  ( cd "$PT/toolbox-api-fix" && exec "$PT/bin/claude" "$PT/listen.js" "$PTP7" p7 ) >/dev/null 2>&1 & PTK7=$!
   # in a clone of its own that sits inside a session's folder: somebody else's checkout
   git init -q "$PT/toolbox-api-fix/vendor/acme-web"
-  ( cd "$PT/toolbox-api-fix/vendor/acme-web" && exec node "$PT/listen.js" "$PTP8" ) >/dev/null 2>&1 & PTK8=$!
-  ptall=yes; for p in "$PTP1" "$PTP2" "$PTP3" "$PTP4" "$PTP5" "$PTP6" "$PTP7" "$PTP8"; do ptup "$p" || ptall=no; done
+  ( cd "$PT/toolbox-api-fix/vendor/acme-web" && exec node "$PT/listen.js" "$PTP8" p8 ) >/dev/null 2>&1 & PTK8=$!
+  ptall=yes
+  for pn in "$PTP1 p1" "$PTP2 p2" "$PTP3 p3" "$PTP4 p4" "$PTP5 p5" "$PTP6 p6" "$PTP7 p7" "$PTP8 p8"; do
+    ptup "${pn% *}" "${pn#* }" || ptall="no: $WAIT_UNMET"; done
   is "ports: eight fixture listeners are up" "yes" "$ptall"
 
   ports --json > "$PT/scan.json" 2> "$PT/scan.err"; ptrc=$?
@@ -28759,7 +28791,8 @@ JS
   # process is never in reach, because a stop refuses anything not tied to this fake profile.
   cat > "$PT/stubborn.js" <<'JS'
 process.on('SIGTERM', () => {});
-require('net').createServer(c => c.end()).listen(+process.argv[2], '127.0.0.1');
+require('net').createServer(c => c.end()).listen(+process.argv[2], '127.0.0.1',
+  () => require('fs').writeFileSync(`${__dirname}/up.${process.argv[2]}`, String(process.pid)));
 setTimeout(() => process.exit(0), 120000).unref();
 JS
   PTS1="$(free_port)"; PTS2="$(free_port)"; PTS3="$(free_port)"
@@ -28831,7 +28864,7 @@ JS
   # one thing to stop, not two to choose between.
   PTS4="$(free_port)"; PTS5="$(free_port)"
   ( cd "$PT/toolbox-docs-pass" && exec node -e 'for (const p of process.argv.slice(1)) require("net").createServer(c => c.end()).listen(+p, "127.0.0.1"); setTimeout(() => process.exit(0), 120000).unref();' "$PTS4" "$PTS5" ) >/dev/null 2>&1 & PTKS4=$!
-  ptup "$PTS4"; ptup "$PTS5"
+  ptport "$PTS4"; ptport "$PTS5"
   ports stop "$PTKS4" > "$PT/st8" 2>&1; ptrc=$?
   is "ports stop: a pid listening on two ports is one thing to stop" "0 gone closed closed" "$ptrc $(ptalive "$PTKS4") $(ptopen "$PTS4") $(ptopen "$PTS5")"
   kill "$PTKS1" "$PTKS2" "$PTKS3" "$PTKS4" 2>/dev/null; wait "$PTKS1" "$PTKS2" "$PTKS3" "$PTKS4" 2>/dev/null

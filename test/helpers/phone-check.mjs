@@ -1072,9 +1072,22 @@ try {
         await b.evaluate(([f, l]) => { localStorage.setItem('gf.fixture', f); localStorage.setItem('gfw.lang', l); location.hash = '#/'; }, [fx, lang]);
         await sleep(200);
         await b.evaluate(() => location.reload());
-        await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
-        await clickText('.auth-card button', `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
-        await mustUntil(`the top bar after the reload (${lang}, ${fx})`, () => !!document.querySelector('.topbar .brand'));
+        // The lock's way past it, BY THE WORDS TABLE, as the click below finds it. Spelled out as
+        // "without a passkey|sin llave", this wait outlived the words it named: once the button
+        // read "Continue without it" it never came true, each pass spent its whole 15 s on it, and
+        // the click landed late enough that nothing showed. And when the top bar does not come,
+        // what the page held instead is said: a lock still up, a busy screen and a question are
+        // three different failures, and "it never came" named none of them.
+        const bypass = `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`;
+        await mustUntil(`the lock's way past it after the reload (${lang}, ${fx})`,
+          (r) => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)), bypass);
+        await clickText('.auth-card button', bypass);
+        if (!(await until(() => !!document.querySelector('.topbar .brand')))) {
+          const held = await b.evaluate((r) => JSON.stringify({ hash: location.hash, lock: !!document.querySelector('.auth-card'),
+            bypass: [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)),
+            busy: !!document.querySelector('.auth[aria-busy="true"]'), text: document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 160) }), bypass).catch(e => `unreadable: ${e.message}`);
+          throw new Error(`waited 15 s for the top bar after the reload (${lang}, ${fx}), and it never came; the page held ${held}`);
+        }
         await sleep(1200);
         seen.push(await b.evaluate(() => {
           const bar = document.querySelector('.topbar'), at = (e) => e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null;
@@ -1092,7 +1105,8 @@ try {
     await b.evaluate(() => { localStorage.removeItem('gf.fixture'); localStorage.removeItem('gfw.lang'); location.hash = '#/'; });
     await sleep(200);
     await b.evaluate(() => location.reload());
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without a passkey|sin llave/i.test(x.textContent)));
+    await mustUntil('the lock\'s way past it after the language rows\' reload',
+      (r) => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)), `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
     await clickText('.auth-card button', `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
     await mustUntil('the top bar after the language rows\' reload', () => !!document.querySelector('.topbar .brand'));
 
