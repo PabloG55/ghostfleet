@@ -46,7 +46,9 @@ if (!macTools()) { for (const n of NAMES) na(n, 'this Mac has no command line to
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-mac-screen-')));
 const APP = path.join(tmp, 'Ghostfleet Screen.app');
-const LOG = path.join(tmp, 'fake.log');
+// One log per helper: a helper from the section before can still be writing (its release, as its
+// input closes) after the next section has started, and a shared log would put that in the wrong row.
+let LOG = '', logs = 0;
 try {
   const b = macBuild({ app: APP });
   // codesign -dv writes what it found to stderr.
@@ -70,6 +72,7 @@ try {
 const ev = () => fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 const posted = (list) => list.filter(e => e.ev === 'post' || e.ev === 'warp' || e.ev === 'activate');
 function start(env = {}) {
+  LOG = path.join(tmp, `fake-${++logs}.log`);
   fs.writeFileSync(LOG, '');
   Object.assign(process.env, { GHOSTFLEET_SCREEN_FAKE: FAKE, GHOSTFLEET_SCREEN_FAKE_LOG: LOG, ...env });
   const helper = new Helper({ file: macBinary(APP), args: ['--serve'], cwd: undefined });
@@ -96,45 +99,50 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
      [/Ask anything/.test(words(t)), /Send/.test(words(t)), e0.some(e => e.ev === 'set' && e.attr === 'AXManualAccessibility' && e.value === true)]);
   is('… and a label that repeats its button is not listed twice', 1, (words(t).match(/"Send"/g) || []).length);
 
-  const ty = await s.call('type', { name: 'Ask anything', text: 'what is acme-api?' });
+  const ty = await s.call('type', { name: 'Ask anything', window: 'Acme Chat', text: 'what is acme-api?' });
   is('typing goes in at the field\'s caret, in the background', [true, { way: 'background', route: 'accessibility', how: 'AXSelectedText', effect: 'done' }],
      [/in the background/.test(words(ty)), lastDid(asked)]);
-  const c = await s.call('click', { name: 'Send' });
+  const c = await s.call('click', { name: 'Send', window: 'Acme Chat' });
   is('a button is pressed in the background, and the audit says by AXPress', [true, { way: 'background', route: 'accessibility', how: 'AXPress', effect: 'done' }],
      [/in the background, by accessibility AXPress\./.test(words(c)), lastDid(asked)]);
   const t2 = await s.call('tree', { window: 'Acme Chat' });
-  is('… and what it did can be read back: the reply is in the window, and the field is empty again', [true, true],
-     [/Acme: you asked about what is acme-api\?/.test(words(t2)), !/what is acme-api\?"? *\(TextArea|Edit/.test(words(t2).split('Acme:')[0] || '')]);
-  const en = await s.call('type', { name: 'Ask anything', text: 'and acme-web?', keys: ['enter'] });
-  is('Enter is asked of the field itself (AXConfirm), in the background', [true, 'AXConfirm'],
-     [/Pressed enter/.test(words(en)), ev().filter(e => e.ev === 'perform').at(-1)?.action]);
+  const promptLine = words(t2).split('\n').find(l => l.includes('"Ask anything"')) || '';
+  is('… and what it did can be read back: the reply is in the window, and the field is empty again', [true, true, false],
+     [/Acme: you asked about what is acme-api\?/.test(words(t2)), promptLine !== '', /value "/.test(promptLine)]);
+  // ENTER is the field's own AXConfirm only where the field offers it. The chat's prompt does not
+  // (a web text area seldom does), so Enter there is the person's keyboard or nothing: the text still
+  // goes in in the background, and the owner is asked for the key.
+  asked.splice(0);
+  const en = await s.call('type', { name: 'Ask anything', window: 'Acme Chat', text: 'and acme-web?', keys: ['enter'] });
+  is('Enter on a field that offers no AXConfirm is not forced: the text goes in, and the owner is asked for the key', [true, 'AXSelectedText', 'hands', false],
+     [/it offers no AXConfirm/.test(words(en)), dids(asked)[0]?.how, asked.filter(a => !a.did).at(-1)?.action, ev().some(e => e.ev === 'perform' && e.action === 'AXConfirm')]);
 
   // NEVER FORCED IN THE BACKGROUND, each for its own reason, and each says it.
   asked.splice(0);
-  const m = await s.call('click', { name: 'Model' });
+  const m = await s.call('click', { name: 'Model', window: 'Acme Chat' });
   is('a pop-up button is not pressed in the background (its menu would hold the mouse): the owner is asked for the person\'s hands', [true, 'hands', false],
      [/menu/i.test(words(m)), asked.filter(a => !a.did).at(-1)?.action, ev().some(e => e.ev === 'perform' && e.node === 'model')]);
   asked.splice(0);
-  const rc = await s.call('click', { name: 'Search the web', button: 'right' });
+  const rc = await s.call('click', { name: 'Search the web', window: 'Acme Chat', button: 'right' });
   is('a right click is not tried in the background at all, and says why', [true, 'hands'], [/a right click opens a menu/.test(words(rc)), asked.filter(a => !a.did).at(-1)?.action]);
   asked.splice(0);
-  const k = await s.call('type', { name: 'Ask anything', keys: ['cmd+a'] });
+  const k = await s.call('type', { name: 'Ask anything', window: 'Acme Chat', keys: ['cmd+a'] });
   is('a key with Cmd needs the keyboard, and says so', [true, 'hands'], [/cmd\+a cannot be pressed in the background on a Mac/.test(words(k)), asked.filter(a => !a.did).at(-1)?.action]);
 
   // A PASSWORD's text is set and never written down, here or in what the server is asked.
   const pw = 'hunter2-not-a-real-key';
   asked.splice(0);
-  await s.call('type', { name: 'API key', text: pw });
+  await s.call('type', { name: 'API key', window: 'Acme Chat', text: pw });
   const keyEv = ev().filter(e => e.ev === 'set' && e.node === 'key');
   is('a password field is typed into in the background, and only its length is ever written down', [true, pw.length, false, false],
      [keyEv.length > 0, keyEv.at(-1)?.length, fs.readFileSync(LOG, 'utf8').includes(pw), JSON.stringify(asked).includes(pw)]);
 
   // A NATIVE APP: a row is selected, a button that does nothing readable is said to be unclear.
-  const row = await s.call('click', { name: 'acme-api', window: 'Toolbox' });
+  const row = await s.call('click', { name: 'acme-api', window: 'Settings' });
   is('a row of a table is selected in the background (AXSelected), not pressed', [true, 'AXSelected'],
      [/in the background/.test(words(row)), lastDid(asked)?.how]);
   asked.splice(0);
-  const ap = await s.call('click', { name: 'Apply', window: 'Toolbox' });
+  const ap = await s.call('click', { name: 'Apply', window: 'Settings' });
   is('a press that changed nothing readable stops and asks the ghost to look; it is not tried another way', [true, 'unclear', 1],
      [/nothingHappened: true/.test(words(ap)), lastDid(asked)?.effect, ev().filter(e => e.ev === 'perform' && e.node === 'apply').length]);
 
@@ -164,16 +172,16 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   // helper's own events before one goes to an app), the click, and the pointer put back.
   const { s, helper, setHands, asked } = start();
   setHands({ verdict: 'allow', by: 'once' });
-  const r = await s.call('click', { name: 'Model' });
-  const e = ev();
-  const p = posted(e);
-  is(NAMES[3] + ': the probe, then the click, then the pointer back where the person left it', [true, true, true, [700, 450]],
-     [/with the person's mouse and keyboard \(allowed once by the owner\)/.test(words(r)), p[0]?.kind === 'probe', p.some(x => x.ev === 'post' && x.kind === 'mouse'),
-      p.filter(x => x.ev === 'warp').at(-1)?.to]);
+  const r = await s.call('click', { name: 'Model', window: 'Acme Chat' });
+  const p = posted(ev());
+  const back = p.filter(x => x.ev === 'warp').at(-1);
+  is(NAMES[3] + ': the probe, then the click, then the pointer back where the person left it', [true, 'probe', true, [700, 450]],
+     [/with the person's mouse and keyboard \(allowed once by the owner\)/.test(words(r)), p[0]?.kind, p.some(x => x.ev === 'post' && x.kind === 'down'),
+      back ? [back.x, back.y] : null]);
   is('… and the audit says whose hands, and who allowed them', { way: 'foreground', by: 'once' }, (({ way, by }) => ({ way, by }))(lastDid(asked) || {}));
   const before = posted(ev()).length;
   await helper.request('simulate', { kind: 'esc' });
-  const r2 = await s.call('click', { name: 'Model' });
+  const r2 = await s.call('click', { name: 'Model', window: 'Acme Chat' });
   is('one Esc from the person stops it: the next press is not made, and the ghost is told to stop', [true, before],
      [words(r2).includes(PAUSED.slice(0, 20)) || /paused/.test(words(r2)), posted(ev()).length]);
   s.close(); helper.close?.();
@@ -182,7 +190,7 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   // NO EVENT TAP (Accessibility taken away while a ghost had the screen): nothing is posted blind.
   const { s, helper, setHands } = start({ GHOSTFLEET_SCREEN_FAKE_NOTAP: '1' });
   setHands({ verdict: 'allow', by: 'once' });
-  const r = await s.call('click', { name: 'Model' });
+  const r = await s.call('click', { name: 'Model', window: 'Acme Chat' });
   is('without the event tap that hears Esc, the person\'s hands are never used', [true, 0], [r.isError === true || /could not/.test(words(r)), posted(ev()).length]);
   s.close(); helper.close?.();
   delete process.env.GHOSTFLEET_SCREEN_FAKE_NOTAP;
@@ -194,8 +202,8 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   fs.writeFileSync(nog, JSON.stringify(j));
   const { s, helper } = start({ GHOSTFLEET_SCREEN_FAKE: nog });
   const r = await s.call('tree', { window: 'Acme Chat' });
-  is('a Mac that has not let the helper use Accessibility: nothing is read or pressed, and the owner is pointed at the Edit sheet', [true, true, 0],
-     [r.isError === true, /Edit sheet of this ghost/.test(words(r)), ev().filter(e => e.ev === 'set' || e.ev === 'perform').length]);
+  is('a Mac that has not let the helper use Accessibility: nothing is read or pressed, and the owner is pointed at the Edit sheet', [true, true, []],
+     [r.isError === true, /Edit sheet of this ghost/.test(words(r)), ev().filter(e => e.ev === 'set' || e.ev === 'perform').map(e => `${e.ev} ${e.node} ${e.attr || e.action}`)]);
   s.close(); helper.close?.();
 }
 

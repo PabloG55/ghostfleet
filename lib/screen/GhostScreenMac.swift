@@ -553,7 +553,8 @@ final class FakeLayer: Layer {
     log(["ev": "post", "kind": down ? "keydown" : "keyup", "code": Int(code), "flags": Int(flags.rawValue), "chars": unicode.map { String(utf16CodeUnits: $0, count: $0.count) } ?? ""])
     W.seen(key: true, ours: true, keycode: Int(code), down: down, at: cur)
   }
-  func postProbe() { if tapOn { W.probeSeen(key: false); W.probeSeen(key: true) } }
+  // A probe is an event posted like any other, so it is written down like one.
+  func postProbe() { log(["ev": "post", "kind": "probe"]); if tapOn { W.probeSeen(key: false); W.probeSeen(key: true) } }
   func warp(_ p: CGPoint) { log(["ev": "warp", "x": Double(p.x), "y": Double(p.y)]); cur = p }
   func tapStart() -> Bool { tapOn = ENV["GHOSTFLEET_SCREEN_FAKE_NOTAP"] == nil; return tapOn }
   func tapStop() { tapOn = false }
