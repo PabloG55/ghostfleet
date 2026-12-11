@@ -675,15 +675,21 @@ await section('scale', () => {
     try { return JSON.parse(r.stdout); } catch { return {}; }
   };
   const a = cpu(10000), b = cpu(30000);
-  // Below 20 ms a ratio is the clock's grain, not the read's shape.
-  const grows = (k) => (b[k] === undefined ? Infinity : b[k] / Math.max(a[k] || 0, 20));
+  // Below 20 ms a ratio of single samples is noise, not the read's shape. `waiting` is the least of
+  // several (know-bench.mjs), so its floor is lower: at 20 its 10k figure, 8 ms, never counted, and
+  // a regression had to pass 100 ms at 30k to show. The limit stays 5: linear reads measured 2.1 to
+  // 4.1. That passes a read only partly quadratic (the edge lookups alone put back to a scan of every
+  // edge measure 4.5 to 4.9), and a limit tight enough to stop that would sit too close to linear.
+  const grows = (k, floor = 20) => (b[k] === undefined ? Infinity : b[k] / Math.max(a[k] || 0, floor));
   const under = (x, limit) => yes(x !== undefined && x < limit);
   row('scale: the generator built both logs and the reads ran', 'yes', yes(a.brief !== undefined && b.brief !== undefined));
   row('...at 30k events a project page costs under 200 ms of CPU', 'yes', under(b.brief, 200));
   row('...waiting, a page per project, under 1 s', 'yes', under(b.waiting, 1000));
   row('...touched, under 1 s', 'yes', under(b.touched, 1000));
   row('...three times the events: a page grows about three times, not nine', 'yes', yes(grows('brief') <= 5));
-  row('...waiting, the same', 'yes', yes(grows('waiting') <= 5));
+  // Its numbers are in the name, so a green run says how close it came, and in the red.
+  const w = `10k=${a.waiting}ms 30k=${b.waiting}ms`;
+  row(`...waiting, the same (${w})`, 'yes', grows('waiting', 5) <= 5 ? 'yes' : `no: ${w}`);
   row('...touched, the same', 'yes', yes(grows('touched') <= 5));
   row('...and the rebuild', 'yes', yes(grows('rebuild') <= 4));
   // The recall every owner prompt to a lead waits on, held to a 1 s budget by the hook: its worst
