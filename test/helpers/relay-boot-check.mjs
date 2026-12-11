@@ -95,7 +95,18 @@ const SPOKEN = {
 };
 const L = (en) => (ES ? SPOKEN[en] ?? en : en);
 const rows = [];
-const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+// A wait that ran out (until, below) is kept until the next row, and a row that is red names it:
+// the line that waited and what it waited for. A wait may run out on a green run (several only
+// settle, and the row after says what was found), so it is said only where a row is red. It used
+// to be said nowhere: until() answered a bare false and the run went on, and three red rows in two
+// days read as "the frame vanished" when the wait in front of each had never been met.
+const waited = [];
+const is = (name, want, got) => {
+  const w = JSON.stringify(want), g = JSON.stringify(got);
+  const why = w !== g && waited.length ? ` (${waited.join('; ')})`.replace(/[\x00-\x1f]+/g, ' ') : '';
+  waited.length = 0;
+  rows.push(name + US + w + US + g + why);
+};
 const skip = (what, why) => { rows.push('#SKIP' + US + what + US + why); };
 const cleanups = [];
 const done = async (code = 0) => {
@@ -108,10 +119,18 @@ process.on('unhandledRejection', (e) => { console.error(String(e && e.stack || e
 // A kill is an end like any other: the servers it started go with it.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { done(sig === 'SIGINT' ? 130 : 143); });
 
-const until = async (cond, ms = 15000, step = 100) => {
+// The lines of this file a wait was called from, nearest first: the frames past callers() and
+// until() themselves. Taken before the wait's first await, so the stack is still the caller's.
+const HERE = fileURLToPath(import.meta.url);
+const callers = () => (new Error().stack || '').split('\n').filter((l) => l.includes(HERE))
+  .map((l) => (l.match(/:(\d+):\d+\)?$/) || [])[1]).filter(Boolean).slice(2, 4);
+// `what` names the wait for a red row (is, above); without it the condition's own source does.
+const until = async (cond, ms = 15000, step = 100, what = '') => {
+  const at = callers();
   const t0 = Date.now();
   let v = await cond();
   while (!v && Date.now() - t0 < ms) { await sleep(step); v = await cond(); }
+  if (!v) waited.push(`the wait at line ${at.join(' from ')} ran out in ${ms / 1000} s: ${what || String(cond).replace(/\s+/g, ' ').slice(0, 160)}`);
   return v;
 };
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -575,7 +594,9 @@ const page = () => b.evaluate(() => ({
   sheet: (document.querySelector('[role=dialog] .modal-body')?.textContent || '').replace(/\s+/g, ' ').trim(),
   sheetButtons: [...document.querySelectorAll('[role=dialog] button')].map((x) => x.textContent.trim() || x.getAttribute('aria-label')),
   buttons: [...document.querySelectorAll('button')].map((x) => x.textContent.trim() || x.getAttribute('aria-label')),
-  machines: [...document.querySelectorAll('[data-machine] b')].map((x) => x.textContent),
+  // The list's rows, and only theirs: a machine's own screen carries data-machine too, with its
+  // name in a <b> in the bar, so `[data-machine] b` counted one machine while no list was drawn.
+  machines: [...document.querySelectorAll('.relay-machines [data-machine] b')].map((x) => x.textContent),
   frame: !!document.querySelector('iframe.relay-frame'),
   sandbox: document.querySelector('iframe.relay-frame')?.getAttribute('sandbox') ?? null,
 }));
@@ -613,8 +634,19 @@ const idb = (what) => b.evaluate(async (w) => {
   db.close();
   return out;
 }, what);
-const openRow = (id) => b.evaluate((i) => { const x = document.querySelector(`[data-machine="${i}"]`); if (!x) return false; x.click(); return true; }, id);
-const backToList = async () => { await click(L('‹ Computers')); await until(async () => (await page()).machines.length > 0, 5000); };
+// A row is pressed on the LIST, and the list is drawn after a read of IndexedDB (app.js home) that
+// ‹ Computers and a sheet's Close each start. Until that read lands, the screen is still the one
+// being left: a machine's shell, or a step card with no rows at all. A row pressed in that gap was
+// not there, nothing opened, and every row after it read "no frame" or no sheet: red three times
+// in two days on CI, and red every time here with the list's read held back 300 ms. So the row is
+// waited for, as a row of the list, and pressed once it is there.
+const nameOf = (id) => [acme, tool, web].find((x) => x?.id === id)?.name || id;
+const openRow = (id) => until(() => b.evaluate((i) => {
+  const x = document.querySelector(`.relay-machines [data-machine="${i}"]`);
+  if (!x) return false;
+  x.click(); return true;
+}, id), 10000, 50, `the list's row for ${nameOf(id)}, to open it`);
+const backToList = async () => { await click(L('‹ Computers')); await until(async () => (await page()).machines.length > 0, 5000, 100, 'the list, after ‹ Computers'); };
 
 try {
   // ── nothing paired ─────────────────────────────────────────────────────────────────────
@@ -1058,13 +1090,15 @@ try {
 
   // ── settings are this machine's ───────────────────────────────────────────────────────
   await frameEval(() => { localStorage.setItem('gfw.relayProbe', 'kept for acme-api'); try { localStorage.setItem('gf.cred', 'not-a-credential'); } catch {} return true; });
-  await sleep(600);
-  const kept = await b.evaluate(async (id) => {
+  const keptNow = () => b.evaluate(async (id) => {
     const db = await new Promise((res) => { const r = indexedDB.open('ghostfleet-relay'); r.onsuccess = () => res(r.result); });
     const v = await new Promise((res) => { const q = db.transaction('settings').objectStore('settings').get(id); q.onsuccess = () => res(q.result); });
     db.close();
     return v?.kv || {};
   }, acme.id);
+  // Kept once the page's write lands (loader.js save: both names cross the port together, and one
+  // write 150 ms after the last carries whatever was kept of the two). It was a 600 ms sleep.
+  const kept = (await until(async () => { const kv = await keptNow(); return kv['gfw.relayProbe'] ? kv : null; }, 5000)) || await keptNow();
   is('the frame\'s settings are kept by the page, for that machine', 'kept for acme-api', kept['gfw.relayProbe'] || 'not kept');
   is('...and a name that could hold a secret is not kept at all', '', Object.keys(kept).filter((k) => /(^|[.:_-])(session|token|cred|credential|secret|passkey|key|push)([.:_-]|$)/i.test(k)).join(', '));
   // A hostile document need not go through frame.js's Storage: it can post on the port itself. So
@@ -1083,7 +1117,7 @@ try {
   await until(async () => (await page()).frame, 15000);
   await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 15000);
   is('another machine\'s frame does not see them', 'acme-web: null',
-     `${await frameEval(() => window.gfBridge.boot.machine.name)}: ${JSON.stringify(await frameEval(() => localStorage.getItem('gfw.relayProbe')))}`);
+     `${await frameEval(() => window.gfBridge.boot.machine.name).then((x) => (typeof x === 'string' ? x : JSON.stringify(x)))}: ${JSON.stringify(await frameEval(() => localStorage.getItem('gfw.relayProbe')))}`);
   await backToList();
   await openRow(acme.id);
   await until(async () => (await page()).frame, 15000);
@@ -1098,7 +1132,7 @@ try {
     window.gfBridge.post({ t: 'ping', n: 4242, machine: other });
     setTimeout(() => res({ t: 'no answer' }), 3000);
   }), tool.id);
-  is('a message of any kind naming another machine is refused', 'refused other_machine', `${refused.t} ${refused.reason || ''}`.trim());
+  is('a message of any kind naming another machine is refused', 'refused other_machine', refused.none ? JSON.stringify(refused) : `${refused.t} ${refused.reason || ''}`.trim());
   const ownPing = await frameEval((me) => new Promise((res) => {
     const off = window.gfBridge.on((m) => { if (m.n === 4243) { off(); res(m.t); } });
     window.gfBridge.post({ t: 'ping', n: 4243, machine: me });
@@ -1113,7 +1147,7 @@ try {
   await frameEval(() => { window.gfBridge.post({ t: 'ping', n: 5000 }); return true; });
   await until(async () => (await page()).fail, 8000);
   const pt = await page();
-  await sleep(600);
+  await until(() => conn.closed, 5000);                          // the tap hears the phone's close; it was a 600 ms sleep
   is('one flipped byte in a record closes the session', 'tampered', pt.fail);
   is('...the phone closed it', 'phone', conn.closed?.by || 'still open');
   is('...and the frame went with it', false, pt.frame);
