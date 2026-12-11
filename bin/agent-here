@@ -276,5 +276,15 @@ if [ -n "$bin" ] && ! command -v "$bin" >/dev/null 2>&1; then
   exec "${SHELL:-/bin/bash}" -l
 fi
 
+# CLAUDE'S ALLOCATOR SETTING IS CLAUDE'S. claude-here sets MIMALLOC_PURGE_DELAY=0 and marks it
+# in CLAUDE_FLEET_PURGE_DELAY, and a tmux server started from a claude session hands both to
+# every pane it makes, this one included. It was measured for claude only, and another agent
+# built on mimalloc would read it, so ours goes; a value somebody set themselves has no matching
+# mark and stays.
+if [ -n "${CLAUDE_FLEET_PURGE_DELAY+x}" ]; then
+  [ "${MIMALLOC_PURGE_DELAY-}" = "$CLAUDE_FLEET_PURGE_DELAY" ] && unset MIMALLOC_PURGE_DELAY
+  unset CLAUDE_FLEET_PURGE_DELAY
+fi
+
 export CLAUDE_FLEET_AGENT="$AGENT"
 run_agent "$launcher" "$@"
