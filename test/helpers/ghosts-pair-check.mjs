@@ -485,7 +485,10 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
     const mb = B.mark();
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Allow once')?.click());
     const kept = await until(() => (B.meta('amber-otter')?.holds || []).find(x => x.id === h5?.id)?.state === 'once', 10000);
-    is('...a tap on Allow once answers it on the vm', [true, true], [!!kept, B.sentSince(mb).some(l => /allowed it once/.test(l))]);
+    // The note is a second wait: the vm saves the answer first and then sends it (lib/ghosts.mjs
+    // answerHold), so a slow runner has the one without the other.
+    const told = await until(() => B.sentSince(mb).some(l => /allowed it once/.test(l)), 5000);
+    is('...a tap on Allow once answers it on the vm', [true, true], [!!kept, !!told]);
     // The composer, as a person sends from it.
     const mb2 = B.mark(), ma2 = A.mark();
     await browser.evaluate(() => document.querySelector('.ghost-chat .composer textarea')?.focus());
