@@ -158,7 +158,15 @@ function prs() {
   if (!repo || !cur.length) return;
   const was = new Map(old.map(r => [r.number, r]));
   const first = !old.length;
-  const c = ctx({ src: { via: 'fleet-merged' } });
+  // Filed under the project whose repo this is. The refresh is run from wherever somebody
+  // happened to be, and a project holding that folder (the home directory, registered as one)
+  // took the event. A repo that is no project's keeps the caller's.
+  const home = K.projectOfRepo(repo, { profile: K.profileOf(fleetDir), sock });
+  const c = ctx({ src: { via: 'fleet-merged' }, ...(home ? { sock: home.sock, project: home.name } : {}) });
+  // What the memory still holds open, from a session's turn or an earlier fetch. The cache
+  // saying it ended is news even on a first cache, or one that already said so.
+  const graph = K.snapshot(fleetDir).graph;
+  const held = (n) => K.attr(graph.nodes[K.prId(repo, n)], 'state') === 'open';
   // Who opened each open PR (fleet-merged's sidecar: number \x1f login per line), and which of
   // those the memory has been told already. A PR that was open before authors were recorded
   // is told again once, with its author: the fold keeps the first-seen time and the state.
@@ -172,8 +180,8 @@ function prs() {
     const who = r.state === 'OPEN' ? author.get(r.number) : '';
     const line = who ? `${r.number}\x1f${who}` : '';
     if (r.state === 'OPEN' && (!o || o.state !== 'OPEN' || (line && !told.has(line)))) { put('pr.open', { repo, number: r.number, branch: r.branch, author: who || undefined }, c); if (line) toldNow.push(line); }
-    else if (!first && r.state === 'MERGED' && (!o || o.state !== 'MERGED')) put('pr.merge', { repo, number: r.number, branch: r.branch }, c);
-    else if (!first && r.state === 'CLOSED' && (!o || o.state !== 'CLOSED')) put('pr.close', { repo, number: r.number, branch: r.branch }, c);
+    else if (r.state === 'MERGED' && (held(r.number) || (!first && (!o || o.state !== 'MERGED')))) put('pr.merge', { repo, number: r.number, branch: r.branch }, c);
+    else if (r.state === 'CLOSED' && (held(r.number) || (!first && (!o || o.state !== 'CLOSED')))) put('pr.close', { repo, number: r.number, branch: r.branch }, c);
   }
   if (sentFile && toldNow.length) { try { fs.appendFileSync(sentFile, toldNow.join('\n') + '\n'); } catch {} }
   // An open PR that is in neither list now was closed without merging (fleet-merged asks
