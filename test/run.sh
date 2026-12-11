@@ -24392,7 +24392,22 @@ is "the MCP server imports it too"      "1" \
 # models the account can use, and it has to be the list fleet-model checks a switch against —
 # a copy here would let the sheet offer a model the switch then refuses. Literal arguments,
 # no wire input: the session the sheet asks about is read from files and tmux, never passed on.
-is "it runs only reads, by hand — and fleet-tab" "fleet-agent fleet-awake fleet-grid.mjs fleet-model fleet-tab" \
+#   fleet-update is the sixth, and it is a write: the update itself, started by Settings' Update
+# button (`--check` to ask, `--report UPDATE_REPORT --when-idle` to run). The terms it is let in
+# on, each asserted:
+#   (1) it is the very run `ghostfleet update` makes — bin/ghostfleet execs this same file — and
+#       not a second copy of it. A fetch, install and restart written into this daemon would be a
+#       second updater that drifts from the one the README documents, so this file names no npx,
+#       no install.sh, no fast-forward and no kickstart of its own.
+#   (2) its arguments are literals plus UPDATE_REPORT, a path this file builds from CFG_HOME; no
+#       request field reaches them, and neither the check nor the environment it runs in reads one.
+#   (3) the route that starts it is owner-only. That is asserted in the group "the Update button:
+#       Settings to fleet-update and back", rows "refused: a helper naming itself, on this
+#       machine", "refused: a connected app's bearer, or anyone with no session" and "refused: a
+#       paired machine may neither read nor start it", with "refused: ...and each refusal is in
+#       the log" and "refused: ...and nothing ran" beside them.
+# A seventh name has to be argued for the same way, with its terms asserted here.
+is "it runs only reads by hand — and two writes, fleet-tab and fleet-update" "fleet-agent fleet-awake fleet-grid.mjs fleet-model fleet-tab fleet-update" \
    "$(grep -oE "join\(BIN, '[^']+'" "$ROOT/bin/fleet-serve.mjs" | sed "s/.*'\(.*\)'/\1/" | sort -u | tr '\n' ' ' | sed 's/ $//')"
 # ...and the registry really is fed literals. A request field reaching it would make the
 # daemon a second, unvalidated entry point to a bin/ command, which is the whole thing
@@ -24401,6 +24416,15 @@ is "...and the registry takes no wire input" "0" \
    "$(sed -n '/function agentCatalogue/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
 is "...and fleet-tab takes no wire input" "0" \
    "$(sed -n '/^function openTermTab/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
+is "...and fleet-update is the run 'ghostfleet update' makes, not a second copy of it" "1 0" \
+   "$(grep -cF 'then shift; exec "$BIN_DIR/fleet-update" "$@"; fi' "$ROOT/bin/ghostfleet" || true) $(grep -cE "'npx'|'install\.sh'|'--ff-only'|'kickstart'|ghostfleet-cli@|'merge'" "$ROOT/bin/fleet-serve.mjs" || true)"
+# Two call sites, and each is the literal form: a third, or an argument added to either, is red.
+is "...and fleet-update is called only with literals and UPDATE_REPORT" "2 1 1" \
+   "$(grep -cF "join(BIN, 'fleet-update')" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cF "join(BIN, 'fleet-update'), ['--check']," "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cF "join(BIN, 'fleet-update'), ['--report', UPDATE_REPORT, '--when-idle']," "$ROOT/bin/fleet-serve.mjs" || true)"
+is "...UPDATE_REPORT being a path this file builds, from CFG_HOME" "1" \
+   "$(grep -cxF "const UPDATE_REPORT = path.join(CFG_HOME, 'update-job');" "$ROOT/bin/fleet-serve.mjs" || true)"
+is "...and fleet-update takes no wire input" "0 0" \
+   "$(sed -n '/^function updateCheck/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true) $(grep -E '^const updateEnv' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
 is "...and fleet-model is only asked for its model list" "1 1" \
    "$(grep -c "join(BIN, 'fleet-model')" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -c "join(BIN, 'fleet-model'), \['--models', '--json'\]" "$ROOT/bin/fleet-serve.mjs" || true)"
 is "and every verb goes through it"      "1" \
