@@ -3407,4 +3407,61 @@ await section('the why', () => {
   row('...and is not listed as in flight with a why', 'no', yes(/^- api-docs:/m.test(B.ctxOf(B.start('compact')))));
 });
 
+// ══ what is over stops reading as current ═════════════════════════════════════
+// Two projects of one profile with a checkout each, and a third that holds both folders, as a
+// registered home directory does. Every row that says a thing ended stands beside one that did not.
+await section('ended work', () => {
+  const H = path.join(DIR, 'ended'), FL = path.join(H, '.claude', 'fleet'), cfg = path.join(H, '.config', 'ghostfleet');
+  for (const d of [FL, cfg]) fs.mkdirSync(d, { recursive: true });
+  const at = (n) => path.join(H, 'code', n);
+  for (const n of ['acme-api', 'acme-web']) {
+    fs.mkdirSync(at(n), { recursive: true });
+    spawnSync('git', ['-C', at(n), 'init', '-q']);
+    spawnSync('git', ['-C', at(n), 'remote', 'add', 'origin', `git@github.com:acme/${n}.git`]);
+  }
+  fs.writeFileSync(path.join(cfg, 'projects'), `toolbox\t${H}\twork\nacme-api\t${at('acme-api')}\twork\nacme-web\t${at('acme-web')}\twork\n`);
+  fs.mkdirSync(at('acme-api-live'));
+  const repo = 'acme/acme-api';
+  let t = Date.now() - 3600_000;
+  const put = (kind, f, project = 'acme-api', src = { via: 'test' }) =>
+    run('node', ['--input-type=module', '-e', `const K = await import(${JSON.stringify(path.join(ROOT, 'lib', 'know.mjs'))});
+      K.record(${JSON.stringify(kind)}, ${JSON.stringify(f)}, ${JSON.stringify({ fleetDir: FL, project, t: (t += 1000), src })});`], { home: H });
+  const open = (number, branch, project) => put('turn.end', { branch, repo, status: 'working', prs: [{ op: 'open', repo, number, branch }] }, project, { via: 'hook', session: `s${number}`, slot: `w${number}` });
+  const spawned = (worker, branch, wt) => put('spawn', { worker, branch, repo, worktree: at(wt), task: `task of ${worker}` });
+  const page = (name = 'acme-api') => { const r = run('node', [KNOW, 'brief', name, '--json', '--no-sync'], { home: H }); try { return JSON.parse(r.stdout); } catch { return {}; } };
+  const openNums = (name) => (page(name).openPrs || []).map(p => p.number).sort().join(',');
+  const branchNames = () => (page().branches || []).map(b => b.name).sort().join(',');
+
+  open(1, 'fix/one'); open(2, 'fix/two'); open(3, 'fix/three');
+  put('pr.merge', { repo, number: 1, branch: 'fix/one' }, 'toolbox');
+  put('pr.close', { repo, number: 2, branch: 'fix/two' }, 'toolbox');
+  put('pr.merge', { repo: 'acme/acme-web', number: 3, branch: 'fix/three' }, 'toolbox');
+  row('a merge or close filed under another project ends the PR; another repo\'s same number does not', '3', openNums());
+  open(4, 'fix/four'); put('pr.merge', { repo, number: 4, branch: 'fix/four' }, 'toolbox'); open(4, 'fix/four');
+  row('...a turn that ends after the merge does not open it again', '3', openNums());
+  put('pr.open', { repo, number: 5, branch: 'fix/five' }, 'toolbox');
+  row('an open PR filed under another project is on its repo\'s page, and not on another repo\'s', '3,5 ', `${openNums()} ${openNums('acme-web')}`);
+
+  spawned('live', 'fix/live', 'acme-api-live');
+  spawned('gone', 'fix/gone', 'acme-api-gone');
+  spawned('unseen', 'fix/unseen', 'unmounted/acme-api-x');
+  spawned('master', 'HEAD', 'acme-api');
+  spawned('merged', 'fix/merged', 'acme-api-live');
+  put('pr.open', { repo, number: 6, branch: 'fix/merged' }); put('pr.merge', { repo, number: 6, branch: 'fix/merged' }, 'toolbox');
+  put('pr.open', { repo, number: 7, branch: 'fix/again' }); put('pr.merge', { repo, number: 7, branch: 'fix/again' });
+  spawned('again', 'fix/again', 'acme-api-live');
+  // live stays; gone folder, detached HEAD and merged PR go; a folder nobody can look for stays,
+  // and so does a branch name spawned again after its last PR merged
+  row('a branch ends with its worktree or its PR, and no sooner', 'fix/again,fix/live,fix/unseen', branchNames());
+
+  // the writer: from a folder no repo's project holds, on a first cache, for a PR a turn opened
+  open(8, 'fix/eight');
+  const cache = path.join(FL, 'prs.acme_acme-api');
+  fs.writeFileSync(cache, 'fix/eight\x1f8\x1fMERGED\nold/history\x1f9\x1fMERGED\n');
+  run(WRITER, ['prs', `fleet=${FL}`, 'sock=cf-toolbox', `repo=${repo}`, `new=${cache}`, `cwd=${H}`], { home: H, input: '' });
+  const merged = lines(path.join(FL, K.LOG)).filter(e => e.kind === 'pr.merge' && [8, 9].includes(e.f.number));
+  row('fleet-merged: a PR the memory holds open ends, filed under its repo\'s project; history it never saw is not news',
+    '8:acme-api:cf-acme-api', merged.map(e => `${e.f.number}:${e.project}:${e.src.sock}`).join(' '));
+});
+
 for (const r of rows) process.stdout.write(r.join('\x1f') + '\n');

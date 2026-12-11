@@ -88,6 +88,13 @@ its command-line face, called from:
 `CLAUDE_FLEET_KNOW=off` in the environment stops every writer, for a run that must leave no
 trace.
 
+**When work stops reading as current.** A PR event from `fleet-merged` is filed under the
+registered project whose checkout has that repo as its origin, wherever the refresh was run
+from. A merge or close ends the PR whichever project it was filed under, and a merged PR is
+never open again. A branch leaves the page on `retire`, when its PR merges or closes after its
+latest spawn, or when its worktree folder is gone (looked for as the page is read, for this
+machine's projects only). A spawn from a detached checkout (`HEAD`) records no branch.
+
 **The Stop hook's cost.** The hook starts the writer detached and does not wait for it, the
 same way it starts the notifier, so a turn's end is not held up by reading its transcript.
 Measured on the same Stop payload (40 edits in the turn), before and after alternating, on a
