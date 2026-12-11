@@ -7,7 +7,11 @@ export function claudeJson({ system, prompt, schema, timeoutMs = 120000 }) {
   return new Promise((resolve) => {
     const child = spawn('claude', ['-p', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
       '--output-format', 'json', '--model', 'sonnet', '--system-prompt', system, '--json-schema', JSON.stringify(schema), prompt],
-      { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMUX: '' } });
+      // MIMALLOC_PURGE_DELAY=0: the allocator hands back freed pages at once. bin/claude-here sets
+      // it for every fleet session and says what it measured; this is the one claude that does
+      // not start through there. A value somebody set themselves is kept, as it is there.
+      { stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, TMUX: '', MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY ?? '0' } });
     let out = '', err = '';
     const kill = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
     child.stdout.on('data', d => { out += d; });

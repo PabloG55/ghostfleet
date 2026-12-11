@@ -187,7 +187,10 @@ is('the ghost\'s CLAUDE.md says the screen works in the background, how to retry
     /When they move the mouse/.test(md)]);
 
 // ── the hop: WSL to powershell.exe ────────────────────────────────────────────────────────────
-is('off Windows and off WSL there is no screen, and it says so', true, /no Windows screen/.test(helperCommand({ platform: 'darwin' }).error || ''));
+is('off Windows, off WSL and off a Mac there is no screen, and it says so', true, /no screen to use/.test(helperCommand({ platform: 'linux', wsl: false }).error || ''));
+is('a Mac whose helper is not made yet points the owner at the Edit sheet, and starts nothing', [true, undefined],
+   [/not set up on this Mac yet.*Edit sheet/.test(helperCommand({ platform: 'darwin', env: { GHOSTFLEET_SCREEN_APP: path.join(tmp, 'none', 'Ghostfleet Screen.app') } }).error || ''),
+    helperCommand({ platform: 'darwin', env: { GHOSTFLEET_SCREEN_APP: path.join(tmp, 'none', 'Ghostfleet Screen.app') } }).file]);
 is('WSL is known by its variables', [true, true, false], [isWsl({ WSL_DISTRO_NAME: 'Ubuntu' }), isWsl({ WSL_INTEROP: '/run/WSL/1' }),
   isWsl({}, () => '6.8.0-generic')]);
 is('… or by its kernel', true, isWsl({}, () => '5.15.153.1-microsoft-standard-WSL2'));
@@ -759,7 +762,7 @@ else {
   const m = mcp(['--dir', GD, '--serve', SERVE], { GHOSTFLEET_SCREEN_HELPER: '' });
   await m.rpc('initialize', {});
   const r = await m.call('look', {});
-  is('off Windows, the tool says there is no screen', true, r.isError === true && /no Windows screen/.test(text(r)));
+  is('off Windows, the tool says there is no screen', true, r.isError === true && /no screen to use|not set up on this Mac/.test(text(r)));
   m.end(); await m.exited;
 }
 

@@ -24,10 +24,13 @@ Example names below are the demo data in `web/fixtures/` (`acme-api`, `api-fix`,
   the `fleet_stop` description names the case.
 - **#11, a folder from the add-project browser** — `n` makes a new folder (and offers
   `git init`), and typing filters a long directory as you go.
+- **Reviews: the paired machine's runs too** (was #9) shipped in #126, the PR after the one
+  that wrote the entry. Each paired machine's runs are listed by the machine that recorded
+  them, opened, played in ranges and given a verdict there (web/README.md, *Reviews*). The
+  entry's "not in PAIR_READS yet" stopped being true then, and a brief written from it later
+  asked for the feature again.
 
 ## Features
 
-### 9. Reviews: the paired machine's runs too
-The Reviews screen (web/README.md, *Reviews*) lists the runs in this machine's fleet dirs.
-A paired machine's runs are the next step: the API is shaped for a `host` beside
-`profile`/`run`, and the shots routes are deliberately not in PAIR_READS/PAIR_VERBS yet.
+Nothing is queued: every entry above has shipped. A new one says what went wrong, how it was
+seen, and what "done" means.

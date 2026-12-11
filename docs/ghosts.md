@@ -480,6 +480,53 @@ nothing is installed. It runs as the signed-in person and can do what they can a
 running as administrator refuses its input. A step-by-step check of all of this on a real PC, with
 Notepad, Calculator and File Explorer, is [screen-background-test.md](screen-background-test.md).
 
+### On a Mac
+
+The same switches, the same tools, the same words, and the same one ghost at a time. The helper is
+an app of its own, **Ghostfleet Screen** (`dev.ghostfleet.screen`), made on the Mac from
+`lib/screen/GhostScreenMac.swift` with Apple's command line tools the first time the owner sets it
+up, into `~/Library/Application Support/ghostfleet/`. It works another app's window through that
+app's own accessibility: `AXPress` on a button, `AXSelected` on a row, text in at the caret
+(`AXSelectedText`) or as the field's value, Enter and Esc as the field's `AXConfirm` and `AXCancel`.
+A window is pictured on its own with ScreenCaptureKit, covered or not. Nothing is posted to the
+keyboard or the pointer while it works in the background, and no window comes to the front.
+
+An app built on Electron or Chromium shows nothing inside its window until it is told someone is
+reading it: the helper sets `AXManualAccessibility` on the app, and on a browser that ignores it,
+`AXEnhancedUserInterface`, which it gives back when the ghost is done, since it changes how a
+browser draws.
+
+**Two switches, turned on by the owner** in System Settings → Privacy & Security, each for
+**Ghostfleet Screen**: **Accessibility** (to read and press) and **Screen & System Audio Recording**
+(to see a window). The sheet that opens when **Use the screen** is shut on a Mac makes the helper if
+it is not made, and opens System Settings at the switch that is still off. Nothing here turns a
+switch on, and nothing can. The helper disclaims the program that started it, so macOS asks about
+Ghostfleet Screen itself and not the terminal or node that started it: a switch turned on for a
+terminal would let everything that terminal starts read the screen. Since macOS 15, Screen
+Recording asks again from time to time; the owner says yes in macOS's own box.
+
+**What survives an update.** The app is signed ad hoc, and an ad-hoc signature is the hash of the
+program, so the switches hold for as long as the program is the same. An update of ghostfleet that
+does not change the helper's source keeps them. One that does makes the app again, and macOS then
+treats it as a new app: the owner turns each switch off and on again. `GHOSTFLEET_SCREEN_SIGN`
+names a signing identity of the owner's own (a Developer ID), whose switches survive a rebuild.
+`GHOSTFLEET_SCREEN_APP` puts the app somewhere else.
+
+**What cannot be done in the background on a Mac**, and so is asked of the owner, with the person's
+mouse and keyboard, in the same box and with the same Esc: a right click (a menu holds the mouse
+and keyboard while it is open), a pop-up button or a menu, a double click on anything but an item
+that opens, any key but Enter and Esc (Tab, a letter, any chord with Cmd), and a minimized window,
+which a Mac cannot open without bringing it forward (tree, click and type still work in it; look
+does not). With the person's hands, the helper's event tap hears its own probe first, the pointer is
+put back where the person left it after a click, and one Esc stops everything. Without the event
+tap, the hands are never used.
+
+The guard refuses the ghost's own ways around the helper on a Mac, with or without **Use this
+computer**: System Events UI scripting (`perform action`, `set frontmost`, `click button`),
+`tell application … to activate`, `CGWarpMouseCursorPosition`, an Accessibility call of its own,
+`screencapture`, ScreenCaptureKit and the screen-grab libraries, `cliclick`, Hammerspoon, and the
+helper app itself, however it is reached.
+
 ## Skills
 
 A ghost keeps what it learns as **skills**. When it works out a procedure it will repeat, such as

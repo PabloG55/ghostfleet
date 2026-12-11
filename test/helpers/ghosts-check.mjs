@@ -2523,7 +2523,7 @@ try {
     setScreenHere('wsl');
     is('Use the screen: on where there is no Windows screen, or no way to reach it, is refused in words and nothing is written; the list says which, and ok on WSL that reaches Windows',
        [409, 'not-windows', true, 'not-windows', 409, 'no-powershell', true, 'no-powershell', false, false, 'ok'],
-       [notWin.status, notWin.json.here, /no Windows screen/.test(notWin.json.text || ''), hereNot,
+       [notWin.status, notWin.json.here, /no screen to use/.test(notWin.json.text || ''), hereNot,
         noPs.status, noPs.json.here, /PowerShell cannot be started/.test(noPs.json.text || ''), hereNoPs,
         SG in sfile(), 'ghost-screen' in (mcpj().mcpServers || {}), await hereIs()]);
     const on = await sv('screen', { slug: SG, on: true });

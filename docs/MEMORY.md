@@ -772,6 +772,16 @@ fleet-experimental enable know-lookfirst
   report, the same words said in the negative ("nothing waits on you"), what is pending on something
   else (a PR pending its checks), a quotation or code. A question's options are part of it. At most
   ten asks of ten words each, names first, then the longest.
+- **A task is held to its rows.** An ask that tells him to do something only he can do ("test the
+  installer on your PC", "probar el .exe en tu PC", "crea los certificados", "tienes que escanear el
+  QR") is still an ask, but only a recorded row, or a count of private ones, stops the turn on it: a
+  line on the map says what a project holds on a subject, never that the thing is done. It is a task
+  when it opens on a verb and its object (in English; in Spanish the infinitive, and the imperatives
+  a status line never opens with, since "sigue esperando" reads both ways), or says he has to ("you
+  will need to", "tienes que", "te toca"). A question, a decision of his ("decide", "approve", "tu
+  visto bueno"), and a task that states or doubts a fact ("since you don't have one", "if you
+  haven't", "ya que aún no tienes cuenta") keep the whole bar: the memory may hold the other side of
+  that fact.
 - **When the memory holds something on one**, the turn is stopped ONCE with
   `{"decision":"block","reason":…}`: what it holds, the command that asks the project that knows,
   and "if this does not answer it, keep the question for the owner". The lead goes on with that, and

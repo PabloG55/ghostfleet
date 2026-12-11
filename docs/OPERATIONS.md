@@ -2071,6 +2071,27 @@ of lazy servers is yours.
 **A session open before the install keeps what it started with** — Claude reads its MCP
 config once, at start. Quit and reopen it to move it onto the shared server.
 
+## Each Claude session hands back the memory it frees
+
+Every Claude session the fleet starts runs with `MIMALLOC_PURGE_DELAY=0`, set by
+`bin/claude-here` beside the context ceiling. Claude Code is a Bun binary, Bun allocates
+through mimalloc, and mimalloc holds a page it has freed for a while before it gives it back to
+the system. With `0` it gives it back at once. Measured on Claude Code 2.1.336, six pairs of
+sessions started side by side: about 40 MB less per idle session and 36 MB less per working one
+(17%), so six sessions fit in the footprint five used to take. A heavy turn took the same wall time
+and the same CPU time with it as without.
+
+It is mimalloc's setting, not Claude Code's, and Claude Code's docs do not mention it. If a
+release stops reading it, sessions are simply as big as they were before; nothing else changes.
+
+**If you exported `MIMALLOC_PURGE_DELAY` yourself, your value wins.** ghostfleet marks its own
+value in `CLAUDE_FLEET_PURGE_DELAY`, the way it marks the context ceiling, and uses the mark for
+one more thing: an agent that is not Claude does not get ghostfleet's value even when a tmux
+server started from a Claude session hands it down. It was measured for Claude only.
+
+Processes Claude starts (hooks, MCP servers, the commands its Bash tool runs) inherit the
+variable. bash and node do not read it; a program built with Bun would.
+
 ## Updating Claude Code under a fleet
 
 Fleet sessions run with `DISABLE_AUTOUPDATER=1`. Claude Code's background-service

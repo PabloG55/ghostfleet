@@ -100,6 +100,35 @@ if [ -f "$_cw_lib" ] && { [ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" ] \
   fi
 fi
 
+# --- the ALLOCATOR HANDS BACK WHAT IT FREES ---------------------------------------------
+# Claude Code is a Bun binary, Bun allocates through mimalloc, and mimalloc keeps a page it
+# has freed for a delay before it returns it to the OS. MIMALLOC_PURGE_DELAY=0 returns it at
+# once. MEASURED with `footprint <pid>` (what Activity Monitor shows; RSS counts the shared
+# pages in every process and does not move either way), one session with and one without,
+# started side by side, six pairs on Claude Code 2.1.336: 238 -> 198 MB idle, 213 -> 177 MB after
+# a short turn, 225 -> 187 MB after a heavy one (150 KB read in, up to 140 KB written out). About
+# 36-40 MB, 17%, a session. The heavy turns cost the same: wall time is set by generation and did
+# not move, and CPU time fitted against reply length over 16 of them moved +0.3%, standard error 2%.
+# More sessions on the same RAM is the point: the smallest machine this runs on is a PC that
+# keeps the whole fleet inside WSL.
+#
+# IT IS MIMALLOC'S KNOB, NOT CLAUDE CODE'S. Claude Code's docs do not name it; the allocator
+# Bun embeds reads it. A build that stops reading it stops saving and changes nothing else.
+# Only 0 helps: 100, and the Bun/JSC heap knobs tried beside it, measured no change.
+#
+# A VALUE SOMEONE SET THEMSELVES IS THEIRS, as with the context ceiling above. Ours is marked
+# in CLAUDE_FLEET_PURGE_DELAY, so agent-here can take it back off an agent that is not claude:
+# a tmux server started from a claude session hands both variables to every pane it makes, and
+# another agent built on mimalloc would read a value nobody measured it with. To opt out, export
+# a value of your own. What claude itself starts inherits it (hooks, MCP servers, the Bash
+# tool's commands); bash and node do not read it, a Bun program would.
+#
+# Set HERE because every way the fleet starts claude ends in this file; the suite sweeps the
+# tree for a launch that does not (test/helpers/launch-sweep.mjs).
+if [ -z "${MIMALLOC_PURGE_DELAY+x}" ] || [ "$MIMALLOC_PURGE_DELAY" = "${CLAUDE_FLEET_PURGE_DELAY-}" ]; then
+  export MIMALLOC_PURGE_DELAY=0 CLAUDE_FLEET_PURGE_DELAY=0
+fi
+
 # THE OBSERVATION CONTRACT — the one standing instruction every fleet session carries.
 #
 # MEASURED, over a corpus of real work: of 172 build turns that changed a screen file,
