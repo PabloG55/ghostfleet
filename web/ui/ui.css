@@ -883,6 +883,23 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
  * dropped, since the first's still holds the page. */
 .modal:has(.pair-body .scrim) { visibility: hidden; }
 .pair-body .scrim { visibility: visible; background: none; }
+/* The update (update.jsx). The notice is a line and its one button, at the end of the panel that
+ * shows the computer's state. The sheet is four steps that are always all there, so the only thing
+ * that changes as the run goes is each step's mark and the sentence under them, which keeps room
+ * for two lines whatever it says. */
+.update-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.update-notice p { margin: 0; display: flex; align-items: center; gap: 8px; flex: 1 1 220px; }
+.update-notice p .px-ico { color: var(--cyan); flex: none; }
+.modal-body.update-body { display: flex; flex-direction: column; gap: 14px; }
+.update-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.update-steps li { display: flex; align-items: center; gap: 10px; color: var(--dim); }
+.update-steps li.now { color: var(--fg); font-weight: 600; }
+.update-steps li.done { color: var(--fg); }
+.update-steps li.done .px-ico { color: var(--green); }
+.update-steps li.now .px-ico { color: var(--cyan); }
+.update-steps li.bad .px-ico { color: var(--red); }
+.update-steps li.bad { color: var(--fg); }
+.update-said { margin: 0; min-height: calc(2 * 1.45em); line-height: 1.45; max-width: 60ch; }
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }

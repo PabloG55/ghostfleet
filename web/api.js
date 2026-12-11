@@ -1501,6 +1501,11 @@ export async function openPhonePair(assertion = null) {
   return postPairs('/api/phone-pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function phonePairStatus() { return get('/api/phone-pair'); }
+// The Update button (fleet-serve /api/update, web/ui/update.jsx). GET is what this computer runs,
+// whether something newer is out, and the last run; POST starts one. The owner only: a paired
+// machine, a connected app and a helper are refused by the server, not here.
+export async function getUpdate() { return get('/api/update'); }
+export async function startUpdate() { return postPairs('/api/update', {}); }
 // The same sheet, through the relay (fleet-serve /api/relay/pair and /api/relay/join,
 // docs/relay.md §3 and §6.2). GET is what the sheet reads before the tap: whether this computer is
 // on a relay, whether the tailnet's QR can be offered beside it, and the relay window. POST opens

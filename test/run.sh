@@ -31851,6 +31851,30 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "restart: ...and neither was killed"                   "$M_PID $S_PID" "$(pidof_s master) $(pidof_s scratch)"
   is "restart: ...nor relaunched"                           "" \
      "$(grep -E '^(master|scratch) ' "$RL/relaunched" 2>/dev/null)"
+
+  # --idle-only, THE UPDATE BUTTON'S: nobody is at the keyboard to stop a restart, so a session
+  # whose pane shows a turn running is left running and named, never killed, and the idle one
+  # beside it goes now. The panes are the claude captures the detectors are proven against, at
+  # their own width, so "busy" is the same reading the fleet's cards make.
+  R_BUSY=aaaaaaaa-5555-5555-5555-000000000005; R_IDLE=aaaaaaaa-4444-4444-4444-000000000006
+  tmux -L cf-acme-api new-session -d -s billing-fix -c "$RL/wt" -x 200 -y 50 "cat '$ROOT/test/fixtures/claude-busy.txt'; exec sleep 600" 2>/dev/null
+  tmux -L cf-acme-api new-session -d -s web-tidy -c "$RL/wt" -x 200 -y 50 "cat '$ROOT/test/fixtures/claude-idle.txt'; exec sleep 600" 2>/dev/null
+  sleep 0.4
+  rrec billing-fix "$R_BUSY" "$RL/t.jsonl"; "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-fix "$R_BUSY" "$RL/wt" "$RL/t.jsonl" >/dev/null
+  rrec web-tidy "$R_IDLE" "$RL/t.jsonl"; "$ROOT/test/helpers/live-session.sh" cf-acme-api web-tidy "$R_IDLE" "$RL/wt" "$RL/t.jsonl" >/dev/null
+  B_PID="$(pidof_s billing-fix)"; I_PID="$(pidof_s web-tidy)"
+  rio() { HOME="$RLH" PATH="$RL/stub:$ROOT/bin:$PATH" CLAUDE_FLEET_RESTART_IDLE_N=2 "$ROOT/bin/fleet-restart" -s cf-acme-api --idle-only "$@" 2>&1; }
+  out="$(rio --dry-run)"
+  is "restart --idle-only: the busy session is planned as left alone" "skip" "$(awk '$2=="billing-fix" {print $5}' <<< "$out")"
+  is "restart --idle-only: ...the idle one as resumed" "resume-idle" "$(awk '$2=="web-tidy" {print $5}' <<< "$out")"
+  out="$(rio --yes)"
+  for _ in $(seq 1 50); do grep -q '^web-tidy ' "$RL/relaunched" 2>/dev/null && break; sleep 0.1; done
+  is "restart --idle-only: the busy one is named as left running" "yes" \
+     "$(grep -qx 'fleet-restart: busy, left running: cf-acme-api billing-fix' <<< "$out" && echo yes || echo no)"
+  is "restart --idle-only: ...and its process was not touched" "$B_PID" "$(pidof_s billing-fix)"
+  is "restart --idle-only: ...nor relaunched" "" "$(grep '^billing-fix ' "$RL/relaunched" 2>/dev/null)"
+  is "restart --idle-only: the idle one came back on its conversation" "web-tidy $R_IDLE:yes" \
+     "$(grep '^web-tidy ' "$RL/relaunched" 2>/dev/null):$([ "$(pidof_s web-tidy)" != "$I_PID" ] && echo yes || echo no)"
   unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR
   tmux -L cf-acme-api kill-server 2>/dev/null
   rm -rf "$RL"
@@ -34216,6 +34240,86 @@ PL
   # ...and `ghostfleet update` reaches it at all.
   is "ghostfleet routes 'update' to fleet-update"             "yes" \
      "$(grep -qE '^if \[ "\$\{1:-\}" = update \]' "$ROOT/bin/ghostfleet" && echo yes || echo no)"
+
+  # THE UPDATE BUTTON'S HALF. --check is what Settings asks before it offers the button: a clone
+  # is asked what the run would ask before it moved (which branch, any edits, related history), so
+  # the button is never offered for a run that would refuse. --report is the run the phone
+  # watches while the daemon that started it is restarted under it: one word for why it stopped,
+  # written before anything moved, and sessions restarted only once each is between turns.
+  # test/helpers/update-check.mjs drives the same runs from the screen, against a fake registry.
+  B="$UP/btn"; mkdir -p "$B/agents-none"
+  git init -q -b main "$B/origin" 2>/dev/null || { git init -q "$B/origin"; git -C "$B/origin" checkout -q -b main; }
+  printf '#!/bin/sh\necho "install $(git rev-parse --short HEAD)" >> "%s/calls"\n' "$UP" > "$B/origin/install.sh"
+  chmod +x "$B/origin/install.sh"; printf '{\n  "name": "ghostfleet-cli",\n  "version": "0.7.0"\n}\n' > "$B/origin/package.json"
+  ug "$B/origin" add install.sh package.json; ug "$B/origin" commit -m one
+  git clone -q "$B/origin" "$B/clone" 2>/dev/null
+  # Laid out as npm writes it, one key a line: the version is read by line, as from a real one.
+  bump() { printf '{\n  "name": "ghostfleet-cli",\n  "version": "%s"\n}\n' "$1" > "$B/origin/package.json"; ug "$B/origin" commit -am "$1"; }
+  kv() { sed -n "s/^$1=//p" <<< "$2" | head -1; }
+  job() { kv "$1" "$(cat "$B/job" 2>/dev/null)"; }
+  out="$(fu "$B/clone" --check)"
+  is "button: a clone level with origin is offered nothing"   "clone:0:0:" "$(kv kind "$out"):$(kv behind "$out"):$(kv available "$out"):$(kv why "$out")"
+  bump 0.7.1
+  head0="$(git -C "$B/clone" rev-parse HEAD)"
+  out="$(fu "$B/clone" --check)"
+  is "button: a clone behind origin is offered origin's version" "1:1:0.7.0:0.7.1:" \
+     "$(kv available "$out"):$(kv behind "$out"):$(kv current "$out"):$(kv latest "$out"):$(kv why "$out")"
+  is "button: ...and the check moved nothing"                  "$head0:" "$(git -C "$B/clone" rev-parse HEAD):$(calls)"
+  echo dirty >> "$B/clone/install.sh"
+  out="$(fu "$B/clone" --check)"
+  is "button: uncommitted edits are not offered, and say why"  "0:dirty" "$(kv available "$out"):$(kv why "$out")"
+  git -C "$B/clone" checkout -q -- install.sh
+  ug "$B/clone" commit --allow-empty -m local-only
+  out="$(fu "$B/clone" --check)"
+  is "button: local commits are not offered, and say why"     "0:diverged" "$(kv available "$out"):$(kv why "$out")"
+  before="$(git -C "$B/clone" rev-parse HEAD)"
+  fu "$B/clone" --report "$B/job" --when-idle >/dev/null; rc=$?
+  is "button: a run that would merge refuses, and records why" "1:failed:diverged" "$rc:$(job phase):$(job code)"
+  is "button: ...with the clone where it was, nothing installed, nothing restarted" "$before:" \
+     "$(git -C "$B/clone" rev-parse HEAD):$(calls)"
+  git -C "$B/clone" reset -q --hard HEAD~1
+  fu "$UP/pkg" --report "$B/job" --when-idle >/dev/null; rc=$?
+  is "button: npm with the registry unreachable stops before npx, and records why" "1:failed:fetch:" \
+     "$rc:$(job phase):$(job code):$(calls)"
+
+  fu "$B/clone" --report "$B/job" --when-idle >/dev/null; rc=$?
+  is "button: a run fast-forwards, installs, restarts the daemon and records where it went" \
+     "0:done:0.7.0:0.7.1:$(git -C "$B/origin" rev-parse --short main):launchd" \
+     "$rc:$(job phase):$(job from):$(job to):$(job to_commit):$(job daemon)"
+  is "button: ...installed from the new tree, then the daemon, then the sessions" \
+     "install $(git -C "$B/origin" rev-parse --short main)|launchctl kickstart|fleet-restart --all --idle-only --yes" \
+     "$(calls | sed 's/^\(launchctl kickstart\).*/\1/' | tr '\n' '|' | sed 's/|$//')"
+
+  # A BUSY SESSION is left running and asked again until it is between turns: here the first
+  # ask finds one busy, the next finds it idle. Never a plain --all --yes, which would take it.
+  cp "$UP/stub/fleet-restart" "$B/fleet-restart.plain"
+  printf '#!/bin/sh\necho "fleet-restart $*" >> "%s/calls"\n[ "$1" = --all ] && echo "fleet-restart: busy, left running: cf-acme-api billing-fix"\nexit 0\n' "$UP" > "$UP/stub/fleet-restart"
+  bump 0.7.2
+  ( export GHOSTFLEET_UPDATE_IDLE_POLL=1; fu "$B/clone" --report "$B/job" --when-idle ) >/dev/null
+  is "button: a busy session is asked again on its own, only when idle" \
+     "fleet-restart --all --idle-only --yes|fleet-restart -s cf-acme-api --session billing-fix --idle-only --yes" \
+     "$(calls | grep '^fleet-restart' | tr '\n' '|' | sed 's/|$//')"
+  is "button: ...and the record counts it restarted, none still busy" "done:0:1" "$(job phase):$(job busy):$(job restarted)"
+  cp "$B/fleet-restart.plain" "$UP/stub/fleet-restart"
+
+  # ON WINDOWS the daemon is the keepalive's (installer/windows/setup/linux/keepalive): its pid in
+  # a file, started again when it exits, so a TERM is the restart. Only while that pid still names
+  # a fleet-serve: a pid is reused, and a TERM to whatever got it is not a restart of anything.
+  fuk() { rm -f "$UP/calls"; ( cd "$UP" && env HOME="$UP/home" PATH="$UP/stub:$PATH" GHOSTFLEET_LAUNCH_AGENTS="$B/agents-none" \
+          GHOSTFLEET_NPM_REGISTRY=http://127.0.0.1:9 "$ROOT/bin/fleet-update" --repo "$@" </dev/null 2>&1 ); }
+  mkdir -p "$UP/home/.local/state/ghostfleet-windows"
+  bash -c 'exec -a fleet-serve sleep 20' & KPID=$!
+  echo "$KPID" > "$UP/home/.local/state/ghostfleet-windows/fleet-serve.pid"
+  bump 0.7.3
+  fuk "$B/clone" --report "$B/job" --when-idle >/dev/null
+  kill -KILL "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; krc=$?
+  is "button: with no launchd job, the keepalive's fleet-serve is the one restarted" "keepalive:143" "$(job daemon):$krc"
+  sleep 20 & KPID=$!
+  echo "$KPID" > "$UP/home/.local/state/ghostfleet-windows/fleet-serve.pid"
+  bump 0.7.4
+  fuk "$B/clone" --report "$B/job" --when-idle >/dev/null
+  kill -KILL "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; krc=$?
+  is "button: ...and a reused pid that is not a fleet-serve is left alone" "none:137" "$(job daemon):$krc"
   rm -rf "$UP"
 else
   skip "ghostfleet update" "git not available"
@@ -38655,6 +38759,33 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$LT"
 else
   skip "local trust and chat terminal access" "node or tmux missing"
+fi
+
+
+# ── the Update button, end to end ────────────────────────────────────────────
+# Settings' notice and sheet → fleet-serve's /api/update → bin/fleet-update, in a scratch HOME and
+# runtime, against a fake npm registry and a fake npx; the daemon runs under a stand-in for the
+# Windows keepalive, so the run restarts it under the screen that asked, as it does on a real
+# machine. test/helpers/update-check.mjs says what each row holds. WATCHED GOING RED, one break at
+# a time (UPDATE_BREAK names the runtime ones): a helper's call let through; its refusal not
+# logged; a check blind to the newer version; a registry failure ignored; the daemon never
+# restarted; sessions restarted with a plain --all; the notice drawn with nothing to offer; the
+# sheet giving up when the daemon went away; the restart step not shown while it was gone; the
+# rest of the screen left saying the computer is away under a sheet that says Done; and the
+# installed phone app told to reload a page instead of to close and reopen it.
+group "the Update button: Settings to fleet-update and back"
+if command -v node >/dev/null 2>&1; then
+  UB="$(mktemp -d)"
+  node "$ROOT/test/helpers/update-check.mjs" > "$UB/rows" 2> "$UB/err"
+  is "update helper exits cleanly" "0" "$?"
+  is "update helper produces its rows" "yes" "$([ "$(grep -c "$US" "$UB/rows")" -ge 1 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$UB/rows"
+  rm -rf "$UB"
+else
+  skip "the Update button end to end" "node missing"
 fi
 
 

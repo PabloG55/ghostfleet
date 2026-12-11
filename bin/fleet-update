@@ -7,6 +7,11 @@
 #   fleet-update --npm-refresh           refresh the cached "latest on npm" (what the notice
 #                                        in `ghostfleet` reads; run in the background)
 #   fleet-update --repo DIR              update that clone/package instead of the recorded one
+#   fleet-update --check                 is there something newer? key=value lines (fleet-serve's
+#                                        Settings notice reads them); changes nothing but FETCH_HEAD
+#   fleet-update --report FILE --when-idle
+#                                        the Update button's run: progress in FILE, and sessions
+#                                        restarted only once each is between turns (fleet-serve)
 #
 # WHY ONE COMMAND. The install is a clone (or an npm package) staged into a runtime, and
 # every long-lived piece keeps the code it started with: the phone daemon, the sessions'
@@ -53,13 +58,16 @@ if [ "${1:-}" = "--npm-refresh" ]; then
   exit 0
 fi
 
-YES=0; BRANCH=""; SRC=""
+YES=0; BRANCH=""; SRC=""; CHECK=0; REPORT=""; WHEN_IDLE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes|-y)  YES=1 ;;
     --branch)  BRANCH="${2:-}"; shift ;;
     --repo)    SRC="${2:-}"; shift ;;
-    -h|--help) sed -n '2,9p' "$src" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check)   CHECK=1 ;;
+    --report)  REPORT="${2:-}"; shift ;;
+    --when-idle) WHEN_IDLE=1 ;;
+    -h|--help) sed -n '2,14p' "$src" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)         echo "fleet-update: unknown argument $1" >&2; exit 1 ;;
   esac
   shift
@@ -79,26 +87,94 @@ say()  { printf '%s\n' "$*"; }
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 g()    { git -C "$SRC" "$@"; }
 
+# The release this runtime holds: cf-sync stamps package.json's version into .version.
+cur_version() { cat "$HERE/.version" 2>/dev/null || sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$SRC/package.json" 2>/dev/null | head -1; }
+# a > b, on MAJOR.MINOR.PATCH (a pre-release tail is ignored: releases are what npm calls latest)
+ver_gt() {
+  awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, /[.-]/); split(b, y, /[.-]/)
+    for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
+}
+
+# ── THE BUTTON'S RECORD ──────────────────────────────────────────────────────
+# fleet-serve starts this run and then dies under it (step 2 restarts the daemon), so what the
+# phone is told has to outlive the process that started it: a file, rewritten whole through a
+# temp file at every change so a reader never sees half of it. One key=value per line; the
+# daemon that comes back reads the same file the one that started it was reading.
+#   phase   code → install → daemon → sessions → done, or failed
+#   code    why it failed, one word (fleet-serve turns it into a sentence): branch dirty fetch
+#           unrelated diverged ff install npm — or uptodate, which is not a failure
+R_PHASE=code; R_CODE=""; R_KIND=""; R_FROM=""; R_TO=""; R_FROMC=""; R_TOC=""; R_DAEMON=""
+R_BUSY=0; R_RESTARTED=0; R_STARTED="$(date +%s)"
+rep() {
+  [ -n "$REPORT" ] || return 0
+  local tmp="$REPORT.$$"
+  printf 'pid=%s\nstarted=%s\nupdated=%s\nkind=%s\nphase=%s\ncode=%s\nfrom=%s\nto=%s\nfrom_commit=%s\nto_commit=%s\ndaemon=%s\nbusy=%s\nrestarted=%s\n' \
+    "$$" "$R_STARTED" "$(date +%s)" "$R_KIND" "$R_PHASE" "$R_CODE" "$R_FROM" "$R_TO" "$R_FROMC" "$R_TOC" "$R_DAEMON" "$R_BUSY" "$R_RESTARTED" \
+    > "$tmp" 2>/dev/null && mv -f "$tmp" "$REPORT"
+}
+# Every refusal below happens BEFORE anything on the machine moved, and says so; this records it.
+failed() { R_PHASE=failed; R_CODE="$1"; rep; }
+
+# ── --check: is there something newer, and could the button apply it ────────
+# What the Settings notice needs and nothing more. A clone is asked the same questions step 1
+# asks before it moves (which branch, any edits, related history), so the button is never offered
+# for an update the run would refuse; `why` names the refusal. Nothing is changed but the fetch.
+if [ "$CHECK" = 1 ]; then
+  cur="$(cur_version)"; why=""; latest=""; behind=0; avail=0; branch=""; commit=""; next=""
+  if is_repo "$SRC"; then
+    kind=clone
+    branch="$(g rev-parse --abbrev-ref HEAD 2>/dev/null)"; commit="$(g rev-parse --short HEAD 2>/dev/null)"
+    remote="$(g config "branch.$branch.remote" 2>/dev/null || true)"; remote="${remote:-origin}"
+    case "$branch" in main|staging) ;; *) why=branch ;; esac
+    [ -z "$why" ] && [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ] && why=dirty
+    if [ -z "$why" ]; then
+      if ! g fetch -q "$remote" "$branch" 2>/dev/null; then why=fetch
+      else
+        theirs="$(g rev-parse FETCH_HEAD)"; next="$(g rev-parse --short "$theirs")"
+        if ! base="$(g merge-base HEAD "$theirs" 2>/dev/null)"; then why=unrelated
+        else
+          behind="$(g rev-list --count "HEAD..$theirs")"
+          [ "$base" = "$(g rev-parse HEAD)" ] || why=diverged
+          latest="$(g show "$theirs:package.json" 2>/dev/null | sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' | head -1)"
+          [ "$behind" -gt 0 ] && [ -z "$why" ] && avail=1
+        fi
+      fi
+    fi
+  else
+    kind=npm
+    if "$src" --npm-refresh >/dev/null 2>&1; then
+      latest="$(cut -f2 "$CFG/npm-latest" 2>/dev/null)"
+      ver_gt "$latest" "$cur" && { avail=1; behind=1; }
+    else why=fetch; fi
+  fi
+  printf 'kind=%s\ncurrent=%s\nlatest=%s\nbehind=%s\navailable=%s\nwhy=%s\nbranch=%s\ncommit=%s\nnext=%s\nchecked=%s\n' \
+    "$kind" "$cur" "$latest" "$behind" "$avail" "$why" "$branch" "$commit" "$next" "$(date +%s)"
+  exit 0
+fi
+
 # ── 1. the code ──────────────────────────────────────────────────────────────
 if is_repo "$SRC"; then
   cur="$(g rev-parse --abbrev-ref HEAD 2>/dev/null)"
   BR="${BRANCH:-$cur}"
   case "$BR" in
     main|staging) ;;
-    *) say "fleet-update: $SRC is on '$cur', and update follows main (releases) or staging (development)."
+    *) failed branch
+       say "fleet-update: $SRC is on '$cur', and update follows main (releases) or staging (development)."
        say "  pick one: ghostfleet update --branch main   (or --branch staging)"
        exit 1 ;;
   esac
   if [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    failed dirty
     say "fleet-update: $SRC has uncommitted changes — commit or discard them first; nothing was changed."
     exit 1
   fi
   remote="$(g config "branch.$BR.remote" 2>/dev/null || true)"; remote="${remote:-origin}"
   step "fetching $remote/$BR"
-  g fetch -q "$remote" "$BR" || { say "fleet-update: could not fetch $BR from $remote ($(g remote get-url "$remote" 2>/dev/null))"; exit 1; }
+  g fetch -q "$remote" "$BR" || { failed fetch; say "fleet-update: could not fetch $BR from $remote ($(g remote get-url "$remote" 2>/dev/null))"; exit 1; }
   theirs="$(g rev-parse FETCH_HEAD)"
   if ! base="$(g merge-base HEAD "$theirs" 2>/dev/null)"; then
     url="$(g remote get-url "$remote" 2>/dev/null)"
+    failed unrelated
     say "fleet-update: this clone's history is UNRELATED to $remote's — it was made before the"
     say "  repository was recreated, so there is nothing to fast-forward from. Re-clone it:"
     say ""
@@ -109,6 +185,7 @@ if is_repo "$SRC"; then
     exit 1
   fi
   old="$(g rev-parse HEAD)"
+  R_KIND=clone; R_FROM="$(cur_version)"; R_FROMC="$(g rev-parse --short HEAD)"
   if [ "$BR" != "$cur" ]; then
     # switching the followed branch: the local branch, if it exists, must be behind origin's
     if g rev-parse -q --verify "refs/heads/$BR" >/dev/null; then g checkout -q "$BR" || exit 1
@@ -118,25 +195,41 @@ if is_repo "$SRC"; then
   fi
   if [ "$old" = "$theirs" ]; then
     say "fleet-update: $BR is up to date ($(g rev-parse --short HEAD))."
+    # The button asks only when the check said there was something; nothing to do is done, and
+    # the daemon and the sessions are left as they are.
+    [ -n "$REPORT" ] && { R_PHASE=done; R_CODE=uptodate; R_TO="$R_FROM"; R_TOC="$R_FROMC"; rep; exit 0; }
   elif [ "$base" != "$old" ]; then
     n="$(g rev-list --count "$theirs..HEAD")"
+    failed diverged
     say "fleet-update: $BR has diverged — $n local commit(s) not on $remote/$BR. Nothing was merged;"
     say "  push them somewhere (or reset to $remote/$BR) and run this again."
     exit 1
   else
-    g merge -q --ff-only "$theirs" || { say "fleet-update: the fast-forward failed; nothing was installed."; exit 1; }
+    g merge -q --ff-only "$theirs" || { failed ff; say "fleet-update: the fast-forward failed; nothing was installed."; exit 1; }
     n="$(g rev-list --count "$old..HEAD")"
     say "fleet-update: $BR moved $n commit$([ "$n" = 1 ] || echo s) ($(g rev-parse --short "$old") → $(g rev-parse --short HEAD))."
   fi
   step "installing"
-  ( cd "$SRC" && ./install.sh ) || { say "fleet-update: install.sh failed — the lines above say why. The clone is updated; re-run ./install.sh there."; exit 1; }
+  R_PHASE=install; rep
+  ( cd "$SRC" && ./install.sh ) || { failed install; say "fleet-update: install.sh failed — the lines above say why. The clone is updated; re-run ./install.sh there."; exit 1; }
 else
   # AN NPM INSTALL: the package IS the release. npx fetches the latest and runs its
   # install.sh, which stages it — and keeps a clone's source pointer if one is recorded.
+  R_KIND=npm; R_FROM="$(cur_version)"
+  if [ -n "$REPORT" ]; then
+    # Asked first, so a registry that does not answer is "could not reach it" and npx is never
+    # started half-connected; and so an install that is already the latest is left alone.
+    "$src" --npm-refresh >/dev/null 2>&1 || { failed fetch; say "fleet-update: could not reach $REGISTRY; nothing was changed."; exit 1; }
+    latest="$(cut -f2 "$CFG/npm-latest" 2>/dev/null)"
+    ver_gt "$latest" "$R_FROM" || { R_PHASE=done; R_CODE=uptodate; R_TO="$R_FROM"; rep; say "fleet-update: $R_FROM is the latest."; exit 0; }
+    R_PHASE=install; rep
+  fi
   step "installing the latest $PKG from npm"
-  npx -y "$PKG@latest" || { say "fleet-update: npx $PKG@latest failed."; exit 1; }
+  npx -y "$PKG@latest" || { failed npm; say "fleet-update: npx $PKG@latest failed."; exit 1; }
   "$src" --npm-refresh >/dev/null 2>&1 || true     # so the notice stops saying so
 fi
+R_TO="$(cur_version)"
+is_repo "$SRC" && R_TOC="$(g rev-parse --short HEAD 2>/dev/null)"
 
 # ── 2. the phone daemon ──────────────────────────────────────────────────────
 # fleet-serve serves the phone client from the runtime, and a running daemon keeps the
@@ -145,6 +238,7 @@ fi
 # com.<user>.ghostfleet.fleet-serve by convention — so it is read from the plist, never
 # composed from $USER.
 step "phone daemon"
+R_PHASE=daemon; rep
 AGENTS="${GHOSTFLEET_LAUNCH_AGENTS:-$HOME/Library/LaunchAgents}"
 label=""
 for p in "$AGENTS"/*ghostfleet*fleet-serve*.plist; do
@@ -152,10 +246,22 @@ for p in "$AGENTS"/*ghostfleet*fleet-serve*.plist; do
   label="$(sed -n '/<key>Label<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$p" | head -1)"
   [ -n "$label" ] && break
 done
+# ON WINDOWS there is no launchd: the installer's keepalive (installer/windows/setup/linux/
+# keepalive) runs fleet-serve in the foreground inside WSL, writes its pid down, and starts it
+# again whenever it exits. So a TERM to that pid is the restart there, believed only while the
+# pid still names a fleet-serve (a pid is reused).
+PIDF="$HOME/.local/state/ghostfleet-windows/fleet-serve.pid"
+kpid="$(cat "$PIDF" 2>/dev/null | tr -dc 0-9)"
 if [ -n "$label" ] && command -v launchctl >/dev/null 2>&1; then
+  R_DAEMON=launchd
   if launchctl kickstart -k "gui/$(id -u)/$label" >/dev/null 2>&1; then say "restarted $label"
   else say "could not restart $label — try: launchctl kickstart -k gui/$(id -u)/$label"; fi
+elif [ -n "$kpid" ] && case "$(ps -o command= -p "$kpid" 2>/dev/null)" in *fleet-serve*) true ;; *) false ;; esac; then
+  R_DAEMON=keepalive
+  if kill -TERM "$kpid" 2>/dev/null; then say "restarted fleet-serve (pid $kpid; its keepalive starts it again)"
+  else say "could not restart fleet-serve (pid $kpid)"; fi
 else
+  R_DAEMON=none
   say "no launchd job for fleet-serve here — if you run it by hand, restart it (stop it, then: fleet-serve)"
 fi
 
@@ -164,8 +270,34 @@ fi
 # fleet-restart relaunches every session onto its own conversation — but it relaunches
 # EVERY session on the machine, so it is asked for, never assumed.
 step "sessions"
+R_PHASE=sessions; rep
 RESTART="$(command -v fleet-restart 2>/dev/null || echo "$HERE/bin/fleet-restart")"
-if [ "$YES" = 1 ]; then
+# --when-idle, the button's: nobody is watching the sessions, so none is killed mid-turn. The idle
+# ones go now; each busy one is asked again every POLL seconds and goes the moment it is between
+# turns. Bounded, because a session can sit on a question for a day: one still busy at the end
+# keeps the old code until it next starts, which is what a session that is never restarted gets.
+busy_of() { sed -n 's/^fleet-restart: busy, left running: \([^ ]*\) \(.*\)$/\1 \2/p' <<< "$1"; }
+if [ "$WHEN_IDLE" = 1 ]; then
+  out="$("$RESTART" --all --idle-only --yes 2>&1)"; printf '%s\n' "$out"
+  BUSY="$(busy_of "$out")"
+  R_BUSY="$(grep -c . <<< "$BUSY")"; rep
+  POLL="${GHOSTFLEET_UPDATE_IDLE_POLL:-20}"
+  until_t=$(( $(date +%s) + ${GHOSTFLEET_UPDATE_IDLE_WAIT:-21600} ))
+  while [ -n "$BUSY" ] && [ "$(date +%s)" -lt "$until_t" ]; do
+    sleep "$POLL"
+    next=""
+    while read -r sock slot; do
+      [ -n "$sock" ] || continue
+      o="$("$RESTART" -s "$sock" --session "$slot" --idle-only --yes 2>&1)"
+      if [ -n "$(busy_of "$o")" ]; then next="$next$sock $slot
+"
+      else R_RESTARTED=$((R_RESTARTED + 1)); say "$sock/$slot is between turns now: restarted"; fi
+    done <<< "$BUSY"
+    BUSY="$(printf '%s' "$next")"
+    R_BUSY="$(grep -c . <<< "$BUSY")"; rep
+  done
+  [ -n "$BUSY" ] && say "still busy, left on the old code until they next start: $(tr '\n' ' ' <<< "$BUSY")"
+elif [ "$YES" = 1 ]; then
   "$RESTART" --all --yes
 elif { : </dev/tty; } 2>/dev/null && [ -t 1 ]; then
   printf 'restart every fleet session onto the new code now? [y/N] '
@@ -179,4 +311,5 @@ fi
 step "phone app"
 say "relaunch the phone app: swipe it away and open it again — reopening it from the app"
 say "switcher is a resume, and a resume keeps running the client it already had."
+R_PHASE=done; rep
 exit 0

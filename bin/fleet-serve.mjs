@@ -93,6 +93,9 @@ const CONFIG = process.env.GHOSTFLEET_SERVE_CONFIG || path.join(CFG_HOME, 'serve
 // another process, and a file both processes write is a file one of them clobbers.
 const SESSIONS = path.join(path.dirname(CONFIG), 'serve-sessions.json');
 const AUDIT = process.env.GHOSTFLEET_SERVE_AUDIT || path.join(CFG_HOME, 'serve-audit.jsonl');
+// THE UPDATE BUTTON (updateRoutes): bin/fleet-update's record of the run, and its output.
+const UPDATE_REPORT = path.join(CFG_HOME, 'update-job');
+const UPDATE_LOG = path.join(CFG_HOME, 'update.log');
 // The paired hosts (lib/peers.mjs): beside serve.json and 0600 like it, and a file of its own
 // for the reason SESSIONS is — `pair`, `unpair` and `relabel` rewrite it from a terminal.
 const PEERS = P.peersFile(CONFIG);
@@ -3274,6 +3277,8 @@ async function pairAuth(req, res, p, url, ip) {
       return null;
     }
   } else if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
+    if (p === '/api/update' && req.method === 'POST')
+      auditAppend({ ts: now(), client: `${r.peer.label}/${r.onBehalf || 'host'}`, ip, verb: 'update', subject: '-', result: 'refused', output: 'a paired machine may not update this one' });
     send(res, 403, { ok: false, text: req.method === 'POST' && p === '/api/verb'
       ? `${String(body.tool || 'that')} does not cross machines — the pairing covers ${PAIR_SCOPE_WORDS}. Do it from this host's own app`
       : notForPair(req.method, p) });
@@ -4226,7 +4231,13 @@ async function api(req, res, url, ip) {
     // A tunnel's token is good in that device's tunnels and nowhere else, and no other token is
     // good in a tunnel: the rp_id alone would not say so if two listeners ever shared a host.
     if (s && !req.localTrust && (scope.relay ? s.via !== 'relay' || s.client !== req.ls.client : s.via === 'relay')) s = null;
-    if (!s) return send(res, 401, { ok: false, text: 'no live session — assert a passkey at /api/auth (a token is only ever minted by one, and it expires once idle)', needs: 'passkey' });
+    if (!s) {
+      // Every refused update is in the log, this one included: no session is a connected app's
+      // bearer (its routes are the only ones it opens), a token that expired, or nobody at all.
+      if (p === '/api/update' && req.method === 'POST')
+        auditAppend({ ts: now(), client: '-', ip, verb: 'update', subject: '-', result: 'refused', output: 'no live session: only the owner, signed in, may update this computer' });
+      return send(res, 401, { ok: false, text: 'no live session — assert a passkey at /api/auth (a token is only ever minted by one, and it expires once idle)', needs: 'passkey' });
+    }
     req.client = s.cl; req.session = s;
     // The slide, told to the client: web/api.js keeps its own copy of the expiry so it can
     // decide at launch whether a stored token is worth trying, and that copy has to move
@@ -5221,6 +5232,7 @@ async function api(req, res, url, ip) {
     });
   }
   if (p === '/api/term' || p === '/api/term/enable' || p === '/api/term/open') return termRoutes(p, req, res, body, c, ip);
+  if (p === '/api/update') return updateRoutes(req, res, body, ip);
 
   if (p === '/api/verb') {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
@@ -5612,6 +5624,116 @@ function openTermTab(t, kind = 'term') {
           { timeout: 5000, env: { ...process.env, TMUX: '' } }, () => resolve({ name }));
       });
   });
+}
+
+// ── THE UPDATE BUTTON (Settings → About) ────────────────────────────────────
+// A person who never opens a terminal updates from here. There is ONE updater and this is not
+// it: bin/fleet-update does the work, the same run `ghostfleet update` makes, with two things
+// added for a run nobody is watching — its progress in UPDATE_REPORT, and --when-idle, which
+// restarts each session only once it is between turns. This route asks it, starts it, and reads
+// what it wrote.
+//
+// THE RUN OUTLIVES THIS PROCESS, ON PURPOSE. Its second step restarts the daemon — this one — so
+// it is started in a session of its own (detached), which a launchd `kickstart -k` and a WSL
+// keepalive's TERM both leave alone. Measured with a throwaway launchd job: a detached child went
+// on ticking through the kickstart while the job came back on a new pid; an attached one died
+// with it. What the client is told after that comes from the file, read by the daemon that came
+// back, and BOOT is how the client knows that it did: a start time after the run's, on the
+// version the run installed.
+//
+// WHO: the owner, by the gate the web terminal uses — this machine's own browser (local trust),
+// or a device holding a passkey session. A paired machine is refused before it gets here
+// (pairAllows) and again in here; a connected app's bearer opens only its own routes and arrives
+// with no session; a ghost or any other session on this machine that names itself (`by`, how
+// they ask through the local door) is a helper, not the owner pressing a button. Every refusal is
+// audited, with the 401 in the preamble and the paired one in pairAuth.
+const readTrim = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } };
+const kvParse = (text) => Object.fromEntries(String(text || '').split('\n').map(l => /^([a-z_]+)=(.*)$/.exec(l)).filter(Boolean).map(m => [m[1], m[2]]));
+const BOOT = {
+  at: now(),
+  // cf-sync stamps both; a daemon run from a checkout has neither, and its package.json says.
+  version: readTrim(path.join(REPO, '.version')) || (() => { try { return JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version || ''; } catch { return ''; } })(),
+  commit: (readTrim(path.join(REPO, '.synced')).split('\n')[0] || '').slice(0, 7),
+};
+const UPDATE_CHECK_EVERY = 6 * 3600;
+let updCheck = null, updChecking = null;
+// The daemon's own PATH first, then fleet-restart and friends beside this file and npx beside this
+// node: a launchd job's PATH is short, and the run must still find the tools this daemon started
+// with. Appended, never put first, so whatever the daemon was given to run is what the run runs.
+const updateEnv = () => ({ ...process.env, PATH: [process.env.PATH || '/usr/bin:/bin', path.join(REPO, 'bin'), path.dirname(process.execPath)].join(':') });
+function updateCheck(force = false) {
+  if (updChecking) return updChecking;
+  if (!force && updCheck && now() - updCheck.checked < UPDATE_CHECK_EVERY) return Promise.resolve(updCheck);
+  updChecking = new Promise((resolve) => execFile(path.join(BIN, 'fleet-update'), ['--check'],
+    { env: updateEnv(), timeout: 90000, encoding: 'utf8', cwd: HOME }, (err, out) => {
+      const kv = kvParse(out);
+      // A check that could not run says so; it does not keep an older answer looking fresh.
+      updCheck = kv.kind ? { kind: kv.kind, current: kv.current, latest: kv.latest, behind: Number(kv.behind) || 0,
+        available: kv.available === '1', why: kv.why || '', branch: kv.branch, commit: kv.commit, next: kv.next, checked: Number(kv.checked) || now() }
+        : { available: false, why: 'check', checked: now() };
+      updChecking = null;
+      resolve(updCheck);
+    }));
+  return updChecking;
+}
+const alivePid = (pid) => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+function updateJob() {
+  const kv = kvParse(readTrim(UPDATE_REPORT));
+  if (!kv.phase) return null;
+  const j = { phase: kv.phase, code: kv.code || '', kind: kv.kind || '', from: kv.from || '', to: kv.to || '',
+    from_commit: kv.from_commit || '', to_commit: kv.to_commit || '', daemon: kv.daemon || '',
+    busy: Number(kv.busy) || 0, restarted: Number(kv.restarted) || 0, started: Number(kv.started) || 0, updated: Number(kv.updated) || 0 };
+  j.running = !['done', 'failed'].includes(j.phase);
+  // A run that stopped without saying how (the computer slept through it, somebody killed it).
+  if (j.running && !alivePid(Number(kv.pid))) Object.assign(j, { phase: 'failed', code: 'interrupted', running: false });
+  return j;
+}
+async function updateRoutes(req, res, body, ip) {
+  if (req.method === 'GET') {
+    // The first read after a start waits a little for the answer; after that it is the kept one,
+    // refreshed behind the read when it is old. Never while a run is moving the code: the check's
+    // fetch would rewrite the FETCH_HEAD the run is about to fast-forward to.
+    const job = updateJob();
+    const moving = job && job.running && (job.phase === 'code' || job.phase === 'install');
+    let check = updCheck;
+    if (!moving) {
+      const fresh = updateCheck();
+      if (!check) check = await Promise.race([fresh, new Promise(r => setTimeout(() => r(null), 3000))]);
+    }
+    return send(res, 200, { ok: true, current: { version: BOOT.version, commit: BOOT.commit, started: BOOT.at },
+      check: check || null, checking: !!updChecking, job });
+  }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+  const row = (result, output, extra = {}) => auditAppend({ ts: now(), client: req.client.id, ip, verb: 'update', subject: '-', result, output, ...extra });
+  if (req.client.pair) { row('refused', 'a paired machine may not update this one'); return send(res, 403, { ok: false, text: 'a paired machine may not update this one' }); }
+  if (body && body.by != null) {
+    row('refused', 'a helper may not update the computer — only its owner, from Settings');
+    return send(res, 403, { ok: false, text: 'a helper may not update the computer — only its owner, from Settings' });
+  }
+  const job = updateJob();
+  if (job && job.running) return send(res, 409, { ok: false, why: 'running', text: 'an update is already running', job });
+  const check = await updateCheck();
+  if (!check.available) {
+    row('refused', `nothing to update to (${check.why || 'up to date'})`);
+    return send(res, 409, { ok: false, why: check.why || 'uptodate', text: 'there is nothing newer to update to' });
+  }
+  let child;
+  try {
+    fs.mkdirSync(CFG_HOME, { recursive: true });
+    const out = fs.openSync(UPDATE_LOG, 'w');
+    child = spawn(path.join(BIN, 'fleet-update'), ['--report', UPDATE_REPORT, '--when-idle'],
+      { detached: true, stdio: ['ignore', out, out], env: updateEnv(), cwd: HOME });
+    fs.closeSync(out);
+    child.unref();
+    // The run writes this itself within a moment; written here first, so the read that follows the
+    // tap never finds the LAST run's record and reports it as this one's.
+    fs.writeFileSync(UPDATE_REPORT, `pid=${child.pid}\nstarted=${now()}\nupdated=${now()}\nkind=${check.kind}\nphase=code\nfrom=${BOOT.version}\n`);
+  } catch (e) {
+    row('failed', `could not start bin/fleet-update: ${e.message}`);
+    return send(res, 500, { ok: false, text: `could not start the update: ${e.message}` });
+  }
+  row('ran', `${check.kind} ${BOOT.version || '?'} -> ${check.latest || check.next || '?'}`, { confirmed: req.localTrust ? 'local' : 'session' });
+  return send(res, 202, { ok: true, job: updateJob(), current: { version: BOOT.version, commit: BOOT.commit, started: BOOT.at } });
 }
 
 async function termRoutes(p, req, res, body, c, ip) {

@@ -320,6 +320,19 @@ export function phoneAdapter({ lock, go, place }) {
       // asked for it again every time (fleet-serve holds the rule). A getter: local trust is the
       // probe's answer, and may not be in yet. assertFor is called with nothing awaited before
       // it, so the passkey sheet is still inside the tap that asked.
+      // The Update button (web/ui/update.jsx): only a computer has one to press.
+      get update() {
+        if (!server()) return null;
+        return {
+          read: () => guard(api.getUpdate()),
+          start: () => guard(api.startUpdate()),
+          // An installed app goes on running the client it has until it is closed and opened again
+          // (CLAUDE.md, "Deploying a change"); a browser tab needs only a reload.
+          installed: () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+          touch: () => matchMedia('(pointer: coarse)').matches,
+          reload: () => location.reload(),
+        };
+      },
       get phonePair() {
         const local = api.localTrusted();
         if (!local && !(server() && pk.available() && pk.registered())) return null;

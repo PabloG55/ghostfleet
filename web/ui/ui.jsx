@@ -101,6 +101,12 @@ export const clock = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day:
 // answer was read, until the read made on mount lands. The key names the READ, deps included
 // (`grid:acme-api`), and the store belongs to the adapter, so another server's answer is never
 // painted. Without a key nothing is kept and a mount starts empty, as before.
+//   A READ THAT FAILED IS ASKED AGAIN AT ONCE when something learns the server is back
+// (pollsRetry): the Update sheet watches the daemon restart under it and sees it answer first.
+// Left to its own period, every other read on the screen went on failing for up to five seconds
+// after that, so the sheet said "Done" under a bar saying the computer was not answering.
+const retries = new Set();
+export function pollsRetry() { for (const f of retries) f(); }
 export function usePoll(fn, ms, deps, opt) {
   const key = (opt && opt.key) || '';
   const store = useKeptReads();
@@ -113,6 +119,7 @@ export function usePoll(fn, ms, deps, opt) {
   const live = useRef(0);
   const out = useRef(0);
   const last = useRef(0);
+  const failed = useRef(false);
   const run = useCallback(async () => {
     const id = live.current;
     out.current++;
@@ -120,9 +127,9 @@ export function usePoll(fn, ms, deps, opt) {
       const d = await fn();
       const now = Date.now();
       if (key) store.set(key, { data: d, at: now });
-      if (id === live.current) { last.current = now; setData(d); setError(null); setAt(now); setStale(false); }
+      if (id === live.current) { last.current = now; failed.current = false; setData(d); setError(null); setAt(now); setStale(false); }
     }
-    catch (e) { if (id === live.current) setError(e); }
+    catch (e) { if (id === live.current) { failed.current = true; setError(e); } }
     finally { out.current--; if (id === live.current) setLoading(false); }
   }, deps);
   useEffect(() => {
@@ -133,8 +140,10 @@ export function usePoll(fn, ms, deps, opt) {
     // A tick that comes round just behind the catch-up read is that read again: it waits its turn.
     const iv = setInterval(() => { if (!document.hidden && !out.current && Date.now() - last.current >= ms / 2) run(); }, ms);
     const back = () => { if (!document.hidden && !out.current && Date.now() - last.current >= ms) run(); };
+    const retry = () => { if (failed.current && !document.hidden && !out.current) run(); };
     document.addEventListener('visibilitychange', back);
-    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', back); };
+    retries.add(retry);
+    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', back); retries.delete(retry); };
   }, [run]);
   return { data, error, loading, at, stale, reload: run };
 }
