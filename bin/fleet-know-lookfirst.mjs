@@ -9,9 +9,11 @@
 //   ask   {"hookSpecificOutput":{…"deny"…}}         the question is held, once, with the evidence
 // and prints nothing otherwise. Never a non-zero exit for "nothing found", and never for a failure:
 // the caller holds it to a budget from outside, and anything that did not arrive whole is nothing.
-// A model is never called.
+// A model is never loaded here: with the `know-warm` switch on, the asks are also put to the warm
+// process that holds one (lib/know-warm.mjs), under a deadline inside this budget.
 import fs from 'node:fs';
 import { lookFirst } from '../lib/know-who.mjs';
+import { client } from '../lib/know-warm.mjs';
 
 const [mode, ...kv] = process.argv.slice(2);
 const opt = Object.fromEntries(kv.map(a => { const i = a.indexOf('='); return i < 0 ? [a, ''] : [a.slice(0, i), a.slice(i + 1)]; }));
@@ -34,8 +36,9 @@ const r = lookFirst({
   sock: opt.sock || '',
   session: opt.session || String(p.session_id || ''),
   agent: opt.agent || 'claude',
+  warm: client({ env: process.env }),
 });
-if (!r.block) quiet(r.why || 'nothing');
+if (!r.block) quiet(`${r.why || 'nothing'}${r.warm ? ` (by meaning: ${r.warm})` : ''}`);
 process.stdout.write(JSON.stringify(mode === 'stop'
   ? { decision: 'block', reason: r.reason }
   : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.reason } }) + '\n');

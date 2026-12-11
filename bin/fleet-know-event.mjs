@@ -268,8 +268,11 @@ try {
       const t = Number(process.env.CLAUDE_FLEET_NOW_MS) || now;
       const who = R.whoSent({ prompt, fleetDir, sock, session: a.slot || '', now: t });
       if (who.who !== 'owner') { process.stdout.write(`${JSON.stringify({ who: who.who, why: who.why })}\n`); break; }
-      const r = R.recall({ prompt, fleetDir, sock, session: a.session || '', agent: a.agent || 'claude', now: t });
-      process.stdout.write(`${JSON.stringify({ who: who.who, ids: r.ids, chars: r.text.length, why: r.why })}\n${r.text}`);
+      // By meaning too, when the warm model is switched on and listening (lib/know-warm.mjs). When
+      // it is not, this starts one in the background and the recall is by words, as before.
+      const W = await import('../lib/know-warm.mjs');
+      const r = R.recall({ prompt, fleetDir, sock, session: a.session || '', agent: a.agent || 'claude', now: t, warm: W.client({ env: process.env }) });
+      process.stdout.write(`${JSON.stringify({ who: who.who, ids: r.ids, chars: r.text.length, why: r.why, warm: r.warm, ...(r.meant ? { meant: r.meant } : {}) })}\n${r.text}`);
       break;
     }
     default:
