@@ -15347,7 +15347,9 @@ PLANT
 else
   skip "the allocator purge delay" "mktemp or node missing"
 fi
-case "$MP" in "${TMPDIR%/}"/?*|/tmp/?*|/var/folders/?*|/private/var/folders/?*) rm -rf "${MP:?}" ;; esac
+# set -u, and a Linux runner has no TMPDIR: default it, then strip macOS's trailing slash
+mpt="${TMPDIR:-/tmp}"; mpt="${mpt%/}"
+case "$MP" in "$mpt"/?*|/tmp/?*|/var/folders/?*|/private/var/folders/?*) rm -rf "${MP:?}" ;; esac
 
 # ── what a paired machine may have of a project (fleet-project … pair) ──────────
 # One value per project in <sock>.pair, a profile's default in its fleet dir's pair.default,
