@@ -123,11 +123,26 @@ async function phoneOn(h) {
   return a;
 }
 function pkce() { const verifier = b64u(crypto.randomBytes(32)); return { verifier, challenge: b64u(crypto.createHash('sha256').update(verifier).digest()), state: b64u(crypto.randomBytes(16)) }; }
+// AN APP IS CONNECTED TO WHAT THE PICKER OFFERS, so the picker is asked first, as the app's
+// page asks it before anyone can tap a session. Asked the moment both daemons answered /healthz,
+// authorize can refuse a session the picker would offer a moment later. The paired host's
+// registry answer did not come back with it, or did not come back at all (and a host that
+// failed one fan-out read is skipped for the next 10 s). The refusal was a 400 nobody read: the
+// next line sent an empty code, and what CI reported was the token endpoint's "malformed code",
+// in a run of under a second with no row reached. A redirect that still does not come is now
+// reported in authorize's own words.
 async function connected(phone, base, agent) {
   const k = pkce();
-  const r = await phone.api(base, 'POST', '/api/connect/authorize', { client_id: 'toolbox', redirect_uri: REDIRECT, response_type: 'code',
-    code_challenge: k.challenge, code_challenge_method: 'S256', state: k.state, agent });
-  const code = r.json?.redirect ? new URL(r.json.redirect).searchParams.get('code') : '';
+  const q = { client_id: 'toolbox', redirect_uri: REDIRECT, response_type: 'code', code_challenge: k.challenge, code_challenge_method: 'S256', state: k.state };
+  let pick = null;
+  const offered = await until(async () => {
+    pick = await phone.api(base, 'GET', `/api/connect/authorize?${new URLSearchParams({ ...q, all: '1' })}`);
+    return (pick.json?.sessions || []).some(s => s.host === (agent.host || '') && s.sock === agent.sock && s.session === agent.session);
+  }, 30000);
+  if (!offered) throw new Error(`the picker never offered ${agent.host || 'this host'}/${agent.session}: ${pick?.status} ${pick?.text}`);
+  const r = await phone.api(base, 'POST', '/api/connect/authorize', { ...q, agent });
+  if (!r.json?.redirect) throw new Error(`authorize gave no redirect: ${r.status} ${r.text}`);
+  const code = new URL(r.json.redirect).searchParams.get('code');
   const x = await request(base, 'POST', '/api/connect/token',
     { body: { grant_type: 'authorization_code', code, code_verifier: k.verifier, client_id: 'toolbox', redirect_uri: REDIRECT } });
   if (!x.json?.access_token) throw new Error(`no token: ${x.status} ${x.text}`);
