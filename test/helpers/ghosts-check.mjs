@@ -50,6 +50,18 @@ const setScreenHere = (name) => {
   fs.rmSync(SCRDIR, { recursive: true, force: true }); fs.cpSync(path.join(root, 'test/fixtures/screen', name), SCRDIR, { recursive: true });
 };
 setScreenHere('wsl');
+// A MAC'S TWO SWITCHES, as its helper's --status would say them, written over the stand-in Mac's
+// own file in one rename: a read between a delete and a copy would see no Mac at all.
+const setMacSwitches = (o) => {
+  const f = path.join(SCRDIR, 'ghostfleet-screen.json');
+  fs.writeFileSync(`${f}.tmp`, JSON.stringify({ built: 'current', tools: true, accessibility: false, recording: false, ...o }));
+  fs.renameSync(`${f}.tmp`, f);
+};
+// THE OPENER the Mac's setup runs (lib/ghosts.mjs screenSetup, GHOSTFLEET_SCREEN_OPEN): a stand-in
+// that writes down the System Settings address it was handed, one per line, and opens nothing.
+const OPENED = path.join(tmp, 'opened'), OPENER = path.join(tmp, 'open-stub');
+fs.writeFileSync(OPENER, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${OPENED}'\n`, { mode: 0o755 });
+const opened = () => { try { return fs.readFileSync(OPENED, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
 const CFG = path.join(HOME, '.config/ghostfleet');
 const FLEET = path.join(HOME, '.claude/fleet');
 // Written out here, not imported: a row that took the words from the module it tests would pass
@@ -64,7 +76,7 @@ delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN;
 Object.assign(env, { CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_SECRET_FILE_KEY: '1' });
 // Its ghosts are stubs with no session behind them, so a keeper would restart every one of them on
 // its first look (test/helpers/ghost-keeper-check.mjs is where the keeper is checked, on real ones).
-Object.assign(env, { CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR });
+Object.assign(env, { CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR, GHOSTFLEET_SCREEN_OPEN: OPENER });
 let server, browser;
 
 async function until(fn, ms = 8000) {
@@ -2015,6 +2027,243 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await until(async () => (await compOn()) === false && (await srow()).shut, 10000);
       const s5 = await srow();
       is('...back where it began: Use this computer off and the screen shut under it, nothing moved', [false, true, s0.tops], [s5.on, s5.shut, s5.tops]);
+
+      // ── ON A MAC: the same switch and the same sheet, with the Mac's states (ghosts.jsx MacSetup) ──
+      // The owner's own Mac as it was the day the Windows sheet opened on it: the helper not made,
+      // Apple's tools there, both switches off. Words written out here, not imported.
+      //   THE ROSTER IS PINNED IN THE PAGE. A real Mac's roster says what it found up to a minute ago
+      // (lib/ghosts.mjs screenStateNow), while a stand-in is read on every request, so here the roster
+      // alone would turn a step on within its 4 s poll and a sheet that never read the Mac again would
+      // pass. The pin answers the roster's screen fields with the Mac as it was, and counts the
+      // sheet's own reads of /api/ghosts/screen-here, which are then the only way a step can turn on.
+      {
+      const MAC_WIN = '^(Turn on two switches on this Mac|Apple.s command line tools are needed|Needs macOS 14 or later|No Windows screen here|Turn on Use this computer first)$';
+      const macStart = { built: 'missing', tools: true, accessibility: false, recording: false };
+      let pin = null;
+      const installPin = () => browser.evaluate((p) => {
+        window.__macPin = p;
+        if (window.__macWrapped) return;
+        window.__macWrapped = true; window.__macReads = 0; window.__macRoster = 0;
+        const f = window.fetch.bind(window);
+        window.fetch = async (u, init) => {
+          const s = String(u && u.url || u);
+          if (/\/api\/ghosts\/screen-here$/.test(s)) window.__macReads++;
+          const r = await f(u, init);
+          if (/\/api\/ghosts$/.test(s)) window.__rosterSeen = (window.__rosterSeen || 0) + 1;
+          if (!window.__macPin || !/\/api\/ghosts$/.test(s) || !r.ok) return r;
+          const j = await r.clone().json();
+          window.__macRoster++;
+          return new Response(JSON.stringify({ ...j, screen_here: window.__macPin.here, screen_mac: window.__macPin.mac }), { status: r.status, headers: r.headers });
+        };
+      }, pin);
+      const reads = () => browser.evaluate(() => window.__macReads || 0);
+      // A sheet that has closed is put back, inert, for its picture to leave (motion.js leaveFrom):
+      // it is not the sheet on the page.
+      const mac = () => browser.evaluate(() => {
+        const d = [...document.querySelectorAll('.modal[role=dialog] .ghost-mac')].map(x => x.closest('.modal')).find(m => !m.closest('[inert]'));
+        if (!d) return null;
+        const seen = (el) => !!el && getComputedStyle(el).visibility !== 'hidden';
+        return { title: d.getAttribute('aria-label'), body: d.querySelector('.modal-body > p')?.textContent.trim() ?? null,
+                 steps: [...d.querySelectorAll('.ghost-mac-step')].map(li => ({ step: li.dataset.step, on: li.dataset.on === 'true',
+                   name: li.querySelector('.ghost-mac-text > span')?.textContent.trim(), says: seen(li.querySelector('.ghost-mac-on')) ? 'on' : seen(li.querySelector('.ghost-mac-off')) ? 'off' : null,
+                   button: (() => { const b = li.querySelector('.ghost-mac-off button'); return b && seen(li.querySelector('.ghost-mac-off')) ? { text: b.textContent.trim(), primary: b.classList.contains('primary'), live: !b.disabled } : null; })() })),
+                 last: [...d.querySelectorAll('.ghost-mac-last > span')].filter(seen).map(x => x.textContent.trim()),
+                 foot: [...d.querySelectorAll('footer button')].map(b => [b.textContent.trim(), b.classList.contains('primary')]),
+                 tops: [...d.querySelectorAll('.ghost-mac-step, .ghost-mac-last, footer')].map(x => Math.round(x.getBoundingClientRect().top)) };
+      });
+      const stepBtn = (k) => browser.evaluate((k) => [...document.querySelectorAll(`.ghost-mac-step[data-step="${k}"] .ghost-mac-off button`)].find(b => !b.closest('[inert]'))?.click(), k);
+      const hint = () => browser.evaluate(() => document.querySelector('.ghost-pane-guard .ghost-screen .ghost-switch-text .small')?.textContent.trim() ?? null);
+      const MAC_HINT = 'Clicks and types in apps on this Mac, behind your windows, while Use this computer is on. Only you can turn it on.';
+      const WIN_HINT = 'Clicks and types in Windows apps on this PC, as you would, while Use this computer is on. Only you can turn it on.';
+      // Opening it again as a person does, after a reload: Edit, Ask me first, a tap on the switch.
+      // The pin goes in after the page has loaded, so the roster it drew from is waited out: one
+      // read of it pinned, or a sheet opened at once is drawn from the Mac as it is now.
+      const reopen = async (re) => {
+        await installPin();
+        if (pin) { const n = await browser.evaluate(() => window.__macRoster || 0); await until(() => browser.evaluate((n) => (window.__macRoster || 0) > n, n), 10000); }
+        await closeModals();
+        await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
+        await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
+        await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
+        await until(async () => (await srow()).here, 5000);
+        // Any language: the sheet over the form is the second dialog. The Mac's setup has read the
+        // Mac once before its picture is taken, as it has before a person sees it.
+        if (re) { await tap(); await until(() => browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog]')].filter(m => !m.closest('[inert]')).length >= 2), 8000); }
+        await until(() => browser.evaluate(() => !document.querySelector('.ghost-mac') || window.__macReads >= 1), 5000);
+        await atRest();
+      };
+      // THE PICTURES for the PR (GHOSTS_MAC_SHOTS only): a phone at 390 and a desk at 1440, in English
+      // and in Spanish, of whatever sheet is open; the page is put back in English with it open again.
+      const MAC_SHOTS = process.env.GHOSTS_MAC_SHOTS;
+      const macShots = async (name, re) => {
+        if (!MAC_SHOTS) return;
+        fs.mkdirSync(MAC_SHOTS, { recursive: true });
+        await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+        for (const lang of ['en', 'es']) {
+          if (lang === 'es') { await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); }); await sleep(600); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000); await reopen(re); }
+          for (const [w, h, mobile, scale] of [[390, 844, true, 2], [1440, 900, false, 1]]) {
+            await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scale, mobile });
+            await sleep(700);
+            const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+            fs.writeFileSync(path.join(MAC_SHOTS, `${lang}-${w}-${name}.png`), Buffer.from(data, 'base64'));
+          }
+          await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+          await sleep(300);
+        }
+        await browser.evaluate(() => { localStorage.removeItem('gfw.lang'); location.reload(); }); await sleep(600);
+        await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+        await reopen(re);
+      };
+
+      setScreenHere('mac-no-grant'); setMacSwitches(macStart);
+      await until(async () => (await api('GET', '/api/ghosts')).json?.screen_here === 'mac-setup', 5000);
+      pin = { here: 'mac-setup', mac: { macos: '15.4', ...macStart, app: '~/Library/Application Support/ghostfleet/Ghostfleet Screen.app' } };
+      await installPin();
+      await until(async () => (await hint()) === MAC_HINT, 10000);
+      const m0 = await srow();
+      await tap();
+      await until(async () => !!(await dialog(MAC_WIN)), 8000);
+      const w0 = await dialog(MAC_WIN);
+      await until(async () => (await reads()) >= 1, 5000);
+      await atRest();
+      const k0 = await mac(), u0 = await srow();
+      // 1. mac-setup is the Mac's sheet, never the Windows one.
+      is('Mac, both switches off: the row says what is true on a Mac; a tap opens the Mac\'s setup, never the Windows sheet; under it the switch is still off and no row moved',
+         [MAC_HINT, 'Turn on two switches on this Mac', true, false, m0.tops, false],
+         [await hint(), w0?.[0], /^Steady Heron uses this Mac's screen through a helper app, Ghostfleet Screen\. In System Settings → Privacy & Security, turn it on under these two:$/.test(k0?.body || ''),
+          u0.on, u0.tops, await usesScreen()]);
+      is('...two steps, Accessibility then Screen & System Audio Recording, each saying it is off with its own Open, the first the one to press; the first Open sets the helper up, and Close',
+         [[['accessibility', 'Accessibility', 'off', { text: 'Open', primary: true, live: true }], ['recording', 'Screen & System Audio Recording', 'off', { text: 'Open', primary: false, live: true }]],
+          ['The first Open also sets up Ghostfleet Screen on this Mac, which can take a minute.'], [['Close', false]]],
+         [(k0?.steps || []).map(x => [x.step, x.name, x.says, x.button]), k0?.last, k0?.foot]);
+      await macShots('mac-setup-both-off', MAC_WIN);
+
+      // 2. Each button posts screen-setup for its own switch: the second first, so a button that
+      //    named no switch, which the server answers with the first one that is off, opens the wrong pane.
+      const o0 = opened().length;
+      await stepBtn('recording');
+      await until(() => opened().length > o0, 8000);
+      const o1 = opened().slice(o0);
+      await until(async () => (await mac())?.steps?.every(x => x.button?.live), 8000);
+      await stepBtn('accessibility');
+      await until(() => opened().length > o0 + 1, 8000);
+      const o2 = opened().slice(o0 + 1);
+      await until(async () => (await mac())?.steps?.every(x => x.button?.live), 8000);
+      const k1 = await mac();
+      is('...each Open asks this Mac for its own switch: Screen & System Audio Recording\'s opens that pane, then Accessibility\'s that one; nothing turns on by itself, and nothing moved',
+         [['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], ['x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'], [false, false], k0?.tops],
+         [o1, o2, (k1?.steps || []).map(x => x.on), k1?.tops]);
+
+      // 3. A switch turned on in System Settings, read fresh, turns its step on. Each read is timed
+      //    from just after one of the sheet's slow reads, so the next of those is seconds away and the
+      //    step can only have turned on by the read the focus, or the page being seen again, asked for.
+      const afterPoll = async () => { const r = await reads(); await until(async () => (await reads()) > r, 8000); return reads(); };
+      let r0 = await afterPoll();
+      setMacSwitches({ accessibility: true });
+      const t0 = Date.now();
+      await browser.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const flipped1 = await until(async () => (await mac())?.steps?.[0]?.on === true, 1500);
+      const ms1 = Date.now() - t0, rf = (await reads()) - r0;
+      await atRest();
+      const k2 = await mac();
+      is('...back from System Settings (the page gets the focus): the Mac is read again at once and Accessibility turns on where it stands; the next Open is the one to press, and nothing moved',
+         [true, true, true, [['accessibility', 'on', null], ['recording', 'off', { text: 'Open', primary: true, live: true }]], ['Open takes you to that switch on this Mac. Come back here once it is on.'], [['Close', false]], k0?.tops],
+         [flipped1 === true, ms1 < 1500, rf >= 1, (k2?.steps || []).map(x => [x.step, x.says, x.button]), k2?.last, k2?.foot, k2?.tops]);
+      await macShots('mac-setup-one-on', MAC_WIN);
+      // ...the page being seen again, the same way.
+      r0 = await afterPoll();
+      setMacSwitches({ accessibility: true, recording: true });
+      await browser.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      const flipped2 = await until(async () => (await mac())?.steps?.[1]?.on === true, 1500);
+      const rv = (await reads()) - r0;
+      await atRest();
+      const k3 = await mac();
+      is('...and when the page is seen again: Screen & System Audio Recording turns on; both on, the sheet says so, its Continue is the one to press, and nothing moved',
+         [true, true, [['accessibility', 'on'], ['recording', 'on']], ['Both are on. Next, turn on Use the screen for Steady Heron.'], [['Continue', true]], k0?.tops],
+         [flipped2 === true, rv >= 1, (k3?.steps || []).map(x => [x.step, x.says]), k3?.last, k3?.foot, k3?.tops]);
+      await macShots('mac-setup-both-on', MAC_WIN);
+      // ...and with neither, slowly, while it is open: a switch turned off is seen too.
+      setMacSwitches({ accessibility: true, recording: false });
+      const flipped3 = await until(async () => (await mac())?.steps?.[1]?.on === false, 8000);
+      setMacSwitches({ accessibility: true, recording: true });
+      const flipped4 = await until(async () => (await mac())?.steps?.[1]?.on === true, 8000);
+      is('...and with nothing said by the page, it reads the Mac again every few seconds while open: a switch turned off and on again is seen both ways',
+         [true, true], [flipped3 === true, flipped4 === true]);
+
+      // 4. 'ok' is the Windows 'ok' path: Use this computer first, then the same ask with the passkey.
+      const kc = await mac();
+      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Continue')?.click());
+      await until(async () => (await dialog(MAC_WIN))?.[0] === 'Turn on Use this computer first', 5000);
+      const n0 = await dialog(MAC_WIN);
+      // The pin is the Mac as it was; from here the roster may say what the Mac says now.
+      pin = null; await installPin();
+      is('...Continue on the Mac\'s setup, with Use this computer off: its sheet, in the Mac\'s words, and the switch still off',
+         ['Turn on two switches on this Mac', [['Continue', true]], 'Turn on Use this computer first', ['Use the screen lets Steady Heron click and type in this Mac\'s apps, so it works only while Use this computer is on.', 'Turn that on, then this.'], false, null],
+         [kc?.title, kc?.foot, n0?.[0], n0?.[1], (await srow()).on, await mac()]);
+      await press('Close');
+      await until(async () => !(await dialog(MAC_WIN)), 5000);
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => !!(await dialog('use this computer\\?$')), 5000);
+      await press('Turn on');
+      await until(async () => (await compOn()) === true && !(await srow()).shut && !(await dialog('use this computer\\?$')), 10000);
+      await tap();
+      await until(async () => !!(await dialog(ASK)), 5000);
+      const a2 = await dialog(ASK);
+      is('...with it on, a tap asks first, as on Windows, in what is true on a Mac: behind your windows through each app\'s accessibility, and Esc only for your own mouse and keyboard',
+         ['Let Steady Heron use the screen?',
+          "Steady Heron can see the windows on this Mac and click and type in its apps, through each app's accessibility. It works behind your windows: your cursor doesn't move and no window comes to the front.",
+          'A banner says so while it does. It asks you first before anything that issues, sends, deletes or voids, before pressing something it cannot read, and before it would need your mouse and keyboard; if you let it, Esc stops it.',
+          true, ['Cancel', 'Turn on'], false],
+         [a2?.[0], a2?.[1]?.[0], a2?.[1]?.[1], /except into a password field/.test(a2?.[1]?.[2] || ''), a2?.[2], await usesScreen()]);
+      await macShots('mac-confirm', ASK);
+      await press('Turn on');
+      await until(async () => !(await dialog(ASK)) && (await usesScreen()) === true && (await srow()).on === true, 10000);
+      is('...Turn on: on, kept for the ghost', [true, true], [await usesScreen(), (await srow()).on]);
+      await tap();
+      await until(async () => (await usesScreen()) === false && (await srow()).on === false, 10000);
+
+      // 5. A Mac with no tools to make the helper, and one too old for it: a sheet each, in plain words.
+      // Each machine is tapped once the page's roster has read it: two reads, since one may have
+      // been on its way before the machine changed.
+      const seen = () => browser.evaluate(() => window.__rosterSeen || 0);
+      const why = async (title) => { const r0 = await seen(); await until(async () => (await seen()) >= r0 + 2, 12000); return until(async () => {
+        await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+        await tap();
+        const w = await until(() => dialog(MAC_WIN), 3000);
+        if (w?.[0] !== title) { if (w) await press('Close'); await sleep(500); return null; }
+        return w;
+      }, 15000); };
+      setScreenHere('mac-tools');
+      const t5 = await why("Apple's command line tools are needed");
+      const code = await browser.evaluate(() => document.querySelector('.modal[role=dialog] .ghost-elsewhere-do code')?.textContent ?? null);
+      is('Mac with no command line tools: its own sheet says to run xcode-select --install in Terminal, nothing about Windows',
+         ["Apple's command line tools are needed",
+          ['Steady Heron uses this Mac\'s screen through a helper app, Ghostfleet Screen, which is set up with Apple\'s command line tools. They are not installed on this Mac.',
+           'In Terminal, run xcode-select --install and follow its steps. Then try again.'], 'xcode-select --install', ['Close'], MAC_HINT],
+         [t5?.[0], t5?.[1], code, t5?.[2], await hint()]);
+      await macShots('mac-tools', MAC_WIN);
+      await press('Close');
+      await until(async () => !(await dialog(MAC_WIN)), 5000);
+      setScreenHere('mac-old');
+      const t6 = await why('Needs macOS 14 or later');
+      is('Mac before macOS 14: its own sheet says it needs 14 or later, and which it has',
+         ['Needs macOS 14 or later', ['Use the screen on a Mac needs macOS 14 or later, and this Mac has macOS 13.6.', 'Update this Mac to macOS 14 or later, then try again.']],
+         [t6?.[0], t6?.[1]]);
+      await press('Close');
+      await until(async () => !(await dialog(MAC_WIN)), 5000);
+
+      // 7. A Linux box that is not WSL still gets the Windows sheet and the Windows words.
+      setScreenHere('linux');
+      const t7 = await why('No Windows screen here');
+      is('Linux that is not WSL: still the Windows sheet, and the row\'s Windows words, unchanged',
+         ['No Windows screen here', WIN_HINT], [t7?.[0], await hint()]);
+      await macShots('windows-not-windows', MAC_WIN);
+      await press('Close');
+      await until(async () => !(await dialog(MAC_WIN)), 5000);
+      setScreenHere('wsl');
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => (await compOn()) === false && (await srow()).shut, 10000);
+      }
     }
     if (process.env.GHOSTS_SHOTS) {
       // For the pictures: a rule the ghost proposed, waiting for Use this rule, and one Always.
@@ -2409,7 +2658,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
 try {
   const home2 = path.join(tmp, 'home2');
   fs.mkdirSync(path.join(home2, '.config/ghostfleet'), { recursive: true });
-  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR });
+  Object.assign(process.env, { HOME: home2, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_PROFILE: 'work', GHOSTFLEET_MEMORY_ROOT: MEMDIR, GHOSTFLEET_SCREEN_ROOT: SCRDIR, GHOSTFLEET_SCREEN_OPEN: OPENER });
   for (const k of Object.keys(process.env)) if (/^CLAUDE_FLEET_(SOCK|SLOT|DIR|SCOPE|ROOT|PROFILE)$/.test(k)) delete process.env[k];
   const G = await import(pathToFileURL(path.join(RT, 'lib/ghosts.mjs')).href);
   const full = path.join(tmp, 'full');
@@ -2509,6 +2758,21 @@ try {
     const other = await sv('screen', { slug: 'ghost-2', on: true }, { caller: ghostCaller });
     is('Use the screen: a ghost cannot turn it on, for itself or another, passkey or not',
        [403, 403, false, false], [self.status, other.status, SG in sfile(), 'ghost-2' in sfile()]);
+    // THE MAC'S SETUP is the owner's too (lib/ghosts.mjs screenSetup): it makes an app and opens
+    // System Settings on this Mac, so a ghost is refused before either, passkey or not.
+    setScreenHere('mac-no-grant');
+    const op0 = opened().length;
+    const gSetup = await sv('screen-setup', { open: 'accessibility' }, { caller: ghostCaller });
+    const op1 = opened().length;
+    const oSetup = await sv('screen-setup', { open: 'recording' });
+    const op2 = opened().slice(op1);
+    setScreenHere('linux');
+    const lSetup = await sv('screen-setup', { open: 'accessibility' });
+    const op3 = opened().length;
+    setScreenHere('wsl');
+    is('screen-setup: a ghost is refused and nothing opens; the owner\'s opens System Settings at the switch it names; on a machine that is no Mac it is refused and nothing opens',
+       [403, 0, 200, 'recording', ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], 409, op1 + 1],
+       [gSetup.status, op1 - op0, oSetup.status, oSetup.json.opened, op2, lSetup.status, op3]);
     is('Use the screen: off, a ghost has no screen tool, nothing enabled and no message marker',
        [false, false, null], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook()]);
     // Where the screen path cannot work, on is refused in words before anything is written, by the

@@ -127,6 +127,13 @@ async function host(id, project) {
     if (h.ps) fs.writeFileSync(path.join(h.mem, 'ps'), h.ps); };
   h.setMemory('linux-host');
   Object.assign(h.env, { GHOSTFLEET_MEMORY_ROOT: h.mem, CLAUDE_FLEET_GHOSTS_KEEP: 'off' });
+  // THE SCREEN, a stand-in Mac with both switches off for each, and an opener that writes down what
+  // it was handed (lib/ghosts.mjs screenSetup): a setup that got across would open nothing on the
+  // machine this check runs on, and would be a line in that host's file.
+  h.scr = path.join(dir, 'screen'); h.opened = path.join(dir, 'opened');
+  fs.cpSync(path.join(HERE, '..', 'fixtures', 'screen', 'mac-no-grant'), h.scr, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'open-stub'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${h.opened}'\n`, { mode: 0o755 });
+  Object.assign(h.env, { GHOSTFLEET_SCREEN_ROOT: h.scr, GHOSTFLEET_SCREEN_OPEN: path.join(dir, 'open-stub') });
   h.cli = (...args) => { try { return { code: 0, out: execFileSync('node', [path.join(RT, 'bin', 'fleet-serve.mjs'), ...args], { env: h.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }) }; }
                           catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } };
   h.cli('init', '--bind', '127.0.0.1', '--port', String(port), '--rp-id', 'localhost', '--origin', h.origin);
@@ -344,6 +351,8 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
     ['computer', { on: true }],
     // Use the screen hands it the mouse and keyboard of the machine it runs on: that machine's to give.
     ['screen', { on: true }],
+    // ...and a Mac's setup for it opens System Settings there, for whoever sits at that Mac.
+    ['screen-setup', { open: 'accessibility' }],
   ];
   const got = [];
   for (const [verb, body] of tries) {
@@ -360,14 +369,15 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
   const direct2 = await signed('POST', '/api/ghosts/remove', { slug: 'amber-otter' });
   const direct3 = await signed('POST', '/api/ghosts/computer', { slug: 'amber-otter', on: true });
   const direct4 = await signed('POST', '/api/ghosts/screen', { slug: 'amber-otter', on: true });
-  is('...and the vm refuses one asked of it directly, signed by its pair: a peer cannot widen a ghost there', [403, 403, 403, 403, true, false],
-     [direct.status, direct2.status, direct3.status, direct4.status, JSON.stringify(B.meta('amber-otter')) === was, await computerOnVm()]);
+  const direct5 = await signed('POST', '/api/ghosts/screen-setup', { open: 'accessibility' });
+  is('...and the vm refuses one asked of it directly, signed by its pair: a peer cannot widen a ghost there, nor open the vm\'s System Settings', [403, 403, 403, 403, 403, true, false, '', ''],
+     [direct.status, direct2.status, direct3.status, direct4.status, direct5.status, JSON.stringify(B.meta('amber-otter')) === was, await computerOnVm(), read(B.opened), read(A.opened)]);
   const { pairAllows } = await import(pathToFileURL(path.join(RT, 'bin', 'fleet-serve.mjs')).href);
-  is('the pair scope: roster, start, stop, held calls and questions cross; settings, Use this computer, Use the screen and its checks, rules, skills, remove and one-step make do not',
-     'true true true true true false false false false false false false false',
+  is('the pair scope: roster, start, stop, held calls and questions cross; settings, Use this computer, Use the screen, its checks and its setup, rules, skills, remove and one-step make do not',
+     'true true true true true false false false false false false false false false',
      [['GET', '/api/ghosts'], ['POST', '/api/ghosts/start'], ['POST', '/api/ghosts/stop-turn'], ['POST', '/api/ghosts/hold-answer'], ['POST', '/api/ghosts/ask-answer'],
       ['POST', '/api/ghosts/guard'], ['POST', '/api/ghosts/rule-add'], ['POST', '/api/ghosts/skill-remove'], ['POST', '/api/ghosts/remove'], ['POST', '/api/ghosts/new'], ['POST', '/api/ghosts/computer'],
-      ['POST', '/api/ghosts/screen'], ['POST', '/api/ghosts/screen-check']]
+      ['POST', '/api/ghosts/screen'], ['POST', '/api/ghosts/screen-check'], ['POST', '/api/ghosts/screen-setup']]
        .map(([m, p]) => pairAllows(m, p, {})).join(' '));
 }
 
@@ -503,8 +513,9 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
     const sheet = () => browser.evaluate(() => document.querySelector('.modal .ghost-elsewhere')?.textContent.replace(/\s+/g, ' ').trim() || '');
     await until(async () => !!(await sheet()), 6000);
     const words = await sheet();
-    is('Edit on the vm\'s ghost: a sheet that says its settings stay with the vm, and no form', [true, true, 0],
-       [/Change this on vm\./.test(words), /Ask me first, Use this computer, Use the screen,/.test(words), await browser.evaluate(() => document.querySelectorAll('.modal .ghost-form').length)]);
+    is('Edit on the vm\'s ghost: a sheet that says its settings stay with the vm, and no form, so nothing that would set up a screen', [true, true, 0, 0],
+       [/Change this on vm\./.test(words), /Ask me first, Use this computer, Use the screen,/.test(words), await browser.evaluate(() => document.querySelectorAll('.modal .ghost-form').length),
+        await browser.evaluate(() => document.querySelectorAll('.ghost-mac, .ghost-screen, #ghost-sw-screen').length)]);
     await both2('ghosts-peer-settings-refused', async () => !!(await sheet()));
     await closeModals();
 

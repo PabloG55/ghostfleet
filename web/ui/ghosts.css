@@ -150,6 +150,30 @@
 .ghost-new > footer { display: flex; justify-content: flex-end; gap: 8px; }
 .ghost-elsewhere p { max-width: 60ch; }
 .ghost-elsewhere .ghost-elsewhere-do { margin-bottom: 0; color: var(--white); }
+.ghost-elsewhere .ghost-elsewhere-do code { font-weight: 400; white-space: nowrap; }
+/* The Mac's setup (ghosts.jsx MacSetup): the Windows sheet's words, with the two switches as the
+   Edit form's switch rows are drawn, each its name over what it is for, a step number where the
+   form has its switch. A step's state and its button share one cell (.ghost-mac-state), and the
+   last line's three wordings another, each as tall and wide as its largest: a switch landing in
+   System Settings, read here seconds later, swaps words in place and moves no row. */
+.ghost-mac .ghost-mac-steps { list-style: none; margin: 4px 0 10px; padding: 0; border-top: 1px solid var(--hair); }
+.ghost-mac .ghost-mac-step { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hair); }
+.ghost-mac .ghost-mac-n { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%;
+  color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ghost-mac .is-on .ghost-mac-n { border-color: var(--green); color: var(--green); }
+.ghost-mac .ghost-mac-n svg { width: 14px; height: 14px; }
+.ghost-mac .ghost-mac-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--white); }
+.ghost-mac .ghost-mac-text .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-mac .ghost-mac-state { flex: none; display: grid; justify-items: end; align-items: center; }
+.ghost-mac .ghost-mac-state > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.ghost-mac .ghost-mac-state > span[aria-hidden] { visibility: hidden; }
+.ghost-mac .ghost-mac-on { color: var(--green); }
+.ghost-mac .ghost-mac-off .btn { min-height: 36px; }
+.ghost-mac .ghost-mac-last { display: grid; margin: 0; font-size: 13px; line-height: 1.4; color: var(--dim); }
+.ghost-mac .ghost-mac-last > span { grid-area: 1 / 1; }
+.ghost-mac .ghost-mac-last > span[aria-hidden] { visibility: hidden; }
+.ghost-mac .ghost-mac-last .ghost-mac-done { display: flex; align-items: flex-start; gap: 6px; color: var(--white); }
+.ghost-mac .ghost-mac-done svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--green); }
 /* The drawer's machine headings: the sidebar's own (.side-host), with no fold, since the drawer's
    list is short. Its offline row is the drawer's row, set back. */
 .ghost-drawer .ghost-nav-host { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--dim); }
