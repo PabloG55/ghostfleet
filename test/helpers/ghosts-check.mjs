@@ -2049,6 +2049,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
           const s = String(u && u.url || u);
           if (/\/api\/ghosts\/screen-here$/.test(s)) window.__macReads++;
           const r = await f(u, init);
+          // A read of the Mac held on its way back, when a row asks (__macHold ms): the answer is
+          // the Mac as it was when the read went out, and the sheet is still waiting on it.
+          if (window.__macHold && /\/api\/ghosts\/screen-here$/.test(s)) await new Promise(ok => setTimeout(ok, window.__macHold));
           if (/\/api\/ghosts$/.test(s)) window.__rosterSeen = (window.__rosterSeen || 0) + 1;
           if (!window.__macPin || !/\/api\/ghosts$/.test(s) || !r.ok) return r;
           const j = await r.clone().json();
@@ -2157,7 +2160,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // 3. A switch turned on in System Settings, read fresh, turns its step on. Each read is timed
       //    from just after one of the sheet's slow reads, so the next of those is seconds away and the
       //    step can only have turned on by the read the focus, or the page being seen again, asked for.
+      //    And that slow read is held on its way back, so the focus (or the page being seen again)
+      //    lands while it is still out, which is how a staging run went red: a sheet that drops the
+      //    read asked for then waits for the next slow one, seconds later.
       const afterPoll = async () => { const r = await reads(); await until(async () => (await reads()) > r, 8000); return reads(); };
+      await browser.evaluate(() => { window.__macHold = 400; });
       let r0 = await afterPoll();
       setMacSwitches({ accessibility: true });
       const t0 = Date.now();
@@ -2189,6 +2196,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const flipped4 = await until(async () => (await mac())?.steps?.[1]?.on === true, 8000);
       is('...and with nothing said by the page, it reads the Mac again every few seconds while open: a switch turned off and on again is seen both ways',
          [true, true], [flipped3 === true, flipped4 === true]);
+      await browser.evaluate(() => { window.__macHold = 0; });
 
       // 4. 'ok' is the Windows 'ok' path: Use this computer first, then the same ask with the passkey.
       const kc = await mac();

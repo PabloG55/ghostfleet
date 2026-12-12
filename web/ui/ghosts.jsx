@@ -1357,12 +1357,18 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   const said = useRef(onState); said.current = onState;
   useEffect(() => {
     if (!owner) return undefined;
-    let live = true, asking = false;
+    // A read asked for while one is out is not dropped: it runs again once that one is back. The
+    // one out was sent before the owner came back from System Settings, so its answer is the Mac as
+    // it was. Dropped, his switch waited for the next slow read, seconds later (a staging run went
+    // red on exactly that: the page seen again while a slow read was out).
+    let live = true, asking = false, again = false;
     const read = async () => {
-      if (asking || document.visibilityState === 'hidden') return;
-      asking = true;
+      if (document.visibilityState === 'hidden') return;
+      if (asking) { again = true; return; }
+      asking = true; again = false;
       try { const r = await fleet.ghostScreenHere(); if (live && r && typeof r.here === 'string') said.current({ here: r.here, mac: r.mac || null }); }
       catch {} finally { asking = false; }
+      if (again && live) read();
     };
     read();
     const every = setInterval(read, MAC_POLL);
