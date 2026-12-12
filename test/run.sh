@@ -39016,6 +39016,13 @@ fi
 #   a .ps1 and a #! file being made are still refused.
 #   Watched red on the runtime before it: held with it off and run with it on, every one; the data
 #   and document rows red on that first version.
+#   On a Mac (the stand-in Macs of test/fixtures/screen, and an opener that writes down the System
+#   Settings address it is handed): a tap opens the Mac's setup, never the Windows sheet; each step's
+#   Open asks for its own switch; a switch turned on is read again on the focus, on the page being
+#   seen, and slowly while it is open, and turns its step on where it stands; both on, Continue is
+#   Use this computer first and then the passkey ask, in what is true on a Mac; no tools and too
+#   old are a sheet each; a ghost asking for the setup is refused and nothing opens; Linux that is
+#   not WSL keeps the Windows sheet and words. Each watched red on a copy broken for that row.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
@@ -39152,9 +39159,10 @@ fi
 #   each machine reads its own memory (a captured fixture apiece): the vm out of memory is shown
 #   full here while this machine is not, New ghost there is refused in the vm's words, and with
 #   its memory back it is shown with room again;
-#   every setting of a vm ghost (Ask me first, Use this computer, its rules, skills, routines,
-#   check-in, name, remove) is refused HERE by name, "change this on vm", the vm never asked, and the vm refuses
-#   the same thing asked of it directly with a signed request: neither side alone can widen it;
+#   every setting of a vm ghost (Ask me first, Use this computer, Use the screen and a Mac's setup
+#   for it, its rules, skills, routines, check-in, name, remove) is refused HERE by name, "change
+#   this on vm", the vm never asked, and the vm refuses the same thing asked of it directly with a
+#   signed request, its System Settings never opened: neither side alone can widen it;
 #   both machines audit each write that crossed, and a refused setting is audited as refused;
 #   the vm's ghosts project hidden from paired machines is answered, word for word, as a route
 #   the pairing never covered, and nothing can be answered or sent across;

@@ -63,6 +63,8 @@ export const adapterExtras = {
   // the sheet's code meets the same fresh passkey every account sign-in does.
   claudeAccount: api.getClaudeAccount,
   openClaudeSignin: api.openClaudeSignin,
+  // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
+  ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
     const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen') && body?.on === true);
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);

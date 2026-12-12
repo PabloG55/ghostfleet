@@ -5357,6 +5357,8 @@ const GHOST_SETTING = {
   // The screen of the machine a ghost runs on is that machine's to give, and its checks are asked
   // there by the ghost's own tool, never across.
   screen: 'Use the screen', 'screen-check': 'what a ghost may press on the screen',
+  // A Mac's setup makes an app there and opens its System Settings: a press for whoever sits at it.
+  'screen-setup': 'setting up Use the screen',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.

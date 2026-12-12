@@ -546,7 +546,7 @@ export function Ghosts({ id }) {
       {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
       {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
-        : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here}
+        : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
@@ -1324,7 +1324,106 @@ const TABS = ['basics', 'guard', 'routines'];
 //   The panes share one grid cell and the sheet is as tall as the tallest, so a tab switch moves
 // nothing. Everything in the second and third tabs takes effect when tapped, as a switch does
 // everywhere else in the app; Save is for Basics.
-function GhostForm({ ghost, current, project, team = [], working = false, here, onClose, onDone, onChanged }) {
+// WHY USE THE SCREEN CANNOT BE TURNED ON HERE, by what this machine said (lib/ghost-screen.mjs
+// screenState `here`), as the name of its sheet's words. Anything not named is a machine with no
+// screen to use: a Linux box that is not WSL, a company container.
+const SCREEN_BLOCK = { 'no-powershell': 'noPowershell', 'mac-setup': 'macSetup', 'mac-tools': 'macTools', 'mac-old': 'macOld' };
+// A line of words with one command in it, the command set as code so it reads as what to type.
+function CodeIn({ text, code }) {
+  const [a, b = ''] = String(text).split('{code}');
+  return <>{a}<code>{code}</code>{b}</>;
+}
+
+// THE MAC'S SETUP (lib/ghosts.mjs screenSetup): its two switches in System Settings → Privacy &
+// Security, Accessibility and then Screen & System Audio Recording, each turned on for Ghostfleet
+// Screen and for nothing else. Each step says whether it is on, as this Mac says it now, and has its
+// own button, which asks this Mac to make the helper if it is not made, to list it under that switch,
+// and to open System Settings there. The switch itself is the owner's to turn on, on the Mac.
+//   He comes back from System Settings to this sheet, so it reads the Mac again when the page is
+// seen again or gets the focus, and slowly while it is open, and a step turns on where it stands.
+// Each step's state and its button share one cell, and the sheet's last line its three wordings, so
+// a switch landing moves nothing. Both on, the sheet says so, and its Continue is what a tap on the
+// switch now does: Use this computer first, or the ask with the passkey.
+//   OWNER ONLY, as the route is: this sheet is drawn from this machine's own ghost's Edit, which a
+// paired machine's ghost never opens (PeerSettings), and its buttons only where this client can
+// ask this machine (fleet.ghostScreenHere), so no other machine is offered this Mac's setup.
+const MAC_STEPS = ['accessibility', 'recording'];
+const MAC_POLL = 5000;
+function MacSetup({ g, st, onState, onContinue, onClose }) {
+  const fleet = useFleet();
+  const mac = st.mac || {};
+  const owner = !!fleet.ghostScreenHere && !!fleet.ghostVerb;
+  const [busy, setBusy] = useState('');
+  const said = useRef(onState); said.current = onState;
+  useEffect(() => {
+    if (!owner) return undefined;
+    let live = true, asking = false;
+    const read = async () => {
+      if (asking || document.visibilityState === 'hidden') return;
+      asking = true;
+      try { const r = await fleet.ghostScreenHere(); if (live && r && typeof r.here === 'string') said.current({ here: r.here, mac: r.mac || null }); }
+      catch {} finally { asking = false; }
+    };
+    read();
+    const every = setInterval(read, MAC_POLL);
+    addEventListener('focus', read); document.addEventListener('visibilitychange', read);
+    return () => { live = false; clearInterval(every); removeEventListener('focus', read); document.removeEventListener('visibilitychange', read); };
+  }, [owner]);
+  const on = (k) => mac[k] === true;
+  const both = st.here === 'ok' && on('accessibility') && on('recording');
+  const next = MAC_STEPS.find(k => !on(k));
+  const open = async (which) => {
+    if (busy || !owner) return;
+    setBusy(which);
+    try {
+      const r = await fleet.ghostVerb('screen-setup', { open: which });
+      if (r && typeof r.here === 'string') onState({ here: r.here, mac: r.mac || null });
+      toast(t('ghosts.screen.macSetup.opened', { what: t(`ghosts.screen.macSetup.${which}`) }), 'good');
+    } catch (x) { toast(x.message || String(x), 'bad'); }
+    finally { setBusy(''); }
+  };
+  const last = both ? 'done' : mac.built !== 'current' ? 'first' : 'back';
+  return (
+    <Modal sheet title={t('ghosts.screen.macSetup.title')} onClose={onClose}>
+      <div class="modal-body ghost-elsewhere ghost-mac">
+        <p>{t('ghosts.screen.macSetup.body', { name: g.name })}</p>
+        <ol class="ghost-mac-steps">
+          {MAC_STEPS.map((k, i) => (
+            <li key={k} class={`ghost-mac-step${on(k) ? ' is-on' : ''}`} data-step={k} data-on={on(k) ? 'true' : 'false'}>
+              <span class="ghost-mac-n" aria-hidden="true">{on(k) ? <Icon name="check" /> : i + 1}</span>
+              <span class="ghost-mac-text"><span>{t(`ghosts.screen.macSetup.${k}`)}</span><span class="muted small">{t(`ghosts.screen.macSetup.${k}.what`)}</span></span>
+              <span class="ghost-mac-state">
+                <span class="ghost-mac-on" aria-hidden={!on(k) || undefined}>{t('ghosts.screen.macSetup.on')}</span>
+                <span class="ghost-mac-off" aria-hidden={on(k) || undefined}>
+                  <span class="muted">{t('ghosts.screen.macSetup.off')}</span>
+                  {owner ? (
+                    <Btn kind={k === next ? 'primary' : ''} disabled={!!busy || on(k)} aria-busy={busy === k ? 'true' : undefined} tabIndex={on(k) ? -1 : undefined}
+                         aria-label={t('ghosts.screen.macSetup.openLabel', { what: t(`ghosts.screen.macSetup.${k}`) })} onClick={() => open(k)}>
+                      {busy === k ? t(mac.built !== 'current' ? 'ghosts.screen.macSetup.making' : 'ghosts.screen.macSetup.opening') : t('ghosts.screen.macSetup.open')}
+                    </Btn>
+                  ) : null}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p class="ghost-mac-last" aria-live="polite">
+          {['first', 'back', 'done'].map(k => (
+            <span key={k} class={`ghost-mac-${k}`} aria-hidden={k !== last || undefined}>
+              {k === 'done' ? <><Icon name="check" /><span>{t('ghosts.screen.macSetup.done', { name: g.name })}</span></> : t(`ghosts.screen.macSetup.${k}`)}
+            </span>
+          ))}
+        </p>
+      </div>
+      <footer>
+        {both ? <Btn kind="primary" onClick={onContinue}>{t('ghosts.screen.macSetup.continue')}</Btn>
+          : <Btn onClick={onClose}>{t('common.close')}</Btn>}
+      </footer>
+    </Modal>
+  );
+}
+
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(ghost.name);
@@ -1395,18 +1494,32 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     finally { setCompBusy(false); }
   };
   // USE THE SCREEN (lib/ghost-screen.mjs, lib/ghosts.mjs setScreen): the ghost's hands on a Windows
-  // desktop. It can be turned on only where that can work, which is this machine's to say (here:
-  // 'ok' on a Windows PC, from its WSL), and only while Use this computer is on, since a ghost that
-  // may not run what it likes may not press what it likes either. Where it cannot be, the switch
-  // looks shut and still takes a tap, which opens a sheet saying why. On asks first, like Use this
-  // computer, with a passkey; off is at once and always open, since it takes nothing from anyone.
+  // desktop, or on a Mac's apps through their accessibility. It can be turned on only where that
+  // can work, which is this machine's to say (here: 'ok' on a Windows PC from its WSL, or on a Mac
+  // whose helper is made and has both of its switches), and only while Use this computer is on,
+  // since a ghost that may not run what it likes may not press what it likes either. Where it cannot
+  // be, the switch looks shut and still takes a tap, which opens a sheet saying why. On asks first,
+  // like Use this computer, with a passkey; off is at once and always open.
+  //   A MAC is told by `mac` (the roster's screen_mac), never by `here`: 'ok' is the same word on
+  // both, and every Mac word below is chosen by it, so a Linux box that is no Mac and no WSL keeps
+  // the Windows sheet and the Windows words. The Mac's own sheet reads the machine again while it is
+  // open (MacSetup), and what it read stands in for the roster's answer until the roster's changes.
+  const [scrNow, setScrNow] = useState(null);
+  useEffect(() => { setScrNow(null); }, [here, JSON.stringify(mac)]);
+  const hereNow = scrNow ? scrNow.here : here;
+  const macNow = scrNow ? scrNow.mac : mac;
+  const onMac = !!macNow;
   const [scr, setScr] = useState(null);
   const [scrAsk, setScrAsk] = useState(false);
-  const [scrWhy, setScrWhy] = useState(false);
+  // The block the sheet was opened for, kept while it is open: the Mac's sheet must still say both
+  // switches are on once they are, when the block under it has become Use this computer's.
+  const [scrWhy, setScrWhy] = useState(null);
   const [scrBusy, setScrBusy] = useState(false);
   useEffect(() => { setScr(c => (c === !!guard.usesScreen ? null : c)); }, [!!guard.usesScreen]);
   const screen = scr === null ? !!guard.usesScreen : scr;
-  const scrBlock = here !== 'ok' ? (here === 'no-powershell' ? 'noPowershell' : 'notWindows') : !computer ? 'needsComputer' : null;
+  const scrBlock = hereNow !== 'ok' ? (SCREEN_BLOCK[hereNow] || 'notWindows') : !computer ? 'needsComputer' : null;
+  // What the tap on a shut switch does, and the Mac sheet's Continue once both switches are on.
+  const screenNext = () => { if (scrBlock) setScrWhy(scrBlock); else setScrAsk(true); };
   const setScreen = async (on) => {
     if (scrBusy) return;
     setScrBusy(true); setScr(on);
@@ -1527,7 +1640,8 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   if (scrAsk) {
     ask = (
       <Confirm key="screen" title={t('ghosts.screen.title', { name: g.name })} action={t('ghosts.screen.yes')} danger sheet
-               body={<><p>{t('ghosts.screen.body', { name: g.name })}</p><p>{t('ghosts.screen.holds', { name: g.name })}</p>
+               body={<><p>{t(onMac ? 'ghosts.screen.mac.body' : 'ghosts.screen.body', { name: g.name })}</p>
+                      <p>{t(onMac ? 'ghosts.screen.mac.holds' : 'ghosts.screen.holds', { name: g.name })}</p>
                       <p class="muted">{t('ghosts.screen.kept')}</p></>}
                onYes={() => setScreen(true)}
                onClose={() => setScrAsk(false)} />
@@ -1535,14 +1649,24 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   }
   // ...and where it cannot be turned on, the tap opens why, in a sheet over the form, never a line
   // under the switch that would push the rows below it.
-  if (scrWhy && scrBlock) {
+  //   A Mac whose helper is not made, or whose switches are not both on, opens its setup instead: the
+  // two switches, each with its own button, read again while the owner is away in System Settings.
+  // Keyed, for the reason the screen's Confirm is.
+  if (scrWhy === 'macSetup') {
+    ask = <MacSetup key="mac-setup" g={g} st={{ here: hereNow, mac: macNow || {} }} onState={setScrNow}
+                    onContinue={() => { setScrWhy(null); screenNext(); }} onClose={() => setScrWhy(null)} />;
+  } else if (scrWhy) {
+    // Use this computer first says what the screen hands over where it runs: on a Mac, its apps
+    // through their accessibility, not the person's mouse and keyboard.
+    const body = scrWhy === 'needsComputer' && onMac ? 'ghosts.screen.needsComputer.mac' : `ghosts.screen.${scrWhy}.body`;
     ask = (
-      <Modal sheet title={t(`ghosts.screen.${scrBlock}.title`)} onClose={() => setScrWhy(false)}>
+      <Modal key={`why-${scrWhy}`} sheet title={t(`ghosts.screen.${scrWhy}.title`)} onClose={() => setScrWhy(null)}>
         <div class="modal-body ghost-elsewhere">
-          <p>{t(`ghosts.screen.${scrBlock}.body`, { name: g.name })}</p>
-          <p class="ghost-elsewhere-do"><b>{t(`ghosts.screen.${scrBlock}.do`)}</b></p>
+          <p>{t(body, { name: g.name, macos: macNow?.macos || '' })}</p>
+          <p class="ghost-elsewhere-do"><b>{scrWhy === 'macTools' ? <CodeIn text={t('ghosts.screen.macTools.do')} code="xcode-select --install" />
+            : t(`ghosts.screen.${scrWhy}.do`)}</b></p>
         </div>
-        <footer><Btn kind="primary" onClick={() => setScrWhy(false)}>{t('common.close')}</Btn></footer>
+        <footer><Btn kind="primary" onClick={() => setScrWhy(null)}>{t('common.close')}</Btn></footer>
       </Modal>
     );
   }
@@ -1643,13 +1767,13 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
             {/* USE THE SCREEN, under the switch it needs. Shut (it cannot be turned on here or yet),
                 it is drawn the same, its switch dimmed, and a tap says why in a sheet. */}
             <label class={`ghost-switch-row ghost-screen${screen ? ' is-on' : ''}${!screen && scrBlock ? ' is-shut' : ''}`} for="ghost-sw-screen">
-              <span class="ghost-switch-text"><span>{t('ghosts.screen')}</span><span class="muted small">{t('ghosts.screen.hint')}</span></span>
+              <span class="ghost-switch-text"><span>{t('ghosts.screen')}</span><span class="muted small">{t(onMac ? 'ghosts.screen.mac.hint' : 'ghosts.screen.hint')}</span></span>
               <span class="switch"><input id="ghost-sw-screen" type="checkbox" role="switch" checked={screen} disabled={scrBusy}
                                           aria-disabled={!screen && scrBlock ? 'true' : undefined} aria-busy={scrBusy ? 'true' : undefined}
                                           onChange={(e) => {
                                             const on = e.currentTarget.checked;
                                             e.currentTarget.checked = screen;
-                                            if (!on) setScreen(false); else if (scrBlock) setScrWhy(true); else setScrAsk(true);
+                                            if (!on) setScreen(false); else screenNext();
                                           }} /><i /></span>
             </label>
             {/* Both lines are drawn in one cell and only one is seen, so the cell is as tall as the

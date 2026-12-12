@@ -1263,6 +1263,13 @@ export async function getGhosts() {
   return get('/api/ghosts');
 }
 export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+// Whether this machine's screen can be used, read now rather than from the roster's minute-old
+// answer: { here, mac? } (lib/ghost-screen.mjs screenState). The Mac's setup sheet asks it while it
+// waits for the owner's switches in System Settings. Server only: the demo has no Mac to ask.
+export async function getGhostScreenHere() {
+  if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
+  return get('/api/ghosts/screen-here');
+}
 // ── Claude on this machine: signed in or not, and a sign-in to finish (web/ui/claude-signin.jsx) ──
 // { signedIn: true|false|null, waiting }. null is unknown, which opens nothing: a daemon from before
 // the route (404), and the demo, whose fixture says it is signed in. The sign-in itself comes from
