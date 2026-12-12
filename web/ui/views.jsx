@@ -20,12 +20,13 @@ import { Led } from './fleet.jsx';
 import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
 import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
 import { reduced } from './motion.js';
+import { UpdateNotice } from './update.jsx';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
   'fleet_spawn', 'fleet_stop', 'fleet_rename', 'fleet_worktree_remove', 'fleet_unqueue', 'assign', 'login', 'setup', 'add_user', 'password',
   'auto_save', 'auto_delete', 'route', 'voice_install', 'voice_delete', 'license_set', 'license_remove', 'license_renew', 'license_auto',
-  'connect_authorize', 'connect_token', 'connect_revoke'], 'verb');
+  'connect_authorize', 'connect_token', 'connect_revoke', 'update'], 'verb');
 const RESULT = { ran: 'good', refused: 'bad', changed: 'warn' };
 
 export function Activity() {
@@ -323,12 +324,16 @@ export function Settings() {
           {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
           {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
           {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
+          {/* The update notice sits where the computer's state is shown, which Simple mode has no
+              panel for: there it is a panel of its own, drawn only while there is an update to offer. */}
+          {only && s.update ? <UpdateNotice part={s.update} panel /> : null}
           {only ? null : <>
             {s.phonePair ? <PhonePair part={s.phonePair} /> : null}
             {s.hosts ? <Hosts part={s.hosts} /> : null}
             {s.device ? <Device part={s.device} /> : null}
             {s.connection ? <Connection part={s.connection} /> : null}
-            {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p></section> : null}
+            {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p>
+              {s.update ? <UpdateNotice part={s.update} /> : null}</section> : null}
           </>}
         </div>
       </div>

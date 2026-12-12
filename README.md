@@ -530,6 +530,19 @@ no commit with origin's, so there is nothing to fast-forward from — `ghostflee
 says so and prints the `git clone` to run, and changes nothing. Keep the old clone until
 anything only it holds has been copied out.
 
+**Or from Settings, with one tap.** When a release is out, Settings → About (or its own
+panel in Simple mode) says so and offers **Update**, on the computer's web page and on the
+phone. The tap runs the same `fleet-update` in the background and shows its steps: getting
+the new version, installing it, restarting ghostfleet on the computer, and moving your
+sessions to it. The page loses the computer for a few seconds while it restarts, reconnects
+by itself, and confirms the version it now runs. Sessions are restarted only once they are
+idle, and one that is busy is left running until it is, never stopped mid-turn. A failure
+says what went wrong in a sentence and leaves the old version running. Only the owner can
+press it: this computer's own page, or the phone after its passkey unlock. A connected app,
+a paired machine and a session asking for it are refused, and each tap or refusal goes to
+the audit log. The last step is the one only you can do: reload the page, or close the
+phone app and open it again.
+
 An npm install is told when a newer version is out: the Projects screen prints one line.
 The check reads a cache (`~/.config/ghostfleet/npm-latest`, refreshed in the background at
 most daily), so startup never waits on the network.

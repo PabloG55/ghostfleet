@@ -11,6 +11,8 @@
 #   fleet-restart -s <socket> --session <name> [--no-continue | --continue <prompt>]
 #                                      one session only; --no-continue never prompts it,
 #                                      --continue always does, with that prompt
+#   fleet-restart --all --idle-only    only the sessions between turns: a busy one, or one stopped
+#                                      on a dialog, is left running and named (never prompted)
 #   fleet-restart --self-test          the built-in checks (test/run.sh runs these)
 #
 # Exits non-zero when anything under Failed: did not come back, with the command that does it.
@@ -54,7 +56,7 @@ CALLER_CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; CALLER_FLEET_DIR="$FLEET_DIR"
 SOCK_DIR="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
 US=$'\x1f'
 
-MODE=""; ONE=""; PROJECT_ARG=""; DRY=0; YES=0; SELFTEST=0; REOPEN=""; ONLY_SLOT=""; NO_CONTINUE=0; FORCE_CONT=""
+MODE=""; ONE=""; PROJECT_ARG=""; DRY=0; YES=0; SELFTEST=0; REOPEN=""; ONLY_SLOT=""; NO_CONTINUE=0; FORCE_CONT=""; IDLE_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --all)      MODE=all ;;
@@ -65,9 +67,10 @@ while [ $# -gt 0 ]; do
     --reopen)   MODE=reopen; REOPEN="${2:-}"; shift ;;
     --session)  ONLY_SLOT="${2:-}"; shift ;;
     --no-continue) NO_CONTINUE=1 ;;
+    --idle-only) IDLE_ONLY=1; NO_CONTINUE=1 ;;
     --continue) FORCE_CONT="${2:-}"; shift ;;
     --self-test) SELFTEST=1 ;;
-    -h|--help)  sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "fleet-restart: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
@@ -255,6 +258,7 @@ HIB="$(dirname "$0")/fleet-hibernate"; [ -x "$HIB" ] || HIB=fleet-hibernate
 _src="${BASH_SOURCE[0]}"
 while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
 LIB="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)"
+BIN_DIR="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)"
 CONF="$(cd "$(dirname "$_src")/../tmux" 2>/dev/null && pwd)/cf.tmux.conf"
 
 # ── WHOSE FLEET IS THIS: the socket's own account, never the caller's ─────────
@@ -1002,6 +1006,51 @@ if [ "$MODE" = reopen ]; then
   exit $?
 fi
 
+# ── --idle-only: NEVER KILL A TURN THAT IS RUNNING ────────────────────────────
+# The Update button restarts sessions with nobody watching them, so it cannot use the plan's own
+# answer for a working session (resume and tell it to continue): that kills the turn first. Only a
+# session between turns is restarted; the rest are left running and named, one line each, for the
+# caller to come back to. "Between turns" is lib/session-idle.sh's rule, the one agent-switch and
+# fleet-model already wait on — not the record's status, which says `ready` for a turn whose
+# Stop is still to come and `working` for one whose Stop never came. Three readings a second apart,
+# as there: a turn's first second can read idle before its spinner is drawn. Every candidate is
+# read once per round, so the wait is IDLE_N seconds for the whole plan, not for each session.
+IDLE_N="${CLAUDE_FLEET_RESTART_IDLE_N:-3}"
+idle_gate() {
+  # shellcheck source=lib/session-idle.sh
+  . "$LIB/session-idle.sh"
+  local rows="" busy="" r sock slot agent st act id cwd why lastsock="" key
+  for r in $(seq 1 "$IDLE_N"); do
+    [ "$r" = 1 ] || sleep 1
+    while IFS="$US" read -r sock slot agent st act id cwd why; do
+      [ -n "$sock" ] || continue
+      case "$act" in resume-idle|resume-continue) ;; *) continue ;; esac
+      key="|$sock/$slot|"
+      case "$busy" in *"$key"*) continue ;; esac
+      # fleet-agent reads the session's agent from ITS fleet's dir; each row is under its own account.
+      [ "$sock" = "$lastsock" ] || { use_fleet "$sock" || true; lastsock="$sock"; }
+      session_idle_sample "$sock" "$slot" || busy="$busy$key"
+    done <<EOF_IDLE
+$PLAN
+EOF_IDLE
+  done
+  while IFS="$US" read -r sock slot agent st act id cwd why; do
+    [ -n "$sock" ] || continue
+    case "$busy" in
+      *"|$sock/$slot|"*) act=skip; why="busy — left running until it is between turns"
+                         echo "fleet-restart: busy, left running: $sock $slot" ;;
+    esac
+    # Nobody is at this pane's keyboard to be killed and brought back to: the caller is a session
+    # only when somebody typed this, and --idle-only is for when nobody did.
+    [ "$act" = self ] && act=skip
+    rows="$rows$sock$US$slot$US$agent$US$st$US$act$US$id$US$cwd$US$why
+"
+  done <<EOF_IDLE
+$PLAN
+EOF_IDLE
+  PLAN="$rows"
+}
+
 # ── MAIN ──────────────────────────────────────────────────────────────────────
 [ -n "$MODE" ] || { echo "fleet-restart: pass --all, -s <socket> or --project <name> (--help for more)" >&2; exit 2; }
 # A name is only a session inside one fleet: every fleet has a `master`.
@@ -1018,6 +1067,7 @@ else
 fi
 plan_rows
 [ -n "$PLAN" ] || { echo "fleet-restart: no sessions found"; exit 0; }
+[ "$IDLE_ONLY" = 1 ] && idle_gate
 
 printf '%-18s %-16s %-9s %-9s %s\n' SOCKET SESSION AGENT STATUS ACTION
 while IFS="$US" read -r sock slot agent st act id cwd why; do
