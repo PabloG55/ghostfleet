@@ -393,6 +393,45 @@ if [ -n "$_ac_sock" ] && [ -f "$FLEET_DIR/$_ac_sock.account" ]; then
   case "$_ac_name" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) _ac_name="" ;; esac
   case "$_ac_store" in /*/logins/"$_ac_name") ;; *) _ac_name="" ;; esac
 fi
+# THE VARIABLE IS CLAUDE CODE'S OWN, AND UNDOCUMENTED. It was read off the 2.1.336 binary, not
+# from any documentation, and Claude Code updates itself. A release that renamed or dropped it
+# would ignore the export below and start this session on the PROFILE's login: this project's
+# work on the other account, with nothing anywhere to say so. So the claude about to run is asked
+# first whether it carries the name at all, and one that does not is refused rather than started.
+#   CACHED, because the answer costs a scan of the binary. Measured on the 410 MB 2.1.336 build
+# (macOS, file in the page cache): 0.77-0.79 s for this check when the name is there (it first
+# appears 149 MB in), a full scan of 2.9 s when it is not, and 8-9 ms for the kept answer. The key is the resolved path, size and mtime,
+# so an update (a new file, or the same path rewritten) is asked again. A file that cannot be
+# read is refused and NOT cached: a permission fixed later leaves the mtime as it was.
+#   0 it reads the variable (or there is no claude at all, and the exec below fails on no login);
+# 1 it does not, or cannot be read. Sets _ac_bin to the resolved file.
+_ac_bin=""
+_ac_reads_store() {
+  local b t st line rc v cache="$FLEET_DIR/claude-bin.reads-store"
+  b="$(command -v claude 2>/dev/null)" || return 0
+  while [ -L "$b" ]; do t="$(readlink "$b")"; case "$t" in /*) b="$t" ;; *) b="${b%/*}/$t" ;; esac; done
+  _ac_bin="$b"
+  st="$(stat -c '%s %Y' "$b" 2>/dev/null || stat -f '%z %m' "$b" 2>/dev/null)"
+  if [ -n "$st" ] && [ -f "$cache" ]; then
+    line=""; IFS= read -r line < "$cache" 2>/dev/null
+    case "$line" in "$b"$'\t'"$st"$'\t'yes) return 0 ;; "$b"$'\t'"$st"$'\t'no) return 1 ;; esac
+  fi
+  LC_ALL=C grep -q -a -F CLAUDE_SECURESTORAGE_CONFIG_DIR "$b" 2>/dev/null; rc=$?
+  case "$rc" in 0) v=yes ;; 1) v=no ;; *) return 1 ;; esac
+  [ -n "$st" ] && { printf '%s\t%s\t%s\n' "$b" "$st" "$v" > "$cache.$$" && mv -f "$cache.$$" "$cache"; } 2>/dev/null
+  [ "$v" = yes ]
+}
+if [ -n "$_ac_name" ] && ! _ac_reads_store; then
+  # Refused in one line, and FILED, because the pane takes the line with it (126: the agent
+  # never started, as for the second-pane refusal below).
+  _ac_ver="$(DISABLE_AUTOUPDATER=1 "$_ac_bin" --version 2>/dev/null)"; _ac_ver="${_ac_ver%% *}"
+  _ac_why="this project runs on account '$_ac_name', but claude ${_ac_ver:-of unknown version} ($_ac_bin) does not read CLAUDE_SECURESTORAGE_CONFIG_DIR, so it would start on the profile's login instead"
+  _ac_fix="fleet-project set -s $_ac_sock account default runs it on the profile's login knowingly"
+  echo "claude-here: refusing — $_ac_why; nothing was started ($_ac_fix)" >&2
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "${slot:-fleet}" need-you \
+    "refused: $_ac_why, so this session did not start — $_ac_fix" >> "$FLEET_DIR/$_ac_sock.inbox" 2>/dev/null
+  exit 126
+fi
 if [ -n "$_ac_name" ]; then
   export CLAUDE_SECURESTORAGE_CONFIG_DIR="$_ac_store"
   # `project` in the third field: what this session reads, is refused and runs out of is that

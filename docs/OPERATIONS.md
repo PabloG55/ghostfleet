@@ -949,6 +949,25 @@ starts with `CLAUDE_SECURESTORAGE_CONFIG_DIR=<fleet dir>/logins/backup`, an inte
 Claude Code that moves where it keeps the login and nothing else. So a conversation started
 before the switch is the same conversation after it.
 
+**It rests on a variable Claude Code does not document.** `CLAUDE_SECURESTORAGE_CONFIG_DIR` was
+read off the 2.1.336 binary, and Claude Code updates itself. A release that renamed or dropped it
+would ignore the variable and start the session on the **profile's** login, putting the project's
+work on the other account with nothing to say so. So every start of a bound project's session
+first asks whether the `claude` about to run still carries that name, and **refuses** to start one
+that does not:
+
+- one line on the pane, naming the variable and the binary's version;
+- a `need-you` row in the fleet's inbox, because the pane closes and takes the line with it;
+- nothing started, not even on the profile's login.
+
+After such an update, every new or reopened session of a bound project is refused, and sessions
+already running keep the account they started on. The way out is `fleet-project set <project>
+account default`, which runs the project on the profile's login knowingly, until ghostfleet
+follows the new spelling. The answer is kept per binary (its path, size and modification time, in
+`<fleet dir>/claude-bin.reads-store`), so only the first start after an update pays for the scan:
+under a second on the 410 MB 2.1.336 build, a few milliseconds after that. A project with no
+account of its own never runs the check.
+
 **`set` kills nothing.** It prints the project's sessions still on the other login. Each one
 takes the new account the next time it starts or is reopened, resumed by its conversation id
 (never `--continue`).

@@ -33949,6 +33949,10 @@ STUB
   och() { local sock="$1" slot="$2"; shift 2
           ( cd "$OC/src/${sock#cf-}" && ox env CLAUDE_FLEET_SOCK="$sock" CLAUDE_CONFIG_DIR="$OW" CLAUDE_FLEET_DIR="$OF" \
               CLAUDE_FLEET_FRESH=1 "$@" /bin/bash "$ROOT/bin/claude-here" "$slot" ) | sed -n 's/^store=//p'; }
+  # orun <sock> <slot> [VAR=value…] — claude-here as och runs it, everything it says (and its status)
+  orun() { local sock="$1" slot="$2"; shift 2
+           ( cd "$OC/src/${sock#cf-}" && ox env CLAUDE_FLEET_SOCK="$sock" CLAUDE_CONFIG_DIR="$OW" CLAUDE_FLEET_DIR="$OF" \
+               CLAUDE_FLEET_FRESH=1 "$@" /bin/bash "$ROOT/bin/claude-here" "$slot" ); }
   # ogov <sock> — what that fleet's governor takes as the profile's 5h figure: its mod_budget,
   # lifted, on this fleet dir at T+60 ("<pct> <session>", or `none`). Lifted rather than run:
   # the governor's own line depends on what it parked last, which is not the question here.
@@ -33981,6 +33985,8 @@ STUB
   # ── with nothing set, nothing changes ──────────────────────────────────────────
   is "own: nothing set — a session gets no store of its own, and its launch marker is today's two fields" "none main 2" \
      "$(och cf-acme-web w1) $(awk -F'\t' '{print $1, NF}' "$OF/cf-acme-web.w1.account")"
+  is "own: nothing set — the claude binary is never scanned: no answer is kept" "no" \
+     "$([ -e "$OF/claude-bin.reads-store" ] && echo yes || echo no)"
   is "own: nothing set — a fleet's governor reads every record of the profile, a sibling fleet's 98% too" \
      "98 master" "$(ogov cf-acme-web)"
   is "own: nothing set — list and get show no account of the project's own" "0 default" \
@@ -34060,6 +34066,40 @@ STUB
   out="$(ox env STUB_WHO=dave STUB_TAG=D1 "$ROOT/bin/fleet-accounts" login work extra)"; rc=$?
   is "own: login of a new account saves it beside the others; the profile does not move" "0 dave at-D1 spare at-C1" \
      "$rc $(ox node "$FL" saved work "$OW" extra) $(ost '.active') $(ox node "$FL" live "$OW" | awk '{print $2}')"
+
+  # ── the variable is undocumented: a claude that no longer reads it is refused ──────
+  # stub2 reads its store without spelling the name (a bracket breaks it), so whether the file
+  # carries CLAUDE_SECURESTORAGE_CONFIG_DIR is decided by its first comment line alone.
+  mkdir -p "$OC/stub2"
+  cat > "$OC/stub2/claude" <<'STUB'
+#!/bin/sh
+# reads CLAUDE_SECURESTORAGE_CONFIG_DIR
+case "$1" in --version) echo "9.9.9 (Claude Code)"; exit 0 ;; esac
+s="$(env | sed -n 's/^CLAUDE_SECURE[S]TORAGE_CONFIG_DIR=//p')"
+printf 'store=%s\n' "${s:-none}"
+STUB
+  chmod +x "$OC/stub2/claude"; B2="$OC/stub2/claude"; P2="$OC/stub2:$OC/stub:$ROOT/bin:$PATH"
+  ostat() { stat -c '%s %Y' "$1" 2>/dev/null || stat -f '%z %m' "$1"; }
+  is "own: the claude about to run carries the name: the session starts on the store, and the answer is kept by path, size and mtime" \
+     "$STORE|$B2 $(ostat "$B2") yes" \
+     "$(och cf-acme-web w2 PATH="$P2")|$(tr '\t' ' ' < "$OF/claude-bin.reads-store")"
+  # The same file without the name, same size, same mtime: the kept answer stands, no rescan.
+  : > "$OC/b2.ref"; touch -r "$B2" "$OC/b2.ref"
+  fill="$(printf '%31s' '' | tr ' ' x)"
+  sed "s/CLAUDE_SECURESTORAGE_CONFIG_DIR/$fill/" "$B2" > "$OC/b2.new" && cat "$OC/b2.new" > "$B2"; touch -r "$OC/b2.ref" "$B2"
+  is "own: ...the kept answer is used while path, size and mtime are the same (the file was not read again)" \
+     "0 $STORE" "$(grep -c CLAUDE_SECURESTORAGE_CONFIG_DIR "$B2") $(och cf-acme-web w2 PATH="$P2")"
+  # An update: a new mtime. Asked again, it no longer reads the variable — refused, not started.
+  touch -t 203001010000 "$B2"
+  out="$(orun cf-acme-web w3 PATH="$P2")"; rc=$?
+  is "own: a claude that does not read the variable is refused in one line that names it and its version, and nothing starts" \
+     "126 1 yes no no" \
+     "$rc $(grep -c . <<< "$out") $(grep -q "claude-here: refusing — .*claude 9\.9\.9 .*does not read CLAUDE_SECURESTORAGE_CONFIG_DIR, so it would start on the profile's login instead" <<< "$out" && echo yes || echo "no: $out") $(grep -q '^store=' <<< "$out" && echo yes || echo no) $([ -e "$OF/cf-acme-web.w3.account" ] && echo yes || echo no)"
+  is "own: ...the refusal is a need-you in the fleet's inbox, naming the variable and the way out" "1" \
+     "$(grep -c $'^[0-9]*\tw3\tneed-you\trefused: .*claude 9\.9\.9 .*CLAUDE_SECURESTORAGE_CONFIG_DIR.*account default' "$OF/cf-acme-web.inbox")"
+  is "own: ...and the new answer is kept" "no" "$(awk -F'\t' '{print $3}' "$OF/claude-bin.reads-store")"
+  is "own: the same claude in a project with no account of its own starts as always, on the profile's login" "0 none" \
+     "$(orun cf-acme-api master PATH="$P2" >/dev/null; echo $?) $(och cf-acme-api master PATH="$P2")"
 
   # ── default: back to the profile's login, once nothing runs on the store ──────────
   out="$(ofp set acme-web account default)"; rc=$?
