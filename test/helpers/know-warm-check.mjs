@@ -11,6 +11,10 @@
 //   5. two that start at once leave one
 //   6. what it serves goes through the reader's lens after ranking, as words do (#315)
 //   7. switched off, nothing ever starts
+//   8. a work machine's own memory: with the switch naming work, one warm process holds the work
+//      profile's vectors beside the others', a work session gets its own rows by meaning and only
+//      them, a session of any other profile never gets one, and a paired machine's work is never
+//      read; not named, a work session is answered as it always was
 // The stub (lib/semantic.mjs stubEmbedder) maps words to concepts, so "factura" can mean "invoice"
 // without a model, and each case below is a trio of concepts no other case uses.
 //
@@ -41,9 +45,13 @@ const until = async (f, ms = 15000, step = 100) => { const end = Date.now() + ms
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // ── the fixture ────────────────────────────────────────────────────────────
-// Three profiles: personal (the reader's), side (another account), and work (never indexed).
+// Three profiles: personal (the reader's), side (another account), and work (searched by meaning
+// only from its own sessions, and only when the switch names it).
 const PL = path.join(H, '.claude-personal', 'fleet'), SL = path.join(H, '.claude-side', 'fleet'), WL = path.join(H, '.claude', 'fleet');
 for (const d of [PL, SL, WL, path.join(H, '.config', 'ghostfleet')]) fs.mkdirSync(d, { recursive: true });
+// One paired machine, the vm.
+fs.writeFileSync(path.join(H, '.config', 'ghostfleet', 'serve-peers.json'),
+  JSON.stringify({ self: 'laptop', peers: [{ id: 'p1', key: 'vm', label: 'vm', out: 'x', in: 'x', url: 'http://127.0.0.1:9' }] }) + '\n');
 const SRC = path.join(H, 'src');
 fs.writeFileSync(path.join(H, '.config', 'ghostfleet', 'projects'),
   ['acme-api', 'acme-web', 'toolbox', 'scratch'].map(n => `${n}\t${SRC}/${n}\tpersonal`).join('\n') + `\nbilling-svc\t${SRC}/billing-svc\tside\n`);
@@ -82,11 +90,26 @@ const rocket = rec(PL, 'scratch', P('scratch'), 'decision', { text: 'Launcher lu
 const garden = rec(SL, 'billing-svc', 'cf-side-billing-svc', 'decision', { text: 'Yard sprinkler blossoms', source: 'stated' });
 const whaleW = rec(WL, 'acme-api', 'cf-acme-api', 'decision', { text: 'Cetacean seawater surge', source: 'stated' });
 const whaleP = rec(PL, 'toolbox', P('toolbox'), 'decision', { text: 'Cetacean seawater surge, again', source: 'stated' });
+// The vm's work fleet, cached in the work profile's folder and in the personal one: the vm's work,
+// never this machine's. Beside it, a personal row of the same vm, which is read: the pairing works,
+// so only the work rule keeps the other two out.
+const vmLine = (id, profile, text) => JSON.stringify({ id, v: 1, t: T0 + 900e3, rec: T0 + 900e3, kind: 'decision', machine: 'vm', profile, project: 'acme-web', src: OWNER, f: { text, source: 'stated' } }) + '\n';
+for (const d of [PL, WL]) fs.mkdirSync(path.join(d, K.PEERS_DIR), { recursive: true });
+fs.writeFileSync(path.join(WL, K.PEERS_DIR, 'vm.jsonl'), vmLine('vm-whale-w', 'work', 'Cetacean seawater surge on the vm'));
+fs.writeFileSync(path.join(PL, K.PEERS_DIR, 'vm.jsonl'), vmLine('vm-whale-pw', 'work', 'Cetacean seawater surge cached here') + vmLine('vm-whale-p', 'personal', 'Cetacean seawater surge, the vm too'));
+const VM_WORK = ['vm-whale-w', 'vm-whale-pw'];
+// A work row that shares two rare words with Q.ledger and little else: near by its words, far by
+// its meaning.
+const ledgerW = rec(WL, 'acme-api', 'cf-acme-api', 'decision', { text: 'The quarterly ledger export runs after the harbour crane inspection, the pilot roster, the berth schedule, the barge refuel, the gantry lamps, the gull count and the night watch', source: 'stated' });
+// A line in the work profile's own log that claims to be personal: no other profile's, and not work's.
+fs.appendFileSync(path.join(WL, K.LOG), JSON.stringify({ id: 'claimed-p', v: 1, t: T0 + 901e3, rec: T0 + 901e3, kind: 'decision', machine: 'laptop', profile: 'personal', project: 'toolbox', src: OWNER, f: { text: 'Cetacean seawater surge, claimed', source: 'stated' } }) + '\n');
 // What two other projects say they know: one line close in meaning to Q.scope, one only near it.
 // Neither is a row the recall ranks, and no word of the question is anywhere in the log, so
 // they are reached by meaning or not at all.
 const scopeK = rec(PL, 'toolbox', P('toolbox'), 'project.knows', { text: 'Telescope eyepiece lens' });
 const scopeN = rec(PL, 'acme-web', P('acme-web'), 'project.knows', { text: 'Telescope eyepiece, tripod mount, dome shutter, star charts' });
+// ...and the work profile's own line on it, which only a work session may reach by meaning.
+rec(WL, 'acme-api', 'cf-acme-api', 'project.knows', { text: 'Telescope eyepiece lens' });
 const sealScratch = (on) => (on ? fs.writeFileSync(path.join(PL, `${P('scratch')}.know`), 'sealed\n') : fs.rmSync(path.join(PL, `${P('scratch')}.know`), { force: true }));
 const shareSide = (on) => (on ? fs.writeFileSync(path.join(SL, 'know.share'), 'personal\n') : fs.rmSync(path.join(SL, 'know.share'), { force: true }));
 sealScratch(true);
@@ -97,6 +120,8 @@ const Q = {
   rocket: '¿Cohete, luna y órbita?',
   garden: '¿Jardín, riego y flores?',
   whale: '¿Ballena, océano y marea?',
+  // One word of the work row (and of its personal twin), and the rest by meaning.
+  surge: '¿Ballena, océano y surge?',
   ledger: 'When does the quarterly ledger close?',
   scope: '¿Telescopio, ocular y lente?',
 };
@@ -108,7 +133,7 @@ const envOf = (cache, more = {}) => ({
   PATH: process.env.PATH, HOME: H, LANG: process.env.LANG || 'C.UTF-8', TMPDIR: process.env.TMPDIR || '/tmp',
   CLAUDE_FLEET_EXPERIMENTAL_DIR: SW, CLAUDE_FLEET_SEMANTIC_STUB: SYN, CLAUDE_FLEET_SEMANTIC_CACHE: cache,
   CLAUDE_FLEET_SEMANTIC_HOME: path.join(H, 'no-runtime'),
-  // Work named on purpose: the scope refuses it, and row 6 proves it is never read anyway.
+  // Work named: the one warm process of section 8 holds both sides. Section 8 takes it off again.
   CLAUDE_FLEET_SEMANTIC_PROFILES: 'personal,side,work',
   CLAUDE_FLEET_WARM_PAUSE_MS: '50', CLAUDE_FLEET_WARM_LOAD_MAX: '1000', CLAUDE_FLEET_WARM_IDLE_MIN: '10',
   // Correctness rows, not timing ones: a loaded runner's node start must not decide them. The
@@ -119,16 +144,17 @@ const envOf = (cache, more = {}) => ({
 let sessions = 0;
 const timed = (cmd, args, env, input) => { const t = Date.now(); const r = spawnSync(cmd, args, { encoding: 'utf8', env, input, timeout: 60000 }); return { ...r, ms: Date.now() - t }; };
 // The recall, as the hook runs it for a lead: the first line is JSON, the rest is the context.
-function recall(prompt, env, { agent = 'claude' } = {}) {
-  const r = timed(process.execPath, [path.join(ROOT, 'bin', 'fleet-know-event.mjs'), 'recall', `fleet=${PL}`, `sock=${P('acme-api')}`, 'slot=master', `session=s-r${++sessions}`, `agent=${agent}`], env, prompt);
+// A lead of the personal profile by default; `fleet` and `sock` make it another profile's.
+function recall(prompt, env, { agent = 'claude', fleet = PL, sock = P('acme-api') } = {}) {
+  const r = timed(process.execPath, [path.join(ROOT, 'bin', 'fleet-know-event.mjs'), 'recall', `fleet=${fleet}`, `sock=${sock}`, 'slot=master', `session=s-r${++sessions}`, `agent=${agent}`], env, prompt);
   const nl = r.stdout.indexOf('\n');
   let head = {};
   try { head = JSON.parse(nl < 0 ? r.stdout : r.stdout.slice(0, nl)); } catch {}
   return { ...head, text: nl < 0 ? '' : r.stdout.slice(nl + 1), ms: r.ms, status: r.status, err: r.stderr };
 }
 // The look-first check on an AskUserQuestion, as the guard runs it: a denial is a block.
-function lookFirst(question, env, { agent = 'claude' } = {}) {
-  const r = timed(process.execPath, [path.join(ROOT, 'bin', 'fleet-know-lookfirst.mjs'), 'ask', `fleet=${PL}`, `sock=${P('acme-api')}`, `session=s-l${++sessions}`, `agent=${agent}`],
+function lookFirst(question, env, { agent = 'claude', fleet = PL, sock = P('acme-api') } = {}) {
+  const r = timed(process.execPath, [path.join(ROOT, 'bin', 'fleet-know-lookfirst.mjs'), 'ask', `fleet=${fleet}`, `sock=${sock}`, `session=s-l${++sessions}`, `agent=${agent}`],
     { ...env, CLAUDE_FLEET_LOOKFIRST_DEBUG: '1' }, JSON.stringify({ tool_name: 'AskUserQuestion', tool_input: { questions: [{ question }] } }));
   let reason = '';
   try { reason = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason || ''; } catch {}
@@ -136,9 +162,9 @@ function lookFirst(question, env, { agent = 'claude' } = {}) {
   return { block: !!reason, reason, why, warm: (why.match(/by meaning: (\w+)/) || [])[1] || (reason ? '' : 'off'), ms: r.ms };
 }
 // `fleet-know who`, run by hand by a lead: its JSON.
-function whoCmd(question, env) {
+function whoCmd(question, env, { fleet = PL, sock = P('acme-api') } = {}) {
   const r = timed(process.execPath, [path.join(ROOT, 'bin', 'fleet-know.mjs'), 'who', '--json', question],
-    { ...env, CLAUDE_FLEET_DIR: PL, CLAUDE_FLEET_SOCK: P('acme-api'), CLAUDE_FLEET_AGENT: 'claude' });
+    { ...env, CLAUDE_FLEET_DIR: fleet, CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_AGENT: 'claude' });
   try { return JSON.parse(r.stdout); } catch { return { err: r.stderr || r.stdout }; }
 }
 const started = new Set(), ours = new Set();
@@ -200,21 +226,68 @@ try {
   shareSide(false);
   row('privacy: another profile gives nothing by meaning; once it shares with this one, the row shows', 'no no yes yes',
     `${yes(rc4.text.includes(garden.id) || /billing-svc/.test(rc4.text + lf4.reason))} ${yes(lf4.block)} ${yes(rc4s.text.includes(garden.id))} ${yes(lf4s.reason.includes(garden.id))}`);
-  // The work profile: asked for by name in the scope, and still never opened.
+
+  // ══ 8: a work machine's own memory ═══════════════════════════════════════
+  // The switch names work, so this one warm process holds the work profile's vectors beside the
+  // others' and answers scores for both, deciding nothing (lib/know-warm.mjs): which rows a caller
+  // gets is the caller's side, row by row (lib/know-semantic.mjs admits).
   const c = W.client({ env: E1, deadline: 8000, latest: Infinity });
   const a = c && !c.cold ? c.ask([Q.whale]) : null;
   const ans = a ? a.result() : null;
   if (a) a.close();
   const ids = ans ? ans.r[0].hits.flatMap(([, evs]) => evs.map(x => x[0])) : [];
   const files = ans ? ans.files : [];
-  row('privacy: the work profile\'s log is never read, even named in the scope; the same text in a personal project is found', 'yes no no yes',
-    `${yes(!!ans)} ${yes(files.some(f => f.startsWith(WL + path.sep)))} ${yes(ids.includes(whaleW.id))} ${yes(ids.includes(whaleP.id))}`);
-  // By the hash the index keys a text by (lib/know-semantic.mjs memoryItems): the work row's text is
-  // one no personal project holds, so its hash is in the index only if the work log was read.
-  const hashes = (() => { try { return new Set(JSON.parse(fs.readFileSync(path.join(C1, 'know', 'vectors.json'), 'utf8')).hashes); } catch { return new Set(); } })();
+  row('work on: one warm process answers for both sides, the work row and the personal one', 'yes yes yes yes',
+    `${yes(!!ans)} ${yes(files.includes(path.join(WL, K.LOG)))} ${yes(ids.includes(whaleW.id))} ${yes(ids.includes(whaleP.id))}`);
+  row('...and never for a paired machine\'s work, cached in either folder, nor for a work-log line claiming personal; that machine\'s personal row is read', 'no no no no yes',
+    `${yes(files.some(f => f.startsWith(path.join(WL, K.PEERS_DIR))))} ${yes(ids.includes(VM_WORK[0]))} ${yes(ids.includes(VM_WORK[1]))} ${yes(ids.includes('claimed-p'))} ${yes(ids.includes('vm-whale-p'))}`);
+  // By the hash the index keys a text by (lib/know-semantic.mjs memoryItems), in each side's store.
+  const hashesIn = (dir) => { try { return new Set(JSON.parse(fs.readFileSync(path.join(dir, 'vectors.json'), 'utf8')).hashes); } catch { return new Set(); } };
   const hashOf = (e) => Sem.sha(`${e.project}\n${e.f.text}`);
-  row('...and the index holds a vector for the personal row, the other account\'s, and none for the work row', 'yes yes no',
-    `${yes(hashes.has(hashOf(whaleP)))} ${yes(hashes.has(hashOf(garden)))} ${yes(hashes.has(hashOf(whaleW)))}`);
+  const hk = hashesIn(path.join(C1, 'know')), hw = hashesIn(path.join(C1, 'know-work'));
+  row('...each side in its own store: the personal and the other account\'s rows in know, the work row in know-work alone', 'yes yes no|yes no no',
+    `${yes(hk.has(hashOf(whaleP)))} ${yes(hk.has(hashOf(garden)))} ${yes(hk.has(hashOf(whaleW)))}|${yes(hw.has(hashOf(whaleW)))} ${yes(hw.has(hashOf(whaleP)))} ${yes(hw.has(hashOf(garden)))}`);
+  // Each side's callers, against that one process. Personal shares with work and work with personal,
+  // so by the lens alone each would read the other's row: only the side stands between them.
+  const pid8 = W.status(E1).pid;
+  K.setShareWith(PL, 'work'); K.setShareWith(WL, 'personal');
+  const WK = { fleet: WL, sock: 'cf-toolbox' };
+  const whoIds = (r) => (r.rows || []).map(x => x.id);
+  const seen8 = (rc, lf, who, id) => `${yes((rc.ids || []).includes(id) || rc.text.includes(id))} ${yes(lf.reason.includes(id))} ${yes(whoIds(who).includes(id))}`;
+  const rcW = recall(Q.whale, E1, WK), lfW = lookFirst(Q.whale, E1, WK), whoW = whoCmd(Q.whale, E1, WK);
+  const rcP = recall(Q.whale, E1), lfP = lookFirst(Q.whale, E1), whoP = whoCmd(Q.whale, E1);
+  row('work on: a work session finds its own row by meaning: the recall, the look-first check, fleet-know who', 'yes yes yes', seen8(rcW, lfW, whoW, whaleW.id));
+  row('...and no personal row, though personal shares with it', 'no no no', seen8(rcW, lfW, whoW, whaleP.id));
+  row('work on: a personal session gets no work row by meaning, though work shares with it', 'no no no', seen8(rcP, lfP, whoP, whaleW.id));
+  row('...and still finds its own', 'yes yes yes', seen8(rcP, lfP, whoP, whaleP.id));
+  const vmIn = [rcW, rcP].some(r => VM_WORK.some(id => (r.ids || []).includes(id) || r.text.includes(id))) || [lfW, lfP].some(r => VM_WORK.some(id => r.reason.includes(id))) || [whoW, whoP].some(r => VM_WORK.some(id => whoIds(r).includes(id)));
+  // The map, by meaning alone: no word of Q.scope is in any log, and each side's line is readable by
+  // the other's lens through the shares.
+  const whoWs = whoCmd(Q.scope, E1, WK), whoPs = whoCmd(Q.scope, E1);
+  // (A map holds only the reader's own profile's projects, lib/know.mjs projectsIn: the other side's
+  // line is not there to be reached. What is proved here is that each side still reaches its own.)
+  row('work on: by meaning, a work session reaches its own profile\'s map line, and a personal one its own', 'acme-api - toolbox acme-web',
+    `${names(whoWs.map)} ${names(whoWs.hints)} ${names(whoPs.map)} ${names(whoPs.hints)}`);
+  // A work row a personal session reads by WORDS, through the share: words decide, and the work
+  // row's meaning is never put to a personal session, either way. One weak word and close in
+  // meaning, it is not made evidence; two rare words and far in meaning, it is not gated away.
+  const lfS = lookFirst(Q.surge, E1), whoS = whoCmd(Q.surge, E1), rcL = recall(Q.ledger, E1);
+  row('work on: a work row a personal session reads by words is not made evidence by its meaning (look-first, who); its twin is', 'no no|yes yes',
+    `${yes(lfS.reason.includes(whaleW.id))} ${yes(whoIds(whoS).includes(whaleW.id))}|${yes(lfS.reason.includes(whaleP.id))} ${yes(whoIds(whoS).includes(whaleP.id))}`);
+  row('...nor gated out of the recall by it, beside the personal row', 'yes yes', `${yes((rcL.ids || []).includes(ledger.id))} ${yes((rcL.ids || []).includes(ledgerW.id))}`);
+  row('...neither side gets the paired machine\'s work, and both were answered by the one warm process', 'no answered answered yes',
+    `${yes(vmIn)} ${rcW.warm} ${rcP.warm} ${yes(!!pid8 && W.status(E1).pid === pid8)}`);
+  // Not named: a work session is answered as it always was, by the others' memory through its lens
+  // (here, personal's, which it shares), and no work store is made.
+  const C8 = cacheOf('c8'), E8 = envOf(C8, { CLAUDE_FLEET_SEMANTIC_PROFILES: 'personal,side' });
+  const s8 = await warmUp(E8);
+  const rcW8 = recall(Q.whale, E8, WK), lfW8 = lookFirst(Q.whale, E8, WK), whoW8 = whoCmd(Q.whale, E8, WK);
+  row('work not named: a work session gets the personal row it is shared, and no work row', 'answered yes yes yes|no no no',
+    `${rcW8.warm} ${seen8(rcW8, lfW8, whoW8, whaleP.id)}|${seen8(rcW8, lfW8, whoW8, whaleW.id)}`);
+  row('...and no work store is made', 'no', yes(fs.existsSync(path.join(C8, 'know-work'))));
+  W.stop(E8);
+  await until(() => !alive(s8.pid), 10000);
+  K.setShareWith(PL, 'work', false); K.setShareWith(WL, 'personal', false);
 
   // ══ 2: cold ═══════════════════════════════════════════════════════════════
   // Nothing listening: the caller answers by words, and starts one without waiting for it.

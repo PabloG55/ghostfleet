@@ -19,8 +19,9 @@
 //                                      print); a bare id does the same: fleet-know <id>
 //   fleet-know index                   embed every recorded event not embedded yet (the first run:
 //                                      all of them). Which profiles: ~/.config/ghostfleet/semantic.json
-//                                      {"profiles": [...]}, default personal; a work fleet is never
-//                                      indexed, whatever it says
+//                                      {"profiles": [...]}, default personal. A work profile is
+//                                      indexed only when it is named, apart, from this machine's own
+//                                      log, and searched by meaning from its own sessions alone
 //   fleet-know warm [stop]             the warm model (`know-warm` switch, lib/know-warm.mjs): is it
 //                                      running, its pid, memory and what is left to embed; `stop`
 //                                      ends it, by the pid its pid file names
@@ -240,7 +241,7 @@ switch (verb) {
       const m = await M.meaning(v, q, { at, top, progress });
       if (!m) { process.stderr.write((await import('../lib/semantic.mjs')).HOWTO + '\n'); process.exit(3); }
       noted('find.semantic', q, m.rows.length);
-      out(M.renderMeaning(m, now), { query: q, total: m.rows.length, rows: m.rows, semantic: { profiles: m.profiles, refused: m.refused, events: m.events, embedded: m.embedded, pending: m.pending },
+      out(M.renderMeaning(m, now), { query: q, total: m.rows.length, rows: m.rows, semantic: { profiles: m.profiles, apart: m.apart, events: m.events, embedded: m.embedded, pending: m.pending },
         ...(m.withheld && Object.keys(m.withheld).length ? { withheld: m.withheld } : {}), ...privNote(m.rows) });
       break;
     }
@@ -305,15 +306,17 @@ switch (verb) {
     const t0 = Date.now();
     const emb = await S.loadEmbedder({ progress: (s) => process.stderr.write(`fleet-know: ${s}\n`) });
     if (!emb) { process.stderr.write(S.HOWTO + '\n'); process.exit(3); }
-    // As the owner: every text is embedded, here and only here; what a search may show is decided
-    // when it is read (lib/know-semantic.mjs memoryItems).
+    // As the owner: every text is embedded, here and only here, each side into its own store; what
+    // a search may show is decided when it is read (lib/know-semantic.mjs memoryItems, admits).
     const v = await K.view({ sync: false, reader: K.OWNER });
     const sc = M.scope();
-    const items = M.memoryItems(v, { sc });
-    const r = await M.refresh(items, emb, { compactAt: 1, progress: (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); } });
-    const texts = new Set(items.map(x => x.h)).size, ms = Date.now() - t0, events = items.filter(x => !x.part).length;
-    out(`${sc.profiles.join(', ') || '(no profile)'}: ${events} events, ${texts} distinct texts; embedded ${r.embedded} now${r.busy ? ' (another search holds the index: try again)' : ''}, in ${(ms / 1000).toFixed(1)}s. Index: ${M.storeDir()}${sc.refused.length ? `\nnot indexed: ${sc.refused.join(', ')} — a work fleet is never indexed` : ''}`,
-      { profiles: sc.profiles, refused: sc.refused, from: sc.from, events, texts, embedded: r.embedded, pending: r.pending, busy: r.busy, ms, dir: M.storeDir() });
+    const items = M.memoryItems(v, { sc, side: M.ALL });
+    const stores = [...(sc.profiles.length ? [''] : []), ...sc.work];
+    const r = await M.refresh(items, emb, { compactAt: 1, stores, progress: (s) => { if (process.stderr.isTTY) process.stderr.write(`fleet-know: ${s}\n`); } });
+    const texts = new Set(items.map(x => `${x.store}\0${x.h}`)).size, ms = Date.now() - t0, events = items.filter(x => !x.part).length;
+    const apart = sc.work.map(w => ({ profile: w, events: items.filter(x => !x.part && x.store === w).length, dir: M.storeDir(undefined, w) }));
+    out(`${[...sc.profiles, ...sc.work].join(', ') || '(no profile)'}: ${events} events, ${texts} distinct texts; embedded ${r.embedded} now${r.busy ? ' (another search holds the index: try again)' : ''}, in ${(ms / 1000).toFixed(1)}s. Index: ${sc.profiles.length ? M.storeDir() : '(none)'}${apart.map(w => `\n${w.profile}: ${w.events} events, indexed apart in ${w.dir}; searched by meaning from its own sessions alone`).join('')}`,
+      { profiles: sc.profiles, work: apart, from: sc.from, events, texts, embedded: r.embedded, pending: r.pending, busy: r.busy, ms, dir: M.storeDir() });
     process.exit(r.busy ? 1 : 0);
   }
   case 'warm': {

@@ -35063,7 +35063,7 @@ fi
 group "search by meaning: fleet-find and fleet-know --semantic, on a stub embedder"
 if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mktemp -d "$TEST_RUNS.$$.sem.XXXXXX")" && [ -d "$SMD" ]; then
   mkdir -p "$SMD/notes/home" "$SMD/none" "$SMD/home/.claude-personal/fleet/know-peers" "$SMD/home/.claude/fleet" "$SMD/home/.claude-class/fleet" "$SMD/home/.config/ghostfleet"
-  printf '{"alquiler":"rent","rent":"rent","lease":"rent","casa":"home","flat":"home","gym":"fitness","workout":"fitness","training":"fitness"}' > "$SMD/syn.json"
+  printf '{"alquiler":"rent","rent":"rent","lease":"rent","casa":"home","flat":"home","gym":"fitness","workout":"fitness","training":"fitness","ballena":"whale","cetacean":"whale","oceano":"ocean","seawater":"ocean"}' > "$SMD/syn.json"
   sem() { env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_PROFILE \
             -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u GHOSTFLEET_SERVE_CONFIG -u CLAUDE_FLEET_SEMANTIC_PROFILES \
             HOME="$SMD/home" CLAUDE_FLEET_KNOW_MACHINE=laptop CLAUDE_FLEET_SEMANTIC_HOME="$SMD/none" \
@@ -35150,7 +35150,8 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mk
   is "a profile the switch names is not read from another until it shares with it" "0" "$(jq -r '[.rows[] | select(.id == "c1")] | length' <<< "$KX")"
   printf 'personal\n' > "$SMD/home/.claude-class/fleet/know.share"
   KW="$(sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude-personal" CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout --json)"
-  is "work, listed in the switch, is refused and said to be"           "personal,class|work" "$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.refused | join(","))"' <<< "$KW")"
+  is "work, named in the switch, is not searched from a personal session, which is told so" "personal,class|work|1" \
+     "$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.apart | join(","))"' <<< "$KW")|$(grep -c '^(not searched from here: work — ' <<< "$(sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude-personal" CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work,class "$ROOT/bin/fleet-know" --no-sync find --semantic gym workout)" || true)"
   is "...the work profile's log is not read, whatever a line claims"   "0" "$(jq -r '[.rows[] | select(.id == "w1")] | length' <<< "$KW")"
   is "...a paired machine's work fleet is not read"                    "0" "$(jq -r '[.rows[] | select(.id == "v1")] | length' <<< "$KW")"
   is "...a paired machine labelled work is not read"                   "0" "$(jq -r '[.rows[] | select(.id == "s1")] | length' <<< "$KW")"
@@ -35183,6 +35184,79 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && SMD="$(mk
   is "fleet_know's semantic mode reaches the CLI as --semantic"        'find --semantic -- gym app|find -- gym app' \
      "$(cd "$ROOT" && node --input-type=module -e 'const D = await import("./mcp/fleet-dispatch.mjs"); console.log(process.argv.slice(1).map(x => D.plan("fleet_know", JSON.parse(x)).args.slice(2).join(" ")).join("|"));' \
         '{"find":"gym app","semantic":true}' '{"find":"gym app"}' 2>&1)"
+  # ── a work machine's own memory, by meaning (docs/MEMORY.md, "Which memory") ──
+  # Off unless this machine's switch names work; then a work session searches its own profile's
+  # own log alone, and every other session still never gets a work row. No word of "ballena
+  # oceano" is in any log, so every row below came by meaning, through the side test, or not at all.
+  KWD="$SMD/home/.claude/fleet"
+  mkdir -p "$KWD/know-peers"
+  kw() { sem env CLAUDE_CONFIG_DIR="$SMD/home/.claude" "$ROOT/bin/fleet-know" --no-sync "$@"; }
+  # The rows of this block in an answer, by id; and in a find, only those that came by meaning.
+  wids() { jq -r '[.rows[] | select(.id | test("^(w1|w2|v2|v3|s2|k10)$")) | .id] | sort | join(",")' <<< "$1"; }
+  mids() { jq -r '[.rows[] | select(.match == "meaning" and (.id | test("^(w1|w2|v2|v3|s2|k10)$"))) | .id] | sort | join(",")' <<< "$1"; }
+  # Whether each store holds a vector for each text, by the key the index files a text under.
+  held() { node --input-type=module -e 'import fs from "node:fs"; import crypto from "node:crypto";
+    const [dir, ...texts] = process.argv.slice(1);
+    let hs = new Set(); try { hs = new Set(JSON.parse(fs.readFileSync(dir + "/vectors.json", "utf8")).hashes); } catch {}
+    console.log(texts.map(t => (hs.has(crypto.createHash("sha1").update(t).digest("hex").slice(0, 20)) ? "yes" : "no")).join(" "));' "$@"; }
+  TW2=$'acme-api\ncetacean seawater survey of the harbour'
+  TV2=$'acme-api\ncetacean seawater survey from the vm'
+  TV3=$'billing-svc\ncetacean seawater cached beside personal'
+  TS2=$'toolbox\ncetacean seawater on the studio'
+  TK10=$'scratch\ncetacean seawater notes from home'
+  # This machine's own work event.
+  ev w2 2000 laptop work acme-api "cetacean seawater survey of the harbour" >> "$KWD/know.jsonl"
+  # A paired machine's work fleet, cached in the work profile's own folder: the vm's work, not this machine's.
+  ev v2 2000 vm work acme-api "cetacean seawater survey from the vm" > "$KWD/know-peers/vm.jsonl"
+  # ...and cached beside personal, as v1 is; and a paired machine labelled work, as s1 is.
+  ev v3 2000 vm work billing-svc "cetacean seawater cached beside personal" >> "$KP/know-peers/vm.jsonl"
+  ev s2 2000 studio-work personal toolbox "cetacean seawater on the studio" >> "$KP/know-peers/studio-work.jsonl"
+  # The personal twin, which personal shares with work: what a work session was answered before this.
+  ev k10 10000 laptop personal scratch "cetacean seawater notes from home" >> "$KP/know.jsonl"
+  printf 'work\n' > "$KP/know.share"
+  D0="$(kw find --semantic ballena oceano --json)"
+  is "work off (the default): a work session gets today's answer, personal shared with it and no work" "k10|personal|" \
+     "$(wids "$D0")|$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.apart | join(","))"' <<< "$D0")"
+  is "...and the find fallback the same"                               "k10" "$(mids "$(kw find ballena oceano --json)")"
+  is "...and no work index is made: not by the default, not by naming work from a personal session" "no" \
+     "$([ -e "$SMD/cache/know-work" ] && echo yes || echo no)"
+  is "...and fleet-know index still names no work profile"            "0" "$(kn index --json | jq -r '.work | length')"
+  # On: the switch is this machine's config, as for any profile.
+  printf '{"profiles": ["personal", "work"]}\n' > "$SMD/home/.config/ghostfleet/semantic.json"
+  KI="$(kn index --json)"
+  is "work on: fleet-know index embeds this machine's own work events, apart" "work 1 know-work" \
+     "$(jq -r '.work[0] | "\(.profile) \(.events) \(.dir | split("/") | last)"' <<< "$KI")"
+  is "...the work row's vector is in the work store, and not in the other" "yes no" "$(held "$SMD/cache/know-work" "$TW2") $(held "$SMD/cache/know" "$TW2")"
+  is "...and a paired machine's work, cached in either folder or labelled work, is in neither" "no no no|no no no" \
+     "$(held "$SMD/cache/know-work" "$TV2" "$TV3" "$TS2")|$(held "$SMD/cache/know" "$TV2" "$TV3" "$TS2")"
+  # The work store as the index left it: what every personal search below must leave alone.
+  WSUM="$(cat "$SMD/cache/know-work/vectors.json" "$SMD/cache/know-work/vectors.f32" | cksum)"
+  W1="$(kw find --semantic ballena oceano --json)"
+  is "work on: a work session finds its own row by meaning, and only its own, though personal shares with it" "w2|work|personal" \
+     "$(wids "$W1")|$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.apart | join(","))"' <<< "$W1")"
+  KF="$(kw find ballena oceano --json)"
+  is "...and so does the find fallback, from no word match"            "0|w2" "$(jq -r '.meaning.words' <<< "$KF")|$(mids "$KF")"
+  # Work shares with personal: by words that is a share like any other, so only the side test stands
+  # between a personal session and the work row by meaning.
+  printf 'personal\n' > "$KWD/know.share"
+  is "a personal session reads the shared work row by words, as before"  "w2" "$(kn find cetacean survey harbour --json | jq -r '[.rows[] | select(.id == "w2") | .id] | join(",")')"
+  P1="$(kn find --semantic ballena oceano --json)"
+  is "...and never by meaning, with work on: --semantic"               "k10|personal|work" \
+     "$(wids "$P1")|$(jq -r '"\(.semantic.profiles | join(","))|\(.semantic.apart | join(","))"' <<< "$P1")"
+  is "...nor the find fallback"                                        "k10" "$(mids "$(kn find ballena oceano --json)")"
+  # The work store is its own: every personal search since the index, and one that compacts its own
+  # store, left it as it was...
+  PN0="$(jq -r '.hashes | length' "$SMD/cache/know/vectors.json")"
+  grep -E '"id":"(k2|k10)"' "$KP/know.jsonl" > "$SMD/kp.short" && mv "$SMD/kp.short" "$KP/know.jsonl"
+  kn find --semantic ballena oceano --json >/dev/null
+  is "personal searches, one that compacts its own store included, leave the work store as it was" "yes|2|same" \
+     "$([ "$PN0" -gt 2 ] && echo yes || echo "no: $PN0")|$(jq -r '.hashes | length' "$SMD/cache/know/vectors.json")|$([ "$(cat "$SMD/cache/know-work/vectors.json" "$SMD/cache/know-work/vectors.f32" | cksum)" = "$WSUM" ] && echo same || echo changed)"
+  # ...and its folder is the whole work index: removed, the next work query embeds its row again,
+  # and the personal index has nothing to make up.
+  rm -rf "$SMD/cache/know-work"
+  is "deleting the work folder removes the work index, and only it"    "1 w2 0" \
+     "$(kw find --semantic ballena oceano --json | jq -r '"\(.semantic.embedded) \([.rows[] | select(.id == "w2") | .id] | join(","))"') $(kn find --semantic ballena oceano --json | jq -r '.semantic.embedded')"
+  rm -f "$SMD/home/.config/ghostfleet/semantic.json"
   rm -rf "${SMD:?}"
 else
   skip "search by meaning" "node or jq missing, or mktemp failed"
@@ -35195,10 +35269,12 @@ fi
 # question is found by both callers; cold, the caller answers by words inside its budget and starts
 # one; a process that never answers holds nobody up; it leaves when idle and takes its socket; two
 # that start at once leave one; what it serves passes the reader's lens like a word match (a
-# sensitive row is a count, a sealed project, another account and the work profile are nothing);
-# and switched off, nothing starts. Its folder is inside this run's, so the warm processes it starts
-# are both registered and findable by kill_serves_in if the run is killed. Watched red: each
-# guarantee broken on purpose in a copy of the tree, one break per copy (listed in the PR).
+# sensitive row is a count, a sealed project and another account are nothing); one warm process
+# holds a work profile's vectors beside the others' when the switch names it, and each side's
+# callers get their own side's rows alone; and switched off, nothing starts. Its folder is inside
+# this run's, so the warm processes it starts are both registered and findable by kill_serves_in if
+# the run is killed. Watched red: each guarantee broken on purpose in a copy of the tree, one break
+# per copy (listed in the PR).
 group "the warm model (lib/know-warm.mjs): by meaning in a hook, cold, hung, idle, one at a time, privacy, the switch"
 if command -v node >/dev/null 2>&1; then
   WKD="$(mktemp -d "$TMUX_TMPDIR/wk.XXXXXX")"
@@ -35207,7 +35283,7 @@ if command -v node >/dev/null 2>&1; then
   wkrc=$?
   is "know-warm-check ran"            "0"   "$wkrc"
   is "...without complaining"         ""    "$(head -2 "$WKD/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WKD/out")" -ge 27 ] && echo yes || echo "no: $(wc -l < "$WKD/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WKD/out")" -ge 38 ] && echo yes || echo "no: $(wc -l < "$WKD/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$WKD/out"
