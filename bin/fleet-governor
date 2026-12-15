@@ -205,13 +205,36 @@ BUDGET_FROM=""
 # account NOW, however old it is and whether or not its session is parked; a reading
 # whose window has reset is ignored. The max of the live ones is the best lower bound
 # there is. Every record in the fleet dir counts, not just this socket's: the dir is the
-# profile's, and a profile is one account, so a sibling fleet's reading is this account's.
+# profile's, and the profile's sessions share one login, so a sibling fleet's reading is
+# this one's — EXCEPT across a project on an account of its own (lib/accounts.mjs, A PROJECT
+# ON ITS OWN ACCOUNT). A session launched on its project's store (<sock>.<slot>.account,
+# third field `project`) read that account, and a bound fleet reads only its own account's:
+# one spent account must not park the other's workers. With no project bound, the map is
+# empty and every record counts, as before.
 # Sets BUDGET_PCT and BUDGET_FROM (the session and age of the reading); leaves both
 # empty when no record carries a live figure, and the pane scrape below runs as before.
 mod_budget() {
-  local now best=""
+  local now best="" mine="" bound='{}' f _n _at via any=""
   now="$(gov_now)"
-  best="$(jq -rs --argjson now "$now" '[.[] | . as $r | .usage as $u
+  # Read with the shell's own `read`, not awk: this runs every tick, and an empty tick's
+  # process count is held to about ten (the suite measures it). With no project bound and no
+  # session launched on a project's store, nothing below starts a process, and the map
+  # stays empty: every record counts, exactly as before. Every field read here is non-empty
+  # in a file that has it (name, epoch, `project`), so tab's IFS-whitespace collapse cannot
+  # shift one.
+  [ -f "$FLEET_DIR/$SOCK.account" ] && { IFS=$'\t' read -r mine _ < "$FLEET_DIR/$SOCK.account" || true; }
+  for f in "$FLEET_DIR"/*.account; do
+    [ -f "$f" ] || continue
+    via=""; IFS=$'\t' read -r _n _at via < "$f" || true
+    [ "$via" = project ] && { any=1; break; }
+  done
+  # "<sock>.<slot>" -> account, for each session launched on a project's store. \x1f is our
+  # own wire here; awk builds the byte (BSD awk does not decode \x).
+  [ -n "$any" ] && bound="$(awk -F'\t' 'FNR==1 && $3=="project" { k=FILENAME; sub(/.*\//,"",k); sub(/\.account$/,"",k); printf "%s%c%s\n", k, 31, $1 }' \
+             "$FLEET_DIR"/*.account 2>/dev/null | jq -Rn '[inputs | split("\u001f") | select(length == 2) | {(.[0]): .[1]}] | add // {}' 2>/dev/null)"
+  [ -n "$bound" ] || bound='{}'
+  best="$(jq -rs --argjson now "$now" --argjson bound "$bound" --arg mine "$mine" '[.[] | . as $r | .usage as $u
+      | select(($bound[(($r.sock // "") + "." + ($r.slot // ""))] // "") == $mine)
       | ($u.limits.five_hour // empty) as $w
       | select(($w.pct | type) == "number")
       | select(if $w.resets then $w.resets > $now else (($u.at // 0) > $now - 600) end)

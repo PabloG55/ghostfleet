@@ -375,13 +375,49 @@ if [ "${#CONTRACT[@]}" -eq 2 ]; then
   fi
 fi
 
+# ── A PROJECT ON ITS OWN ACCOUNT (lib/accounts.mjs, fleet-project set <p> account) ─
+# <sock>.account, "<name>\t<store dir>": this process keeps its login in that store instead
+# of the profile's (CLAUDE_SECURESTORAGE_CONFIG_DIR moves the login and nothing else; the
+# config dir, settings, hooks and history stay the profile's). The store is taken exactly as
+# written there: on macOS the Keychain item is named from the directory's own string, so a
+# second spelling of the same directory is another, empty store, and the session would open
+# on a login screen. Honoured whether or not the accounts switch is on: running a project on
+# the wrong account is the costly direction, and the marker exists only because it was set.
+# The socket is the live server's, as for the context ceiling above.
+_ac_sock="${CLAUDE_FLEET_SOCK:-}"
+_t="${TMUX:-}"; case "${_t%%,*}" in */cf-*) _ac_sock="${_t%%,*}"; _ac_sock="${_ac_sock##*/}" ;; esac
+_ac_name=""; _ac_store=""
+if [ -n "$_ac_sock" ] && [ -f "$FLEET_DIR/$_ac_sock.account" ]; then
+  # Two named fields of a two-field record (tab is IFS-whitespace, but neither may be empty).
+  { IFS=$'\t' read -r _ac_name _ac_store _ < "$FLEET_DIR/$_ac_sock.account"; } 2>/dev/null
+  case "$_ac_name" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) _ac_name="" ;; esac
+  case "$_ac_store" in /*/logins/"$_ac_name") ;; *) _ac_name="" ;; esac
+fi
+if [ -n "$_ac_name" ]; then
+  export CLAUDE_SECURESTORAGE_CONFIG_DIR="$_ac_store"
+  # `project` in the third field: what this session reads, is refused and runs out of is that
+  # account's, whatever the profile is on (lib/accounts.mjs launchMarker).
+  [ -n "$slot" ] && printf '%s\t%s\tproject\n' "$_ac_name" "$(date +%s)" > "$FLEET_DIR/$_ac_sock.$slot.account" 2>/dev/null
+else
+  # Not bound: the profile's own login. A value under a fleet's logins/ came from somewhere it
+  # does not belong, a tmux server started from inside a bound session, and would put this
+  # project on another project's account.
+  case "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}" in */fleet/logins/*) unset CLAUDE_SECURESTORAGE_CONFIG_DIR ;; esac
+  # A marker this slot left from a bound run says the wrong thing about this one.
+  if [ -n "$slot" ] && [ -n "$_ac_sock" ] && [ -f "$FLEET_DIR/$_ac_sock.$slot.account" ]; then
+    { IFS=$'\t' read -r _ _ _ac_via < "$FLEET_DIR/$_ac_sock.$slot.account"; } 2>/dev/null
+    [ "${_ac_via:-}" = project ] && rm -f "$FLEET_DIR/$_ac_sock.$slot.account"
+  fi
+fi
+
 # ── WHICH LOGIN THIS PROCESS STARTS ON (fleet-accounts, experimental) ─────────
 # A profile with several saved logins moves between them (lib/accounts.mjs) without restarting
 # anything, so which login a process STARTED on credits no usage reading — the clock does. It
 # still tells the engine a session began on the login now in use, so a "Please run /login" on
 # its screen is about that login: <sock>.<slot>.account, "<name>\t<epoch>".
-# Nothing at all when the switch is off or the profile has no accounts.
-if [ -n "$slot" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -f "$FLEET_DIR/accounts.json" ] \
+# Nothing at all when the switch is off or the profile has no accounts, or when the project
+# runs on its own account (above).
+if [ -z "$_ac_name" ] && [ -n "$slot" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -f "$FLEET_DIR/accounts.json" ] \
    && grep -qsx on "${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/accounts.enabled"; then
   _acct="$(jq -r '.active // ""' "$FLEET_DIR/accounts.json" 2>/dev/null)"
   [ -n "$_acct" ] && printf '%s\t%s\n' "$_acct" "$(date +%s)" > "$FLEET_DIR/$CLAUDE_FLEET_SOCK.$slot.account" 2>/dev/null

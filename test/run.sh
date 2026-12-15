@@ -33891,6 +33891,201 @@ else
   skip "accounts: a login is who its token says" "jq or node missing"
 fi
 
+# ── a project on its own account ─────────────────────────────────────────────
+# Two accounts at once in ONE profile, chosen per project: `fleet-project set acme-web account
+# backup` runs every session of acme-web on backup's login while acme-api, in the same profile
+# and the same config dir, stays on the profile's. Only the login moves
+# (CLAUDE_SECURESTORAGE_CONFIG_DIR, an internal variable of Claude Code that moves the login
+# store and nothing else), so everything this asserts is about which LOGIN a thing is: the
+# variable a session starts with, the store its login is in, whose figures a reading is, which
+# account a failover may pick, and what `default` and an unset project leave exactly as before.
+# Fixed clock (T), fake Keychain, a profile stub for identity and a `claude` stub that logs in
+# where Claude Code would, so nothing here can reach a real login.
+# WATCHED GOING RED, one break at a time: inRotation without the own-account test (the failover
+# went to backup, whose week ends first); collectUsage without the launch marker's `project`
+# (acme-web's reading credited to the profile's main); claude-here without the export, and
+# without the unset of a leaked value; mod_budget without the binding's filter (acme-web's
+# governor read acme-api's 98%); `login` without putting .claude.json back, and without
+# dropping CLAUDE_CODE_OAUTH_TOKEN; `use` without the refusal; the tick without the release;
+# and `default` that left the marker.
+group "accounts: a project on its own account"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  OC="$(cd "$(mktemp -d "$TEST_RUNS.$$.own.XXXXXX")" && pwd -P)"; OH="$OC/home"; OW="$OH/.claude"; OF="$OW/fleet"
+  OC_TMUX="$TMUX_TMPDIR/own"; mkdir -p "$OC_TMUX" "$OH/.config/ghostfleet" "$OF" "$OC/stub" "$OC/noexp" \
+    "$OC/src/acme-api" "$OC/src/acme-web" "$OC/prof"
+  printf 'acme-api\t%s\twork\nacme-web\t%s\twork\n' "$OC/src/acme-api" "$OC/src/acme-web" > "$OH/.config/ghostfleet/projects"
+  read -r OPID OAPI < <(profile_stub "$OC/prof")
+  FL="$ROOT/test/helpers/fake-login.mjs"; T=1900000000; H=3600; OCLK=$T
+  STORE="$OF/logins/backup"
+  # `claude`: `auth login` does what Claude Code's own does, into whatever store it was handed
+  # (the login, and .claude.json naming the account it logged in); anything else prints the
+  # store the session would keep its login in.
+  cat > "$OC/stub/claude" <<'STUB'
+#!/bin/sh
+case "$*" in
+  "auth login")
+    printf 'store=%s oauth-env=%s\n' "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-none}" "${CLAUDE_CODE_OAUTH_TOKEN:-none}" >> "$OWN_LOG"
+    [ -n "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}" ] || exit 1
+    node "$OWN_FL" store "$CLAUDE_SECURESTORAGE_CONFIG_DIR" "$STUB_WHO" "$STUB_TAG" >/dev/null || exit 1
+    jq --arg w "$STUB_WHO" '.oauthAccount = {accountUuid: ("uuid-" + $w), organizationUuid: "org-1", emailAddress: ($w + "@example.com")}' \
+       "$CLAUDE_CONFIG_DIR/.claude.json" > "$CLAUDE_CONFIG_DIR/.claude.json.x" && mv "$CLAUDE_CONFIG_DIR/.claude.json.x" "$CLAUDE_CONFIG_DIR/.claude.json" ;;
+  *) printf 'store=%s\n' "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-none}" ;;
+esac
+STUB
+  chmod +x "$OC/stub/claude"
+  ox() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR \
+           -u CLAUDE_FLEET_EXPERIMENTAL_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_SECURESTORAGE_CONFIG_DIR -u CLAUDE_CODE_OAUTH_TOKEN \
+           HOME="$OH" TMUX_TMPDIR="$OC_TMUX" CLAUDE_FLEET_LOGIN_STORE=keychain FAKE_KEYCHAIN="$OC/kc" \
+           CLAUDE_FLEET_SECURITY="$ROOT/test/helpers/fake-security.mjs" CLAUDE_FLEET_ACCOUNTS_GRACE=0 \
+           CLAUDE_FLEET_PROFILE_API="$OAPI" FAKE_PROFILE_DIR="$OC/prof" OWN_LOG="$OC/login.log" OWN_FL="$FL" \
+           CLAUDE_FLEET_ACCOUNTS_CLOCK="$OCLK" PATH="$OC/stub:$ROOT/bin:$PATH" "$@" 2>&1; }
+  otmux() { TMUX_TMPDIR="$OC_TMUX" tmux -u "$@"; }
+  ost() { jq -cr "$1" "$OF/accounts.json"; }
+  oset() { jq "$@" "$OF/accounts.json" > "$OC/s.json" && mv "$OC/s.json" "$OF/accounts.json"; }
+  otick() { ox node "$ROOT/lib/accounts.mjs" tick "$1" >/dev/null; echo $?; }
+  ofp() { ox "$ROOT/bin/fleet-project" "$@"; }
+  ofa() { ox "$ROOT/bin/fleet-accounts" "$@"; }
+  # och <sock> <slot> [VAR=value…] — what claude-here hands claude: the store, or none
+  och() { local sock="$1" slot="$2"; shift 2
+          ( cd "$OC/src/${sock#cf-}" && ox env CLAUDE_FLEET_SOCK="$sock" CLAUDE_CONFIG_DIR="$OW" CLAUDE_FLEET_DIR="$OF" \
+              CLAUDE_FLEET_FRESH=1 "$@" /bin/bash "$ROOT/bin/claude-here" "$slot" ) | sed -n 's/^store=//p'; }
+  # ogov <sock> — what that fleet's governor takes as the profile's 5h figure: its mod_budget,
+  # lifted, on this fleet dir at T+60 ("<pct> <session>", or `none`). Lifted rather than run:
+  # the governor's own line depends on what it parked last, which is not the question here.
+  ogov() { ( FLEET_DIR="$OF"; SOCK="$1"; gov_now() { echo $((T + 60)); }
+             eval "$(sed -n '/^mod_budget() {/,/^}/p' "$ROOT/bin/fleet-governor")"
+             if mod_budget; then w="${BUDGET_FROM#from the mod: }"; echo "$BUDGET_PCT ${w%%,*}"; else echo none; fi ); }
+  # orec <sock> <slot> <5h pct> <id> <7d resets> — the record the mod writes for that session
+  orec() { jq -n --arg sock "$1" --arg slot "$2" --argjson p5 "$3" --arg id "$4" --argjson at "$T" \
+             --argjson r5 $((T + 3*H)) --argjson r7 "$5" \
+             '{session_id:$id, sock:$sock, slot:$slot, status:"ready", ts:$at,
+               usage:{at:$at, limits:{five_hour:{pct:$p5, resets:$r5}, seven_day:{pct:10, resets:$r7}}}}' > "$OF/$4.json"; }
+  # ord <name> <7d pct> <7d resets> — an inactive account's last reading, stored
+  ord() { oset --arg n "$1" --argjson p "$2" --argjson r "$3" --argjson at $((T - H)) '.accounts[$n].usage = {seven_day: {pct: $p, resets: $r, at: $at}}'; }
+  inbox_has() { awk -v p="$1" 'index($0, p) {n++} END {print n+0}' < <(cat "$OF"/*.inbox "$OF/accounts.log" 2>/dev/null); }
+
+  OCLK=$((T - 3*H))
+  ox "$ROOT/bin/fleet-experimental" enable accounts >/dev/null
+  ox node "$FL" set "$OW" alice A1 >/dev/null; ofa add work main   >/dev/null
+  ox node "$FL" set "$OW" bob B1   >/dev/null; ofa add work backup >/dev/null
+  ox node "$FL" set "$OW" carol C1 >/dev/null; ofa add work spare  >/dev/null
+  ofa use work main >/dev/null; oset '.pin = null'
+  OCLK=$T
+  for s in master w1; do otmux -L cf-acme-web new-session -d -s "$s" -c "$OC/src/acme-web" 'sleep 600'; done
+  otmux -L cf-acme-api new-session -d -s master -c "$OC/src/acme-api" 'sleep 600'
+  # acme-web's week ends first (T+20h): a planner that saw backup would take it.
+  orec cf-acme-api master 98 eeeeeeee-0000-4000-8000-0000000000a1 $((T + 150*H))
+  orec cf-acme-web w1 50 eeeeeeee-0000-4000-8000-0000000000b1 $((T + 20*H))
+  KEYS0="$(ost 'keys')"; LIST0="$(ofp list)"; ACCT0="$(jq -c '.oauthAccount' "$OW/.claude.json")"
+
+  # ── with nothing set, nothing changes ──────────────────────────────────────────
+  is "own: nothing set — a session gets no store of its own, and its launch marker is today's two fields" "none main 2" \
+     "$(och cf-acme-web w1) $(awk -F'\t' '{print $1, NF}' "$OF/cf-acme-web.w1.account")"
+  is "own: nothing set — a fleet's governor reads every record of the profile, a sibling fleet's 98% too" \
+     "98 master" "$(ogov cf-acme-web)"
+  is "own: nothing set — list and get show no account of the project's own" "0 default" \
+     "$(grep -c '(account ' <<< "$LIST0") $(ofp get acme-web | awk '$1 == "account" {print $2}')"
+
+  # ── set ──────────────────────────────────────────────────────────────────────
+  out="$(ofp set acme-web account main)"; rc=$?
+  is "own: the login the profile runs on cannot also be a project's — two live copies retire each other" "1 yes" \
+     "$rc $(grep -q "'main' is the login work itself runs on" <<< "$out" && echo yes || echo "no: $out")"
+  out="$(ofp set acme-web account backup)"; rc=$?
+  is "own: set kills nothing, and names the sessions still on the profile's login" "0 yes" \
+     "$rc $(grep -q "still on work's own login until restarted: master, w1" <<< "$out" && echo yes || echo "no: $out")"
+  is "own: ...the project's marker names the account and the one spelling of its store" "backup|$STORE" \
+     "$(tr '\t' '|' < "$OF/cf-acme-web.account")"
+  # Its saved slot keeps the account block and no token ("bob -"): a second copy of the tokens
+  # would be retired by the first refresh of either (DYING LOGINS).
+  is "own: ...backup's login MOVED into the store — one copy, not two — and the profile's is untouched" "at-B1|bob -|at-A1" \
+     "$(ox node "$FL" storelive "$STORE")|$(ox node "$FL" saved work "$OW" backup)|$(ox node "$FL" live "$OW" | awk '{print $2}')"
+
+  # ── which login each session starts on ─────────────────────────────────────────
+  is "own: a session of the bound project starts on the store, and its marker says so" "$STORE|backup project" \
+     "$(och cf-acme-web w1)|$(awk -F'\t' '{print $1, $3}' "$OF/cf-acme-web.w1.account")"
+  is "own: a session of the other project, same profile, starts on the profile's login" "none|main" \
+     "$(och cf-acme-api master)|$(awk -F'\t' '{print $1 $3}' "$OF/cf-acme-api.master.account")"
+  is "own: ...a store leaked in from a bound session's environment is dropped, anything else is left" "none /elsewhere" \
+     "$(och cf-acme-api master CLAUDE_SECURESTORAGE_CONFIG_DIR="$STORE") $(och cf-acme-api master CLAUDE_SECURESTORAGE_CONFIG_DIR=/elsewhere)"
+
+  # ── the budget each fleet reads ─────────────────────────────────────────────────
+  is "own: the bound fleet's governor reads its own account's figure, not the profile's 98%" \
+     "50 w1" "$(ogov cf-acme-web)"
+  is "own: ...and the profile's fleet does not read backup's" "98 master" "$(ogov cf-acme-api)"
+
+  # ── what the owner reads ──────────────────────────────────────────────────────
+  out="$(ofp list)"
+  is "own: list shows the account beside the bound project only" "1 0" \
+     "$(grep -c '^acme-web .*(account backup)$' <<< "$out") $(grep -c '^acme-api .*(account ' <<< "$out")"
+  is "own: get says it" "backup default" \
+     "$(ofp get acme-web | awk '$1 == "account" {print $2}') $(ofp get acme-api | awk '$1 == "account" {print $2}')"
+  out="$(ofa list work)"
+  # The project's name only on the detail line: the state line is also the phone's (/api/usage).
+  is "own: fleet-accounts list says it is a project's own, and which project, on the desk's detail line" "yes yes" \
+     "$(grep -qE "^ +backup .* ready, a project's own \(not the profile's\)$" <<< "$out" && echo yes || echo "no: $out") $(grep -q '^ .*used by project acme-web' <<< "$out" && echo yes || echo no)"
+
+  # ── the rotation never moves it ───────────────────────────────────────────────
+  out="$(ofa use work backup)"; rc=$?
+  is "own: the profile cannot be put on a project's account by hand" "1 yes" \
+     "$rc $(grep -q "is the account of project acme-web" <<< "$out" && echo yes || echo "no: $out")"
+  out="$(ofa remove work backup)"; rc=$?
+  is "own: ...nor can it be removed under the project" "1" "$rc"
+  # main at its 5h limit; backup's week ends first, so a planner that saw it would take it.
+  ord backup 10 $((T + 20*H)); ord spare 10 $((T + 90*H))
+  OCLK=$((T + 60))
+  is "own: at main's limit the profile fails over to spare, never to backup, whose week ends first" "0 spare" \
+     "$(otick cf-acme-api) $(ost '.active')"
+  is "own: ...backup's store and state are untouched: same login, no mark, not a word about it" "at-B1 null 0" \
+     "$(ox node "$FL" storelive "$STORE") $(ost '.accounts.backup.needs_login') $(inbox_has 'backup')"
+  is "own: ...acme-web's reading is backup's, not the profile's" "50 -" \
+     "$(ost '.accounts.backup.usage.five_hour.pct') $(ost '.accounts.main.usage.five_hour.pct // "-" | if . == 50 then "credited" else "-" end')"
+  OCLK=$((T + 120))
+  is "own: the bound fleet's tick leaves the profile alone (unmanaged: its governor's own ceiling)" "3 spare" \
+     "$(otick cf-acme-web) $(ost '.active')"
+
+  # ── its login dies, and comes back without logging the profile out ─────────────
+  ox node "$FL" storeblank "$STORE" >/dev/null
+  OCLK=$((T + 180)); otick cf-acme-api >/dev/null
+  is "own: a store Claude Code blanked is backup's NEEDS-LOGIN, with the login that leaves the profile alone" "yes yes spare" \
+     "$([ "$(ost '.accounts.backup.needs_login.why')" != null ] && echo yes || echo no) $([ "$(inbox_has 'run: fleet-accounts login work backup')" -ge 1 ] && echo yes || echo no) $(ost '.active')"
+  OCLK=$((T + 240)); ACCT1="$(jq -c '.oauthAccount' "$OW/.claude.json")"
+  out="$(ox env CLAUDE_CODE_OAUTH_TOKEN=leak STUB_WHO=bob STUB_TAG=B2 "$ROOT/bin/fleet-accounts" login work backup)"; rc=$?
+  is "own: login puts the new login in the project's store and clears the mark" "0 at-B2 null" \
+     "$rc $(ox node "$FL" storelive "$STORE") $(ost '.accounts.backup.needs_login')"
+  # The stub, like Claude Code, wrote bob into .claude.json; the profile is on carol.
+  is "own: ...the profile's own login and .claude.json are as they were" "at-C1 uuid-carol yes" \
+     "$(ox node "$FL" live "$OW" | awk '{print $2}') $(jq -r '.accountUuid' <<< "$ACCT1") $([ "$(jq -c '.oauthAccount' "$OW/.claude.json")" = "$ACCT1" ] && echo yes || echo "no: $(jq -c '.oauthAccount' "$OW/.claude.json")")"
+  is "own: ...Claude Code's browser login ran on a staging store, never with a token in its environment, and left none behind" "1 1 0" \
+     "$(grep -c "^store=$OF/logins/.staging-[0-9]* oauth-env=none$" "$OC/login.log") $(wc -l < "$OC/login.log" | tr -d ' ') $(find "$OF/logins" -maxdepth 1 -name '.staging-*' | wc -l | tr -d ' ')"
+  out="$(ox env STUB_WHO=dave STUB_TAG=D1 "$ROOT/bin/fleet-accounts" login work extra)"; rc=$?
+  is "own: login of a new account saves it beside the others; the profile does not move" "0 dave at-D1 spare at-C1" \
+     "$rc $(ox node "$FL" saved work "$OW" extra) $(ost '.active') $(ox node "$FL" live "$OW" | awk '{print $2}')"
+
+  # ── default: back to the profile's login, once nothing runs on the store ──────────
+  out="$(ofp set acme-web account default)"; rc=$?
+  is "own: default removes the marker, kills nothing, and names who is still on backup" "0 no yes" \
+     "$rc $([ -f "$OF/cf-acme-web.account" ] && echo yes || echo no) $(grep -q "still on account 'backup' until restarted: w1" <<< "$out" && echo yes || echo "no: $out")"
+  out="$(ofa use work backup)"; rc=$?
+  is "own: ...the store is held while a session still runs on it" "1 at-B2" "$rc $(ox node "$FL" storelive "$STORE")"
+  otmux -L cf-acme-web kill-session -t w1
+  OCLK=$((T + 300)); otick cf-acme-api >/dev/null
+  is "own: once none does, the tick hands the login back: the store is gone and backup's saved login is the one it held" "no bob at-B2" \
+     "$([ -d "$STORE" ] && echo yes || echo no) $(ox node "$FL" saved work "$OW" backup)"
+  is "own: ...and backup is in rotation again" "0" "$(ofa use work backup >/dev/null; echo $?)"
+  otmux -L cf-acme-web new-session -d -s w1 -c "$OC/src/acme-web" 'sleep 600'
+  is "own: default restores today's behaviour — the session starts on the profile's login with a two-field marker" "none backup 2" \
+     "$(och cf-acme-web w1) $(awk -F'\t' '{print $1, NF}' "$OF/cf-acme-web.w1.account")"
+  is "own: ...the governor reads the sibling fleet again, and list is what it was" "98 master|yes" \
+     "$(ogov cf-acme-web)|$([ "$(ofp list)" = "$LIST0" ] && echo yes || echo no)"
+  is "own: ...and accounts.json carries no key it did not have before" "$KEYS0" "$(ost 'keys')"
+
+  for s in cf-acme-web cf-acme-api; do otmux -L "$s" kill-server 2>/dev/null; done
+  kill "$OPID" 2>/dev/null
+  rm -rf "${OC:?}"
+else
+  skip "accounts: a project on its own account" "tmux, jq or node missing"
+fi
+
 # ── fleet-mod reload: onto the mod, touching only what is idle and empty ─────
 # A running Claude keeps the plugins it started with, so `fleet-mod install` reached only
 # sessions started after it. `fleet-mod reload` types /reload-plugins into the idle ones

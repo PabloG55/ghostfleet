@@ -17,6 +17,11 @@
 //   plant <profile> <cfg> <name> <who>[@<org>] <tag> [expiresAtMs]  a saved copy holding THAT login, behind
 //                                   the engine's back: the shape a write-back into the wrong
 //                                   slot left
+//   store <dir> <who>[@<org>] <tag> [expiresAtMs]  a project's own store holding that login
+//                                   (A.writeStore: the Keychain item named from <dir>, or
+//                                   <dir>/.credentials.json), registered with the profile stub
+//   storelive <dir>                 "<accessToken>" of a project's store, or nothing
+//   storeblank <dir>                what Claude Code does to that store on invalid_grant
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,4 +70,15 @@ if (cmd === 'set') {
                           scopes: ['user:inference'], subscriptionType: 'max' },
                { accountUuid: `uuid-${w}`, organizationUuid: o, emailAddress: `${w}@example.com` });
   reg(`at-${tag}`, { who: w, org: o, org_name: o });
-} else { process.stderr.write('fake-login: set|lie|forget|plant|blank|live|saved|deadsaved\n'); process.exit(2); }
+} else if (cmd === 'store') {
+  const { w, o } = split(b);
+  A.writeStore(a, { accessToken: `at-${c}`, refreshToken: `rt-${c}`, expiresAt: Number(d) || Date.now() + 8 * 3600e3,
+                    scopes: ['user:inference'], subscriptionType: 'max' });
+  reg(`at-${c}`, { who: w, org: o, org_name: o });
+} else if (cmd === 'storelive') {
+  const s = A.readStore(a);
+  console.log(s && s.oauth ? (s.oauth.accessToken || '-') : '');
+} else if (cmd === 'storeblank') {
+  const s = A.readStore(a);
+  A.writeStore(a, { ...((s && s.oauth) || {}), accessToken: '', refreshToken: '', expiresAt: 0 });
+} else { process.stderr.write('fake-login: set|lie|forget|plant|blank|live|saved|deadsaved|store|storelive|storeblank\n'); process.exit(2); }
