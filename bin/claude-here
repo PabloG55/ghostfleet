@@ -375,13 +375,88 @@ if [ "${#CONTRACT[@]}" -eq 2 ]; then
   fi
 fi
 
+# ── A PROJECT ON ITS OWN ACCOUNT (lib/accounts.mjs, fleet-project set <p> account) ─
+# <sock>.account, "<name>\t<store dir>": this process keeps its login in that store instead
+# of the profile's (CLAUDE_SECURESTORAGE_CONFIG_DIR moves the login and nothing else; the
+# config dir, settings, hooks and history stay the profile's). The store is taken exactly as
+# written there: on macOS the Keychain item is named from the directory's own string, so a
+# second spelling of the same directory is another, empty store, and the session would open
+# on a login screen. Honoured whether or not the accounts switch is on: running a project on
+# the wrong account is the costly direction, and the marker exists only because it was set.
+# The socket is the live server's, as for the context ceiling above.
+_ac_sock="${CLAUDE_FLEET_SOCK:-}"
+_t="${TMUX:-}"; case "${_t%%,*}" in */cf-*) _ac_sock="${_t%%,*}"; _ac_sock="${_ac_sock##*/}" ;; esac
+_ac_name=""; _ac_store=""
+if [ -n "$_ac_sock" ] && [ -f "$FLEET_DIR/$_ac_sock.account" ]; then
+  # Two named fields of a two-field record (tab is IFS-whitespace, but neither may be empty).
+  { IFS=$'\t' read -r _ac_name _ac_store _ < "$FLEET_DIR/$_ac_sock.account"; } 2>/dev/null
+  case "$_ac_name" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) _ac_name="" ;; esac
+  case "$_ac_store" in /*/logins/"$_ac_name") ;; *) _ac_name="" ;; esac
+fi
+# THE VARIABLE IS CLAUDE CODE'S OWN, AND UNDOCUMENTED. It was read off the 2.1.336 binary, not
+# from any documentation, and Claude Code updates itself. A release that renamed or dropped it
+# would ignore the export below and start this session on the PROFILE's login: this project's
+# work on the other account, with nothing anywhere to say so. So the claude about to run is asked
+# first whether it carries the name at all, and one that does not is refused rather than started.
+#   CACHED, because the answer costs a scan of the binary. Measured on the 410 MB 2.1.336 build
+# (macOS, file in the page cache): 0.77-0.79 s for this check when the name is there (it first
+# appears 149 MB in), a full scan of 2.9 s when it is not, and 8-9 ms for the kept answer. The key is the resolved path, size and mtime,
+# so an update (a new file, or the same path rewritten) is asked again. A file that cannot be
+# read is refused and NOT cached: a permission fixed later leaves the mtime as it was.
+#   0 it reads the variable (or there is no claude at all, and the exec below fails on no login);
+# 1 it does not, or cannot be read. Sets _ac_bin to the resolved file.
+_ac_bin=""
+_ac_reads_store() {
+  local b t st line rc v cache="$FLEET_DIR/claude-bin.reads-store"
+  b="$(command -v claude 2>/dev/null)" || return 0
+  while [ -L "$b" ]; do t="$(readlink "$b")"; case "$t" in /*) b="$t" ;; *) b="${b%/*}/$t" ;; esac; done
+  _ac_bin="$b"
+  st="$(stat -c '%s %Y' "$b" 2>/dev/null || stat -f '%z %m' "$b" 2>/dev/null)"
+  if [ -n "$st" ] && [ -f "$cache" ]; then
+    line=""; IFS= read -r line < "$cache" 2>/dev/null
+    case "$line" in "$b"$'\t'"$st"$'\t'yes) return 0 ;; "$b"$'\t'"$st"$'\t'no) return 1 ;; esac
+  fi
+  LC_ALL=C grep -q -a -F CLAUDE_SECURESTORAGE_CONFIG_DIR "$b" 2>/dev/null; rc=$?
+  case "$rc" in 0) v=yes ;; 1) v=no ;; *) return 1 ;; esac
+  [ -n "$st" ] && { printf '%s\t%s\t%s\n' "$b" "$st" "$v" > "$cache.$$" && mv -f "$cache.$$" "$cache"; } 2>/dev/null
+  [ "$v" = yes ]
+}
+if [ -n "$_ac_name" ] && ! _ac_reads_store; then
+  # Refused in one line, and FILED, because the pane takes the line with it (126: the agent
+  # never started, as for the second-pane refusal below).
+  _ac_ver="$(DISABLE_AUTOUPDATER=1 "$_ac_bin" --version 2>/dev/null)"; _ac_ver="${_ac_ver%% *}"
+  _ac_why="this project runs on account '$_ac_name', but claude ${_ac_ver:-of unknown version} ($_ac_bin) does not read CLAUDE_SECURESTORAGE_CONFIG_DIR, so it would start on the profile's login instead"
+  _ac_fix="fleet-project set -s $_ac_sock account default runs it on the profile's login knowingly"
+  echo "claude-here: refusing — $_ac_why; nothing was started ($_ac_fix)" >&2
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "${slot:-fleet}" need-you \
+    "refused: $_ac_why, so this session did not start — $_ac_fix" >> "$FLEET_DIR/$_ac_sock.inbox" 2>/dev/null
+  exit 126
+fi
+if [ -n "$_ac_name" ]; then
+  export CLAUDE_SECURESTORAGE_CONFIG_DIR="$_ac_store"
+  # `project` in the third field: what this session reads, is refused and runs out of is that
+  # account's, whatever the profile is on (lib/accounts.mjs launchMarker).
+  [ -n "$slot" ] && printf '%s\t%s\tproject\n' "$_ac_name" "$(date +%s)" > "$FLEET_DIR/$_ac_sock.$slot.account" 2>/dev/null
+else
+  # Not bound: the profile's own login. A value under a fleet's logins/ came from somewhere it
+  # does not belong, a tmux server started from inside a bound session, and would put this
+  # project on another project's account.
+  case "${CLAUDE_SECURESTORAGE_CONFIG_DIR:-}" in */fleet/logins/*) unset CLAUDE_SECURESTORAGE_CONFIG_DIR ;; esac
+  # A marker this slot left from a bound run says the wrong thing about this one.
+  if [ -n "$slot" ] && [ -n "$_ac_sock" ] && [ -f "$FLEET_DIR/$_ac_sock.$slot.account" ]; then
+    { IFS=$'\t' read -r _ _ _ac_via < "$FLEET_DIR/$_ac_sock.$slot.account"; } 2>/dev/null
+    [ "${_ac_via:-}" = project ] && rm -f "$FLEET_DIR/$_ac_sock.$slot.account"
+  fi
+fi
+
 # ── WHICH LOGIN THIS PROCESS STARTS ON (fleet-accounts, experimental) ─────────
 # A profile with several saved logins moves between them (lib/accounts.mjs) without restarting
 # anything, so which login a process STARTED on credits no usage reading — the clock does. It
 # still tells the engine a session began on the login now in use, so a "Please run /login" on
 # its screen is about that login: <sock>.<slot>.account, "<name>\t<epoch>".
-# Nothing at all when the switch is off or the profile has no accounts.
-if [ -n "$slot" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -f "$FLEET_DIR/accounts.json" ] \
+# Nothing at all when the switch is off or the profile has no accounts, or when the project
+# runs on its own account (above).
+if [ -z "$_ac_name" ] && [ -n "$slot" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -f "$FLEET_DIR/accounts.json" ] \
    && grep -qsx on "${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/accounts.enabled"; then
   _acct="$(jq -r '.active // ""' "$FLEET_DIR/accounts.json" 2>/dev/null)"
   [ -n "$_acct" ] && printf '%s\t%s\n' "$_acct" "$(date +%s)" > "$FLEET_DIR/$CLAUDE_FLEET_SOCK.$slot.account" 2>/dev/null

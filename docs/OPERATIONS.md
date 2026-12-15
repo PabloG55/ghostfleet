@@ -657,6 +657,10 @@ Each project's sessions live on their own socket under that account's config dir
 mix. Work keeps the bare `cf-<project>`; every other profile is namespaced `cf-<profile>-<project>`,
 so the same project name in two profiles can't collide.
 
+A project can also run on **another Claude account of the same profile**: same settings,
+history and fleet, only the login differs (`fleet-project set <name> account <saved-account>`).
+See [A project on its own account](#a-project-on-its-own-account).
+
 <details>
 <summary>Two ways to split, and which you want</summary>
 
@@ -744,6 +748,8 @@ fleet-accounts add work main
 # /login as the next account, then
 fleet-accounts add work backup
 fleet-accounts use work main          # put the first one back; `add` leaves the profile on the login it just saved
+# or, without logging the profile's running sessions out: a browser login into a side store
+fleet-accounts login work spare
 fleet-accounts list
 ```
 
@@ -923,6 +929,82 @@ live one.
 
 `fleet-accounts remove <profile> <name>` forgets one (not the one in use — switch first).
 Codex, opencode, agy and cursor keep their single login and are not touched.
+
+### A project on its own account
+
+Everything above moves the **whole profile**. One project can also run on another account
+**at the same time** as the rest of the profile: every session of it (the master, its workers,
+any sub-master) on that account, while the profile's other projects stay on the profile's login.
+
+```bash
+fleet-accounts login work backup              # browser login; the profile's sessions are not logged out
+fleet-project set acme-web account backup     # acme-web's sessions take it on their next start
+fleet-project list                            # acme-web ... (account backup)
+fleet-project set acme-web account default    # back to the profile's login, exactly as before
+```
+
+**Only the login differs.** Settings, hooks, skills, plugins, MCP config, folder trust, memory,
+the fleet dir, the socket and the history all stay the profile's. Each session of the project
+starts with `CLAUDE_SECURESTORAGE_CONFIG_DIR=<fleet dir>/logins/backup`, an internal variable of
+Claude Code that moves where it keeps the login and nothing else. So a conversation started
+before the switch is the same conversation after it.
+
+**It rests on a variable Claude Code does not document.** `CLAUDE_SECURESTORAGE_CONFIG_DIR` was
+read off the 2.1.336 binary, and Claude Code updates itself. A release that renamed or dropped it
+would ignore the variable and start the session on the **profile's** login, putting the project's
+work on the other account with nothing to say so. So every start of a bound project's session
+first asks whether the `claude` about to run still carries that name, and **refuses** to start one
+that does not:
+
+- one line on the pane, naming the variable and the binary's version;
+- a `need-you` row in the fleet's inbox, because the pane closes and takes the line with it;
+- nothing started, not even on the profile's login.
+
+After such an update, every new or reopened session of a bound project is refused, and sessions
+already running keep the account they started on. The way out is `fleet-project set <project>
+account default`, which runs the project on the profile's login knowingly, until ghostfleet
+follows the new spelling. The answer is kept per binary (its path, size and modification time, in
+`<fleet dir>/claude-bin.reads-store`), so only the first start after an update pays for the scan:
+under a second on the 410 MB 2.1.336 build, a few milliseconds after that. A project with no
+account of its own never runs the check.
+
+**`set` kills nothing.** It prints the project's sessions still on the other login. Each one
+takes the new account the next time it starts or is reopened, resumed by its conversation id
+(never `--continue`).
+
+**One live copy of each login.** `set` *moves* the saved login into the project's store, because
+two copies of one login retire each other at the first refresh. For the same reason:
+
+- **The profile's rotation never moves onto a project's account.** It is out of rotation while a
+  project runs on it. `list` marks it `a project's own (not the profile's)` and names the project
+  on its detail line. The phone's usage sheet gets the mark, but not the name.
+- `fleet-accounts use` and `remove` refuse it.
+- The account the profile is on now cannot be given to a project.
+- A `/login` as that account inside one of the profile's sessions is not saved. It is reported
+  once in the inbox.
+
+**Usage and limits.** A session started on the project's store is marked so
+(`<sock>.<slot>.account`, third field `project`). That mark is what makes its readings, its
+refusals and its limit that account's, whatever the profile is on. The project's governor reads
+only that account's figures, and keeps its own budget ceiling, so one account at 98% never parks
+the other's workers. A store that Claude Code blanked (a refused refresh) is that account's
+**NEEDS-LOGIN**, and the fix it names is `fleet-accounts login <profile> <name>`.
+
+**Back to `default`.** This removes the project's setting and nothing else. The store stays
+while a session still runs on it. Once none does, the next tick moves its login back into the
+saved slot, and the account rejoins the rotation.
+
+**`fleet-accounts login <profile> <name>`** is Claude Code's own `claude auth login` (the browser;
+never a token). It logs in to a staging store, so the profile's own login is neither read nor
+written, and its running sessions keep working throughout. The one thing that login changes in
+the profile is `.claude.json`'s `oauthAccount`, which is put back. That key is shared by every
+process on the config dir, and no process can keep a value of its own in it. It does not choose
+the login: the token does.
+
+The binding is followed even with the experiment switched off. Running a project on the wrong
+account costs more than running it on the right one, and the setting exists only because
+someone set it. On Linux the store is `<fleet dir>/logins/<name>/.credentials.json` (0600, in a
+0700 directory). On macOS it is the Keychain item Claude Code names after that directory.
 
 ## Where a worktree goes, and which ones you can reuse
 

@@ -4,6 +4,8 @@
 //   fleet-accounts [list] [<profile>]       accounts, which is active, 5h/7d, how old each figure is,
 //                                           and the organization each saved login answers as
 //   fleet-accounts add <profile> <name>     save the login the profile's config dir holds NOW
+//   fleet-accounts login <profile> <name>   log another account in, in the browser, WITHOUT
+//                                           touching the login the profile's sessions run on
 //   fleet-accounts remove <profile> <name>  forget a saved login
 //   fleet-accounts use <profile> <name>     switch the profile to it now, and hold it there
 //   fleet-accounts auto <profile>           end a choice by hand: the planner picks again
@@ -35,15 +37,26 @@
 // With every account spent, the profile's workers are parked until the earliest reset —
 // except in a project whose budget limit is `ignored` (the grid's settings, <sock>.governor-off):
 // its workers keep running until Claude itself refuses, and are never parked for this.
+// One project can run on an account of its own, beside the profile's, with
+// `fleet-project set <project> account <name|default>`. That account leaves the rotation
+// while the project holds it (docs/OPERATIONS.md, "A project on its own account").
 //
 // [experimental] off on a new install — enable with: fleet-experimental enable accounts
 //
-// HOW AN ACCOUNT GETS IN. ghostfleet never drives a browser login and never sees a password:
-// you log in with Claude Code's own /login, in a session of that profile, and `add` copies
-// the login the config dir now holds into the OS secret store. Do it once per account:
-//     /login as A   ->  fleet-accounts add work main
-//     /login as B   ->  fleet-accounts add work backup
-// The order you add them in only breaks ties. The governor of each of the profile's fleets
+// HOW AN ACCOUNT GETS IN. ghostfleet never sees a password. Either way the login is Claude
+// Code's own, in the browser:
+//   - `login` runs it into a side store, so the profile's own login, and every session running
+//     on it, is never touched, not even for a moment. The account is saved, not switched to:
+//         fleet-accounts login work backup
+//   - or /login in a session of that profile, then `add` copies the login the config dir now
+//     holds into the OS secret store. That replaces the profile's login for every session on
+//     it, which is what makes it the way to change the account the profile itself is on:
+//         /login as A   ->  fleet-accounts add work main
+// The order they are added in only breaks ties.
+// A PROJECT ON ITS OWN ACCOUNT: `fleet-project set acme-web account backup` runs that project's
+// sessions (master, workers and all) on `backup` while the profile's other projects stay on
+// the profile's login; settings, history and the fleet stay the profile's. The account leaves
+// the profile's rotation while a project runs on it (`list` says which). The governor of each of the profile's fleets
 // then reads the 5h and 7d figures and swaps in the login the rule above picks — what a
 // /login by hand does, and like one it restarts no session: each running Claude moves onto
 // it by itself within half a minute (lib/accounts.mjs).
@@ -83,7 +96,8 @@ async function list(only) {
       console.log(`  ${a.active ? '*' : ' '} ${a.name.padEnd(w)}  ${fmtWin(a.five_hour, '5h')} ${fmtWin(a.seven_day, '7d')} ${a.state}${a.active && a.state !== 'active' ? ' (active)' : ''}`);
       if (a.fix) console.log(`    ${a.fix}`);
       const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers, a.without.length ? `lacks ${a.without.join(', ')}` : '',
-                    a.auto ? 'saved from a /login (fleet-accounts add names it)' : ''].filter(Boolean);
+                    a.auto ? 'saved from a /login (fleet-accounts add names it)' : '',
+                    a.projects && a.projects.length ? `used by project ${a.projects.join(', ')} (fleet-project set <p> account default gives it back)` : ''].filter(Boolean);
       console.log(`      ${more.join(' · ')}`);
     }
   }
@@ -107,7 +121,20 @@ async function main() {
       console.log(`  ${p} is now running on '${a2}' (it is the login the config dir holds).`);
       if (wired) console.log(`  wired the StopFailure hook into ${cfgFor(p)}/settings.json, so a login refused mid-turn is seen`);
       if (r.st.order[0] !== a2 && r.st.order.length > 1) console.log(`  to go back to '${r.st.order[0]}' now: fleet-accounts use ${p} ${r.st.order[0]}`);
-      console.log(`  next account: ${A.loginCmd(p, '<name>')}`);
+      console.log(`  next account, without logging ${p} out: ${A.sideLoginCmd(p, '<name>')}`);
+      return;
+    }
+    case 'login': {
+      const p = prof(a1); if (!a2) die('login needs <profile> <name>', 2);
+      console.log(`${p}/${a2}: logging in with Claude Code's own browser login; ${p}'s own login and its running sessions are left alone`);
+      let r; try { r = await A.login(p, a2); } catch (e) { die(e.message); }
+      const wired = A.wireStopFailure(cfgFor(p), HOOK);
+      const projs = (r.st.own[a2] || { projects: [] }).projects;
+      const where = r.own ? (projs.length ? `project ${projs.join(', ')} takes it on each session's next start` : 'its project store holds it')
+                          : `${p} stays on '${r.st.active || '?'}'`;
+      console.log(`${p}/${a2}: ${r.readded ? 'logged in again (any NEEDS-LOGIN mark is cleared)' : 'login saved'}${r.org ? `, in ${r.org}` : ''}; ${where}`);
+      if (wired) console.log(`  wired the StopFailure hook into ${cfgFor(p)}/settings.json, so a login refused mid-turn is seen`);
+      if (!r.own) console.log(`  to run a project on it: fleet-project set <project> account ${a2}  ·  to put ${p} itself on it: fleet-accounts use ${p} ${a2}`);
       return;
     }
     case 'remove': {

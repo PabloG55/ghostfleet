@@ -10,6 +10,7 @@
 # fleet-project set <name | -s SOCK> model-<verify|ci|docs|video|build> <model|default>
 # fleet-project set <name | -s SOCK> model <model|default>
 # fleet-project set <name | -s SOCK> pair <share|hide|default>
+# fleet-project set <name | -s SOCK> account <saved-account|default>
 # fleet-project set --profile P pair <share|hide|default>
 # fleet-project get <name | -s SOCK> [--session S]
 # fleet-project pair [--json]
@@ -24,7 +25,8 @@
 #           without opening the TUI.
 #   start   boot the master of a project ALREADY in the list, by name — never a path. A lead
 #           the fleet put to sleep is refused (wake it): a start is a new conversation.
-#   list    name · profile · fleet socket · path
+#   list    name · profile · fleet socket · path, and `(account <name>)` for a project
+#           that runs on an account of its own rather than its profile's login
 #   agent   set the project's agent (the 4th column) AND move its RUNNING master onto it —
 #           at once when idle, after the current turn when not; switching back resumes the
 #           conversation that agent had (lib/agent-switch.sh). --session S switches that
@@ -154,7 +156,11 @@ case "$cmd" in
         case "$n" in ''|\#*) continue ;; esac
         [ -n "$p" ] || continue
         prof="${prof:-work}"
-        printf '%-18s %-10s %-10s %-26s %s\n' "$n" "$prof" "${agent:-claude}" "$(sock_for "$n" "$prof")" "${p/#\~/$HOME}"
+        s="$(sock_for "$n" "$prof")"; acct=""
+        # A project on an account of its own (`set <p> account <name>`): the first field of its
+        # marker, "<name>\t<store dir>". Read with awk, not `IFS=$'\t' read`, for the reason above.
+        [ -f "$(profile_dir "$prof")/fleet/$s.account" ] && acct="$(awk -F'\t' 'NR==1{print $1}' "$(profile_dir "$prof")/fleet/$s.account" 2>/dev/null)"
+        printf '%-18s %-10s %-10s %-26s %s%s\n' "$n" "$prof" "${agent:-claude}" "$s" "${p/#\~/$HOME}" "${acct:+  (account $acct)}"
       #   OFS IS BUILT FROM A BYTE, NOT WRITTEN AS AN ESCAPE. `awk -v OFS='\x1f'` is a
       # gawk-ism: BSD awk (which is /usr/bin/awk on macOS, where this is developed) does
       # not decode \x, so OFS became the literal text and `IFS=$'\x1f' read` — bash DOES
@@ -474,6 +480,8 @@ case "$cmd" in
         context-window "$(context_window_label "$cw")" "$cwsrc"
       printf '%-15s %s\n' know "$(know_label)"
       printf '%-15s %s\n' pair "$(pair_label)"
+      IFS=$'\x1f' read -r an ad < <(node "$BIN_DIR/../lib/accounts.mjs" project-get "$SOCK" 2>/dev/null | tr '\t' '\037')
+      printf '%-15s %-4s  (%s)\n' account "${an:-?}" "${ad:-could not read it}"
       m="$(session_model_project "$DIR" "$SOCK")"
       printf '%-15s %-4s  (%s)\n' model "${m:--}" \
         "$([ -n "$m" ] && echo "what its sessions start on, master excepted; a pin or --model wins" || echo 'unset: sessions start on the profile default')"
@@ -511,6 +519,19 @@ case "$cmd" in
       esac
       echo "fleet-project: '$NAME' to a paired machine: $(pair_label) — from its next request"
       exit 0
+    fi
+    # THE ACCOUNT THE PROJECT RUNS ON (lib/accounts.mjs, A PROJECT ON ITS OWN ACCOUNT): the
+    # login every session of the project starts with, master and workers alike. Only the login
+    # differs; the profile's settings, history and fleet stay. Project-wide: a worker on another
+    # account than its master would be refused, limited and billed apart from the fleet it is
+    # in. Kills nothing: each session takes it the next time it starts or is reopened, resumed
+    # by its conversation id, and this prints the ones still on the other login.
+    if [ "$B" = account ]; then
+      [ -z "$SESS" ] || { echo "fleet-project: account is set for the whole project, not --session" >&2; exit 1; }
+      [ -n "$V" ] || { echo "fleet-project: account takes a saved account's name (fleet-accounts list) or default" >&2; exit 1; }
+      out="$(node "$BIN_DIR/../lib/accounts.mjs" project-set "$SOCK" "$V" 2>&1)"; rc=$?
+      if [ "$rc" = 0 ]; then printf 'fleet-project: %s\n' "$out"; else printf 'fleet-project: %s\n' "$out" >&2; fi
+      exit "$rc"
     fi
     # THE MEMORY'S PRIVACY (docs/MEMORY.md): one value in <sock>.know, beside the fleet's other
     # markers, read by every writer of the memory as it writes — so it applies from the next
@@ -607,7 +628,7 @@ case "$cmd" in
       exit 0 ;;
     esac
     case " $BOUNDARY_SETTINGS " in *" $B "*) ;; *)
-      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
+      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
     mkdir -p "$DIR" 2>/dev/null
     if [ -n "$SESS" ]; then
       m="$DIR/$SOCK.$SESS.$B"
@@ -663,6 +684,7 @@ case "$cmd" in
     echo "  fleet-project set <name|-s sock> model <model|default>" >&2
     echo "  fleet-project set <name|-s sock> know <include|private|sealed|exclude|default>" >&2
     echo "  fleet-project set <name|-s sock> pair <share|hide|default>" >&2
+    echo "  fleet-project set <name|-s sock> account <saved-account|default>" >&2
     echo "  fleet-project set --profile <p> pair <share|hide|default>" >&2
     echo "  fleet-project pair [--json]" >&2
     echo "  fleet-project get <name|-s sock> [--session S]" >&2
