@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <text> <how-to-read-it>
+#
+# AN ANSWER, DELIVERED TO THE SESSION THAT ASKED FOR IT (fleet-send --reply-to), when it did not
+# reach them directly. Two things, as they always were:
+#   - an inbox row, `<epoch>\t<from>\t<event>\t<text>`, in the ASKER's fleet dir — under another
+#     profile that is another directory, which is why the dir travels with the address — that
+#     fleet-inbox shows as ANSWERED (or ASKS, for a block mid-request);
+#   - a wake: the same text pasted into the asker as `[fleet] <from> <event> your request: …`,
+#     only when its composer is empty (lib/input-state.sh), debounced per asker, and sent to an
+#     asker that fell asleep waiting so that it wakes for it.
+#
+# TWO CALLERS, ONE DELIVERY. hooks/fleet-event.sh runs this at the answering session's Stop, for
+# an asker on this machine. fleet-serve runs it for an answer that came back from the PAIRED
+# machine with a reply ticket this machine issued (POST /api/pair/reply, lib/reply-tickets.mjs),
+# so the asker reads an answer from another machine exactly as it reads one from next door: the
+# same row, the same line, the same guards. Only <how-to-read-it> differs, because the full reply
+# lives where the answering session lives.
+#   <text> arrives already cut to the relay's excerpt (220 characters) and on one line: the
+# caller is where the answer was read, and a tab here would shift the columns of a row nothing
+# else validates. It is flattened again anyway.
+#
+# Exits 0 once the row is written; the wake is detached and never holds the caller up.
+set -uo pipefail
+[ $# -eq 7 ] || { echo "usage: fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <text> <how-to-read-it>" >&2; exit 2; }
+r_sock="$1"; r_sess="$2"; r_dir="$3"; r_from="$4"; r_ev="$5"; r_txt="$6"; r_how="$7"
+# Every field is checked here, not trusted: the address came out of a file or across a network.
+case "$r_sock$r_sess" in ''|*[!A-Za-z0-9._~-]*) echo "fleet-relay-answer: '$r_sock/$r_sess' is not a session address" >&2; exit 2 ;; esac
+case "$r_dir" in /*) [ -d "$r_dir" ] || { echo "fleet-relay-answer: no fleet dir '$r_dir'" >&2; exit 2; } ;;
+                 *) echo "fleet-relay-answer: the fleet dir must be absolute" >&2; exit 2 ;; esac
+case "$r_ev" in answered|asks) ;; *) echo "fleet-relay-answer: '$r_ev' is not answered or asks" >&2; exit 2 ;; esac
+r_from="$(printf '%s' "$r_from" | tr '\t\r\n' '   ')"
+r_txt="$(printf '%s' "$r_txt" | tr '\t\r\n' '   ')"
+[ -n "$r_from" ] || r_from="-"
+now="$(date +%s)"
+
+printf '%s\t%s\t%s\t%s\n' "$now" "$r_from" "$r_ev" "$r_txt" >> "$r_dir/$r_sock.inbox" 2>/dev/null || true
+
+# The composer guard, the one every wake uses.
+_s="${BASH_SOURCE[0]}"
+while [ -L "$_s" ]; do
+  _t="$(readlink "$_s")"
+  case "$_t" in /*) _s="$_t" ;; *) _s="$(dirname "$_s")/$_t" ;; esac
+done
+_lib="$(cd "$(dirname "$_s")/../lib" 2>/dev/null && pwd)"
+CF_UNDIM="$_lib/undim.awk"; export CF_UNDIM
+if [ -r "$_lib/input-state.sh" ]; then
+  . "$_lib/input-state.sh"
+else
+  _input_empty() { return 1; }                 # no guard, no paste: the row above still lands
+fi
+
+# Debounced per ASKER, not per fleet like the master nudge: a shared stamp would let either wake
+# swallow the other's, and this one must not be droppable.
+r_stamp="$r_dir/$r_sock.$r_sess.relay.stamp"
+r_last="$(cat "$r_stamp" 2>/dev/null || echo 0)"; case "$r_last" in ''|*[!0-9]*) r_last=0 ;; esac
+r_win="${CLAUDE_FLEET_NOTIFY_DEBOUNCE:-30}"; case "$r_win" in ''|*[!0-9]*) r_win=30 ;; esac
+r_line="[fleet] $r_from $r_ev your request: $r_txt
+$r_how"
+if tmux -L "$r_sock" has-session -t "=$r_sess" 2>/dev/null \
+   && [ "$(( now - r_last ))" -ge "$r_win" ] && _input_empty "$r_sock" "$r_sess"; then
+  printf '%s\n' "$now" > "$r_stamp" 2>/dev/null
+  # No --reply-to on this one: an answer that asked for an answer is a loop.
+  ( fleet-send -s "$r_sock" "$r_sess" "$r_line" >/dev/null 2>&1 & )
+# AN ASKER THAT FELL ASLEEP WAITING is woken for its answer, as every other delivery wakes first
+# (bin/fleet-send): it was idle at its prompt for a day, which is exactly how a lead that sent a
+# question and went quiet looks. Only the inbox row reached it before, and nothing reads an
+# asleep session's inbox. Its box is not read here — it has no pane; whatever was typed in it is
+# saved and comes back on the wake. Nobody reads this output, so the send says it with
+# SEND_REPORT: a wake that fails keeps the line as a stranded prompt and files the reason with
+# the asker's lead.
+elif [ -f "$r_dir/$r_sock.$r_sess.asleep" ] && [ "$(( now - r_last ))" -ge "$r_win" ]; then
+  printf '%s\n' "$now" > "$r_stamp" 2>/dev/null
+  ( CLAUDE_FLEET_DIR="$r_dir" CLAUDE_FLEET_SEND_REPORT="an answer relayed from $r_from" \
+      fleet-send -s "$r_sock" "$r_sess" "$r_line" >/dev/null 2>&1 & )
+fi
+exit 0

@@ -799,6 +799,12 @@ if [ -n "$REPLY_TO" ]; then
   fi
   [ -n "$rdir" ] || rdir="$CALLER_FLEET_DIR"    # ...then same-profile, which it usually is
 fi
+# AN ASKER ON THE PAIRED MACHINE: `paired/<ticket>`, given by fleet-serve for a session there that
+# asked with reply_to (lib/reply-tickets.mjs), with --reply-dir naming this fleet's dir, where the
+# daemon wrote what the answer needs to find its way back. The ticket is a one-use credential, so
+# it is said nowhere a person or a pane would read it: RWHO is what every line below prints.
+RWHO="${RSOCK:+$RSOCK/$RSESS}"
+[ "$RSOCK" = paired ] && RWHO="the session that asked, on the paired machine"
 
 # Appends this prompt (the caller's words, before any preamble: the delivery adds that)
 # to the queue, under the lock the caller holds; sets _n to its place.
@@ -947,7 +953,7 @@ _say_queued() {                        # $1 = the reason from _hold_why
   else
     echo "fleet-send: → $SESSION (queued #$_n — it is mid-turn; $1)"
   fi
-  [ -n "${RSESS:-}" ] && echo "fleet-send: the answer to it comes back to $RSOCK/$RSESS when that queued turn ends"
+  [ -n "${RSESS:-}" ] && echo "fleet-send: the answer to it comes back to $RWHO when that queued turn ends"
   return 0
 }
 
@@ -1041,7 +1047,7 @@ if [ -n "$RSESS" ]; then
   # wrong warning would send a caller to poll an inbox when a message was already coming.
   XPROF=0
   _ourcfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-  _askcfg="$(tmux -u -L "$RSOCK" show-environment -t "$RSESS" CLAUDE_CONFIG_DIR 2>/dev/null)"
+  _askcfg=""; [ "$RSOCK" = paired ] || _askcfg="$(tmux -u -L "$RSOCK" show-environment -t "$RSESS" CLAUDE_CONFIG_DIR 2>/dev/null)"
   _askcfg="${_askcfg#CLAUDE_CONFIG_DIR=}"
   case "$_askcfg" in /*) [ "$_askcfg" = "$_ourcfg" ] || XPROF=1 ;; esac
   mkdir -p "$FLEET_DIR" 2>/dev/null
@@ -1109,6 +1115,16 @@ if [ -n "$RSESS" ]; then
     # starts with [fleet], which is the prefix Jarvis's ledger drops as machine traffic —
     # so the owner's yes, typed on his phone, would never be recorded as his.
     :
+  elif [ "$RSOCK" = paired ]; then
+    # AN AGENT ON THE OTHER MACHINE. SendMessage reaches one machine's peer registry, so it is told
+    # what a cross-profile asker's target is told: ending the turn is the only path. And once: the
+    # ticket is spent on delivery, so the FINAL message of this turn is the answer it gets.
+    MSG="[fleet] This request comes from an agent on the PAIRED machine, not a human, and it is
+waiting on the answer. SendMessage cannot reach another machine — do not spend a call on it.
+End your turn with the full answer as your final message: that is relayed back to it, once,
+and is the only path. Self-contained: it doesn't share your context.
+
+$MSG"
   elif { [ -z "$_a" ] || [ "$_a" = claude ]; } && [ "$XPROF" = 0 ]; then
     MSG="[fleet] This request comes from another agent ($RPEER), not a human, and it is
 waiting on the answer. Answer it BOTH ways, in this order:
@@ -1613,6 +1629,8 @@ fi   # the paste
 # server turns any nonzero into an error string).
 if [ -n "$RSESS" ] && [ "$RSOCK" = telegram ]; then
   echo "fleet-send: its answer goes back to Telegram when the turn ends"
+elif [ -n "$RSESS" ] && [ "$RSOCK" = paired ]; then
+  echo "fleet-send: its answer goes back to $RWHO when the turn ends, once"
 elif [ -n "$RSESS" ]; then
   if [ -z "$_a" ] || [ "$_a" = claude ]; then
     # Name BOTH paths: the caller is about to wait, and "watch your inbox" alone would be

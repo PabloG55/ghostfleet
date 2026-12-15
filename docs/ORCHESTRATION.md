@@ -471,7 +471,7 @@ that worked before pairing means exactly what it did.
 | `fleet_projects` | one merged list, a `MACHINE` column, the other machine's rows as `<name>@<machine>` | no |
 | `fleet_list`, `fleet_read` | that machine's fleet and conversations | no |
 | `fleet_inbox` | that machine's new items, **read without marking them seen**, so its own lead still gets them | no |
-| `fleet_send`, `fleet_interrupt` | to a session there | yes |
+| `fleet_send`, `fleet_interrupt` | to a session there; with `reply_to`, its answer comes back to the session that asked | yes |
 | `fleet_spawn` | a new worker in a project that machine registers and shares, in a new worktree of its own checkout | yes |
 
 A worked example. A lead in `acme-api` on the laptop needs the `toolbox` fleet on the vm:
@@ -506,11 +506,34 @@ connected app's sign-in switch on the vm, with a passkey touched for it on the l
 **What does not cross, by name.** Every other tool given an address is refused before anything is
 signed, and the other machine refuses it again if something else asks: stopping, renaming,
 pausing, waking, the queue, answering a dialog, adding a project, choosing a folder (`reuse`), and
-anything that needs a passkey. A send's `reply_to` does not cross either: a reply is relayed on one
-fleet's socket on one machine, so read the answer with `fleet_read` on the same address. The
+anything that needs a passkey. The
 `fleet-*` shell commands stay on this machine. A project the other machine keeps from paired
 machines (`fleet-project set <name> pair hide` there) does not exist for these tools: it is not in
 the list, and a read, send or spawn aimed at it gets the answer a project it never had gets.
+
+**An answer comes back by ticket.** `fleet_send` with `reply_to: true` to an address on the other
+machine gets its answer back into the session that asked, the way a local one does: an `ANSWERED`
+row in that session's `fleet_inbox` from `toolbox@vm/search-index`, and a line in the session saying
+where the whole reply is. What crosses is not the asker's address. This machine keeps a one-use
+ticket (in `reply-tickets/` beside `serve.json`, 0600, a day to live) holding the asking session,
+the address it asked and the pairing it asked over, and the ask carries only the ticket's id; the
+vm notes beside it the session the ask's signature named. The target is told that `SendMessage`
+cannot reach another machine, so its final message is the answer. When that turn ends, the vm's
+Stop hook hands the message to `fleet-paired-reply.mjs` and returns; that signs it back over the
+same pairing to `/api/pair/reply`, and this machine delivers it only if the ticket is one it issued,
+for an ask to that machine, naming the session that asked, unused and unexpired, burning it as it
+does. So a second delivery, a ticket it never issued and a reply naming any other session are each
+refused and reach no one. A late one is refused too, and the asker's inbox gets a row saying an
+answer came back after its ticket expired, and where to read it. The text is cut where a local
+relay cuts it (one line, 220 characters), on both sides; the whole reply stays on the vm, readable
+with `fleet_read` on the address. Delivering is not an act and needs no `--agents` switch: all a
+ticket can do is put one answer in front of the one session that asked for it. If this machine is
+down when the turn ends, the vm tries again with backoff for ten minutes
+(`CLAUDE_FLEET_PAIRED_REPLY_WINDOW`, in seconds) and then gives up quietly; the answer is still
+there to read. Both audit logs carry it by its ticket and never its text: the vm that it was
+`delivered`, `refused` or `gave up`, this machine that it was `delivered` or `refused`, and why. A
+vm whose `fleet-serve` predates this refuses `reply_to` by name, and the error says to update it
+there.
 
 **Who did it, on the record twice.** Every call goes over the pairing's signed hop, never SSH, and
 carries the calling session (`agent:cf-acme-api/master`) inside the signature. Both machines write
