@@ -276,14 +276,46 @@ to meaning the same way the CLI does.
 - Or set `CLAUDE_FLEET_SEMANTIC_PROFILES=personal,class`, which overrides the file.
 - With neither set, only the personal profile is searched.
 
-A **work** fleet is never indexed, whatever the switch says. Work events can arrive three ways, so
-three checks keep them out:
-- The work profile's log is never opened.
-- An event whose own profile is work is dropped. This one matters because a paired machine's work
-  fleet is cached inside the personal profile's folder.
+**A work machine's own work** is searched by meaning only when that machine's switch names it:
+`{"profiles": ["personal", "work"]}`, or `CLAUDE_FLEET_SEMANTIC_PROFILES=personal,work`. The work
+profile is the one in `~/.claude`. Each machine opts in for itself, and nothing changes by default.
+When the switch does not name work, a work session is answered as it always was: from the other
+profiles, through its lens. No work index is made.
+
+Why it is safe to turn on:
+- **A work machine's own memory never leaves it.** The model runs here, and the vectors are made and
+  kept here. Only this machine's own work log is read.
+- **A personal lead still never sees work.** What a session gets by meaning is decided by its side,
+  not by the share.
+
+**The boundary holds both ways.** With work on there are two sides, and each row found by meaning is
+tested against the caller's side before its lens:
+- A work session searches its own profile alone. It gets no personal row by meaning, even one that
+  personal shares with it.
+- A session of any other profile never gets a work row by meaning, even when work shares with it.
+  The answer says that work was not searched from here.
+- Words keep their own rules. A share still shows plain rows by words, and personal and the other
+  profiles mix by meaning as they always did.
+
+**Only this machine's own work.** Work events can arrive three ways, and each way has its own check:
+- A paired machine's work fleet is never read. Its cache can sit inside the personal profile's
+  folder or inside the work profile's own, so the work folder is opened for its own log and
+  nothing else.
+- An event whose profile is work is kept only from that log, and dropped wherever else it is
+  found. A line in the work log that claims another profile is dropped too.
 - A paired machine whose label says work is never read.
 
-Naming `work` in the switch is refused, and the answer says so.
+**Apart.** The work vectors live in their own folder, `know-work`, beside `know` in
+`~/.cache/ghostfleet/semantic`.
+- A search from another profile opens only `know`. Its scan and its compaction never touch the work
+  vectors, and a work search never opens `know`.
+- Deleting `know-work` removes the whole work index. The next work search embeds it again.
+- The first `fleet-know index` after the switch names work embeds the work events already recorded.
+  It works at the usual caps: three threads at most, and the warm process's idle embedding waits
+  for a quiet machine. The fallback still embeds at most 256 texts a query.
+
+**Privacy modes are unchanged inside work.** `[private]` stays private, a sealed project stays
+sealed, and the project lens still decides what one work session sees of another's project.
 
 **Never read.** `fleet-find` refuses `.mail-work-digest.json` and `.chat-work-digest.json` by name,
 whatever folder it is given. It checks both the file's own name and the name of the file a link
@@ -308,8 +340,9 @@ fleet-know warm stop                   # stop it now
 
 **What runs.** One process per machine and user, `node lib/know-warm-daemon.mjs
 ~/.cache/ghostfleet/semantic/warm`.
-- It holds the model and the vectors of every in-scope event. It uses the same store as `fleet-know
-  index`, keyed by the hash of each text.
+- It holds the model and the vectors of every in-scope event. It uses the same stores as
+  `fleet-know index`, keyed by the hash of each text: `know`, and `know-work` when the switch names
+  work.
 - It listens on a unix socket, `warm/sock` in that folder. The folder is `0700` and the socket
   `0600`. It never opens a TCP port.
 - One at a time. Its lock (`warm/lock`) is created exclusively. A dead holder's lock is taken over,
@@ -317,8 +350,9 @@ fleet-know warm stop                   # stop it now
 - It answers with scores only. For each question it returns the nearest events' ids, their
   scores, and where each line is in its log. **It never decides what is shown.** The caller reads
   each line itself and puts it through its own lens, the same one a word match goes through.
-- The work profile is never indexed or read, whatever the scope says. The three checks above apply
-  here too.
+- It holds a work profile's vectors only when the switch names work, in that profile's own store,
+  and the same three checks apply. One process serves both sides in one answer. The caller drops
+  every row that is not on its own side, and only then applies its lens.
 - Of the caller's environment it keeps only where things live: `HOME`, `PATH`, `TMPDIR`, the XDG
   folders, the locale, the switch folder, and the semantic and warm variables. It never inherits
   the session that started it: no `CLAUDE_FLEET_DIR`, no `CLAUDE_CONFIG_DIR`, no `CLAUDECODE`, no
@@ -418,11 +452,13 @@ ranking, as it does to a word match:
 - a sealed project gives nothing, not even a count;
 - another profile gives nothing unless it shares with this one;
 - a lead on another vendor's agent gets no sensitive text and no count;
-- the work profile is never indexed or read.
+- a work row reaches only a work session, and a work session gets only work rows (see "A work
+  machine's own work", above).
 
 The suite proves each of these on a stub embedder (`test/helpers/know-warm-check.mjs`). Each
 proof stands beside its opposite: a warm process answering, then none; one that never answers; one
-that goes idle; two starting at once; the switch on, then off.
+that goes idle; two starting at once; the switch on, then off; and one warm process holding both
+sides, asked from each side.
 
 ## Who said it
 
