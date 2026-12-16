@@ -1688,18 +1688,27 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // mid-word ("...Today service e"). Nothing in the DOM reports it (an input's scrollWidth ignores
       // its placeholder), so each hint is measured in the field's own computed font against the box's
       // inner width, at the two narrowest phone widths, in both languages. The strings are the
-      // catalogs', set on the real fields for the measurement and put back.
-      const hints = [['.ghost-pane-basics .ghost-about', 'ghosts.form.aboutPh'], ['.ghost-pane-guard input:not([type])', 'ghosts.rule.ph']];
+      // catalogs', measured against the box AS THAT LANGUAGE DRAWS IT: the rule field shares its line
+      // with an Add button, and Spanish's label is wider, so its box is narrower. Measured in the page's
+      // English alone, the old Spanish rule hint (218px) read as fitting a 219px box that is 193px in
+      // Spanish. The label is swapped on the real button for the reading and put back.
+      const hints = [['.ghost-pane-basics .ghost-about', 'ghosts.form.aboutPh', null], ['.ghost-pane-guard input[placeholder]', 'ghosts.rule.ph', 'ghosts.rule.add']];
       const fit = async (w) => {
         await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 844, deviceScaleFactor: 2, mobile: true });
         await sleep(300);
-        return browser.evaluate((specs) => specs.map(([sel, ...words]) => {
+        return browser.evaluate((specs) => specs.map(([sel, en, es, btnEn, btnEs]) => {
           const i = document.querySelector(sel); if (!i) return null;
+          const btn = btnEn ? i.parentElement.querySelector('button') : null, was = btn?.innerHTML;
           const cs = getComputedStyle(i), c = document.createElement('canvas').getContext('2d');
           c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-          const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-          return words.map(x => c.measureText(x).width <= room);
-        }), hints.map(([sel, k]) => [sel, en[k], es[k]]));
+          const out = [[en, btnEn], [es, btnEs]].map(([x, label]) => {
+            if (btn) btn.textContent = label;
+            const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            return c.measureText(x).width <= room;
+          });
+          if (btn) btn.innerHTML = was;
+          return out;
+        }), hints.map(([sel, k, b]) => [sel, en[k], es[k], b && en[b], b && es[b]]));
       };
       const cut = [];
       for (const w of [390, 360]) cut.push(...(await fit(w)).map((r, n) => (r ? r.map((ok, l) => (ok ? null : `${w} ${['en', 'es'][l]} ${hints[n][1]}`)).filter(Boolean) : [`${w} ${hints[n][1]} field missing`])).flat());
