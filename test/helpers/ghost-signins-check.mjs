@@ -246,6 +246,16 @@ try {
   is('signin-save refuses a seed that is not one, and saves nothing (not even the password beside it)', [400, false, true],
      [(await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', otp: { method: 'totp' } }, values: { password: V.pw, seed: 'not-a-seed' } })).status,
       cli(['list'], { CLAUDE_FLEET_DIR: FLEET }).stdout.includes('SIGNIN_'), namesBefore === cli(['list'], { CLAUDE_FLEET_DIR: FLEET }).stdout]);
+  // A code's sender is compared whole (lib/otp-code.mjs), so one that could only have matched as a
+  // part is refused where the owner can fix it, not met later as a wait that ran out.
+  const mailFrom = (from) => post('signin-save', { slug: HERON, signin: { label: 'Mail portal', origin: 'https://mail.example.com',
+    password: { source: '1password', item: OP_REF }, otp: { method: 'email', imap: { host: 'imap.example.com', port: 993, user: 'heron', password: { source: '1password', item: OP_REF } }, from } } });
+  const textFrom = (from) => post('signin-save', { slug: HERON, signin: { label: 'Text portal', origin: 'https://text.example.com',
+    password: { source: '1password', item: OP_REF }, otp: { method: 'sms', from } } });
+  const bad = await Promise.all([mailFrom('example.com'), mailFrom('Portal'), textFrom('+1 555 *')]);
+  is('signin-save refuses a code sender that could only match as a part: a bare domain or a name for an email, a pattern for a text',
+     [[400, true], [400, true], [400, true]],
+     bad.map(r => [r.status, /whole address|not a pattern/.test(r.json?.text || r.text || '')]));
   const fromGhost = await post('signin-save', { slug: HERON, by: by(HERON), signin: { label: 'Portal', origin: 'https://portal.example.com' }, values: { password: V.pw } });
   is('signin-save from a ghost is refused', 403, fromGhost.status);
 

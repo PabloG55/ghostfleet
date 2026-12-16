@@ -38,6 +38,22 @@ const roots = path.join(tmp, 'roots.pem');
 fs.writeFileSync(roots, [ca.ca, misnamed.ca, nodeMade.ca].map(f => fs.readFileSync(f, 'utf8')).join(''));
 process.env.GHOSTFLEET_IMAP_CA = roots;
 const I = await import(pathToFileURL(path.join(ROOT, 'lib', 'otp-imap.mjs')).href);
+const OC = await import(pathToFileURL(path.join(ROOT, 'lib', 'otp-code.mjs')).href);
+
+// ── who an emailed code is from: the whole address, or a glob anchored to the whole of it ──────
+// 'no-reply@bank.example' is a substring of 'no-reply@bank.example.evil.net', and a substring match
+// handed that sender a sign-in's code; a glob tried against the whole header let a display name
+// carry an address past it.
+is('an email sender matches the whole address: never a longer one that contains it, nor a part of one',
+   [true, true, false, false, false],
+   [OC.senderMatches('"Bank" <no-reply@bank.example>', 'no-reply@bank.example'), OC.senderMatches('NO-REPLY@Bank.Example', 'no-reply@bank.example'),
+    OC.senderMatches('no-reply@bank.example.evil.net', 'no-reply@bank.example'), OC.senderMatches('"Bank" <no-reply@bank.example.evil.net>', 'no-reply@bank.example'),
+    OC.senderMatches('no-reply@bank.example', 'bank.example')]);
+is('an email sender glob is anchored to the whole address, and never tried against a display name',
+   [true, true, false, false, false],
+   [OC.senderMatches('"Bank" <alerts@bank.example>', '*@bank.example'), OC.senderMatches('no-reply@mail.bank.example', 'no-reply@*.bank.example'),
+    OC.senderMatches('alerts@bank.example.evil.net', '*@bank.example'), OC.senderMatches('"alerts@bank.example" <x@evil.net>', '*@bank.example'),
+    OC.senderMatches('"no-reply@bank.example" <x@evil.net>', '*bank.example*')]);
 
 const plain = (body, more = {}) => ({ type: 'text/plain', encoding: 'quoted-printable', body, ...more });
 const at = Date.now();

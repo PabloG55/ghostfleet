@@ -46,6 +46,7 @@ process.env.GHOSTFLEET_MESSAGES_DB = DB;
 process.env.GHOSTFLEET_CONNECT_DIR = path.join(T, 'connect-here');
 const S = await import(pathToFileURL(path.join(ROOT, 'lib', 'otp-sms.mjs')).href);
 const C = await import(pathToFileURL(path.join(ROOT, 'lib', 'connect-auth.mjs')).href);
+const C2 = await import(pathToFileURL(path.join(ROOT, 'lib', 'otp-code.mjs')).href);
 
 const SENDER = '+15550100', OTHER = '+15550199';
 // Eight digits: the sweeps at the end look for each in audit rows full of 13-digit timestamps.
@@ -80,14 +81,71 @@ process.on('unhandledRejection', (e) => { is('the SMS check ran to the end', 'no
   t += 61 * 1000; box.add({ text: `Your code is 222222`, from: OTHER });                   // another sender
   t += 1000; box.add({ text: `Your code is ${CODES.plain}` });                             // no sender given
   t += 1000; box.add({ text: `Your verification code is ${CODES.posted}`, from: '+1 (555) 010-0' });
-  is('the sender\'s own code first, then one with no sender; never an older one, never another sender\'s; each handed over once (those two stay)',
-     [CODES.posted, CODES.plain, '', 2], [box.take({ since: ask, from: '+1 555 0100' }), box.take({ since: ask, from: '+1 555 0100' }),
-                                          box.take({ since: ask, from: '+1 555 0100' }), box.size()]);
+  is('the sender\'s own code, once; never one with no sender, never an older one, never another sender\'s (those three stay)',
+     [CODES.posted, '', '', 3], [box.take({ since: ask, from: '+1 555 0100' }), box.take({ since: ask, from: '+1 555 0100' }),
+                                 box.take({ since: ask, from: '+1 555 0100' }), box.size()]);
   const long = S.makeInbox({ now: clock });
   long.add({ text: `${'x'.repeat(2100)} Your code is 777777`, from: SENDER });
   long.add({ text: `Your code is 888888 ${'y'.repeat(3000)}`, from: SENDER });
   is('a text is cut at 2 KB: a code past the cut is never seen, one before it is', ['888888', ''],
      [long.take({ since: 0, from: SENDER }), long.take({ since: 0, from: SENDER })]);
+}
+
+// ── which sign-in a text is for ──────────────────────────────────────────────────────────────
+{
+  let t = 1_800_000_000_000;
+  const clock = () => t;
+  is('textSenderIs: a number by its digits, a name without case, and only ever the whole of either',
+     [true, true, true, false, false, false, false],
+     [C2.textSenderIs('+1 (555) 010-0100', '+15550100100'), C2.textSenderIs('ACME', 'acme'), C2.textSenderIs('+15550100', '+1 555 0100'),
+      C2.textSenderIs('+15550100999', '+15550100'), C2.textSenderIs('+15550100', '+1 555 01'), C2.textSenderIs('ACME Bank', 'ACME'), C2.textSenderIs('', '')]);
+  // A number that starts with the sign-in's is another sender's, and so is a part of one: the
+  // substring match handed each of them the code.
+  const parts = S.makeInbox({ now: clock });
+  parts.add({ text: `Your code is ${CODES.plain}`, from: '+15550100999' });
+  t += 1000; parts.add({ text: `Your code is ${CODES.posted}`, from: SENDER });
+  is('a texted code\'s sender is compared whole: a part of it takes nothing, and a longer number is another sender (it stays)',
+     ['', CODES.posted, '', 1], [parts.take({ since: 0, from: '+1 555 01' }), parts.take({ since: 0, from: '+1 (555) 010-0' }),
+                                 parts.take({ since: 0, from: '+1 (555) 010-0' }), parts.size()]);
+  const box = S.makeInbox({ now: clock });
+  box.add({ text: `Your code is ${CODES.plain}` });                                          // no sender given
+  is('a text with no sender: never to a sign-in that names one, and to one that names none only while it is the only one waiting',
+     ['', '', CODES.plain], [box.take({ since: 0, from: SENDER, alone: true }), box.take({ since: 0, from: '', alone: false }),
+                             box.take({ since: 0, from: '', alone: true })]);
+  const other = S.makeInbox({ now: clock });
+  other.add({ text: 'Your code is 222222', from: OTHER });
+  is('a sign-in that names no sender takes another sender\'s text only while it is the only one waiting', ['', '222222'],
+     [other.take({ since: 0, from: '', alone: false }), other.take({ since: 0, from: '', alone: true })]);
+}
+
+// ── who is waiting: counted from the asks, this machine's and the paired ones' ───────────────
+{
+  S.configure({});
+  S.forgetWaits();
+  S.theInbox().clear();
+  const t0 = Date.now();
+  const a = S.smsCode({ since: t0, timeout: 1, pollMs: 100 }).then(c => c, e => e.status);
+  const b = S.smsCode({ since: t0 + 1, timeout: 4, pollMs: 100 }).then(c => c, e => e.status);
+  await sleep(250);
+  const two = S.waitsNow();
+  S.receive({ text: `Your code is ${CODES.plain}` });
+  await sleep(500);
+  const meanwhile = S.theInbox().size();
+  is('two sign-ins waiting: a text with no sender goes to neither while both wait', [2, 1], [two, meanwhile]);
+  const [first, second] = await Promise.all([a, b]);
+  is('...and once one stops waiting, the other is the only one: the text is its code, and an ended wait is no longer counted',
+     [504, CODES.plain, 0, 0], [first, second, S.theInbox().size(), S.waitsNow()]);
+  // A paired machine's signed take is an ask like this machine's own: while its lease lives, a
+  // sign-in here is not the only one waiting.
+  S.receive({ text: `Your code is ${CODES.posted}` });
+  const peerAsk = await S.takeHere({ since: t0 - 5, from: OTHER });
+  const blocked = await S.smsCode({ since: t0, timeout: 1, pollMs: 100 }).catch(e => e.status);
+  const leased = S.waitsNow();
+  S.forgetWaits();
+  const after = await S.smsCode({ since: t0, timeout: 1, pollMs: 100 }).catch(e => e.status);
+  is('a paired machine\'s ask counts as a sign-in waiting until its lease runs out: meanwhile a text with no sender is not taken here',
+     ['', 504, 1, CODES.posted], [peerAsk, blocked, leased, after]);
+  S.forgetWaits();
 }
 
 // ── the wait: this machine, then each paired one ──────────────────────────────────────────────
@@ -263,6 +321,12 @@ const saved = await B.post('signin-save', { slug: HERON, signin: { label: 'Porta
 is('b: a sign-in whose code comes by text is saved', [0, 200], [wp.status, saved.status]);
 const signin = saved.json?.signin?.id;
 const t0 = Date.now();
+// A text posted as plain text has no sender, so it goes only to a sign-in that names none, and only
+// while that one is the only sign-in asking (lib/otp-sms.mjs, who is waiting): first, before any
+// other ask reaches A.
+const plainPost = await A.door(TOKEN, Buffer.from(`Tu código es ${CODES.plain}`), 'text/plain');
+const plainTake = await takeAsB({ since: t0 });
+is('a text posted as plain text is taken the same way, by the only sign-in asking', [200, CODES.plain], [plainPost.status, codeOf(plainTake)]);
 const filling = B.post('browser-secret', { dir: B.heronDir, by: { sock: 'cf-ghosts', slot: HERON }, signin, what: 'code', origin: 'https://portal.example.com' });
 await sleep(800);
 const posts = [await A.door(TOKEN, { text: `Your verification code is ${CODES.other}.`, from: OTHER }), await A.door(TOKEN, { text: TEXT, from: SENDER })];
@@ -274,9 +338,6 @@ const again = await takeAsB({ since: t0, from: '+1 555 0100' });
 const theirs = await takeAsB({ since: t0, from: OTHER });
 is('...and it is gone from a once taken; the other sender\'s is still there for whoever it is for', [[200, null], [200, CODES.other]],
    [[again.status, codeOf(again)], [theirs.status, codeOf(theirs)]]);
-const plainPost = await A.door(TOKEN, Buffer.from(`Tu código es ${CODES.plain}`), 'text/plain');
-const plainTake = await takeAsB({ since: t0 });
-is('a text posted as plain text is taken the same way', [200, CODES.plain], [plainPost.status, codeOf(plainTake)]);
 const desk = await A.api('POST', '/api/sign-in-codes/take', { since: t0 });
 const fromPhone = await phone.api(A.b127, 'POST', '/api/sign-in-codes/take', { since: t0 });
 is('a take is answered to a paired machine only: the desk and a phone with a passkey are refused', [403, 403], [desk.status, fromPhone.status]);

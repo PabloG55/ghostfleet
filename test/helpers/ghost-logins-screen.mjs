@@ -289,6 +289,35 @@ try {
   is('...and Advanced opens over the sign-in', true, await ev(() => !!document.getElementById('gs-pattern')));
   await click('.modal > header .x');
   await sleep(150);
+  // Who the code comes from is compared whole (lib/otp-code.mjs): a sender that could only match as
+  // a part is said in the field's own line, as the site's is, and nothing is sent.
+  const saves = () => ev(() => globalThis.__fixtureAudit().filter(r => r.tool === 'ghost_signin_save').length);
+  const savesBefore = await saves();
+  const fromLine = () => ev(() => { const l = document.getElementById('gs-from-line'); return [document.getElementById('gs-from')?.getAttribute('aria-invalid'), l?.dataset.show,
+    l?.querySelector(`.ghost-field-${l?.dataset.show}`)?.textContent]; });
+  await type('#gs-site', 'https://mail.example.com');
+  await type('#gs-label', 'Mail portal');
+  await type('#gs-password-value', 'pw-sentinel-mail#placeholder');
+  await type('#gs-imap-host', 'imap.example.com');
+  await type('#gs-imap-value', 'pw-sentinel-imap#placeholder');
+  await type('#gs-from', 'example.com');
+  await click('.modal footer .btn', en['common.save']);
+  await sleep(200);
+  is('an email sender that is not a whole address is said in its own line, and nothing is saved', [['true', 'bad', en['ghosts.signin.fromBad']], savesBefore],
+     [await fromLine(), await saves()]);
+  await scrollTo('#gs-from'); await shot('add-email-from-bad');
+  await type('#gs-from', '*@example.com');
+  await sleep(100);
+  is('...and typing in it puts the hint back', [null, 'hint', en['ghosts.signin.fromHint']], await fromLine());
+  await click('.ghost-code-pick button', en['ghosts.code.sms']);
+  await until(() => !!document.querySelector('.ghost-sms-open .btn'));
+  await click('.modal footer .btn', en['common.save']);
+  await sleep(200);
+  is('a texted code\'s sender with * or ? in it is said in its own line, and nothing is saved', [['true', 'bad', en['ghosts.signin.smsFromBad']], savesBefore],
+     [await fromLine(), await saves()]);
+  await type('#gs-from', '');
+  await click('.ghost-code-pick button', en['ghosts.code.email']);
+  await until(() => !!document.getElementById('gs-imap-host'));
   await click('.ghost-code-pick button', en['ghosts.code.sms']);
   await until(() => !!document.querySelector('.ghost-sms-open .btn'));
   await scrollTo('.ghost-code'); await shot('add-sms');

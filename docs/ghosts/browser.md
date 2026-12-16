@@ -480,8 +480,12 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     sender pattern, polling up to `timeout` (default 120 s, at most 300 s).
   - It takes the code with the sign-in's pattern, or by default the first 4–8 digit number next to
     a word like code, código or verification.
-  - The sender pattern is a glob or a substring, case-blind. When a From header has a bracketed
-    address, only that address is the sender: an address written into the display name is not.
+  - The sender is a whole address (`no-reply@example.com`) or a glob for a whole one
+    (`*@example.com`), case-blind, and it matches the whole address, never a part of one:
+    `no-reply@example.com` is a substring of `no-reply@example.com.evil.net`, and that sender is
+    someone else. When a From header has a bracketed address, only that address is the sender: an
+    address written into the display name is not. A sender that could only ever match as a part (a
+    bare domain, a name) is refused when the sign-in is saved.
   - The server's certificate is checked against the system's roots. `GHOSTFLEET_IMAP_CA` adds one
     more root (a test's own CA), and nothing turns the check off.
 - **SMS** (`lib/otp-sms.mjs`): an in-memory inbox in fleet-serve. A code is kept until it is used
@@ -496,8 +500,14 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     machine's inbox (`POST /api/sign-in-codes/take`, signed with `peerRequest` and checked with
     `verifySigned`). It asks for a message newer than `since` that matches the sign-in's sender
     and pattern, and a take removes the code from that inbox, so it is used once.
-  - A text posted without a sender counts for any sign-in, but only after every text whose sender
-    matched, so a code is never handed to a sign-in that is waiting for someone else's.
+  - A text's sender is compared whole: a number by its digits (`+1 (555) 010-0` is `+15550100`),
+    a name without case, never a part of either and never a pattern, so a longer number is another
+    sender. A sign-in that names a sender takes only that sender's texts.
+  - A text with no sender (one posted as plain text), or any text for a sign-in that names no
+    sender, is taken only while exactly one sign-in is waiting for a texted code. Waiting is
+    counted from the asks: this machine's own waits, and each paired machine's take, which counts
+    for 30 seconds after it. With two sign-ins waiting, such a text goes to neither until one of
+    them stops.
 
 ## 8. Settings
 

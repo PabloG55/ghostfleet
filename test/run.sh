@@ -40275,7 +40275,7 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env.
 GSI="$(mktemp -d "$TEST_RUNS.$$.signins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "57" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "58" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

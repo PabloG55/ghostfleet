@@ -70,6 +70,8 @@ const REF_PH = { '1password': 'op://Vault/Item/password', bitwarden: '2f6c0d1e-8
 // lib/otp.mjs seedOf: an otpauth:// address, or at least 16 letters of base32.
 const seedOk = (s) => { const v = String(s || '').trim(); if (/^otpauth:\/\//i.test(v)) return true; const k = v.replace(/[\s=-]/g, ''); return k.length >= 16 && /^[A-Z2-7]+$/i.test(k); };
 const IMAP_HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i;
+// A whole address, or a pattern for one: what lib/ghost-signins.mjs accepts as an email's sender.
+const WHOLE_MAIL = /^[^\s<>"@]+@[^\s<>"@]+$/;
 const METHODS = ['none', 'totp', 'email', 'sms'];
 const srcName = (s) => (s.id === 'ghostfleet' ? t('ghosts.source.ghostfleet') : s.label);
 const hostOf = (origin) => String(origin || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -433,9 +435,13 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
       if (m.bad) return mark('imap', m.bad);
       if (m.value) values.imap_password = m.value;
       if (!from.trim()) return mark('from', t('ghosts.signin.fromNeed'));
+      // Compared whole on the server (lib/otp-code.mjs), which refuses a sender that could only
+      // match as a part: said here, in the field's own line, before anything is sent.
+      if (!WHOLE_MAIL.test(from.trim())) return mark('from', t('ghosts.signin.fromBad'));
       otp = { method, imap: { host: imap.host.trim(), port: Number(imap.port) || 993, user: imap.user.trim(), ...(m.ref ? { password: m.ref } : {}) },
               from: from.trim(), ...(more.pattern ? { pattern: more.pattern } : {}), ...(more.timeout ? { timeout: Number(more.timeout) } : {}) };
     } else if (method === 'sms') {
+      if (/[*?]/.test(from)) return mark('from', t('ghosts.signin.smsFromBad'));
       otp = { method, ...(from.trim() ? { from: from.trim() } : {}), ...(more.pattern ? { pattern: more.pattern } : {}), ...(more.timeout ? { timeout: Number(more.timeout) } : {}) };
     }
     const signin = { ...(rec ? { id: rec.id } : {}), label: label.trim(), origin: at,
@@ -462,6 +468,8 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
     </div>
   );
   const invalid = (f) => (bad?.field === f) || undefined;
+  const fromLine = bad?.field === 'from' ? 'bad' : 'hint';
+  const fromInput = (e) => { setFrom(e.currentTarget.value); if (bad?.field === 'from') setBad(null); touched(); };
   const advancedSet = !!(more.pattern || more.timeout);
   let over = null;
   if (sheet === 'advanced') {
@@ -534,14 +542,14 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
                          rec={o.method === 'email' ? o.imap?.password : null} bad={bad?.field === 'imap' ? bad.text : ''} onSetup={setup} onTyped={touched} disabled={busy} landed={landed} />
             {field('from', t('ghosts.signin.from'),
               <input id="gs-from" value={from} placeholder="no-reply@portal.example.com" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={200}
-                     aria-invalid={invalid('from')} disabled={busy} onInput={(e) => { setFrom(e.currentTarget.value); touched(); }} />,
-              <p class="muted small ghost-field-hint">{t('ghosts.signin.fromHint')}</p>)}
+                     aria-invalid={invalid('from')} aria-describedby="gs-from-line" disabled={busy} onInput={fromInput} />,
+              <FieldLine id="gs-from-line" show={fromLine} hint={t('ghosts.signin.fromHint')} bad={bad?.field === 'from' ? bad.text : ''} />)}
           </>) : null}
           {method === 'sms' ? (<>
             {field('from', t('ghosts.signin.smsFrom'),
-              <input id="gs-from" value={from} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={200} disabled={busy}
-                     onInput={(e) => { setFrom(e.currentTarget.value); touched(); }} />,
-              <p class="muted small ghost-field-hint">{t('ghosts.signin.smsFromHint')}</p>)}
+              <input id="gs-from" value={from} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={200}
+                     aria-invalid={invalid('from')} aria-describedby="gs-from-line" disabled={busy} onInput={fromInput} />,
+              <FieldLine id="gs-from-line" show={fromLine} hint={t('ghosts.signin.smsFromHint')} bad={bad?.field === 'from' ? bad.text : ''} />)}
             <div class="ghost-sms-open">
               <span class="muted small grow">{t('ghosts.signin.smsSetupHint')}</span>
               <Btn onClick={() => setSheet('sms')} disabled={busy}>{t('ghosts.signin.smsSetup')}</Btn>
