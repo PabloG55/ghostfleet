@@ -114,6 +114,8 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     every phone. It is not a `PAIR_VERB`, and it is not in the fan-out.
   - It refuses a sign-in that is not this ghost's, and an `origin` that is not exactly the
     sign-in's.
+  - It refuses a ghost whose Use a browser is off, and a record on disk that no longer reads as a
+    sign-in (409), so a hand-edited record never reaches a command.
   - Its audit row says who, which sign-in (by label), what (`password`/`code`) and where, and never
     the value.
   - The response is never written to any log.
@@ -162,7 +164,7 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   only by the owner's routes and is protected like the screen's file:
 
 ```
-{ <slug>: { created, signins: [ { id, label, origin, username,
+{ <slug>: { created, signins: [ { id, label, origin, username: 'text' | { source, item },
     password: { source, item },
     otp: { method: 'none' }
        | { method: 'totp', seed: { source, item } }
@@ -172,8 +174,12 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 
 - **Edited by the owner only**, and on the machine the ghost runs on, like the rest of its
   settings. The owner adds, edits and removes them in the ghost's settings, in a sheet.
+- **A username is text, or a ref.** As text it is what the `password` tool types into
+  `username_ref`. As a ref it is read from its source at the fill, like a password, which is how
+  `bw get username` serves it.
 - **A secret ref is `{ source, item }`.** The sources are in `lib/secret-sources/`, one file each,
-  and each exports `{ id, label, fields, resolve(item, config, { secret }) }`:
+  and each exports `{ id, label, fields, resolve(item, config, { secret, run, want }) }`, where
+  `run(argv, env)` runs the owner's configured command and `want` is the part being filled:
   - `ghostfleet`: `item` is a name in `lib/secrets.mjs`, and the owner types its value once in a
     box.
   - `1password`: `item` is an `op://vault/item/field` reference, read with `op read`, with
@@ -181,12 +187,32 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   - `bitwarden`: `item` is an item id, read with `bw get`. It logs in with the API key and unlocks
     with the master password, each taken from a ghostfleet secret, in an app-data folder of its
     own.
-- **Commands are the owner's.** A source's configuration (the absolute path of its command and
-  the names of its token secrets) is in `<fleet dir>/secret-sources.json`, set only by the owner.
-  The ghost names a sign-in id and nothing else, and a command that is not the configured one is
-  refused.
+- **Commands are the owner's.** A source's configuration is in `<fleet dir>/secret-sources.json`
+  (0600), `{ <id>: { command, server?, at } }`, set only by the owner with `source-save`.
+  - `command` is an absolute path to a regular, executable file. Neither the file nor its folder
+    may be inside the ghosts' folder, or writable by group or others, or owned by anyone but the
+    user or root. It is checked when it is saved and again at every run.
+  - It runs through `execFile` with an argv array and no shell, a 20 s timeout and an environment
+    of `PATH` (the command's own folder, `/usr/bin`, `/bin`), `HOME` (the source's own folder,
+    `<fleet dir>/<id>`), `LANG` and the one secret that step needs. Its stderr is never read, and a
+    failure says only its exit code.
+  - `server` is Bitwarden's, and is set only when the owner sets one (`https://`, or `http://` on
+    loopback). Otherwise `bw` keeps its own.
+  - The ghost names a sign-in id and nothing else. A record or request that carries a command, a
+    path or a key a sign-in does not have is refused.
+- **Store names are the server's.** A value typed into `signin-save` is kept as
+  `SIGNIN_<id>_PASSWORD`, `_SEED` or `_IMAP`, and a source's own secrets as `SOURCE_<ID>_<FIELD>`
+  (`SOURCE_1PASSWORD_TOKEN`, `SOURCE_BITWARDEN_CLIENTID`, `_CLIENTSECRET`, `_PASSWORD`).
+  `fleet-secret run`, `request` and `forget` refuse both prefixes, so no command a ghost asks for
+  can have one put into its environment. Only the fill reads them, and `list` shows their names.
 - **The work profile.** `usableDir` still refuses `~/.claude`, unless the owner has opted that
-  profile in (`fleet-secret work-profile on`), which is off by default.
+  profile in, which is off by default.
+  - `fleet-secret work-profile on|off|status` runs from the owner's own terminal. It is refused from
+    a ghost's session, and the guard refuses it in every spelling, with Use this computer on or off.
+  - The setting is `~/.config/ghostfleet/secret-profiles.json`, keyed by the profile's canonical
+    path. That is outside every fleet dir and every ghost's folder.
+  - Turning it on prints the threat model: where the store's key is kept, and who else could read
+    it.
 
 ## 7. One-time codes
 
@@ -254,8 +280,10 @@ owner's.
     value goes straight into the store under a name the server makes, and the record keeps the ref.
   - `signin-remove {slug, id}`
 - **Secret sources:**
-  - `sources` → `{ sources: [{ id, label, ready, command, secrets: { <field>: { name, set } } }] }`
-  - `source-save {id, command, values?}`
+  - `sources` → `{ sources: [{ id, label, ready, command, server?, secrets: { <field>: { name, set } } }] }`.
+    `server` is Bitwarden's only.
+  - `source-save {id, command?, server?, values?}` → `{ source }`. A `command` or `server` of `null`
+    clears it, and `values` go straight into the store under the source's names.
 - **SMS:**
   - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool }, url }`
   - `sms-token` → `{ id, token, url }`. The token is shown once and is never readable again.

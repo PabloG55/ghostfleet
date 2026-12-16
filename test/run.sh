@@ -39680,6 +39680,28 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$SC/rows"
 rm -rf "$SC"
 
+group "Ghosts: sign-ins keep their secrets in the owner's sources and only the owner's commands run"
+# lib/ghost-signins.mjs, lib/secret-sources/ and the work profile's opt-in, against a real
+# fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env.
+GSI="$(mktemp -d "$TEST_RUNS.$$.signins.XXXXXX")"
+node "$ROOT/test/helpers/ghost-signins-check.mjs" > "$GSI/rows" 2> "$GSI/err"
+is "sign-ins helper emits every row" "56" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GSI/rows"
+rm -rf "$GSI"
+
+group "TOTP matches RFC 6238"
+GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"
+node "$ROOT/test/helpers/otp-check.mjs" > "$GOT/rows" 2> "$GOT/err"
+is "TOTP helper emits every row" "17" "$(wc -l < "$GOT/rows" | tr -d ' ')"
+is "TOTP helper ran with no errors" "" "$(cat "$GOT/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GOT/rows"
+rm -rf "$GOT"
+
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
 node "$ROOT/test/helpers/secret-screen.mjs" > "$SS/rows" 2> "$SS/err"
