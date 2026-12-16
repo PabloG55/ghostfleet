@@ -38,6 +38,7 @@ import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
+import { useBrowserSetting, useBrowserView } from './ghost-logins.jsx';
 import './ghosts.css';
 
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
@@ -539,7 +540,7 @@ export function Ghosts({ id }) {
         </aside>
         <section class="ghost-pane">
           {sel ? <GhostChat key={idOf(sel)} g={sel} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
-                            project={sel.host_key ? sel.project : data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
+                            project={sel.host_key ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
             : away ? <GhostAway h={away} id={id} /> : null}
         </section>
       </div>
@@ -547,6 +548,7 @@ export function Ghosts({ id }) {
       {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
+                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
@@ -558,7 +560,7 @@ export function Ghosts({ id }) {
 // so its chat is its introduction (GhostIntro); once that is answered its session starts, and the
 // session's chat opens with the introduction still at its top, as the first thing that was said. A
 // ghost that is not running (stopped, or a start that failed) has the one thing that brings it back.
-function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
+function GhostChat({ g: polled, team = [], project, only = false, display = true, onEdit, onChanged }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   // AN ANSWER IS SHOWN WHEN THE SERVER HAS IT, not a poll later: the ghost the answer returned is
@@ -647,7 +649,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const [answers, setAnswers] = useState({});
   const asks = (g.asks || []).map(x => (!x.answered && answers[x.id] ? answers[x.id] : x));
   const cards = asks.map(x => ({ key: x.id, at: x.at, rev: x.answered ? x.answered.kind : '',
-    node: <AskCard key={x.id} g={g} x={x} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
+    node: <AskCard key={x.id} g={g} x={x} display={display} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
   // ITS HELD CALLS, the same way: answered here at once, the roster catching up after.
   const [held, setHeld] = useState({});
   for (const h of g.holds || []) {
@@ -911,14 +913,27 @@ function useSettle(state) {
 //   A KEY'S BOX HIDES WHAT IS TYPED, and what is typed lives in the input and the one request that
 // saves it, as in secrets.jsx: never in state, storage, a toast or the chat. The ghost is told the
 // name it was saved under and uses it by that name.
-function AskCard({ g, x, onAnswered, enter = null }) {
+//   AN ASK FOR THE BROWSER (fleet-ghost ask --browser, docs/ghosts/browser.md §9) has two answers
+// and no box: Show the browser sends its first choice, and the server shows it; where the ghost's
+// machine has no display that is the live view, which opens here. Not now is a skip. Both are drawn
+// in the owner's language, before and after: the choices on the wire are the server's English.
+function AskCard({ g, x, display = true, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
   // A TAPPED CHOICE IS THE ANSWER AT ONCE: the card settles on it before the server has it, and goes
   // back to its buttons with the reason if the server refuses.
   const [picked, setPicked] = useState(null);
+  const view = useBrowserView(g);
   const a = x.answered || (picked ? { kind: 'text', text: picked } : null);
-  const choices = x.key ? [] : x.choices || [];
+  const browser = !!x.browser && !x.key;
+  const choices = x.key || browser ? [] : x.choices || [];
+  const showIt = async () => {
+    if (busy || a) return;
+    const c = (x.choices || [])[0] || 'Show the browser';
+    setPicked(c);
+    if (!await answer(false, c, 'pick')) { setPicked(null); return; }
+    if (!display) view.open();
+  };
   const pick = async (c) => { if (busy || a) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
   const answer = async (skip, v = '', why = skip ? 'skip' : 'send') => {
     if (busy || x.answered) return false;
@@ -940,13 +955,21 @@ function AskCard({ g, x, onAnswered, enter = null }) {
           {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} onClick={() => pick(c)}>{c}</button>)}
         </div>
       ) : null}
-      {!a ? (
+      {!a && browser ? (
+        <div class="ghost-choices ghost-picks ghost-browser-ask" role="group" aria-label={x.q}>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'pick' ? 'true' : undefined} onClick={showIt}>{t('ghosts.ask.browser.show')}</button>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'skip' ? 'true' : undefined} onClick={() => answer(true)}>{t('ghosts.ask.browser.later')}</button>
+        </div>
+      ) : null}
+      {browser ? (a ? <Answered text={t(a.kind === 'skip' ? 'ghosts.ask.browser.later' : 'ghosts.ask.browser.show')} /> : null)
+      : !a ? (
         <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
                    max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
                    out={choices.length ? null : t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
       ) : a.kind === 'saved' ? (
         <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
       ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
+      {view.sheet}
     </Said>
   );
 }
@@ -1444,7 +1467,7 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   );
 }
 
-function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(ghost.name);
@@ -1620,6 +1643,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   //   EACH ASKS OVER THE FORM, never in its place (Modal `over`): the form drawn in place of a
   // confirm left the screen and came back, sliding down and up again, for a question about one
   // line of it. Now it stays where it is under the question, on the tab it was on.
+  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, onChanged });
   let ask = null;
   if (drop) {
     const k = drop.kind;
@@ -1691,6 +1715,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       </Modal>
     );
   }
+  // USE A BROWSER asks, says what to install, opens its view and its sign-ins the same way, over
+  // the form (ghost-logins.jsx).
+  if (br.ask) ask = br.ask;
   // Share a copy opens over the form as Remove does, and the form is where it was when it closes.
   if (sharing) ask = <ShareSheet g={g} onClose={() => setSharing(false)} />;
 
@@ -1797,6 +1824,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                                             if (!on) setScreen(false); else screenNext();
                                           }} /><i /></span>
             </label>
+            {/* USE A BROWSER, its window while it is on, and the sign-ins it uses there: the ghost's
+                own browser, so it does not need Use this computer (docs/ghosts/browser.md §8). */}
+            {br.rows}
             {/* Both lines are drawn in one cell and only one is seen, so the cell is as tall as the
                 longer at every width and the switches under it never move. */}
             <p class="muted ghost-guard-lead">
