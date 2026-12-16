@@ -486,15 +486,28 @@ owner's own taps and keys sent into it. The server half is `lib/ghost-view.mjs`.
   - The close codes:
     - 4009: not shown, hidden here or elsewhere;
     - 4003: the session that opened it ended;
+    - 4010: a newer view of the same ghost took its stream, sent after `{t:'taken'}`; the page does
+      not come back on its own;
     - 1003 / 1007: a message that is not text, or not JSON;
     - 1001: it stopped answering pings;
     - 1011: the browser went away.
 - **One frame in flight.** This is where the view diverges from §5: the engine's `frames` op has
   no ack. It sends every screencast frame, and the server keeps at most one unsent, the newest,
   until the page acks the one before it. A page that does not keep up loses frames and is never
-  buffered for: what waits for it is that one frame plus at most the socket's 2 MB. The engine has
-  one frame sink, so the newest view of a ghost takes the stream. An older one, on another device,
-  keeps its socket and its last picture.
+  buffered for: what waits for it is that one frame plus at most the socket's 2 MB.
+- **One stream per ghost, and the view it leaves is told.** The engine has one frame sink. Turning
+  frames on moves it to the connection that asks, and a cast already running on the tab is kept,
+  not started again: Chrome refuses a second start, and that refusal once left neither view with a
+  frame. Turning frames off clears the sink only for the connection that holds it. So the newest
+  view of a ghost takes the stream. The server keeps each engine's holder, keyed by its
+  control socket, and tells the view a newer one takes from with `{t:'taken'}` and a 4010 close. Its
+  sheet says the browser was opened on another device, in words, with Open here.
+  - The sheet never reconnects after it is taken: two open sheets would take the stream from each
+    other in a loop. Open here is the owner's press. It opens a new socket, which takes the stream
+    back the same way, and never calls `browser-show`, since the browser is still shown as the view.
+  - Every view of a ghost is bridged on the ghost's own machine, a paired one included, so that
+    server sees them all.
+  - The audit's closed row gives the reason, "taken by a newer view", and no device or client.
 - **Written nowhere.** A frame or a typed word is never written to disk, a log or an audit row:
   what the owner types may be a password.
   - The log says when a view opened and closed, with counts: frames shown and dropped, the most it

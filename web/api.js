@@ -1415,7 +1415,12 @@ const logins = (() => {
   // either place is gone from both.
   const doors = async () => (await load()).sms.tokens.map(x => ({ id: x.id, kind: 'sms', created: x.at, last_used: x.last, host: 'this machine', host_key: '' }));
   const shut = async (id) => { const b = await load(); b.sms.tokens = b.sms.tokens.filter(x => x.id !== id); };
-  return { roster, verb, doors, shut };
+  // How a ghost's browser is shown now, as the roster would say it: what the live view's open asks.
+  const modeOf = async (slug) => {
+    const g = (await fixture('ghosts.json')).ghosts.find(x => x.slug === slug);
+    return g ? ((roster(g).browser || {}).mode || 'off') : '';
+  };
+  return { roster, verb, doors, shut, modeOf };
 })();
 // Whether this machine's screen can be used, read now rather than from the roster's minute-old
 // answer: { here, mac? } (lib/ghost-screen.mjs screenState). The Mac's setup sheet asks it while it
@@ -1649,7 +1654,13 @@ export function termSocket(ticket) {
 // ghost's browser to reach, and nothing typed into it is kept anywhere either.
 export const VIEW_FIXTURE = { ticket: 'fixture', title: 'Report', url: 'https://portal.example.com/form', w: 1280, h: 900 };
 export async function ghostViewOpen(body) {
-  if ((await ready()).mode !== 'server') return { ok: true, slug: body.slug, ticket: VIEW_FIXTURE.ticket, title: VIEW_FIXTURE.title, url: VIEW_FIXTURE.url, ttl: 30 };
+  if ((await ready()).mode !== 'server') {
+    // As the server does (browser.md §10): a ticket only for a browser shown as the view, so the demo's
+    // Show goes the real way, through the sheet's one browser-show from the owner's press.
+    const m = await logins.modeOf(body.slug);
+    if (m !== 'view') throw Object.assign(new Error('the browser is not shown as the view'), { status: 409, why: 'not-view', mode: m });
+    return { ok: true, slug: body.slug, ticket: VIEW_FIXTURE.ticket, title: VIEW_FIXTURE.title, url: VIEW_FIXTURE.url, ttl: 30 };
+  }
   if (!haveAccess()) throw new AuthError('no live session token');
   const sent = token;
   let r;
