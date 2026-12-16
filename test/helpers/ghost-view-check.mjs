@@ -72,12 +72,38 @@ const TYPED = `owner-typed-${R}`, CANARY = `sheet-typed-${R}`;
 {
   const src = read(path.join(root, 'web/ui/browser-view.jsx'));
   const used = new Set([...src.matchAll(/'(browserView\.[\w.]+)'/g)].map(m => m[1]));
-  for (const p of ['connecting', 'live', 'reconnecting', 'hidden', 'failed', 'busy']) used.add(`browserView.state.${p}`);
-  for (const p of ['hidden', 'failed', 'busy']) used.add(`browserView.over.${p}`);
+  for (const p of ['connecting', 'live', 'reconnecting', 'hidden', 'failed', 'busy', 'taken']) used.add(`browserView.state.${p}`);
+  for (const p of ['hidden', 'failed', 'busy', 'taken']) used.add(`browserView.over.${p}`);
   const ek = Object.keys(en).filter(k => k.startsWith('browserView.')), sk = Object.keys(es).filter(k => k.startsWith('browserView.'));
   is('the live view\'s words: each one the sheet uses is in English and in Spanish, the two have the same keys, and no Spanish line is the English one',
      [true, [], [], [], []], [used.size >= 20, [...used].filter(k => !en[k]), [...used].filter(k => !es[k]),
        [...ek.filter(k => !sk.includes(k)), ...sk.filter(k => !ek.includes(k))], ek.filter(k => es[k] === en[k])]);
+}
+
+// ── the engine's one cast, with the browser stubbed: what it asks Chrome to do ──────────────────
+// The real browser rows below only see a cast that starts; a start Chrome refuses cannot be had
+// from it on demand. So the engine is given a stand-in connection that refuses the first start,
+// and the row counts what it was asked.
+{
+  const calls = [];
+  let refuse = 1;
+  const eng = new GB.GhostBrowser({ dir: path.join(tmp, 'cast'), check: () => ({}) });
+  eng.mode = 'view';
+  eng.b = { cdp: { send: async (m) => { calls.push(m); if (m === 'Page.startScreencast' && refuse-- > 0) throw new Error('refused'); return {}; } } };
+  eng.pages.set('t1', { targetId: 't1', sessionId: 's1' }); eng.current = 't1';
+  const starts = () => calls.filter(m => m === 'Page.startScreencast').length;
+  const a = () => {}, b = () => {}, c = () => {};
+  const first = await eng.framesOn(a).then(() => 'ok', () => 'threw');
+  await eng.framesOn(b); const afterB = starts();
+  await eng.framesOn(c); const afterC = starts();
+  await eng.framesOff(b); const stopsAfterOld = calls.filter(m => m === 'Page.stopScreencast').length;
+  const sinkKept = eng.sink === c;
+  await eng.framesOff(c); const stops = calls.filter(m => m === 'Page.stopScreencast').length;
+  await eng.framesOn(a); eng.reset(); eng.b = { cdp: { send: async (m) => { calls.push(m); return {}; } } };
+  eng.mode = 'view'; eng.pages.set('t1', { targetId: 't1', sessionId: 's1' }); eng.current = 't1';
+  const before = starts(); await eng.framesOn(b);
+  is('the engine: a start Chrome refused is tried again by the next view, a newer view takes the running cast without starting it again, an older view\'s off leaves it, and a reset forgets it',
+     ['threw', 2, 2, 0, true, 1, 1], [first, afterB, afterC, stopsAfterOld, sinkKept, stops, starts() - before]);
 }
 
 // ── the stand-in fleet the ghost's tool asks, counting every check ──────────────────────────────
@@ -356,7 +382,8 @@ try {
        [s.ok && s.mode === 'headless', g1.error, asked.length > held0, g2.error && /has not said yes/.test(g2.text)]);
     await m.call('open', { url: `${site.base}/ticking` });
     s = await ctl.ask({ op: 'show', how: 'view' });
-    // One at a time: the engine streams to the newest viewer only, so two at once starve the first.
+    // One at a time: the engine streams to one view, and a second takes the stream from the first
+    // (the row after these), so each reader here is alone.
     const stat = (l) => { const x = /frames (\d+) shown, (\d+) dropped, at most (\d+) kB queued/.exec(l || ''); return x ? { shown: +x[1], dropped: +x[2], kb: +x[3] } : { shown: -1, dropped: -1, kb: -1 }; };
     const closes = () => read(SLOG).split('\n').filter(l => /live view closed:/.test(l));
     const reader = async (o, during) => {
@@ -381,6 +408,24 @@ try {
     is('a reader that never answers is sent one frame, and the rest are dropped', [true, true], [sn.shown <= 1, sn.dropped >= 10]);
     is('a reader that answers but never reads: frames are dropped, and what waits unsent for it stays under the 2 MB budget and a frame', [true, true],
        [ss.dropped >= 10, ss.kb >= 0 && ss.kb <= 2048 + 1024]);
+
+    // ── two views of one ghost: the newer takes the one stream, and the older is told ────────
+    // The engine casts to one connection, so the second view starves the first; before 4010 the
+    // first kept its socket and its last picture and went on saying live.
+    const nTaken = closes().length;
+    const va = await ws((await openView()).json?.ticket);
+    await until(() => va.frames > 0, 8000);
+    const vb = await ws((await openView()).json?.ticket);
+    await until(() => vb.frames > 0 && va.closed, 8000);
+    const vbAt = vb.frames;
+    await sleep(1500);
+    await until(() => closes().length > nTaken, 4000);
+    const takenAudit = read(AUDIT).split('\n').some(l => /"closed"/.test(l) && /taken by a newer view/.test(l));
+    is('two views of one ghost: the older is told it was taken and closed 4010, the newer goes on getting frames, and the log and the audit say why',
+       [true, 4010, true, true, true], [va.msgs.some(x => x.t === 'taken'), va.closeCode, vb.frames > vbAt + 5, /taken by a newer view/.test(closes()[nTaken] || ''), takenAudit]);
+    const nB = closes().length;
+    vb.close();
+    await until(() => closes().length > nB, 6000);
 
     // ── nothing it showed or took is written down ───────────────────────────────────────────
     await sleep(500);
@@ -427,19 +472,28 @@ window.calls = []; window.sent = [];
 const log = (...a) => window.calls.push(a);
 // live: shown, and a frame comes. hidden: not shown until a browser-show. drop: the first line
 // drops after its hello, and by the time it is tried again the browser is no longer shown.
-// fixture: api.js's own fixture mode, the canned frame and all.
+// taken: the first line goes live, then a newer view takes it: {t:'taken'}, and the line drops with
+// no code (as if the 4010 were lost on the way). bare: the 4010 alone, with no word before it. Each
+// is one of the sheet's two ways to know, so each has its own row. A second line is an ordinary one.
+// fixture: api.js's own fixture mode, the canned frame and all; its open refuses until its own
+// browser-show, as the server's does, so it is opened pressed.
 const mode = q.get('mode') || 'live', first = Number(q.get('first') || 0);
 let shown = mode !== 'hidden', opens = 0;
 class Sock {
-  constructor(drop) {
+  constructor(kind) {
     this.readyState = 0;
     setTimeout(async () => {
       if (this.readyState !== 0) return;
       this.readyState = 1; this.onopen?.({});
       this.onmessage?.({ data: JSON.stringify({ t: 'hello', slug: 'steady-heron', mode: 'view', title: 'Report', url: 'https://portal.example.com/form', w: 1280, h: 900 }) });
-      if (drop) { this.readyState = 3; this.onclose?.({ code: 1006 }); return; }
+      if (kind === 'drop') { this.readyState = 3; this.onclose?.({ code: 1006 }); return; }
       const b = await (await fetch('./fixtures/browser-view.png')).arrayBuffer();
       if (this.readyState === 1) this.onmessage?.({ data: b });
+      if (kind === 'taken' || kind === 'bare') setTimeout(() => {
+        if (this.readyState !== 1) return;
+        if (kind === 'taken') this.onmessage?.({ data: JSON.stringify({ t: 'taken' }) });
+        this.readyState = 3; this.onclose?.({ code: kind === 'taken' ? 1006 : 4010 });
+      }, 300);
     }, 20 + first);
   }
   send(m) { window.sent.push(m); }
@@ -452,8 +506,8 @@ const adapter = {
     if (!shown || (mode === 'drop' && opens > 1)) throw Object.assign(new Error('not shown'), { status: 409, why: 'not-view', mode: 'headless' });
     return { ok: true, ticket: 't' + opens, title: 'Report', url: 'https://portal.example.com/form' };
   },
-  ghostViewSocket: (ticket, slug) => { log('ghostViewSocket', slug); return mode === 'fixture' ? api.ghostViewSocket(ticket, slug) : new Sock(mode === 'drop' && ticket === 't1'); },
-  ghostVerb: async (verb, body) => { log('ghostVerb', verb, body); if (verb === 'browser-show') shown = true; return { mode: verb === 'browser-hide' ? 'headless' : 'view' }; },
+  ghostViewSocket: (ticket, slug) => { log('ghostViewSocket', slug); return mode === 'fixture' ? api.ghostViewSocket(ticket, slug) : new Sock(ticket === 't1' && ['drop', 'taken', 'bare'].includes(mode) ? mode : ''); },
+  ghostVerb: async (verb, body) => { log('ghostVerb', verb, body); if (mode === 'fixture') return api.ghostVerb(verb, body); if (verb === 'browser-show') shown = true; return { mode: verb === 'browser-hide' ? 'headless' : 'view' }; },
 };
 function App() {
   const [open, setOpen] = useState(true);
@@ -473,7 +527,8 @@ try {
     await build({ configFile: false, root, logLevel: 'error', resolve: { dedupe: ['preact'] }, esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
       build: { outDir: siteDir, emptyOutDir: true, minify: false, lib: { entry, formats: ['es'], fileName: () => 'harness.js' }, rollupOptions: { output: { assetFileNames: '[name][extname]' } } } });
     fs.mkdirSync(path.join(siteDir, 'fixtures'), { recursive: true });
-    fs.copyFileSync(path.join(root, 'web/fixtures/browser-view.png'), path.join(siteDir, 'fixtures/browser-view.png'));
+    // The demo's own fixtures: the canned frame, and the roster and browser state its open asks.
+    for (const f of ['browser-view.png', 'ghosts.json', 'ghost-logins.json']) fs.copyFileSync(path.join(root, 'web/fixtures', f), path.join(siteDir, 'fixtures', f));
     const css = fs.readdirSync(siteDir).filter(n => n.endsWith('.css'));
     fs.writeFileSync(path.join(siteDir, 'index.html'), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>The live view</title>${css.map(n => `<link rel="stylesheet" href="./${n}">`).join('')}<body><main id="app"></main><script type="module" src="./harness.js"></script></body></html>`);
@@ -506,6 +561,22 @@ try {
     await until(async () => (await phase()) === 'hidden', 8000);
     is('a dropped line is tried again and never shows: when the browser is no longer shown it says so, with no browser-show sent', [[], 'hidden', true],
        [await shows(), await phase(), (await ev(() => window.calls.filter(c => c[0] === 'ghostViewOpen').length)) >= 2]);
+
+    // Taken: a newer view of this ghost took its one stream. Said in words, with Open here; never a
+    // reconnect of its own, or two sheets would take it from each other in a loop.
+    const opensNow = () => ev(() => window.calls.filter(c => c[0] === 'ghostViewOpen').length);
+    for (const [m, how] of [['taken', 'told, then the line drops with no code'], ['bare', 'a 4010 close with no word before it']]) {
+      await open(`mode=${m}`);
+      await until(async () => (await phase()) === 'taken', 5000);
+      await sleep(2500);   // past the first reconnect's second, and most of the next
+      is(`taken (${how}): it says so in words, with Open here, keeps Hide, and opens nothing more without a press`,
+         ['taken', en['browserView.over.taken'].replace('{name}', 'Steady Heron'), en['browserView.state.taken'], en['browserView.openHere'], true, 1, []],
+         [await phase(), await ev(() => document.querySelector('.bv-over p')?.textContent), await ev(() => document.querySelector('.bv-state')?.textContent),
+          await ev(() => document.querySelector('.bv-over button')?.textContent.trim()), await hideThere(), await opensNow(), await shows()]);
+    }
+    await ev(() => document.querySelector('.bv-over button').click());
+    await live();
+    is('Open here takes the stream back: one more open, no browser-show, and live again', [2, [], 'live'], [await opensNow(), await shows(), await phase()]);
 
     // Nothing moves between its states.
     await open('mode=live&first=900');
@@ -587,7 +658,7 @@ try {
        [true, '', { local: false, session: false, idb: false, cookie: false, page: false, calls: false, field: false }], [reached, fieldNow, where]);
 
     // Fixture mode: api.js's own, against a page with no fleet behind it.
-    await open('mode=fixture');
+    await open('mode=fixture&pressed=1');
     await live();
     const fx = await ev(() => { const i = document.querySelector('.bv-pic'), r = i.getBoundingClientRect(); return { n: [i.naturalWidth, i.naturalHeight], ratio: r.width / r.height, title: document.querySelector('.bv-title').textContent, url: document.querySelector('.bv-url').textContent }; });
     is('fixture mode: the canned frame of the stub portal, drawn whole at its own aspect ratio, with its title and address', [[1280, 900], true, 'Report', 'https://portal.example.com/form'],
@@ -604,11 +675,13 @@ try {
         }
       };
       await shot('browser-view-live');
-      await open('mode=fixture&lang=es'); await live(); await shot('browser-view-live-es');
+      await open('mode=fixture&pressed=1&lang=es'); await live(); await shot('browser-view-live-es');
       await open('mode=hidden&pressed=0'); await until(async () => (await phase()) === 'hidden', 5000); await shot('browser-view-not-shown');
       await open('mode=live&first=60000'); await sleep(300); await shot('browser-view-connecting');
+      await open('mode=taken'); await until(async () => (await phase()) === 'taken', 5000); await shot('browser-view-taken');
+      await open('mode=taken&lang=es'); await until(async () => (await phase()) === 'taken', 5000); await shot('browser-view-taken-es');
       await b.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-      await open('mode=fixture'); await live();
+      await open('mode=fixture&pressed=1'); await live();
       const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(SHOTS, 'desk-dark-browser-view-live.png'), Buffer.from(data, 'base64'));
     }

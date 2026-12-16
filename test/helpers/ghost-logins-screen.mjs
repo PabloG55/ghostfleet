@@ -363,9 +363,13 @@ try {
   await open('display=0', '/ghosts/steady-heron');
   await editGuard('steady-heron');
   await click('.ghost-browser-win .btn', en['ghosts.browser.show']);
-  const view = await reached(en['ghosts.browser.view.title'], 2);
-  is('with no display, Show opens the live view\'s sheet over the form, and asks nothing to show a window', [2, 0],
-     [view?.n, await ev(() => globalThis.__fixtureAudit().filter(r => r.tool === 'ghost_browser_show').length)]);
+  const view = await reached(fill(en['browserView.title'], { name: 'Steady Heron' }), 2);
+  await until(() => document.querySelector('.bv-body')?.dataset.phase === 'live', 80);
+  // Show is the press, so the sheet shows the browser as the view itself: one browser-show, and live,
+  // which the demo's open allows only once the browser is shown as the view (a window is refused here).
+  is('with no display, Show opens the live view over the form, and its press shows the browser as the view: one browser-show, then live', [2, 1, 'live'],
+     [view?.n, await ev(() => globalThis.__fixtureAudit().filter(r => r.tool === 'ghost_browser_show').length),
+      await ev(() => document.querySelector('.bv-body')?.dataset.phase)]);
   await shot('browser-view');
 
   // ── the ghost's ask for its browser ──
