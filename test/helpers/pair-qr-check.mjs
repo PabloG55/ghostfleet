@@ -15,6 +15,7 @@
 // origin, which no test has a certificate for, so the browser is sent the same fragment at
 // http://localhost with local trust off: the same page, the same lock card, a real WebAuthn
 // ceremony against a virtual authenticator.
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

@@ -22,6 +22,7 @@
 // edit files, and sometimes a PR, a deploy or a decision. Lines land in nearly but not exactly
 // time order, the way detached writers finish, with the odd carried item much later than the
 // time it keeps. Names are web/fixtures' vocabulary with a number on the end.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

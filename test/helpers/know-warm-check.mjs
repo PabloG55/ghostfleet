@@ -20,6 +20,7 @@
 //
 // Every warm process this starts is registered in $TMUX_TMPDIR/serve.pids, so the suite's sweep
 // reaps it if this is killed, and it is stopped here by its pid on the way out. Never by a pattern.
+import './isolated.mjs';
 import './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';

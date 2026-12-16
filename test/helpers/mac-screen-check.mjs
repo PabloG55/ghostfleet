@@ -15,6 +15,7 @@
 //
 // Prints one row per line, name \x1f want \x1f got; a row named #NA is a question that does not arise
 // on this machine, with why.
+import './isolated.mjs';
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

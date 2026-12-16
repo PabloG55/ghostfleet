@@ -1,4 +1,5 @@
 // Two isolated hosts and an in-memory listener; no provider or live session is contacted.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';

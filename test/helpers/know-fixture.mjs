@@ -8,6 +8,7 @@
 // brief built from it is the same bytes on every run. toolbox is `exclude` and scratch is
 // `private` BEFORE anything is written, which is the point: what lands is what the switch let
 // through, not what a test removed afterwards.
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 

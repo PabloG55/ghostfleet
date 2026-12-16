@@ -11,6 +11,7 @@
 // GHOSTS_SHOTS=<dir> also keeps screenshots of the chooser and of Ghosts-only at two widths.
 // GHOSTS_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
