@@ -284,6 +284,10 @@ export function phoneAdapter({ lock, go, place }) {
     answerProposal: async (p, yes) => guard(api.jarvisConfirm(p.id, yes ? 'yes' : 'no', yes ? await assertFor(`jarvis yes ${p.id}`) : null)),
     termOpen: (project, kind, size) => guard(api.termOpen(project, size, null, kind)),
     termSocket: api.termSocket,
+    // A ghost's browser, live (web/ui/browser-view.jsx): the terminal's ticket-then-socket, for the
+    // owner alone. The socket is not guarded: it is made inside the tap's answer, synchronously.
+    ghostViewOpen: (body) => guard(api.ghostViewOpen(body)),
+    ghostViewSocket: api.ghostViewSocket,
     go,
     // web/ui's names for its pages first (phone-places.js), then the phone's own, as the team's adapter.
     place: (to) => screenPlace(to) || place?.(to) || null,
