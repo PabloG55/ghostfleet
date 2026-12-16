@@ -12107,6 +12107,9 @@ is "...and not one in a comment"        "0" \
 # interleaves by line and shreds nothing, so it is left alone. It reads the run.sh and
 # every helper, takes the `"\$@"` a heredoc stub escapes as well as the bare one, skips
 # comment lines, and prints file:line for each hit so a red names where.
+#   BELOW the `group` line, not above it: above, it was the previous group's text, and a
+# shard that ran this group without that one had no such function (see the group after this).
+group "no command stub logs its call an argument at a time"
 stub_frag_hits() { awk '
   /^[ \t]*#/ { next }
   { for (k = 1; k <= 2; k++) {
@@ -12114,7 +12117,6 @@ stub_frag_hits() { awk '
       i = index($0, head); if (!i) continue
       body = substr($0, i + length(head)); j = index(body, "; done"); if (j) body = substr(body, 1, j - 1)
       if (index(body, ">>") && body !~ /\\n/) { print FILENAME ":" FNR; break } } }' "$@"; }
-group "no command stub logs its call an argument at a time"
 is "no loop over the arguments appends a fragment to a log" "" \
    "$(stub_frag_hits "$ROOT/test/run.sh" "$ROOT"/test/helpers/*)"
 # ...and the sweep can SEE one, in each spelling the stubs use, or it is green by blindness.
@@ -12128,6 +12130,46 @@ is "...an escaped one (a heredoc stub)"      "-:1" "$(stub_frag_hits - <<< "$SF_
 is "...but not the one-append shape"         ""    "$(stub_frag_hits - <<< "$(printf 'for a in "%s"; do rec="$rec [$a]"; done\nprintf '"'"'%%s\\n'"'"' "$rec" >> "$L"\n' "$AT")")"
 is "...nor a loop that writes a whole line"  ""    "$(stub_frag_hits - <<< "$(printf 'for l in "%s"; do printf '"'"'%%s\\n'"'"' "$l" >> "$L"; done\n' "$AT")")"
 is "...nor one in a comment"                 ""    "$(stub_frag_hits - <<< "# $SF_BARE")"
+# ── a group's helpers are in its own text ───────────────────────────────────
+# A HELPER ABOVE ITS `group` LINE BELONGS TO THE GROUP BEFORE IT. A shard, a filter and a pull
+# request's plan all cut this file at the column-0 `group` lines, so `stub_frag_hits`, written
+# just above the group that calls it, was the previous group's text. The whole suite never
+# noticed. The macOS shard plan put the two groups in different shards, so there every call was
+# `command not found`: the two rows that wanted a hit went red, and the sweep over the real
+# files, which wants an empty answer, went GREEN on nothing. The Ubuntu plan kept the two groups
+# together, so that platform could not see it. The localhost helpers had the same shape, under
+# the unlock group, and nothing in any CI run could see it.
+#   test/helpers/group-scope-sweep.mjs refuses a column-0 function that its own group never
+# names again, unless that group is a `# needs:` provider (cf_only and the planner keep a
+# provider with its dependants). Cut where shard-plan.mjs cuts, by its own segmenter.
+group "a group's helpers are in its own text, not the group's above it"
+GSC="$(mktemp -d "$TEST_RUNS.$$.gscope.XXXXXX")"
+gscope() { node "$ROOT/test/helpers/group-scope-sweep.mjs" "$@"; }
+# Written line by line, NOT as a heredoc: its `group` lines would sit at column 0 of THIS
+# file (see "the shards are the suite").
+printf '%s\n' '#!/usr/bin/env bash' \
+  'group "alpha"' 'true' 'helper() { echo x; }' \
+  'group "beta"' 'echo "$(helper)"' \
+  '# ── epilogue' > "$GSC/red.sh"
+is "the sweep names a helper written above the group that calls it" \
+   "$GSC/red.sh:4: helper() is defined in \"alpha\", which never calls it" "$(gscope "$GSC/red.sh")"
+# What must stay silent: a helper below its own line, called ahead of where it is written; a
+# provider's; a stub's inside a heredoc; and a `<<EOF` inside a printf string, which opens no
+# heredoc. Read as one, that string would hide `late` up to the real heredoc's EOF, and the
+# count below would say 4.
+printf '%s\n' '#!/usr/bin/env bash' 'pre() { :; }' \
+  'group "alpha"' 'mine() { echo x; }' 'echo "$(mine)"' \
+  'group "provider of things"' 'prov() { echo p; }' \
+  'group "gamma, which needs it"' '# needs: provider of things' 'echo "$(prov)"' \
+  'group "delta writes a stub"' "printf 'x <<EOF\\n' > /dev/null" 'late() { :; }' 'late' \
+  'cat > /dev/null <<EOF' 'stub() { :; }' 'EOF' \
+  'group "epsilon calls ahead"' 'grep -q x <<< "$HOME"' 'outer() { inner; }' 'inner() { :; }' 'outer' '# gone() { :; }' \
+  '# ── epilogue' > "$GSC/green.sh"
+is "...and passes the same helper below its own line, a provider's, a stub's" "" "$(gscope "$GSC/green.sh")"
+is "...having judged the five it had to"       "5" "$(gscope --count "$GSC/green.sh")"
+is "no group of this suite defines a function for another group" "" "$(gscope "$ROOT/test/run.sh")"
+is "...out of the functions its groups define" "1" "$([ "$(gscope --count "$ROOT/test/run.sh")" -ge 100 ] && echo 1 || echo 0)"
+rm -rf "$GSC"; unset -f gscope; unset GSC
 # ── the suite's own counters belong to the suite ─────────────────────────────
 # A GROUP THAT BORROWS A COUNTER'S NAME ERASES IT. One group kept its temp dir in `NA`, a
 # short name that read as "nested agents" and is also the n/a counter. From then on every
@@ -22900,6 +22942,12 @@ sv_rate 4000 4000 4000
 # Host its listener expects (serve-local.mjs says why). WATCHED RED on staging's
 # fleet-serve.mjs: 127.0.0.1 refused the connection, and every localhost row after it went
 # red with it.
+#   The helpers below are THIS group's text, and the four localhost groups after it say they
+# need it. They sat above this `group` line once, in the unlock group's text, where a run
+# that kept these groups without that one had no lh_rt and no lh_v6. Under `set -u` the first
+# test of lh_v6 ended the RUN at this group: no group after it ran, and no summary was printed.
+group "fleet-serve: localhost is a second listener, and nothing crosses to the tailnet"
+# needs: free_port answers in digits
 LH_TAILHOST="box.example.ts.net"
 LH_TAILORIGIN="https://box.example.ts.net"
 LH=""
@@ -22947,8 +22995,6 @@ lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; return 0; }
 # with IPv6 switched off has no ::1, and that is a missing capability, not a failure.
 lh_v6="$(node -e 'const s=require("net").createServer();s.on("error",()=>console.log("no"));s.listen(0,"::1",()=>{s.close(()=>console.log("yes"))})' 2>/dev/null)"
 
-group "fleet-serve: localhost is a second listener, and nothing crosses to the tailnet"
-# needs: free_port answers in digits
 if [ -z "${SV:-}" ] || ! command -v node >/dev/null 2>&1; then
   skip "localhost listener" "node missing"
 elif [ "$lh_v6" != yes ]; then
@@ -23105,6 +23151,7 @@ fi
 # mirror passed, and the tailnet listener took a localhost ticket.
 group "fleet-serve: the web terminal is judged by the listener it arrives on"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ] || ! command -v tmux >/dev/null 2>&1; then
   skip "web terminal per listener" "needs node, tmux and a bindable ::1"
 else
@@ -23133,6 +23180,7 @@ fi
 # daemon was "opened".
 group "ghostfleet web opens the localhost client, and starts nothing"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ] || ! command -v curl >/dev/null 2>&1; then
   skip "ghostfleet web" "needs node, curl and a bindable ::1"
 else
@@ -23186,6 +23234,7 @@ fi
 # phone", and again on the lock that replaced that client, with devKind() answering 'phone'.
 group "fleet-serve: the Mac enrols a localhost passkey in a real browser"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ]; then
   skip "localhost enrolment in a browser" "needs node and a bindable ::1"
 else
@@ -23217,6 +23266,7 @@ fi
 # Serve is serving the test's name.
 group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ]; then
   skip "pairing QR" "needs node and a bindable ::1"
 elif ! node -e 'require.resolve("jsqr",{paths:[process.argv[1]]})' "$ROOT" 2>/dev/null; then
