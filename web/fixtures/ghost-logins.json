@@ -1,0 +1,35 @@
+{
+  "signins": {
+    "steady-heron": [
+      { "id": "3a7f19c2", "label": "Customer portal", "origin": "https://portal.example.com", "username": "ops@acme.example",
+        "password": { "source": "ghostfleet", "item": "SIGNIN_3A7F19C2_PASSWORD", "set": true },
+        "otp": { "method": "totp", "seed": { "source": "ghostfleet", "item": "SIGNIN_3A7F19C2_SEED", "set": true } } },
+      { "id": "b41d0e88", "label": "Billing", "origin": "https://billing-svc.example.com", "username": "billing@acme.example",
+        "password": { "source": "1password", "item": "op://Ops/Billing/password", "set": true },
+        "otp": { "method": "email", "imap": { "host": "imap.example.com", "port": 993, "user": "codes@acme.example",
+                 "password": { "source": "ghostfleet", "item": "SIGNIN_B41D0E88_IMAP", "set": true } },
+                 "from": "no-reply@billing-svc.example.com" } },
+      { "id": "c9e25a10", "label": "API console", "origin": "https://acme-api.example.com", "username": "ops@acme.example",
+        "password": { "source": "bitwarden", "item": "2f6c0d1e-8a3b-4c5d-9e0f-1a2b3c4d5e6f", "set": false },
+        "otp": { "method": "sms", "from": "ACME" } },
+      { "id": "e07b6d34", "label": "Toolbox", "origin": "https://toolbox.example.com", "username": "steady-heron",
+        "password": { "source": "ghostfleet", "item": "SIGNIN_E07B6D34_PASSWORD", "set": true },
+        "otp": { "method": "none" } }
+    ],
+    "amber-otter": []
+  },
+  "sources": [
+    { "id": "ghostfleet", "label": "ghostfleet", "command": null, "secrets": {} },
+    { "id": "1password", "label": "1Password", "command": "/opt/homebrew/bin/op",
+      "secrets": { "token": { "name": "SOURCE_1PASSWORD_TOKEN", "set": true } } },
+    { "id": "bitwarden", "label": "Bitwarden", "command": null, "server": null,
+      "secrets": { "clientid": { "name": "SOURCE_BITWARDEN_CLIENTID", "set": false },
+                   "clientsecret": { "name": "SOURCE_BITWARDEN_CLIENTSECRET", "set": false },
+                   "password": { "name": "SOURCE_BITWARDEN_PASSWORD", "set": false } } }
+  ],
+  "sms": {
+    "tokens": [ { "id": "sm_3f9a1c2e7b4d8a60", "at": "2026-12-10T15:04:00Z", "last": "2026-12-15T09:12:00Z" } ],
+    "mac": { "here": true, "on": false, "fda": false },
+    "url": "https://fleet.example.com"
+  }
+}

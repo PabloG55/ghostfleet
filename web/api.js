@@ -502,6 +502,9 @@ function slid(r) {
 // exactly what the app would have asked the fleet to do.
 const audit = [];
 export function auditLog() { return audit.slice().reverse(); }
+// The same list for the suite, which drives the bundle and has no import of this module: a sheet
+// that takes a password is checked against it, so a value that reached the log would be seen.
+globalThis.__fixtureAudit = auditLog;
 function record(tool, args, result) {
   audit.push({ at: Date.now() / 1000, tool, args, result });
   if (audit.length > 200) audit.shift();
@@ -1259,10 +1262,145 @@ export async function setUiMode(mode) {
 // The ghosts (lib/ghosts.mjs), with each one's card. Fixture mode shows a small team of them, so
 // the demo has the page too; making or changing one needs a real daemon (autoPost says so).
 export async function getGhosts() {
-  if ((await ready()).mode !== 'server') return fixture('ghosts.json');
+  if ((await ready()).mode !== 'server') {
+    const j = await fixture('ghosts.json');
+    return { ...j, ghosts: (j.ghosts || []).map(logins.roster) };
+  }
   return get('/api/ghosts');
 }
-export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+export async function ghostVerb(verb, body, assertion = null) {
+  if (LOGIN_VERBS.has(verb) && (await ready()).mode !== 'server') return logins.verb(verb, body || {});
+  return autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+}
+// ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
+// The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
+// state kept in this page, so every sheet of web/ui/ghost-logins.jsx can be opened and used
+// without a daemon. Each answer has the server's shape and nothing more.
+//   A TYPED VALUE IS NEVER KEPT, as on the server: signin-save's `values` and source-save's only
+// turn the ref they fill to `set: true`, and are dropped. The call log (record) gets the verb and
+// the slug or id, as autoPost writes it, never the body. A minted text key is in sms-token's
+// answer and nowhere in this state, which keeps its id alone.
+const LOGIN_VERBS = new Set(['browser', 'browser-show', 'browser-hide', 'signins', 'signin-save', 'signin-remove',
+  'sources', 'source-save', 'sms', 'sms-token', 'sms-token-revoke', 'sms-mac']);
+const logins = (() => {
+  let base = null;
+  const on = new Map(), mode = new Map();
+  // Which store names hold a value, as the server's `has` answers it: the fixture's own, and every
+  // name a save in this page filled. Names only; a value never reaches this module's state.
+  const stored = new Set();
+  const load = async () => {
+    if (!base) {
+      const j = await fixture('ghost-logins.json');
+      base = { signins: JSON.parse(JSON.stringify(j.signins || {})), sources: JSON.parse(JSON.stringify(j.sources || [])),
+               sms: JSON.parse(JSON.stringify(j.sms || { tokens: [], mac: { here: false, on: false, fda: false }, url: '' })) };
+      for (const list of Object.values(base.signins))
+        for (const r of list) for (const ref of [r.password, r.otp && r.otp.seed, r.otp && r.otp.imap && r.otp.imap.password])
+          if (ref && ref.source === 'ghostfleet' && ref.set) stored.add(ref.item);
+    }
+    return base;
+  };
+  const refused = (status, text, more = {}) => Object.assign(new Error(text), { status, json: { ok: false, text, ...more } });
+  const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
+  const uses = (g) => (on.has(g.slug) ? on.get(g.slug) : !!(g.guard && g.guard.usesBrowser));
+  const roster = (g) => {
+    if (!on.has(g.slug) && !mode.has(g.slug)) return g;
+    const u = uses(g);
+    return { ...g, guard: { ...(g.guard || { switches: {}, rules: [], allows: [] }), usesBrowser: u },
+             browser: { mode: !u ? 'off' : mode.get(g.slug) || (g.browser && g.browser.mode !== 'off' ? g.browser.mode : 'stopped') } };
+  };
+  const ready = (s) => s.id === 'ghostfleet' || (!!s.command && Object.values(s.secrets || {}).every(x => x.set));
+  const sourcesOf = (b) => b.sources.map(s => ({ ...s, ready: ready(s) }));
+  const refOf = (r, made) => {
+    if (made) return { source: 'ghostfleet', item: made, set: true };
+    if (!r || typeof r !== 'object') throw refused(400, 'a ref is { source, item }');
+    const src = base.sources.find(s => s.id === r.source);
+    if (!src || typeof r.item !== 'string' || !r.item) throw refused(400, `there is no source '${String(r.source).slice(0, 24)}', or no item`);
+    return { source: r.source, item: r.item, set: r.source === 'ghostfleet' ? stored.has(r.item) : ready(src) };
+  };
+  const verb = async (v, body) => {
+    const b = await load();
+    // The call log gets what autoPost would send it: the verb and the slug or id. Never the body.
+    record(`ghost_${v.replace(/-/g, '_')}`, { ...(body.slug ? { slug: body.slug } : {}), ...(body.id ? { id: body.id } : {}) }, 'ok (fixture — recorded, not executed)');
+    if (v === 'browser') {
+      const g = (await fixture('ghosts.json')).ghosts.find(x => x.slug === body.slug);
+      if (!g) throw refused(404, 'no such ghost');
+      const was = uses(g);
+      on.set(body.slug, !!body.on); mode.delete(body.slug);
+      return { ok: true, on: !!body.on, restart: !!body.on !== was && (g.status === 'working' || g.status === 'ready') };
+    }
+    if (v === 'browser-show') {
+      const r = await fixture('ghosts.json');
+      if (r.browser_display === false && body.how !== 'view') throw refused(409, 'this machine has no display to open a window on', { needs: 'view' });
+      mode.set(body.slug, body.how === 'view' ? 'view' : 'visible');
+      return { ok: true, mode: mode.get(body.slug) };
+    }
+    if (v === 'browser-hide') { mode.set(body.slug, 'headless'); return { ok: true, mode: 'headless' }; }
+    if (v === 'signins') return { ok: true, signins: (b.signins[body.slug] || []).map(s => JSON.parse(JSON.stringify(s))), sources: sourcesOf(b).map(s => ({ id: s.id, label: s.label, ready: s.ready })) };
+    if (v === 'signin-save') {
+      const s = body.signin || {}, list = b.signins[body.slug] || (b.signins[body.slug] = []);
+      const id = s.id || hex(4), at = list.findIndex(x => x.id === id);
+      if (s.id && at < 0) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      let origin;
+      try { origin = new URL(String(s.origin || '')).origin; } catch { origin = ''; }
+      if (!/^https?:\/\/[^/?#\s\\]+\/?$/i.test(String(s.origin || '').trim()) || !origin) throw refused(400, 'a sign-in\'s site is its origin, like https://portal.example.com');
+      // What was typed decides only which names now hold a value. The values themselves go no further.
+      const typed = new Set(Object.entries(body.values || {}).filter(([, x]) => typeof x === 'string' && x).map(([k]) => k));
+      const name = (part) => `SIGNIN_${id.toUpperCase()}_${part}`;
+      const made = { password: typed.has('password') && name('PASSWORD'), seed: typed.has('seed') && name('SEED'), imap: typed.has('imap_password') && name('IMAP') };
+      for (const n of Object.values(made)) if (n) stored.add(n);
+      const o = s.otp || { method: 'none' };
+      const rec = { id, label: String(s.label || ''), origin, username: s.username && typeof s.username === 'object' ? refOf(s.username) : String(s.username || ''),
+        password: refOf(s.password, made.password),
+        otp: o.method === 'totp' ? { method: 'totp', seed: refOf(o.seed, made.seed) }
+          : o.method === 'email' ? { ...o, imap: { ...o.imap, port: Number(o.imap.port) || 993, password: refOf(o.imap.password, made.imap) } }
+          : { ...o } };
+      if (at < 0) list.push(rec); else list[at] = rec;
+      return { ok: true, signin: rec, text: `sign-in "${rec.label}" saved` };
+    }
+    if (v === 'signin-remove') {
+      const list = b.signins[body.slug] || [];
+      if (!list.some(x => x.id === body.id)) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      b.signins[body.slug] = list.filter(x => x.id !== body.id);
+      for (const p of ['PASSWORD', 'SEED', 'IMAP']) stored.delete(`SIGNIN_${String(body.id).toUpperCase()}_${p}`);
+      return { ok: true, text: 'sign-in removed' };
+    }
+    if (v === 'sources') return { ok: true, sources: sourcesOf(b) };
+    if (v === 'source-save') {
+      const s = b.sources.find(x => x.id === body.id);
+      if (!s || s.id === 'ghostfleet') throw refused(400, 'that source needs no setting up');
+      if (body.command !== undefined) {
+        if (body.command && !/^\/[^\0\r\n]+$/.test(body.command)) throw refused(400, 'the command is an absolute path to a program');
+        s.command = body.command || null;
+      }
+      if (body.server !== undefined && s.id === 'bitwarden') s.server = body.server || null;
+      for (const [k, x] of Object.entries(body.values || {})) if (typeof x === 'string' && x && s.secrets[k]) s.secrets[k] = { ...s.secrets[k], set: true };
+      return { ok: true, source: { ...s, ready: ready(s) } };
+    }
+    if (v === 'sms') return { ok: true, tokens: b.sms.tokens.map(x => ({ ...x })), mac: { ...b.sms.mac }, url: b.sms.url };
+    if (v === 'sms-token') {
+      const id = `sm_${hex(8)}`;
+      b.sms.tokens.push({ id, at: new Date().toISOString(), last: null });
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      return { ok: true, id, token: `gfsms_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`, url: b.sms.url };
+    }
+    if (v === 'sms-token-revoke') {
+      if (!b.sms.tokens.some(x => x.id === body.id)) throw refused(404, 'no such door for texts here');
+      b.sms.tokens = b.sms.tokens.filter(x => x.id !== body.id);
+      return { ok: true, id: body.id, revoked: true };
+    }
+    if (v === 'sms-mac') {
+      if (!b.sms.mac.here) throw refused(409, 'this machine is not a Mac, so it has no Messages to read');
+      b.sms.mac = { ...b.sms.mac, on: !!body.on };
+      return { ok: true, mac: { ...b.sms.mac } };
+    }
+    throw refused(404, `no such endpoint: /api/ghosts/${v}`);
+  };
+  // Connected apps draws the same doors (fleet-serve /api/connect/apps `sms`), so a revoke in
+  // either place is gone from both.
+  const doors = async () => (await load()).sms.tokens.map(x => ({ id: x.id, kind: 'sms', created: x.at, last_used: x.last, host: 'this machine', host_key: '' }));
+  const shut = async (id) => { const b = await load(); b.sms.tokens = b.sms.tokens.filter(x => x.id !== id); };
+  return { roster, verb, doors, shut };
+})();
 // Whether this machine's screen can be used, read now rather than from the roster's minute-old
 // answer: { here, mac? } (lib/ghost-screen.mjs screenState). The Mac's setup sheet asks it while it
 // waits for the owner's switches in System Settings. Server only: the demo has no Mac to ask.
@@ -1565,7 +1703,8 @@ export const connectGrant = (body) => connectFetch('/api/connect/authorize', { m
 const fixtureActs = () => { try { return localStorage.getItem(LS.pairAgents) === 'on'; } catch { return false; } };
 export async function connectApps() {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
-  const [j, pr] = await Promise.all([fixture('connect-apps.json'), pairedFixture()]);
+  const [j0, pr, sms] = await Promise.all([fixture('connect-apps.json'), pairedFixture(), logins.doors().catch(() => [])]);
+  const j = { ...j0, sms };
   const flipped = (t) => (overlay.signin.has(`${t.host_key}/${t.id}`)
     ? { ...t, approve_signin: { ...(t.approve_signin || {}), on: overlay.signin.get(`${t.host_key}/${t.id}`) } } : t);
   if (!pr) return { ...j, tokens: j.tokens.map(flipped) };
@@ -1599,6 +1738,7 @@ export async function connectApproveSignin(id, on, assertion = null, host = '') 
 export async function connectRevoke(id, host = '') {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/revoke', { method: 'POST', body: { id, ...(host ? { host } : {}) } });
   record('connect_revoke', { id }, 'ok (fixture — recorded, not executed)');
+  if (/^sm_[0-9a-f]{16}$/.test(String(id))) await logins.shut(id);
   return { ok: true };
 }
 

@@ -39671,6 +39671,35 @@ for gm_mode in host gnu; do
 done
 rm -rf "$GM"
 
+# USE A BROWSER AND SIGN-INS, as the owner sets them (web/ui/ghost-logins.jsx, docs/ghosts/browser.md
+# §8–9): the demo backend in a headless Chrome at a phone's width, every verb answered by the
+# fixture (web/api.js `logins`), so nothing reaches a ghost, a password manager or a phone. Every
+# sheet is a sheet over the one it came from and the switch moves no row; en and es carry the same
+# keys and every word the sheets use is in both; a password and an authenticator key typed into a
+# sign-in are read by Save alone, after which the boxes are empty and neither value is in storage,
+# the fixture's call log, a toast or the page; a key for the iPhone is in its sheet once and nowhere
+# after; the ghost's ask for its browser is two answers in the owner's language and no box.
+#   Watched red, one break at a time, each on a client the preamble rebuilt: the boxes' clear after
+# a save, and a replaced box's return to Saved (both on a sign-in saved twice from one sheet, the
+# case no remount covers); the key for the iPhone put in its toast; the switch turning on at once
+# instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
+# reason appended under the field instead of said in its line; the values written into the
+# fixture's call log; the off words stacked under the window row instead of in its place; and one
+# es key deleted. Each turned the row that guards it red.
+group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
+GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
+node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLS_D/err"; then
+  skip "Use a browser and Sign-ins" "no chrome to render it in"
+else
+  is "browser and sign-in helper ran headlessly" "0" "$rc"
+  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$GLS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$GLS_D/rows"
+fi
+rm -rf "${GLS_D:?}"
+
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"
 node "$ROOT/test/helpers/secrets.mjs" > "$SC/rows" 2> "$SC/err"
