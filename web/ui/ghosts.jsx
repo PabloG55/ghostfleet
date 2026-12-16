@@ -1069,6 +1069,7 @@ function actWords(a, ghost = '') {
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
   if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
   if (a.kind === 'sweep') return t('ghosts.hold.sweep', { where: a.what || '~' });
+  if (a.kind === 'unknown' && a.built) return t('ghosts.hold.built');
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
 function reasonWords(r, rules = []) {

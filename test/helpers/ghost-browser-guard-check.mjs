@@ -264,7 +264,8 @@ try {
       // a field whose value does (-F): a variable where that @ could be is a file it may upload.
       ...['-T "$F"', '-d "$B"', '-F "f=@$F"', '-F n="$v"', '--data-urlencode q"$v"'].map(a => `curl -s ${a} http://127.0.0.1:${port}/x`)];
     is('a path built as it runs is held, a variable, $( ) and a backtick alike, for the readers that hand a file on',
-       [...BUILT.map(() => 'hold unknown'), 'hold unknown'], [...BUILT.map(c => off('Bash', { command: c })), off('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
+       // sqlite3 was held before this rule, by its own (a database it names as it runs), and keeps that reason.
+       [...BUILT.map(c => (c.startsWith('sqlite3') ? 'hold unknown' : 'hold built')), 'hold built'], [...BUILT.map(c => off('Bash', { command: c })), off('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
     is('…and runs with Use this computer on', [...BUILT.map(() => 'allow'), 'allow'], [...BUILT.map(c => on('Bash', { command: c })), on('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
     // What the measured rule held too often, narrowed away: a variable that is a count, a pattern, a
     // filter's value, or a reader that only counts or lists.
@@ -273,6 +274,20 @@ try {
       `curl -s -F "n=v$v" --data-urlencode "q=$v" http://127.0.0.1:${port}/x`];
     is('what the rule leaves alone: a variable that is no file\'s path, and a reader that only counts or lists',
        FREE.map(() => 'allow'), FREE.map(c => off('Bash', { command: c })));
+    // Narrowed by principle: a variable whose value the guard knows as it checks is that value, and a
+    // for-loop over a list it can read is read once per value; each is judged as if written out.
+    // Everything else a path is built from stays built.
+    const KNOWN = ['cat "$HOME/notes.md"', 'head "${PWD}/notes.md"', 'grep -n due "$PWD/notes.md"', 'for f in *.md; do cat "$f"; done',
+      'for f in a.md b.md; do head -5 "$f"; done', 'for f in *.md; do cp "$f" "$f.bak"; done'];
+    is('a variable the guard knows as it checks ($HOME, $PWD) builds nothing, nor does a loop over words, or over a pattern in its own folder',
+       KNOWN.map(() => 'allow'), KNOWN.map(c => off('Bash', { command: c })));
+    const STILL = ['cat "$HOME/../x"', 'cd /; cat "$PWD/x"', 'HOME=/x; cat "$HOME/notes.md"', 'for f in $(ls); do cat "$f"; done', 'for f in ~/*; do cat "$f"; done',
+      'for f in ../*; do cat "$f"; done', 'cd ..; for f in *; do cat "$f"; done', 'for f in *.md; do f=x; cat "$f"; done', 'for f in "a b"; do cat $f; done',
+      'while read f; do cat "$f"; done < list', 'cat "$1"', 'cat "$OTHER"'];
+    is('…while a climb, a cd, a reassigned variable, a list built as it runs or reaching outside, a value sh would split, while-read, $1 and a variable it does not know stay built',
+       STILL.map(() => true), STILL.map(c => /^hold (.*,)?built(,|$)/.test(off('Bash', { command: c }))));
+    is('…and what a known value or a loop names is judged as if written out: refused where the path written out is', ['deny', 'deny'],
+       ['cat "$HOME"/.local/share/ghostfl*/browsers/x', 'for f in .bro*; do cat "$f/Default/Cookies"; done'].map(c => off('Bash', { command: c })));
     is('…while what is not in it reads as before', ['allow', 'allow', 'allow', 'allow'],
        [d('Read', { file_path: path.join(heronDir, 'notes.md') }), d('Bash', { command: 'ls -la' }), d('Bash', { command: 'cat notes.md' }), d('Glob', { pattern: '**/*.md' })]);
     is('the switch\'s own file is refused to a write and to a read', ['deny', 'deny'],

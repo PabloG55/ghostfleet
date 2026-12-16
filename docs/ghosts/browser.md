@@ -326,14 +326,28 @@ on stderr.
   - **A path built as it runs is held** (`unknown`, which Use this computer runs) for the readers
     that hand a file's bytes on: `cat`, `less`, `head`, `tail`, `grep`, `base64`, `cp`, `tar`, `zip`,
     `rsync`, `scp`, a file `curl` uploads (`-T`, `-d @`, `-F name=@`), words `xargs` appends, and a
-    `<` redirect into one of them. "Built as it runs" is `$( )`, a backtick, or any variable; the
-    guard expands `~` and nothing else. The Read tool's path is held the same way when it is written
-    as a shell would build it. An interpreter's script and a program the guard does not know are held
-    already, as calls it cannot read.
+    `<` redirect into one of them. "Built as it runs" is `$( )`, a backtick, an assignment from
+    either, a `while read` loop's variable, `$1` and its kin, and any variable the guard does not
+    know. The hold says so on its card in those words: a path built while the command runs, inside a
+    command that reads, copies or sends files. The Read tool's path is held the same way when it is
+    written as a shell would build it. An interpreter's script and a program the guard does not know
+    are held already, as calls it cannot read.
+  - **What is not built, and is judged as if written out** (`knownOf` and `loopRuns`):
+    - a variable whose value the guard knows as it checks: `$HOME`, `$USER`, `$TMPDIR`, and `$PWD`
+      with no `cd` in the command; never when the command names it any other way (`HOME=`, `export`,
+      `read`, `unset`), nor when a `..` could climb from it;
+    - a `for` loop's variable over words, or over a pattern that stays in the ghost's own folder
+      (`for f in *.md`): the command is read once for each value. A list built as it runs, a pattern
+      that could reach outside, or a value with a space in it (sh would split it) stays built.
+
+    So `cat "$HOME/notes.md"` is a read of `~/notes.md`, and a known value that spells a path the
+    guard refuses is refused like the path itself.
   - **Measured on the live ghosts' own calls**, the run-time rule over every reader the guard knows
-    held more than 2 in 100 of them. It was narrowed to the list above: a variable that is a count, a
-    pattern or a filter's value is no path, and `wc`, `strings`, `xxd`, `od`, `ls` and the like no
-    longer hold for one. A guard that holds everyday commands teaches the owner to press Allow.
+    held more than 2 in 100 of them. A guard that holds everyday commands teaches the owner to press
+    Allow, so it was narrowed: first to the readers above (a variable that is a count, a pattern or a
+    filter's value is no path, and `wc`, `strings`, `xxd`, `od`, `ls` and the like no longer hold for
+    one), then by what the guard knows, as just said. On a sample of 51 calls, one held call is
+    already 1.96 in 100: a sample this size cannot tell a 2% rule from a 4% rule.
 
 ## 6. Sign-ins
 
