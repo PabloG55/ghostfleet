@@ -1387,6 +1387,18 @@ LAN-only and does not help from a café.
 > peer vm, idle 1210s)`. The Mac's own HID keeps the words it always had (`at the Mac (idle
 > 14s)`). `fleet-serve push` prints which readings this host takes and what each says now.
 >
+> **Workers only on a device that asked for them.** Each device has Settings → Notifications →
+> *Notify me about workers too*, off unless turned on, kept as `workers: true` on its
+> subscription record through the same `POST /api/push/subscribe`. A record with no field is
+> off, so the devices that subscribed before the switch existed went quiet about workers when it
+> landed, on purpose. With it off, a device still hears every lead (the master, and a sub-lead:
+> any session a `<sock>.<child>.parent` tag names), a lead's `undelivered` wake, the ghosts,
+> secrets, logins and account notices; a worker's answer and need-you are left out of its list.
+> The list is made per device in `pushTick` (`deviceSends`), before anything is sent, and the
+> burst window is per device too: a device whose list was empty has spent none of its window, so
+> a lead answering a moment after a worker finished still reaches the device that said no to
+> workers. `fleet-serve push` shows each subscription's setting.
+>
 > Native Claude Code push (below) is still worth having and is not replaced by this: it
 > fires on the permission prompts inside ONE session, and this says which of thirty
 > sessions to open.

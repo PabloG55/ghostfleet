@@ -43,7 +43,7 @@
 //     wrapped before the app runs), as is every challenge and signature the authenticator
 //     handled: the "never holds a secret" rows search the one for the other.
 //   - A frame that stops reading is a frame whose thread is busy: the check holds the frame's
-//     thread for six seconds while its terminal prints 3 MB.
+//     thread while its terminal prints 3 MB, until the page has closed the stream, and then lets go.
 //   - A third machine, `acme-web`, is there to be the other machine whose settings acme-api's
 //     frame must not see.
 //
@@ -954,14 +954,54 @@ try {
   await shot('08f-terminal');
 
   // ── a stream the frame stops reading is closed, not kept for it ───────────────────────
-  await frameType('.tool-host .xterm-screen', "head -c 3000000 /dev/zero | tr '\\0' x; echo flood-done");
+  // The frame stops reading by being busy, and it stays busy until the page has closed the stream
+  // (or HOLD_MS, as a bound for a page that never does). It used to be held for a fixed six
+  // seconds, which was a guess at how fast the machine's shell, its tmux and the tunnel move the
+  // flood: the megabyte is counted at the page (loader.js deliver, bytes handed over and not
+  // acknowledged), so a flood that had not put a megabyte across the port when the six seconds
+  // ended was simply read, acknowledged and never closed. Measured with the flood trickled at
+  // 100 KB/s: 512 KB across when the hold ended, the stream read to the end, and "no sheet", the
+  // macOS runner's red word for word. Holding until the close takes the flood's speed out of it.
+  //   RELAY_BOOT_FLOOD_KBPS=100 trickles the flood at about that rate, as a runner slow to move it
+  // does: what this row was watched red with, and what it is watched green with.
+  const HOLD_MS = 45000;
+  const kbps = +process.env.RELAY_BOOT_FLOOD_KBPS || 0;
+  const flood = kbps > 0
+    ? `i=0; while [ $i -lt ${Math.ceil(30000 / kbps)} ]; do head -c ${kbps * 100} /dev/zero | tr '\\0' x; sleep 0.1; i=$((i+1)); done; echo flood-done`
+    : "head -c 3000000 /dev/zero | tr '\\0' x; echo flood-done";
+  const fromPort = await b.evaluate(() => window.__gf.port.length);
+  await frameType('.tool-host .xterm-screen', flood);
   await frameKey('Enter');
-  await frameEval(() => { const t = Date.now(); while (Date.now() - t < 6000) { /* the frame is busy: it reads nothing */ } return true; });
-  const slow = await until(async () => { const p = await page(); return p.fail === 'slow' ? p : null; }, 15000);
+  // Chrome runs the sandboxed frame in a process of its own, which is what lets the page go on
+  // reading the tunnel, and this check go on asking the page, while the frame's thread is held.
+  // The loop runs past HOLD_MS so that it is still running when it is released, either way:
+  // Runtime.terminateExecution with nothing running would end the frame's NEXT script instead.
+  const heldFrame = frames[frames.length - 1];
+  const heldAt = Date.now();
+  let hold = null;
+  if (heldFrame) {
+    hold = { done: false };
+    const busy = heldFrame.s.call('Runtime.evaluate', { returnByValue: true,
+      expression: `(() => { const t = Date.now(); while (Date.now() - t < ${HOLD_MS + 5000}) { /* the frame is busy: it reads nothing */ } return 'ran out'; })()` })
+      .then((r) => (r.exceptionDetails ? `threw: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}` : r.result?.value),
+        // An evaluate Chrome terminated is answered with an error of its own, not an exception.
+        (e) => (/Execution was terminated/.test(String(e?.message || e)) ? 'released' : String(e?.message || e)));
+    hold.end = Promise.race([busy, heldFrame.gone.then(() => 'the frame went away')]).finally(() => { hold.done = true; });
+  }
+  const slow = hold && await until(async () => { const p = await page(); return p.fail === 'slow' ? p : null; }, HOLD_MS);
+  const heldFor = ((Date.now() - heldAt) / 1000).toFixed(1);
+  if (hold && !hold.done) await heldFrame.s.call('Runtime.terminateExecution').catch(() => {});
+  const holdEnd = hold ? await hold.end : 'there was no frame target to hold';
+  // What crossed the port while the frame was held, for a red row: under a megabyte is a flood
+  // that never got there; over one with no close is the page not counting.
+  const crossed = await b.evaluate((i) => window.__gf.port.slice(i).filter((x) => x.startsWith('down {"t":"wsmsg"'))
+    .reduce((n, x) => { try { return n + String(JSON.parse(x.slice(5)).data || '').length; } catch { return n; } }, 0), fromPort);
   is('a stream the frame stopped reading is closed at 1 MB, and the phone says so in §11\'s words',
-     'acme-api sent more than this screen could keep up with. That screen was closed so it would not fill this phone. Open it again.', slow?.sheet || (await page()).sheet || 'no sheet');
+     'acme-api sent more than this screen could keep up with. That screen was closed so it would not fill this phone. Open it again.',
+     slow?.sheet || `${(await page()).sheet || 'no sheet'} (${crossed} bytes of the flood crossed the port in ${heldFor} s of holding the frame; the hold: ${holdEnd})`);
   is('...the frame\'s socket was closed with it, with the slow reader\'s code', true,
      await b.evaluate(() => window.__gf.port.some((x) => x.startsWith('down ') && x.includes('"t":"wsclose"') && x.includes('"code":4009'))));
+  is('...and the frame was let go once it had been, rather than held for the rest of the bound', 'released', holdEnd);
   await shot('08g-slow');
   await closeSheet();
   await frameEval(() => { location.hash = '#/'; });

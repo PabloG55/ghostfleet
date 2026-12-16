@@ -48,7 +48,8 @@ const PROJECT = 'acme-api', SESSION = 'api-fix', OTHER = 'docs-pass';
 const PACES = /export const LIVE_MS = (\d+), IDLE_MS = (\d+)/.exec(fs.readFileSync(path.join(WEB, 'ui', 'transcript.js'), 'utf8'));
 if (!PACES) throw new Error('web/ui/transcript.js no longer declares LIVE_MS and IDLE_MS where this check reads them');
 const LIVE_MS = Number(PACES[1]), IDLE_MS = Number(PACES[2]);
-const REPLY = 'The backoff column is gone and the suite is green on both legs.';
+const FIXTURE_TS = 1787340120;   // web/fixtures/session-acme-api-api-fix.json: its last message
+const REPLY ='The backoff column is gone and the suite is green on both legs.';
 // (The fixture conversation already holds a small table, which md.js FITS to its bubble
 // rather than scrolling, so every lookup below takes the last scrolling one.)
 // A turn with a table wider than any phone and a code line longer than one: the two things in
@@ -198,6 +199,20 @@ async function fakeDaemon() {
 // switch the scenario can flip — document.hidden and the event, which is what a resume hands
 // the page.
 const INIT = () => `(() => {
+  // The page's clock, moved so the fixture's messages sit a whole number of days old. Their
+  // "N d ago" label turns over at 12 h past a day, so on the real clock it ticks once a day,
+  // at a time nobody chose, and the row asking "did a poll change the DOM" read that tick as
+  // a rebuild. A constant offset, not a frozen clock (which would stop every timer in the
+  // client), puts the tick half a day from any run. CHAT_LANDS_AGE_PHASE moves it, in seconds:
+  // the red check sets it a few seconds short of the tick.
+  {
+    const DAY = 86400, ts = ${FIXTURE_TS}, phase = ${+process.env.CHAT_LANDS_AGE_PHASE || 0};
+    const D = Date, now = D.now.bind(D);
+    const off = ((((ts - now() / 1000) % DAY) + DAY) % DAY + phase) * 1000;
+    const Shifted = function (...a) { return a.length ? new D(...a) : new D(now() + off); };
+    Shifted.prototype = D.prototype; Shifted.now = () => now() + off; Shifted.parse = D.parse; Shifted.UTC = D.UTC;
+    window.Date = Shifted;
+  }
   try {
     sessionStorage.setItem('gf.session:' + location.origin, JSON.stringify({ t: 'chat-lands-token', exp: Date.now() / 1000 + 3600 }));
   } catch {}
