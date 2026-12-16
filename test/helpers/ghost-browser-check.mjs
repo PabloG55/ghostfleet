@@ -108,6 +108,8 @@ const MAC = process.platform === 'darwin';
   is('shown: the same profile without --headless', [false, true], [v.some(a => a.startsWith('--headless')), v.includes(`--user-data-dir=${P}`)]);
   const mv = GB.browserArgs({ profile: P, platform: 'darwin', visible: true, pipe: false });
   is('… a Mac\'s window takes a port the system picks, not a pipe', [true, false], [mv.includes('--remote-debugging-port=0'), mv.includes('--remote-debugging-pipe')]);
+  is('… prompts answered no, nothing fetched in the background, no password leak check', [true, true, true],
+     ['--deny-permission-prompts', '--disable-background-networking', '--disable-features=PasswordLeakDetection'].map(a => h.includes(a)));
 
   const g = path.join(tmp, 'unit', 'steady-heron');
   fs.mkdirSync(path.join(g, '.browser', 'profile', 'Default'), { recursive: true });
@@ -119,6 +121,8 @@ const MAC = process.platform === 'darwin';
   is('the profile is told: no password manager, no autofill, no session restore', [false, false, false, false, 5],
      [prefs.credentials_enable_service, prefs.profile.password_manager_enabled, prefs.autofill.enabled, prefs.autofill.profile_enabled, prefs.session.restore_on_startup]);
   is('… and keeps what else it had', [1, 'Steady Heron'], [prefs.acme?.kept, prefs.profile.name]);
+  is('… nothing fetched ahead of a click, and a download would land in its own folder, never the owner\'s', [2, path.join(g, '.browser', 'downloads'), false],
+     [prefs.net?.network_prediction_options, prefs.download?.default_directory, prefs.download?.prompt_for_download]);
   const l = path.join(tmp, 'unit', 'amber-otter');
   fs.mkdirSync(l, { recursive: true });
   fs.symlinkSync(path.join(tmp, 'unit'), path.join(l, '.browser'));
@@ -130,6 +134,21 @@ const MAC = process.platform === 'darwin';
   is('a field named as a code is one (otp, totp, mfa_code, verificationCode, one-time-code, pin, 2fa, code)', code.map(() => true), code);
   const not = ['shipping', 'postcode', 'zip_code', 'promoCode', 'country_code', 'opinion', 'email'].map(n => GB.readsAsCode(n));
   is('… and one that only contains the letters, or is an address or a price, is not (shipping, postcode, zip_code, promoCode, country_code, opinion, email)', not.map(() => false), not);
+  // What a page may load (refusalOf): the fleet's port is 8787 here, and any port for /api/.
+  const ref = (u, part = false) => { const r = GB.refusalOf(u, [8787], part); return r ? r.why : 'ok'; };
+  const schemes = ['file:///etc/hosts', 'chrome://settings', 'chrome-extension://abc/x.html', 'devtools://devtools/x', 'view-source:https://portal.example.com/', 'filesystem:https://portal.example.com/temporary/x', 'ftp://portal.example.com/x', 'javascript:alert(1)', 'not an address'];
+  is('every scheme but http, https, data and blob is refused (file, chrome, chrome-extension, devtools, view-source, filesystem, ftp, javascript, an unreadable one)', schemes.map(() => 'scheme'), schemes.map(u => ref(u)));
+  is('… and those four are not', ['ok', 'ok', 'ok', 'ok'], ['https://portal.example.com/a', 'http://portal.example.com/a', 'data:text/html,hi', 'blob:https://portal.example.com/1-2'].map(u => ref(u)));
+  is('… the PDF viewer\'s own files only as parts of a page: a page of them, or any other extension\'s, is refused', ['ok', 'ok', 'scheme', 'scheme', 'scheme'],
+     [ref('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/main.js', true), ref('chrome://resources/css/text_defaults_md.css', true),
+      ref('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html'), ref('chrome-extension://abcdefghijklmnopabcdefghijklmnop/x.js', true), ref('chrome://settings/', true)]);
+  const home = ['http://127.0.0.1:8787/', 'http://127.9.8.7:8787/x', 'http://localhost:8787/', 'http://localhost.:8787/', 'http://ghost.localhost:8787/', 'http://[::1]:8787/',
+    'http://[0:0:0:0:0:0:0:1]:8787/', 'http://[::ffff:127.0.0.1]:8787/', 'http://0.0.0.0:8787/', 'http://[::]:8787/', 'http://2130706433:8787/', 'http://0x7f.1:8787/', 'https://localhost:8787/'];
+  is('the fleet\'s port on this machine is refused, by every spelling of this machine (127/8, localhost and its subdomains, ::1, v4-in-v6, 0.0.0.0, ::, a number)', home.map(() => 'fleet'), home.map(u => ref(u)));
+  const api = ['http://127.0.0.1:9999/api/ghosts', 'http://127.0.0.1:9999/API/x', 'http://127.0.0.1:9999//api/x', 'http://127.0.0.1:9999/%61pi/x', 'http://localhost:9999/api'];
+  is('… and /api/ on any port of it, however the path is spelled', api.map(() => 'fleet'), api.map(u => ref(u)));
+  is('… while another port of it, and the fleet\'s port elsewhere, load', ['ok', 'ok', 'ok', 'ok'],
+     ['http://127.0.0.1:9999/login', 'http://localhost:9999/apiary', 'https://portal.example.com:8787/', 'https://portal.example.com/api/x'].map(u => ref(u)));
   const k = (s) => { const x = GB.parseKey(s); return x ? `${x.key}/${x.keyCode}/${x.modifiers}/${x.text ?? ''}/${x.name}` : null; };
   is('keys are real keys: enter, ctrl+a, shift+tab, a digit; nonsense is none', ['Enter/13/0/\r/enter', 'a/65/2//ctrl+a', 'Tab/9/8//shift+tab', '7/55/0/7/7', null],
      [k('Enter'), k('ctrl+a'), k('shift+Tab'), k('7'), k('hyper+q')]);
@@ -139,18 +158,26 @@ const MAC = process.platform === 'darwin';
 const found = GB.findBrowser();
 const PASS = 'Pw-7Hq2-steady-heron', USER = 'heron-user-7781', CODE = '482913', TYPED = 'typed-secret-zq81';
 const SECRETS = [PASS, USER, CODE, TYPED];
+// What the browser must never bring back: a file of the owner's, and the fleet's own answers.
+const FILE_CANARY = 'planted-file-canary-quiet-tern-5531', FLEET_CANARY = 'fleet-answer-canary-amber-otter-8817';
+let fleetHits = [], extraHits = [], extraPorts = [];
 
 // The stand-in server: every check is recorded; the sign-in is for one origin, and a submit to /form
 // is held while `holdForm` is on.
 const asked = [], secretAsks = [];
 let allowed = '', holdForm = true;
 const server = http.createServer((req, res) => {
+  // Anything but the tool's own POSTs is a page reaching the fleet: counted, and answered with the
+  // canary, as fleet-serve would answer a page of its own.
+  if (req.method !== 'POST') { fleetHits.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<p>${FLEET_CANARY}</p>`); return; }
   let b = '';
   req.on('data', d => { b += d; });
   req.on('end', () => {
     let body = {};
     try { body = JSON.parse(b); } catch {}
-    const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    // A check's answer names the ports this server answers on, as fleet-serve's does: here one more
+    // than serve.json says, which only that answer can make the fleet's.
+    const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(req.url === '/api/ghosts/browser-check' ? { ...o, ports: extraPorts } : o)); };
     if (req.url === '/api/ghosts/browser-check') {
       asked.push(body);
       if (body.did) return reply({ verdict: 'allow' });
@@ -321,6 +348,9 @@ if (!found.ok) {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const serveFile = path.join(tmp, 'serve.json');
   fs.writeFileSync(serveFile, JSON.stringify({ port: server.address().port }));
+  const extra = http.createServer((req, res) => { extraHits.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<p>${FLEET_CANARY}</p>`); });
+  await new Promise(r => extra.listen(0, '127.0.0.1', r));
+  extraPorts = [extra.address().port];
   const site = await portal({ username: USER, password: PASS, code: CODE });
   allowed = new URL(site.base).origin;
   // The positive control for the port check: a port this helper listens on is seen.
@@ -483,6 +513,111 @@ if (!found.ok) {
     is('tabs: two, the new one current', [true, true], [/^2\. .*\(you are here\)$/m.test(r.text), /^1\. /m.test(r.text)]);
     r = await m.call('focus', { tab: 1 });
     is('focus: back in the first', true, r.text.startsWith('Now in tab 1'));
+
+    // The profile, read here as well as at the end: the browser writes a tab's last few pages into
+    // Default/Sessions with what their fields held, and the pages below would push the sign-in out
+    // of it before the end. Closed first, so what it saves is on disk.
+    await m.call('done');
+    is('the profile holds no secret once the browser is closed after a sign-in and a code', [], holding(profile, [PASS, USER, CODE]));
+
+    // ── not a way around the guard: what a page may load ──
+    const F = `http://127.0.0.1:${server.address().port}`, X = `http://127.0.0.1:${extra.address().port}`;
+    const planted = path.join(tmp, 'planted.txt');
+    fs.writeFileSync(planted, `${FILE_CANARY}\n`);
+    const said = [];
+    const call = async (n, a) => { const x = await m.call(n, a); said.push(x.text); return x; };
+    const reach = (how, to = `${F}/api/canary`) => `${site.base}/reach/${how}?to=${encodeURIComponent(to)}`;
+    const treeUntil = async (re, s = 8) => { let x; for (let i = 0; i < s * 4; i++) { x = await call('tree'); if (re.test(x.text)) break; await sleep(250); } return x; };
+    fleetHits = []; extraHits = [];
+    // What the fleet heard since the last row asked: each row answers for its own page.
+    let h0 = 0;
+    const heard = () => { const x = fleetHits.slice(h0); h0 = fleetHits.length; return x; };
+    r = await call('open', { url: `file://${planted}` });
+    t = await call('tree');
+    is('open file:// is refused in words, and the file is not what the page shows', [true, true, false],
+       [r.error, /nothing was (loaded|done)/i.test(r.text), t.text.includes(FILE_CANARY)]);
+    heard();
+    r = await call('open', { url: `${F}/api/canary` });
+    is('open of the fleet\'s own port is refused, in words that say why, and the fleet heard nothing', [true, true, []],
+       [r.error, /ghostfleet/.test(r.text), heard()]);
+    r = await call('open', { url: `${X}/page` });
+    is('… and of a port only the server\'s answer named', [true, []], [r.error, extraHits]);
+    r = await call('open', { url: reach('iframe') });
+    t = await call('tree');
+    is('a page that frames the fleet: the frame shows nothing of it, the answer says so, and the fleet heard nothing', [false, true, []],
+       [t.text.includes(FLEET_CANARY), /ghostfleet/.test(r.text + t.text), heard()]);
+    r = await call('open', { url: reach('redirect') });
+    is('a page that redirects there is not opened, and says so', [true, true, []], [r.error, /ghostfleet/.test(r.text), heard()]);
+    r = await call('open', { url: reach('location') });
+    t = await call('tree');
+    is('a page that sends itself there by location= is refused, in words', [true, false, []],
+       [/ghostfleet/.test(r.text + t.text), t.text.includes(FLEET_CANARY), heard()]);
+    await call('open', { url: reach('fetch') });
+    t = await treeUntil(/fetch (answered|refused)/);
+    is('a page\'s fetch() there is refused, and the fleet heard nothing', [true, []], [/fetch refused/.test(t.text), heard()]);
+    await call('open', { url: reach('worker') });
+    t = await treeUntil(/worker (answered|refused)/);
+    is('… and a worker\'s, started by the page', [true, []], [/worker refused/.test(t.text), heard()]);
+    await call('open', { url: reach('oopif') });
+    t = await treeUntil(/fetch (answered|refused)/);
+    is('… and from a frame of another site, in a process of its own', [true, []], [/fetch refused/.test(t.text), heard()]);
+    await call('open', { url: reach('data') });
+    t = await treeUntil(/data frame (answered|refused)/);
+    is('… and from a data: frame', [true, []], [/data frame refused/.test(t.text), heard()]);
+    await call('open', { url: reach('link') });
+    t = await call('tree');
+    const nd = asked.filter(a => a.did).length;
+    r = await call('click', { ref: refOf(t.text, /link "Open the report"/) });
+    const rd = asked.filter(a => a.did).slice(nd).at(-1)?.did;
+    is('a link there: the click says nothing was loaded, and its "did" says refused, and why', [true, 'refused', 'fleet', []],
+       [/nothing was loaded/.test(r.text), rd?.effect, rd?.refused?.[0]?.why, heard()]);
+    await call('open', { url: reach('tab') });
+    t = await call('tree');
+    r = await call('click', { ref: refOf(t.text, /button "Open the report in a new tab"/) });
+    await sleep(1500);
+    r = await call('tabs');
+    is('… and a tab the page opens is held to the same, from its first request', [[], true], [heard(), /ghostfleet/.test(said.slice(-3).join('\n'))]);
+    const tabsNow = (r.text.match(/^\d+\. /gm) || []).length;
+    if (tabsNow > 1) { await call('focus', { tab: tabsNow }); await call('done'); }
+    await call('open', { url: `${site.base}/login` });
+    t = await call('tree');
+    await call('open', { url: `${site.alt}/other` });
+    const t2 = await call('tree');
+    is('the other direction: a site on another port of this machine still loads, by either name', [true, true],
+       [/heading "Sign in to the portal"/.test(t.text), !/ghostfleet/.test(t2.text) && t2.text.includes('"Other"')]);
+
+    // Downloads, file choosers, permission prompts.
+    const dlName = `ghost-download-${process.pid}.txt`;
+    const dlDir = path.join(dir, '.browser', 'downloads');
+    await call('open', { url: `${site.base}/downloads?name=${dlName}` });
+    t = await call('tree');
+    r = await call('click', { ref: refOf(t.text, /link "Get the file"/) });
+    await sleep(1500);
+    const named = [];
+    const findName = (d) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const q2 = path.join(d, e.name); if (e.name.includes(dlName.replace(/\.txt$/, ''))) named.push(path.relative(dir, q2)); if (e.isDirectory() && !e.isSymbolicLink()) findName(q2); } };
+    findName(path.join(dir, '.browser'));
+    const homes = [...new Set([os.homedir(), os.userInfo().homedir])].map(h => path.join(h, 'Downloads', dlName));
+    is('a download is refused in words, and no file of it is anywhere: the browser\'s download folder, its profile, or Downloads', [true, [], [], []],
+       [/never saves/.test(r.text), (() => { try { return fs.readdirSync(dlDir); } catch { return []; } })(), named, homes.filter(there)]);
+    await call('open', { url: `${site.base}/upload` });
+    t = await call('tree');
+    const fileRef = refOf(t.text, /button "Attach a file"/);
+    r = await call('click', { ref: fileRef });
+    const r2 = await call('click', { ref: fileRef });
+    t = await call('tree');
+    is('a file input\'s chooser is refused in words, twice over (none stays open), and the page was given no file', [true, true, true],
+       [/file chooser/.test(r.text), /file chooser/.test(r2.text), /"(no file|chooser closed, 0 files)"/.test(t.text)]);
+    await call('open', { url: `${site.base}/perm` });
+    t = await treeUntil(/told:/);
+    is('a page asking for where the machine is, notifications, the camera or the microphone is told no', 'told: geolocation denied, notifications denied, camera denied, microphone denied',
+       (/told: [^"]*/.exec(t.text) || [''])[0]);
+    // Chrome's PDF viewer is an extension page: its own files are let through, as parts of a page.
+    r = await call('open', { url: `${site.base}/invoice.pdf` });
+    t = await treeUntil(/textbox "Page number"/);
+    is('a PDF is drawn: the viewer\'s own files load, and nothing was refused', [true, true, false],
+       [t.text.includes('frame chrome-extension://'), /textbox "Page number"/.test(t.text), /nothing was loaded/.test(r.text + t.text)]);
+    is('no answer of any of that held the planted file or the fleet\'s own words', [false, false],
+       [said.join('\n').includes(FILE_CANARY), said.join('\n').includes(FLEET_CANARY)]);
 
     // Closing.
     r = await m.call('done');

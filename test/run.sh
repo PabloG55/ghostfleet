@@ -39527,17 +39527,32 @@ fi
 # or the profile left behind; a picture covers every secret field and takes the covers off again;
 # shown to the owner (through a stand-in launcher, so no window ever opens) it is the same profile,
 # still signed in, and the ghost's tools do nothing until it is given back; and the session's end
-# leaves no process of it and no Singleton* lock. Watched red, one break at a time: a debugging port
+# leaves no process of it and no Singleton* lock. And it is no way around the guard: every request
+# of every target (a page, a frame of another site, a worker, a tab a page opens, a redirect,
+# location=) is checked before it runs, against a stand-in fleet that counts what reached it. A
+# file: address, the fleet's port and /api/ on any port of this machine are refused, and nothing
+# reaches the stand-in, while another port of this machine still loads; a download saves nothing,
+# a file chooser closes empty, permission prompts are denied, and a PDF is still drawn. Watched
+# red, one break at a time: a debugging port
 # added (3 rows), no covers (4), covers left on (1), cookies not carried over a relaunch (2), no
-# teardown (9), a hold read as allow (4), a password's text sent to the check (2), a value in an
+# teardown (8), a hold read as allow (4), a password's text sent to the check (2), a value in an
 # answer (4) and on stderr (3), the tree showing values (3), tools working while shown (5), the
 # page's origin for a frame's field (4), a Mac's window started without open -g (2), a filled field
-# not kept out of the saved session (1: Default/Sessions held the username and the code), the
-# socket left at the umask (1), the password manager on (3: the profile kept the password), the
+# not kept out of the saved session (2: Default/Sessions held the username and the code), the
+# socket left at the umask (1), the password manager on (4: the profile kept the password), the
 # code field unflagged (1), frames outside the live view (2), a silent server read as yes (1),
 # `since` taken as now (1), a covered button clicked anyway (1), and a closed window left as shown
 # (2). Closing the pipe ends the browser by itself, which is why no teardown turns only the
-# shown window's rows red: that one is reached over a port.
+# shown window's rows red: that one is reached over a port. Then the network rule: no Fetch on any
+# target (10), the fleet rule off (14), the ports a check answer names ignored (1), the scheme rule
+# off along with open's own check (4), targets let run before they are armed (2: a frame of
+# another site fetched the fleet, a tab a page opened was not held), no `refused` in a press's
+# did (1), downloads allowed (1), file choosers not intercepted (1), permissions not denied (1),
+# the PDF viewer's own files refused (2), the v4-in-v6 spelling of this machine missed (1), and
+# /api/ read without decoding (1). open's own check off alone turns nothing red, and that is the
+# point of it: the network layer holds both open rows by itself. The profile is searched twice,
+# once right after the sign-in: Chrome saves a tab's last few pages, and the pages the network
+# rows visit would push the filled sign-in out of Default/Sessions before the end.
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"

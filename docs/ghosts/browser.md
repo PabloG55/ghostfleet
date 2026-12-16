@@ -34,6 +34,63 @@ person already has open with their own sessions. This is a separate browser that
   profile's `Singleton*` files go too. The profile itself stays. Closing the pipe also ends the
   browser, so a tool that dies without a word does not leave one running.
 
+### Not a way around the guard
+
+The browser runs as the owner's user, and what it loads, `tree` and `look` read back to the ghost.
+The guard refuses the ghost's own `curl` to fleet-serve and its Read of a file; a page that loaded
+them would undo both, and a top-level GET or a frame sends no Origin for fleet-serve to refuse. So
+the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/ghost-browser.mjs`:
+
+- **Where it is enforced: at the network layer, per target.** Every target is attached by the
+  browser itself (`Target.setAutoAttach` with `waitForDebuggerOnStart`, from the browser down
+  through each page and frame). Each one gets `Fetch.enable` at the Request stage before it runs a
+  line: every page (a tab a page opens included), every frame of another site in its own process,
+  every shared and service worker. A dedicated worker has no Fetch of its own; its requests are
+  paused in the session of the frame that started it, which is armed already. A refused request
+  is failed with `BlockedByClient`, which is what the page sees. A target that cannot be armed is
+  never let run: a page is closed, and anything else stays paused, which runs nothing and loads
+  nothing.
+- **Refused: every scheme but `http`, `https`, `data` and `blob`.** That covers `file:`,
+  `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, `filesystem:`, `ftp:` and
+  `javascript:`, and a `data:` or `blob:` document is held to the rest. **One exception, as a part
+  of a page and never as a page:** Chrome's PDF viewer is an extension page in a frame of its own,
+  and it draws nothing without its own files (`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/`)
+  and Chrome's shared styles (`chrome://resources/`); with them refused, a PDF is a blank page.
+  Those two are Chrome's own files and hold nothing of the owner's. A page of either, or any other
+  extension's file, is still refused.
+- **Refused: the fleet's own servers.** A request to this machine is refused on the fleet's ports,
+  whatever the path, and on any port for a path under `/api/` (decoded, slashes collapsed, any
+  case). "This machine" is `127.0.0.0/8`, `localhost` and its subdomains, `[::1]`, `0.0.0.0`,
+  `[::]` and their v4-in-v6 spellings, as the browser writes them (`2130706433` has become
+  `127.0.0.1` by then). The fleet's ports are:
+  - `serve.json`'s `port`, from the `--serve` the tool is given (the localhost listener shares it);
+  - every port in `ports` on any `browser-check` answer (§3);
+  - while a Mac's window is shown, that window's own debugging port.
+
+  Every other port of this machine stays open: a site the owner runs locally loads.
+- **What this does not see, and what holds there instead.** A *name* that resolves to this machine
+  is not seen here, since a request carries the name and not the address: fleet-serve refuses a
+  Host it does not answer to. A WebSocket is not a request Fetch pauses (measured: neither Fetch
+  nor `Network.setBlockedURLs` stops one): fleet-serve's only WebSocket, `/api/term/ws`, requires
+  an Origin configured for its listener, which a page cannot forge, and a single-use ticket.
+- **Downloads are denied** (`Browser.setDownloadBehavior`, `deny`), and were one ever let through,
+  the profile sends it to `<ghost>/.browser/downloads`, never to the owner's Downloads.
+- **A file chooser is never shown and never filled** (`Page.setInterceptFileChooserDialog`, in
+  every page and frame). The input is told `cancel`, as when a person closes the box. There is no
+  upload tool. An upload is a way out for any file of the owner's.
+- **Permission prompts are answered no.** Where the machine is, notifications, the clipboard, the
+  camera, the microphone and MIDI are denied by `Browser.setPermission`, and any other prompt by
+  `--deny-permission-prompts`.
+- **Nothing is fetched that a page did not ask for**: `--disable-background-networking` (component
+  and list updates), `--disable-features=PasswordLeakDetection`, and no prefetch or prerender
+  (`net.network_prediction_options: 2`).
+- **Each refusal is a plain line in the tool's answer**, for example "that page tried to reach this
+  computer's ghostfleet, which a ghost's browser never may: nothing was loaded", in the answer of the
+  call it happened in, or the next one when a page did it on its own. `open` refuses such an address
+  itself, after the check, before anything is loaded.
+- **All of this holds while the owner has the browser** (§5): a page they look at runs the same
+  scripts, and the profile is the ghost's.
+
 ## 2. The tools (`mcp__ghost-browser__*`)
 
 | tool       | arguments                                      | what it does                                         |
@@ -78,8 +135,15 @@ answer is a no.
 → { verdict: 'allow'|'hold'|'deny', reason?, text? }
 ```
 
-After a press (`click`, `key`), the same body with `did: { effect, url? }` is one more audit row,
-where `effect` is `navigated`, `changed` or `none`. That row allows nothing. While the owner has the
+After a press (`click`, `key`), the same body with `did: { effect, url?, refused? }` is one more
+audit row, where `effect` is `navigated`, `changed`, `none` or `refused` (this tab's own page tried
+to go where a ghost's browser never may), and `refused` lists every page load the press led to
+that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, or the origin and
+path with no query). An `open` that is refused, by its own address or by a redirect, is reported
+the same way with `effect: 'refused'`. That row allows nothing.
+
+The answer may carry `ports: [n…]`, the ports the server answers on. Each one is one of the fleet's
+from then on, which no page of this browser may reach (§1). While the owner has the
 browser (§5) a tool asks nothing: it answers that, and does nothing.
 
 `lib/ghost-guard.mjs` `browserDecide(req, guard)` decides. It uses the same four switches, the

@@ -101,7 +101,9 @@ async function signins() {
   return { text: why(r) };
 }
 
-const gb = DIR ? new GhostBrowser({ dir: DIR, check, secret, signins }) : null;
+// serve.json's port is the fleet's own, which no page of this browser may reach (the localhost
+// listener shares it); the server's answers may name more.
+const gb = DIR ? new GhostBrowser({ dir: DIR, check, secret, signins, ports: [servePort()].filter(Boolean) }) : null;
 let control = null;
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
