@@ -1329,7 +1329,7 @@ export default {
   "ghosts.tier.haiku": "Fast",
   "ghosts.tier.sonnet": "Balanced",
   "ghosts.tier.opus": "Smartest",
-  "ghosts.form.aboutPh": "One line. For example: Checks the Today service every morning",
+  "ghosts.form.aboutPh": "e.g. Checks the Today service daily",
   "ghosts.tab.basics": "Basics",
   "ghosts.tab.routines": "Routines",
   "ghosts.routines.checkin": "Checks in every {every}",
