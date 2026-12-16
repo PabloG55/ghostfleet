@@ -16,17 +16,80 @@ person already has open with their own sessions. This is a separate browser that
   folder is the ghost's but not its to touch: the guard refuses any tool call of the ghost's that
   names it, whether to read or to write (its cookies are sign-ins).
 - **Found, never installed** (`findBrowser` in `lib/ghost-browser.mjs`): `$GHOSTFLEET_BROWSER`,
-  then Chrome, Chromium and Edge in their usual places, then a Playwright cache
+  then Chrome, Chromium and Edge in their usual places and on `PATH`, then a Playwright cache
   (`~/.cache/ms-playwright/chromium-*`, `chromium_headless_shell-*`, and the Mac's
-  `~/Library/Caches/ms-playwright/…`). When none is found, the answer names what to install and
-  nothing is installed.
+  `~/Library/Caches/ms-playwright/…`), a full browser before a headless shell (which cannot be
+  shown) and the newest revision first. When none is found, the answer names what to install
+  (`installWords`; `browserHere()` is the roster's `'ok'|'none'`) and nothing is installed. A
+  `$GHOSTFLEET_BROWSER` that names nothing is that answer too, never a fall-through to another
+  browser. `$GHOSTFLEET_BROWSER_ROOT` stands a folder in for the machine, for the suite.
 - **Driven over `--remote-debugging-pipe`** (fd 3 and 4, NUL-delimited JSON): no port is opened at
   all, so no other user or machine can reach it. No npm dependency.
 - **Headless by default.** It is visible only when the owner asks for it (§5).
 - **Nothing is saved that should not be**: the password manager and autofill are off in the profile,
-  and so is "continue where you left off".
+  and so is "continue where you left off". They are written into `Default/Preferences` before every
+  launch, not only the first, so a switch turned on in a shown window does not outlive it.
 - **It leaves nothing behind when the ghost stops**: `Browser.close`, then the process group is
-  killed if it is still there, and the profile's `Singleton*` files go too. The profile itself stays.
+  killed if it is still there (and every process whose command line carries the profile), and the
+  profile's `Singleton*` files go too. The profile itself stays. Closing the pipe also ends the
+  browser, so a tool that dies without a word does not leave one running.
+
+### Not a way around the guard
+
+The browser runs as the owner's user, and what it loads, `tree` and `look` read back to the ghost.
+The guard refuses the ghost's own `curl` to fleet-serve and its Read of a file; a page that loaded
+them would undo both, and a top-level GET or a frame sends no Origin for fleet-serve to refuse. So
+the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/ghost-browser.mjs`:
+
+- **Where it is enforced: at the network layer, per target.** Every target is attached by the
+  browser itself (`Target.setAutoAttach` with `waitForDebuggerOnStart`, from the browser down
+  through each page and frame). Each one gets `Fetch.enable` at the Request stage before it runs a
+  line: every page (a tab a page opens included), every frame of another site in its own process,
+  every shared and service worker. A dedicated worker has no Fetch of its own; its requests are
+  paused in the session of the frame that started it, which is armed already. A refused request
+  is failed with `BlockedByClient`, which is what the page sees. A target that cannot be armed is
+  never let run: a page is closed, and anything else stays paused, which runs nothing and loads
+  nothing.
+- **Refused: every scheme but `http`, `https`, `data` and `blob`.** That covers `file:`,
+  `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, `filesystem:`, `ftp:` and
+  `javascript:`, and a `data:` or `blob:` document is held to the rest. **One exception, as a part
+  of a page and never as a page:** Chrome's PDF viewer is an extension page in a frame of its own,
+  and it draws nothing without its own files (`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/`)
+  and Chrome's shared styles (`chrome://resources/`); with them refused, a PDF is a blank page.
+  Those two are Chrome's own files and hold nothing of the owner's. A page of either, or any other
+  extension's file, is still refused.
+- **Refused: the fleet's own servers.** A request to this machine is refused on the fleet's ports,
+  whatever the path, and on any port for a path under `/api/` (decoded, slashes collapsed, any
+  case). "This machine" is `127.0.0.0/8`, `localhost` and its subdomains, `[::1]`, `0.0.0.0`,
+  `[::]` and their v4-in-v6 spellings, as the browser writes them (`2130706433` has become
+  `127.0.0.1` by then). The fleet's ports are:
+  - `serve.json`'s `port`, from the `--serve` the tool is given (the localhost listener shares it);
+  - every port in `ports` on any `browser-check` answer (§3);
+  - while a Mac's window is shown, that window's own debugging port.
+
+  Every other port of this machine stays open: a site the owner runs locally loads.
+- **What this does not see, and what holds there instead.** A *name* that resolves to this machine
+  is not seen here, since a request carries the name and not the address: fleet-serve refuses a
+  Host it does not answer to. A WebSocket is not a request Fetch pauses (measured: neither Fetch
+  nor `Network.setBlockedURLs` stops one): fleet-serve's only WebSocket, `/api/term/ws`, requires
+  an Origin configured for its listener, which a page cannot forge, and a single-use ticket.
+- **Downloads are denied** (`Browser.setDownloadBehavior`, `deny`), and were one ever let through,
+  the profile sends it to `<ghost>/.browser/downloads`, never to the owner's Downloads.
+- **A file chooser is never shown and never filled** (`Page.setInterceptFileChooserDialog`, in
+  every page and frame). The input is told `cancel`, as when a person closes the box. There is no
+  upload tool. An upload is a way out for any file of the owner's.
+- **Permission prompts are answered no.** Where the machine is, notifications, the clipboard, the
+  camera, the microphone and MIDI are denied by `Browser.setPermission`, and any other prompt by
+  `--deny-permission-prompts`.
+- **Nothing is fetched that a page did not ask for**: `--disable-background-networking` (component
+  and list updates), `--disable-features=PasswordLeakDetection`, and no prefetch or prerender
+  (`net.network_prediction_options: 2`).
+- **Each refusal is a plain line in the tool's answer**, for example "that page tried to reach this
+  computer's ghostfleet, which a ghost's browser never may: nothing was loaded", in the answer of the
+  call it happened in, or the next one when a page did it on its own. `open` refuses such an address
+  itself, after the check, before anything is loaded.
+- **All of this holds while the owner has the browser** (§5): a page they look at runs the same
+  scripts, and the profile is the ghost's.
 
 ## 2. The tools (`mcp__ghost-browser__*`)
 
@@ -46,7 +109,11 @@ person already has open with their own sessions. This is a separate browser that
 | `code`     | `signin`, `ref`                                | get the sign-in's one-time code and fill it. Answers `filled` |
 | `done`     |                                                | close the browser                                    |
 
-Refs come from the last `tree`, and a ref that is gone answers "read the page again".
+Refs come from the last `tree`, and a ref that is gone answers "read the page again". A page that
+went elsewhere takes its refs with it.
+
+A click lands on the centre of the element, in whatever frame it is in, and only if that element is
+what is at that point: one with something laid over it is refused, not clicked.
 
 ## 3. Every call is asked first
 
@@ -62,12 +129,22 @@ answer is a no.
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
             password: bool, otp: bool, secret: bool },   // what the tool read at the ref, never what the ghost said
   text?,            // typed text; never into a password, otp or secret field
-  length?, key?, signin? }
+  length?,          // how many characters were typed (always sent with type)
+  key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
+  signin?, replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
 → { verdict: 'allow'|'hold'|'deny', reason?, text? }
 ```
 
-After the action, the same body with `did: { effect, url? }` is one more audit row. That row
-allows nothing.
+After a press (`click`, `key`), the same body with `did: { effect, url?, refused? }` is one more
+audit row, where `effect` is `navigated`, `changed`, `none` or `refused` (this tab's own page tried
+to go where a ghost's browser never may), and `refused` lists every page load the press led to
+that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, or the origin and
+path with no query). An `open` that is refused, by its own address or by a redirect, is reported
+the same way with `effect: 'refused'`. That row allows nothing.
+
+The answer may carry `ports: [n…]`, the ports the server answers on. Each one is one of the fleet's
+from then on, which no page of this browser may reach (§1). While the owner has the
+browser (§5) a tool asks nothing: it answers that, and does nothing.
 
 `lib/ghost-guard.mjs` `browserDecide(req, guard)` decides. It uses the same four switches, the
 owner's rules and Always:
@@ -120,11 +197,21 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     the value.
   - The response is never written to any log.
 - **`look` masks** every `input[type=password]`, every field with `autocomplete=one-time-code` or a
-  name or id that reads as a code (`otp|totp|2fa|mfa|code|pin`), and every field a secret was typed
+  name, id or label that reads as a code (`readsAsCode`), and every field a secret was typed
   into this session. Each is covered with a solid box before the capture, and the box comes off
-  after it.
+  after it. A page that takes a box away while the picture is taken gets no picture.
+  - "Reads as a code" goes by words, not letters: the name is split into its words
+    (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
+    `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
+    match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
+    address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
-- **The leak test** (`test/helpers/ghost-browser-leak.mjs`) plants one known value as a password,
+- **A field a secret went into is kept out of the page's saved state**: the tool sets
+  `autocomplete=off` on it before typing. Without that, the browser saves what a form's fields hold
+  with each history entry, and `Default/Sessions` was measured holding the username and the code.
+- **The leak test** (`test/helpers/ghost-browser-leak.mjs`; the browser's own suite group, in
+  `test/helpers/ghost-browser-check.mjs`, already holds the tool's half: no value in a result, the
+  tree, a check, stderr or the profile) plants one known value as a password,
   one as a TOTP seed and one as an emailed code. It drives every tool against the stub site, then
   greps every tool result, the serve log, the audit file, the push and Telegram outboxes, the
   ghost's `.ghost.json` and folder (the profile included) and the transcript. Not one byte of any
@@ -138,8 +225,17 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   accepted browser ask.
 - **The same profile, relaunched.** Going from headless to visible keeps the session, and so does
   going back.
-- **It never takes the front.** On a Mac the window starts behind the others, without focus. On
-  Linux it opens on `$DISPLAY` / `$WAYLAND_DISPLAY` if there is one.
+- **It never takes the front.** On a Mac the window starts behind the others, without focus:
+  `open -g -n -a <the browser's app> --args …`, a new instance even while the person's own Chrome
+  runs. `open` cannot hand a pipe through, so that mode alone is driven over a debugging port the
+  system picks, on loopback, read from the profile's `DevToolsActivePort`. On Linux it opens on
+  `$DISPLAY` / `$WAYLAND_DISPLAY` if there is one, still over the pipe. A headless shell cannot be
+  shown, and says so.
+- **What carries over** a relaunch is the cookies (a sign-in is mostly a cookie the browser keeps
+  only in memory, and session restore is off) and the tabs' addresses, held in the tool's memory
+  for the relaunch only.
+- **The owner closing the window** gives it back: the tool is headless again, and its next call
+  starts the browser.
 - **With no display**, Show offers the live view instead: a screencast of the page
   (`Page.startScreencast`) in a sheet, into which the owner can click and type. This crosses the
   pairing, so it works from the phone.
@@ -151,12 +247,20 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   by the MCP process. fleet-serve is its only client. It takes one JSON line per request:
 
 ```
-{ op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', url, title, tabs }
-{ op: 'show', how: 'window'|'view' }   → { ok, mode }
+{ op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', running, pid, url, title,
+                                           tabs: [{ id, title, url, current }] }
+{ op: 'show', how: 'window'|'view' }   → { ok, mode } | { ok: false, why, text }
 { op: 'hide' }                         → { ok, mode: 'headless' }
-{ op: 'frames', on: bool }             → then { frame: <jpeg b64>, w, h } lines while on
-{ op: 'input', kind: 'mouse'|'key'|'text', … }   → { ok }   (only while mode is 'view')
+{ op: 'frames', on: bool }             → then { frame: <jpeg b64>, w, h } lines while on (only in 'view')
+{ op: 'input', kind: 'mouse', type, x, y, button?, clickCount?, deltaX?, deltaY? }
+{ op: 'input', kind: 'key', key } | { op: 'input', kind: 'text', text }   → { ok }   (only in 'view')
 ```
+
+`running` says whether a browser is up (the tool is, or there would be no socket), so the roster
+can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
+`no-browser` or `launch-failed`. The socket is made when the tool starts, before any browser, and a
+socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux): a ghost folder
+deep enough to pass that gets no socket, and the tool says so on stderr.
 
 ## 6. Sign-ins
 
@@ -226,6 +330,10 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     sender pattern, polling up to `timeout` (default 120 s, at most 300 s).
   - It takes the code with the sign-in's pattern, or by default the first 4–8 digit number next to
     a word like code, código or verification.
+  - The sender pattern is a glob or a substring, case-blind. When a From header has a bracketed
+    address, only that address is the sender: an address written into the display name is not.
+  - The server's certificate is checked against the system's roots. `GHOSTFLEET_IMAP_CA` adds one
+    more root (a test's own CA), and nothing turns the check off.
 - **SMS** (`lib/otp-sms.mjs`): an in-memory inbox in fleet-serve. A code is kept until it is used
   or for 10 minutes, whichever comes first, and is never written to disk or to a log. It comes in
   two ways:
@@ -238,6 +346,8 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     machine's inbox (`POST /api/sign-in-codes/take`, signed with `peerRequest` and checked with
     `verifySigned`). It asks for a message newer than `since` that matches the sign-in's sender
     and pattern, and a take removes the code from that inbox, so it is used once.
+  - A text posted without a sender counts for any sign-in, but only after every text whose sender
+    matched, so a code is never handed to a sign-in that is waiting for someone else's.
 
 ## 8. Settings
 
@@ -296,8 +406,20 @@ owner's.
   - `source-save {id, command?, server?, values?}` → `{ source }`. A `command` or `server` of `null`
     clears it, and `values` go straight into the store under the source's names.
 - **SMS:**
-  - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool }, url }`
+  - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool, text? }, url }`.
+    `url` is the origin a phone reaches this machine at (the first origin it is configured with),
+    and the door is `<url>/api/sms`. Off a Mac, `mac` is `{ here: false, on: false, fda: false }`;
+    `text` says why Messages cannot be opened, in words that name Full Disk Access.
   - `sms-token` → `{ id, token, url }`. The token is shown once and is never readable again.
-  - `sms-token-revoke {id}`
-  - `sms-mac {on}`
-  - The tokens are also rows in Settings → Connected apps, each with a Revoke.
+  - `sms-token-revoke {id}` → `{ id, revoked: true }`, or 404 for an id this machine does not know.
+  - `sms-mac {on}` → `{ mac }`, the same shape as in `sms`. It is refused (409) off a Mac.
+  - The four are made on the machine itself: asked through a paired machine they are refused as
+    settings that stay home, and a ghost may ask none of them.
+  - The tokens are also rows in Settings → Connected apps, each with a Revoke. `GET /api/connect/apps`
+    carries them as `sms: [{ id, kind: 'sms', created, last_used, host, host_key }]`, apart from
+    `tokens`, because an app's row draws a sign-in switch and a door has none. Revoke is the same
+    `POST /api/connect/apps/revoke {id, host?}` as an app's, on this machine or a paired one.
+  - The door itself (`POST /api/sms`, the phone's, not the screens'): a bare `401 { ok: false }`
+    for anything but a live token, `{ ok: true }` and nothing more for one. The body is JSON
+    `{ text, from? }` or plain text, and a text is cut at 2 KB. The relay refuses it, since its
+    bearer is not a passkey session.

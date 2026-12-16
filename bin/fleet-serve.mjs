@@ -48,7 +48,7 @@ import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
 import { current as currentModel } from '../lib/session-model.mjs';
 import { redactCallback } from '../lib/secret-shape.mjs';
-import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
+import { fleetDirs as scanDirs, scanStatus, masterRecords, parentsFor, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
@@ -69,6 +69,7 @@ import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
+import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
@@ -1930,7 +1931,7 @@ function scanFleet() { return scanStatus(fleetDirs()); }
 
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
 const lastRead = new Map();       // client id -> when it last polled anything
-let pushLastSent = 0;
+const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
 // answer for me" and "is blocked on me".
@@ -1980,6 +1981,61 @@ export function pushEvents(rows) {
   }
   for (const k of [...pushState.keys()]) if (!seen.has(k)) pushState.delete(k);
   return events;
+}
+
+// ── "NOTIFY ME ABOUT WORKERS TOO": ONE SWITCH PER DEVICE, OFF UNLESS IT WAS TURNED ON ─────
+// Every session in the fleet used to reach every device: a worker ending a turn, or stopping on a
+// permission prompt that its lead approves anyway, buzzed the phone like a lead's answer did. So a
+// device says whether it wants those, as `workers: true` on its subscription record (beside its
+// endpoint and keys, cl.push in serve.json), and ONLY true is on: a record written before the
+// switch existed has no field and gets no worker pushes, on purpose. What a device that said no
+// still gets is everything that is not a worker's turn or block:
+//   - a LEAD's answer and need-you: the master, and a sub-lead, which is any session a
+//     <sock>.<child>.parent tag names. The same two signals the fleet uses everywhere else: the
+//     grid's isLead() for the master and its nestRows() for a sub-lead, hooks/fleet-event.sh
+//     _recall_lead for both. A wake that could not reach a lead still buzzes, as that lead's
+//     `undelivered` event: it names the lead, not the worker that sent it;
+//   - a ghost (any session of the ghosts project, its holds, crashes and sign-ins);
+//   - a secret, a login, an account notice and a master's waiting item.
+// `worker(sock, slot)` is the one question asked of the fleet, so the rule above is testable as a
+// table with no fleet dir behind it.
+export function isWorkerEvent(ev, worker) {
+  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
+  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;   // account, waiting
+  return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
+}
+// The fleet's answer to "is this session a worker", for one tick. `parents(sock)` is the set of
+// sub-leads on that socket (every name a .parent tag holds, in any profile's fleet dir), read
+// lazily and once per socket: a tick that sends nothing about a worker reads no directory.
+export function fleetWorker({ ghostSock = '', parents }) {
+  const seen = new Map();
+  return (sock, slot) => {
+    if (slot === 'master') return false;
+    if (ghostSock && sock === ghostSock) return false;
+    if (!seen.has(sock)) seen.set(sock, parents(sock));
+    return !seen.get(sock).has(slot);
+  };
+}
+export const workersOn = (sub) => sub.workers === true;
+// A device's name on the wire: the first 16 characters of its endpoint's SHA-256, base64url.
+// web/src/push.js computes the same from the endpoint it holds (deviceId there).
+export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(String(endpoint)).digest('base64url').slice(0, 16);
+// WHAT EACH DEVICE IS SENT THIS TICK, AND WHO WAITS. Filtered per subscription BEFORE anything is
+// sent, never in the service worker: iOS can revoke a subscription whose worker takes a push and
+// shows nothing (the quiet_after_poll check in pushTick says the same of suppression).
+//   THE BURST DEBOUNCE IS ONE PER BURST PER DEVICE. A device's window starts when IT was sent
+// something, so a device whose list was empty has spent nothing: with one device that wants
+// workers and one that does not, a worker finishing buzzes the first, and a lead answering five
+// seconds later still reaches the second. One shared stamp would have let the first device's
+// worker push swallow the second device's lead.
+//   Returns `due` (each {s, events} to send now) and `waiting`: true when some device had
+// something and every such device is inside its own window, which is the case the old single
+// window handled by holding a release and the secrets for the next tick (pushTick keeps that).
+export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
+  const lists = subs.map(s => ({ s, events: workersOn(s) ? events : events.filter(e => !isWorkerEvent(e, worker)) }))
+                    .filter(x => x.events.length);
+  const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
+  return { due, waiting: lists.length > 0 && !due.length };
 }
 
 // ── A WAKE THAT NEVER LANDED IS A NEED-YOU FOR THE LEAD ─────────────────────
@@ -2535,7 +2591,8 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushLastSent.clear(); pushHeld = []; return; }
+  for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2570,16 +2627,25 @@ async function pushTick() {
   // stamp is NOT moved when nothing was sent, so the next event is not also swallowed.
   // A RELEASE inside the window waits it out rather than being swallowed: it was held for
   // him, not merely late, and the next tick sends it.
-  if (now() - pushLastSent < (c.push.debounce ?? 30)) {
+  //   THE WINDOW IS EACH DEVICE'S OWN, and so is the list (deviceSends): a device that turned
+  // workers off is sent only what is not about a worker, and a device whose list is empty is
+  // sent nothing and has spent no window. The release and the secrets wait only when every
+  // device with something to receive is inside its window; while another device can take them
+  // now they go to that one, so a hold never ends up sent twice to the device that got it.
+  // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
+  const filtering = subs.some(s => !workersOn(s));
+  let ghostSock = '';
+  if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
+  const worker = fleetWorker({ ghostSock, parents: (sock) => new Set(fleetDirs().flatMap(d => [...parentsFor(d, sock).values()])) });
+  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
+  if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
     else pushHeld = events.filter(e => e.secret).map(ev => ({ ev, at: now() }));
     return;
   }
   const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
-  const payload = pushPayload(events, detail);
-  const body = Buffer.from(JSON.stringify(payload));
   let sent = 0;
-  for (const s of subs) {
+  for (const { s, events: mine } of plan.due) {
     // SUPPRESSION HAPPENS HERE, BEFORE SENDING, and it can happen nowhere else: iOS may
     // revoke a subscription whose worker takes a push and shows no notification, so
     // "decide not to bother him" inside the worker costs the subscription. If he polled
@@ -2587,8 +2653,9 @@ async function pushTick() {
     // on his screen.
     const seen = lastRead.get(s.client) || 0;
     if (now() - seen < (c.push.quiet_after_poll ?? 30)) continue;
+    const payload = pushPayload(mine, detail);
     let st;
-    try { st = await pushPost(s, encryptPush(s, body)); }
+    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
     catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
     if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
     if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
@@ -2598,12 +2665,12 @@ async function pushTick() {
       // the silent path, not the loud one. It names the kind and the count, never the
       // session: a log file is a surface too.
       log(`push: -> ${s.client} kind=${payload.kind} n=${payload.n}`);
+      pushLastSent.set(s.endpoint, now());
       sent++; continue;
     }
     log(`push: ${s.client} refused with HTTP ${st}`);
   }
-  if (sent) pushLastSent = now();
-  else pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
+  if (!sent) pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
 }
 
 // ── automations (lib/automations.mjs) ──────────────────────────────────────────
@@ -3003,8 +3070,15 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // a revoke from its Settings, its sign-in switch from its Settings (an ON only from a pairing this
 // host lets act on it, connectRoutes), and the app's own request relayed with its bearer inside
 // the signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
+// A SIGN-IN CODE THAT CAME BY TEXT (docs/ghosts/browser.md §7, signInCodeTake below): the machine a
+// ghost runs on asks this one for the newest code a text brought here, from the sign-in's sender,
+// after the moment the fill asked. It is the one way a code crosses, and it crosses toward the
+// ghost's own fill only: the code is in no row on either machine, and the take REMOVES it here, so
+// a code is used once wherever it landed. Nothing else about a text crosses (no text, no sender,
+// no list), and a phone or a connected app asking this route is refused: it answers a pairing.
 const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
-                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop']);
+                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop',
+                            '/api/sign-in-codes/take']);
 // A SESSION'S TOOLS, FROM THE OTHER MACHINE (mcp/fleet-remote.mjs; the on-behalf name is
 // `agent:<socket>/<session>`, peers.mjs AGENT_OK). The owner's ask: the master on either machine
 // works the other. It is its OWN allowlist, not PAIR_VERBS widened, because the two answer
@@ -3038,7 +3112,7 @@ export function agentRefuses(method, p, body, peer) {
   }
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -3539,6 +3613,73 @@ function voiceText(res, status, text, lang = 'en') {
   return send(res, status, { text: voice.redact(text), lang });
 }
 
+// ── SIGN-IN CODES THAT COME BY TEXT (docs/ghosts/browser.md §7, lib/otp-sms.mjs) ──────────────
+// THE IPHONE'S DOOR. A Shortcuts automation on the owner's phone posts each text it gets here with
+// a gfsms_ bearer (made with the `sms-token` verb, shown once, kept as a sha256). The bearer opens
+// this route and no other, and is checked before the passkey gate, which would read it as a dead
+// session. A missing, wrong or revoked bearer is a bare 401: it says nothing about why. A text is
+// kept in lib/otp-sms.mjs's memory and nowhere else: the request log has the path and the status,
+// the audit row says that a text arrived and through which door, and neither has the text, the
+// sender or a code. The answer is `{ ok: true }` whatever the text held, so the door tells nobody
+// what it found. The body is JSON `{ text, from? }` or the text itself; it is read up to
+// SMS_BODY_CAP and the text cut to otp-sms's MAX_TEXT. Not through the relay (RELAY_REFUSED): its
+// bearer is not a passkey session's.
+const SMS_BODY_CAP = 16 * 1024;
+async function smsDoor(req, res, ip, bearer) {
+  const shut = (status) => { try { req.resume(); } catch {} return send(res, status, { ok: false }); };
+  if (req.method !== 'POST') return shut(405);
+  if (req.headers['x-fleet-pair'] !== undefined || req.headers['x-fleet-on-behalf'] !== undefined) return shut(401);
+  const door = connect.checkSmsToken(bearer);
+  if (!door) return shut(401);
+  let raw;
+  try { raw = await readBody(req, SMS_BODY_CAP, { raw: true }); }
+  catch (e) { return shut(e.tooBig ? 413 : 400); }
+  const s = raw.toString('utf8'), ct = String(req.headers['content-type'] || '').toLowerCase();
+  let text = s, from = '';
+  if (ct.includes('json') || (!ct && /^\s*\{/.test(s))) {
+    let j;
+    try { j = JSON.parse(s); } catch { return shut(400); }
+    text = typeof j?.text === 'string' ? j.text : '';
+    from = typeof j?.from === 'string' ? j.from : '';
+  }
+  const kept = SMS.receive({ text, from });
+  auditAppend({ ts: now(), client: `sms:${door.id}`, ip, verb: 'sms_text', subject: door.id, result: 'ran',
+                output: kept ? 'a text arrived for sign-in codes' : 'an empty text arrived and was not kept' });
+  return send(res, 200, { ok: true });
+}
+// THE TAKE, ACROSS THE PAIRING (PAIR_POSTS). Only a paired machine's signed request is answered: a
+// phone, the desk and a connected app have no business taking a code out of this inbox, since the
+// only reader of a code is the fill on the machine the ghost runs on. The answer is the code or
+// null, and the code is gone from here once it is handed over.
+async function signInCodeTake(req, res, body, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const pair = req.client?.pair;
+  if (!pair) {
+    auditAppend({ ts: now(), client: req.client?.id || '-', ip, verb: 'sign_in_code_take', subject: '-', result: 'refused', output: 'only a paired machine takes a sign-in code from here' });
+    return send(res, 403, { ok: false, text: 'only a paired machine takes a sign-in code from here' });
+  }
+  const since = Number(body?.since);
+  if (!Number.isFinite(since) || since <= 0) return send(res, 400, { ok: false, text: 'since is a moment in milliseconds' });
+  const code = await SMS.takeHere({ since, from: typeof body?.from === 'string' ? body.from : '', pattern: typeof body?.pattern === 'string' ? body.pattern : '' });
+  auditAppend({ ts: now(), client: req.client.id, ip, verb: 'sign_in_code_take', subject: '-', via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf,
+                result: 'ran', output: code ? 'a code that came by text was handed over' : 'no code by text here' });
+  return send(res, 200, { ok: true, code: code || null });
+}
+// smsCode's other half (lib/otp-sms.mjs): each paired machine asked in turn, the first code wins. A
+// machine that just failed is skipped for a few seconds (callPeer's fan), so a three-second poll
+// does not wait out a sleeping laptop's timeout every time round.
+const SMS_ON_BEHALF = 'sign-in-codes';
+SMS.configure({
+  askPeers: async ({ since, from, pattern }) => {
+    for (const peer of peers().peers) {
+      const r = await callPeer(peer, { method: 'POST', pathq: '/api/sign-in-codes/take', onBehalf: SMS_ON_BEHALF, timeout: 8000,
+        body: { since, ...(from ? { from } : {}), ...(pattern ? { pattern } : {}) } }, { fan: true });
+      if (r.status === 200 && r.json?.ok && typeof r.json.code === 'string' && r.json.code) return r.json.code;
+    }
+    return '';
+  },
+});
+
 async function voiceRequest(req, res, url, ip, bearer) {
   if (req.method !== 'POST') return voiceText(res, 405, 'POST only.');
   let body, token = bearer;
@@ -3721,6 +3862,8 @@ async function connectRegistry({ sessions = false, scope = null } = {}) {
   return { ok: true,
     clients: connect.clients().map(c => ({ id: c.id, name: c.name, redirect: c.redirect, ...(c.setup ? { setup: c.setup } : {}), consent: connect.scopeSummary(c.scope) })),
     tokens: connect.listTokens().filter(t => visible(t.agent.sock)).map(t => ({ ...t, agent: { ...t.agent, project: projects().find(x => x.sock === t.agent.sock)?.name || t.agent.sock } })),
+    // The doors for texts (lib/otp-sms.mjs): no agent and no scope, only when made and last used.
+    sms: connect.listSmsTokens(),
     ...(sessions ? { sessions: await connectSessions(scope) } : {}) };
 }
 
@@ -4019,7 +4162,8 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
   if (p === '/api/connect/mint' && req.method === 'POST')
     return appSend(res, await connectMint(body || {}, { scope: peerScope(req), who, ip }));
   if (p === '/api/connect/revoke' && req.method === 'POST') {
-    const ok = connect.revokeToken(String(body?.id || ''));
+    const rid = String(body?.id || '');
+    const ok = connect.isSmsTokenId(rid) ? connect.revokeSmsToken(rid) : connect.revokeToken(rid);
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: String(body?.id || '-').slice(0, 40), result: ok ? 'ran' : 'refused', output: ok ? 'revoked from a paired host' : 'no such token' });
     return send(res, ok ? 200 : 404, { ok, ...(ok ? {} : { text: 'no such token here' }) });
   }
@@ -4129,12 +4273,17 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
         ...(h.key ? { remote_switch: !h.reg?.pairing ? 'update' : h.reg.pairing.agents === true ? 'allowed' : 'pairing',
                       ...(h.reg?.pairing && h.reg.pairing.agents !== true && P.KEY_OK.test(String(h.reg.pairing.key || ''))
                         ? { remote_cmd: `fleet-serve pair --agents on ${h.reg.pairing.key}` } : {}) } : {}) }))),
+      // THE DOORS FOR TEXTS (lib/otp-sms.mjs), rows of their own kind beside the apps': a door talks
+      // to no session and has no switch, so it carries only what its Revoke and its words need.
+      // Kept out of `tokens`, whose rows each draw a switch. Revoke is the apps' own route.
+      sms: hosts.flatMap(h => (Array.isArray(h.reg?.sms) ? h.reg.sms : []).filter(x => connect.isSmsTokenId(x?.id)).map(x => ({
+        id: x.id, kind: 'sms', created: x.created || null, last_used: x.last_used || null, host: h.label, host_key: h.key }))),
       offline: hosts.filter(h => h.offline).map(h => h.label) });
   }
   if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
     const id = String(body?.id || ''), key = String(body?.host || '');
     let ok;
-    if (!key) ok = connect.revokeToken(id);
+    if (!key) ok = connect.isSmsTokenId(id) ? connect.revokeSmsToken(id) : connect.revokeToken(id);
     else {
       const peer = peers().peers.find(x => x.key === key);
       if (!peer) return send(res, 404, { ok: false, text: `no paired host '${key.slice(0, 24)}'` });
@@ -4301,6 +4450,8 @@ async function api(req, res, url, ip) {
   // Siri's device bearer belongs only to this exact route. The phone's existing
   // /api/voice readiness and /api/voice/hear still pass through passkey auth.
   if (p === '/api/voice/ask') return voiceRequest(req, res, url, ip, bearer);
+  // ...and the iPhone's door for texts, its own gfsms_ bearer and nothing else (smsDoor).
+  if (p === '/api/sms') return smsDoor(req, res, ip, bearer);
 
   let pairBody = null;
   if (!OPEN.has(p) && req.headers['x-fleet-pair'] !== undefined) {
@@ -4375,6 +4526,7 @@ async function api(req, res, url, ip) {
   }
 
   if (p.startsWith('/api/connect/')) return connectRoutes(req, res, p, url, body, ip, scope);
+  if (p === '/api/sign-in-codes/take') return signInCodeTake(req, res, body, ip);
 
   // ── auth: the passkey's three requests ────────────────────────────────────
   if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
@@ -5090,9 +5242,14 @@ async function api(req, res, url, ip) {
   // subscribe receives fleet state, so subscribing is exactly as hard as reading it.
   if (p === '/api/push/key' && req.method === 'GET') {
     const v = ensureVapid();
-    const mine = (req.client.push || []).map(x => x.endpoint);
+    const recs = (req.client.push || []).filter(x => x && x.endpoint), mine = recs.map(x => x.endpoint);
+    // EACH DEVICE'S WORKERS SWITCH, keyed by pushDeviceId: a page knows its own endpoint and
+    // hashes it the same way, so it finds its own row without the endpoint (half of the
+    // credential) ever travelling in a URL, and a truncated endpoint is no key: every
+    // subscription one push service hands out can share its first 48 characters.
     return send(res, 200, { ok: true, key: v.public, detail: c.push.detail === 'anonymous' ? 'anonymous' : 'named',
-                            subscribed: mine.length, endpoints: mine.map(e => e.slice(0, 48) + (e.length > 48 ? '…' : '')) });
+                            subscribed: mine.length, endpoints: mine.map(e => e.slice(0, 48) + (e.length > 48 ? '…' : '')),
+                            devices: recs.map(x => ({ id: pushDeviceId(x.endpoint), workers: workersOn(x) })) });
   }
 
   if (p === '/api/push/subscribe' && req.method === 'POST') {
@@ -5102,19 +5259,28 @@ async function api(req, res, url, ip) {
     const cc = loadConfig();
     const cl = cc.clients.find(x => x.id === req.client.id);
     if (!cl) return send(res, 401, { ok: false, text: 'that client is gone' });
+    // THE WORKERS SWITCH (deviceSends) rides on this call. Sent as a boolean, it is the device's
+    // answer. Left out, which is what turning push on and every resync send, the device keeps
+    // what it had: this endpoint's own record, or for an endpoint the browser replaced, the
+    // newest record this client holds, so an OS update that rotates a subscription does not
+    // quietly turn the device's workers back off. Absent everywhere is off.
+    if (body.workers !== undefined && typeof body.workers !== 'boolean') return send(res, 400, { ok: false, text: 'workers must be true or false' });
+    const had = (cl.push || []).find(x => x.endpoint === ep) || (cl.push || []).slice(-1)[0];
+    const workers = typeof body.workers === 'boolean' ? body.workers : !!(had && workersOn(had));
+    const changed = !had || workersOn(had) !== workers;
     cl.push = (cl.push || []).filter(x => x.endpoint !== ep);
-    cl.push.push({ endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth), at: now() });
+    cl.push.push({ endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth), at: now(), ...(workers ? { workers: true } : {}) });
     // Newest wins. A phone that reinstalls the PWA gets a new endpoint every time and the
     // old ones are already dead; keeping them would mean every tick posts into nothing.
     if (cl.push.length > (cc.push.max_per_client || 4)) cl.push = cl.push.slice(-(cc.push.max_per_client || 4));
     saveConfig(cc);
-    log(`push: ${req.client.id} subscribed (${cl.push.length} endpoint${cl.push.length === 1 ? '' : 's'})`);
+    log(`push: ${req.client.id} subscribed (${cl.push.length} endpoint${cl.push.length === 1 ? '' : 's'}, workers ${workers ? 'on' : 'off'})`);
     // AUDITED, like a mutation, because that is what it is: after this call a device
     // receives fleet state without asking again. The log exists to answer "when did this
     // start", and a subscription taken out by a stolen token is exactly the question.
     // The HOST, not the endpoint — the full URL is the credential half of a subscription.
-    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: new URL(ep).host, result: 'ran', output: `${cl.push.length} endpoint(s), detail=${cc.push.detail}` }); } catch {}
-    return send(res, 201, { ok: true, subscribed: cl.push.length, detail: cc.push.detail });
+    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: new URL(ep).host, result: 'ran', output: `${cl.push.length} endpoint(s), detail=${cc.push.detail}, workers=${workers ? 'on' : 'off'}${changed ? '' : ' (unchanged)'}` }); } catch {}
+    return send(res, 201, { ok: true, subscribed: cl.push.length, detail: cc.push.detail, id: pushDeviceId(ep), workers });
   }
 
   if (p === '/api/push/unsubscribe' && req.method === 'POST') {
@@ -5459,6 +5625,9 @@ const GHOST_SETTING = {
   signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins',
   sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
   'browser-signins': 'a ghost\'s sign-ins', 'browser-secret': 'what a ghost\'s browser signs in with',
+  // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
+  sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
+  'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -5466,6 +5635,8 @@ function ghostDeps(req, c, ip, caller) {
   const pair = req.client.pair;
   return {
     auto: automations, client: req.client, caller, serialize,
+    // The origin the phone reaches this server at: an iPhone's door for texts is <origin>/api/sms.
+    origin: connect.baseUrl((c.origins || [])[0]),
     // The ports this server answers on: a ghost's request to one of them is the ghost answering
     // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
     ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
@@ -6446,7 +6617,7 @@ function relayScope() {
   return { rp_id: o.rp_id, origins: [o.value], host: o.host, local: false, relay: true };
 }
 
-const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair']);
+const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair', '/api/sms']);
 const relayRefused = (p) => RELAY_REFUSED.has(p) || p.startsWith('/api/connect/') || p.startsWith('/api/relay/') || CONNECT_APP.test(p);
 // Headers that claim something about the network path or about another identity. Through a
 // tunnel the device key says who is asking and the machine says from where, so a phone sending
@@ -7096,7 +7267,7 @@ async function main() {
       console.log(`now        ${kb.why ? (kb.here ? `at ${kb.place}` : 'away') + kb.why : 'no reading — nothing would be held'}`);
     }
     console.log(`scan       every ${c.push.scan}s, over ${fleetDirs().length} fleet dir(s): ${fleetDirs().join(' ') || '(none — no projects registered)'}`);
-    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${new URL(x.endpoint).host}`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
+    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${new URL(x.endpoint).host} (workers ${workersOn(x) ? 'on' : 'off'})`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
     if (!argv.includes('--test')) return;
     if (!subs.length) { console.error('fleet-serve: nothing to test — no subscriptions'); process.exitCode = 1; return; }
     // The same payload builder and the same encryption the watcher uses, so a test that

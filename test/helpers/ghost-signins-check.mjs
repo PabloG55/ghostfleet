@@ -19,6 +19,7 @@ import { request, Authenticator } from './serve-client.mjs';
 import * as P from '../../lib/peers.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as OTP from '../../lib/otp.mjs';
+import { makeCa, startImap, message } from './imap-stub.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-signins-')));
@@ -50,6 +51,13 @@ const V = {
   bwPw: `pw-bitwarden-${R}`, bwUser: `bwuser-${R}@example.com`, bwCode: '93027481',
   stderr: `STDERR-${R}`, canary: `canary-${R}`,
 };
+// The one-time codes a mailbox and a phone hand over, different from each other. Eight digits, not
+// six: the sweep below looks for each one in files full of 13-digit timestamps, where a six-digit
+// run turns up by chance often enough to fail a run now and then.
+const eights = new Set();
+while (eights.size < 4) eights.add(String(10000000 + crypto.randomInt(90000000)));
+[V.emailCode, V.oldEmail, V.otherEmail, V.smsCode] = [...eights];
+V.smsText = `Your verification code is ${V.smsCode}. Ref ${R}`;
 const OP_REF = 'op://Private/billing-svc/password';
 const BW_ITEM = '5f2c8d1e-0b7a-4c3e-9a61-2d4f8e7b1c09';
 
@@ -113,7 +121,7 @@ bad('tool');
 `;
 const standinLog = () => read(LOG).split('\n').filter(Boolean).map(l => JSON.parse(l));
 
-let server = null;
+let server = null, imapStub = null, smsToken = '';
 try {
   // ── the throwaway machine ────────────────────────────────────────────────────────────────
   for (const d of [CFG, FLEET, BIN, EVIL, LOOSE, path.join(tmp, 'elsewhere')]) fs.mkdirSync(d, { recursive: true });
@@ -140,6 +148,12 @@ try {
   const port = free.address().port;
   await new Promise(r => free.close(r));
   const base = `http://localhost:${port}`;
+  // THE MAILBOX: an IMAP stub on this machine with a certificate from a CA made here, which the
+  // server is told to trust (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off). Messages
+  // never point at the owner's Messages either.
+  const imapCa = makeCa(path.join(tmp, 'imap-ca'));
+  imapStub = await startImap({ key: imapCa.key, cert: imapCa.cert, user: 'heron@example.com', password: V.imap });
+  Object.assign(env, { GHOSTFLEET_IMAP_CA: imapCa.ca, GHOSTFLEET_MESSAGES_DB: path.join(tmp, 'no-messages.db') });
   fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 100 } }));
   const log = fs.openSync(SLOG, 'w');
   server = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log], cwd: tmp });
@@ -245,7 +259,7 @@ try {
   const s3 = await post('signin-save', { slug: HERON, signin: { label: 'Acme', origin: 'https://acme-api.example.com',
     username: { source: 'bitwarden', item: BW_ITEM }, password: { source: 'bitwarden', item: BW_ITEM }, otp: { method: 'totp', seed: { source: 'bitwarden', item: BW_ITEM } } } });
   const s4 = await post('signin-save', { slug: HERON, signin: { label: 'Mail portal', origin: 'https://mail.example.com', username: 'heron',
-    password: { source: '1password', item: OP_REF }, otp: { method: 'email', imap: { host: 'imap.example.com', user: 'heron@example.com' }, from: 'no-reply@example.com' } },
+    password: { source: '1password', item: OP_REF }, otp: { method: 'email', imap: { host: '127.0.0.1', port: imapStub.port, user: 'heron@example.com' }, from: '*@example.com', timeout: 10 } },
     values: { imap_password: V.imap } });
   const s5 = await post('signin-save', { slug: OTTER, signin: { label: 'Otter portal', origin: 'https://portal.example.com', username: 'otter' }, values: { password: V.otterPw } });
   const [S2, S3, S4, S5] = [s2, s3, s4, s5].map(r => r.json?.signin?.id);
@@ -301,11 +315,25 @@ try {
       ['BITWARDENCLI_APPDATA_DIR', 'BW_NOINTERACTION', 'BW_SESSION', 'HOME', 'LANG', 'PATH'], false],
      [bwRuns[2]?.keys, bwRuns[3]?.keys, bwRuns[4]?.keys, bwRuns.some(r => r.bad)]);
 
-  if (fs.existsSync(path.join(root, 'lib/otp-imap.mjs'))) skip('an emailed code is not built yet, and says so', 'lib/otp-imap.mjs exists: its own group checks emailCode');
-  else {
-    const f4 = await fill({ signin: S4, what: 'code', origin: 'https://mail.example.com' });
-    is('an emailed code is not built yet, and says so', [501, 'this code method is not built yet', false], [f4.status, f4.json?.text, 'value' in (f4.json || {})]);
-  }
+  // ── a code that came by email, and one that came by text (lib/otp-imap.mjs, lib/otp-sms.mjs) ──
+  const tMail = Date.now();
+  imapStub.add({ at: tMail - 120000, raw: message({ from: '"Mail portal" <no-reply@example.com>', parts: [{ body: `Your verification code is ${V.oldEmail}.` }] }) });
+  imapStub.add({ at: tMail, raw: message({ from: 'Alerts <alerts@billing-svc.example>', parts: [{ body: `Your verification code is ${V.otherEmail}.` }] }) });
+  imapStub.add({ at: tMail, raw: message({ from: '"Mail portal" <no-reply@example.com>', parts: [{ encoding: 'quoted-printable', body: `Your verification code is ${V.emailCode}.` }] }) });
+  const f4 = await fill({ signin: S4, what: 'code', origin: 'https://mail.example.com' });
+  const mailVerbs = imapStub.commands.map(c => c.verb);
+  is('an emailed code: the newest from the sign-in\'s sender reaches the page through browser-secret, and the mailbox is only read',
+     [200, V.emailCode, true, []], [f4.status, f4.json?.value, mailVerbs.includes('EXAMINE'),
+      mailVerbs.filter(v => ['SELECT', 'STORE', 'COPY', 'MOVE', 'EXPUNGE', 'DELETE'].includes(v))]);
+  const door = await post('sms-token', {});
+  smsToken = door.json?.token || '';
+  const s6 = await post('signin-save', { slug: HERON, signin: { label: 'Texted portal', origin: 'https://texted.example.com', username: 'heron',
+    otp: { method: 'sms', from: '+1 555 0100', timeout: 10 } }, values: { password: V.pw } });
+  const texted = await request(`http://127.0.0.1:${port}`, 'POST', '/api/sms', { headers: { host: `localhost:${port}`, authorization: `Bearer ${smsToken}` },
+    body: { text: V.smsText, from: '+15550100' } });
+  const f6 = await fill({ signin: s6.json?.signin?.id, what: 'code', origin: 'https://texted.example.com' });
+  is('a texted code: posted through a door with its token, it reaches the page through browser-secret',
+     [200, 200, [200, { ok: true }], 200, V.smsCode], [door.status, s6.status, [texted.status, texted.json], f6.status, f6.json?.value]);
 
   // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
   const refusals = [];
@@ -395,7 +423,8 @@ try {
      [audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').length >= 6,
       audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').every(r => !String(r.output).includes(V.pw))]);
   const VALUES = [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
-    V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes];
+    V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes,
+    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, ...(smsToken ? [smsToken] : [])];
   const filesUnder = (d) => fs.readdirSync(d, { recursive: true }).map(x => path.join(d, x)).filter(x => { try { return fs.statSync(x).isFile(); } catch { return false; } });
   const hits = (files) => files.flatMap(f => { const b = fs.readFileSync(f); return VALUES.filter(v => b.includes(v)).map(v => `${path.relative(tmp, f)}: ${VALUES.indexOf(v)}`); });
   is('no value, no stand-in stderr and no canary in the audit file or any serve log line', [[], []], [hits([AUDIT]), hits([SLOG])]);
@@ -407,6 +436,7 @@ try {
   is('the sign-ins check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {
   if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
+  if (imapStub) await imapStub.close();
   if (!process.env.KEEP_SIGNINS_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
   else console.error(`kept ${tmp}`);
 }

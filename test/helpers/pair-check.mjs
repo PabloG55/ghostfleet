@@ -390,6 +390,18 @@ s = await signed(vmOnA.in, 'GET', '/api/projects');
 is('a signature reflected with the other direction\'s secret: refused', 401, s.res.status);
 s = await signed(vmOnA.out, 'GET', '/api/audit');
 is('a signed request outside the scope: refused', 403, s.res.status);
+// THE WORKERS SWITCH is the device's own (fleet-serve deviceSends, /api/push/*): a paired machine
+// can neither read which of this host's devices want workers nor turn one on, by the route or by
+// the pairing's rule, and the refusal writes nothing.
+const pushRecs = () => JSON.stringify((readJson(B.cfg).clients || []).map(c => c.push || []));
+const pushBefore = pushRecs();
+s = await signed(vmOnA.out, 'GET', '/api/push/key');
+is('a paired machine cannot read which devices want workers', 403, s.res.status);
+s = await signed(vmOnA.out, 'POST', '/api/push/subscribe', { endpoint: 'https://push.example/paired', keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) }, workers: true });
+is('...nor turn the switch on for one', 403, s.res.status);
+is('...and the pairing\'s rule refuses both before any route', 'false false',
+   [pairAllows('GET', '/api/push/key'), pairAllows('POST', '/api/push/subscribe', { workers: true })].join(' '));
+is('...and no subscription was written', pushBefore, pushRecs());
 // /api/presence is in PAIR_READS on purpose: the push hold on each machine asks the other.
 // It is told two numbers' worth and nothing else, and only over the pairing.
 s = await signed(vmOnA.out, 'GET', '/api/presence');

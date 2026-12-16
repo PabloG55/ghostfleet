@@ -23275,6 +23275,16 @@ else
     is "a real subscription is taken"          "201" "$(ppf subscribe.ok)"
     is "...and the client can see it"          "1"   "$(ppb key.after | grep -c '"subscribed":1' || true)"
     is "a token was minted for the rest"       "43"  "${#TOK}"
+    # THE WORKERS SWITCH, through the route the phone uses (serve-probe.mjs push).
+    pu_dev() { ppb "$1" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);console.log(JSON.stringify((j.devices||[]).map(x=>[x.id.length,x.workers])))}catch{console.log("")}})'; }
+    pu_rec() { node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify((c.clients[0].push||[]).map(x=>x.workers===undefined?"none":x.workers)))' "$PU/serve.json"; }
+    is "a new subscription is told it has workers off"          '[[16,false]]' "$(pu_dev key.default)"
+    is "...which is a workers value that is not a boolean: 400"  "400" "$(ppf subscribe.workersBad)"
+    is "...turned on through the subscribe call"                 "201" "$(ppf subscribe.workersOn)"
+    is "...kept by a subscribe that does not say (a resync)"     "201 true" "$(ppf subscribe.workersKept) $(ppb subscribe.workersKept | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{console.log(JSON.parse(d).workers)}catch{console.log("")}})')"
+    is "...not changeable without a live token"                  "401" "$(ppf subscribe.workersNoToken)"
+    is "...and read back as this device's, on"                   '[[16,true]]' "$(pu_dev key.after)"
+    is "...stored on the subscription record, as true"           '[true]' "$(pu_rec)"
 
     # ── ONE: a worker blocked on him, with nobody looking ──────────────────
     # THE PROBE ABOVE WAS A POLL. Its last request was a GET, which is exactly the signal
@@ -23384,6 +23394,9 @@ else
       --data "$(cat "$PU/sub-gone.json")" "$PUBASE/api/push/subscribe"
     is "the daemon holds two endpoints now"    "2" \
        "$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log((c.clients[0].push||[]).length)' "$PU/serve.json")"
+    # ...the second one subscribed without saying: a browser that replaced its endpoint (an OS
+    # update) keeps the device's answer rather than quietly turning workers off again.
+    is "...and a new endpoint on the same client keeps its workers switch" '[true,true]' "$(pu_rec)"
     : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 6
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
@@ -23486,7 +23499,30 @@ else
     rm -f "$PU/serve-peers.json"
     printf '{"idle":9999,"locked":false}' > "$PU/atmac.json"
 
+    # ── SIX-C: the same device turns workers OFF ──────────────────────────────
+    # A worker's need-you then sends nothing, and the master's answer two seconds later still
+    # arrives: the tick that had nothing for this device spent none of its window (the debounce is
+    # 4s here). The rest of the filter is the table in "push: a device that said no to workers".
+    curl -s -o /dev/null -m2 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+      --data "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));j.workers=false;console.log(JSON.stringify(j))' "$PU/sub-ok.json")" "$PUBASE/api/push/subscribe"
+    is "workers off is stored on the record (no field: off is the absence)" '["none"]' "$(pu_rec)"
+    : > "$PU/ok.jsonl"; sleep 6
+    pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
+    pu_status "$PU/home/.claude/fleet" m0 cf-demo master working
+    sleep 2
+    pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
+    sleep 2
+    is "OFF: a worker's need-you sends nothing to that device"   "0" "$(pu_lines "$PU/ok.jsonl")"
+    pu_status "$PU/home/.claude/fleet" m0 cf-demo master ready
+    if pu_wait "$PU/ok.jsonl" 1; then
+      is "OFF: the master's answer right after still arrives, and alone" '{"v":1,"kind":"answer","n":1,"at":AT,"sessions":[{"project":"demo","session":"master","kind":"answer"}]}' \
+         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/')"
+    else
+      bad "OFF: the master's answer right after still arrives, and alone" "1 push naming demo/master" "$(pu_lines "$PU/ok.jsonl") — daemon log: $(tr '\n' ' ' < "$PU/serve.log" | tail -c 200)"
+    fi
+
     # ── SEVEN: --test proves the whole path from the Mac ───────────────────
+    # ...with this device's workers switch OFF since SIX-C: the test is not about a worker.
     : > "$PU/ok.jsonl"
     is "push --test posts a real one"          "1" "$(pu push --test 2>&1 | grep -c 'accepted; the phone should buzz' || true)"
     is "...and it arrives decryptable"         "push-test" "$(pu_wait "$PU/ok.jsonl" 1 && pu_field "$PU/ok.jsonl" payload.sessions.0.session)"
@@ -24932,6 +24968,15 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   # chooser after the unlock, and term-check's every row after "the app unlocked" waits for a
   # .main that the chooser does not draw: eighteen rows red over one missing file.
   printf 'ghostfleet\n' > "$WT/home/.config/ghostfleet/ui-mode"
+  # A SHORT, FIXED PROMPT, SET WHERE THE TAB'S SHELL READS IT. The tab runs `$SHELL -l`, and on
+  # macOS /bin/sh is bash: /etc/profile sources /etc/bashrc, which sets PS1 to `\h:\W \u\$ ` over
+  # whatever the environment passed in (the PS1='$ ' below never survives it). A runner whose
+  # hostname is 60 characters then draws a prompt wider than the phone's 64 columns; it wraps
+  # across two rows, and after a full-screen program exits the last row ends in leftover cells
+  # from an earlier wrapped line, so term-check's /\$ *$/ never matched. Four reds,
+  # one OS only, green on every rerun, never reproduced on a short hostname. ~/.profile is read
+  # after /etc/profile, so it has the last word.
+  printf "PS1='\$ '\nunset PROMPT_COMMAND\n" > "$WT/home/.profile"
   printf 'wtprobe\t%s\twork\nwtui\t%s\twork\n' "$WT/probe" "$WT/ui" > "$WT/home/.config/ghostfleet/projects"
   WTPORT="$(free_port)"; WTPORT="${WTPORT:-18961}"
   WTBASE="http://localhost:$WTPORT"
@@ -26333,6 +26378,30 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$PH"
 else
   skip "push hold" "node missing"
+fi
+
+# ── "notify me about workers too": one switch per device, off unless turned on ──
+# THE FILTER AS A TABLE (test/helpers/push-workers-check.mjs), through fleet-serve's own exports
+# and a real fleet dir holding the .parent tags: which events are about a worker, what an OFF, ON
+# and never-set device each get, two devices in one burst with a window each, and the device id
+# the phone finds its own row by, asked of the client's code and the daemon's. The live half (a
+# real daemon, a fake push service, the subscribe route) is in "push tells a phone" above. Watched
+# red with the filter taken out of deviceSends, with `workers` read as truthy, with no field read as
+# on, with the sub-lead tags ignored, with the ghosts' sessions counted as workers, with one shared
+# debounce stamp, and with the daemon hashing a device id differently from the phone.
+group "push: a device that said no to workers hears its leads, ghosts and secrets, and no worker"
+if command -v node >/dev/null 2>&1; then
+  PW="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/push-workers-check.mjs" > "$PW/out" 2> "$PW/err"
+  is "push-workers-check ran"         "0" "$?"
+  is "...without complaining"         ""  "$(head -2 "$PW/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$PW/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PW/out"
+  rm -rf "${PW:?}"
+else
+  skip "push workers switch" "node missing"
 fi
 
 # ── an expired wake reaches the phone ────────────────────────────────────────
@@ -39254,6 +39323,29 @@ else
   skip "connected apps: Settings in a browser" "node missing"
 fi
 
+group "notifications: the workers switch in Settings, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # Settings → Notifications' "Notify me about workers too", on the fixture device
+  # (gf.fixture.push): there only while this device's notifications are on, off for a device that
+  # never answered, flipped by a tap that moves nothing (the same rows, height, place and scroll),
+  # kept for the next visit, absent for someone who chose only their ghosts, and in Spanish. Watched
+  # red on a rebuilt client with the row drawn whatever the first switch reads, with a line that
+  # comes in under it when it flips, with the ghosts-only hide taken out, and with the row reading
+  # the first switch's answer instead of its own. The daemon's half is "push: a device that said no
+  # to workers" above.
+  PWU="$(mktemp -d "$TEST_RUNS.$$.push-workers-ui.XXXXXX")"
+  node "$ROOT/test/helpers/push-workers-ui-check.mjs" > "$PWU/rows" 2> "$PWU/err"
+  is "push workers ui: harness completed" "0" "$?"
+  is "push workers ui: no harness errors" "" "$(cat "$PWU/err")"
+  is "push workers ui: assertions ran" "yes" "$([ -s "$PWU/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$PWU/rows"
+  rm -rf "$PWU"
+else
+  skip "notifications: the workers switch in Settings" "node missing"
+fi
+
 group "connected apps: authorize and token"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   for CCMODE in authorize pair; do
@@ -39514,6 +39606,65 @@ else
   skip "Ghosts: Use the screen on a Mac" "node missing"
 fi
 
+# ── Ghosts: a browser of its own ──
+# test/helpers/ghost-browser-check.mjs: lib/ghost-browser.mjs and mcp/ghost-browser.mjs driven over
+# stdio the way a session drives them, asking a stand-in server, on a stand-in site
+# (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium. What it holds: the browser
+# is found (a system one before Playwright's, a full one before a headless shell) and named in words
+# when it is not, and nothing is installed; it runs headless over --remote-debugging-pipe and no
+# process of it listens on a TCP port; its profile is <ghost>/.browser/profile in a 0700 folder, told
+# no password manager, no autofill, no session restore; every call is asked first, with what is
+# really at the ref and its frame's own origin, and a held press sends nothing; a password, a
+# username and a code are typed and never seen, not in an answer, the tree, a picture, a check, stderr
+# or the profile left behind; a picture covers every secret field and takes the covers off again;
+# shown to the owner (through a stand-in launcher, so no window ever opens) it is the same profile,
+# still signed in, and the ghost's tools do nothing until it is given back; and the session's end
+# leaves no process of it and no Singleton* lock. And it is no way around the guard: every request
+# of every target (a page, a frame of another site, a worker, a tab a page opens, a redirect,
+# location=) is checked before it runs, against a stand-in fleet that counts what reached it. A
+# file: address, the fleet's port and /api/ on any port of this machine are refused, and nothing
+# reaches the stand-in, while another port of this machine still loads; a download saves nothing,
+# a file chooser closes empty, permission prompts are denied, and a PDF is still drawn. Watched
+# red, one break at a time: a debugging port
+# added (3 rows), no covers (4), covers left on (1), cookies not carried over a relaunch (2), no
+# teardown (8), a hold read as allow (4), a password's text sent to the check (2), a value in an
+# answer (4) and on stderr (3), the tree showing values (3), tools working while shown (5), the
+# page's origin for a frame's field (4), a Mac's window started without open -g (2), a filled field
+# not kept out of the saved session (2: Default/Sessions held the username and the code), the
+# socket left at the umask (1), the password manager on (4: the profile kept the password), the
+# code field unflagged (1), frames outside the live view (2), a silent server read as yes (1),
+# `since` taken as now (1), a covered button clicked anyway (1), and a closed window left as shown
+# (2). Closing the pipe ends the browser by itself, which is why no teardown turns only the
+# shown window's rows red: that one is reached over a port. Then the network rule: no Fetch on any
+# target (10), the fleet rule off (14), the ports a check answer names ignored (1), the scheme rule
+# off along with open's own check (4), targets let run before they are armed (2: a frame of
+# another site fetched the fleet, a tab a page opened was not held), no `refused` in a press's
+# did (1), downloads allowed (1), file choosers not intercepted (1), permissions not denied (1),
+# the PDF viewer's own files refused (2), the v4-in-v6 spelling of this machine missed (1), and
+# /api/ read without decoding (1). open's own check off alone turns nothing red, and that is the
+# point of it: the network layer holds both open rows by itself. The profile is searched twice,
+# once right after the sign-in: Chrome saves a tab's last few pages, and the pages the network
+# rows visit would push the filled sign-in out of Default/Sessions before the end.
+group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
+if command -v node >/dev/null 2>&1; then
+  GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-check.mjs" "$GB" > "$GB/rows" 2> "$GB/err"
+  is "browser helper exits cleanly" "0" "$?"
+  is "browser helper: no errors" "" "$(cat "$GB/err")"
+  # With no browser here the real runs are one #SKIP row, and the rest still run.
+  gbmin=100; grep -q '^#SKIP' "$GB/rows" && gbmin=25
+  is "browser helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GB/rows")" -ge "$gbmin" ] && echo yes || echo "no: $(wc -l < "$GB/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GB/rows"
+  rm -rf "$GB"
+else
+  skip "Ghosts: a browser of its own" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
@@ -39591,6 +39742,62 @@ fi
 #   the vm going offline as one row under its heading with nothing above it moving.
 # Watched red against origin/feat/agents-mode's runtime, which refused every ghost route from a
 # pair, and against copies broken one row at a time (listed in the PR).
+group "Sign-in codes by email: an IMAP stub's newest code from the right sender, read only"
+# lib/otp-imap.mjs against test/helpers/imap-stub.mjs: a TLS IMAP server on 127.0.0.1 that writes
+# down every command it is sent and answers a write as if it had done it, so a reader that writes
+# is caught by what it SENT, not by what changed. The rows: the newest code from the sign-in's
+# sender after the moment it asked, never an older one or another sender's; EXAMINE and never
+# SELECT, no STORE, COPY, MOVE, EXPUNGE or DELETE, every body as BODY.PEEK[]; a password with a
+# quote, a backslash and non-ASCII goes as a literal; quoted-printable latin-1, base64 HTML and an
+# encoded From all read; a code that arrives during the wait is found by the next round; a wait
+# that runs out and a refused password say so in plain words with no code in them; and a
+# certificate from a CA nobody added, or for another name, is refused before a single command
+# goes out (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off).
+if command -v node >/dev/null 2>&1; then
+  GIM="$(mktemp -d "$TEST_RUNS.$$.otpimap.XXXXXX")"
+  node "$ROOT/test/helpers/otp-imap-check.mjs" > "$GIM/rows" 2> "$GIM/err"
+  is "email-code helper exits cleanly" "0" "$?"
+  is "...without complaining"            ""  "$(head -2 "$GIM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 17 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GIM/rows")" -ge 17 ] && echo yes || echo "no: $(grep -c "$US" "$GIM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIM/rows"
+  rm -rf "$GIM"
+else
+  skip "Sign-in codes by email" "node missing"
+fi
+
+group "Sign-in codes by SMS: the token is the door, a code lives ten minutes, and it crosses the pairing to the machine that asked"
+# lib/otp-sms.mjs, the /api/sms door and the signed /api/sign-in-codes/take, on two real
+# fleet-serves paired with each other (laptop and vm). The phone posts to the laptop; a ghost on
+# the vm is signing in. The rows: no token, a wrong one, an app's, a cut one and a revoked one
+# are each a bare 401; a text lives ten minutes (an injected clock, nobody waits), in memory, cut
+# at 2 KB; the vm's fill takes the laptop's code across the pairing and the take removes it, so
+# it is used once, while another sender's stays; only a paired machine may take one, not the
+# desk and not a phone; a door is made, listed and revoked on its own machine, and from the
+# paired machine's Connected apps; and no text, sender, code or token lands in either machine's
+# log, audit or home. The Mac's Messages is read off a chat.db made here with sqlite3 (a code
+# kept only in attributedBody, older and outgoing messages left), and a database it cannot open
+# says Full Disk Access; those rows are #NA off a Mac. The owner's own chat.db is never opened:
+# every reader is pointed at a throwaway path first.
+if command -v node >/dev/null 2>&1; then
+  GSM="$(mktemp -d "$TEST_RUNS.$$.otpsms.XXXXXX")"
+  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" > "$GSM/rows" 2> "$GSM/err"
+  is "SMS-code helper exits cleanly" "0" "$?"
+  is "...without complaining"          ""  "$(head -2 "$GSM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 31 rows on a Mac and off one (four of them #NA there) when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GSM/rows")" -ge 31 ] && echo yes || echo "no: $(grep -c "$US" "$GSM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GSM/rows"
+  rm -rf "$GSM"
+else
+  skip "Sign-in codes by SMS" "node missing"
+fi
+
 group "Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home"
 if command -v node >/dev/null 2>&1; then
   GPK="$(mktemp -d "$TEST_RUNS.$$.gpair.XXXXXX")"
@@ -39714,7 +39921,7 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env.
 GSI="$(mktemp -d "$TEST_RUNS.$$.signins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "56" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "57" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

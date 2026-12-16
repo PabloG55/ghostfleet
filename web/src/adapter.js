@@ -313,8 +313,10 @@ export function phoneAdapter({ lock, go, place }) {
     speakStop: (plan) => api.speakStop(plan),
     settings: {
       push: {
-        state: () => push.state(t),
-        set: (on) => (on ? push.enable(t) : push.disable()),
+        state: () => (api.fixturePush() ? api.fixturePushState() : push.state(t)),
+        set: (on) => (api.fixturePush() ? api.fixturePushSet({ on }) : on ? push.enable(t) : push.disable()),
+        // "Notify me about workers too" (fleet-serve deviceSends): this device's own answer.
+        setWorkers: (on) => (api.fixturePush() ? api.fixturePushSet({ workers: on }) : push.setWorkers(on)),
       },
       // "Connect a phone": for the app on this computer, or a device with a passkey here, which is
       // asked for it again every time (fleet-serve holds the rule). A getter: local trust is the

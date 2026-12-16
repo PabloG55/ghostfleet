@@ -697,6 +697,7 @@ export default {
   'settings.device': 'This device',
   'settings.push': 'Notifications',
   'settings.pushLabel': 'Tell this device when a session needs you',
+  'settings.pushWorkers': 'Notify me about workers too',
   'settings.terminal': 'Terminal and editor',
   'settings.terminalLabel': 'Allow a terminal and an editor from this device',
   'settings.about': 'About',

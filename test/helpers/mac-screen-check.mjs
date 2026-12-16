@@ -79,7 +79,9 @@ function start(env = {}) {
   const asked = [];
   let hands = { verdict: 'hold', reason: 'HELD: hands. Ask the owner.' };
   const check = async (req) => { asked.push(req); if (req.did) return { verdict: 'allow' }; if (req.action === 'hands') return hands; return { verdict: 'allow' }; };
-  const s = new Screen({ helper, check, name: 'Steady Heron' });
+  // The stand-in Mac is signed in; whether this runner's own console is ours is another question
+  // (test/helpers/ghost-screen-check.mjs asks it), and a runner may have nobody at its screen.
+  const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true });
   return { s, helper, asked, setHands: (h) => { hands = h; } };
 }
 const dids = (asked) => asked.filter(a => a.did).map(a => a.did);
