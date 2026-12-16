@@ -144,7 +144,7 @@ process.on('uncaughtException', (e) => { process.stderr.write(`ghost-browser: ${
 
 async function main() {
   if (DIR) {
-    const c = await serveControl(gb, gb.state);
+    const c = await serveControl(gb, gb.stateDir);
     if (c.error) process.stderr.write(`ghost-browser: ${c.error}\n`);
     else control = c;
   }

@@ -328,6 +328,53 @@ try {
        [before.json?.verdict, pwd.status, after.json?.verdict, after.json?.by]);
     is('…but not when its form posts to another site, nor for a sign-in that is not one', ['hold', 'hold'], [away.json?.verdict, other2.json?.verdict]);
     await settle();
+    const pwEnter = await check(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, signin: S1, filled: true }));
+    is('…and Enter in the password field is that form\'s submit: let through as a sign-in', ['allow', 'signin'], [pwEnter.json?.verdict, pwEnter.json?.by]);
+
+    // THE CODE SUBMIT, within the four bounds (docs/ghosts/browser.md §3), each held when it is broken.
+    const SEED = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    const totp = (label) => post('signin-save', { slug: HERON, signin: { label, origin: O, username: 'heron@example.com', otp: { method: 'totp' } }, values: { password: PW, seed: SEED } });
+    const S2 = (await totp('Portal with a code')).json?.signin?.id, S3 = (await totp('Portal, another account')).json?.signin?.id;
+    const give = (signin, what) => post('browser-secret', { dir: heronDir, by: by(HERON), signin, what, origin: O });
+    const verify = (signin, more = {}, action = `${O}/login/code`) =>
+      check(click(btn('Verify', { submits: true, form: postForm(action) }), { url: `${O}/login/code`, origin: O, signin, filled: true, field: 'code', ...more }));
+    const codeEnter = (signin) => check(key('enter', field('Code', { otp: true, form: postForm(`${O}/login/code`) }), { url: `${O}/login/code`, signin, filled: true, field: 'code' }));
+    const viaCode = () => audit().filter(r => r.verb === 'ghost_browser_signin' && r.subject === HERON && /^a sign-in's code: /.test(r.output)).length;
+    is('two sign-ins with a code to try it with are saved, and each gives its code', [true, true, 200],
+       [typeof S2 === 'string', typeof S3 === 'string', (await give(S2, 'code')).status]);
+    const noPassword = await verify(S2);
+    is('(3) a code submit with no password step for that sign-in is held', 'hold', noPassword.json?.verdict);
+    await settle();
+    await give(S2, 'password');
+    const elsewhere = await verify(S2, {}, `${ELSE}/login/code`), offSite = await verify(S2, { url: `${ELSE}/login/code`, origin: ELSE });
+    is('(2) …nor when the form posts to another site, or the page is on another one', ['hold', 'hold'], [elsewhere.json?.verdict, offSite.json?.verdict]);
+    await settle();
+    const rowsBefore = viaCode();
+    const codeIn = await verify(S2);
+    is('the code the server gave, within 5 minutes of that sign-in\'s password, on its own form: let through as a sign-in', ['allow', 'signin'],
+       [codeIn.json?.verdict, codeIn.json?.by]);
+    await pause(200);
+    is('(4) …and audited as a sign-in\'s code, one row', 1, viaCode() - rowsBefore);
+    const again = await verify(S2);
+    await give(S2, 'code');
+    const retry = await verify(S2);
+    is('a second submit after the code is held: the grant is spent by its first submit, and so is the password step a new code would ride on', ['hold', 'hold'],
+       [again.json?.verdict, retry.json?.verdict]);
+    await settle();
+    await give(S3, 'password');
+    const typed = await verify(S3);
+    await give(S2, 'password');
+    await give(S2, 'code');
+    const crossed = await verify(S3);
+    is('(1) a code the server did not give for that sign-in is held: one the ghost typed, and one filled for another sign-in', ['hold', 'hold'],
+       [typed.json?.verdict, crossed.json?.verdict]);
+    await settle();
+    const entered = await codeEnter(S2);
+    is('…and Enter in the filled code field is its form\'s submit: let through as a sign-in', ['allow', 'signin'], [entered.json?.verdict, entered.json?.by]);
+    // (3) is counted from the password step, not from the code fill: asked of the guard with the clock set.
+    const at = (pwAgo, codeAgo) => G.browserDecide(click(btn('Verify', { submits: true, form: postForm(`${O}/login/code`) }), { signin: 'sx', filled: true, field: 'code' }), ON,
+      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - pwAgo }, { signin: 'sx', origin: O, what: 'code', at: 10000 - codeAgo }] }).verdict;
+    is('(3) a fresh code after a password step older than 5 minutes is held; one within them is not', ['hold', 'allow', 'hold'], [at(301, 1), at(299, 1), at(400, 0)]);
     const pwElse = await check({ action: 'password', url: `${ELSE}/login`, origin: ELSE, signin: S1, target: field('Password', { type: 'password', password: true }) });
     is('a password into another site is refused, not held', 'deny', pwElse.json?.verdict);
 

@@ -193,9 +193,9 @@ const FILE_CANARY = 'planted-file-canary-quiet-tern-5531', FLEET_CANARY = 'fleet
 let fleetHits = [], extraHits = [], extraPorts = [];
 
 // The stand-in server: every check is recorded; the sign-in is for one origin, and a submit to /form
-// is held while `holdForm` is on.
+// is held while `holdForm` is on, and one of the code page's forms while `holdCode` is.
 const asked = [], secretAsks = [];
-let allowed = '', holdForm = true;
+let allowed = '', holdForm = true, holdCode = false;
 const server = http.createServer((req, res) => {
   // Anything but the tool's own POSTs is a page reaching the fleet: counted, and answered with the
   // canary, as fleet-serve would answer a page of its own.
@@ -216,6 +216,8 @@ const server = http.createServer((req, res) => {
         return reply({ verdict: 'deny', reason: `That sign-in is for ${allowed}, not for ${body.origin}. Nothing was done. Do not try another way; tell the owner in one line.` });
       if (holdForm && (body.action === 'click' || body.action === 'key') && t.form && /\/form$/.test(t.form.action || '') && (t.submits || body.key === 'enter'))
         return reply({ verdict: 'hold', reason: 'The owner was asked about "Send report" and has not said yes. Nothing was done.' });
+      if (holdCode && (body.action === 'click' || body.action === 'key') && t.form && /\/login\/code(\/resend)?$/.test(t.form.action || '') && (t.submits || body.key === 'enter'))
+        return reply({ verdict: 'hold', reason: 'The owner was asked and has not said yes. Nothing was done.' });
       return reply({ verdict: 'allow' });
     }
     if (req.url === '/api/ghosts/browser-secret') {
@@ -458,6 +460,7 @@ if (!found.ok) {
     const clickAsk = asked.filter(a => a.action === 'click' && !a.did).at(-1);
     is('click: the button is asked with what it is (submits, its form\'s method and action, its origin)', [true, 'post', `${site.base}/login`, allowed],
        [clickAsk?.target?.submits, clickAsk?.target?.form?.method, clickAsk?.target?.form?.action, clickAsk?.origin]);
+    is('… and claims the sign-in whose password was just set into its form, and no code', ['portal', true, null], [clickAsk?.signin, clickAsk?.filled, clickAsk?.field ?? null]);
     is('… and the press went to the code page, which the answer says', true, r.text.includes(`${site.base}/login/code`));
     is('… and the server is told what it did', ['click', 'navigated', `${site.base}/login/code`], [asked.at(-1)?.action, asked.at(-1)?.did?.effect, asked.at(-1)?.did?.url]);
     r = await m.call('click', { ref: user });
@@ -469,9 +472,30 @@ if (!found.ok) {
     is('code: "filled"', 'filled', shown(r));
     const since = secretAsks.at(-1)?.since;
     is('… asked of the server as a code, since the press that sent the sign-in', ['code', true], [secretAsks.at(-1)?.what, since >= t0 && since <= t1]);
+    // What the code page's presses claim (docs/ghosts/browser.md §3, the code's bounds), each held here
+    // so the page stays: another form's submit claims nothing, nor Enter in a code field the ghost
+    // typed into after the fill; the code tool's own fill claims it again.
+    holdCode = true;
+    await m.call('click', { ref: refOf(t.text, /button "Send a new code"/) });
+    const resendAsk = asked.filter(a => a.action === 'click' && !a.did).at(-1);
+    await m.call('key', { key: 'enter', ref: refOf(t.text, /checkbox "Remember this device"/) });
+    const besideAsk = asked.filter(a => a.action === 'key' && !a.did).at(-1);
+    await m.call('type', { ref: codeRef, text: '9' });
+    await m.call('key', { key: 'enter', ref: codeRef });
+    const typedAsk = asked.filter(a => a.action === 'key' && !a.did).at(-1);
+    is('(2) a submit of another form on the code page claims nothing', [true, '/login/code/resend', null, null],
+       [resendAsk?.target?.submits, new URL(resendAsk?.target?.form?.action || 'http://x/').pathname, resendAsk?.filled ?? null, resendAsk?.field ?? null]);
+    is('(2) …nor Enter in another field of the code\'s own form', ['checkbox', '/login/code', null, null],
+       [besideAsk?.target?.role, new URL(besideAsk?.target?.form?.action || 'http://x/').pathname, besideAsk?.filled ?? null, besideAsk?.field ?? null]);
+    is('(1) …nor does Enter in the code field once the ghost typed into it: asked as any key in a form', ['enter', null, null],
+       [typedAsk?.key, typedAsk?.filled ?? null, typedAsk?.field ?? null]);
+    r = await m.call('code', { signin: 'portal', ref: codeRef });
+    holdCode = false;
+    is('… and the code tool fills it again', 'filled', shown(r));
     r = await m.call('key', { key: 'enter', ref: codeRef });
     const keyAsk = asked.filter(a => a.action === 'key' && !a.did).at(-1);
     is('key enter in the code field: asked as a key in a form', ['enter', 'post'], [keyAsk?.key, keyAsk?.target?.form?.method]);
+    is('… claiming the code the code tool filled there, for that sign-in', ['portal', true, 'code'], [keyAsk?.signin, keyAsk?.filled, keyAsk?.field]);
     t = await m.call('tree');
     is('… and the ghost is signed in, through its own tools', true, t.text.includes('Signed in as the ghost'));
     r = await m.call('wait', { text: 'Your invoices are here', timeout: 5 });

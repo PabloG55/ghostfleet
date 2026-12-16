@@ -147,7 +147,8 @@ answer is a no.
   text?,            // typed text; never into a password, otp or secret field
   length?,          // how many characters were typed (always sent with type)
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
-  signin?, filled?,  // a press on the form a sign-in's password was just set into: its id, and true
+  signin?, filled?, field?,  // a press on the form a sign-in's password or code was just set into: its id,
+                    // true, and field: 'code' for the code's
   replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
 → { verdict: 'allow'|'hold'|'deny', reason?, text?, ports: [n…] }
 ```
@@ -181,12 +182,35 @@ owner's rules and Always:
   - A control with no readable name is `unknown` and is held while any switch is on.
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
-- **Signing in is not held.** A submit of a form whose password field `password` just filled, for
-  a sign-in of that same origin, is `signin`: allowed and audited. The tool says so (`signin`,
-  `filled: true`), having checked in the page that the press is on that field's own form; the
-  server believes it only when it gave that sign-in's password for that origin in the last five
-  minutes, and only when the form posts back to that same origin. An owner's rule that matches the
-  press still holds it.
+- **Signing in is not held.** A login submit carrying the sign-in's own password or code, on that
+  sign-in's own origin, is `signin`: allowed and audited.
+  - **The password.** A submit of a form whose password field `password` just filled, for a sign-in
+    of that same origin. The tool says so (`signin`, `filled: true`), having checked in the page
+    that the press is on that field's own form; the server believes it only when it gave that
+    sign-in's password for that origin in the last five minutes, and only when the form posts back
+    to that same origin. Enter in the password field is that form's submit.
+  - **The code** (`field: 'code'`), within these bounds and only these:
+    (1) The code in the submitted form was filled by the sign-in's OWN code tool (TOTP, email or
+    SMS) for THIS sign-in, and not typed by the ghost. The `filled` record names the sign-in and the
+    field, and `type` into that field afterwards voids it.
+    (2) The submit is the form that holds that filled field, on the sign-in's origin: a click on
+    that form's submit, or Enter in that field.
+    (3) It falls within 5 minutes of THAT SIGN-IN'S PASSWORD STEP, not of the code fill. A code
+    submit with no password grant for that sign-in in the last 5 minutes is held.
+    (4) It is audited as 'signin', like the password step.
+    ANYTHING ELSE on that page is held as before, INCLUDING A SECOND SUBMIT AFTER THE CODE: the code
+    grant is spent by its first submit.
+  - How each bound is kept: the browser's engine keeps one record per field it filled
+    (`filledFor`), drops it when the ghost types into that field or presses any key there but
+    Enter and Tab, and claims `field: 'code'` only for a click on a submit of that field's own
+    form, or Enter in that very field. The server notes each value it gave (`noteFilled`, with
+    `what` and the time) and believes a code's claim only with a code it gave for that sign-in and
+    a password it gave for the same sign-in, both in the last five minutes (`browserDecide`,
+    `SIGNIN_S`). The first code submit it lets through spends the code AND the password step it
+    rode on (`spendCode`), so a second submit after the code, or a second code from the same
+    password step (a wrong code tried again), is held for the owner. A new password step starts a
+    new one.
+  - An owner's rule that matches the press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen.
