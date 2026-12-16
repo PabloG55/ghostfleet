@@ -1721,6 +1721,8 @@ export default {
   "ghosts.hold.browser.type": "Escribir en {what} en {site}",
   "ghosts.hold.browser.other": "Hacer algo en el navegador en {site}",
   "ghosts.hold.browser.to": "{what}, que lleva a {site}",
+  "ghosts.hold.browser.button": "{what}, que presiona {button}",
+  "ghosts.hold.browser.sends": "{what}, que envía datos a {site}",
   "ghosts.hold.browser.noName": "algo sin nombre",
   "ghosts.why.submit": "Envía un formulario",
   "ghosts.why.send": "Escribe a personas",

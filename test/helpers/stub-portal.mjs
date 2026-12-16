@@ -51,12 +51,23 @@
 //                  password fields in one POST form (a password's grant must never cover it)
 //   /two           one POST form with "Password" and "Confirm password", and "Continue"
 //   /newpw         one POST form whose only password field is autocomplete="new-password": "Create"
+//   /login/code?trust  the code page with a type=button "Trust this device" inside its code's form,
+//                  which POSTs to /login/trust by fetch: a press in the sign-in's own form that
+//                  does not submit it, so no grant covers what it sends
 //   /pair          a sign-in ("Sign in", POST /pair/login) and, beside it on the same page, a
 //                  "Save profile" form that also POSTs to this site. /pair/login answers 204, so the
 //                  page stays as it was and the same form can be pressed a second time
 //                  Each of these four records its POST in seen() and changes nothing
+//   /press         presses whose element says nothing of sending, each of which then POSTs to
+//                  /transfer-do (transfers() keeps each body): a type=button "Confirm transfer" by
+//                  fetch, a form's "Confirm" whose onsubmit sends by fetch and stays, Enter in the one
+//                  field of a form with no button ("Quick amount"), a beacon ("Done"), a POST to the
+//                  other site ("Finish"), a worker's ("Close"), and a type=button "Continue" that submits
+//                  a POST form ("Payee") by script, which is a page load. Beside them, what is only a read: a
+//                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
+//                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //
-// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), close() }. `code`
+// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists.
 import http from 'node:http';
@@ -91,7 +102,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   let posted = 0, failed = 0;
   // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
   // typed reached the page (ghost-view-check.mjs).
-  const seen = [], notes = [], stolen = [], filled = [], got = [];
+  const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [];
   // /flip-login's page waits on /flip/wait, answered when flip() is called; it says it flipped on /flip/done.
   let flipWaiting = [], flipAsked = false, flipDone = null;
   const flipped = new Promise(r => { flipDone = r; });
@@ -124,11 +135,13 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       return send(200, page('Enter your code', `<h1>Enter the code from your authenticator</h1>
         <form method="post" action="/login/code">
           <label>Code <input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
-          <label><input type="checkbox" name="remember"> Remember this device</label>
+          <label><input type="checkbox" name="remember"> Remember this device</label>${u.searchParams.has('trust')
+          ? `<button type="button" onclick="fetch('/login/trust', { method: 'POST', body: 'trust' })">Trust this device</button>` : ''}
           <button>Verify</button>
         </form>
         <form method="post" action="/login/code/resend"><button>Send a new code</button></form>`));
     }
+    if (u.pathname === '/login/trust' && req.method === 'POST') return body().then(() => { res.writeHead(204); res.end(); });
     // Another form on the code page, as a real one has: what a press of it claims is checked, not what it does.
     if (u.pathname === '/login/code/resend' && req.method === 'POST') return body().then(() => go('/login/code'));
     if (u.pathname === '/login/code' && req.method === 'POST') {
@@ -213,6 +226,37 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
         .then(a => { document.getElementById('p').textContent = 'told: ' + a.join(', '); });</script>`));
     }
     if (u.pathname === '/note') return send(200, page('Note', '<p>A note from the same site</p>'));
+    if (u.pathname === '/press') {
+      const alt = `http://localhost:${server.address().port}`;
+      return send(200, page('Bank', `<h1>Transfer</h1><p id="out">Ready</p>
+        <button type="button" id="ct">Confirm transfer</button>
+        <form id="sf"><label>Reference <input name="ref" value="rent"></label><button>Confirm</button></form>
+        <form id="lf"><label>Quick amount <input name="amount" value="10"></label></form>
+        <button type="button" id="bc">Done</button> <button type="button" id="xo">Finish</button> <button type="button" id="wk">Close</button>
+        <form id="nf" method="post" action="/transfer-do"><label>Payee <input name="payee" value="nav"></label></form><button type="button" id="go">Continue</button>
+        <p><a href="/press/next">Next</a></p>
+        <form action="/press/search" method="get"><label>Search <input name="q" value="invoices"></label><button>Search</button></form>
+        <form id="pf"><label>Card <input name="card" value="4111"></label><button type="submit">Pay now</button></form>
+        <script>
+          const out = document.getElementById('out');
+          const post = (to, body, more = {}) => fetch(to, { method: 'POST', body, ...more }).then(() => { out.textContent = body + ' sent'; }, () => { out.textContent = body + ' failed'; });
+          document.getElementById('ct').onclick = () => post('/transfer-do', 'button');
+          document.getElementById('go').onclick = () => document.getElementById('nf').submit();
+          document.getElementById('sf').onsubmit = (e) => { e.preventDefault(); post('/transfer-do', 'form'); };
+          document.getElementById('lf').onsubmit = (e) => { e.preventDefault(); post('/transfer-do', 'enter'); };
+          document.getElementById('bc').onclick = () => { out.textContent = navigator.sendBeacon('/transfer-do', 'beacon') ? 'beacon queued' : 'beacon refused'; };
+          document.getElementById('xo').onclick = () => post(${js(`${alt}/transfer-do`)}, 'other', { mode: 'no-cors' });
+          document.getElementById('wk').onclick = () => {
+            const src = 'fetch(' + JSON.stringify(location.origin + '/transfer-do') + ', { method: "POST", body: "worker" }).then(() => postMessage("worker sent"), () => postMessage("worker failed"))';
+            const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+            w.onmessage = (m) => { out.textContent = m.data; };
+          };
+          document.getElementById('pf').onsubmit = (e) => { e.preventDefault(); out.textContent = 'Paid'; };
+        </script>`));
+    }
+    if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));
+    if (u.pathname === '/press/search') return send(200, page('Results', `<h1>Results for ${esc(u.searchParams.get('q') || '')}</h1>`));
+    if (u.pathname === '/transfer-do' && req.method === 'POST') return body0().then((b) => { transfers.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal') {
       // The other site's frame: the page moves the focus there by focusing the frame, and the frame
       // gives it to its own field, which has had it inside the frame since it loaded.
@@ -346,7 +390,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(),
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(),
     // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
     flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),
