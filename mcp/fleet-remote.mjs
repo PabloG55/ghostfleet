@@ -22,8 +22,13 @@
 //     other tool given an address is refused here by name, before anything is signed, and the peer
 //     refuses it again by name if something else asks — the allowlist is the peer's, this is the
 //     early answer. An argument that would cross into something the pairing does not cover (a
-//     reply address, a folder to reuse) is refused, never dropped: an argument that silently
-//     vanishes is how a caller's intent gets lost.
+//     folder to reuse) is refused, never dropped: an argument that silently vanishes is how a
+//     caller's intent gets lost.
+//   AN ANSWER COMES BACK BY TICKET. A send with reply_to records a one-use reply ticket HERE —
+//     who asked: this session's socket, name and fleet dir — and carries only the ticket's id
+//     (lib/reply-tickets.mjs). The peer's Stop hook sends the answer back over the same signed hop
+//     with that id, and this machine delivers it as a local answer is delivered, to this session
+//     and only once. The peer never learns where this session's inbox is.
 //
 // WHERE THE SECRET IS READ. Here, in the tool process, from the pairing file the daemon writes
 // (serve-peers.json, 0600, beside serve.json) — the way fleet-know already reads it (lib/know.mjs
@@ -38,6 +43,7 @@
 //
 // Node builtins only.
 import * as P from '../lib/peers.mjs';
+import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, auditFile } from '../lib/audit.mjs';
 
 // The tools that cross, and what each may carry. Keys not listed are refused by name; `project` is
@@ -48,8 +54,8 @@ const CROSS = {
                      no: { json: 'json paging is the phone daemon\'s own read; across machines ask for the last n messages',
                            limit: 'json paging does not cross; use n', before: 'json paging does not cross; use n',
                            unless: 'json paging does not cross; use n' } },
-  fleet_send:      { carry: ['session', 'prompt', 'why', 'anyway', 'after_turn'], write: true,
-                     no: { reply_to: 'an answer could not come back across machines (a reply is relayed on one fleet socket, on one machine). Send without reply_to and read the answer with fleet_read on the same address' } },
+  // reply_to crosses as a TICKET (runRemote): the peer is handed an id, never this session's address.
+  fleet_send:      { carry: ['session', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
   fleet_inbox:     { carry: ['all'] },
   fleet_interrupt: { carry: ['session'], write: true },
   fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'force_new'], write: true, slow: true,
@@ -89,7 +95,7 @@ export function remotePlan(name, a, addr) {
   // The peer's own validation is strict about types (fleet-serve buildArgs): `n` is an integer, a
   // flag is a boolean. Said here in the caller's terms rather than as the peer's 400.
   if (args.n !== undefined) { const n = Number(args.n); if (!Number.isInteger(n) || n < 1 || n > 500) return { kind: 'fail', ...fail(`${name}: 'n' must be an integer 1-500`) }; args.n = n; }
-  for (const k of ['anyway', 'after_turn', 'all', 'force_new']) {
+  for (const k of ['anyway', 'after_turn', 'all', 'force_new', 'reply_to']) {
     if (args[k] === undefined) continue;
     if (typeof args[k] !== 'boolean') return { kind: 'fail', ...fail(`${name}: '${k}' must be true or false`) };
     if (args[k] === false) delete args[k];
@@ -111,6 +117,9 @@ function refusal(peer, tool, r, write) {
       return `${peer.label} did not answer in time (${r.error})${write ? ' — it may still have run there; look with fleet_read or fleet_list on the same address before sending it again' : ''}`;
     return `${peer.label} did not answer (${r.error || 'no connection'}) — nothing ran there`;
   }
+  // A peer older than answers that come back: its strict argument check names the ticket.
+  if (r.status === 400 && /unknown argument 'reply_ticket'/.test(said(r)))
+    return `${peer.label}'s fleet-serve is older than answers that come back across machines, and refuses reply_to — update ghostfleet there (fleet-update), or send without reply_to and read the answer with fleet_read on the same address. Nothing was sent`;
   if (r.status === 401 && r.json && r.json.needs === 'pairing') {
     if (/not a client id/.test(r.json.text || ''))
       return `${peer.label}'s fleet-serve is older than calls from a session's tools, and refuses them — update ghostfleet there (fleet-update), then try again`;
@@ -128,16 +137,31 @@ export async function runRemote(p, me, env = process.env) {
   const peer = pv.v.peers.find(x => x.key === p.addr.key);
   if (!peer) return fail(`'${p.addr.key}' is not a machine paired with this one (fleet-serve pairs lists them; a bare project name is this machine)`);
   const timeout = p.slow ? 14 * 60e3 : p.write ? 5 * 60e3 : 30e3;
+  // THE REPLY TICKET, made before the ask is signed and taken back if the ask does not land.
+  // Only its id crosses, as `reply_ticket`: an argument a peer older than this refuses by name
+  // (buildArgs' unknown-argument check), so an old peer says no instead of dropping the return
+  // address and leaving this session waiting for an answer that cannot come.
+  const config = P.serveConfig(env);
+  let args = p.args, ticket = null;
+  if (p.tool === 'fleet_send' && args.reply_to === true) {
+    try { ticket = RT.issueTicket(config, me, { peer, address: p.address, session: args.session }); }
+    catch (e) { return fail(`fleet_send: ${e.message}. Send without reply_to and read the answer with fleet_read on the same address`); }
+    const { reply_to, ...rest } = args;
+    args = { ...rest, reply_ticket: ticket };
+  }
   let r;
-  try { r = await P.peerRequest(peer, { method: 'POST', pathq: '/api/verb', body: { tool: p.tool, args: p.args }, onBehalf: who, timeout }); }
+  try { r = await P.peerRequest(peer, { method: 'POST', pathq: '/api/verb', body: { tool: p.tool, args }, onBehalf: who, timeout }); }
   catch (e) { r = { status: 0, error: e.message }; }
   const ok = r.status === 200 && r.json && r.json.ok !== false;
-  audit({ client: who, verb: p.tool, project: p.address, subject: p.args.session || p.args.name || p.address, host: peer.label,
-          args: clip({ ...p.args, project: p.address }), result: !r.status ? 'unreachable' : ok ? 'ran' : 'refused', output: (ok ? said(r) : refusal(peer, p.tool, r, p.write)).slice(0, 500) }, env);
+  // A timeout may still have run there, so its ticket is kept: if the answer comes, it is owed.
+  if (ticket && !ok && !/no answer in/.test(r.error || '')) RT.dropTicket(config, ticket);
+  audit({ client: who, verb: p.tool, project: p.address, subject: args.session || args.name || p.address, host: peer.label,
+          args: clip({ ...args, project: p.address }), result: !r.status ? 'unreachable' : ok ? 'ran' : 'refused', output: (ok ? said(r) : refusal(peer, p.tool, r, p.write)).slice(0, 500) }, env);
   if (!ok) return fail(refusal(peer, p.tool, r, p.write));
   // LABELLED: the answer says which machine it came from, so a lead reading two `w1`s — one per
   // machine — can tell whose it is.
-  return `on ${peer.label} (${p.address}):\n${said(r)}`;
+  const back = ticket ? `\nits answer comes back to this session when that turn ends, once: an ANSWERED row in your fleet_inbox and a line here, as a local reply does. The whole reply stays on ${peer.label}: fleet_read on ${p.address}` : '';
+  return `on ${peer.label} (${p.address}):\n${said(r)}${back}`;
 }
 
 // fleet_projects, MERGED: this machine's rows, then each paired machine's under its address, every

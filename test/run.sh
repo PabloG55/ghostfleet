@@ -13690,6 +13690,25 @@ if command -v tmux >/dev/null 2>&1; then
   # and the claude wording really was on the other pane — the assertion above has teeth
   is "...while a claude target is"      "1" "$(printf '%s\n' "$buf" | grep -c 'call SendMessage' || true)"
   rm -f "$RF/cffsend.cdx.agent" "$RF/cffsend.cdx.reply-to"
+  # AN ASKER ON THE PAIRED MACHINE (lib/reply-tickets.mjs): fleet-serve hands fleet-send
+  # `paired/<ticket>` and the dir where it noted the way back. The address is written as any other
+  # is, for the Stop hook to find; the target is told SendMessage cannot reach the asker; and the
+  # ticket, a one-use credential, is printed nowhere a person or a pane would read it.
+  # Its own pane, for the reason the codex rows above give.
+  tmux -L cffsend new-session -d -x 200 -y 40 -s prd "printf 'esc to interrupt\n'; sleep 30" 2>/dev/null
+  sleep 0.4
+  PTK="Q2xhaW1lZFRpY2tldElkMDEyMzQ1"
+  pout="$(FSEND --now --reply-to "paired/$PTK" --reply-dir "$AF" prd "paired question")"
+  pbuf="$(tmux -L cffsend capture-pane -p -J -t prd 2>/dev/null | grep -v '^[[:space:]]*$')"
+  is "a paired asker's address is written as any other" "paired|$PTK|$AF" \
+     "$(tr '\037' '|' < "$RF/cffsend.prd.reply-to" 2>/dev/null | tr -d '\n')"
+  is "...the target is told the asker is on the paired machine" "1" "$(grep -c 'agent on the PAIRED machine' <<< "$pbuf" || true)"
+  is "...that SendMessage cannot reach it, so the final message is the answer" "1" \
+     "$(grep -c 'SendMessage cannot reach another machine' <<< "$pbuf" || true)"
+  is "...and is not told to SendMessage an address" "0" "$(grep -c 'SendMessage with to:' <<< "$pbuf" || true)"
+  is "...the caller hears it comes back once" "1" "$(grep -c 'goes back to the session that asked, on the paired machine when the turn ends, once' <<< "$pout" || true)"
+  is "...and the ticket is in neither the pane nor what the caller hears" "0" "$(grep -c "$PTK" <<< "$pbuf$pout" || true)"
+  rm -f "$RF/cffsend.prd.reply-to"
   # Every field lands in a file that a hook reads back and interpolates into a tmux
   # command line, so refuse it here — the same rule as fleet-stack's valid_line.
   is "a path-ish address is refused"   "1" "$(FSEND --reply-to 'cf-a/../../etc' tgt hi | grep -c 'bad --reply-to' || true)"
@@ -17574,9 +17593,10 @@ fi
 # over a half-typed message is worse than a nudge that waits.
 group "the wake finds the input box, not the last ❯"
 if command -v awk >/dev/null 2>&1; then
-  # the real function, lifted from the hook with only its tmux call swapped for a file —
-  # the same way the fleet-send composer detector is tested above
-  eval "$(sed -n '/^_pane_text() {/,/^}/p;/^_input_state() {/,/^}/p' "$ROOT/hooks/fleet-event.sh" \
+  # the real function, lifted from lib/input-state.sh (which the hook and the answer relay both
+  # source) with only its tmux call swapped for a file — the same way the fleet-send composer
+  # detector is tested above
+  eval "$(sed -n '/^_pane_text() {/,/^}/p;/^_input_state() {/,/^}/p' "$ROOT/lib/input-state.sh" \
           | sed 's|tmux -L "$1" capture-pane -e -p -t "$2" 2>/dev/null|cat "$1"|
                  s|tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null|cat "$1"|')"
   CF_UNDIM="$ROOT/lib/undim.awk"
@@ -24554,8 +24574,36 @@ is "the MCP server imports it too"      "1" \
 #       machine", "refused: a connected app's bearer, or anyone with no session" and "refused: a
 #       paired machine may neither read nor start it", with "refused: ...and each refusal is in
 #       the log" and "refused: ...and nothing ran" beside them.
-# A seventh name has to be argued for the same way, with its terms asserted here.
-is "it runs only reads by hand — and two writes, fleet-tab and fleet-update" "fleet-agent fleet-awake fleet-grid.mjs fleet-model fleet-tab fleet-update" \
+#   fleet-relay-answer is the seventh, and it is a write: it appends an ANSWERED row to a session's
+# inbox and types the wake into its pane. It is how an answer that came back from the PAIRED
+# machine reaches the session here that asked for it (POST /api/pair/reply, pairReply), and the
+# request that starts it comes from the other machine — so it is let in on these terms, each
+# asserted:
+#   (1) it is the very delivery the Stop hook makes for an answer from a session on this machine —
+#       hooks/fleet-event.sh runs this same bin/fleet-relay-answer — and not a second copy of it. A
+#       row and a wake written into this daemon would be a second relay that drifts from the hook's
+#       (its debounce, its composer guard, its asleep wake), so the file exists once and this file
+#       neither runs fleet-send nor composes a wake line. The one row it writes itself is the note
+#       that an answer came after its ticket expired: a row with no wake, from the ticket's fields.
+#   (2) no value the peer sends reaches its argv. The socket, session and fleet dir are the asker's,
+#       out of the ticket this machine wrote when its own session asked (lib/reply-tickets.mjs,
+#       issueTicket) and spent before the call; <from> and <how> are that ticket's address and
+#       session plus literals, not even the pairing's label, which the other machine chose when it
+#       paired. The peer's text goes in on STDIN, cut to the relay's excerpt by RT.capReply first,
+#       and the relay reads at most 4 KiB of it. The peer's ticket id only names which file to read,
+#       and only after TICKET_OK has refused anything but [A-Za-z0-9_-]{24,64}.
+#   (3) the route that runs it refuses a ticket that is unknown, used, expired or forged, and a reply
+#       for a session that never asked, and runs nothing then. Here: the refusal returns before the
+#       relay is reached. In the group "fleet tools: an answer comes back from the paired machine —
+#       once, to the session that asked", rows "a second delivery with the same ticket is refused",
+#       "a ticket the laptop never issued is refused", "...and so is one that is not a ticket at
+#       all", "a reply signed with the wrong secret is refused before any ticket is looked at",
+#       "...and an unsigned one is not even a paired request", "a reply to a session that never
+#       asked is refused" and "an expired ticket is refused: the vm is told so", with "none of them
+#       reached the asker" and "...nothing reached any pane or inbox" beside them; here, that those
+#       rows are still there to be run.
+# An eighth name has to be argued for the same way, with its terms asserted here.
+is "it runs only reads by hand — and three writes, fleet-tab, fleet-update and fleet-relay-answer" "fleet-agent fleet-awake fleet-grid.mjs fleet-model fleet-relay-answer fleet-tab fleet-update" \
    "$(grep -oE "join\(BIN, '[^']+'" "$ROOT/bin/fleet-serve.mjs" | sed "s/.*'\(.*\)'/\1/" | sort -u | tr '\n' ' ' | sed 's/ $//')"
 # ...and the registry really is fed literals. A request field reaching it would make the
 # daemon a second, unvalidated entry point to a bin/ command, which is the whole thing
@@ -24573,6 +24621,31 @@ is "...UPDATE_REPORT being a path this file builds, from CFG_HOME" "1" \
    "$(grep -cxF "const UPDATE_REPORT = path.join(CFG_HOME, 'update-job');" "$ROOT/bin/fleet-serve.mjs" || true)"
 is "...and fleet-update takes no wire input" "0 0" \
    "$(sed -n '/^function updateCheck/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true) $(grep -E '^const updateEnv' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
+# fleet-relay-answer's terms. (1): the hook runs this file, there is one of it, and this daemon
+# writes no wake of its own — a 0 in the second place is the file gone, a 2 a copy beside it.
+PRF="$(sed -n '/^async function pairReply/,/^}/p' "$ROOT/bin/fleet-serve.mjs")"
+is "...and fleet-relay-answer is the delivery the Stop hook makes, not a second copy of it" "1 1 0" \
+   "$(grep -cF '"$_cf_bin/fleet-relay-answer" "$r_sock" "$r_sess" "$r_dir"' "$ROOT/hooks/fleet-event.sh" || true) $(find "$ROOT/bin" "$ROOT/lib" "$ROOT/hooks" "$ROOT/mcp" "$ROOT/mods" -name 'fleet-relay-answer*' 2>/dev/null | wc -l | tr -d ' ') $(grep -cE "'fleet-send'|your request:" "$ROOT/bin/fleet-serve.mjs" || true)"
+# (2): ONE call site, its argv spelled out — a field added to it, or a second call, is red — fed
+# from the ticket redeemTicket spent, and `from`/`how` built from nothing the request carries.
+is "...and no value the peer sends reaches fleet-relay-answer's argv" "2 1 1 1 0" \
+   "$(grep -c 'REPLY_RELAY' "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cF "execFile(REPLY_RELAY, [t.sock, t.sess, t.dir, from, 'answered', how]," <<< "$PRF" || true) $(grep -cxF '  const r = RT.redeemTicket(CONFIG, ticket, { peerId: pair.id, to: b.to });' <<< "$PRF" || true) $(grep -cxF '  const t = r.t;' <<< "$PRF" || true) $(grep -E '^  const (from|how) = ' <<< "$PRF" | grep -cE 'b\.|body|req\.|url\.|pair\.' || true)"
+is "...the peer's text goes in on stdin, cut to the excerpt first" "1 1 1 1 1" \
+   "$(grep -cF 'const text = RT.capReply(b.text)' <<< "$PRF" || true) $(grep -c 'b\.text' <<< "$PRF" || true) $(grep -cF 'c.stdin.end(text);' <<< "$PRF" || true) $(grep -cF '[ $# -eq 6 ]' "$ROOT/bin/fleet-relay-answer" || true) $(grep -cF 'r_txt="$(head -c 4096)"' "$ROOT/bin/fleet-relay-answer" || true)"
+is "...and the peer's ticket id names a file only after TICKET_OK" "TICKET_OK" \
+   "$(sed -n '/^export function redeemTicket/,/^}/p' "$ROOT/lib/reply-tickets.mjs" | awk '/TICKET_OK|path\.join|readJson|fs\./ { print (/TICKET_OK/ ? "TICKET_OK" : "a path first: " $0); exit }')"
+# (3): the refusal returns before the relay is reached, and the rows that refuse each kind of bad
+# ticket are still in the paired-reply group to be run.
+is "...a refused ticket returns before fleet-relay-answer is reached" "redeem refuse relay" \
+   "$(awk '/RT\.redeemTicket\(/ && !a { a = NR } /return send\(res, r\.code/ && !b { b = NR } /execFile\(REPLY_RELAY/ && !c { c = NR } END { print (a && b && c && a < b && b < c) ? "redeem refuse relay" : "order " a " " b " " c }' <<< "$PRF")"
+prr_rows=0
+for r in 'a second delivery with the same ticket is refused' 'a ticket the laptop never issued is refused' \
+         '...and so is one that is not a ticket at all' 'a reply signed with the wrong secret is refused before any ticket is looked at' \
+         '...and an unsigned one is not even a paired request' 'a reply to a session that never asked is refused' \
+         'an expired ticket is refused: the vm is told so' 'none of them reached the asker' '...nothing reached any pane or inbox'; do
+  grep -qF "is('$r'" "$ROOT/test/helpers/paired-reply-check.mjs" && prr_rows=$((prr_rows + 1))
+done
+is "...and the rows that refuse each bad ticket are there to be run" "9" "$prr_rows"
 is "...and fleet-model is only asked for its model list" "1 1" \
    "$(grep -c "join(BIN, 'fleet-model')" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -c "join(BIN, 'fleet-model'), \['--models', '--json'\]" "$ROOT/bin/fleet-serve.mjs" || true)"
 is "and every verb goes through it"      "1" \
@@ -26073,6 +26146,37 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$PTC"
 else
   skip "a session's tools on the paired machine" "node or tmux missing"
+fi
+
+# AN ANSWER THAT COMES BACK FROM THE PAIRED MACHINE (lib/reply-tickets.mjs). A lead on the laptop
+# asks toolbox@vm with fleet_send reply_to through the real stdio MCP server; the laptop keeps a
+# one-use ticket and the ask carries only its id; the vm's turn ends through the real Stop hook,
+# whose real sender signs the answer back to the laptop's /api/pair/reply, which runs the same
+# relay a local answer gets: the ANSWERED row and the wake, on the asking lead's own pane. Then
+# what must NOT arrive: the same ticket twice, a ticket never issued (or not a ticket, or signed
+# wrong, or unsigned), a reply naming a session that did not ask, an expired ticket (refused,
+# with a row telling the asker it came late). The cut is the local one, measured against a local
+# relay of the same 600-character answer, and again on arrival. The vm asks the laptop the same
+# way. With the laptop down, the Stop hook returns at once and the sender gives up after its
+# window. Watched red: 34 of its 51 rows against staging's tree (the 17 it passes are the "nothing
+# reached anyone" rows, true of a tree that delivers nothing), and each of six deliberate breaks
+# turns rows red for its own reason: the ticket never burned (8), the session never checked (6),
+# the expiry never checked (4), any short string taken for a ticket (2), the cap dropped on
+# arrival (1), and the Stop hook waiting for its sender (1).
+group "fleet tools: an answer comes back from the paired machine — once, to the session that asked"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  PRR="$(mktemp -d "$TEST_RUNS.$$.pairreply.XXXXXX")"
+  node "$ROOT/test/helpers/paired-reply-check.mjs" > "$PRR/out" 2> "$PRR/err"
+  prrrc=$?
+  is "paired-reply-check ran"         "0" "$prrrc"
+  is "...without complaining"         ""  "$(head -2 "$PRR/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PRR/out")" -ge 50 ] && echo yes || echo "no: $(wc -l < "$PRR/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PRR/out"
+  rm -rf "$PRR"
+else
+  skip "an answer back from the paired machine" "node, tmux or jq missing"
 fi
 
 # REVIEWS ACROSS THE PAIRING (lib/shots.mjs "PAIRED HOSTS"): the laptop's list carries the
@@ -31612,7 +31716,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac

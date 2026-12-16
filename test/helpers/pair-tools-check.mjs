@@ -320,8 +320,12 @@ is('...and no worker started there', null, TX('cf-billing-svc', 'has-session', '
 // ── what does not cross, by name ─────────────────────────────────────────────────────
 o = await lapLead.call('fleet_stop', { project: 'toolbox@vm', session: 'w1' });
 is('fleet_stop with an address is refused by name, before anything is signed', true, o.isError && /fleet_stop does not cross to another machine/.test(o.text));
+// A reply crosses as a one-use ticket (lib/reply-tickets.mjs; paired-reply-check proves the way back).
+clearRan();
 o = await lapLead.call('fleet_send', { project: 'toolbox@vm', session: 'w1', prompt: 'x', reply_to: true });
-is('a send asking for a reply across is refused, saying how to read the answer', true, o.isError && /'reply_to' does not cross/.test(o.text) && /fleet_read/.test(o.text));
+const askLine = ranLines(B, /^fleet-send /).pop() || '';
+is('a send asking for a reply across carries a one-use ticket, never the asker\'s address', true,
+   !o.isError && /\[--reply-to\] \[paired\/[A-Za-z0-9_-]{24,64}\]/.test(askLine) && !/cf-acme-api/.test(askLine));
 
 // ── forged, replayed and borrowed signatures ─────────────────────────────────────────
 const signed = async (secret, method, pathq, body, onBehalf, tamper = {}) => {
@@ -372,12 +376,17 @@ is('...but its send is refused: the laptop has not switched it on', true, o.isEr
 // ── both machines audit every call ───────────────────────────────────────────────────
 const lapRows = audit(A).filter(x => x.via === 'tool');
 const vmRows = audit(B).filter(x => x.via === 'pair' && x.origin_session === 'cf-acme-api/master');
+// The plain send: the reply_to one above is audited too, with its ticket, and is counted apart.
 is('the laptop audits its session\'s send to the vm', 1,
-   lapRows.filter(x => x.client === AG && x.verb === 'fleet_send' && x.project === 'toolbox@vm' && x.host === 'vm' && x.result === 'ran').length);
+   lapRows.filter(x => x.client === AG && x.verb === 'fleet_send' && x.project === 'toolbox@vm' && x.host === 'vm' && x.result === 'ran' && !x.args?.reply_ticket).length);
+is('...and the one that asked for a reply, by its ticket', 1,
+   lapRows.filter(x => x.verb === 'fleet_send' && x.result === 'ran' && /^[A-Za-z0-9_-]{24,64}$/.test(x.args?.reply_ticket || '')).length);
 is('...and its spawn and its read', 'yes yes', `${lapRows.some(x => x.verb === 'fleet_spawn' && x.result === 'ran') ? 'yes' : 'no'} ${lapRows.some(x => x.verb === 'fleet_read' && x.project === 'toolbox@vm') ? 'yes' : 'no'}`);
 is('...and the refusals it was given', true, lapRows.some(x => x.verb === 'fleet_send' && x.result === 'refused'));
 is('the vm audits the same send, naming the machine and the session', 1,
-   vmRows.filter(x => x.verb === 'fleet_send' && x.origin_host === 'laptop' && x.origin_client === AG && x.subject === 'w1' && x.result === 'ran').length);
+   vmRows.filter(x => x.verb === 'fleet_send' && x.origin_host === 'laptop' && x.origin_client === AG && x.subject === 'w1' && x.result === 'ran' && !x.ticket).length);
+is('...and the one that asked for a reply, by the same ticket', 1,
+   vmRows.filter(x => x.verb === 'fleet_send' && x.result === 'ran' && x.ticket && x.ticket === lapRows.find(y => y.args?.reply_ticket)?.args.reply_ticket).length);
 is('...and the session\'s reads too', true, vmRows.some(x => x.verb === 'fleet_read' && x.result === 'ran') && vmRows.some(x => x.verb === 'GET /api/projects'));
 is('...a read keeps its size, not the conversation', false, vmRows.some(x => x.verb === 'fleet_read' && /halfway/.test(String(x.output))));
 is('both chains verify: the tool and the daemon write one log on each machine', 'yes yes',

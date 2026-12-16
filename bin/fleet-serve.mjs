@@ -57,6 +57,7 @@ import * as X from '../lib/experimental.mjs';
 import * as shots from '../lib/shots.mjs';
 import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
+import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
@@ -778,7 +779,9 @@ const TOOLS_ALLOWED = {
   // Without it a send to a working session goes into that turn (bin/fleet-send, "the queue").
   // why and anyway are a lead's (a session's tools on a paired machine, AGENT_ACTS below): the
   // brief's reason, and the follow-up on a task that shipped. The phone sends neither.
-  fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway'], write: true, subject: 'session' },
+  // reply_ticket is that lead's reply_to, as the one-use ticket its machine issued (runVerb,
+  // lib/reply-tickets.mjs); only a session on a paired machine may carry one.
+  fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway', 'reply_ticket'], write: true, subject: 'session' },
   fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session' },
   fleet_pause:           { fields: ['project', 'session'],                     write: true, subject: 'session' },
   // The Escape the desk presses, and nothing else — the lead takes it too (see the planner).
@@ -982,6 +985,26 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // worktree of the project's own checkout, never a folder that machine names.
   if (client.agent && tool === 'fleet_spawn' && args.reuse)
     return { status: 403, json: { ok: false, text: 'fleet_spawn: reuse names a folder on this machine, and choosing a folder does not cross — a worker started from another machine gets a new worktree of the project\'s own checkout' } };
+  // AN ASK THAT WANTS ITS ANSWER BACK ON THE OTHER MACHINE (lib/reply-tickets.mjs). The session
+  // there asked with reply_to; its machine kept who asked and sent only a one-use ticket. Written
+  // down HERE, in the target's own fleet dir, is what the answer needs to find its way back: the
+  // pairing to sign it with and the session the ask's signature named — not the asker's words, so
+  // the reply cannot name somebody else. The target's Stop hook reads it (bin/fleet-paired-reply.mjs).
+  // Only a session's ask carries one: the phone reads its answers on the pane it sent from.
+  let peerReply = null;
+  if (tool === 'fleet_send' && args.reply_ticket !== undefined) {
+    const ticket = args.reply_ticket;
+    delete args.reply_ticket;
+    if (!client.agent || !client.pair || !/^cf-/.test(client.agent.sock) || client.agent.sess === '-')
+      return { status: 403, json: { ok: false, text: 'fleet_send: reply_ticket is the reply_to of a session on a paired machine, and this request is not one' } };
+    if (!RT.TICKET_OK.test(ticket)) return { status: 400, json: { ok: false, text: 'fleet_send: reply_ticket is not a reply ticket' } };
+    const dir = path.join(t.cfg, 'fleet');
+    try {
+      RT.writePending(dir, { ticket, peer: client.pair.id, host: client.pair.label, peers: PEERS, audit: AUDIT,
+                             to: `${client.agent.sock}/${client.agent.sess}`, project: t.name, session: args.session });
+    } catch (e) { return { status: 500, json: { ok: false, text: `fleet_send: could not record where its answer goes, so nothing was sent: ${e.message}` } }; }
+    peerReply = { ticket, dir };
+  }
   // THE PEER'S INBOX IS READ, NOT DRAINED. fleet-inbox moves this fleet's "seen" mark as it
   // prints, and that mark is this machine's lead's: a session on the other machine reading it
   // would take the items out from under the lead they were for. --peek shows what is new without
@@ -1060,7 +1083,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
   // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the
   // other machine wrote the words, and nobody is holding a phone. Its send arrives as a brief.
-  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,
+  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent, peerReply,
                                                status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits
@@ -1088,6 +1111,9 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   const unstarted = (tool === 'fleet_reopen' || tool === 'fleet_lead_start') && typeof out === 'object' && !out.isError && out.code !== 0;
   if (unstarted) text = text.replace(/^fleet-(?:restart|project): /gm, '');
   const refused = undelivered || unwoken || unledgered || unstarted || (typeof out !== 'string' && out.isError === true);
+  // An ask that never arrived owes no answer: its record goes, and the asker's machine takes its
+  // ticket back when it reads the refusal (mcp/fleet-remote.mjs).
+  if (peerReply && refused) RT.dropPending(peerReply.dir, peerReply.ticket);
   // WHAT THE PHONE SAYS TO JARVIS IS THE OWNER SPEAKING, and this is the one component that
   // knows it: the request carries a token a passkey minted. Recorded here, into the ledger
   // Jarvis's confirm-list reads (lib/jarvis.mjs). The prompt is delivered by fleet-send,
@@ -1114,6 +1140,9 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
                   ...(client.pair ? { via: 'pair', origin_host: client.pair.label, origin_client: client.onBehalf || 'host' } : {}),
                   // ...and for a session's tools, which session: `<fleet socket>/<session>` there.
                   ...(client.agent ? { origin_session: `${client.agent.sock}/${client.agent.sess}` } : {}),
+                  // ...and an ask that wants its answer back, by its ticket, so the reply's own rows
+                  // on both machines can be matched to the ask that issued it.
+                  ...(peerReply ? { ticket: peerReply.ticket } : {}),
                   // Scrubbed before the cut, not only after (auditAppend): a callback cut at 500
                   // can lose the `&state=` that makes a URL on another host count as one.
                   args: Object.fromEntries(Object.entries(args).map(([k, val]) =>
@@ -3266,7 +3295,13 @@ async function pairAuth(req, res, p, url, ip) {
   const agent = P.agentOf(r.onBehalf);
   const whoAmI = { client: `${r.peer.label}/${r.onBehalf}`, via: 'pair', origin_host: r.peer.label, origin_client: r.onBehalf,
                    ...(agent ? { origin_session: `${agent.sock}/${agent.sess}` } : {}) };
-  if (agent) {
+  // AN ANSWER COMING BACK (POST /api/pair/reply, pairReply) is neither a session's tool nor the
+  // phone's: it hands back an answer THIS machine asked for, and its one authority is the reply
+  // ticket this machine issued, checked there. So it passes both lists without widening either.
+  const replying = req.method === 'POST' && p === '/api/pair/reply';
+  if (replying) {
+    // checked in pairReply, against this machine's own ticket
+  } else if (agent) {
     const why = agentRefuses(req.method, p, body, r.peer);
     if (why) {
       const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80) : null;
@@ -3299,6 +3334,65 @@ async function pairAuth(req, res, p, url, ip) {
                                                  subject: url.searchParams.get('project') || '-', result: res.statusCode < 400 ? 'ran' : 'refused', output: `HTTP ${res.statusCode}` }); } catch {} });
   if (!rateOk(req.method === 'POST' ? 'write' : 'read', `id:${req.client.id}`, res)) { send(res, 429, { ok: false, text: 'rate limited' }); return null; }
   return { body };
+}
+
+// AN ANSWER THAT CAME BACK FROM THE PAIRED MACHINE (lib/reply-tickets.mjs). A session here asked
+// a session there with reply_to; the ask carried a one-use ticket; that session's Stop sent its
+// answer back with it (bin/fleet-paired-reply.mjs). Delivered as a local answer is delivered — the
+// same bin/fleet-relay-answer the Stop hook runs: the ANSWERED row, the wake, the composer guard —
+// to the session the ticket names, once. Refused otherwise. Audited either way, with the ticket's
+// id and never the text.
+const REPLY_RELAY = path.join(BIN, 'fleet-relay-answer');
+async function pairReply(req, res, body, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const pair = req.client && req.client.pair;
+  if (!pair) return send(res, 403, { ok: false, text: 'only a paired machine sends back an answer this machine asked it for' });
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  const ticket = typeof b.ticket === 'string' ? b.ticket : '';
+  const agent = req.client.agent;
+  const row = { client: req.client.id, ip, via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf || 'host',
+                ...(agent ? { origin_session: `${agent.sock}/${agent.sess}` } : {}), verb: 'reply', ticket: RT.TICKET_OK.test(ticket) ? ticket : '-' };
+  const r = RT.redeemTicket(CONFIG, ticket, { peerId: pair.id, to: b.to });
+  if (!r.ok) {
+    // TOO LATE IS STILL SAID, to the session that asked: it may be waiting on this answer, and an
+    // ask that simply never came back reads exactly like one that was never answered. Only this
+    // refusal is: a used or forged ticket, or one for another session, has nobody here to tell.
+    if (r.expired && r.t && path.isAbsolute(r.t.dir || '') && /^cf-[A-Za-z0-9._-]+$/.test(r.t.sock || '')) {
+      try {
+        fs.appendFileSync(path.join(r.t.dir, `${r.t.sock}.inbox`),
+          `${now()}\t${r.t.address}/${r.t.session}\tanswered\t(it came back after its reply ticket had expired, so it was not delivered — read it with fleet_read on ${r.t.address}, session ${r.t.session})\n`);
+      } catch {}
+    }
+    auditAppend({ ts: now(), ...row, project: r.t ? r.t.address : null, subject: r.t ? r.t.session : '-', result: 'refused', output: r.error });
+    log(`pair: refused an answer from ${pair.label}: ${r.error}`);
+    return send(res, r.code, { ok: false, text: r.error });
+  }
+  // NOTHING THE PEER SENT REACHES THE RELAY'S ARGV (test/run.sh, "fleet-serve does not fork the
+  // dispatch", its terms for fleet-relay-answer). `t` is the ticket this machine wrote when its own
+  // session asked, spent above; `from` and `how` are its address and session and literals — not
+  // the pairing's label either, which the other machine chose when it paired. The peer's text is
+  // cut to the relay's excerpt and goes in on stdin.
+  const t = r.t;
+  const from = `${t.address}/${t.session}`;
+  const text = RT.capReply(b.text) || `(no text — read it with fleet_read on ${t.address}, session ${t.session})`;
+  const how = `Full reply: fleet_read with project "${t.address}" and session "${t.session}" — to ask it something else, fleet_send there with reply_to. Relayed automatically; no need to reply to this line.`;
+  // The asker's own fleet, as a hook on this machine would run it. The relay calls fleet-send by
+  // name, as the hook does, so THIS runtime's bin goes first: a daemon's PATH need not hold it at
+  // all, and any other fleet-send on it is not the code this daemon runs.
+  const env = { ...process.env, TMUX: '', CLAUDE_FLEET_DIR: t.dir, CLAUDE_FLEET_SOCK: t.sock, PATH: `${BIN}:${process.env.PATH || '/usr/bin:/bin'}` };
+  const out = await new Promise((done) => {
+    const c = execFile(REPLY_RELAY, [t.sock, t.sess, t.dir, from, 'answered', how],
+      { encoding: 'utf8', env, timeout: 15000 }, (e, _o, se) => done(e ? { ok: false, why: String(se || e.message).trim() || 'the relay failed' } : { ok: true }));
+    c.stdin.on('error', () => {});
+    c.stdin.end(text);
+  });
+  auditAppend({ ts: now(), ...row, project: t.address, subject: t.session, result: out.ok ? 'delivered' : 'not delivered',
+                output: out.ok ? `${Array.from(text).length} chars to ${t.sock}/${t.sess}` : out.why.slice(0, 300) });
+  if (!out.ok) {
+    log(`pair: an answer from ${pair.label} for ${t.sock}/${t.sess} was not delivered: ${out.why}`);
+    return send(res, 422, { ok: false, text: `the answer was not delivered here: ${out.why}` });
+  }
+  return send(res, 200, { ok: true, text: `delivered to ${t.sock.replace(/^cf-/, '')}/${t.sess}` });
 }
 
 // THE OTHER HALF OF `fleet-serve pair`: the host that printed the code receives the joiner's
@@ -4527,6 +4621,7 @@ async function api(req, res, url, ip) {
 
   // ── paired hosts (PAIRED HOSTS, above) ────────────────────────────────────
   if (p === '/api/pair/accept') return pairAccept(req, res, body, ip);
+  if (p === '/api/pair/reply') return pairReply(req, res, body, ip);
   // The other side unpaired: forget it here too. Only a signed request reaches this — the
   // scope check in pairAuth lets nothing else through — and it can only remove its OWN pair.
   if (p === '/api/pair/revoke') {
