@@ -363,6 +363,8 @@ deep enough to pass that gets no socket, and the tool says so on stderr.
   - `browser-signins` (the tool's: `{ dir, by }` → `{ signins: [{ id, label, origin, code }] }`,
     where `code` is `none|totp|email|sms`; no username and no ref)
   - `browser-show {slug, how?}` / `browser-hide {slug}` (the owner's)
+  - `browser-view {slug, host?}` (the owner's: a ticket for the live view's WebSocket,
+    `/api/ghosts/browser-view/ws`; §10)
   - `signins {slug}` (the owner's list, without values)
   - `signin-save {slug, signin, values?}` (the owner's; `values` go straight into the store)
   - `signin-remove {slug, id}`
@@ -379,13 +381,15 @@ owner's.
   - Each ghost carries `guard.usesBrowser` and `browser: { mode: 'off'|'stopped'|'headless'|'visible'|'view' }`.
   - It carries `browser_display: true|false`: whether the machine the ghost runs on can open a
     window (a Mac, or `$DISPLAY`/`$WAYLAND_DISPLAY` on Linux). Absent means true, so an older
-    server reads as the window case. With `false`, Show opens the live view (or, until that is
-    built, a sheet that says it is coming).
+    server reads as the window case. With `false`, Show opens the live view (§10).
 - **The switch and the window:**
   - `browser {slug, on}` → `{ on, restart }`
   - `browser-show {slug, how: 'window'|'view'}` → `{ mode }`. A `window` on a machine with no
     display is refused with 409 `{ needs: 'view', text }`, and the screen opens the view instead.
   - `browser-hide {slug}` → `{ mode }`
+  - `browser-view {slug, host?}` → `{ ticket, ttl, title, url }`, through `fleet.ghostViewOpen`
+    rather than `ghostVerb`, and the ticket then goes to `fleet.ghostViewSocket`. It is refused
+    with 409 `{ why: 'not-view', mode }` while the browser is not shown as the view (§10).
 - **The ghost's ask for the browser** (`fleet-ghost ask --browser "why"`):
   - The ask carries `browser: true` (askOf keeps it), and `choices: ['Show the browser', 'Not now']`.
   - The card draws the two answers in the owner's language, with no text box.
@@ -423,3 +427,71 @@ owner's.
     for anything but a live token, `{ ok: true }` and nothing more for one. The body is JSON
     `{ text, from? }` or plain text, and a text is cut at 2 KB. The relay refuses it, since its
     bearer is not a passkey session.
+
+## 10. The live view
+
+On a machine with no display, the live view is the only way past a captcha or any step a ghost
+cannot take: a picture of the ghost's browser in a sheet (`web/ui/browser-view.jsx`), with the
+owner's own taps and keys sent into it. The server half is `lib/ghost-view.mjs`.
+
+- **Opening it.** `POST /api/ghosts/browser-view {slug, host?}` → `{ ok, slug, ticket, ttl, title,
+  url }`. The ticket lives 30 seconds, is good for one ghost, and opens
+  `/api/ghosts/browser-view/ws?slug=<slug>&ticket=<ticket>` once. It is spent on its first use,
+  even a refused one. A terminal's ticket does not open a view, and a view's ticket does not open a
+  terminal. The refusals:
+  - 409 `{ why: 'not-view', mode }` while the browser is not shown as the view. `mode` is
+    `headless`, `visible` or `stopped`.
+  - 404 for a ghost that is not there.
+  - 429 past two open views from one device.
+  - 403 for anyone but the owner.
+- **The owner's alone.** A ghost's own caller (local trust with `by`) is refused. A connected app's
+  bearer is not a session, so it gets 401. A paired machine may ask only on behalf of one of the
+  owner's own clients, never for an agent, a connected app, Siri, the SMS door, push or a host. The
+  socket's gates are the terminal's: the Host, the rate limit, and an Origin that is required, not
+  only checked when present.
+- **Opening it never shows the browser.** The view takes only a browser already shown as the
+  view. The sheet sends `browser-show {how: 'view'}` only on the owner's press: the Show that
+  opened it, or its own Show. It never does so on mount from restored, reloaded or polled state, and
+  never on a reconnect. A browser that is no longer shown reads "not shown", with a Show button.
+- **The wire.**
+  - Server to page:
+    - binary: one JPEG frame;
+    - `{t:'hello', slug, mode, title, url, w, h}` first;
+    - `{t:'size', w, h}` before a frame of a new size;
+    - `{t:'page', title, url}` when the tab moves;
+    - `{t:'refused', why}` for an input it did not send;
+    - `{t:'closed', code, why}` before it closes.
+  - Page to server: `{t:'ack'}` once a frame is drawn, and `{t:'input', kind, …}` in text messages
+    only. The kinds:
+    - `mouse {type: mousePressed|mouseReleased|mouseMoved|mouseWheel, x, y, button?, clickCount?,
+      deltaX?, deltaY?}`, inside the frame's size, with deltas within ±5000;
+    - `key {key}`, one of `enter backspace tab shift+tab escape delete up down left right home end
+      pageup pagedown`;
+    - `text {text}`, at most 1 KB, with no control characters.
+  - The refusals: `out-of-view`, `too-long`, `bad-key`, `bad-input`, and `busy` when 32 inputs are
+    unanswered.
+  - The close codes:
+    - 4009: not shown, hidden here or elsewhere;
+    - 4003: the session that opened it ended;
+    - 1003 / 1007: a message that is not text, or not JSON;
+    - 1001: it stopped answering pings;
+    - 1011: the browser went away.
+- **One frame in flight.** This is where the view diverges from §5: the engine's `frames` op has
+  no ack. It sends every screencast frame, and the server keeps at most one unsent, the newest,
+  until the page acks the one before it. A page that does not keep up loses frames and is never
+  buffered for: what waits for it is that one frame plus at most the socket's 2 MB. The engine has
+  one frame sink, so the newest view of a ghost takes the stream. An older one, on another device,
+  keeps its socket and its last picture.
+- **Written nowhere.** A frame or a typed word is never written to disk, a log or an audit row:
+  what the owner types may be a password.
+  - The log says when a view opened and closed, with counts: frames shown and dropped, the most it
+    held queued, inputs, and refusals.
+  - The audit has two rows for each view that opened, `ghost_browser_view` `ran` and `closed`, and
+    none for one that was refused or closed before its frames came.
+  - The sheet holds a keystroke in its hidden field for one event, then sends it. Nothing typed is
+    kept in its state, its storage or a draft.
+- **Closing is not Hide.** Closing the sheet, or a dropped socket, turns the frames off. The browser
+  stays shown as the view, and stays the owner's, until Hide (`browser-hide`).
+- **Across the pairing.** `browser-view` is a pair verb. For a ghost on a paired machine, this server
+  asks that machine for a ticket and wraps it in one of its own. The page connects only here, and
+  the upgrade is relayed, signed, as a terminal's is.

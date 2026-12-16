@@ -39665,6 +39665,74 @@ else
   skip "Ghosts: a browser of its own" "node missing"
 fi
 
+# ── Ghosts: the live view of a ghost's browser ──
+# test/helpers/ghost-view-check.mjs: lib/ghost-view.mjs and its routes in bin/fleet-serve.mjs, on a
+# throwaway fleet-serve with a phone enrolled by a synthetic passkey, the ghost's real browser tool
+# on the stand-in site, and a stand-in check that counts what it is asked; then the sheet
+# (web/ui/browser-view.jsx) in a browser of its own, once the ghost's has closed.
+# What it holds: frames only while the browser is shown as the view; the owner's click and text
+# reach the page with nothing asked of the check; the terminal's gates, and the owner's alone; a
+# slow reader is dropped frames, and what waits for it stays small; no frame or typed word in the
+# log or the audit; and the sheet shows the browser only from a press, maps a tap, a drag and the
+# keys, moves nothing between its states, and keeps nothing typed once closed.
+# Each row was watched go red on its own break:
+#   - the server:
+#       - the not-view check out of the open (a ticket while headless);
+#       - the bounds out of the input check (a press off the page let through);
+#       - Origin checked only when present (a socket without one opened);
+#       - a view's ticket left unspent (opened twice);
+#       - the `by` refusal out (a ghost's caller got a ticket);
+#       - an app's bearer read as a session (it got one);
+#       - the slug not checked against the roster (409 for a ghost that is not there);
+#       - frames sent as text (the binary row);
+#       - text refused at the bridge (/form got an empty note);
+#       - an ack that lets nothing more go (the reader that keeps up);
+#       - a pump that never drops (the never-answering and the stalled reader, the second with no
+#         bound on its queue);
+#       - the bridge logging its inputs (the canary row);
+#       - no closed audit row.
+#   - the sheet:
+#       - a mount that may show;
+#       - a reconnect that may show;
+#       - Hide offered when nothing is shown;
+#       - the foot drawn only once live;
+#       - the desk's width cap left on the phone (the sheet 32 short of the right edge);
+#       - the [hidden] rule gone (the empty picture drawn);
+#       - x left unscaled (640 read as 159);
+#       - a slop no drag passes (a press);
+#       - Enter out of the key map;
+#       - a draft kept in sessionStorage;
+#       - the canned frame's path wrong;
+#       - a Spanish word removed.
+# A draft written in flush() did NOT turn the storage row red: insertText arrives through
+# beforeinput, which goes to type() and never reaches flush. The break that counts is in type(),
+# which every typed path goes through.
+# Rows no break was run for, because each is the control of others:
+#   - the socket with no ticket (the terminal's own gate, which the reused ticket also holds);
+#   - "asked nothing for the owner's submit", whose control is the ghost's own press being asked
+#     and held;
+#   - the two pressed paths, which are the press-less rows' controls;
+#   - the tool ending cleanly.
+group "Ghosts: the live view shows the owner the ghost's browser and takes only the owner's input"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-view-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "live view helper exits cleanly" "0" "$?"
+  is "live view helper: no errors" "" "$(cat "$GV/err")"
+  # With no browser here the real runs are #SKIP rows, and the words row still runs.
+  gvmin=25; grep -q '^#SKIP' "$GV/rows" && gvmin=1
+  is "live view helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge "$gvmin" ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: the live view" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
