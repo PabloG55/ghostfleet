@@ -1472,7 +1472,7 @@ export default {
   "ghosts.signin.savedHint": "No se vuelve a mostrar.",
   "ghosts.signin.hereHint": "Se guarda en esta máquina; el ghost nunca la ve.",
   "ghosts.signin.replace": "Reemplazar",
-  "ghosts.signin.typed": "Se escribe una vez y no se vuelve a mostrar",
+  "ghosts.signin.typed": "Se escribe una sola vez",
   "ghosts.signin.ref.1password": "Su referencia op://",
   "ghosts.signin.ref.1password.hint": "En 1Password, es Copiar referencia secreta en el menú del campo.",
   "ghosts.signin.ref.1password.bad": "Una referencia de 1Password se ve así: op://Bóveda/Elemento/campo.",
