@@ -7,6 +7,7 @@
 // nobody else; a command runs only if the owner configured it, and a stand-in that writes a marker
 // file is the proof that one never ran (and a row where it DID run proves the marker is read); and
 // no value is in the audit, the server's log, or any file but the encrypted store.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

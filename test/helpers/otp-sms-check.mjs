@@ -16,6 +16,7 @@
 // be opened is reported in words that name Full Disk Access. Those rows are #NA off a Mac.
 //
 // The daemons are this script's children, killed by the pids it captured, never by pattern.
+import './isolated.mjs';
 import './reap.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';

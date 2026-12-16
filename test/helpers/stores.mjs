@@ -58,6 +58,10 @@ export const STORES = [
   { env: 'GHOSTFLEET_SENSITIVE_FILE', rel: '.config/ghostfleet/sensitive.json', ask: ['lib/know-sensitive.mjs', 'localFile'] },
   { env: 'GHOSTFLEET_SCREEN_APP', rel: 'Library/Application Support/ghostfleet/Ghostfleet Screen.app', ask: ['lib/ghost-screen.mjs', 'macApp'] },
   { env: 'GHOSTFLEET_LAUNCH_AGENTS', rel: 'Library/LaunchAgents' },
+  // Read, not written, and the owner's all the same: this Mac's Messages, which a ghost's codes by
+  // text are read from (lib/otp-sms.mjs). Anything that reached it under the owner's HOME would read
+  // every text on this Mac, so it is moved with HOME like the rest, and asked where it resolves.
+  { env: 'GHOSTFLEET_MESSAGES_DB', rel: 'Library/Messages/chat.db', ask: ['lib/otp-sms.mjs', 'messagesDb'] },
   { env: 'GHOSTFLEET_HOME', rel: '.local/libexec/ghostfleet', ask: ['ee/team/server/paths.mjs', 'GF_HOME'] },
   { env: 'CLAUDE_FLEET_DIR', rel: '.claude/fleet', ask: ['lib/attach.mjs', 'defaultFleetDir'] },
   { env: 'CLAUDE_FLEET_EXPERIMENTAL_DIR', rel: '.config/ghostfleet', ask: ['lib/experimental.mjs', 'cfgDir'] },

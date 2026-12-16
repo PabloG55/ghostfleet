@@ -19,6 +19,7 @@
 // is a question this machine cannot answer (no browser to run), with why. argv: a SHORT folder for
 // the run (a unix socket's path has a length limit, and a Mac's temp folder is long), and,
 // optionally, a folder for the sheet's photographs at 390pt, dark and light.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -19,6 +19,7 @@
 // Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows; a row
 // named #NA is a question that does not arise on this machine, and #SKIP is one this machine cannot
 // answer (no browser to run), with why.
+import './isolated.mjs';
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
