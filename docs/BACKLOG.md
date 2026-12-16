@@ -32,5 +32,23 @@ Example names below are the demo data in `web/fixtures/` (`acme-api`, `api-fix`,
 
 ## Features
 
-Nothing is queued: every entry above has shipped. A new one says what went wrong, how it was
-seen, and what "done" means.
+A new entry says what went wrong, how it was seen, and what "done" means.
+
+- **#12, a ghost's shown window on a Mac without a debugging port.** Every ghost browser is
+  driven over `--remote-debugging-pipe`, which only the process that started it can reach, except
+  one: the window a Mac shows the owner (`show {how:'window'}`). It is started with `open -g -n`, so
+  that it does not take the front, and `open` starts the app through launchd, which hands it no
+  pipe. That window alone listens on a loopback port read from the profile's `DevToolsActivePort`,
+  and while it is shown, any process of the owner's account can connect to that port and drive a
+  browser signed in as the ghost. An independent review of the sign-ins work found it. The
+  sign-ins PR names it under "What this cannot promise" and holds a command that reaches a loopback
+  debugging port with only Once and No. Neither of those closes the port.
+  - **The idea to measure, first:** start the browser's binary directly, as the headless engine
+    does, with `--no-startup-window` over a pipe, then open the window through CDP
+    `Target.createTarget` with `background: true`. Measure whether the window activates (comes to
+    the front, takes focus) on a running desktop. Measure it only with a throwaway profile, and
+    only once the owner has said a flash on their screen is fine, because a failed run takes the
+    front of the screen they are working on.
+  - **Done** when the shown window has no listening port (`lsof -iTCP -sTCP:LISTEN` for the
+    browser's pid is empty, and the profile has no `DevToolsActivePort`), it never takes the front
+    in the measurement above, and the guard's loopback-port hold stays for any other port.
