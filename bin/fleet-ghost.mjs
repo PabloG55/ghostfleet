@@ -12,8 +12,8 @@
 //   fleet-ghost remove <ghost>
 //   fleet-ghost ask [--key "friendly name" | --choice "…" … | --browser] "question"   (from a ghost: a box in its chat)
 //   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME | --click NAME)   (a rule's exact form)
-//   fleet-ghost screen <ghost> on|off                (the owner only: lets it use this computer's screen)
-//   fleet-ghost browser <ghost> on|off               (the owner only: lets it use a browser of its own)
+//   fleet-ghost screen <ghost> on|off                (the owner only: lets it use this computer's screen; on takes the passkey, on the Ghosts screen)
+//   fleet-ghost browser <ghost> on|off               (the owner only: lets it use a browser of its own; on takes the passkey, on the Ghosts screen)
 //   fleet-ghost allows [<ghost>]                     (what it may do without asking; from a ghost: its own, each with an id)
 //   fleet-ghost hand <ghost> <id>                    (from a ghost: a copy of one of those to a ghost it made, in its first half hour)
 //
@@ -103,7 +103,13 @@ function call(method, verb, body) {
   });
 }
 
-function check(r) {
+// Use a browser and Use the screen are turned on with a passkey touched for it now, never on local
+// trust (lib/ghosts.mjs PASSKEY_ON), and a terminal has none to give: say where it is done instead
+// of blaming local trust, which is on.
+const SWITCHES = { browser: 'Use a browser', screen: 'Use the screen' };
+function check(r, verb = '', body = null) {
+  if (r.status === 428 && r.json?.needs === 'passkey' && SWITCHES[verb] && body?.on === true)
+    die(`turning ${SWITCHES[verb]} on takes your passkey, touched for it now, and a terminal has none to give: turn it on in the ghost's Edit, on the Ghosts screen. Turning it off works from here.`);
   if (r.status === 401 || r.status === 428 && r.json?.needs === 'passkey')
     die(`fleet-serve did not take this as a request from this machine (HTTP ${r.status}): local trust is off, so it wants a passkey — write 'on' to ~/.config/ghostfleet/local-trust, or do this from the Ghosts screen. ${r.json?.text || ''}`.trim());
   if (r.status === 404 && !r.json) die('this fleet-serve has no ghosts — it is older than this command; restart it on the current code');
@@ -112,7 +118,7 @@ function check(r) {
 }
 
 const by = () => (process.env.CLAUDE_FLEET_SOCK && process.env.CLAUDE_FLEET_SLOT ? { sock: process.env.CLAUDE_FLEET_SOCK, slot: process.env.CLAUDE_FLEET_SLOT } : undefined);
-const post = async (verb, body) => check(await call('POST', verb, { ...body, by: by() }));
+const post = async (verb, body) => check(await call('POST', verb, { ...body, by: by() }), verb, body);
 
 // A ghost by its slug, or by its name as a person would type it.
 async function slugOf(word) {

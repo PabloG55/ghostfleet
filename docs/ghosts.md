@@ -318,7 +318,10 @@ a request from a ghost. And if the hook fails in any way, or fleet-serve does no
 call does not run.
 
 **Use this computer** is the owner's one switch that asks about nothing. It is off for every ghost,
-and only the owner turns it on, one ghost at a time (the route refuses a ghost). On, only the
+and only the owner turns it on, one ghost at a time (the route refuses a ghost), with a passkey
+touched for it now, at this machine too. Local trust never stands in for it: local trust is any
+process of the owner's account that reaches the loopback, and a ghost's own shell is one, so with
+local trust answering for the passkey a ghost could turn it on for itself. Off needs none. On, only the
 owner's own confirmed rules still hold a call; what a switch, or "it could not check", would have
 held runs, and each is one audit row in words, never the command line. Two things it never
 loosens: everything in the paragraph above is still refused, and so are a ghost's own clicks, keys
@@ -364,8 +367,10 @@ in WSL on the computer whose screen it uses.
 
 **Off for every ghost, and only the owner turns it on**, one ghost at a time: in the ghost's
 **Edit**, under **Ask me first**, the **Use the screen** switch right under **Use this computer**
-(**Usar la pantalla**, in Spanish), or `fleet-ghost screen <ghost> on|off`. Turning it on asks in a
-sheet first and takes a fresh passkey; off is at once. A ghost cannot turn it on, for itself or
+(**Usar la pantalla**, in Spanish). Turning it on asks in a sheet first and takes a passkey touched
+for it now, local trust or not, as Use this computer does; off is at once, and `fleet-ghost screen
+<ghost> off` does it too. `fleet-ghost screen <ghost> on` is refused with words that say to turn it
+on in the Edit, because a terminal has no passkey to give. A ghost cannot turn it on, for itself or
 another: the route refuses a request from a ghost, and the guard refuses `fleet-ghost screen` in any
 ghost's command. It works only while **Use this computer** is on too, and each switch is an audit
 row. Off, every call is refused at once, whatever its session has loaded.
@@ -392,7 +397,7 @@ MCP server (`mcp/ghost-screen.mjs`), never by a call of the ghost's, so the guar
 **It can be turned on only where it can work.** The machine says so: Windows itself, or a WSL that
 can start Windows PowerShell. On a Mac, a Linux box or a container, and in a WSL with interop off,
 the switch looks shut, and a tap opens a sheet saying why and what to do; the route refuses it there
-too, so `fleet-ghost screen <ghost> on` gets the same answer. It is shut, with its own sheet, while
+too, after the passkey. It is shut, with its own sheet, while
 Use this computer is off. Off is taken anywhere. A ghost on a paired machine is changed on that
 machine: its Edit here is a sheet saying its settings, Use the screen among them, stay there.
 

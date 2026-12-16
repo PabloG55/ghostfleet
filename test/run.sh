@@ -40301,6 +40301,19 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$GSI/rows"
 rm -rf "$GSI"
 
+group "Ghosts: the owner's switches take a passkey touched now, never local trust"
+# lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
+# throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
+# Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
+node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
+is "switch-trust helper emits every row" "16" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GST/rows"
+rm -rf "$GST"
+
 group "TOTP matches RFC 6238"
 GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"
 node "$ROOT/test/helpers/otp-check.mjs" > "$GOT/rows" 2> "$GOT/err"

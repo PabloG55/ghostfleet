@@ -558,7 +558,12 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
 
 - **Use a browser** (`.ghostfleet-browser.json` beside the ghosts, `{ <slug>: { created, at, by } }`)
   is set by the owner only, off by default, and sits beside Use the screen. Turning it on needs a
-  passkey, as Use the screen does. On, the browser server is written into the ghost's `.mcp.json`
+  passkey touched for it now, as Use the screen does, at this machine too: local trust never stands
+  in for it. Local trust is any process of the owner's account that reaches the loopback, and a
+  ghost's own shell is one, so with local trust answering for the passkey a ghost could turn its own
+  browser on. `fleet-ghost browser <ghost> on` is refused for the same reason, with words that say
+  to turn it on in the ghost's Edit; a browser with no passkey of its own says to turn it on from
+  the phone. Off needs none. On, the browser server is written into the ghost's `.mcp.json`
   and `enabledMcpjsonServers`, and the ghost restarts on the same chat to load it. Off, both come
   out and the profile is left alone.
 - **Routes**, all under `/api/ghosts/<verb>`:
@@ -621,7 +626,9 @@ owner's.
     `text` says why Messages cannot be opened, in words that name Full Disk Access.
   - `sms-token` → `{ id, token, url }`. The token is shown once and is never readable again.
   - `sms-token-revoke {id}` → `{ id, revoked: true }`, or 404 for an id this machine does not know.
-  - `sms-mac {on}` → `{ mac }`, the same shape as in `sms`. It is refused (409) off a Mac.
+  - `sms-mac {on}` → `{ mac }`, the same shape as in `sms`. It is refused (409) off a Mac. Turning it
+    on reads every text that comes in, so it takes a passkey touched for it now, as Use a browser does,
+    local trust or not; off needs none.
   - The four are made on the machine itself: asked through a paired machine they are refused as
     settings that stay home, and a ghost may ask none of them.
   - The tokens are also rows in Settings → Connected apps, each with a Revoke. `GET /api/connect/apps`

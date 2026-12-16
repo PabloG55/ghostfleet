@@ -630,8 +630,13 @@ try {
     is('off again, with no passkey: out of .mcp.json and enabledMcpjsonServers, CLAUDE.md says nothing of it, its profile is left alone, the check refuses',
        [200, null, false, false, 'signed in', 'deny'],
        [offR.status, mcpOf(), enabledOf(), md(), read(path.join(ST.PROFILE_OF(HST), 'Kept')), (await check()).json?.verdict]);
-    is('…and its words are the owner\'s from fleet-ghost', [0, true], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /Use a browser: on/.test(r.out)]; })());
-    is('…which turns it on for that ghost alone', [true, false], [(await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
+    // The owner's own terminal has local trust and no passkey to give, and local trust never turns
+    // it on (lib/ghosts.mjs PASSKEY_ON): fleet-ghost says where it is done instead, and it stays off.
+    is('…and fleet-ghost, from the owner\'s own terminal, cannot turn it on: it takes the passkey, on the Ghosts screen',
+       [1, true, false], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /takes your passkey/.test(r.err) && /Ghosts screen/.test(r.err), !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]; })());
+    const again = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
+    is('…the owner\'s passkey turns it on again, for that ghost alone', [200, true, false],
+       [again.status, (await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
 
     // ── who shows the browser ────────────────────────────────────────────────────────────────
     ctl = control(HST);

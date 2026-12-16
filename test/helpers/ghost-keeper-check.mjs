@@ -187,7 +187,8 @@ try {
 
   // ── the owner starts it again: the record is on, the mark is gone ──
   const ok = (r) => ({ status: r.status, ok: r.json.ok });
-  const deps = { assertion: () => ({}) };
+  // Turning on Use the screen takes deps.passkey, a passkey touched now (lib/ghosts.mjs PASSKEY_ON).
+  const deps = { assertion: () => ({}), passkey: () => ({}) };
   is('the owner\'s Start starts it', { status: 200, ok: true }, ok(await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: 'steady-heron' }, deps })));
   is('...which clears the stop', [false, true, 'owner'], [fs.existsSync(path.join(FLEET, `${SOCK}.steady-heron.stopped`)), meta('steady-heron')?.run?.want, meta('steady-heron')?.run?.by]);
 
