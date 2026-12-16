@@ -39696,6 +39696,7 @@ fi
 #       - a reconnect that may show;
 #       - Hide offered when nothing is shown;
 #       - the foot drawn only once live;
+#       - the desk's width cap left on the phone (the sheet 32 short of the right edge);
 #       - the [hidden] rule gone (the empty picture drawn);
 #       - x left unscaled (640 read as 159);
 #       - a slop no drag passes (a press);

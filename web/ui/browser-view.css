@@ -37,6 +37,7 @@
 .bv-kbd[aria-pressed="true"] { border-color: var(--cyan); }
 .bv-kept { margin: 0; }
 @media (max-width: 900px) {
-  .browser-view .modal.sheet { height: calc(100dvh - var(--safe-t) - 8px); max-height: none; }
+  /* The desk's width cap above outranks the base sheet's own `max-width: none`: put it back, edge to edge. */
+  .browser-view .modal.sheet { height: calc(100dvh - var(--safe-t) - 8px); max-height: none; max-width: none; }
   .bv-frame { width: 100%; }
 }

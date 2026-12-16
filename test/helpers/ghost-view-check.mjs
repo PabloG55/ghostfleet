@@ -501,6 +501,11 @@ try {
     is('nothing moves when it goes live: the picture\'s box and the lines under it are where they were while connecting',
        ['connecting', before.frame, before.foot, before.kept], [before.p, after.frame, after.foot, after.kept]);
     is('… and while connecting no empty picture is drawn in the box (no broken-image mark, no alt text)', 'none', before.pic);
+    // A phone's sheet is the whole width: the desk's cap on the dialog once held it 33pt short of the
+    // right edge, a strip of backdrop beside a picture that needs every point it can get.
+    const edges = () => ev(() => { const m = document.querySelector('.modal').getBoundingClientRect(); return [Math.round(m.left), Math.round(innerWidth - m.right), Math.round(innerHeight - m.bottom)]; });
+    try { await until(async () => JSON.stringify(await edges()) === '[0,0,0]', 3000); } catch {}
+    is('on the phone the sheet reaches both edges and the bottom (left, right and bottom gaps)', [0, 0, 0], await edges());
 
     // The picture: a tap, a drag.
     await open('mode=live');
