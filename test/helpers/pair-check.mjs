@@ -17,6 +17,7 @@
 // The daemons are this script's children, killed by the pids it captured — never by
 // pattern — and titled the way the suite's orphan sweep recognises, so a killed run's
 // leftovers are still found.
+import './isolated.mjs';
 import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -58,9 +59,9 @@ fs.cpSync(path.join(SRC, 'web', 'index.html'), path.join(RT, 'web', 'index.html'
 fs.mkdirSync(path.join(RT, 'mods', 'ghostfleet'), { recursive: true });
 fs.cpSync(path.join(SRC, 'mods', 'ghostfleet', 'hooks'), path.join(RT, 'mods', 'ghostfleet', 'hooks'), { recursive: true });
 const stub = `#!/bin/sh
-printf '%s' "$(basename "$0")" >> "$MH_RAN"
-for a in "$@"; do printf ' [%s]' "$a" >> "$MH_RAN"; done
-printf ' {scope=%s root=%s}\\n' "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" >> "$MH_RAN"
+rec="$(basename "$0")"
+for a in "$@"; do rec="$rec [$a]"; done
+printf '%s {scope=%s root=%s}\\n' "$rec" "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" >> "$MH_RAN"
 # A send TYPES into the session's pane when the fleet has one, as the real one does, so a send
 # that must not happen is asserted on the pane and not only on this file. Its arguments end in
 # \`-- <session> <prompt>\`; with no server on that socket it types nothing anywhere.

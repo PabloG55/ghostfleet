@@ -3,7 +3,7 @@
 //   node test/helpers/know-bench.mjs gen  <home> <events> [--seed n] [--now ms] [--projects n]
 //   node test/helpers/know-bench.mjs backfill <home> <events> [--now ms]   (on a home gen made)
 //   node test/helpers/know-bench.mjs time <home> [--root <checkout>] [--runs n]
-//   node test/helpers/know-bench.mjs cpu  <home> [--root <checkout>]
+//   node test/helpers/know-bench.mjs cpu  <home> [--root <checkout>] [--only waiting]
 //   node test/helpers/know-bench.mjs recall <home> [--root <checkout>] [--runs n]
 //
 // `gen` builds a fleet under <home>, which must be a scratch directory: it refuses the real
@@ -22,6 +22,7 @@
 // edit files, and sometimes a PR, a deploy or a decision. Lines land in nearly but not exactly
 // time order, the way detached writers finish, with the odd carried item much later than the
 // time it keeps. Names are web/fixtures' vocabulary with a number on the end.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -323,11 +324,6 @@ async function cpu() {
   const root = path.resolve(flag('root', ROOT));
   const K = await import(path.join(root, 'lib', 'know.mjs'));
   const spent = async (fn) => { const a = process.cpuUsage(); await fn(); const c = process.cpuUsage(a); return Math.round((c.user + c.system) / 1000); };
-  const out = {};
-  out.rebuild = await spent(() => { for (const d of K.allFleetDirs()) K.rebuild(d); });
-  let v;
-  out.view = await spent(async () => { v = await K.view({ sync: false }); });
-  out.brief = await spent(() => K.brief(v, 'acme-api'));
   // The least of several, not one. One sample is the likely reason a linear read went red on some
   // runs of a slower runner: the first call over the big log is where V8 gets hot enough to
   // optimise, on its own threads, and cpuUsage counts every thread — on Node 20 about 36 ms of CPU
@@ -335,9 +331,27 @@ async function cpu() {
   // view AND of its graph each time, because what a read remembers is keyed on those two objects:
   // without the copies every sample after the first would skip the indexes and the classifying,
   // which is most of what is measured.
-  let least = Infinity;
-  for (let i = 0; i < 7; i++) least = Math.min(least, await spent(() => K.waiting({ ...v, g: { ...v.g } })));
-  out.waiting = least;
+  const leastWaiting = async (v) => {
+    let least = Infinity;
+    for (let i = 0; i < 7; i++) least = Math.min(least, await spent(() => K.waiting({ ...v, g: { ...v.g } })));
+    return least;
+  };
+  // `--only waiting`: that read alone, in a process of its own, on a home a full `cpu` has already
+  // rebuilt. The suite takes the least of several of these, for the reason the 7 above cannot
+  // cover (know-check.mjs, the `scale` section): a process that is slow is slow for every call in it.
+  const only = flag('only', '');
+  if (only && only !== 'waiting') die(`cpu --only takes waiting, not ${only}`);
+  if (only) {
+    const v = await K.view({ sync: false });
+    process.stdout.write(JSON.stringify({ waiting: await leastWaiting(v) }) + '\n');
+    return;
+  }
+  const out = {};
+  out.rebuild = await spent(() => { for (const d of K.allFleetDirs()) K.rebuild(d); });
+  let v;
+  out.view = await spent(async () => { v = await K.view({ sync: false }); });
+  out.brief = await spent(() => K.brief(v, 'acme-api'));
+  out.waiting = await leastWaiting(v);
   out.touched = await spent(() => K.touched(v, 'src/export/csv.js'));
   // The recall reads the log itself rather than the graph, so it is measured on its own: the
   // costliest of its prompts, each taken as the least of several for the reason `waiting` is: the

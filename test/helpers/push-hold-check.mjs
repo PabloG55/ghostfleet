@@ -12,6 +12,7 @@
 // The readings are injected (atMac() takes {idle, locked}), and the two parsers are fed the
 // exact text ioreg prints, so a change in what they accept shows up here rather than as a
 // phone that buzzes while he types.
+import './isolated.mjs';
 const US = '\x1f';
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));

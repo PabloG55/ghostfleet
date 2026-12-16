@@ -360,7 +360,16 @@ let b;
 try {
   // cspRow off: the frame's refused fetch below is deliberate, and this check asserts its own row
   // (that refusal, and no other).
-  b = await launch({ width: 390, height: 844, scale: 2, mobile: true, cspRow: false, args: ['--host-resolver-rules=MAP localhost 127.0.0.1', ...(ES ? ['--lang=es-MX'] : [])] });
+  //   THE 2x IS THE SCREEN'S, NOT THE EMULATION'S (scale 0 is "no override" to the emulation). The
+  // frame runs in a process of its own, and an emulated scale reaches such a frame differently in
+  // each Chrome. 158 left it out: the frame drew at 1x inside a 2x page. 159 carries it in and
+  // divides the frame's viewport by it: at 2x the client was laid out in 195x401 inside a 390x801
+  // frame, the composer's textarea squeezed to 22 px under its own mic button, and every row that
+  // types into it red, on every run with 159 and none with 158 (so on CI it came and went with the
+  // runner image). A screen's own scale is shared by a page and its frames alike: with the switch,
+  // 158.0.8127.107 and 159.0.8154.59 and .108 all lay the frame out 390x801 at 2x. The row after the
+  // frame's first screen asks exactly that.
+  b = await launch({ width: 390, height: 844, scale: 0, mobile: true, cspRow: false, args: ['--force-device-scale-factor=2', '--host-resolver-rules=MAP localhost 127.0.0.1', ...(ES ? ['--lang=es-MX'] : [])] });
 } catch (e) {
   if (/no chrome/i.test(String(e && e.message))) { skip('the bootstrap in a browser', 'no chrome'); await done(0); }
   throw e;
@@ -444,32 +453,56 @@ async function frameEval(fn, ...args) {
 // Typing and keys, as the person's own: a tap where the element is on the screen (which is what
 // moves the browser's focus into the frame; a script's focus() inside it does not), then CDP's
 // input, which the browser hands to whatever has focus.
-async function frameTap(sel) {
-  const r = await frameEval((q) => {
-    const e = document.querySelector(q);
-    if (!e) return null;
-    e.scrollIntoView({ block: 'center' });
-    const x = e.getBoundingClientRect();
-    return { x: x.left + x.width / 2, y: x.top + x.height / 2 };
-  }, sel);
-  if (!r || r.none) return false;
+//   `within` is what takes the keys: the composer's textarea itself, or for the terminal its .xterm,
+// whose hidden textarea is what the tap focuses. The frame answers in one call, so what it says is
+// one moment's truth: 'aim' gives the point to tap, once the element is there, enabled, and the
+// point at its centre is inside `within`, or says what is there instead; 'focus' says '' once
+// `within` holds the focus, or what does.
+const typeInto = (mode, q, w) => {
+  const name = (n) => !n ? 'nothing' : n.tagName.toLowerCase() + (typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/).join('.') : '')
+    + (n.getAttribute && n.getAttribute('aria-label') ? `[${n.getAttribute('aria-label')}]` : '');
+  const e = document.querySelector(q), host = document.querySelector(w);
+  if (mode === 'focus') {
+    if (!document.hasFocus()) return 'the page: the frame does not have it';
+    return host && document.activeElement && host.contains(document.activeElement) ? '' : name(document.activeElement);
+  }
+  if (!e || !host) return `no ${e ? w : q} in the frame`;
+  if (e.disabled || e.readOnly) return `${q} is ${e.disabled ? 'disabled' : 'read-only'}`;
+  e.scrollIntoView({ block: 'center' });
+  const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !host.contains(hit)) return `${q}, ${Math.round(r.width)}x${Math.round(r.height)}, has ${name(hit)} at its centre (the frame is laid out ${innerWidth}x${innerHeight})`;
+  return { x, y };
+};
+async function frameTapAt(r) {
   const f = await b.evaluate(() => { const x = document.querySelector('iframe.relay-frame').getBoundingClientRect(); return { x: x.left, y: x.top }; });
   const at = { x: f.x + r.x, y: f.y + r.y, button: 'left', clickCount: 1 };
   await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
   await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
   await sleep(120);
-  return true;
 }
-// The tap is retried until the element really has the focus: a chat that is still settling an
-// answer in can move the box between measuring it and tapping it.
-async function frameType(sel, text) {
-  for (let i = 0; i < 5; i++) {
-    await frameTap(sel);
-    if (await frameTrue((q) => { const e = document.querySelector(q); return !!e && document.hasFocus() && (e === document.activeElement || e.contains(document.activeElement)); }, sel)) break;
-    await sleep(300);
+// The text goes in only once `within` has the focus, and each tap aims afresh: a chat still settling
+// an answer in can move the box between measuring it and tapping it. Typed with the focus anywhere
+// else, the text lands there (nowhere the row looks), and the row said only that the box was empty.
+// That was the macOS runner's red, 12 rows on from the first empty box: the composer's textarea had
+// been squeezed under its own mic button (the frame's scale, at launch above), every tap went to
+// the button, and the text was typed regardless. Now the row after says what was in the way.
+async function frameType(sel, text, within = sel) {
+  const at = callers();
+  const t0 = Date.now();
+  let why = '';
+  while (Date.now() - t0 < 5000) {
+    const aim = await frameEval(typeInto, 'aim', sel, within);
+    if (typeof aim?.x === 'number') {
+      await frameTapAt(aim);
+      const holder = await frameEval(typeInto, 'focus', sel, within);
+      if (holder === '') { await b.call('Input.insertText', { text }); await sleep(80); return true; }
+      why = `the tap at its centre left the focus on ${typeof holder === 'string' ? holder : JSON.stringify(holder)}`;
+    } else why = typeof aim === 'string' ? aim : JSON.stringify(aim);
+    await sleep(200);
   }
-  await b.call('Input.insertText', { text });
-  await sleep(80);
+  waited.push(`the typing at line ${at.join(' from ')} typed nothing in 5 s: ${why}`);
+  return false;
 }
 async function frameKey(key) {
   const k = { Enter: { code: 'Enter', vk: 13, text: '\r' } }[key];
@@ -821,6 +854,11 @@ try {
   await until(async () => said(await alive()) === 'asked 1, answered 1', 10000);
   is('...and its load was asked about once over the port, and the document answered', 'asked 1, answered 1', said(await alive()));
   if (frames.length) await frames[frames.length - 1].s.call('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
+  // Laid out at the size the page shows it, at the page's scale, as on a phone: every tap below aims
+  // inside it. Under an emulated scale Chrome 159 laid it out at half that (launch, above), and the
+  // first anyone heard of it was a composer that stayed empty; this row says it where it starts.
+  const shown = await b.evaluate(() => { const r = document.querySelector('iframe.relay-frame')?.getBoundingClientRect(); return r ? `${Math.round(r.width)}x${Math.round(r.height)} at ${devicePixelRatio}x` : 'no frame'; });
+  is('...laid out at the size the page shows it, at the page\'s scale', shown, await frameEval(() => `${innerWidth}x${innerHeight} at ${devicePixelRatio}x`));
   await frameEval(() => document.querySelector('.mode-opt')?.click());
   const board = await until(() => frameTrue((p) => !document.querySelector('.mode-opt') && document.body.innerText.includes(p), FLEET.project), 20000);
   is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
@@ -947,7 +985,7 @@ try {
     return until(async () => /\$ *$/m.test(await termRows() || ''), 15000);
   };
   is('the project\'s terminal opens in the frame, on a shell', true, !!(await openTerm()));
-  await frameType('.tool-host .xterm-screen', 'echo relay-$((6*7))');
+  await frameType('.tool-host .xterm-screen', 'echo relay-$((6*7))', '.tool-host .xterm');
   await frameKey('Enter');
   const echoed = await until(async () => /^relay-42\s*$/m.test(await termRows() || ''), 10000);
   is('...keys typed in the frame reach the machine\'s shell, and its output comes back', true, !!echoed || await termRows());
@@ -970,7 +1008,7 @@ try {
     ? `i=0; while [ $i -lt ${Math.ceil(30000 / kbps)} ]; do head -c ${kbps * 100} /dev/zero | tr '\\0' x; sleep 0.1; i=$((i+1)); done; echo flood-done`
     : "head -c 3000000 /dev/zero | tr '\\0' x; echo flood-done";
   const fromPort = await b.evaluate(() => window.__gf.port.length);
-  await frameType('.tool-host .xterm-screen', flood);
+  await frameType('.tool-host .xterm-screen', flood, '.tool-host .xterm');
   await frameKey('Enter');
   // Chrome runs the sandboxed frame in a process of its own, which is what lets the page go on
   // reading the tunnel, and this check go on asking the page, while the frame's thread is held.

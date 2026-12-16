@@ -10,6 +10,7 @@
 // hour of runs, a sixty-minute wait. `Date.now` is replaced and `sleep` is handed in, so those take
 // no time, and the fleet is a fake whose statuses a row sets. serve-probe covers the same code
 // through the real routes and the real verb path.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

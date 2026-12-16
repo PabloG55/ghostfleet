@@ -29,6 +29,7 @@
 //   - THE OWNER'S MUSIC: nothing on the way through the screens claims the audio session. The
 //     old client paused whatever the phone was playing on the first touch; the audio APIs are
 //     stubbed and every call recorded.
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';

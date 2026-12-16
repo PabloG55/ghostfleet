@@ -26,6 +26,7 @@
 //
 // The daemons and Chrome are this script's children, killed by the pids it captured — never by
 // pattern.
+import './isolated.mjs';
 import './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -67,9 +68,9 @@ fs.cpSync(path.join(SRC, 'mods', 'ghostfleet', 'hooks'), path.join(RT, 'mods', '
 // name after `start`. A verb aimed at a lead in the wrong state refuses, as the real one does.
 const stub = `#!/bin/sh
 me="$(basename "$0")"
-printf '%s' "$me" >> "$MH_RAN"
-for a in "$@"; do printf ' [%s]' "$a" >> "$MH_RAN"; done
-printf ' {scope=%s}\\n' "\${CLAUDE_FLEET_SCOPE:-}" >> "$MH_RAN"
+rec="$me"
+for a in "$@"; do rec="$rec [$a]"; done
+printf '%s {scope=%s}\\n' "$rec" "\${CLAUDE_FLEET_SCOPE:-}" >> "$MH_RAN"
 p="\${CLAUDE_FLEET_SCOPE:-}"
 [ "$me" = fleet-project ] && [ "\${1:-}" = start ] && p="\${2:-}"
 st="$(cat "$MH_STATE/$p" 2>/dev/null || echo none)"

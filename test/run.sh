@@ -458,6 +458,10 @@ unset TMUX_PANE
 SUITE_CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}"
 SUITE_HOME="$HOME"
 unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR CLAUDE_FLEET_SOCK CLAUDE_FLEET_SLOT CLAUDE_FLEET_JARVIS_DIR TMUX
+# ...and the other agents' own profiles, which ghostfleet writes into (a trust stanza, a skill):
+# exported by the caller, each would carry every group that sets no value of its own into the
+# owner's real one. CI has none of them. test/helpers/stores.mjs lists them as AGENTS.
+unset CODEX_HOME AGY_STATE_DIR AGY_CONFIG_DIR CURSOR_FLEET_CONFIG_DIR
 #   A LIST OF FIVE WAS FIVE OF THE ONES THAT HAD BITTEN. A fleet session also exports its
 # project root, scope, profile, agent, model and projects file, and every one of them still
 # reached each fixture: a tmux server inherits the suite's environment, so a grid started on
@@ -474,6 +478,48 @@ for v in $(compgen -e | grep -E '^(CLAUDE_FLEET_|GHOSTFLEET_)'); do
   printf '%s=%s\n' "$v" "${!v}" >> "$TMUX_TMPDIR/caller-fleet.env"; unset "$v"
 done
 HOME="$TMUX_TMPDIR/home"; export HOME; mkdir -p "$HOME"
+# THE OWNER'S STORES ARE OUT OF REACH BECAUSE OF THAT LINE, and the rest of this is what it
+# does not cover. test/helpers/stores.mjs lists every store ghostfleet keeps under a home
+# directory and the variable that moves each; the group "the owner's stores are out of reach"
+# asks each resolver, in-process, where it points.
+#   NOT ONE VARIABLE PER STORE, EXPORTED HERE. That looks like a second wall and is a hole:
+# hundreds of commands below give one command a HOME of its own and expect its stores to
+# follow it, and an exported override beats that HOME. Measured: GHOSTFLEET_SERVE_CONFIG alone,
+# pointed at this run's own HOME, took a 27-row group to 12 red.
+#   THE XDG BASES GO, so every store follows HOME like the rest. A Linux runner exports
+# XDG_CONFIG_HOME=/home/runner/.config, and a store that reads it before HOME (the semantic
+# index's config) resolved into the runner's own config dir under the run's fake HOME. A
+# group that wants one sets it on its command, as the install rows do.
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
+#   THE ONE CALL HANDED THE REAL HOME BACK gets the overrides instead: eng(), the real claude,
+# which needs the owner's HOME and profile for its login. Nothing below it sets a HOME of its
+# own, so there the variables cannot beat one. Every store's variable points into this run (a
+# value the run already set, such as the experimental dir, is kept), and the sweep in that
+# group refuses a HOME taken from $SUITE_HOME anywhere but here.
+if command -v node >/dev/null 2>&1; then node "$ROOT/test/helpers/stores.mjs" env "$HOME" > "$TMUX_TMPDIR/stores.env" 2>/dev/null
+else : > "$TMUX_TMPDIR/stores.env"; fi
+#   The XDG bases go with them, still this run's: a store with no variable of its own (the
+# semantic index's config) reads XDG_CONFIG_HOME before HOME. The agents' own profiles do not:
+# the engine's login is in CLAUDE_CONFIG_DIR, which is the point of handing HOME back.
+with_real_home() { (
+  while IFS= read -r kv; do [ -n "$kv" ] && export "$kv"; done < "$TMUX_TMPDIR/stores.env"
+  XDG_CONFIG_HOME="$HOME/.config"; XDG_DATA_HOME="$HOME/.local/share"; XDG_CACHE_HOME="$HOME/.cache"
+  export XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
+  HOME="$SUITE_HOME"; export HOME
+  if [ -n "$SUITE_CLAUDE_CONFIG_DIR" ]; then CLAUDE_CONFIG_DIR="$SUITE_CLAUDE_CONFIG_DIR"; export CLAUDE_CONFIG_DIR; fi
+  "$@"
+) }
+#   AND A TRIPWIRE ON THE REAL THING, for whatever gets past all of it: the client and token ids
+# in the owner's real connect store, read now and again at the end of the run, where a new one
+# is a red line. Ids only (stores.mjs `ids`): never a token, and not the whole file either, which
+# the owner's live fleet-serve rewrites on every call it serves ("last used"). The owner is the
+# passwd entry, which no HOME moves. GF_TRIPWIRE_CONNECT_DIR points it at a copy instead — the
+# only way to watch it go red without writing to the real one.
+CONNECT_REAL="${GF_TRIPWIRE_CONNECT_DIR:-}"
+if [ -z "$CONNECT_REAL" ] && command -v node >/dev/null 2>&1; then
+  CONNECT_REAL="$(node -p 'require("os").userInfo().homedir' 2>/dev/null)/.config/ghostfleet/connect"
+fi
+[ -n "$CONNECT_REAL" ] && node "$ROOT/test/helpers/stores.mjs" ids "$CONNECT_REAL" > "$TMUX_TMPDIR/connect.before" 2>/dev/null
 # A wake asks nothing of the claude or codex on the machine running the suite: whether that one
 # is logged in is a fact about the machine, and a wake row that read it would pass on one laptop
 # and fail on a runner. The rows about logging in turn it on, with a stub that answers. Set
@@ -7036,8 +7082,10 @@ STUB
 
   # The mod's own harness and the engine's validator, where there is an engine to ask.
   # (An opted-in start of the real binary: $REAL_CLAUDE by path, through real_claude.)
-  eng() { if [ -n "$SUITE_CLAUDE_CONFIG_DIR" ]; then HOME="$SUITE_HOME" CLAUDE_CONFIG_DIR="$SUITE_CLAUDE_CONFIG_DIR" real_claude "$@"
-          else HOME="$SUITE_HOME" real_claude "$@"; fi; }
+  # The real HOME and profile for its login, and every store's variable pointed into this run
+  # (with_real_home, §0): the mod reads the fleet, Jarvis and Telegram dirs, each by its
+  # variable and otherwise under HOME — which for this one call is the owner's.
+  eng() { with_real_home real_claude "$@"; }
   if [ -n "$REAL_CLAUDE" ] && grep -qE '^  test ' <<< "$(eng plugin --help 2>/dev/null)"; then
     is "mod: claude plugin validate passes" "1" "$(eng plugin validate "$ROOT/mods/ghostfleet" 2>&1 | grep -c 'Validation passed' || true)"
     mdt="$(eng plugin test "$ROOT/mods/ghostfleet" 2>&1)"
@@ -7998,9 +8046,9 @@ for c in fleet-project fleet-list fleet-send fleet-read fleet-spawn fleet-worktr
          fleet-inbox fleet-answer fleet-pause fleet-resume fleet-stop fleet-rename; do
   cat > "$AG/bin/$c" <<STUB
 #!/bin/sh
-printf '%s' "\$(basename "\$0")" >> "$AG/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$AG/ran"; done
-printf '\n' >> "$AG/ran"
+rec="\$(basename "\$0")"
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$AG/ran"
 echo "STUB ran"
 STUB
   chmod +x "$AG/bin/$c"
@@ -8928,7 +8976,7 @@ group "fleet_answer never passes --human-approved on its own"
 if command -v node >/dev/null 2>&1; then
   MA="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MA/mcp" "$MA/bin" "$MA/lib" "$MA/home"
   cp "$ROOT"/lib/*.mjs "$MA/lib/"; cp "$ROOT"/mcp/*.mjs "$MA/mcp/"
-  printf '#!/bin/sh\nprintf "%%s" fleet-answer >> "%s/ran"; for a in "$@"; do printf " [%%s]" "$a" >> "%s/ran"; done; printf "\\n" >> "%s/ran"\n' "$MA" "$MA" "$MA" > "$MA/bin/fleet-answer"
+  printf '#!/bin/sh\nrec=%s; for a in "$@"; do rec="$rec [$a]"; done; printf "%%s\\n" "$rec" >> "%s/ran"\n' 'fleet-answer' "$MA" > "$MA/bin/fleet-answer"
   chmod +x "$MA/bin/fleet-answer"; : > "$MA/ran"
   HOME="$MA/home" TMUX= CLAUDE_FLEET_SOCK=cfmaflag node --input-type=module -e "
     const m = await import('$MA/mcp/fleet-dispatch.mjs');
@@ -8956,7 +9004,7 @@ group "fleet_send marks the owner's words only for the phone's authenticated req
 if command -v node >/dev/null 2>&1; then
   MO="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MO/mcp" "$MO/bin" "$MO/lib" "$MO/home"
   cp "$ROOT"/lib/*.mjs "$MO/lib/"; cp "$ROOT"/mcp/*.mjs "$MO/mcp/"
-  printf '#!/bin/sh\nprintf "%%s" fleet-send >> "%s/ran"; for a in "$@"; do printf " [%%s]" "$a" >> "%s/ran"; done; printf "\\n" >> "%s/ran"\n' "$MO" "$MO" "$MO" > "$MO/bin/fleet-send"
+  printf '#!/bin/sh\nrec=%s; for a in "$@"; do rec="$rec [$a]"; done; printf "%%s\\n" "$rec" >> "%s/ran"\n' 'fleet-send' "$MO" > "$MO/bin/fleet-send"
   chmod +x "$MO/bin/fleet-send"; : > "$MO/ran"
   HOME="$MO/home" TMUX= CLAUDE_FLEET_SOCK=cfmoflag node --input-type=module -e "
     const m = await import('$MO/mcp/fleet-dispatch.mjs');
@@ -12043,6 +12091,85 @@ is "...and the sweep would see one"     "1" \
 # made it red: a sweep that cannot tell code from prose forbids explaining itself.
 is "...and not one in a comment"        "0" \
    "$(grep -cE '^[^#]*[|] *grep -q' <<< "$(printf '# a bad line: printf x %s grep -q y\n' "$BAR")" || true)"
+# ── 4a10b8. a command stub logs its call in ONE append ───────────────────────
+# A STUB THAT LOGS ONE ARGUMENT AT A TIME CAN SHRED. `printf name >> log; for a in "$@"; do
+# printf ' [%s]' "$a" >> log; done; printf '\n' >> log` is a dozen appends per call, and a
+# second stub running at the same moment writes between them. A relay's wake runs the
+# same stub detached, 6 ms from the next ask's, and the two landed as one line the reader
+# could not parse — a 400 in a row about something else. Build the record first and write
+# it once (`rec="$name"; for a in "$@"; do rec="$rec [$a]"; done; printf '%s\n' "$rec" >> log`),
+# and a line lands whole. Nothing here was known to race when this was written; the sweep
+# is so the next group that adds a detached second writer does not rediscover it.
+#
+# WHAT IS REFUSED is a loop over the arguments whose body appends a FRAGMENT to a file:
+# a printf with no newline in its format, redirected with `>>`, between `do` and `done`
+# on one line. A body that writes a whole line per argument (`printf '%s\n' "$l" >> f`)
+# interleaves by line and shreds nothing, so it is left alone. It reads the run.sh and
+# every helper, takes the `"\$@"` a heredoc stub escapes as well as the bare one, skips
+# comment lines, and prints file:line for each hit so a red names where.
+#   BELOW the `group` line, not above it: above, it was the previous group's text, and a
+# shard that ran this group without that one had no such function (see the group after this).
+group "no command stub logs its call an argument at a time"
+stub_frag_hits() { awk '
+  /^[ \t]*#/ { next }
+  { for (k = 1; k <= 2; k++) {
+      head = (k == 1) ? "in \"$@\"; do " : "in \"\\$@\"; do "
+      i = index($0, head); if (!i) continue
+      body = substr($0, i + length(head)); j = index(body, "; done"); if (j) body = substr(body, 1, j - 1)
+      if (index(body, ">>") && body !~ /\\n/) { print FILENAME ":" FNR; break } } }' "$@"; }
+is "no loop over the arguments appends a fragment to a log" "" \
+   "$(stub_frag_hits "$ROOT/test/run.sh" "$ROOT"/test/helpers/*)"
+# ...and the sweep can SEE one, in each spelling the stubs use, or it is green by blindness.
+# The loop is assembled from pieces: written whole, this file would fail its own sweep.
+AT='$@'; BS='\'
+SF_BARE="$(printf 'for a in "%s"; do printf '"'"' [%%s]'"'"' "$a" >> "$L"; done\n' "$AT")"
+SF_ESC="$(printf 'for a in "%s%s"; do printf '"'"' [%%s]'"'"' "%s$a" >> "$L"; done\n' "$BS" "$AT" "$BS")"
+is "...a bare loop"                          "-:1" "$(stub_frag_hits - <<< "$SF_BARE")"
+is "...an escaped one (a heredoc stub)"      "-:1" "$(stub_frag_hits - <<< "$SF_ESC")"
+# ...and what must stay silent: the one-append shape, a loop that writes whole lines, a comment.
+is "...but not the one-append shape"         ""    "$(stub_frag_hits - <<< "$(printf 'for a in "%s"; do rec="$rec [$a]"; done\nprintf '"'"'%%s\\n'"'"' "$rec" >> "$L"\n' "$AT")")"
+is "...nor a loop that writes a whole line"  ""    "$(stub_frag_hits - <<< "$(printf 'for l in "%s"; do printf '"'"'%%s\\n'"'"' "$l" >> "$L"; done\n' "$AT")")"
+is "...nor one in a comment"                 ""    "$(stub_frag_hits - <<< "# $SF_BARE")"
+# ── a group's helpers are in its own text ───────────────────────────────────
+# A HELPER ABOVE ITS `group` LINE BELONGS TO THE GROUP BEFORE IT. A shard, a filter and a pull
+# request's plan all cut this file at the column-0 `group` lines, so `stub_frag_hits`, written
+# just above the group that calls it, was the previous group's text. The whole suite never
+# noticed. The macOS shard plan put the two groups in different shards, so there every call was
+# `command not found`: the two rows that wanted a hit went red, and the sweep over the real
+# files, which wants an empty answer, went GREEN on nothing. The Ubuntu plan kept the two groups
+# together, so that platform could not see it. The localhost helpers had the same shape, under
+# the unlock group, and nothing in any CI run could see it.
+#   test/helpers/group-scope-sweep.mjs refuses a column-0 function that its own group never
+# names again, unless that group is a `# needs:` provider (cf_only and the planner keep a
+# provider with its dependants). Cut where shard-plan.mjs cuts, by its own segmenter.
+group "a group's helpers are in its own text, not the group's above it"
+GSC="$(mktemp -d "$TEST_RUNS.$$.gscope.XXXXXX")"
+gscope() { node "$ROOT/test/helpers/group-scope-sweep.mjs" "$@"; }
+# Written line by line, NOT as a heredoc: its `group` lines would sit at column 0 of THIS
+# file (see "the shards are the suite").
+printf '%s\n' '#!/usr/bin/env bash' \
+  'group "alpha"' 'true' 'helper() { echo x; }' \
+  'group "beta"' 'echo "$(helper)"' \
+  '# ── epilogue' > "$GSC/red.sh"
+is "the sweep names a helper written above the group that calls it" \
+   "$GSC/red.sh:4: helper() is defined in \"alpha\", which never calls it" "$(gscope "$GSC/red.sh")"
+# What must stay silent: a helper below its own line, called ahead of where it is written; a
+# provider's; a stub's inside a heredoc; and a `<<EOF` inside a printf string, which opens no
+# heredoc. Read as one, that string would hide `late` up to the real heredoc's EOF, and the
+# count below would say 4.
+printf '%s\n' '#!/usr/bin/env bash' 'pre() { :; }' \
+  'group "alpha"' 'mine() { echo x; }' 'echo "$(mine)"' \
+  'group "provider of things"' 'prov() { echo p; }' \
+  'group "gamma, which needs it"' '# needs: provider of things' 'echo "$(prov)"' \
+  'group "delta writes a stub"' "printf 'x <<EOF\\n' > /dev/null" 'late() { :; }' 'late' \
+  'cat > /dev/null <<EOF' 'stub() { :; }' 'EOF' \
+  'group "epsilon calls ahead"' 'grep -q x <<< "$HOME"' 'outer() { inner; }' 'inner() { :; }' 'outer' '# gone() { :; }' \
+  '# ── epilogue' > "$GSC/green.sh"
+is "...and passes the same helper below its own line, a provider's, a stub's" "" "$(gscope "$GSC/green.sh")"
+is "...having judged the five it had to"       "5" "$(gscope --count "$GSC/green.sh")"
+is "no group of this suite defines a function for another group" "" "$(gscope "$ROOT/test/run.sh")"
+is "...out of the functions its groups define" "1" "$([ "$(gscope --count "$ROOT/test/run.sh")" -ge 100 ] && echo 1 || echo 0)"
+rm -rf "$GSC"; unset -f gscope; unset GSC
 # ── the suite's own counters belong to the suite ─────────────────────────────
 # A GROUP THAT BORROWS A COUNTER'S NAME ERASES IT. One group kept its temp dir in `NA`, a
 # short name that read as "nested agents" and is also the n/a counter. From then on every
@@ -21649,9 +21776,9 @@ for c in fleet-list fleet-send fleet-spawn fleet-worktrees fleet-inbox fleet-ans
          fleet-pause fleet-resume fleet-rename fleet-project; do
   cat > "$SV/bin/$c" <<STUB
 #!/bin/sh
-printf '%s' "\$(basename "\$0")" >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf ' {scope=%s root=%s sock=%s}\n' "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" "\${CLAUDE_FLEET_SOCK:-}" >> "$SV/ran"
+rec="\$(basename "\$0")"
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s {scope=%s root=%s sock=%s}\n' "\$rec" "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" "\${CLAUDE_FLEET_SOCK:-}" >> "$SV/ran"
 echo "STUB \$(basename "\$0") ok"
 STUB
   chmod +x "$SV/bin/$c"
@@ -21661,9 +21788,9 @@ done
 # one that goes through.
 cat > "$SV/bin/fleet-stop" <<STUB
 #!/bin/sh
-printf 'fleet-stop' >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf '\n' >> "$SV/ran"
+rec='fleet-stop'
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$SV/ran"
 rec=0; frc=0
 for a in "\$@"; do case "\$a" in --reclaim) rec=1 ;; --force) frc=1 ;; esac; done
 echo "fleet-stop: killed session"
@@ -21673,9 +21800,9 @@ exit 0
 STUB
 cat > "$SV/bin/fleet-clean" <<STUB
 #!/bin/sh
-printf 'fleet-clean' >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf '\n' >> "$SV/ran"
+rec='fleet-clean'
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$SV/ran"
 frc=0; for a in "\$@"; do case "\$a" in --force) frc=1 ;; esac; done
 if [ "\$frc" = 1 ]; then echo "  remove api-6 (feat/q) — FORCED past the gates, on request"
 else echo "  keep api-6 — unpushed local commits on 'feat/q'"; fi
@@ -22815,6 +22942,12 @@ sv_rate 4000 4000 4000
 # Host its listener expects (serve-local.mjs says why). WATCHED RED on staging's
 # fleet-serve.mjs: 127.0.0.1 refused the connection, and every localhost row after it went
 # red with it.
+#   The helpers below are THIS group's text, and the four localhost groups after it say they
+# need it. They sat above this `group` line once, in the unlock group's text, where a run
+# that kept these groups without that one had no lh_rt and no lh_v6. Under `set -u` the first
+# test of lh_v6 ended the RUN at this group: no group after it ran, and no summary was printed.
+group "fleet-serve: localhost is a second listener, and nothing crosses to the tailnet"
+# needs: free_port answers in digits
 LH_TAILHOST="box.example.ts.net"
 LH_TAILORIGIN="https://box.example.ts.net"
 LH=""
@@ -22862,8 +22995,6 @@ lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; return 0; }
 # with IPv6 switched off has no ::1, and that is a missing capability, not a failure.
 lh_v6="$(node -e 'const s=require("net").createServer();s.on("error",()=>console.log("no"));s.listen(0,"::1",()=>{s.close(()=>console.log("yes"))})' 2>/dev/null)"
 
-group "fleet-serve: localhost is a second listener, and nothing crosses to the tailnet"
-# needs: free_port answers in digits
 if [ -z "${SV:-}" ] || ! command -v node >/dev/null 2>&1; then
   skip "localhost listener" "node missing"
 elif [ "$lh_v6" != yes ]; then
@@ -23020,6 +23151,7 @@ fi
 # mirror passed, and the tailnet listener took a localhost ticket.
 group "fleet-serve: the web terminal is judged by the listener it arrives on"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ] || ! command -v tmux >/dev/null 2>&1; then
   skip "web terminal per listener" "needs node, tmux and a bindable ::1"
 else
@@ -23048,6 +23180,7 @@ fi
 # daemon was "opened".
 group "ghostfleet web opens the localhost client, and starts nothing"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ] || ! command -v curl >/dev/null 2>&1; then
   skip "ghostfleet web" "needs node, curl and a bindable ::1"
 else
@@ -23101,6 +23234,7 @@ fi
 # phone", and again on the lock that replaced that client, with devKind() answering 'phone'.
 group "fleet-serve: the Mac enrols a localhost passkey in a real browser"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ]; then
   skip "localhost enrolment in a browser" "needs node and a bindable ::1"
 else
@@ -23132,6 +23266,7 @@ fi
 # Serve is serving the test's name.
 group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
 # needs: free_port answers in digits
+# needs: fleet-serve: localhost is a second listener
 if [ -z "${SV:-}" ] || [ "$lh_v6" != yes ]; then
   skip "pairing QR" "needs node and a bindable ::1"
 elif ! node -e 'require.resolve("jsqr",{paths:[process.argv[1]]})' "$ROOT" 2>/dev/null; then
@@ -37725,7 +37860,8 @@ AGENT
   # The same handlers beside a fleet-send that ends the session just before the real one runs.
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
   RT="$CT/rt"; mkdir -p "$RT/bin" "$RT/test/helpers"; cp -R "$ROOT/lib" "$RT/lib"
-  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$RT/test/helpers/"
+  # The driver with the helpers it imports: alone, it stops at `import './isolated.mjs'`.
+  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
   cat > "$RT/bin/fleet-send" <<STUB
 #!/usr/bin/env bash
 case " \$* " in *' --would-queue '*) ;; *) tmux -L cf-personal-acme-web kill-session -t '=scratch-api' 2>/dev/null ;; esac
@@ -40439,6 +40575,142 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "scrub: callback, token and key gone, ordinary URL kept, idempotent, and the memory's own redact covers the token" "false,false,false,true,true,false" "$ks"
 fi
 
+# ── the owner's stores are out of reach ─────────────────────────────────────
+# A run can reach the owner's real ghostfleet state four ways, and each has its check here
+# (test/helpers/stores.mjs holds the list of stores; §0 says what the run does about them):
+#   - a store whose resolver does not follow HOME: every resolver the code exports is ASKED, in
+#     one process, under this run's env — and the same resolvers under another HOME must follow
+#     that one, or the green row would be passing on constants;
+#   - the one call handed the real HOME back (eng(), the real claude): with_real_home points every
+#     store's variable into the run, and nothing else may take a HOME from $SUITE_HOME;
+#   - a helper run by hand from a shell whose HOME is the owner's: isolated.mjs, imported first,
+#     moves it. Watched here on a decoy owner (GF_ISOLATED_ALSO_OWNER), never on the real home;
+#   - whatever gets past: the ids in the owner's real connect store, compared at the end of the
+#     run. Its logic is checked here on a fixture store; the real one is only ever read.
+# Each check has its other direction in the same rows: a store the list does not know, a helper
+# without the import, a hand run without isolated.mjs, a new id in a fixture.
+#   Watched red: `import './isolated.mjs'` deleted from connect-check (the importers row names
+# it), GHOSTFLEET_CONNECT_DIR dropped from the list (the scan row names the code that reads it),
+# with_real_home's env file emptied (the with_real_home row names every store), and a fake
+# client id added to a copy pointed at by GF_TRIPWIRE_CONNECT_DIR (the end of the run names it).
+group "the owner's stores are out of reach: every resolver, every helper, the tripwire"
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  SR="$(cd "$(mktemp -d "$TEST_RUNS.$$.sr.XXXXXX")" && pwd -P)"
+  SRS="$ROOT/test/helpers/stores.mjs"
+  sr_rows() { while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] && is "$name" "$want" "$got"; done <<< "$1"; }
+  # The paths a resolve printed that are not under $2, as NAME=path; $1 picks the kinds (a regex).
+  sr_outside() { awk -F'\t' -v k="^($1)\$" -v d="$2/" '$1 ~ k && index($3, d) != 1 && index($3, "/nonexistent/") != 1 { printf "%s=%s ", $2, $3 }' <<< "$3"; }
+  # A probe of where a resolver falls back to starts from a shell with NONE of the list's
+  # variables, not only the two the preamble exports: an earlier group in the same run may export
+  # one, and does — the live daemon's setup exports GHOSTFLEET_SERVE_CONFIG and _AUDIT for every
+  # group after it. A shard that ran those first read both as still in the run, under any HOME.
+  SRV="$(node "$SRS" vars)"
+  sr_bare() ( unset $SRV; "$@" )
+
+  # THE LIST IS THE CODE'S: the scan, on this checkout and on a decoy that has one store the
+  # list does not know and one path taken from the passwd entry.
+  sr_rows "$(node "$SRS" scan "$ROOT")"
+  mkdir -p "$SR/decoy/lib"
+  printf '%s\n' "import os from 'node:os'; import path from 'node:path';" \
+    "export const dir = (env = process.env) => env.ACME_STORE_DIR || path.join(os.homedir(), '.config', 'acme');" \
+    "export const owner = () => os.userInfo().homedir;" > "$SR/decoy/lib/acme.mjs"
+  ( cd "$SR/decoy" && git init -q . && git add lib/acme.mjs )
+  srd="$(node "$SRS" scan "$SR/decoy" | tr '\037' '|')"
+  is "scan: a store the list does not know is named, by its file" "yes" \
+     "$(grep -q '^every override whose fallback is a home directory is listed[^|]*||ACME_STORE_DIR (lib/acme.mjs' <<< "$srd" && echo yes || echo "no: $srd")"
+  is "scan: ...and a path from the passwd entry" "yes" \
+     "$(grep -q '^nothing in the product takes a path from the passwd entry[^|]*||lib/acme.mjs' <<< "$srd" && echo yes || echo "no: $srd")"
+
+  # EVERY RESOLVER, ASKED in one process under this run's env: all of it in the run.
+  srr="$(node "$SRS" resolve 2>&1)"
+  is "resolve: every resolver answered (a '!' is one that threw)" "" "$(grep -E $'^[a-z]+\t[^\t]+\t!' <<< "$srr" | cut -f2,3 | tr '\n' ' ')"
+  is "resolve: under this run, every store, agent profile and derived path is inside the run" "" "$(sr_outside 'store|agent|derived' "$GF_TEST_RUN" "$srr")"
+  # ...and under a HOME outside the run, with none of the list's variables set, every one
+  # of them follows THAT HOME: the row above is not green because the answers are constants.
+  mkdir -p "$SR/elsewhere"
+  srr="$(sr_bare env HOME="$SR/elsewhere" node "$SRS" resolve 2>&1)"
+  is "resolve: ...and under another HOME every one follows it" "" "$(sr_outside 'store|agent|derived' "$SR/elsewhere" "$srr")"
+  is "resolve: ...all of them asked" "yes" "$([ "$(grep -c . <<< "$srr")" -ge 30 ] && echo yes || echo "no: $(grep -c . <<< "$srr") paths")"
+
+  # THE ONE CALL HANDED THE REAL HOME BACK. A decoy stands in for the owner's HOME and profile.
+  mkdir -p "$SR/owner"
+  srr="$(SUITE_HOME="$SR/owner" SUITE_CLAUDE_CONFIG_DIR="" sr_bare with_real_home node "$SRS" resolve 2>&1)"
+  is "with_real_home: every store, and the XDG-derived ones, in the run" "" "$(sr_outside 'store|derived' "$GF_TEST_RUN" "$srr")"
+  is "with_real_home: ...while the agents' own profiles are the owner's, for the engine's login" "" "$(sr_outside 'agent' "$SR/owner" "$srr")"
+  is "with_real_home: eng() goes through it" "yes" \
+     "$(grep -qE '^  eng\(\) \{ with_real_home real_claude' "$ROOT/test/run.sh" && echo yes || echo no)"
+  # Counted, because the number is the point: 0 is with_real_home no longer handing the HOME
+  # back (the engine runs logged out), 2 or more is a second place handing it back without the
+  # stores' variables. The pattern cannot match its own line, where `HOME="` is followed by `?`.
+  is "only with_real_home hands a command the owner's HOME" "1" \
+     "$(grep -cE 'HOME="?\$\{?SUITE_HOME\b' "$ROOT/test/run.sh" || true)"
+
+  # A HELPER RUN BY HAND. The decoy is the owner's for isolated.mjs; HOME and two store variables
+  # point into it the way a fleet pane's do. Resolved in the helper's own process, after the import.
+  printf '%s\n' "const [iso, stores] = process.argv.slice(2);" \
+    "const to = iso ? (await import(iso)).isolatedTo : '';" \
+    "const { resolve } = await import(stores);" \
+    "process.stdout.write('#to\t' + to + '\n' + (await resolve()).map(r => r.join('\t')).join('\n') + '\n');" > "$SR/hand.mjs"
+  sr_hand() { sr_bare env HOME="$SR/owner" GF_ISOLATED_ALSO_OWNER="$SR/owner" \
+                GHOSTFLEET_CONNECT_DIR="$SR/owner/.config/ghostfleet/connect" CLAUDE_FLEET_DIR="$SR/owner/.claude/fleet" \
+                node "$SR/hand.mjs" "$@" 2>"$SR/hand.err"; }
+  srr="$(sr_hand "" "$SRS")"
+  is "by hand, without isolated.mjs: every store is the owner's (so the rows below are not vacuous)" "" "$(sr_outside 'store|agent|derived' "$SR/owner" "$srr")"
+  srr="$(sr_hand "$ROOT/test/helpers/isolated.mjs" "$SRS")"
+  srto="$(awk -F'\t' '$1 == "#to" { print $2 }' <<< "$srr")"
+  is "by hand, with it: HOME moved to a throwaway" "yes" \
+     "$(if [ -z "$srto" ]; then echo "no: not moved"; else case "$srto" in ("$SR"/*) echo "no: $srto" ;; (*) echo yes ;; esac; fi)"
+  is "by hand, with it: every store, agent profile and derived path is in the throwaway" "" "$(sr_outside 'store|agent|derived' "${srto:-/nowhere}" "$srr")"
+  is "by hand, with it: it says so on stderr, once, naming what it dropped" "1 yes" \
+     "$(grep -c '^isolated.mjs:' "$SR/hand.err" || true) $(grep -q 'dropped GHOSTFLEET_CONNECT_DIR CLAUDE_FLEET_DIR' "$SR/hand.err" && echo yes || echo no)"
+  is "by hand, with it: the throwaway is gone when the helper exits" "gone" "$([ -n "$srto" ] && [ ! -e "$srto" ] && echo gone || echo "${srto:-never made}")"
+  # Under the suite (a HOME that is nobody's), it changes nothing: HOME and the variables stay.
+  srr="$(sr_bare env HOME="$SR/elsewhere" GHOSTFLEET_CONNECT_DIR="$SR/elsewhere/c" node "$SR/hand.mjs" "$ROOT/test/helpers/isolated.mjs" "$SRS" 2>"$SR/hand.err")"
+  is "under the suite, isolated.mjs moves nothing and says nothing" "|$SR/elsewhere/c|0" \
+     "$(awk -F'\t' '$1 == "#to" { print $2 }' <<< "$srr")|$(awk -F'\t' '$2 == "GHOSTFLEET_CONNECT_DIR" { print $3 }' <<< "$srr")|$(grep -c . "$SR/hand.err" || true)"
+
+  # EVERY HELPER THAT CAN REACH A STORE imports isolated.mjs first: this checkout, and a decoy
+  # with one helper that does, one that does not, and one that imports the store late.
+  sr_rows "$(node "$SRS" importers "$ROOT")"
+  mkdir -p "$SR/decoy/test/helpers"
+  printf '%s\n' "import fs from 'node:fs';" "import { dir } from '../../lib/acme.mjs';" > "$SR/decoy/test/helpers/acme-check.mjs"
+  printf '%s\n' "import './isolated.mjs';" "import { dir } from '../../lib/acme.mjs';" > "$SR/decoy/test/helpers/acme-ok.mjs"
+  printf '%s\n' "import fs from 'node:fs';" "const { dir } = await import(new URL('../../lib/acme.mjs', import.meta.url).href);" > "$SR/decoy/test/helpers/acme-late.mjs"
+  srd="$(node "$SRS" importers "$SR/decoy" | tr '\037' '|')"
+  is "importers: a helper without the import is named, and one with it is not" "acme-check.mjs acme-late.mjs" \
+     "$(grep '^every helper that can reach a store' <<< "$srd" | cut -d'|' -f3 | grep -oE 'acme-[a-z]+\.mjs' | sort | tr '\n' ' ' | sed 's/ $//')"
+
+  # A HELPER COPIED OUT OF THE TREE takes its imports along: this script, and a decoy script that
+  # copies acme-ok.mjs once without the two it imports and once, over a continuation line, with them.
+  sr_rows "$(node "$SRS" copies "$ROOT/test/run.sh")"
+  printf '%s\n' "import './stores.mjs';" > "$SR/decoy/test/helpers/isolated.mjs"
+  : > "$SR/decoy/test/helpers/stores.mjs"
+  printf '%s\n' 'cp "$ROOT/test/helpers/acme-ok.mjs" "$X/"' 'cp "$ROOT/test/helpers/acme-ok.mjs" \' \
+    '   "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$X/"' > "$SR/decoy/copies.sh"
+  srd="$(node "$SRS" copies "$SR/decoy/copies.sh" "$SR/decoy" | tr '\037' '|')"
+  is "copies: a copy without the helpers it imports is named, by line, and one with them is not" \
+     "acme-ok.mjs without isolated.mjs (line 1), acme-ok.mjs without stores.mjs (line 1)" \
+     "$(grep '^a helper copied out of test/helpers' <<< "$srd" | cut -d'|' -f3)"
+
+  # THE TRIPWIRE'S LOGIC, on a fixture store. Ids only: a hash in the store never reaches output.
+  SRC="$SR/fixture-connect"; mkdir -p "$SRC"
+  srsha="$(printf 'f%.0s' {1..64})"
+  printf '{"clients":[{"id":"acme-web","name":"acme-web"}]}\n' > "$SRC/clients.json"
+  printf '{"tokens":[{"id":"tk_0a1b","sha256":"%s","client":"acme-web","lastUsed":1}]}\n' "$srsha" > "$SRC/tokens.json"
+  node "$SRS" ids "$SRC" > "$SR/before"
+  printf '{"tokens":[{"id":"tk_0a1b","sha256":"%s","client":"acme-web","lastUsed":2}]}\n' "$srsha" > "$SRC/tokens.json"
+  is "tripwire: a store whose only change is 'last used' gained nothing" "" "$(node "$SRS" new "$SR/before" "$SRC")"
+  printf '{"clients":[{"id":"acme-web"},{"id":"acme-api"}]}\n' > "$SRC/clients.json"
+  printf '{"tokens":[{"id":"tk_0a1b","sha256":"%s"},{"id":"tk_2c3d","sha256":"%s"}]}\n' "$srsha" "$srsha" > "$SRC/tokens.json"
+  is "tripwire: a new client and a new token are each named" "client acme-api|token tk_2c3d" \
+     "$(node "$SRS" new "$SR/before" "$SRC" | tr '\t' ' ' | paste -sd'|' -)"
+  is "tripwire: ...and no hash is ever printed" "0" "$(node "$SRS" ids "$SRC" | grep -c "$srsha" || true)"
+  is "tripwire: a machine with no store says so" "#absent" "$(node "$SRS" ids "$SR/no-such-store")"
+  rm -rf "${SR:?}"
+else
+  skip "the owner's stores are out of reach" "node or git missing"
+fi
+
 # ── what a killed helper, a killed run and a lost socket leave ────────────────
 # Found on a developer machine: dozens of tmux servers, one per suite run, each from a test hook
 # that removed the socket's directory before the hook that killed the server; and a headless
@@ -40573,6 +40845,20 @@ if [ -n "${RC_WATCH:-}" ]; then
     printf '\n%s✗ this run started the real claude (%s), which the suite never does:%s\n' "$R" "$REAL_CLAUDE" "$N"
     while IFS= read -r rrow; do printf '    %s\n' "$rrow"; done < "$RC_SEEN"
   else printf '%sreal claude reached: never%s\n' "$D" "$N"; fi
+fi
+# THE OWNER'S REAL CONNECT STORE GAINED NOTHING (the tripwire set in §0). A client or token id
+# that was not there at the start is a red line naming it, whatever wrote it — a helper, a group,
+# or the owner connecting an app mid-run, which the id lets a reader tell apart. A store that is
+# not there at all, as on every CI runner, passes and says so.
+if [ -n "${CONNECT_REAL:-}" ] && [ -s "$TMUX_TMPDIR/connect.before" ] && command -v node >/dev/null 2>&1; then
+  CR_NEW="$(node "$ROOT/test/helpers/stores.mjs" new "$TMUX_TMPDIR/connect.before" "$CONNECT_REAL" 2>&1)"
+  if [ -n "$CR_NEW" ]; then
+    FAIL=$((FAIL+1))
+    printf '\n%s✗ this run added to the real connect store (%s):%s\n' "$R" "$CONNECT_REAL" "$N"
+    while IFS= read -r crow; do printf '    %s\n' "$crow"; done <<< "$CR_NEW"
+  elif [ "$(head -n 1 "$TMUX_TMPDIR/connect.before")" = '#absent' ] && [ "$(node "$ROOT/test/helpers/stores.mjs" ids "$CONNECT_REAL" 2>/dev/null | head -n 1)" = '#absent' ]; then
+    printf '%sreal connect store: none on this machine, nothing to compare%s\n' "$D" "$N"
+  else printf '%sreal connect store: no new client or token%s\n' "$D" "$N"; fi
 fi
 # A COUNTER THAT IS NOT A NUMBER WAS OVERWRITTEN by a group, and printing it would put a
 # path where a count belongs (see "the suite's counters are assigned by the suite alone").

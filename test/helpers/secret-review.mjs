@@ -1,4 +1,5 @@
 // Isolated regression paths for request lifetime, a signed two-host relay, and Keychain.
+import './isolated.mjs';
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

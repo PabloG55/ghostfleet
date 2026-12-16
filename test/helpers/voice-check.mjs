@@ -1,5 +1,6 @@
 // Scratch-only integration: real fleet-serve, Telegram daemon, fleet-send queue and
 // hook relay. No owner credentials, paired machine, live daemon or model is used.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

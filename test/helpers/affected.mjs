@@ -65,6 +65,7 @@ export const SMOKE = [
   'wire format (split_choice)',                                     // the record parser every reader uses
   'no assertion pipes into a short-circuiting reader',              // the pipe sweep, over the suite
   "the suite's counters are assigned by the suite alone",          // the counter sweep, over the suite
+  "a group's helpers are in its own text, not the group's above it", // the cut sweep, over the suite
   "a tmux read does not depend on the caller's locale",            // the tmux-read sweep, over the product
   'no real project name in the tree',                               // the name sweep, over every tracked file
   'no withheld name in a PR title or body',                         // the same names, in what a PR says

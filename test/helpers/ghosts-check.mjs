@@ -11,6 +11,7 @@
 // GHOSTS_SHOTS=<dir> also keeps screenshots of the chooser and of Ghosts-only at two widths.
 // GHOSTS_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
+import es from '../../web/ui/words/es.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-')));
@@ -1713,6 +1715,39 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       return [new Set(gaps).size, Math.round(seg.width) === Math.round(field.width), Math.max(...thirds) - Math.min(...thirds) <= 1];
     });
     is('Basics: the fields are evenly spaced, and the model control spans the field in three equal parts', [1, true, true], rhythm);
+    {
+      // A PLACEHOLDER IS ONE LINE IN AN INPUT: it cannot wrap, and what runs past the box is clipped
+      // mid-word ("...Today service e"). Nothing in the DOM reports it (an input's scrollWidth ignores
+      // its placeholder), so each hint is measured in the field's own computed font against the box's
+      // inner width, at the two narrowest phone widths, in both languages. The strings are the
+      // catalogs', measured against the box AS THAT LANGUAGE DRAWS IT: the rule field shares its line
+      // with an Add button, and Spanish's label is wider, so its box is narrower. Measured in the page's
+      // English alone, the old Spanish rule hint (218px) read as fitting a 219px box that is 193px in
+      // Spanish. The label is swapped on the real button for the reading and put back.
+      const hints = [['.ghost-pane-basics .ghost-about', 'ghosts.form.aboutPh', null], ['.ghost-pane-guard input[placeholder]', 'ghosts.rule.ph', 'ghosts.rule.add']];
+      const fit = async (w) => {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 844, deviceScaleFactor: 2, mobile: true });
+        await sleep(300);
+        return browser.evaluate((specs) => specs.map(([sel, en, es, btnEn, btnEs]) => {
+          const i = document.querySelector(sel); if (!i) return null;
+          const btn = btnEn ? i.parentElement.querySelector('button') : null, was = btn?.innerHTML;
+          const cs = getComputedStyle(i), c = document.createElement('canvas').getContext('2d');
+          c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          const out = [[en, btnEn], [es, btnEs]].map(([x, label]) => {
+            if (btn) btn.textContent = label;
+            const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            return c.measureText(x).width <= room;
+          });
+          if (btn) btn.innerHTML = was;
+          return out;
+        }), hints.map(([sel, k, b]) => [sel, en[k], es[k], b && en[b], b && es[b]]));
+      };
+      const cut = [];
+      for (const w of [390, 360]) cut.push(...(await fit(w)).map((r, n) => (r ? r.map((ok, l) => (ok ? null : `${w} ${['en', 'es'][l]} ${hints[n][1]}`)).filter(Boolean) : [`${w} ${hints[n][1]} field missing`])).flat());
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      is('Basics and Ask me first: no placeholder is cut off at 390 or 360, in English or Spanish', [], cut);
+    }
     await tabTo('routines');
     await until(async () => (await lines()).length >= 4, 8000);
     const b1 = await box(), l1 = await lines();

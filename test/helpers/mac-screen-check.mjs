@@ -15,6 +15,7 @@
 //
 // Prints one row per line, name \x1f want \x1f got; a row named #NA is a question that does not arise
 // on this machine, with why.
+import './isolated.mjs';
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -80,8 +81,8 @@ function start(env = {}) {
   let hands = { verdict: 'hold', reason: 'HELD: hands. Ask the owner.' };
   const check = async (req) => { asked.push(req); if (req.did) return { verdict: 'allow' }; if (req.action === 'hands') return hands; return { verdict: 'allow' }; };
   // The stand-in Mac is signed in; whether this runner's own console is ours is another question
-  // (test/helpers/ghost-screen-check.mjs asks it), and a runner may have nobody at its screen.
-  const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true });
+  // (test/helpers/ghost-screen-check.mjs asks it), and a runner may have nobody at its screen, or its screen locked (macLocked).
+  const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true, locked: () => false });
   return { s, helper, asked, setHands: (h) => { hands = h; } };
 }
 const dids = (asked) => asked.filter(a => a.did).map(a => a.did);

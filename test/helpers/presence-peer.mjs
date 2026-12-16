@@ -10,6 +10,7 @@
 // lib/peers.mjs's verifySigned against the secret the daemon signs with — so "the daemon asked
 // over the pairing" is a logged `verified`, not an assumption. Anything else is a 404.
 // The suite kills it by the pid it captured.
+import './isolated.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import { verifySigned } from '../../lib/peers.mjs';
