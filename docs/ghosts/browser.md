@@ -242,9 +242,12 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   → POST /api/ghosts/browser-secret response     loopback only, same uid, never paired, never logged
   → mcp/ghost-browser.mjs                        holds it for one call
   → set in the field itself (SET_FN)             in the tool's own world of the field's frame, the
-                                                 frame's origin checked in the same call; input and
-                                                 change fired; no focus, no keystrokes; the field
-                                                 is marked as secret for masking
+                                                 frame's origin checked in the same call, and its
+                                                 form's method (never a GET form); input and change
+                                                 fired; no focus, no keystrokes; the field is
+                                                 marked as secret for masking, and the value is
+                                                 kept in the tool's memory to be scrubbed and
+                                                 followed
   → tool result: "filled"
 ```
 
@@ -259,16 +262,58 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   - Its audit row says who, which sign-in (by label), what (`password`/`code`) and where, and never
     the value.
   - The response is never written to any log.
+- **A form that would put the value in an address is never filled.** A GET form sends what its
+  fields hold in the address it goes to, and an address is kept everywhere: the browser's history,
+  the site's logs, the next page's Referer, and every tool result that says where the page is. So
+  `password` and `code` refuse a field whose form is a GET one (`sendsGet`): its method is `get`, or
+  missing, or one the browser does not know; or any submit button of it, an image button and one
+  outside the form that names it by `form=` included, says `formmethod=get`. It is asked before the
+  value is asked of the server, so the value is never fetched, and again in the call that would set
+  it, so a form changed while the value is on its way is refused too. Nothing is filled, the ghost
+  gets fixed words (it was a GET form; do not try another way; tell the owner in one line), and the
+  owner gets a row in the audit: the server is told the fill's `did`, `{ effect: 'unfilled', why:
+  'get' }`, which it words as "not filled: its form would have sent it in the page's address". A
+  field in no form at all sends nothing by itself, and is filled.
+- **No result holds a filled value** (`scrub`). Every value the fill set in this browser session is
+  kept in the tool's memory, and only there: never written, sent or logged. It is dropped on `done`,
+  when the browser closes by itself, and with the process, and kept across a show and hide, whose
+  tabs come back at the addresses they had. Every text the tool gives back, an error's included,
+  and every check and `did` it sends the server, has each such value replaced by `[secret]`. That is
+  `tree`'s header and lines, `tabs`, `look`'s line, `wait`'s answer, the "the page went to …" of
+  `click` and `key`, `open`'s answer, and the control socket's `state`. A value is found in every
+  spelling these give it, letter case aside: as it is; as JSON quotes it; percent-encoded as UTF-8,
+  in either hex case, as a form, a script and the browser spell an address; a space as `+` or as
+  any run of white space; and one space between any two characters, where the page broke it over
+  two elements. `wait` matches against the page as the ghost may read it, scrubbed, so waiting for a
+  piece of a value answers no, and cannot be asked one guess at a time.
 - **`look` masks** every `input[type=password]`, every field with `autocomplete=one-time-code` or a
   name, id or label that reads as a code (`readsAsCode`), and every field a secret was typed
   into this session. Each is covered with a solid box before the capture, and the box comes off
   after it. A page that takes a box away while the picture is taken gets no picture.
+  - **The cover follows the value as well as the field.** Any input or textarea, in any frame and
+    open shadow root, that holds a filled value is covered too: a "show password" that puts a text
+    field in the password field's place, a clone of it, one turned into a text field. What each
+    field holds is brought back to the tool and compared there; a value is never sent into a page
+    to be compared, which would hand a frame of another site a sign-in that is not its own. A frame
+    whose fields cannot be read gets no picture. A field found holding one is a secret field from
+    then on, so a key that then changes what it holds leaves it covered. `tree`, and every press and
+    key, which read the field at its ref first, find such a field the same way.
   - "Reads as a code" goes by words, not letters: the name is split into its words
     (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
     `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
     match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
     address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
+- **What none of this covers.** A page can always show a value somewhere none of these look:
+  - text the page draws with the value in it is `[secret]` in `tree` but is in `look`'s picture,
+    and so is a value in a `contenteditable`, a canvas or an image;
+  - a value the page changes is not recognised: encoded some other way (base64, hex), reversed,
+    hashed, or broken up by more than one character;
+  - a value matches wherever it is, so a code's six digits are `[secret]` in any other text of the
+    same session too;
+  - the browser keeps the addresses and titles of the pages it showed, so a site that puts a value
+    in either puts it in the profile: one put in the next page's address and title was measured in
+    `Default/History` (as it is and encoded), the HTTP cache and `ukm_db`.
 - **No keystroke carries a secret.** Typing needs the focus, and a page can move the focus between
   the moment the tool checks it and the keys (to a frame of another site, which would get every one
   of them). A value set on an element goes to that element or nowhere, so the fill sets it, with the

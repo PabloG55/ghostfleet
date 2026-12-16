@@ -29,8 +29,26 @@
 //                  frame reports every key and every input it gets, with what its field then holds,
 //                  and the page reports what its own password field holds: stolen() and filled().
 //                  Beside the sign-in, a second form ("Send note") posts elsewhere on this site
+//   /get-login     a sign-in whose form says method=get, so what is in it goes in the address it
+//                  goes to; /nomethod-login, the same with no method at all, which is a GET too; and
+//                  /formmethod-login, a POST form whose submit button says formmethod=get (with
+//                  ?how=image, an image button outside the form, naming it by form=). Each goes to
+//                  /get-welcome, which keeps the query it was given: got()
+//   /flip-login    a POST sign-in whose form turns into a GET one when flip() is called, and says
+//                  so (flipped() is a promise of that): a form changed while a value is on its way
+//   /echo-login    a POST sign-in whose next page puts the password in its own address, as a
+//                  careless site does: it goes on (303) to /echo?p=<as a form spells it>&q=<as a
+//                  script spells it>, and that page says it in its title, its text and a link
+//   /swap          a password field in a POST form, and "Show password", which puts a text field in
+//                  its place with the value copied over and gives it the focus, and "Copy below",
+//                  which clones it as a text field below it; with ?toggle, "Show password" only makes
+//                  the same field a text one.
+//                  An ordinary "Note" field with a value of its own is beside them. Each is drawn at a
+//                  known place (40,120 / 40,220 / 40,320, 300×40) with nothing hiding its text.
+//                  /swap-framed is the same page in a frame of this site that fills the window, so
+//                  each is at the same place in a picture
 //
-// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), close() }. `code`
+// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists.
 import http from 'node:http';
@@ -65,7 +83,10 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   let posted = 0, failed = 0;
   // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
   // typed reached the page (ghost-view-check.mjs).
-  const seen = [], notes = [], stolen = [], filled = [];
+  const seen = [], notes = [], stolen = [], filled = [], got = [];
+  // /flip-login's page waits on /flip/wait, answered when flip() is called; it says it flipped on /flip/done.
+  let flipWaiting = [], flipAsked = false, flipDone = null;
+  const flipped = new Promise(r => { flipDone = r; });
   const cookie = (req, name) => { const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || ''); return m ? m[1] : ''; };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -244,6 +265,54 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           }).observe(document.documentElement, { childList: true, subtree: true });
         </script>`));
     }
+    const signin = (open, close) => page('Sign in', `<h1>Sign in</h1>${open}
+          <label>Username <input name="username" autocomplete="username"></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+          ${close}`);
+    if (u.pathname === '/get-login') return send(200, signin('<form method="get" action="/get-welcome">', '<button>Sign in</button></form>'));
+    if (u.pathname === '/nomethod-login') return send(200, signin('<form action="/get-welcome">', '<button>Sign in</button></form>'));
+    if (u.pathname === '/formmethod-login') {
+      return send(200, u.searchParams.get('how') === 'image'
+        ? signin('<form id="f" method="post" action="/login">', '<button type="button">Help</button></form><input type="image" form="f" formmethod="get" formaction="/get-welcome" alt="Sign in">')
+        : signin('<form method="post" action="/login">', '<button formmethod="get" formaction="/get-welcome">Sign in</button></form>'));
+    }
+    if (u.pathname === '/get-welcome') { got.push(u.search); return send(200, page('Welcome', '<h1>Welcome</h1>')); }
+    if (u.pathname === '/flip-login') {
+      return send(200, signin('<form id="f" method="post" action="/login">', `<button>Sign in</button></form>
+        <script>fetch('/flip/wait').then(() => { document.getElementById('f').setAttribute('method', 'get'); navigator.sendBeacon('/flip/done', 'get'); });</script>`));
+    }
+    if (u.pathname === '/flip/wait') { if (flipAsked) return send(200, 'now'); flipWaiting.push(() => send(200, 'now')); return; }
+    if (u.pathname === '/flip/done' && req.method === 'POST') return body0().then(() => { flipDone(true); res.writeHead(204); res.end(); });
+    if (u.pathname === '/echo-login' && req.method === 'GET') {
+      return send(200, page('Sign in', `<h1>Sign in</h1><form method="post" action="/echo-login">
+          <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+          <button>Sign in</button></form>`));
+    }
+    if (u.pathname === '/echo-login' && req.method === 'POST') {
+      return body().then((f) => { const p = f.get('password') || ''; go(`/echo?p=${new URLSearchParams({ p }).toString().slice(2)}&q=${encodeURIComponent(p)}`); });
+    }
+    if (u.pathname === '/echo') {
+      const p = u.searchParams.get('p') || '';
+      return send(200, page(`Welcome ${esc(p)}`, `<h1>Welcome</h1><p>Your password is ${esc(p)}</p><a href="/note?p=${encodeURIComponent(p)}">Go on as ${esc(p)}</a>`));
+    }
+    if (u.pathname === '/swap') {
+      const at = (top) => `position:fixed;left:40px;top:${top}px;width:300px;height:40px;font:24px monospace;-webkit-text-security:none;border:1px solid #999;background:#fff;color:#000`;
+      const show = u.searchParams.has('toggle') ? "pw().type = 'text'; pw().focus();"
+        : "const n = document.createElement('input'); n.id = 'pw'; n.setAttribute('aria-label', 'Password'); n.style.cssText = pw().style.cssText; n.value = pw().value; pw().replaceWith(n); n.focus();";
+      return send(200, page('Swap', `<h1>Sign in</h1>
+        <form method="post" action="/swap"><input id="pw" type="password" autocomplete="current-password" aria-label="Password" style="${at(120)}"></form>
+        <button id="show" style="position:fixed;left:400px;top:120px">Show password</button>
+        <button id="copy" style="position:fixed;left:400px;top:220px">Copy below</button>
+        <input id="note" aria-label="Note" value="an ordinary note" style="${at(320)}">
+        <script>
+          const pw = () => document.getElementById('pw');
+          document.getElementById('show').onclick = () => { ${show} };
+          document.getElementById('copy').onclick = () => { const c = pw().cloneNode(); c.type = 'text'; c.id = 'copy'; c.setAttribute('aria-label', 'Copy'); c.style.top = '220px'; document.body.append(c); };
+        </script>`));
+    }
+    if (u.pathname === '/swap-framed') {
+      return send(200, page('Swap framed', '<iframe title="Sign in" src="/swap" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0"></iframe>'));
+    }
     send(404, page('Not here', '<h1>Not here</h1>'));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -251,7 +320,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(),
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(),
+    // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
+    flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),
   };
 }
