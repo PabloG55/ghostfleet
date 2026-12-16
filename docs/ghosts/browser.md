@@ -187,11 +187,23 @@ owner's rules and Always:
     their `{click}` rules match the control's name.
 - **Signing in is not held.** A login submit carrying the sign-in's own password or code, on that
   sign-in's own origin, is `signin`: allowed and audited.
-  - **The password.** A submit of a form whose password field `password` just filled, for a sign-in
-    of that same origin. The tool says so (`signin`, `filled: true`), having checked in the page
-    that the press is on that field's own form; the server believes it only when it gave that
-    sign-in's password for that origin in the last five minutes, and only when the form posts back
-    to that same origin. Enter in the password field is that form's submit.
+  - **The password**, within these bounds and only these:
+    (a) The press is in the FORM that holds the field the password tool filled. The engine names
+    each form by a key of its own (random, made once per form element, which no page script can
+    change), and tells the server which form a fill went into and which form a press is in
+    (`signinForm`). The server believes the claim only when the keys match.
+    (b) It is on the sign-in's own origin, and the form posts back to that same origin.
+    (c) It falls within 5 minutes of that fill.
+    (d) The first submit spends it. A second submit of the same form is judged as any press; a
+    new fill starts a new one. Enter in the password field is that form's submit.
+    These forms are no sign-in, whatever the fill, and a press in one is judged as any press:
+    one with two or more password fields; one with a field marked `autocomplete="new-password"`
+    (read before the fill turns that field's autocomplete off); and one with a password field the
+    ghost typed into. That is an account's settings, a password change and a new account: a
+    "Save changes" form that changes the email and sets a new password the ghost typed is held.
+    It does not cover a form with only the current password and a field of another kind (an
+    email change that asks for the password alone); a submit of that is held only by the rules
+    above if it reads as one.
   - **The code** (`field: 'code'`), within these bounds and only these:
     (1) The code in the submitted form was filled by the sign-in's OWN code tool (TOTP, email or
     SMS) for THIS sign-in, and not typed by the ghost. The `filled` record names the sign-in and the
@@ -199,7 +211,9 @@ owner's rules and Always:
     (2) The submit is the form that holds that filled field, on the sign-in's origin: a click on
     that form's submit, or Enter in that field.
     (3) It falls within 5 minutes of THAT SIGN-IN'S PASSWORD STEP, not of the code fill. A code
-    submit with no password grant for that sign-in in the last 5 minutes is held.
+    submit with no password grant for that sign-in in the last 5 minutes is held. The password's
+    own submit spends the password's grant, and the code still counts from that step: spent is
+    not gone.
     (4) It is audited as 'signin', like the password step.
     ANYTHING ELSE on that page is held as before, INCLUDING A SECOND SUBMIT AFTER THE CODE: the code
     grant is spent by its first submit.
@@ -210,13 +224,18 @@ owner's rules and Always:
   - How each bound is kept: the browser's engine keeps one record per field it filled
     (`filledFor`), drops it when the ghost types into that field or presses any key there but
     Enter and Tab, and claims `field: 'code'` only for a click on a submit of that field's own
-    form, or Enter in that very field. The server notes each value it gave (`noteFilled`, with
-    `what` and the time) and believes a code's claim only with a code it gave for that sign-in and
-    a password it gave for the same sign-in, both in the last five minutes (`browserDecide`,
-    `SIGNIN_S`). The first code submit it lets through spends the code AND the password step it
-    rode on (`spendCode`), so a second submit after the code, or a second code from the same
-    password step (a wrong code tried again), is held for the owner. A new password step starts a
-    new one.
+    form, or Enter in that very field. With each claim it sends the form's key and what the form
+    holds at press time (`signinForm`: how many password fields, whether one asks for a new
+    password, whether the ghost typed into one). The server notes each value it filled
+    (`noteFilled`, with `what`, the time, and the form key and facts the browser answered the fill
+    with) and believes a password's claim only for an unspent password it filled for that sign-in,
+    in that same form, in the last five minutes; and a code's only with an unspent code it filled
+    for that sign-in in that same form, and a password it filled for the same sign-in in the last
+    five minutes whose code has not been used (`browserDecide`, `SIGNIN_S`). The first password
+    submit it lets through spends the password (`spendPassword`); the first code submit spends the
+    code AND the password step it rode on (`spendCode`), so a second submit after the code, or a
+    second code from the same password step (a wrong code tried again), is held for the owner. A
+    new password step starts a new one.
   - An owner's rule that matches the press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
@@ -236,40 +255,59 @@ A held call is a hold card in the ghost's chat box (`holdOrOnce`), with the word
 
 ## 4. How a secret reaches the page
 
+No value leaves fleet-serve but into the ghost's own browser. The tool asks the server to fill a
+field, and the server sets the value through the browser's control socket (§5); the tool, and
+anything that calls the server, is answered `filled` or the words of why not.
+
 ```
-source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
-  → fleet-serve resolveFill()                    lib/ghost-signins.mjs
-  → POST /api/ghosts/browser-secret response     loopback only, same uid, never paired, never logged
-  → mcp/ghost-browser.mjs                        holds it for one call
-  → set in the field itself (SET_FN)             in the tool's own world of the field's frame, the
-                                                 frame's origin checked in the same call, and its
-                                                 form's method (never a GET form); input and change
-                                                 fired; no focus, no keystrokes; the field is
-                                                 marked as secret for masking, and the value is
-                                                 kept in the tool's memory to be scrubbed and
-                                                 followed
-  → tool result: "filled"
+the tool: password/code → its form is not a GET one (sendsGet), or nothing is asked of anyone
+  → a ticket (random, one call)                  mcp/ghost-browser.mjs, lib/ghost-browser.mjs
+  → POST /api/ghosts/browser-fill                 { dir, by, signin, what, ticket, origin, target, since }
+  → fleet-serve: browserDecide's checks           lib/ghost-signins.mjs
+  → control socket { op: 'fill', ticket }         "is that fill waited on?": nothing is read until it is
+  → fleet-serve resolveFill()                     source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
+  → control socket { op: 'fill', ticket, value }  the browser's own socket and token (§5)
+  → set in the field itself (SET_FN)              in the tool's own world of the field's frame, the
+                                                  frame's origin checked in the same call, and its
+                                                  form's method (never a GET form); input and change
+                                                  fired; no focus, no keystrokes; the field is
+                                                  marked as secret for masking, and the value is
+                                                  kept in the tool's memory to be scrubbed and
+                                                  followed
+  → the socket answers { ok, form }               the form it went into (§3), and no value
+  → fleet-serve answers the tool { ok, text: 'filled' }
 ```
 
-- **`POST /api/ghosts/browser-secret`** takes `{ dir, by, signin, what: 'username'|'password'|'code',
-  origin, since }` and returns `{ ok, value }`, or `{ ok: false, text }` with no value in it.
+- **`POST /api/ghosts/browser-fill`** takes `{ dir, by, signin, what: 'username'|'password'|'code',
+  ticket, origin, target, since }` and returns `{ ok: true, text: 'filled' }`, or
+  `{ ok: false, text, why? }`. No answer of it, or of any other route, carries a value.
+  - **Only the ghost's own browser can have a fill done.** The `by` a caller sends is its own words,
+    so it is not what decides: the value goes to the browser's control socket, which only that
+    browser listens on, for a `ticket` that browser made for the call it is making and that it is
+    still waiting on, for that sign-in, that kind of value and that origin. A caller that only says
+    it is the ghost has no ticket the browser is waiting on: the server asks the socket first and
+    refuses (409) before it reads any secret, and the browser gets nothing.
   - It is refused to any caller but a loopback process of this uid, and to every paired machine and
     every phone. It is not a `PAIR_VERB`, and it is not in the fan-out.
-  - It refuses a sign-in that is not this ghost's, and an `origin` that is not exactly the
-    sign-in's.
+  - It refuses a sign-in that is not this ghost's, an `origin` that is not exactly the sign-in's,
+    and, for a password or a code, a target browserDecide refuses (a field that is not a password
+    field, a frame of another site).
   - It refuses a ghost whose Use a browser is off, and a record on disk that no longer reads as a
     sign-in (409), so a hand-edited record never reaches a command.
   - Its audit row says who, which sign-in (by label), what (`password`/`code`) and where, and never
-    the value.
-  - The response is never written to any log.
+    the value. Nothing about the value is written to any log, and no error or exception message
+    carries it.
+  - It waits as long as the value takes (an emailed or texted code can take minutes); the tool
+    waits up to six minutes for its answer.
 - **A form that would put the value in an address is never filled.** A GET form sends what its
   fields hold in the address it goes to, and an address is kept everywhere: the browser's history,
   the site's logs, the next page's Referer, and every tool result that says where the page is. So
   `password` and `code` refuse a field whose form is a GET one (`sendsGet`): its method is `get`, or
   missing, or one the browser does not know; or any submit button of it, an image button and one
   outside the form that names it by `form=` included, says `formmethod=get`. It is asked before the
-  value is asked of the server, so the value is never fetched, and again in the call that would set
-  it, so a form changed while the value is on its way is refused too. Nothing is filled, the ghost
+  tool asks the server anything, so no `browser-fill` is sent and the value is never fetched; and
+  again in the call that would set it (`fillTicket`, which answers `why: 'get'`), so a form changed
+  while the value is on its way is refused too. Nothing is filled, the ghost
   gets fixed words (it was a GET form; do not try another way; tell the owner in one line), and the
   owner gets a row in the audit: the server is told the fill's `did`, `{ effect: 'unfilled', why:
   'get' }`, which it words as "not filled: its form would have sent it in the page's address". A
@@ -381,7 +419,15 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 { op: 'frames', on: bool }             → then { frame: <jpeg b64>, w, h } lines while on (only in 'view')
 { op: 'input', kind: 'mouse', type, x, y, button?, clickCount?, deltaX?, deltaY? }
 { op: 'input', kind: 'key', key } | { op: 'input', kind: 'text', text }   → { ok }   (only in 'view')
+{ op: 'fill', ticket, signin, what, origin }        → { ok, asked: true } while the tool waits on that ticket
+{ op: 'fill', ticket, signin, what, origin, value } → { ok, form? } | { ok: false, why }   (§4)
 ```
+
+`fill` is fleet-serve's half of the tool's `password` and `code` (§4). The ticket is the tool's,
+for the one call it is making, and the answer to a fill is never the value: `form` is the key and
+facts of the form it went into (§3), and `why` is one of `ticket`, `origin`, `owner` (the owner has
+the browser), `gone`, `kind`, `disabled` or `failed`. The value is set as soon as it comes, and the
+ticket is spent by it.
 
 `running` says whether a browser is up (the tool is, or there would be no socket), so the roster
 can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
@@ -619,7 +665,7 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
 - **Routes**, all under `/api/ghosts/<verb>`:
   - `browser {slug, on}`
   - `browser-check` (the tool's)
-  - `browser-secret` (the tool's)
+  - `browser-fill` (the tool's: `filled` or the words; the value goes into its browser, §4)
   - `browser-signins` (the tool's: `{ dir, by }` → `{ signins: [{ id, label, origin, code }] }`,
     where `code` is `none|totp|email|sms`; no username and no ref)
   - `browser-show {slug, how?}` / `browser-hide {slug}` (the owner's)

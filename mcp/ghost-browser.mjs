@@ -14,14 +14,15 @@
 // Every call asks the server first (POST /api/ghosts/browser-check, as ghost-screen asks
 // screen-check), with what the browser itself reads at the ref; anything but allow is a refusal in
 // words and nothing is done, and a server that does not answer is a no. After a press the server is
-// told what it did, which is the audit's row of it. A password or a code is asked of the server
-// (browser-secret) and typed into the page here; the ghost is answered `filled`.
+// told what it did, which is the audit's row of it. A password or a code is filled by the server
+// (browser-fill), which sets it into the page through this process's control socket; no answer to
+// this process carries it, and the ghost is answered `filled`.
 //
 // The browser starts on the first call that needs it and is closed by `done` and by the end of the
 // session (stdin's end), and by a signal. Its profile stays, which is what keeps the ghost signed in.
 // The owner's side is the control socket (<state>/control.sock, lib/ghost-state.mjs: outside the
 // ghost's folder, and every request carries this launch's token), made before any browser so
-// fleet-serve can always reach it: state, show, hide, frames, input. While the owner has the browser
+// fleet-serve can always reach it: state, show, hide, frames, input, fill. While the owner has the browser
 // every tool answers that, and does nothing.
 import fs from 'node:fs';
 import http from 'node:http';
@@ -31,6 +32,9 @@ const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? pro
 const DIR = arg('--dir');
 const SERVE = arg('--serve');
 const WAIT_MS = 20000;
+// A fill waits as long as the server does for a code by email or text: up to 300 seconds, and the
+// mailbox's own connecting on top.
+const FILL_MS = 360000;
 
 const REF = { type: 'string', description: 'A ref from your last tree, like "e12".' };
 const SIGNIN = { type: 'string', description: 'The id of a sign-in, from signins.' };
@@ -62,10 +66,10 @@ function servePort() {
   try { const c = JSON.parse(fs.readFileSync(SERVE, 'utf8')); const p = Number(c.port || 8787); return Number.isInteger(p) && p > 0 ? p : null; }
   catch { return null; }
 }
-function post(port, route, body) {
+function post(port, route, body, { wait = WAIT_MS } = {}) {
   const data = JSON.stringify(body);
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/ghosts/${route}`, timeout: WAIT_MS,
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/ghosts/${route}`, timeout: wait,
       headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, Accept: 'application/json', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => {
       const parts = [];
       res.on('data', d => parts.push(d));
@@ -85,14 +89,15 @@ async function check(req) {
   if (r.status === 200 && r.json && typeof r.json.verdict === 'string') return r.json;
   return { verdict: 'error', text: why(r) };
 }
-// The answer is handed straight back: its value is the one thing here that must not be kept, logged
-// or put in a message, and nothing on this path reads it.
-async function secret({ signin, what, origin, since }) {
+// The server fills the field itself, through the control socket: its answer is `filled` or words,
+// and carries no value.
+async function fill({ signin, what, ticket, origin, target, since }) {
   const port = servePort();
   if (!port) return { ok: false, text: 'fleet-serve is not set up here' };
-  const r = await post(port, 'browser-secret', { dir: DIR, by: by(), signin, what, origin, since });
-  if (r.status === 200 && r.json && (r.json.ok === true || typeof r.json.text === 'string')) return r.json;
-  return { ok: false, text: `the server did not give it (${r.status ? `HTTP ${r.status}` : 'fleet-serve did not answer'})` };
+  const r = await post(port, 'browser-fill', { dir: DIR, by: by(), signin, what, ticket, origin, target, since }, { wait: FILL_MS });
+  if (r.status === 200 && r.json && r.json.ok === true) return { ok: true };
+  if (r.status && r.json && typeof r.json.text === 'string') return { ok: false, text: r.json.text, ...(typeof r.json.why === 'string' ? { why: r.json.why } : {}) };
+  return { ok: false, text: `the server did not fill it (${r.status ? `HTTP ${r.status}` : 'fleet-serve did not answer'})` };
 }
 async function signins() {
   const port = servePort();
@@ -104,7 +109,7 @@ async function signins() {
 
 // serve.json's port is the fleet's own, which no page of this browser may reach (the localhost
 // listener shares it); the server's answers may name more.
-const gb = DIR ? new GhostBrowser({ dir: DIR, check, secret, signins, ports: [servePort()].filter(Boolean) }) : null;
+const gb = DIR ? new GhostBrowser({ dir: DIR, check, fill, signins, ports: [servePort()].filter(Boolean) }) : null;
 let control = null;
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }

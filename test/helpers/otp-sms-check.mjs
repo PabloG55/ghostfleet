@@ -26,6 +26,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Authenticator, request } from './serve-client.mjs';
+import { stubControl } from './stub-control.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] || path.join(HERE, '..', '..'));
@@ -34,6 +35,10 @@ const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
 const na = (name, why) => rows.push('#NA' + US + name + US + why);
 const T = fs.realpathSync(fs.mkdtempSync(path.join(process.env.TMUX_TMPDIR || os.tmpdir(), 'otp-sms.')));
+// Each machine's home, in the short folder the suite gives as the second argument, spelled as given:
+// b's ghost's browser is stood in for by a control socket under that home (stub-control.mjs), and a
+// Mac holds a socket path of 103 bytes. Run by hand with one argument, the homes sit under T.
+const HOMES = process.argv[3] && fs.existsSync(process.argv[3]) ? process.argv[3] : null;
 const kids = [];
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -230,7 +235,7 @@ INSERT INTO message (guid, text, attributedBody, handle_id, date, is_from_me) VA
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const HERON = 'steady-heron';
 async function host(id) {
-  const dir = path.join(T, id), home = path.join(dir, 'home'), cfg = path.join(home, '.config', 'ghostfleet'), gh = path.join(dir, 'ghosts');
+  const dir = path.join(T, id), home = HOMES ? path.join(HOMES, id) : path.join(dir, 'home'), cfg = path.join(home, '.config', 'ghostfleet'), gh = path.join(dir, 'ghosts');
   fs.mkdirSync(cfg, { recursive: true });
   fs.mkdirSync(path.join(home, '.claude', 'fleet'), { recursive: true });
   fs.mkdirSync(path.join(gh, HERON), { recursive: true });
@@ -327,13 +332,21 @@ const t0 = Date.now();
 const plainPost = await A.door(TOKEN, Buffer.from(`Tu código es ${CODES.plain}`), 'text/plain');
 const plainTake = await takeAsB({ since: t0 });
 is('a text posted as plain text is taken the same way, by the only sign-in asking', [200, CODES.plain], [plainPost.status, codeOf(plainTake)]);
-const filling = B.post('browser-secret', { dir: B.heronDir, by: { sock: 'cf-ghosts', slot: HERON }, signin, what: 'code', origin: 'https://portal.example.com' });
+// b's ghost's browser, waiting on the fill it asked for: the server sets the code into it and
+// answers "filled", never the code.
+const ST = await import(pathToFileURL(path.join(ROOT, 'lib', 'ghost-state.mjs')).href);
+const bBrowser = stubControl(ST, ST.stateDir(HERON, 1, { HOME: B.home }));
+await bBrowser.up;
+const ticket = bBrowser.ticket(signin, 'code', 'https://portal.example.com');
+const filling = B.post('browser-fill', { dir: B.heronDir, by: { sock: 'cf-ghosts', slot: HERON }, signin, what: 'code', origin: 'https://portal.example.com', ticket,
+  target: { role: 'textbox', name: 'Code', tag: 'input', type: 'text', otp: true } });
 await sleep(800);
 const posts = [await A.door(TOKEN, { text: `Your verification code is ${CODES.other}.`, from: OTHER }), await A.door(TOKEN, { text: TEXT, from: SENDER })];
 const filled = await filling;
 is('the door takes a text with its token and answers { ok: true } and nothing more', [[200, { ok: true }], [200, { ok: true }]], posts.map(r => [r.status, r.json]));
-is('b\'s fill gets the code a\'s phone posted, across the pairing, and not the other sender\'s', [200, CODES.posted, true],
-   [filled.status, filled.json?.value, Date.now() - t0 < 30000]);
+is('b\'s fill gets the code a\'s phone posted into its ghost\'s browser, across the pairing, and not the other sender\'s; its answer carries no code', [200, CODES.posted, true, false],
+   [filled.status, bBrowser.got(ticket), Date.now() - t0 < 30000, JSON.stringify(filled.json || {}).includes(CODES.posted)]);
+await bBrowser.close();
 const again = await takeAsB({ since: t0, from: '+1 555 0100' });
 const theirs = await takeAsB({ since: t0, from: OTHER });
 is('...and it is gone from a once taken; the other sender\'s is still there for whoever it is for', [[200, null], [200, CODES.other]],
@@ -384,8 +397,8 @@ is('control: the rows are there, in plain words: texts arriving and codes taken 
    [aRows.filter(r => r.verb === 'sms_text' && r.output === 'a text arrived for sign-in codes').length >= 3,
     aRows.some(r => r.verb === 'sign_in_code_take' && r.via === 'pair' && r.origin_host === 'vm' && r.output === 'a code that came by text was handed over'),
     aRows.some(r => r.verb === 'sign_in_code_take' && r.result === 'refused'),
-    bRows.some(r => r.verb === 'ghost_browser_secret' && r.result === 'ran' && /^code of "Portal"/.test(r.output || ''))]);
-is('control: the same sweep finds a code where it is (the answer b\'s fill got)', true, JSON.stringify(filled.json || {}).includes(CODES.posted));
+    bRows.some(r => r.verb === 'ghost_browser_fill' && r.result === 'ran' && /^code of "Portal"/.test(r.output || ''))]);
+is('control: the same sweep finds a code where it is (what b\'s ghost\'s browser got)', true, JSON.stringify(bBrowser.values()).includes(CODES.posted));
 is('nothing about texts on disk: no inbox file in either machine\'s home', [], [A.home, B.home].flatMap(h =>
   fs.readdirSync(h, { recursive: true }).map(x => path.join(h, x)).filter(f => { try { return fs.statSync(f).isFile() && secrets.some(v => fs.readFileSync(f, 'utf8').includes(v)); } catch { return false; } })));
 

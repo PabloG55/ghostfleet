@@ -216,7 +216,10 @@ const FILE_CANARY = 'planted-file-canary-quiet-tern-5531', FLEET_CANARY = 'fleet
 let fleetHits = [], extraHits = [], extraPorts = [];
 
 // The stand-in server: every check is recorded; the sign-in is for one origin, and a submit to /form
-// is held while `holdForm` is on, and one of the code page's forms while `holdCode` is.
+// is held while `holdForm` is on, and one of the code page's forms while `holdCode` is. A fill is
+// done as fleet-serve does it (lib/ghost-signins.mjs browser-fill): through the browser's control
+// socket, for the ticket the tool sent, asked first whether it waits on it and then given the value;
+// the tool is answered "filled" or the words, and never the value. `secretAsks` are those fills.
 const asked = [], secretAsks = [];
 let allowed = '', holdForm = true, holdCode = false;
 // The 'flip' sign-in's value is answered only once the page has turned its form into a GET one
@@ -246,12 +249,21 @@ const server = http.createServer((req, res) => {
         return reply({ verdict: 'hold', reason: 'The owner was asked and has not said yes. Nothing was done.' });
       return reply({ verdict: 'allow' });
     }
-    if (req.url === '/api/ghosts/browser-secret') {
+    if (req.url === '/api/ghosts/browser-fill') {
       secretAsks.push(body);
       if (body.origin !== allowed) return reply({ ok: false, text: 'That sign-in is not for this site' });
+      const c = control(GS.stateDirOf(body.dir));
+      const q = { op: 'fill', ticket: body.ticket, signin: body.signin, what: body.what, origin: body.origin };
       const value = body.signin === 'echo' ? ECHO : body.signin === 'swap' ? SWAP : body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE;
-      if (body.signin === 'flip' && beforeFlip) return beforeFlip().then(() => reply({ ok: true, value }));
-      return reply({ ok: true, value });
+      return (async () => {
+        const p = await c.ask(q, 15000);
+        // /flip-login turns its form into a GET one while the value is on its way: after the
+        // browser said it waits for it, before the value reaches it.
+        if (p.ok === true && body.signin === 'flip' && beforeFlip) await beforeFlip();
+        const set = p.ok === true ? await c.ask({ ...q, value }, 30000) : p;
+        c.close();
+        reply(set.ok === true ? { ok: true, text: 'filled' } : { ok: false, text: `not filled (${set.why || 'no answer'})`, ...(set.why ? { why: set.why } : {}) });
+      })();
     }
     if (req.url === '/api/ghosts/browser-signins') return reply({ signins: [{ id: 'portal', label: 'Billing portal', origin: allowed, code: 'totp' }] });
     res.writeHead(404); res.end('{}');

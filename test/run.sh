@@ -39960,13 +39960,26 @@ fi
 # site's frame got the password), no sign-in claim on the submit (1), and a sign-in that cannot be
 # saved (3: the row that saves one, and the two that need it). And the audit words a fill the
 # engine refused for a GET form (lib/ghost-browser.mjs unfilled): without its words (1).
+# A password's grant is the form it went into (browserDecide, the server's noteFilled and
+# spendPassword, the engine's signinForm): its server rows record the form key and facts a browser
+# answers a fill with, and the real engine fills through the real browser-fill, which sets each
+# value through that browser's control socket, on the stub's /settings, /two, /newpw and /pair.
+# Watched red, one break at a time through GB_GUARD_SOURCE: the press's form not matched to the
+# fill's (1: another form on the site let through; on a real page the engine's own claim still
+# holds it), the first submit not spending it (2: a second submit let through, and the stub got
+# two), two password fields read as a sign-in (2), a new-password field read as one (2), the
+# new-password mark read after the fill turned the field's autocomplete off (1), a typed-into
+# password field ignored (1), an hour for five minutes (3), a spent password step taken as gone
+# (4: the code after it held, and the real sign-in stops at its code), and a press that says
+# nothing of its form (6: every engine row, the real sign-in included, since no press is one).
+# 88 rows with no browser here (the engine's are one skip), 95 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 38 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 88 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
@@ -40060,7 +40073,9 @@ fi
 # for each way a code comes (an authenticator, the IMAP stub's mailbox, the fleet's SMS door); and a
 # push service stand-in that decrypts what it is sent. A password, a TOTP seed, an emailed code, a
 # texted code and the mailbox's password are made at run time (24+ random characters, never in the
-# source) and planted where the owner puts them. Every tool is driven: three sign-ins reach the
+# source) and planted where the owner puts them. The tool asks fleet-serve to fill each value, and
+# fleet-serve sets it through the browser's control socket, whose path is the run's HOME plus 63
+# bytes: so that HOME is the short folder's own. Every tool is driven: three sign-ins reach the
 # stub's signed-in page and read it, a submit that is not a sign-in's is held with its id, and with
 # Use a browser off the same press is refused. Then each value is searched for as its bytes, its
 # first 16 characters, UTF-16, base64 and base64url at each alignment, URL- and form-encoded and hex
@@ -40068,14 +40083,14 @@ fi
 # the push and Telegram outboxes, .ghost.json, the ghost's folder, the browser's profile (by
 # PROFILE_DIR), the run's own run.txt and pictures, and the whole run folder; a control row first
 # proves the search finds each value in each of those forms. A row names the sink and the form on a
-# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: the fill's answer
-# carrying the value it filled (6: the transcript, run.txt, the run folder, and the three sign-in
-# rows, whose answer is no longer "filled"), browser-secret's audit row writing the value it gave
-# (2: the audit and the run folder), autocomplete=off left out of the fill (3: the profile, the
-# ghost's folder and the run folder; the emailed and texted codes land in Default/Sessions as
-# UTF-16 only, so a search for the raw bytes passes), the email reader logging the message it
-# fetched (2: the serve log and the run folder), fleet-serve logging browser-secret's answer (2: the
-# same), and the tool writing that answer to its stderr (1).
+# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: browser-fill's audit
+# row writing the value it set (2: the audit and the run folder), autocomplete=off left out of the
+# fill (3: the profile, the ghost's folder and the run folder; the emailed and texted codes land in
+# Default/Sessions as UTF-16 only, so a search for the raw bytes passes), the email reader logging
+# the message it fetched (2: the serve log and the run folder), fleet-serve logging the line it
+# sends the browser's socket (2: the same), and the tool writing the fill it was sent to its stderr
+# (1). An answer of browser-fill that carries the value is the sign-ins group's row: the tool keeps
+# only `ok` and the words of an answer, so no sink here would see it.
 group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
 if command -v node >/dev/null 2>&1; then
   GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
@@ -40190,8 +40205,10 @@ group "Sign-in codes by SMS: the token is the door, a code lives ten minutes, an
 # says Full Disk Access; those rows are #NA off a Mac. The owner's own chat.db is never opened:
 # every reader is pointed at a throwaway path first.
 if command -v node >/dev/null 2>&1; then
-  GSM="$(mktemp -d "$TEST_RUNS.$$.otpsms.XXXXXX")"
-  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" > "$GSM/rows" 2> "$GSM/err"
+  # Each machine's home goes in $GSM, whose name is short: b's ghost's browser is stood in for by a
+  # control socket under its home, and a Mac holds a socket path of 103 bytes.
+  GSM="$(mktemp -d "$TEST_RUNS.$$.sms.XXXXXX")"
+  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" "$GSM" > "$GSM/rows" 2> "$GSM/err"
   is "SMS-code helper exits cleanly" "0" "$?"
   is "...without complaining"          ""  "$(head -2 "$GSM/err" | tr '\n' ' ' | sed 's/ *$//')"
   # 31 rows on a Mac and off one (four of them #NA there) when it was written.
@@ -40329,10 +40346,14 @@ rm -rf "$SC"
 
 group "Ghosts: sign-ins keep their secrets in the owner's sources and only the owner's commands run"
 # lib/ghost-signins.mjs, lib/secret-sources/ and the work profile's opt-in, against a real
-# fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env.
-GSI="$(mktemp -d "$TEST_RUNS.$$.signins.XXXXXX")"
-node "$ROOT/test/helpers/ghost-signins-check.mjs" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "58" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+# fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env. A
+# value goes into the ghost's browser and nowhere else: the server sets it through a stand-in for
+# the browser's control socket (test/helpers/stub-control.mjs), which keeps what it got, and every
+# verb's answer is searched for every value. The socket sits under the home the helper is given
+# here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
+GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
+node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
+is "sign-ins helper emits every row" "62" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

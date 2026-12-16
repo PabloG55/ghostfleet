@@ -47,6 +47,14 @@
 //                  known place (40,120 / 40,220 / 40,320, 300×40) with nothing hiding its text.
 //                  /swap-framed is the same page in a frame of this site that fills the window, so
 //                  each is at the same place in a picture
+//   /settings      an account's "Save changes": a new email, the current password and a new one, two
+//                  password fields in one POST form (a password's grant must never cover it)
+//   /two           one POST form with "Password" and "Confirm password", and "Continue"
+//   /newpw         one POST form whose only password field is autocomplete="new-password": "Create"
+//   /pair          a sign-in ("Sign in", POST /pair/login) and, beside it on the same page, a
+//                  "Save profile" form that also POSTs to this site. /pair/login answers 204, so the
+//                  page stays as it was and the same form can be pressed a second time
+//                  Each of these four records its POST in seen() and changes nothing
 //
 // start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
@@ -240,6 +248,24 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     if (u.pathname === '/steal/heard' && req.method === 'POST') return body0().then((b) => { stolen.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/filled' && req.method === 'POST') return body0().then((b) => { filled.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/login' && req.method === 'POST') return body().then(() => { posted++; send(200, page('In', '<h1>Signed in</h1>')); });
+    // Forms a password can be put into that are not a sign-in, and a sign-in with another form beside it.
+    if (u.pathname === '/settings' && req.method === 'GET') return send(200, page('Settings', `<h1>Account settings</h1>
+        <form method="post" action="/settings-save"><label>New email <input name="email"></label>
+          <label>Current password <input type="password" name="current"></label><label>New password <input type="password" name="new"></label>
+          <button>Save changes</button></form>`));
+    if (u.pathname === '/two' && req.method === 'GET') return send(200, page('Confirm', `<h1>Confirm it</h1>
+        <form method="post" action="/two"><label>Password <input type="password" name="a"></label>
+          <label>Confirm password <input type="password" name="b"></label><button>Continue</button></form>`));
+    if (u.pathname === '/newpw' && req.method === 'GET') return send(200, page('New account', `<h1>A new account</h1>
+        <form method="post" action="/newpw"><label>Password <input type="password" name="pw" autocomplete="new-password"></label><button>Create</button></form>`));
+    if (u.pathname === '/pair' && req.method === 'GET') return send(200, page('Sign in', `<h1>Sign in</h1>
+        <form method="post" action="/pair/login"><label>Username <input name="username" autocomplete="username"></label>
+          <label>Password <input type="password" name="password" autocomplete="current-password"></label><button>Sign in</button></form>
+        <form method="post" action="/pair/profile"><label>Display name <input name="name"></label><button>Save profile</button></form>`));
+    if (u.pathname === '/pair/login' && req.method === 'POST') return body().then(() => { res.writeHead(204); res.end(); });
+    if (['/settings-save', '/two', '/newpw', '/pair/profile'].includes(u.pathname) && req.method === 'POST') {
+      return body().then(() => send(200, page('Done', '<h1>Done</h1>')));
+    }
     // A code field marked by its autocomplete alone: its label, name and id are not words for a code.
     if (u.pathname === '/otp-only') return send(200, page('Code only', `<h1>Code only</h1>
         <form method="post" action="/otp-only"><input aria-label="Enter it here" autocomplete="one-time-code"><button>Go</button></form>`));
