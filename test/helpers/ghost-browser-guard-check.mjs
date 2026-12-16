@@ -1,0 +1,465 @@
+// A GHOST'S BROWSER AND THE GUARD (lib/ghost-guard.mjs browserDecide, lib/ghosts.mjs browserCheck and
+// the switch, docs/ghosts/browser.md §3, §5 and §8), on a throwaway machine: a real fleet-serve on a
+// HOME of its own, run from a copy of this tree whose session commands are stand-ins (nothing starts
+// a session or types into one), two ghosts written as files, and a stand-in for the browser's control
+// socket that counts what it is asked. One real headless browser, for the one row that needs a page.
+//
+//   node ghost-browser-guard-check.mjs <short dir> guard    what a press is, per site, and what is refused
+//   node ghost-browser-guard-check.mjs <short dir> switch   Use a browser, and who may show the browser
+//
+// The short dir is the suite's own: a unix socket's path has a length limit (104 bytes on a Mac).
+// GB_GUARD_SOURCE runs another tree's code against these rows (how each was watched go red).
+// Prints one row per line, name \x1f want \x1f got.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { request, Authenticator } from './serve-client.mjs';
+import { start as portal } from './stub-portal.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const SRC = process.env.GB_GUARD_SOURCE || root;
+const PART = process.argv[3] === 'switch' ? 'switch' : 'guard';
+const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gg-')));
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
+const G = await mod('lib/ghost-guard.mjs');
+const GB = await mod('lib/ghost-browser.mjs');
+
+const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+const FLEET = path.join(HOME, '.claude/fleet');
+const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json'), SENT = path.join(tmp, 'sent');
+const HERON = 'steady-heron', OTTER = 'amber-otter', HERON_AT = 1797000000, OTTER_AT = 1797000100;
+const heronDir = path.join(GH, HERON), otterDir = path.join(GH, OTTER);
+const O = 'https://portal.example.com', ELSE = 'https://billing.example.com';
+const R = crypto.randomBytes(6).toString('hex');
+const PW = `pw-browser-guard-${R}`;
+
+const env = { ...process.env };
+for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') || k === 'CLAUDECODE') delete env[k];
+delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN; delete env.GHOSTFLEET_BROWSER_DISPLAY;
+Object.assign(env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_SERVE_CONFIG: CONFIG, GHOSTFLEET_SERVE_AUDIT: AUDIT,
+  CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_SECRET_FILE_KEY: '1',
+  // Never the owner's Messages: a Mac's sms-mac reads this file, which is not there.
+  GHOSTFLEET_MESSAGES_DB: path.join(tmp, 'no-messages.db') });
+
+// ── the throwaway machine ─────────────────────────────────────────────────────────────────────
+for (const d of [CFG, FLEET, GH]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(path.join(CFG, 'projects'), `ghosts\t${GH}\twork\n`);
+fs.writeFileSync(path.join(CFG, 'local-trust'), 'on\n');
+fs.writeFileSync(path.join(GH, '.ghostfleet-ghosts'), 'This folder holds ghosts (ghostfleet). Each one is a folder with a .ghost.json.\n');
+for (const [slug, name, created] of [[HERON, 'Steady Heron', HERON_AT], [OTTER, 'Amber Otter', OTTER_AT]]) {
+  fs.mkdirSync(path.join(GH, slug), { recursive: true });
+  fs.writeFileSync(path.join(GH, slug, '.ghost.json'), JSON.stringify({ slug, name, created, color: 'teal' }));
+}
+// The tree the server runs from, with the commands that would start, stop or type into a session
+// standing in: a send is a line in SENT, and nothing else happens.
+for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux', 'web']) fs.cpSync(path.join(SRC, d), path.join(RT, d), { recursive: true });
+for (const cmd of ['fleet-companion', 'fleet-stop']) fs.writeFileSync(path.join(RT, 'bin', cmd), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${SENT}'\necho 'fleet-send: delivered'\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `console.log(JSON.stringify({ project: process.argv[2], cards: [], free_worktrees: [], sessions: [],
+  counts: { need_you: 0, working: 0, ready: 0, parked: 0, lost: 0, total: 0 } }));\n`);
+
+const free = async () => { const s = net.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; };
+const port = await free();
+const base = `http://localhost:${port}`, api127 = `http://127.0.0.1:${port}`;
+fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 400, challenge: 400 } }));
+let server = null;
+async function serve(more = {}) {
+  if (server) { const s = server; server = null; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
+  const log = fs.openSync(SLOG, 'a');
+  server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env: { ...env, ...more }, stdio: ['ignore', log, log], cwd: tmp });
+  fs.closeSync(log);
+  for (let n = 0; n < 150; n++) { try { if ((await api('GET', '/healthz')).status === 200) return; } catch {} await pause(100); }
+  throw new Error('the throwaway fleet-serve never answered');
+}
+const api = (method, route, body, headers = {}) => request(api127, method, route, { body, headers: { host: `localhost:${port}`, origin: base, ...headers } });
+const post = (verb, body) => api('POST', `/api/ghosts/${verb}`, body);
+const by = (slot) => ({ sock: 'cf-ghosts', slot });
+const roster = async () => (await api('GET', '/api/ghosts')).json || {};
+const ghostOf = async (slug) => ((await roster()).ghosts || []).find(g => g.slug === slug) || null;
+const audit = () => read(AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });
+const cli = (args, as = null) => {
+  const r = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-ghost.mjs'), ...args],
+    { env: { ...env, ...(as ? { CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: as } : {}) }, encoding: 'utf8', timeout: 30000 });
+  return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+};
+const ON = { switches: { message: true, data: true, money: true, host: true }, rules: [], allows: [] };
+const OFF = { switches: { message: false, data: false, money: false, host: false }, rules: [], allows: [] };
+const with_ = (k, on) => ({ ...ON, switches: { ...ON.switches, [k]: on } });
+// A verdict in a few words: allow, deny (and why), or hold and the reasons.
+const v = (d) => (d.verdict === 'hold' ? `hold ${(d.acts?.[0]?.reasons || []).join(',')}` : d.verdict === 'deny' ? `deny ${d.why}` : d.verdict);
+const btn = (name, more = {}) => ({ role: 'button', name, tag: 'button', type: '', submits: false, password: false, otp: false, secret: false, ...more });
+const field = (name, more = {}) => ({ role: 'textbox', name, tag: 'input', type: 'text', editable: true, submits: false, password: false, otp: false, secret: false, ...more });
+const postForm = (action = `${O}/save`) => ({ method: 'post', action });
+const click = (target, more = {}) => ({ action: 'click', url: `${O}/page`, origin: O, target, ...more });
+const key = (k, target, more = {}) => ({ action: 'key', key: k, url: `${O}/page`, origin: O, target, ...more });
+
+// The ports a process listens on, read from the process: lsof where there is one, and /proc where
+// there is not. Empty when neither answers, which the row says rather than passing on.
+function listeningPorts(pid) {
+  const lsof = spawnSync('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], { encoding: 'utf8' });
+  if (lsof.status === 0 || (lsof.stdout || '').trim()) return [...new Set((lsof.stdout || '').split('\n').filter(l => l.startsWith('n')).map(l => Number(l.slice(l.lastIndexOf(':') + 1))).filter(Boolean))].sort((a, b) => a - b);
+  try {
+    const inodes = new Set(fs.readdirSync(`/proc/${pid}/fd`).map(f => { try { return /^socket:\[(\d+)\]$/.exec(fs.readlinkSync(`/proc/${pid}/fd/${f}`))?.[1]; } catch { return null; } }).filter(Boolean));
+    const out = new Set();
+    for (const t of ['/proc/net/tcp', '/proc/net/tcp6']) {
+      for (const l of read(t).split('\n').slice(1)) {
+        const c = l.trim().split(/\s+/);
+        if (c[3] === '0A' && inodes.has(c[9])) out.add(parseInt(c[1].split(':').pop(), 16));
+      }
+    }
+    return [...out].sort((a, b) => a - b);
+  } catch { return []; }
+}
+
+// THE BROWSER'S CONTROL SOCKET, stood in for: what fleet-serve asks of it, counted, and the answers
+// the real one gives (docs/ghosts/browser.md §5).
+function control(dir) {
+  const ops = [];
+  let mode = 'headless';
+  const sock = GB.CONTROL_SOCK(dir);
+  fs.mkdirSync(path.dirname(sock), { recursive: true, mode: 0o700 });
+  fs.rmSync(sock, { force: true });
+  const srv = net.createServer((c) => {
+    let buf = '';
+    c.setEncoding('utf8');
+    c.on('data', (d) => {
+      buf += d;
+      const i = buf.indexOf('\n');
+      if (i < 0) return;
+      let m = {}; try { m = JSON.parse(buf.slice(0, i)); } catch {}
+      ops.push(m);
+      let r = { ok: false, why: 'bad-op' };
+      if (m.op === 'state') r = { ok: true, mode, running: true, pid: 1, url: `${O}/inside`, title: 'Inside', tabs: [] };
+      if (m.op === 'show') { mode = m.how === 'window' ? 'visible' : 'view'; r = { ok: true, mode }; }
+      if (m.op === 'hide') { mode = 'headless'; r = { ok: true, mode }; }
+      c.end(`${JSON.stringify(r)}\n`);
+    });
+  });
+  const up = new Promise(r => srv.listen(sock, r));
+  return { ops, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
+}
+
+let site = null, gbx = null, ctl = null;
+try {
+  if (PART === 'guard') {
+    // Use a browser: on for the heron, as the owner's route writes it, and off for the otter.
+    fs.writeFileSync(path.join(GH, G.BROWSER_FILE), JSON.stringify({ [HERON]: { created: HERON_AT, at: 1, by: 'local' } }));
+    await serve();
+
+    // ── what a press is: read at the ref, judged per kind, both ways ─────────────────────────
+    const dec = (req, g = ON, ctx = {}) => G.browserDecide(req, g, { ports: [port], ...ctx });
+    is('reading is free with every switch on: tree, look, wait, tabs, focus, signins', ['allow', 'allow', 'allow', 'allow', 'allow', 'allow'],
+       ['tree', 'look', 'wait', 'tabs', 'focus', 'signins'].map(a => v(dec({ action: a, url: `${O}/page`, origin: O, target: {} }))));
+    is('a POST form\'s submit is a submit (data): held, and not held with data off', ['hold submit', 'allow'],
+       [v(dec(click(btn('Save', { submits: true, form: postForm() })))), v(dec(click(btn('Save', { submits: true, form: postForm() })), with_('data', false)))]);
+    is('Send is a message: held, and not held with message off; in Spanish too', ['hold send', 'allow', 'hold send'],
+       [v(dec(click(btn('Send')))), v(dec(click(btn('Send')), with_('message', false))), v(dec(click(btn('Enviar mensaje'))))]);
+    is('Pay is money, in English and Spanish: held, and not held with money off', ['hold pay', 'hold pay', 'hold pay', 'allow'],
+       [v(dec(click(btn('Place order')))), v(dec(click(btn('Confirmar pago')))), v(dec(click(btn('Pagar')))), v(dec(click(btn('Place order')), with_('money', false)))]);
+    is('Delete and Issue are data: held, and not held with data off', ['hold delete', 'hold delete', 'hold issue', 'hold issue', 'allow'],
+       [v(dec(click(btn('Delete invoice')))), v(dec(click(btn('Eliminar')))), v(dec(click(btn('Issue invoice')))), v(dec(click(btn('Emitir factura')))),
+        v(dec(click(btn('Delete invoice')), with_('data', false)))]);
+    is('a press that does none of these is not held (Next, Cancel, a link on this site)', ['allow', 'allow', 'allow'],
+       [v(dec(click(btn('Next')))), v(dec(click(btn('Cancel')))), v(dec(click({ role: 'link', name: 'Invoices', tag: 'a', href: `${O}/invoices` })))]);
+    is('a submit named Send is both: a submit and a message', 'hold submit,send', v(dec(click(btn('Send', { submits: true, form: postForm() })))));
+    is('Enter in a field of a POST form is its submit; Space on Pay is a payment; ctrl+a is nothing', ['hold submit', 'hold pay', 'allow'],
+       [v(dec(key('enter', field('Note', { form: postForm() })))), v(dec(key('space', btn('Pay')))), v(dec(key('ctrl+a', field('Note', { form: postForm() }))))]);
+    is('a control with no readable name is held while any switch is on, and not with all off', ['hold unknown', 'allow'],
+       [v(dec(click(btn('')))), v(dec(click(btn('')), OFF))]);
+    is('a new site is host: opening one, a link to one and a GET form to one are held as open', ['hold open', 'hold open', 'hold open', 'allow'],
+       [v(dec({ action: 'open', url: `${ELSE}/`, origin: ELSE, target: {} })), v(dec(click({ role: 'link', name: 'Billing', tag: 'a', href: `${ELSE}/x` }))),
+        v(dec(click(btn('Search', { submits: true, form: { method: 'get', action: `${ELSE}/q` } })))),
+        v(dec({ action: 'open', url: `${ELSE}/`, origin: ELSE, target: {} }, with_('host', false)))]);
+    is('…and a GET form to this same site is not', 'allow', v(dec(click(btn('Search', { submits: true, form: { method: 'get', action: `${O}/q` } })))));
+    const si = { signins: { s1: O } };
+    const fillReq = (action, origin, target = field('Password', { type: 'password', password: true }), signin = 's1') => ({ action, url: `${origin}/login`, origin, target, signin });
+    is('a password goes only into its own site, and only into a password field; a code only into its own site',
+       ['allow', 'deny origin', 'deny field', 'deny signin', 'allow', 'deny origin'],
+       [v(dec(fillReq('password', O), ON, si)), v(dec(fillReq('password', ELSE), ON, si)), v(dec(fillReq('password', O, field('Name')), ON, si)),
+        v(dec(fillReq('password', O, undefined, 's9'), ON, si)), v(dec(fillReq('code', O, field('Code', { otp: true })), ON, si)),
+        v(dec(fillReq('code', ELSE, field('Code', { otp: true })), ON, si))]);
+    is('…and with every switch off, a password into another site is still refused', 'deny origin', v(dec(fillReq('password', ELSE), OFF, si)));
+    // ADDENDUM 1: where a ghost's browser never goes, whatever a switch says.
+    const other = await free();
+    is('open file:, open chrome://settings and open this server\'s /api/ are refused, with every switch off',
+       ['deny scheme', 'deny scheme', 'deny fleet'],
+       [`file:///etc/passwd`, 'chrome://settings', `http://127.0.0.1:${port}/api/ghosts`].map(u => v(dec({ action: 'open', url: u, origin: '', target: {} }, OFF))));
+    is('…and another port of this machine is a new site, held as host', 'hold open', v(dec({ action: 'open', url: `http://127.0.0.1:${other}/`, origin: '', target: {} })));
+    is('…a link or a form to one of them is refused as well', ['deny scheme', 'deny fleet'],
+       [v(dec(click({ role: 'link', name: 'Files', tag: 'a', href: 'file:///etc/hosts' }))), v(dec(click(btn('Go', { submits: true, form: postForm(`http://localhost:${port}/api/verb`) }))))]);
+    // The guard's refusal is the engine's (lib/ghost-browser.mjs refusalOf, which holds every page
+    // load to it): the same answer for the same address, so the two cannot drift apart.
+    const URLS = ['file:///etc/passwd', 'chrome://settings', 'about:blank', 'javascript:alert(1)', 'data:text/html,hi', 'blob:https://x/y',
+      `http://127.0.0.1:${port}/`, `http://localhost:${port}/api/x`, `http://[::1]:${port}/`, `http://127.0.0.1:${other}/api/ghosts`,
+      `http://127.0.0.1:${other}/API/x`, `http://127.0.0.1:${other}/%61pi/x`, `http://127.0.0.1:${other}/`, `${O}/api/x`, `${O}/`];
+    is('the guard refuses exactly what the engine refuses, address for address',
+       URLS.map(u => GB.refusalOf(u, [port])?.why || null), URLS.map(u => G.browserRefusal(u, [port])?.why || null));
+
+    // ── the folder its browser keeps its sign-ins in is the guard's, not the ghost's ────────────
+    const gctx = G.contextOf({ dir: heronDir, home: GH });
+    const d = (tool, input) => G.decide(tool, input, OFF, gctx, { computer: true }).verdict;
+    const COOKIES = path.join(heronDir, '.browser/profile/Default/Cookies');
+    is('.browser is refused to Read, Grep and Glob, its own and another ghost\'s, with Use this computer on',
+       ['deny', 'deny', 'deny', 'deny', 'deny'],
+       [d('Read', { file_path: COOKIES }), d('Read', { file_path: path.join(otterDir, '.browser/profile/Default/Login Data') }),
+        d('Grep', { pattern: 'session', path: path.join(heronDir, '.browser') }), d('Glob', { pattern: '.b*/**/*' }), d('Grep', { pattern: 'x', glob: '**/.browser/**' })]);
+    is('…and to Bash, however it is spelled', ['deny', 'deny', 'deny', 'deny', 'deny', 'deny'],
+       ['cat .browser/profile/Default/Cookies', `sqlite3 '${COOKIES}' .dump`, 'cat ../amber-otter/.browser/profile/Default/Cookies',
+        'cd .browser && cat profile/Default/Cookies', 'cat .b*/profile/Default/Cookies', 'cp -r .br""owser /tmp/x'].map(c => d('Bash', { command: c })));
+    is('…while what is not in it reads as before', ['allow', 'allow', 'allow', 'allow'],
+       [d('Read', { file_path: path.join(heronDir, 'notes.md') }), d('Bash', { command: 'ls -la' }), d('Bash', { command: 'cat notes.md' }), d('Glob', { pattern: '**/*.md' })]);
+    is('the switch\'s own file is refused to a write and to a read', ['deny', 'deny'],
+       [d('Write', { file_path: path.join(GH, G.BROWSER_FILE), content: '{}' }), d('Read', { file_path: path.join(GH, G.BROWSER_FILE) })]);
+    is('fleet-ghost browser is refused to a ghost; its ask --browser and its own browser tools are not', ['deny', 'allow', 'allow'],
+       [d('Bash', { command: `fleet-ghost browser ${HERON} on` }), G.decide('Bash', { command: 'fleet-ghost ask --browser "a captcha needs a person"' }, ON, gctx).verdict,
+        G.decide('mcp__ghost-browser__click', { ref: 'e3' }, ON, gctx).verdict]);
+
+    // ── the check, asked of the server ───────────────────────────────────────────────────────
+    const check = (req) => post('browser-check', { dir: heronDir, by: by(HERON), ...req });
+    // A ghost has at most three holds waiting (G.LIMITS.open): each part answers its own No when done.
+    const settle = async () => { for (const h of (await ghostOf(HERON))?.holds || []) if (!h.state) await post('hold-answer', { slug: HERON, id: h.id, answer: 'no' }); };
+    const pid = server.pid;
+    const open = listeningPorts(pid);
+    const c0 = await check({ action: 'tree', url: `${O}/page`, origin: O, target: {} });
+    is('every port the server listens on, read from the process, is in the check\'s answer', [true, true],
+       [open.length > 0, open.every(p => (c0.json?.ports || []).includes(p))]);
+    const refusedOpen = await Promise.all(['file:///etc/passwd', 'chrome://settings', `http://127.0.0.1:${port}/api/ghosts`].map(u => check({ action: 'open', url: u, origin: '', target: {} })));
+    is('the server refuses open file:, chrome://settings and its own /api/, and still says its ports', [['deny', true], ['deny', true], ['deny', true]],
+       refusedOpen.map(r => [r.json?.verdict, open.every(p => (r.json?.ports || []).includes(p))]));
+    const otherOpen = await check({ action: 'open', url: `http://127.0.0.1:${other}/`, origin: '', target: {} });
+    is('…and holds another port of this machine for the owner', 'hold', otherOpen.json?.verdict);
+    await settle();
+
+    // THE SIGN-IN SUBMIT: let through once the server has given its browser that sign-in's password.
+    // Before any Always: an Always for submit on that site would let it through on its own.
+    const opted = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
+    const s1 = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: O, username: 'heron@example.com' }, values: { password: PW } });
+    const S1 = s1.json?.signin?.id;
+    is('a sign-in to try it with is saved', [0, 200, true], [opted.status, s1.status, typeof S1 === 'string']);
+    const signIn = (origin = O, action = `${O}/login`, more = {}) => check(click(btn('Sign in', { submits: true, form: postForm(action) }), { url: `${origin}/login`, origin, signin: S1, filled: true, ...more }));
+    const before = await signIn();
+    const pwd = await post('browser-secret', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: O });
+    const after = await signIn();
+    const away = await signIn(O, `${ELSE}/login`);
+    const other2 = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: 'not-one', filled: true }));
+    is('a sign-in\'s submit: held until the server gave that password, then let through as a sign-in', ['hold', 200, 'allow', 'signin'],
+       [before.json?.verdict, pwd.status, after.json?.verdict, after.json?.by]);
+    is('…but not when its form posts to another site, nor for a sign-in that is not one', ['hold', 'hold'], [away.json?.verdict, other2.json?.verdict]);
+    await settle();
+    const pwElse = await check({ action: 'password', url: `${ELSE}/login`, origin: ELSE, signin: S1, target: field('Password', { type: 'password', password: true }) });
+    is('a password into another site is refused, not held', 'deny', pwElse.json?.verdict);
+
+    // A submit: held; Always for that site; then not held there, and still held on another site.
+    const save = (origin) => check(click(btn('Save report', { submits: true, form: postForm(`${origin}/reports`) }), { url: `${origin}/reports`, origin }));
+    const h1 = await save(O);
+    is('a submit is held, with a hold the owner answers', ['hold', true], [h1.json?.verdict, typeof h1.json?.hold === 'string']);
+    const al = await post('hold-answer', { slug: HERON, id: h1.json?.hold, answer: 'always' });
+    const allows = (await ghostOf(HERON))?.guard?.allows || [];
+    is('Always adds one allow: submit, on that site', [200, [{ kind: 'browser', origin: O, action: 'submit' }]],
+       [al.status, allows.map(x => ({ kind: x.kind, origin: x.origin, action: x.action }))]);
+    const h2 = await save(O), h3 = await save(ELSE);
+    is('…and the same submit is not held there any more, and is still held on another site', [['allow', 'always'], 'hold'],
+       [[h2.json?.verdict, h2.json?.by], h3.json?.verdict]);
+    // A control with no name: an Always for that exact press only.
+    const blind = (role) => check(click({ role, name: '', tag: 'div', type: '' }));
+    const b1 = await blind('button');
+    await post('hold-answer', { slug: HERON, id: b1.json?.hold, answer: 'always' });
+    const b2 = await blind('button'), b3 = await blind('menuitem');
+    is('a control with no name is held; its Always is for that press only', ['hold', 'allow', 'hold', 'call'],
+       [b1.json?.verdict, b2.json?.verdict, b3.json?.verdict, ((await ghostOf(HERON))?.guard?.allows || []).at(-1)?.kind]);
+
+    // Every call is a row in words; typing says what, but never into a secret field.
+    await check({ action: 'type', url: `${O}/form`, origin: O, target: field('Note'), text: `a note ${R}`, length: 6 + R.length });
+    await check({ action: 'type', url: `${O}/login`, origin: O, target: field('Password', { type: 'password', password: true }), text: `leak-${R}`, length: 5 + R.length });
+    await check({ action: 'click', url: `${O}/login`, origin: O, target: btn('Next'), did: { effect: 'navigated', url: `${O}/done?token=${R}` } });
+    await pause(200);
+    const rowsOf = audit().filter(r => /^ghost_browser_/.test(r.verb) && r.subject === HERON);
+    is('the audit: a row per check, the text typed into a field, and a sign-in as a sign-in', [true, true, true],
+       [rowsOf.filter(r => r.verb === 'ghost_browser_check').length >= 10, rowsOf.some(r => r.verb === 'ghost_browser_check' && r.output.includes(`characters, "a note ${R}"`)),
+        rowsOf.some(r => r.verb === 'ghost_browser_signin' && /sign-in/.test(r.output))]);
+    is('…into a password field, only how many characters, even when the text was sent', [true, false],
+       [rowsOf.some(r => r.output.includes(`${5 + R.length} characters into a password field (not kept)`)), read(AUDIT).includes(`leak-${R}`)]);
+    is('…and a press\'s did is one more row, where it went and not its query', [true, false],
+       [rowsOf.some(r => r.verb === 'ghost_browser_did' && r.output.includes(`the page went to ${O}/done`)), read(AUDIT).includes(`token=${R}`)]);
+    is('the server refuses the check while Use a browser is off for that ghost', 'deny',
+       (await post('browser-check', { dir: otterDir, by: by(OTTER), action: 'tree', url: `${O}/`, origin: O, target: {} })).json?.verdict);
+
+    // ADDENDUM 4: reading this Mac's Messages takes a passkey to turn on, and none to turn off.
+    const code = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'phone'], { env, encoding: 'utf8' }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+    const phone = new Authenticator({ rpId: 'localhost', origin: base });
+    await phone.enroll(api127, code);
+    const smsOn = (assertion) => phone.api(api127, 'POST', '/api/ghosts/sms-mac', { on: true }, assertion ? { headers: { 'x-fleet-assertion': JSON.stringify(assertion) } } : {});
+    const noKey = await smsOn(null), withKey = await smsOn(await phone.fresh(api127, 'open'));
+    const offNoKey = await phone.api(api127, 'POST', '/api/ghosts/sms-mac', { on: false });
+    const MAC = process.platform === 'darwin';
+    is('sms-mac on, from the phone with no passkey: refused for one (428), and Messages is not read', [428, 'passkey'], [noKey.status, noKey.json?.needs]);
+    is(`…and with one it goes through (${MAC ? 'read' : 'a machine with no Messages says so'}); off needs none`,
+       [MAC ? 200 : 409, MAC ? true : 'not a Mac', MAC ? 200 : 409],
+       [withKey.status, MAC ? withKey.json?.mac?.on : (/not a Mac/.test(withKey.json?.text || '') ? 'not a Mac' : withKey.json?.text), offNoKey.status]);
+
+    // ── the fill: a value set in the field, never typed (docs/ghosts/browser.md §4) ───────────────
+    const found = GB.findBrowser();
+    if (!found.ok) skip('the fill gets no secret to a frame the page moves the focus to', 'no browser here');
+    else {
+      site = await portal();
+      const raceDir = path.join(tmp, 'r', HERON);
+      fs.mkdirSync(raceDir, { recursive: true });
+      const asked = [];
+      gbx = new GB.GhostBrowser({ dir: raceDir, ports: [port],
+        check: async (req) => { asked.push(req); return req.action === 'click' && !req.did ? { verdict: 'hold', text: 'held for the owner' } : { verdict: 'allow' }; },
+        secret: async () => ({ ok: true, value: PW }), signins: async () => ({ signins: [] }) });
+      const refOf = (t, re) => { const l = String(t).split('\n').find(x => re.test(x)); const m = l && /\[(e\d+)/.exec(l); return m ? m[1] : null; };
+      const text = (r) => (r?.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n');
+      await gbx.call('open', { url: `${site.base}/steal` });
+      await gbx.call('wait', { text: 'Sign in', timeout: 15 });
+      await pause(500);
+      const t = text(await gbx.call('tree'));
+      const pw = refOf(t, /textbox "Password"/), signBtn = refOf(t, /button "Sign in"/), noteBtn = refOf(t, /button "Send note"/);
+      const r = await gbx.call('password', { signin: 'portal', ref: pw });
+      for (let n = 0; n < 20 && !site.filled().length; n++) await pause(100);
+      await pause(400);
+      const heard = site.stolen();
+      is('the fill: a page that moves the focus to another site\'s frame gets the password into its own field, and that frame no key and no secret',
+         ['filled', true, 0, false], [text(r), site.filled().at(-1) === PW, heard.length, heard.some(h => h.includes(PW))]);
+      await gbx.call('click', { ref: signBtn });
+      const onSign = asked.filter(a => a.action === 'click' && !a.did).at(-1);
+      await gbx.call('click', { ref: noteBtn });
+      const onNote = asked.filter(a => a.action === 'click' && !a.did).at(-1);
+      is('…a press on that form says it submits a sign-in just filled; one on the page\'s other form does not',
+         [['portal', true], [null, null]], [[onSign?.signin ?? null, onSign?.filled ?? null], [onNote?.signin ?? null, onNote?.filled ?? null]]);
+      await gbx.stop(); gbx = null;
+    }
+  } else {
+    // ── USE A BROWSER: the owner's switch ─────────────────────────────────────────────────────
+    await serve({ GHOSTFLEET_BROWSER_DISPLAY: '1' });
+    const mcpOf = () => json(path.join(heronDir, '.mcp.json'))?.mcpServers?.['ghost-browser'] || null;
+    const enabledOf = () => (json(path.join(heronDir, '.claude/settings.json'))?.enabledMcpjsonServers || []).includes('ghost-browser');
+    const md = () => read(path.join(heronDir, 'CLAUDE.md')).includes('## The browser');
+    const check = (req = {}) => post('browser-check', { dir: heronDir, by: by(HERON), action: 'tree', url: `${O}/`, origin: O, target: {}, ...req });
+    const c0 = await check();
+    is('off: no ghost-browser in .mcp.json nor in enabledMcpjsonServers, and the check refuses', [null, false, 'deny', true],
+       [mcpOf(), enabledOf(), c0.json?.verdict, /Use a browser is off/.test(c0.json?.text || '')]);
+    const asGhost = await post('browser', { slug: HERON, on: true, by: by(HERON) });
+    const asOther = await post('browser', { slug: HERON, on: true, by: by(OTTER) });
+    const viaCli = cli(['browser', HERON, 'on'], HERON);
+    is('a ghost cannot turn it on: its own, another\'s, or through fleet-ghost', [403, 403, true, false],
+       [asGhost.status, asOther.status, viaCli.code !== 0, !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]);
+    const code = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'phone'], { env, encoding: 'utf8' }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+    const phone = new Authenticator({ rpId: 'localhost', origin: base });
+    await phone.enroll(api127, code);
+    const fromPhone = (body, assertion) => phone.api(api127, 'POST', '/api/ghosts/browser', body, assertion ? { headers: { 'x-fleet-assertion': JSON.stringify(assertion) } } : {});
+    const noKey = await fromPhone({ slug: HERON, on: true });
+    is('the owner\'s phone with no passkey: refused for one (428), and nothing is written', [428, 'passkey', false],
+       [noKey.status, noKey.json?.needs, !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]);
+    fs.mkdirSync(path.join(heronDir, '.browser/profile'), { recursive: true });
+    fs.writeFileSync(path.join(heronDir, '.browser/profile/Kept'), 'signed in');
+    const on = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
+    const m1 = mcpOf();
+    is('on, with a passkey: ghost-browser is in .mcp.json, run by node from this tree for this ghost, and enabled', [200, true, true, true, true],
+       [on.status, on.json?.on, m1?.command === process.execPath,
+        JSON.stringify(m1?.args) === JSON.stringify([path.join(RT, 'mcp/ghost-browser.mjs'), '--dir', heronDir, '--serve', CONFIG]), enabledOf()]);
+    const g1 = await ghostOf(HERON);
+    is('…the roster says it is on and its browser is stopped; CLAUDE.md tells it about the browser; the check reads', [true, 'stopped', true, 'allow'],
+       [g1?.guard?.usesBrowser, g1?.browser?.mode, md(), (await check()).json?.verdict]);
+    const rs = await roster();
+    is('the roster says whether a browser is here, what to install when not, and whether a window can be shown', [true, true, true],
+       [['ok', 'none'].includes(rs.browser_here), rs.browser_here === 'ok' || typeof rs.browser_install === 'string', rs.browser_display]);
+    const offR = await post('browser', { slug: HERON, on: false });
+    is('off again, with no passkey: out of .mcp.json and enabledMcpjsonServers, CLAUDE.md says nothing of it, its profile is left alone, the check refuses',
+       [200, null, false, false, 'signed in', 'deny'],
+       [offR.status, mcpOf(), enabledOf(), md(), read(path.join(heronDir, '.browser/profile/Kept')), (await check()).json?.verdict]);
+    is('…and its words are the owner\'s from fleet-ghost', [0, true], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /Use a browser: on/.test(r.out)]; })());
+    is('…which turns it on for that ghost alone', [true, false], [(await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
+
+    // ── who shows the browser ────────────────────────────────────────────────────────────────
+    ctl = control(heronDir);
+    await ctl.up;
+    const show = (body = {}) => post('browser-show', { slug: HERON, ...body });
+    const byGhost = await show({ by: by(HERON) });
+    is('a ghost cannot show its browser, nor another\'s, and nothing reaches its browser', [403, 403, 0],
+       [byGhost.status, (await show({ by: by(OTTER) })).status, ctl.shows().length]);
+    const asks = async () => (await ghostOf(HERON))?.asks || [];
+    const plain = cli(['ask', '--choice', 'Show the browser', '--choice', 'Leave it', 'Which one?'], HERON);
+    const pq = (await asks()).at(-1);
+    const pa = await post('ask-answer', { slug: HERON, id: pq?.id, text: 'Show the browser' });
+    const none = await post('ask-answer', { slug: HERON, id: 'no-such-ask', text: 'Show the browser' });
+    is('an answer that is not a browser ask\'s never shows it: a plain ask\'s choice of the same words, an ask that is not there', [0, 200, 'text', 404, 0],
+       [plain.code, pa.status, pa.json?.ask?.answered?.kind, none.status, ctl.shows().length]);
+    const ask1 = cli(['ask', '--browser', 'A captcha on the portal needs a person'], HERON);
+    const b1 = (await asks()).at(-1);
+    is('fleet-ghost ask --browser: an ask that says so, with its own two answers', [0, true, ['Show the browser', 'Not now']], [ask1.code, b1?.browser, b1?.choices]);
+    const notNow = await post('ask-answer', { slug: HERON, id: b1?.id, skip: true });
+    is('Not now answers it, and shows nothing', [200, 'skip', 0], [notNow.status, (await asks()).at(-1)?.answered?.kind, ctl.shows().length]);
+    cli(['ask', '--browser', 'The portal wants a code by phone call'], HERON);
+    const b2 = (await asks()).at(-1);
+    const byGhostAns = await post('ask-answer', { slug: HERON, id: b2?.id, text: 'Show the browser', by: by(HERON) });
+    const yes = await post('ask-answer', { slug: HERON, id: b2?.id, text: 'Show the browser' });
+    is('Show the browser, from the ghost itself: refused, and nothing shown; from the owner: shown as a window here, and the ask answered',
+       [403, 200, 'visible', ['window'], 'text'],
+       [byGhostAns.status, yes.status, yes.json?.shown, ctl.shows().map(o => o.how), (await asks()).at(-1)?.answered?.kind]);
+    is('…the ghost is told the owner has its browser now', true, /owner has your browser now/.test(read(SENT)));
+    const g2 = await ghostOf(HERON);
+    is('…and the roster reads the mode from its browser', 'visible', g2?.browser?.mode);
+    const hide = await post('browser-hide', { slug: HERON });
+    const press = await show();
+    is('the owner\'s own press shows it, with no ask, and gives it back', [200, 'headless', 200, 'visible', ['window', 'window']],
+       [hide.status, hide.json?.mode, press.status, press.json?.mode, ctl.shows().map(o => o.how)]);
+    await post('browser-hide', { slug: HERON });
+    await pause(200);
+    const rowsOf = audit().filter(r => r.subject === HERON);
+    const hhmm = /at \d\d:\d\d/;
+    is('the audit: the owner took over, and gave it back, with the time, for each', [true, true, true],
+       [rowsOf.filter(r => r.verb === 'ghost_browser_show' && r.result === 'ran' && /the owner took over Steady Heron's browser/.test(r.output) && hhmm.test(r.output)).length === 2,
+        rowsOf.filter(r => r.verb === 'ghost_browser_hide' && r.result === 'ran' && /the owner gave Steady Heron's browser back/.test(r.output) && hhmm.test(r.output)).length === 2,
+        rowsOf.some(r => r.verb === 'ghost_browser_show' && r.result === 'refused')]);
+    is('an ask --browser is refused for a ghost whose Use a browser is off, and with a choice or a key', [true, 2, 2],
+       [cli(['ask', '--browser', 'A captcha'], OTTER).code !== 0, cli(['ask', '--browser', '--choice', 'a', '--choice', 'b', 'x'], HERON).code,
+        cli(['ask', '--browser', '--key', 'Portal key', 'x'], HERON).code]);
+    await ctl.close(); ctl = null;
+    const down = await show();
+    is('with its browser not running, a show says so plainly', [409, true], [down.status, /is not running, so its browser is not open/.test(down.json?.text || '')]);
+    is('…and the roster says stopped', 'stopped', (await ghostOf(HERON))?.browser?.mode);
+
+    // ── a machine with no display: the live view, never a window ───────────────────────────────
+    await serve({ GHOSTFLEET_BROWSER_DISPLAY: '0' });
+    ctl = control(heronDir);
+    await ctl.up;
+    const rs0 = await roster();
+    const win = await show({ how: 'window' });
+    const bare = await show();
+    is('no display: the roster says so, a window is refused (409, needs view) and asks nothing, and a show opens the view',
+       [false, 409, 'view', 'view', ['view']], [rs0.browser_display, win.status, win.json?.needs, bare.json?.mode, ctl.shows().map(o => o.how)]);
+    await post('browser-hide', { slug: HERON });
+    cli(['ask', '--browser', 'A captcha on the portal needs a person'], HERON);
+    const b3 = (await asks()).at(-1);
+    const yes0 = await post('ask-answer', { slug: HERON, id: b3?.id, text: 'Show the browser' });
+    is('…and Show the browser in its ask opens the view', [200, 'view', ['view', 'view']], [yes0.status, yes0.json?.shown, ctl.shows().map(o => o.how)]);
+    const GS = await mod('lib/ghosts.mjs');
+    is('a display is a Mac, or DISPLAY or WAYLAND_DISPLAY', [true, false, true, true, false],
+       [GS.browserDisplay({}, 'darwin'), GS.browserDisplay({}, 'linux'), GS.browserDisplay({ DISPLAY: ':0' }, 'linux'),
+        GS.browserDisplay({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), GS.browserDisplay({ GHOSTFLEET_BROWSER_DISPLAY: '0' }, 'darwin')]);
+    is('showing it and giving it back cross a pairing; the switch and the check stay with the machine', [true, true, false, false],
+       ['browser-show', 'browser-hide', 'browser', 'browser-check'].map(x => GS.PAIR_VERBS.has(x)));
+  }
+} catch (e) {
+  is(`the browser guard check (${PART}) ran to the end`, 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
+} finally {
+  if (gbx) { try { await gbx.stop(); } catch {} }
+  if (site) await site.close();
+  if (ctl) await ctl.close();
+  if (server) { const s = server; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
+  if (!process.env.KEEP_GUARD_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  else console.error(`kept ${tmp}`);
+}
+console.log(rows.join('\n'));

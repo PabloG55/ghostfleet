@@ -1046,9 +1046,23 @@ function screenWords(a, ghost = '') {
   if (a.action === 'type') return t('ghosts.hold.screen.type', { what });
   return where ? t('ghosts.hold.screen.click', { what, where }) : t('ghosts.hold.screen.clickHere', { what });
 }
+// A press in the ghost's own browser (lib/ghost-guard.mjs browserAct), on the site it is on: an
+// address without its scheme, as lib/ghosts-model.mjs browserPlain says it to the ghost.
+const siteOf = (o) => String(o || '').replace(/^https?:\/\//, '');
+function browserWords(a) {
+  const site = siteOf(a.origin);
+  const what = a.name ? `“${a.name}”` : t('ghosts.hold.browser.noName');
+  const to = (w) => (a.to && a.to !== a.origin ? t('ghosts.hold.browser.to', { what: w, site: siteOf(a.to) }) : w);
+  if (a.action === 'open') return t('ghosts.hold.browser.open', { site: siteOf(a.to || a.origin) });
+  if (a.action === 'type') return t('ghosts.hold.browser.type', { what, site });
+  if (a.action === 'key') return a.name || a.role ? to(t('ghosts.hold.browser.press', { key: keyName(a.key), what, site })) : t('ghosts.hold.browser.pressPage', { key: keyName(a.key), site });
+  if (a.action === 'click') return to(t('ghosts.hold.browser.click', { what, site }));
+  return t('ghosts.hold.browser.other', { site });
+}
 function actWords(a, ghost = '') {
   if (!a) return '';
   if (a.kind === 'screen') return screenWords(a, ghost);
+  if (a.kind === 'browser') return browserWords(a);
   if (a.kind === 'http') return READS.has(a.method) ? t('ghosts.hold.open', { where: where(a) }) : t('ghosts.hold.send', { method: a.method, where: where(a) });
   if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
@@ -1067,6 +1081,7 @@ function reasonWords(r, rules = []) {
 function allowWords(x) {
   if (x.kind === 'screen' && x.hands) return t('ghosts.allow.screenHands', { app: x.process });
   if (x.kind === 'screen') return t('ghosts.allow.screen', { what: `“${x.name}”`, app: x.process });
+  if (x.kind === 'browser') return t(`ghosts.allow.browser.${x.action}`, { site: siteOf(x.origin) });
   if (x.kind === 'http') return actWords(x);
   if (x.kind === 'host') return t('ghosts.allow.host', { host: x.host });
   if (x.kind === 'call') return t('ghosts.allow.call', { what: x.label || t('ghosts.hold.aCommand') });
