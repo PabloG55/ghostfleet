@@ -11,6 +11,7 @@
 //   `root` defaults to this checkout. The device id is asked of BOTH halves: web/src/push.js's
 // deviceId is lifted out of the file and run here, because the phone finds its own row by it and a
 // client that hashed differently would read every device as off.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

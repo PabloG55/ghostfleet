@@ -5,6 +5,7 @@
 //
 //   node test/helpers/connect-check.mjs authorize|pair
 // prints one row per assertion, `name \x1f want \x1f got` (JSON), for test/run.sh to judge.
+import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

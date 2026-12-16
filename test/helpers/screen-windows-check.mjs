@@ -23,6 +23,7 @@
 //
 // Prints one line per row, appends a table to $GITHUB_STEP_SUMMARY when it is set, keeps the looks in
 // $SCREEN_ARTIFACTS, and exits 1 on any row that failed or never ran.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

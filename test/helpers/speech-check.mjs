@@ -9,6 +9,7 @@
 // and the ambiguous fragment keeps the language it was already in rather than flipping.
 // Nothing here needs Kokoro: status() is checked against a directory that is missing and
 // one whose files are sparse at the pinned sizes, and the plan is pure.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

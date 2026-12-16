@@ -22,6 +22,7 @@
 //                                   <dir>/.credentials.json), registered with the profile stub
 //   storelive <dir>                 "<accessToken>" of a project's store, or nothing
 //   storeblank <dir>                what Claude Code does to that store on invalid_grant
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

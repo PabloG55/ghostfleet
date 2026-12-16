@@ -10,6 +10,7 @@
 // machine with no converter deleted the first six of their own message before it was sent,
 // so the agent got six paths to nothing. This stands up the worst case on disk — sparse
 // files, so 78 MB of "photos" costs nothing — and asks the server's own enforceQuota().
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 

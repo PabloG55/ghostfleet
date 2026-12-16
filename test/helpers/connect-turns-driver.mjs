@@ -30,6 +30,7 @@
 //                                            approved: prints how many it took, or "none"
 // With GHOSTFLEET_TEST_AUDIT set, `serve` appends each audit row the turns module hands
 // fleet-serve's audit chain to that file, one JSON line each, so a row can read what it logged.
+import './isolated.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';

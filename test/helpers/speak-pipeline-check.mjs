@@ -22,6 +22,7 @@
 // The stand-in runs as Kokoro's worker does — a separate process on the other end of the same
 // pipe, one sentence at a time — and sleeps `rtf` × the sentence's audio before writing a WAV of
 // that length. The device plays each WAV for exactly its length. Nothing here needs Kokoro.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
