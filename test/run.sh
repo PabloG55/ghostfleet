@@ -23275,6 +23275,16 @@ else
     is "a real subscription is taken"          "201" "$(ppf subscribe.ok)"
     is "...and the client can see it"          "1"   "$(ppb key.after | grep -c '"subscribed":1' || true)"
     is "a token was minted for the rest"       "43"  "${#TOK}"
+    # THE WORKERS SWITCH, through the route the phone uses (serve-probe.mjs push).
+    pu_dev() { ppb "$1" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);console.log(JSON.stringify((j.devices||[]).map(x=>[x.id.length,x.workers])))}catch{console.log("")}})'; }
+    pu_rec() { node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify((c.clients[0].push||[]).map(x=>x.workers===undefined?"none":x.workers)))' "$PU/serve.json"; }
+    is "a new subscription is told it has workers off"          '[[16,false]]' "$(pu_dev key.default)"
+    is "...which is a workers value that is not a boolean: 400"  "400" "$(ppf subscribe.workersBad)"
+    is "...turned on through the subscribe call"                 "201" "$(ppf subscribe.workersOn)"
+    is "...kept by a subscribe that does not say (a resync)"     "201 true" "$(ppf subscribe.workersKept) $(ppb subscribe.workersKept | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{console.log(JSON.parse(d).workers)}catch{console.log("")}})')"
+    is "...not changeable without a live token"                  "401" "$(ppf subscribe.workersNoToken)"
+    is "...and read back as this device's, on"                   '[[16,true]]' "$(pu_dev key.after)"
+    is "...stored on the subscription record, as true"           '[true]' "$(pu_rec)"
 
     # ── ONE: a worker blocked on him, with nobody looking ──────────────────
     # THE PROBE ABOVE WAS A POLL. Its last request was a GET, which is exactly the signal
@@ -23384,6 +23394,9 @@ else
       --data "$(cat "$PU/sub-gone.json")" "$PUBASE/api/push/subscribe"
     is "the daemon holds two endpoints now"    "2" \
        "$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log((c.clients[0].push||[]).length)' "$PU/serve.json")"
+    # ...the second one subscribed without saying: a browser that replaced its endpoint (an OS
+    # update) keeps the device's answer rather than quietly turning workers off again.
+    is "...and a new endpoint on the same client keeps its workers switch" '[true,true]' "$(pu_rec)"
     : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 6
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
@@ -23486,7 +23499,30 @@ else
     rm -f "$PU/serve-peers.json"
     printf '{"idle":9999,"locked":false}' > "$PU/atmac.json"
 
+    # ── SIX-C: the same device turns workers OFF ──────────────────────────────
+    # A worker's need-you then sends nothing, and the master's answer two seconds later still
+    # arrives: the tick that had nothing for this device spent none of its window (the debounce is
+    # 4s here). The rest of the filter is the table in "push: a device that said no to workers".
+    curl -s -o /dev/null -m2 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+      --data "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));j.workers=false;console.log(JSON.stringify(j))' "$PU/sub-ok.json")" "$PUBASE/api/push/subscribe"
+    is "workers off is stored on the record (no field: off is the absence)" '["none"]' "$(pu_rec)"
+    : > "$PU/ok.jsonl"; sleep 6
+    pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
+    pu_status "$PU/home/.claude/fleet" m0 cf-demo master working
+    sleep 2
+    pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
+    sleep 2
+    is "OFF: a worker's need-you sends nothing to that device"   "0" "$(pu_lines "$PU/ok.jsonl")"
+    pu_status "$PU/home/.claude/fleet" m0 cf-demo master ready
+    if pu_wait "$PU/ok.jsonl" 1; then
+      is "OFF: the master's answer right after still arrives, and alone" '{"v":1,"kind":"answer","n":1,"at":AT,"sessions":[{"project":"demo","session":"master","kind":"answer"}]}' \
+         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/')"
+    else
+      bad "OFF: the master's answer right after still arrives, and alone" "1 push naming demo/master" "$(pu_lines "$PU/ok.jsonl") — daemon log: $(tr '\n' ' ' < "$PU/serve.log" | tail -c 200)"
+    fi
+
     # ── SEVEN: --test proves the whole path from the Mac ───────────────────
+    # ...with this device's workers switch OFF since SIX-C: the test is not about a worker.
     : > "$PU/ok.jsonl"
     is "push --test posts a real one"          "1" "$(pu push --test 2>&1 | grep -c 'accepted; the phone should buzz' || true)"
     is "...and it arrives decryptable"         "push-test" "$(pu_wait "$PU/ok.jsonl" 1 && pu_field "$PU/ok.jsonl" payload.sessions.0.session)"
@@ -26342,6 +26378,30 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$PH"
 else
   skip "push hold" "node missing"
+fi
+
+# ── "notify me about workers too": one switch per device, off unless turned on ──
+# THE FILTER AS A TABLE (test/helpers/push-workers-check.mjs), through fleet-serve's own exports
+# and a real fleet dir holding the .parent tags: which events are about a worker, what an OFF, ON
+# and never-set device each get, two devices in one burst with a window each, and the device id
+# the phone finds its own row by, asked of the client's code and the daemon's. The live half (a
+# real daemon, a fake push service, the subscribe route) is in "push tells a phone" above. Watched
+# red with the filter taken out of deviceSends, with `workers` read as truthy, with no field read as
+# on, with the sub-lead tags ignored, with the ghosts' sessions counted as workers, with one shared
+# debounce stamp, and with the daemon hashing a device id differently from the phone.
+group "push: a device that said no to workers hears its leads, ghosts and secrets, and no worker"
+if command -v node >/dev/null 2>&1; then
+  PW="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/push-workers-check.mjs" > "$PW/out" 2> "$PW/err"
+  is "push-workers-check ran"         "0" "$?"
+  is "...without complaining"         ""  "$(head -2 "$PW/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$PW/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PW/out"
+  rm -rf "${PW:?}"
+else
+  skip "push workers switch" "node missing"
 fi
 
 # ── an expired wake reaches the phone ────────────────────────────────────────
@@ -39261,6 +39321,29 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$CSS_"
 else
   skip "connected apps: Settings in a browser" "node missing"
+fi
+
+group "notifications: the workers switch in Settings, in a real browser"
+if command -v node >/dev/null 2>&1; then
+  # Settings → Notifications' "Notify me about workers too", on the fixture device
+  # (gf.fixture.push): there only while this device's notifications are on, off for a device that
+  # never answered, flipped by a tap that moves nothing (the same rows, height, place and scroll),
+  # kept for the next visit, absent for someone who chose only their ghosts, and in Spanish. Watched
+  # red on a rebuilt client with the row drawn whatever the first switch reads, with a line that
+  # comes in under it when it flips, with the ghosts-only hide taken out, and with the row reading
+  # the first switch's answer instead of its own. The daemon's half is "push: a device that said no
+  # to workers" above.
+  PWU="$(mktemp -d "$TEST_RUNS.$$.push-workers-ui.XXXXXX")"
+  node "$ROOT/test/helpers/push-workers-ui-check.mjs" > "$PWU/rows" 2> "$PWU/err"
+  is "push workers ui: harness completed" "0" "$?"
+  is "push workers ui: no harness errors" "" "$(cat "$PWU/err")"
+  is "push workers ui: assertions ran" "yes" "$([ -s "$PWU/rows" ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$PWU/rows"
+  rm -rf "$PWU"
+else
+  skip "notifications: the workers switch in Settings" "node missing"
 fi
 
 group "connected apps: authorize and token"

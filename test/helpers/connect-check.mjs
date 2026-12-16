@@ -206,6 +206,11 @@ try {
        [none.status, none.json?.error?.code, none.json?.error?.retryable, typeof none.json?.error?.message]);
     is('a passkey session is not an app token', [401, 'auth_revoked'], err(await agentOf(h.base, phone.token)));
     is('an app token is not a passkey session', 401, (await request(h.base, 'GET', '/api/projects', bearer(tokA))).status);
+    // ...so it can neither read which devices want pushes about workers nor turn that on for one
+    // (fleet-serve deviceSends): the switch is the owner's, on the owner's own device.
+    is('an app token cannot read the devices\' workers switch', 401, (await request(h.base, 'GET', '/api/push/key', bearer(tokA))).status);
+    is('...nor set it', 401, (await request(h.base, 'POST', '/api/push/subscribe',
+       { body: { endpoint: 'https://push.example/app', keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) }, workers: true }, ...bearer(tokA) })).status);
     is('an unsigned on-behalf header beside a good token is refused', 403, (await agentOf(h.base, tokA, { 'x-fleet-on-behalf': 'phone' })).status);
     // Until connect-turns' handlers land a turn route is 501; once they do it is theirs. The bearer
     // is checked first either way, so no route is ever reached without one.

@@ -83,20 +83,32 @@ function Toggle({ label, hint, on, busy, onChange }) {
 
 // One adapter section that has a state to read and a switch to flip: push notifications, the
 // terminal. `state()` answers { on, ready, why }; `set(on)` flips it and may ask for a passkey.
-function SwitchSection({ title, part, label, icon }) {
+//   `sub` is a second switch that means something only while the first is on (push's "notify me
+// about workers too"): { label, key, set }, its state read as `st[key]` in the same answer, so the
+// two are drawn together. It is a row under the first, there while the first reads on, the way
+// iOS Settings shows a notification's options only while notifications are allowed; flipping it
+// adds and removes nothing.
+function SwitchSection({ title, part, label, icon, sub }) {
   const [st, setSt] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [subWant, setSubWant] = useState(null);
+  const [subBusy, setSubBusy] = useState(false);
   // THE SWITCH MOVES WHEN IT IS TAPPED. It used to be drawn from the server's answer alone, so a
   // tap put the knob over, the redraw for `busy` put it back, and the answer put it over again: a
   // flick and a wait where the person expected one slide. It shows what was asked until the state
   // is read back, which puts it right if the change did not take.
   const [want, setWant] = useState(null);
-  const load = () => part.state().then(setSt, (e) => setSt({ ready: false, why: e.message })).finally(() => setWant(null));
+  const load = () => part.state().then(setSt, (e) => setSt({ ready: false, why: e.message })).finally(() => { setWant(null); setSubWant(null); });
   useEffect(() => { load(); }, []);
   const flip = async (on) => {
     setBusy(true); setWant(on);
     try { await part.set(on); } catch (e) { toast(e.message, 'bad'); }
     setBusy(false); load();
+  };
+  const flipSub = async (on) => {
+    setSubBusy(true); setSubWant(on);
+    try { await sub.set(on); } catch (e) { toast(e.message, 'bad'); }
+    setSubBusy(false); load();
   };
   // A switch, or a line saying why there is none: two heights, and which one is this server's
   // is known from the last time the page was open (skeleton.jsx useRoom).
@@ -104,10 +116,13 @@ function SwitchSection({ title, part, label, icon }) {
   return (
     <section class="panel">
       <h2><Icon name={icon} /> {title}</h2>
-      <div ref={room.ref} style={room.style}>
+      <div class="stack-room" ref={room.ref} style={room.style}>
       {st == null ? <Skeleton shape="toggle" n={1} />
         : st.ready === false ? <p class="muted">{st.why}</p>
-        : <Toggle label={label} hint={st.why} on={want ?? st.on} busy={busy} onChange={flip} />}
+        : <>
+            <Toggle label={label} hint={st.why} on={want ?? st.on} busy={busy} onChange={flip} />
+            {sub && st.on ? <Toggle label={sub.label} on={subWant ?? !!st[sub.key]} busy={busy || subBusy} onChange={flipSub} /> : null}
+          </>}
       </div>
     </section>
   );
@@ -323,7 +338,9 @@ export function Settings() {
           {people()}
           {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
           {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
-          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} /> : null}
+          {/* Workers are a Ghostfleet thing: someone who chose only their ghosts has none to be told about. */}
+          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push}
+                                   sub={only || !s.push.setWorkers ? null : { label: t('settings.pushWorkers'), key: 'workers', set: s.push.setWorkers }} /> : null}
           {/* The update notice sits where the computer's state is shown, which Simple mode has no
               panel for: there it is a panel of its own, drawn only while there is an update to offer. */}
           {only && s.update ? <UpdateNotice part={s.update} panel /> : null}
