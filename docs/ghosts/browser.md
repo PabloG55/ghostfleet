@@ -127,12 +127,13 @@ answer is a no.
   url,              // the page it is on, or where open goes
   origin,           // the origin of the frame the element is in (or of url, for open)
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
-            password: bool, otp: bool, secret: bool },   // what the tool read at the ref, never what the ghost said
+            password: bool, otp: bool, secret: bool, editable: bool },   // what the tool read at the ref, never what the ghost said
   text?,            // typed text; never into a password, otp or secret field
   length?,          // how many characters were typed (always sent with type)
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
-  signin?, replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
-→ { verdict: 'allow'|'hold'|'deny', reason?, text? }
+  signin?, filled?,  // a press on the form a sign-in's password was just set into: its id, and true
+  replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
+→ { verdict: 'allow'|'hold'|'deny', reason?, text?, ports: [n…] }
 ```
 
 After a press (`click`, `key`), the same body with `did: { effect, url?, refused? }` is one more
@@ -142,8 +143,9 @@ that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, 
 path with no query). An `open` that is refused, by its own address or by a redirect, is reported
 the same way with `effect: 'refused'`. That row allows nothing.
 
-The answer may carry `ports: [n…]`, the ports the server answers on. Each one is one of the fleet's
-from then on, which no page of this browser may reach (§1). While the owner has the
+Every answer carries `ports: [n…]`: every port the server listens on, read from each of its
+listeners (the configured one and the localhost one), with the default 8787 beside them. Each one
+is one of the fleet's from then on, which no page of this browser may reach (§1). While the owner has the
 browser (§5) a tool asks nothing: it answers that, and does nothing.
 
 `lib/ghost-guard.mjs` `browserDecide(req, guard)` decides. It uses the same four switches, the
@@ -164,7 +166,11 @@ owner's rules and Always:
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
 - **Signing in is not held.** A submit of a form whose password field `password` just filled, for
-  a sign-in of that same origin, is `signin`: allowed and audited.
+  a sign-in of that same origin, is `signin`: allowed and audited. The tool says so (`signin`,
+  `filled: true`), having checked in the page that the press is on that field's own form; the
+  server believes it only when it gave that sign-in's password for that origin in the last five
+  minutes, and only when the form posts back to that same origin. An owner's rule that matches the
+  press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen.
@@ -181,7 +187,10 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   → fleet-serve resolveFill()                    lib/ghost-signins.mjs
   → POST /api/ghosts/browser-secret response     loopback only, same uid, never paired, never logged
   → mcp/ghost-browser.mjs                        holds it for one call
-  → CDP Input.insertText into the ref            the field is marked as secret for masking
+  → set in the field itself (SET_FN)             in the tool's own world of the field's frame, the
+                                                 frame's origin checked in the same call; input and
+                                                 change fired; no focus, no keystrokes; the field
+                                                 is marked as secret for masking
   → tool result: "filled"
 ```
 
@@ -206,8 +215,12 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
     address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
+- **No keystroke carries a secret.** Typing needs the focus, and a page can move the focus between
+  the moment the tool checks it and the keys (to a frame of another site, which would get every one
+  of them). A value set on an element goes to that element or nowhere, so the fill sets it, with the
+  browser's own setter, in the tool's isolated world where no page script reaches.
 - **A field a secret went into is kept out of the page's saved state**: the tool sets
-  `autocomplete=off` on it before typing. Without that, the browser saves what a form's fields hold
+  `autocomplete=off` on it in the same call that sets the value. Without that, the browser saves what a form's fields hold
   with each history entry, and `Default/Sessions` was measured holding the username and the code.
 - **The leak test** (`test/helpers/ghost-browser-leak.mjs`; the browser's own suite group, in
   `test/helpers/ghost-browser-check.mjs`, already holds the tool's half: no value in a result, the

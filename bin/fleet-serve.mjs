@@ -1599,6 +1599,11 @@ async function readBody(req, cap = 1024 * 1024, { raw = false } = {}) {
 }
 
 let listening = null;
+// EVERY PORT THIS SERVER LISTENS ON, read from each listener once it is up (listensOn). A
+// ghost's browser is told them all (lib/ghosts.mjs browserCheck): a page that can reach one is the
+// ghost asking this server for what only the owner may, from inside a browser that holds no key.
+const heardOn = new Set();
+const listensOn = (srv) => { const a = srv && srv.address && srv.address(); if (a && typeof a === 'object' && a.port) heardOn.add(a.port); return srv; };
 const localClient = { id: '@localhost', local: true };
 function localTrustOn() {
   try { return fs.readFileSync(LOCAL_TRUST, 'utf8').trim() === 'on'; } catch (e) { return e.code === 'ENOENT'; }
@@ -5628,6 +5633,9 @@ const GHOST_SETTING = {
   // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
   sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
   'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',
+  // Whether a ghost has a browser of its own, and what it may press there, are its machine's; only
+  // the owner's hands on it (browser-show, browser-hide, the answer to its ask) cross.
+  browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -5639,7 +5647,7 @@ function ghostDeps(req, c, ip, caller) {
     origin: connect.baseUrl((c.origins || [])[0]),
     // The ports this server answers on: a ghost's request to one of them is the ghost answering
     // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
-    ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
+    ports: [...new Set([...heardOn, req.socket.localPort, listening?.port, c.port || 8787].filter(Boolean))],
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
     send: async (t, slug, prompt, more = {}) => {
@@ -6347,6 +6355,7 @@ async function listenLocal(addrs, port, c, tune, { quiet = false } = {}) {
     srv.once('error', resolve);
     srv.listen(port, LOCAL_BIND, () => resolve(null));
   });
+  if (!err) listensOn(srv);
   if (err) {
     localErr = err.code || err.message;
     if (!quiet) log(`  localhost: NOT listening on ${LOCAL_BIND}:${port} (${localErr}) — the other listener is unaffected; retrying quietly, and saying so only when it comes up`);
@@ -6453,7 +6462,7 @@ async function serve(argv) {
       srv.once('error', resolve);
       srv.listen(port, bind, () => resolve(null));
     });
-    if (!err) { server = srv; return null; }
+    if (!err) { server = listensOn(srv); return null; }
     return err.code === 'EADDRNOTAVAIL' ? `${bind} is not an address on this machine right now`
          : err.code === 'EADDRINUSE' ? `port ${port} is already in use on ${bind} — another fleet-serve?`
          : `listen failed: ${err.message}`;
