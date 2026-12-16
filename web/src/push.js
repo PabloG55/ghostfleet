@@ -127,14 +127,40 @@ export async function disable() {
   try { if (sub) await sub.unsubscribe(); } catch {}
   try { localStorage.removeItem('gf.push.endpoint'); } catch {}
 }
+// This device's name in /api/push/key's `devices`: the first 16 characters of its endpoint's
+// SHA-256, base64url, as fleet-serve's pushDeviceId makes it. The endpoint itself never goes
+// in a URL.
+export async function deviceId(endpoint) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(endpoint))));
+  return btoa(String.fromCharCode(...d)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 16);
+}
+
 // On means on HERE (a subscription) and known THERE (the daemon has it).
+//   `workers` is this device's "notify me about workers too" (fleet-serve deviceSends), read in
+// the same request so both switches are drawn at once. Off unless the server says this device
+// turned it on, which is what a subscription made before the switch existed reads as there.
 export async function state(tr) {
   const why = blockedReason(tr);
   if (why) return { ready: false, why };
   const sub = await current();
-  let known = false;
-  try { known = !!(sub && (await api.pushKey())?.subscribed); } catch {}
-  return { ready: true, on: !!sub && known, why: sub && !known ? tr('push.unknownThere') : '' };
+  let known = false, workers = false;
+  try {
+    const k = sub ? await api.pushKey() : null;
+    known = !!k?.subscribed;
+    if (known && Array.isArray(k.devices)) {
+      const id = await deviceId(sub.endpoint);
+      workers = k.devices.some(d => d.id === id && d.workers === true);
+    }
+  } catch {}
+  return { ready: true, on: !!sub && known, workers, why: sub && !known ? tr('push.unknownThere') : '' };
+}
+// The workers switch: the same subscribe call, saying it. Only for a device that is subscribed;
+// the server keeps the answer on this endpoint's record.
+export async function setWorkers(on) {
+  const sub = await current();
+  if (!sub) throw new Error('notifications are off on this device');
+  const j = sub.toJSON ? sub.toJSON() : sub;
+  await api.pushSubscribe({ endpoint: j.endpoint, keys: j.keys, workers: !!on });
 }
 
 // A subscription's endpoint can be REPLACED by the browser without asking (an OS update, a

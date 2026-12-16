@@ -223,9 +223,25 @@ const LS = {
   // unset). Absent, the fixture's machine cannot hear (fixtures/jarvis.json), as before.
   hear: 'gf.fixture.hear',
   hearDelay: 'gf.fixture.hearDelay',
+  // The fixture's device as one that has notifications, so Settings → Notifications can be looked
+  // at without a push service: a JSON {on, workers}, and each switch flipped here is written back.
+  // Absent, demo data has no push at all and the section says so, as before.
+  push: 'gf.fixture.push',
 };
 const fixtureHears = () => { try { return localStorage.getItem(LS.hear); } catch { return null; } };
 export const fixtureHearing = () => mode() !== 'server' && fixtureHears() != null;
+const fixturePushRead = () => { try { const j = JSON.parse(localStorage.getItem(LS.push) || 'null'); return j && typeof j === 'object' ? j : null; } catch { return null; } };
+export const fixturePush = () => mode() !== 'server' && !!fixturePushRead();
+export async function fixturePushState() {
+  const j = fixturePushRead() || {};
+  return { ready: true, on: j.on === true, workers: j.on === true && j.workers === true, why: '' };
+}
+export async function fixturePushSet(change) {
+  await new Promise((r) => setTimeout(r, 240));       // a round trip, so the switch is seen to wait for it
+  const j = { ...(fixturePushRead() || {}), ...change };
+  try { localStorage.setItem(LS.push, JSON.stringify(j)); } catch {}
+  record('push_subscribe', change, 'ok (fixture — recorded, not executed)');
+}
 
 // Verbs that take a second passkey assertion at the moment of action (§7).
 export const DESTRUCTIVE = new Set(['fleet_spawn', 'fleet_stop', 'fleet_rename']);

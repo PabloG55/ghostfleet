@@ -48,7 +48,7 @@ import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
 import { current as currentModel } from '../lib/session-model.mjs';
 import { redactCallback } from '../lib/secret-shape.mjs';
-import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
+import { fleetDirs as scanDirs, scanStatus, masterRecords, parentsFor, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
@@ -1930,7 +1930,7 @@ function scanFleet() { return scanStatus(fleetDirs()); }
 
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
 const lastRead = new Map();       // client id -> when it last polled anything
-let pushLastSent = 0;
+const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
 // answer for me" and "is blocked on me".
@@ -1980,6 +1980,61 @@ export function pushEvents(rows) {
   }
   for (const k of [...pushState.keys()]) if (!seen.has(k)) pushState.delete(k);
   return events;
+}
+
+// ── "NOTIFY ME ABOUT WORKERS TOO": ONE SWITCH PER DEVICE, OFF UNLESS IT WAS TURNED ON ─────
+// Every session in the fleet used to reach every device: a worker ending a turn, or stopping on a
+// permission prompt that its lead approves anyway, buzzed the phone like a lead's answer did. So a
+// device says whether it wants those, as `workers: true` on its subscription record (beside its
+// endpoint and keys, cl.push in serve.json), and ONLY true is on: a record written before the
+// switch existed has no field and gets no worker pushes, on purpose. What a device that said no
+// still gets is everything that is not a worker's turn or block:
+//   - a LEAD's answer and need-you: the master, and a sub-lead, which is any session a
+//     <sock>.<child>.parent tag names. The same two signals the fleet uses everywhere else: the
+//     grid's isLead() for the master and its nestRows() for a sub-lead, hooks/fleet-event.sh
+//     _recall_lead for both. A wake that could not reach a lead still buzzes, as that lead's
+//     `undelivered` event: it names the lead, not the worker that sent it;
+//   - a ghost (any session of the ghosts project, its holds, crashes and sign-ins);
+//   - a secret, a login, an account notice and a master's waiting item.
+// `worker(sock, slot)` is the one question asked of the fleet, so the rule above is testable as a
+// table with no fleet dir behind it.
+export function isWorkerEvent(ev, worker) {
+  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
+  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;   // account, waiting
+  return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
+}
+// The fleet's answer to "is this session a worker", for one tick. `parents(sock)` is the set of
+// sub-leads on that socket (every name a .parent tag holds, in any profile's fleet dir), read
+// lazily and once per socket: a tick that sends nothing about a worker reads no directory.
+export function fleetWorker({ ghostSock = '', parents }) {
+  const seen = new Map();
+  return (sock, slot) => {
+    if (slot === 'master') return false;
+    if (ghostSock && sock === ghostSock) return false;
+    if (!seen.has(sock)) seen.set(sock, parents(sock));
+    return !seen.get(sock).has(slot);
+  };
+}
+export const workersOn = (sub) => sub.workers === true;
+// A device's name on the wire: the first 16 characters of its endpoint's SHA-256, base64url.
+// web/src/push.js computes the same from the endpoint it holds (deviceId there).
+export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(String(endpoint)).digest('base64url').slice(0, 16);
+// WHAT EACH DEVICE IS SENT THIS TICK, AND WHO WAITS. Filtered per subscription BEFORE anything is
+// sent, never in the service worker: iOS can revoke a subscription whose worker takes a push and
+// shows nothing (the quiet_after_poll check in pushTick says the same of suppression).
+//   THE BURST DEBOUNCE IS ONE PER BURST PER DEVICE. A device's window starts when IT was sent
+// something, so a device whose list was empty has spent nothing: with one device that wants
+// workers and one that does not, a worker finishing buzzes the first, and a lead answering five
+// seconds later still reaches the second. One shared stamp would have let the first device's
+// worker push swallow the second device's lead.
+//   Returns `due` (each {s, events} to send now) and `waiting`: true when some device had
+// something and every such device is inside its own window, which is the case the old single
+// window handled by holding a release and the secrets for the next tick (pushTick keeps that).
+export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
+  const lists = subs.map(s => ({ s, events: workersOn(s) ? events : events.filter(e => !isWorkerEvent(e, worker)) }))
+                    .filter(x => x.events.length);
+  const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
+  return { due, waiting: lists.length > 0 && !due.length };
 }
 
 // ── A WAKE THAT NEVER LANDED IS A NEED-YOU FOR THE LEAD ─────────────────────
@@ -2535,7 +2590,8 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushLastSent.clear(); pushHeld = []; return; }
+  for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
@@ -2570,16 +2626,25 @@ async function pushTick() {
   // stamp is NOT moved when nothing was sent, so the next event is not also swallowed.
   // A RELEASE inside the window waits it out rather than being swallowed: it was held for
   // him, not merely late, and the next tick sends it.
-  if (now() - pushLastSent < (c.push.debounce ?? 30)) {
+  //   THE WINDOW IS EACH DEVICE'S OWN, and so is the list (deviceSends): a device that turned
+  // workers off is sent only what is not about a worker, and a device whose list is empty is
+  // sent nothing and has spent no window. The release and the secrets wait only when every
+  // device with something to receive is inside its window; while another device can take them
+  // now they go to that one, so a hold never ends up sent twice to the device that got it.
+  // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
+  const filtering = subs.some(s => !workersOn(s));
+  let ghostSock = '';
+  if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
+  const worker = fleetWorker({ ghostSock, parents: (sock) => new Set(fleetDirs().flatMap(d => [...parentsFor(d, sock).values()])) });
+  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
+  if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
     else pushHeld = events.filter(e => e.secret).map(ev => ({ ev, at: now() }));
     return;
   }
   const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
-  const payload = pushPayload(events, detail);
-  const body = Buffer.from(JSON.stringify(payload));
   let sent = 0;
-  for (const s of subs) {
+  for (const { s, events: mine } of plan.due) {
     // SUPPRESSION HAPPENS HERE, BEFORE SENDING, and it can happen nowhere else: iOS may
     // revoke a subscription whose worker takes a push and shows no notification, so
     // "decide not to bother him" inside the worker costs the subscription. If he polled
@@ -2587,8 +2652,9 @@ async function pushTick() {
     // on his screen.
     const seen = lastRead.get(s.client) || 0;
     if (now() - seen < (c.push.quiet_after_poll ?? 30)) continue;
+    const payload = pushPayload(mine, detail);
     let st;
-    try { st = await pushPost(s, encryptPush(s, body)); }
+    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
     catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
     if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
     if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
@@ -2598,12 +2664,12 @@ async function pushTick() {
       // the silent path, not the loud one. It names the kind and the count, never the
       // session: a log file is a surface too.
       log(`push: -> ${s.client} kind=${payload.kind} n=${payload.n}`);
+      pushLastSent.set(s.endpoint, now());
       sent++; continue;
     }
     log(`push: ${s.client} refused with HTTP ${st}`);
   }
-  if (sent) pushLastSent = now();
-  else pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
+  if (!sent) pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
 }
 
 // ── automations (lib/automations.mjs) ──────────────────────────────────────────
@@ -5090,9 +5156,14 @@ async function api(req, res, url, ip) {
   // subscribe receives fleet state, so subscribing is exactly as hard as reading it.
   if (p === '/api/push/key' && req.method === 'GET') {
     const v = ensureVapid();
-    const mine = (req.client.push || []).map(x => x.endpoint);
+    const recs = (req.client.push || []).filter(x => x && x.endpoint), mine = recs.map(x => x.endpoint);
+    // EACH DEVICE'S WORKERS SWITCH, keyed by pushDeviceId: a page knows its own endpoint and
+    // hashes it the same way, so it finds its own row without the endpoint (half of the
+    // credential) ever travelling in a URL, and a truncated endpoint is no key: every
+    // subscription one push service hands out can share its first 48 characters.
     return send(res, 200, { ok: true, key: v.public, detail: c.push.detail === 'anonymous' ? 'anonymous' : 'named',
-                            subscribed: mine.length, endpoints: mine.map(e => e.slice(0, 48) + (e.length > 48 ? '…' : '')) });
+                            subscribed: mine.length, endpoints: mine.map(e => e.slice(0, 48) + (e.length > 48 ? '…' : '')),
+                            devices: recs.map(x => ({ id: pushDeviceId(x.endpoint), workers: workersOn(x) })) });
   }
 
   if (p === '/api/push/subscribe' && req.method === 'POST') {
@@ -5102,19 +5173,28 @@ async function api(req, res, url, ip) {
     const cc = loadConfig();
     const cl = cc.clients.find(x => x.id === req.client.id);
     if (!cl) return send(res, 401, { ok: false, text: 'that client is gone' });
+    // THE WORKERS SWITCH (deviceSends) rides on this call. Sent as a boolean, it is the device's
+    // answer. Left out, which is what turning push on and every resync send, the device keeps
+    // what it had: this endpoint's own record, or for an endpoint the browser replaced, the
+    // newest record this client holds, so an OS update that rotates a subscription does not
+    // quietly turn the device's workers back off. Absent everywhere is off.
+    if (body.workers !== undefined && typeof body.workers !== 'boolean') return send(res, 400, { ok: false, text: 'workers must be true or false' });
+    const had = (cl.push || []).find(x => x.endpoint === ep) || (cl.push || []).slice(-1)[0];
+    const workers = typeof body.workers === 'boolean' ? body.workers : !!(had && workersOn(had));
+    const changed = !had || workersOn(had) !== workers;
     cl.push = (cl.push || []).filter(x => x.endpoint !== ep);
-    cl.push.push({ endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth), at: now() });
+    cl.push.push({ endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth), at: now(), ...(workers ? { workers: true } : {}) });
     // Newest wins. A phone that reinstalls the PWA gets a new endpoint every time and the
     // old ones are already dead; keeping them would mean every tick posts into nothing.
     if (cl.push.length > (cc.push.max_per_client || 4)) cl.push = cl.push.slice(-(cc.push.max_per_client || 4));
     saveConfig(cc);
-    log(`push: ${req.client.id} subscribed (${cl.push.length} endpoint${cl.push.length === 1 ? '' : 's'})`);
+    log(`push: ${req.client.id} subscribed (${cl.push.length} endpoint${cl.push.length === 1 ? '' : 's'}, workers ${workers ? 'on' : 'off'})`);
     // AUDITED, like a mutation, because that is what it is: after this call a device
     // receives fleet state without asking again. The log exists to answer "when did this
     // start", and a subscription taken out by a stolen token is exactly the question.
     // The HOST, not the endpoint — the full URL is the credential half of a subscription.
-    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: new URL(ep).host, result: 'ran', output: `${cl.push.length} endpoint(s), detail=${cc.push.detail}` }); } catch {}
-    return send(res, 201, { ok: true, subscribed: cl.push.length, detail: cc.push.detail });
+    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: new URL(ep).host, result: 'ran', output: `${cl.push.length} endpoint(s), detail=${cc.push.detail}, workers=${workers ? 'on' : 'off'}${changed ? '' : ' (unchanged)'}` }); } catch {}
+    return send(res, 201, { ok: true, subscribed: cl.push.length, detail: cc.push.detail, id: pushDeviceId(ep), workers });
   }
 
   if (p === '/api/push/unsubscribe' && req.method === 'POST') {
@@ -7091,7 +7171,7 @@ async function main() {
       console.log(`now        ${kb.why ? (kb.here ? `at ${kb.place}` : 'away') + kb.why : 'no reading — nothing would be held'}`);
     }
     console.log(`scan       every ${c.push.scan}s, over ${fleetDirs().length} fleet dir(s): ${fleetDirs().join(' ') || '(none — no projects registered)'}`);
-    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${new URL(x.endpoint).host}`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
+    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${new URL(x.endpoint).host} (workers ${workersOn(x) ? 'on' : 'off'})`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
     if (!argv.includes('--test')) return;
     if (!subs.length) { console.error('fleet-serve: nothing to test — no subscriptions'); process.exitCode = 1; return; }
     // The same payload builder and the same encryption the watcher uses, so a test that

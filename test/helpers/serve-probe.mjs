@@ -136,6 +136,15 @@ if (phase === 'push') {
   // ...and with no token at all, which is the control that matters: a subscription
   // receives fleet state, so it must be exactly as hard to take out as a read.
   row('subscribe.noToken', await request(base, 'POST', '/api/push/subscribe', { body: sub }));
+  // "NOTIFY ME ABOUT WORKERS TOO" (fleet-serve deviceSends): off for a subscription that never
+  // said, a boolean or nothing, and kept by a subscribe that does not say (push.js sync, enable).
+  // Turned ON here, and left on: every case the shell runs after this is a device that asked for
+  // workers, which is the push this daemon sent before the switch existed.
+  row('key.default', await a.api(base, 'GET', '/api/push/key'));
+  row('subscribe.workersBad', await a.api(base, 'POST', '/api/push/subscribe', { ...sub, workers: 'yes' }));
+  row('subscribe.workersOn', await a.api(base, 'POST', '/api/push/subscribe', { ...sub, workers: true }));
+  row('subscribe.workersKept', await a.api(base, 'POST', '/api/push/subscribe', sub));
+  row('subscribe.workersNoToken', await request(base, 'POST', '/api/push/subscribe', { body: { ...sub, workers: false } }));
   row('key.after', await a.api(base, 'GET', '/api/push/key'));
 }
 
