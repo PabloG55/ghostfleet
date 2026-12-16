@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -295,6 +295,45 @@ function checker(hands = () => ({ verdict: 'hold', reason: 'HELD: hands. Ask the
 }
 const words = (r) => (r.content || []).map(c => c.text || '').join(' ');
 const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3));
+{
+  // SOMEONE AT THE SCREEN, on a Mac, is whoever owns its console (macSignedIn), whatever its helper
+  // says: every Mac helper made so far answers interactive: false, from a key it misspells. The
+  // console is a stand-in here, owned by `uid`; the helper's own user is 501.
+  let asked = 0;
+  const consoleOf = (uid) => () => { asked++; return macSignedIn({ stat: (f) => (f === '/dev/console' ? { uid } : null), uid: 501 }); };
+  const onMac = (interactive) => scripted({ hello: () => ({ ok: true, platform: 'mac', interactive }), windows: () => ({ ok: true, windows: [{ title: 'Ledger', process: 'acme-web', handle: 3 }], foreground: 3 }) });
+  const NOBODY = 'nobody is signed in at this computer\'s screen, so there is nothing to see or press';
+  {
+    const h = onMac(false), s = new Screen({ helper: h, check: checker().check, signedIn: consoleOf(501) });
+    const r = await s.call('windows');
+    is('a Mac whose console is this user\'s is ready, though its helper says nobody is signed in: the windows are listed',
+       [false, true, true, ['hello', 'state', 'watch:background', 'windows']], [r.isError === true, /"Ledger" \(acme-web\)/.test(words(r)), s.mac, h.sent]);
+    s.close();
+  }
+  {
+    const h = onMac(true), s = new Screen({ helper: h, check: checker().check, signedIn: consoleOf(0) });
+    const r = await s.call('windows');
+    is('a Mac at its login window (the console is root\'s) has nobody signed in, even if its helper says otherwise, and nothing is asked of it past hello',
+       [true, NOBODY, ['hello']], [r.isError === true, words(r), h.sent]);
+    s.close();
+  }
+  {
+    const h = onMac(true), s = new Screen({ helper: h, check: checker().check, signedIn: consoleOf(502) });
+    const r = await s.call('windows');
+    is('a Mac switched to another user (the console is theirs) has nobody signed in for this one, and a console that cannot be read is nobody either',
+       [true, NOBODY, ['hello'], false], [r.isError === true, words(r), h.sent, macSignedIn({ stat: () => { throw new Error('ENOENT'); }, uid: 501 })]);
+    s.close();
+  }
+  {
+    // Windows' helper answers for its own desktop, and the console is never asked.
+    asked = 0;
+    const no = scripted({ hello: () => ({ ok: true, interactive: false }) }), yes = scripted();
+    const s1 = new Screen({ helper: no, check: checker().check, signedIn: consoleOf(501) }), s2 = new Screen({ helper: yes, check: checker().check, signedIn: consoleOf(0) });
+    is('on Windows the helper still says whether someone is signed in, and a Mac\'s console is not asked', [NOBODY, null, false, 0],
+       [await s1.ready(), await s2.ready(), s2.mac, asked]);
+    s1.close(); s2.close();
+  }
+}
 {
   // THE ORDER: patterns before messages, `none` goes on, the first that works is the last tried.
   is('a click on an item of a list selects it and never Invokes it (that is a double click, which opens it)', [['select', 'mouse'], ['invoke', 'default', 'mouse']],
@@ -759,7 +798,10 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
 }
 if (isWsl()) na('off Windows, the tool says there is no screen', 'this is WSL, which has a Windows screen');
 else {
-  const m = mcp(['--dir', GD, '--serve', SERVE], { GHOSTFLEET_SCREEN_HELPER: '' });
+  // Never the Mac's own helper app: on a Mac where its owner has made it, this tool would start that
+  // real app, and its first call shows the person a banner on their screen. A folder with no app in
+  // it is a Mac that has not set it up, which is what this row asks about.
+  const m = mcp(['--dir', GD, '--serve', SERVE], { GHOSTFLEET_SCREEN_HELPER: '', GHOSTFLEET_SCREEN_APP: path.join(tmp, 'none', 'Ghostfleet Screen.app') });
   await m.rpc('initialize', {});
   const r = await m.call('look', {});
   is('off Windows, the tool says there is no screen', true, r.isError === true && /no screen to use|not set up on this Mac/.test(text(r)));
