@@ -59,10 +59,16 @@ for (const d of ['bin', 'mcp', 'lib', 'hooks']) fs.cpSync(path.join(SRC, d), pat
 fs.mkdirSync(path.join(RT, 'mods', 'ghostfleet'), { recursive: true });
 fs.cpSync(path.join(SRC, 'mods', 'ghostfleet', 'hooks'), path.join(RT, 'mods', 'ghostfleet', 'hooks'), { recursive: true });
 const W = (name, body) => fs.writeFileSync(path.join(RT, 'bin', name), body, { mode: 0o755 });
+// ONE APPEND PER COMMAND. A relay's wake runs this same stub DETACHED, so it can still be logging
+// when the next ask's runs: measured 6 ms apart, both right behind a Stop hook that had just
+// returned. Logged an argument at a time, the two shredded into one line —
+// `fleet-sendfleet-send [-s] [-s] [cf-billing-svc] [cf-toolbox] [lead] [--reply-to] ...` — so
+// `ask` found no ticket, and the row posted an empty one and read the laptop's 400 for "not a
+// reply ticket" as a refusal of a real answer. Built first and written once, a line lands whole.
 const stub = (act = '') => `#!/bin/sh
-printf '%s' "$(basename "$0")" >> "$MH_RAN"
-for a in "$@"; do printf ' [%s]' "$a" >> "$MH_RAN"; done
-printf '\\n' >> "$MH_RAN"
+rec="$(basename "$0")"
+for a in "$@"; do rec="$rec [$a]"; done
+printf '%s\\n' "$rec" >> "$MH_RAN"
 ${act}
 echo "STUB $(basename "$0") ok on $MH_HOST"
 `;
@@ -339,7 +345,9 @@ is('an answer longer than the cap is cut as a local one is: the same text', true
 is('...220 characters, none of them cut in half', '220 no', `${paired ? Array.from(paired[3]).length : 0} ${paired && paired[3].includes('�') ? 'yes' : 'no'}`);
 r = await (async () => { q = await ask(lapLead, 'toolbox@vm', 'one more'); return reply({ ticket: q.ticket, to: 'cf-acme-api/lead', text: 'Ω'.repeat(5000) }); })();
 const huge = await until(() => inbox(A, 'cf-acme-api').find(x => x[1] === 'toolbox@vm/w1' && x[3].startsWith('Ω')));
-is('...and a peer that sends more than the cap is cut on arrival too', '200 220', `${r.status} ${huge ? Array.from(huge[3]).length : 0}`);
+// A refusal says which: "400 0" alone read as the laptop refusing the body, not the row's own empty ticket.
+is('...and a peer that sends more than the cap is cut on arrival too', '200 220',
+   `${r.status}${r.status === 200 ? '' : ` (${r.json?.text || 'no text'}; ${q.ticket ? 'with the ask\'s ticket' : 'no ticket was read from the ask'})`} ${huge ? Array.from(huge[3]).length : 0}`);
 fs.rmSync(path.join(B.fleet, 'paired-reply', `${q.ticket}.json`), { force: true });
 
 // ── 7. the other direction: the vm asks the laptop ──────────────────────────────────────
