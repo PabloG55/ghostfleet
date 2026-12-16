@@ -64,9 +64,9 @@ fs.cpSync(path.join(SRC, 'mods', 'ghostfleet', 'hooks'), path.join(RT, 'mods', '
 // Every stub logs `<name> [arg]… {scope= root=}` into its host's file, then does what the real
 // command would do to the one thing a row looks at.
 const stub = (act = '') => `#!/bin/sh
-printf '%s' "$(basename "$0")" >> "$MH_RAN"
-for a in "$@"; do printf ' [%s]' "$a" >> "$MH_RAN"; done
-printf ' {scope=%s root=%s}\\n' "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" >> "$MH_RAN"
+rec="$(basename "$0")"
+for a in "$@"; do rec="$rec [$a]"; done
+printf '%s {scope=%s root=%s}\\n' "$rec" "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" >> "$MH_RAN"
 ${act}
 echo "STUB $(basename "$0") ok on $MH_HOST"
 `;

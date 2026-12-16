@@ -7998,9 +7998,9 @@ for c in fleet-project fleet-list fleet-send fleet-read fleet-spawn fleet-worktr
          fleet-inbox fleet-answer fleet-pause fleet-resume fleet-stop fleet-rename; do
   cat > "$AG/bin/$c" <<STUB
 #!/bin/sh
-printf '%s' "\$(basename "\$0")" >> "$AG/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$AG/ran"; done
-printf '\n' >> "$AG/ran"
+rec="\$(basename "\$0")"
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$AG/ran"
 echo "STUB ran"
 STUB
   chmod +x "$AG/bin/$c"
@@ -8928,7 +8928,7 @@ group "fleet_answer never passes --human-approved on its own"
 if command -v node >/dev/null 2>&1; then
   MA="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MA/mcp" "$MA/bin" "$MA/lib" "$MA/home"
   cp "$ROOT"/lib/*.mjs "$MA/lib/"; cp "$ROOT"/mcp/*.mjs "$MA/mcp/"
-  printf '#!/bin/sh\nprintf "%%s" fleet-answer >> "%s/ran"; for a in "$@"; do printf " [%%s]" "$a" >> "%s/ran"; done; printf "\\n" >> "%s/ran"\n' "$MA" "$MA" "$MA" > "$MA/bin/fleet-answer"
+  printf '#!/bin/sh\nrec=%s; for a in "$@"; do rec="$rec [$a]"; done; printf "%%s\\n" "$rec" >> "%s/ran"\n' 'fleet-answer' "$MA" > "$MA/bin/fleet-answer"
   chmod +x "$MA/bin/fleet-answer"; : > "$MA/ran"
   HOME="$MA/home" TMUX= CLAUDE_FLEET_SOCK=cfmaflag node --input-type=module -e "
     const m = await import('$MA/mcp/fleet-dispatch.mjs');
@@ -8956,7 +8956,7 @@ group "fleet_send marks the owner's words only for the phone's authenticated req
 if command -v node >/dev/null 2>&1; then
   MO="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MO/mcp" "$MO/bin" "$MO/lib" "$MO/home"
   cp "$ROOT"/lib/*.mjs "$MO/lib/"; cp "$ROOT"/mcp/*.mjs "$MO/mcp/"
-  printf '#!/bin/sh\nprintf "%%s" fleet-send >> "%s/ran"; for a in "$@"; do printf " [%%s]" "$a" >> "%s/ran"; done; printf "\\n" >> "%s/ran"\n' "$MO" "$MO" "$MO" > "$MO/bin/fleet-send"
+  printf '#!/bin/sh\nrec=%s; for a in "$@"; do rec="$rec [$a]"; done; printf "%%s\\n" "$rec" >> "%s/ran"\n' 'fleet-send' "$MO" > "$MO/bin/fleet-send"
   chmod +x "$MO/bin/fleet-send"; : > "$MO/ran"
   HOME="$MO/home" TMUX= CLAUDE_FLEET_SOCK=cfmoflag node --input-type=module -e "
     const m = await import('$MO/mcp/fleet-dispatch.mjs');
@@ -12043,6 +12043,43 @@ is "...and the sweep would see one"     "1" \
 # made it red: a sweep that cannot tell code from prose forbids explaining itself.
 is "...and not one in a comment"        "0" \
    "$(grep -cE '^[^#]*[|] *grep -q' <<< "$(printf '# a bad line: printf x %s grep -q y\n' "$BAR")" || true)"
+# ── 4a10b8. a command stub logs its call in ONE append ───────────────────────
+# A STUB THAT LOGS ONE ARGUMENT AT A TIME CAN SHRED. `printf name >> log; for a in "$@"; do
+# printf ' [%s]' "$a" >> log; done; printf '\n' >> log` is a dozen appends per call, and a
+# second stub running at the same moment writes between them. A relay's wake runs the
+# same stub detached, 6 ms from the next ask's, and the two landed as one line the reader
+# could not parse — a 400 in a row about something else. Build the record first and write
+# it once (`rec="$name"; for a in "$@"; do rec="$rec [$a]"; done; printf '%s\n' "$rec" >> log`),
+# and a line lands whole. Nothing here was known to race when this was written; the sweep
+# is so the next group that adds a detached second writer does not rediscover it.
+#
+# WHAT IS REFUSED is a loop over the arguments whose body appends a FRAGMENT to a file:
+# a printf with no newline in its format, redirected with `>>`, between `do` and `done`
+# on one line. A body that writes a whole line per argument (`printf '%s\n' "$l" >> f`)
+# interleaves by line and shreds nothing, so it is left alone. It reads the run.sh and
+# every helper, takes the `"\$@"` a heredoc stub escapes as well as the bare one, skips
+# comment lines, and prints file:line for each hit so a red names where.
+stub_frag_hits() { awk '
+  /^[ \t]*#/ { next }
+  { for (k = 1; k <= 2; k++) {
+      head = (k == 1) ? "in \"$@\"; do " : "in \"\\$@\"; do "
+      i = index($0, head); if (!i) continue
+      body = substr($0, i + length(head)); j = index(body, "; done"); if (j) body = substr(body, 1, j - 1)
+      if (index(body, ">>") && body !~ /\\n/) { print FILENAME ":" FNR; break } } }' "$@"; }
+group "no command stub logs its call an argument at a time"
+is "no loop over the arguments appends a fragment to a log" "" \
+   "$(stub_frag_hits "$ROOT/test/run.sh" "$ROOT"/test/helpers/*)"
+# ...and the sweep can SEE one, in each spelling the stubs use, or it is green by blindness.
+# The loop is assembled from pieces: written whole, this file would fail its own sweep.
+AT='$@'; BS='\'
+SF_BARE="$(printf 'for a in "%s"; do printf '"'"' [%%s]'"'"' "$a" >> "$L"; done\n' "$AT")"
+SF_ESC="$(printf 'for a in "%s%s"; do printf '"'"' [%%s]'"'"' "%s$a" >> "$L"; done\n' "$BS" "$AT" "$BS")"
+is "...a bare loop"                          "-:1" "$(stub_frag_hits - <<< "$SF_BARE")"
+is "...an escaped one (a heredoc stub)"      "-:1" "$(stub_frag_hits - <<< "$SF_ESC")"
+# ...and what must stay silent: the one-append shape, a loop that writes whole lines, a comment.
+is "...but not the one-append shape"         ""    "$(stub_frag_hits - <<< "$(printf 'for a in "%s"; do rec="$rec [$a]"; done\nprintf '"'"'%%s\\n'"'"' "$rec" >> "$L"\n' "$AT")")"
+is "...nor a loop that writes a whole line"  ""    "$(stub_frag_hits - <<< "$(printf 'for l in "%s"; do printf '"'"'%%s\\n'"'"' "$l" >> "$L"; done\n' "$AT")")"
+is "...nor one in a comment"                 ""    "$(stub_frag_hits - <<< "# $SF_BARE")"
 # ── the suite's own counters belong to the suite ─────────────────────────────
 # A GROUP THAT BORROWS A COUNTER'S NAME ERASES IT. One group kept its temp dir in `NA`, a
 # short name that read as "nested agents" and is also the n/a counter. From then on every
@@ -21649,9 +21686,9 @@ for c in fleet-list fleet-send fleet-spawn fleet-worktrees fleet-inbox fleet-ans
          fleet-pause fleet-resume fleet-rename fleet-project; do
   cat > "$SV/bin/$c" <<STUB
 #!/bin/sh
-printf '%s' "\$(basename "\$0")" >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf ' {scope=%s root=%s sock=%s}\n' "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" "\${CLAUDE_FLEET_SOCK:-}" >> "$SV/ran"
+rec="\$(basename "\$0")"
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s {scope=%s root=%s sock=%s}\n' "\$rec" "\${CLAUDE_FLEET_SCOPE:-}" "\${CLAUDE_FLEET_ROOT:-}" "\${CLAUDE_FLEET_SOCK:-}" >> "$SV/ran"
 echo "STUB \$(basename "\$0") ok"
 STUB
   chmod +x "$SV/bin/$c"
@@ -21661,9 +21698,9 @@ done
 # one that goes through.
 cat > "$SV/bin/fleet-stop" <<STUB
 #!/bin/sh
-printf 'fleet-stop' >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf '\n' >> "$SV/ran"
+rec='fleet-stop'
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$SV/ran"
 rec=0; frc=0
 for a in "\$@"; do case "\$a" in --reclaim) rec=1 ;; --force) frc=1 ;; esac; done
 echo "fleet-stop: killed session"
@@ -21673,9 +21710,9 @@ exit 0
 STUB
 cat > "$SV/bin/fleet-clean" <<STUB
 #!/bin/sh
-printf 'fleet-clean' >> "$SV/ran"
-for a in "\$@"; do printf ' [%s]' "\$a" >> "$SV/ran"; done
-printf '\n' >> "$SV/ran"
+rec='fleet-clean'
+for a in "\$@"; do rec="\$rec [\$a]"; done
+printf '%s\n' "\$rec" >> "$SV/ran"
 frc=0; for a in "\$@"; do case "\$a" in --force) frc=1 ;; esac; done
 if [ "\$frc" = 1 ]; then echo "  remove api-6 (feat/q) — FORCED past the gates, on request"
 else echo "  keep api-6 — unpushed local commits on 'feat/q'"; fi
