@@ -143,9 +143,11 @@ VM.session('scratch', 'master', 'idle');
 const PX = await freePort();
 const PXBASE = `http://localhost:${PX}`;
 const hold = { grid: 0, projects: 0 };
+let listOut = 0;                         // list reads the page has sent and not yet had back
 proxy = http.createServer((req, res) => {
   const p = (req.url || '').split('?')[0];
   const ms = p === '/api/grid' ? hold.grid : p === '/api/projects' ? hold.projects : 0;
+  if (p === '/api/projects') { listOut++; res.on('close', () => { listOut--; }); }
   setTimeout(() => {
     const up = http.request({ host: '127.0.0.1', port: VM.port, method: req.method, path: req.url, headers: req.headers }, (ur) => {
       res.writeHead(ur.statusCode, ur.headers); ur.pipe(res);
@@ -233,6 +235,11 @@ await call('Page.addScriptToEvaluateOnNewDocument', { source: `
     if (document.querySelector('[data-refreshing]')) mark('cached');
   };
   new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true });
+  // Every passkey ask the page makes, and how many have had their answer (tapUnlock, below).
+  window.__gets = { asked: 0, answered: 0 };
+  const get = navigator.credentials.get.bind(navigator.credentials);
+  const answered = () => { window.__gets.answered++; };
+  navigator.credentials.get = (o) => { window.__gets.asked++; const p = get(o); p.then(answered, answered); return p; };
 ` });
 // Stills, for a person to look at: written only when STARTUP_SHOTS names a directory.
 const shot = async (name) => {
@@ -244,6 +251,24 @@ const st = () => evaluate(() => window.__st || {});
 const sessionLinks = () => evaluate(() => new Set([...document.querySelectorAll('.app a[href*="/s/"]')].map(a => a.getAttribute('href'))).size);
 const gridsBefore = (t) => evaluate((t) => performance.getEntriesByType('resource').filter(e => /\/api\/grid\b/.test(e.name) && e.startTime < t).length, t);
 const sealed = () => evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('gf.list')).map(k => localStorage.getItem(k)));
+const lockShown = () => until(() => evaluate(() => [...document.querySelectorAll('.auth-card button')].some(b => /^Unlock with/.test(b.textContent.trim()))), 15000);
+// THE TAP COMES AFTER THE PAGE'S OWN TRY. A cold launch makes one automatic attempt at the passkey
+// (passkey.js autoUnlock), and with the sensor saying no, it is refused. Until that answer reaches
+// the page, the button is drawn ready, but a tap on it is handed the ceremony already out (open(): one
+// at a time) and does nothing. The refusal lands, and the lock waits for a tap that already came. The
+// desk stayed at the lock for the whole of its four rows: two read nothing and went red as a missing
+// line, two passed on the lock screen, and the group ran 16 s long. Reproduced by having the page
+// hear every answer 300 ms late: red 5 runs of 5, 16 s long each time. Throttling the page's CPU does
+// not reach it, because the window is the authenticator's, not the page's: at 40x the page is slower
+// to START its try, the sensor is on by then, and the try lets itself in. So the sensor is turned on
+// only once every ask the page has made has its answer, which also makes the try's refusal certain.
+// Waiting for the button is not enough: it is drawn the same, ready, while the try is out.
+const tapUnlock = async () => {
+  const tried = await until(async () => { const g = await evaluate(() => window.__gets); return g.asked > 0 && g.answered === g.asked; }, 15000);
+  await verified(true);
+  await evaluate(() => { window.__st = {}; [...document.querySelectorAll('.auth-card button')].find(b => /^Unlock with/.test(b.textContent.trim()))?.click(); });
+  return !!tried;
+};
 
 // Launch 1: nothing kept, every grid read held.
 hold.grid = HOLD_MS;
@@ -270,7 +295,7 @@ await verified(false);
 hold.projects = HOLD_MS;
 await evaluate(() => { sessionStorage.clear(); });
 await call('Page.reload', { ignoreCache: false });
-const locked = await until(() => evaluate(() => [...document.querySelectorAll('.auth-card button')].some(b => /^Unlock with/.test(b.textContent.trim()))), 15000);
+const locked = await lockShown();
 is('startup: a cold relaunch stops at the lock', true, !!locked);
 await sleep(400);
 const exposed = await evaluate(async (names) => {
@@ -294,8 +319,7 @@ const kept = await evaluate(async () => {
 });
 is('startup: before the passkey, no fleet name is in the page, localStorage or sessionStorage', '', exposed);
 is('...and no answer from the daemon is kept in Cache Storage', '', kept);
-await verified(true);
-await evaluate(() => { window.__st = {}; [...document.querySelectorAll('.auth-card button')].find(b => /^Unlock with/.test(b.textContent.trim()))?.click(); });
+await tapUnlock();
 const s2 = await until(async () => { const s = await st(); return s.list ? s : false; }, HOLD_MS + 15000);
 const t2 = s2 ? Math.round(s2.list - s2.unlocked) : null;
 is(`startup: with the list's read held ${HOLD_MS} ms, a cold relaunch paints last time's list within ${CACHED_MS} ms of the unlock`, true,
@@ -328,10 +352,9 @@ await verified(false);                   // or the lock lets itself in, and the 
 hold.projects = HOLD_MS;
 await evaluate(() => { sessionStorage.clear(); });
 await call('Page.reload', { ignoreCache: false });
-await until(() => evaluate(() => [...document.querySelectorAll('.auth-card button')].some(b => /^Unlock with/.test(b.textContent.trim()))), 15000);
-await verified(true);
-await evaluate(() => { window.__st = {}; [...document.querySelectorAll('.auth-card button')].find(b => /^Unlock with/.test(b.textContent.trim()))?.click(); });
-await until(async () => (await st()).list, HOLD_MS + 15000);
+const locked3 = await lockShown();
+const tapped3 = await tapUnlock();
+const s3 = await until(async () => { const s = await st(); return s.list ? s : false; }, HOLD_MS + 15000);
 // The lines a person can see: laid out, inside the window, and the thing on top at its own middle.
 const seen = () => evaluate(() => [...document.querySelectorAll('[data-refreshing]')].filter((m) => {
   const r = m.getBoundingClientRect();
@@ -346,7 +369,14 @@ const places = () => evaluate(() => {
 await sleep(2000);                       // the rest of the page has landed; the list's read is still out
 const during = await places();
 const said = await seen();
-is('startup, 1440: while the read is out the desk says the list is last time\'s', true, /^as of [^|]*$/.test(said) ? true : `saw "${said}"`);
+// A missing line is several different failures, and only one of them is the desk's: say which it was.
+const readsOut = listOut;
+const atLock = !s3 && await evaluate(() => !document.querySelector('.app .main'));
+const why = !locked3 ? 'the relaunch never showed the lock'
+  : atLock ? `still at the lock after the tap${tapped3 ? '' : ', made before the page\'s own try had its answer'}`
+  : !s3 ? 'unlocked, and no list was drawn'
+  : !readsOut ? 'the list\'s read had already landed, so there was no last time\'s list left to date' : '';
+is('startup, 1440: while the read is out the desk says the list is last time\'s', true, /^as of [^|]*$/.test(said) ? true : `saw "${said}"${why ? ` (${why})` : ''}`);
 is('...set as the phone sets it, not as the heading beside it', phoneSet, await setIn('.app > .side [data-refreshing]'));
 await shot('desk-1440-asof.png');
 hold.projects = 0;
