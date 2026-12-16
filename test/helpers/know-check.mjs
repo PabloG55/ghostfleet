@@ -671,19 +671,35 @@ const probe = (X, body, env = {}) => {
 // under two seconds. Eight projects, because many small ones hide what one big one shows.
 await section('scale', () => {
   const bench = path.join(ROOT, 'test', 'helpers', 'know-bench.mjs');
+  const WAITING_PROCS = 3;
   const cpu = (n) => {
     const h = path.join(DIR, `bench-${n}`);
     run('node', [bench, 'gen', h, String(n), '--projects', '8'], { home: h });
     // Longer than a child's usual 30 s: it times several reads over, so a slow one is that many times
     // slower here, and a bench killed part way prints no figure for the red to show.
     const r = run('node', [bench, 'cpu', h], { home: h, timeout: 180000 });
+    let out = {};
+    try { out = JSON.parse(r.stdout); } catch { /* the first row says the reads did not run */ }
+    // `waiting` is the least of 7 calls in one process, and that cannot see a process that is slow
+    // for every call: one macOS run printed 94 ms at 30k, where the 15 runs before it on that runner
+    // printed 38 to 77, beside an ordinary 18 ms at 10k. All seven of its calls were slow together,
+    // and the code had not changed. So it is the least across WAITING_PROCS processes, at both
+    // sizes alike. A read that regressed is slower in every process, so the least of them still
+    // shows it; only a process that was slow on its own is dropped. A sample that printed nothing
+    // is NaN, and NaN goes red with its numbers, not green.
+    for (let i = 1; i < WAITING_PROCS && out.waiting !== undefined; i++) {
+      const o = run('node', [bench, 'cpu', h, '--only', 'waiting'], { home: h, timeout: 180000 });
+      let w = NaN;
+      try { w = JSON.parse(o.stdout).waiting; } catch { /* stays NaN */ }
+      out.waiting = Math.min(out.waiting, w);
+    }
     fs.rmSync(h, { recursive: true, force: true });
-    try { return JSON.parse(r.stdout); } catch { return {}; }
+    return out;
   };
   const a = cpu(10000), b = cpu(30000);
   // Below 20 ms a ratio of single samples is noise, not the read's shape. `waiting` is the least of
-  // several (know-bench.mjs), so its floor is lower: at 20 its 10k figure, 8 ms, never counted, and
-  // a regression had to pass 100 ms at 30k to show. The limit stays 5: linear reads measured 2.1 to
+  // several, in each of several processes (above), so its floor is lower: at 20 its 10k figure,
+  // 8 ms, never counted, and a regression had to pass 100 ms at 30k to show. The limit stays 5: linear reads measured 2.1 to
   // 4.1. That passes a read only partly quadratic (the edge lookups alone put back to a scan of every
   // edge measure 4.5 to 4.9), and a limit tight enough to stop that would sit too close to linear.
   const grows = (k, floor = 20) => (b[k] === undefined ? Infinity : b[k] / Math.max(a[k] || 0, floor));
