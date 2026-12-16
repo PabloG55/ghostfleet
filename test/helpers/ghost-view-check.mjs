@@ -32,6 +32,7 @@ import { build } from 'vite';
 import { request, Authenticator } from './serve-client.mjs';
 import { start as portal } from './stub-portal.mjs';
 import * as GB from '../../lib/ghost-browser.mjs';
+import * as GS from '../../lib/ghost-state.mjs';
 import * as CA from '../../lib/connect-auth.mjs';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
@@ -40,8 +41,14 @@ import es from '../../web/ui/words/es.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
 const SHOTS = process.argv[3] || '';
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gv-')));
+const made = fs.mkdtempSync(path.join(under, 'gv-'));
+const tmp = fs.realpathSync(made);
 reapTmux(tmp);
+// The browsers' state root (lib/ghost-state.mjs) for this process, the engine it starts and the
+// server alike: this run's own, short, so the control socket's path fits, and never the real one.
+// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
+// a control socket's path past the 104 a Mac holds.
+process.env.XDG_DATA_HOME = path.join(made, 'x');
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skipRow = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
@@ -129,9 +136,9 @@ function mcp(dir, serve) {
   return { rpc, call, end, err: () => err };
 }
 // The engine's control socket, standing in for the owner's Show and Hide (browser-show and
-// browser-hide, the server's own client of it).
-function control(sock) {
-  const c = net.connect(sock);
+// browser-hide, the server's own client of it), with the launch's token read when it asks.
+function control(state) {
+  const c = net.connect(GS.SOCK_OF(state));
   let buf = '';
   const waiters = [];
   c.setEncoding('utf8');
@@ -149,7 +156,8 @@ function control(sock) {
   const ready = new Promise((res) => { c.once('connect', () => res(true)); c.once('error', () => res(false)); });
   const ask = async (o, ms = 60000) => {
     if (!(await ready)) return { error: 'no connection' };
-    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify(o)}\n`); });
+    const token = read(GS.TOKEN_OF(state)).trim();
+    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify({ ...o, token })}\n`); });
   };
   return { ask, close: () => c.destroy() };
 }
@@ -258,7 +266,15 @@ try {
     m = mcp(heronDir, standinFile);
     await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     await m.call('open', { url: `${site.base}/form?big=1` });
-    ctl = control(path.join(heronDir, '.browser', 'control.sock'));
+    // The one path, from its three callers: the engine made its socket where ghost-state says for
+    // this ghost's slug and the time it was made, and the server's routes below reach it only by
+    // reading the same place from its own list (bin/fleet-serve.mjs viewDir, lib/ghosts.mjs
+    // controlCall), on a HOME of the server's own.
+    const heronState = GS.stateDir(HERON, 1797000000);
+    await until(() => fs.existsSync(GS.SOCK_OF(heronState)), 10000);
+    is('the engine\'s control socket and token are in the state folder of the ghost\'s slug and the time it was made, not in its folder',
+       [true, true, false, false], [fs.existsSync(GS.SOCK_OF(heronState)), fs.existsSync(GS.TOKEN_OF(heronState)), fs.existsSync(path.join(heronDir, '.browser', 'control.sock')), heronState.startsWith(`${heronDir}/`)]);
+    ctl = control(heronState);
     const headless = await openView();
     is('headless: the owner\'s open is refused, 409 not-view, and no ticket is given', [409, 'not-view', 'headless', false],
        [headless.status, headless.json?.why, headless.json?.mode, 'ticket' in (headless.json || {})]);

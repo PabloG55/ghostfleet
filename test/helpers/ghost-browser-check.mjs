@@ -29,6 +29,7 @@ import zlib from 'node:zlib';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as GB from '../../lib/ghost-browser.mjs';
+import * as GS from '../../lib/ghost-state.mjs';
 import { start as portal } from './stub-portal.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -36,7 +37,14 @@ const MCP = path.join(root, 'mcp/ghost-browser.mjs');
 // A unix socket's path has a length limit (104 bytes on a Mac), and a Mac's temp folder is long: the
 // suite passes a short folder of its own.
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gb-')));
+const made = fs.mkdtempSync(path.join(under, 'gb-'));
+const tmp = fs.realpathSync(made);
+// Every ghost's profile and control socket are under the state root (lib/ghost-state.mjs), which
+// is $XDG_DATA_HOME's when it is set: this run's own, short, so the socket's path fits.
+// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
+// a control socket's path past the 104 a Mac holds.
+process.env.XDG_DATA_HOME = path.join(made, 'x');
+const ROOT_OF = path.join(made, 'x', ...GS.STATE_PARTS);
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const na = (n, why) => rows.push(['#NA', n, why].join('\x1f'));
@@ -96,7 +104,7 @@ const MAC = process.platform === 'darwin';
   is('… a headless shell can never be shown', 'headless-shell', c({ platform: 'linux', env: { DISPLAY: ':0' }, browser: { shell: true } }));
   is('… on a Mac, a browser inside an app can be', 'ok', c({ platform: 'darwin', env: {}, browser: { shell: false, app: '/Applications/Google Chrome.app' } }));
 
-  const P = '/home/steady/ghosts/steady-heron/.browser/profile';
+  const P = '/home/steady/.local/share/ghostfleet/browsers/0f3a9c1b2d4e5f60/profile';
   const h = GB.browserArgs({ profile: P, platform: 'linux' });
   is('headless over a pipe: --headless=new and --remote-debugging-pipe, and no port', [true, true, false],
      [h.includes('--headless=new'), h.includes('--remote-debugging-pipe'), h.some(a => a.startsWith('--remote-debugging-port'))]);
@@ -111,20 +119,42 @@ const MAC = process.platform === 'darwin';
   is('… prompts answered no, nothing fetched in the background, no password leak check', [true, true, true],
      ['--deny-permission-prompts', '--disable-background-networking', '--disable-features=PasswordLeakDetection'].map(a => h.includes(a)));
 
+  // The one path: a ghost's state folder is <root>/<16 hex of its slug and the time it was made>,
+  // whoever asks. Here the engine's reading of a ghost's folder against the slug and time the server
+  // keeps (lib/ghosts.mjs browserState is ST.stateDir of exactly those; ghost-view-check has the
+  // server's own).
   const g = path.join(tmp, 'unit', 'steady-heron');
   fs.mkdirSync(path.join(g, '.browser', 'profile', 'Default'), { recursive: true });
+  fs.writeFileSync(path.join(g, '.ghost.json'), JSON.stringify({ name: 'Steady Heron', slug: 'steady-heron', created: 1700000000 }));
+  const gs = GS.stateDirOf(g);
+  is('a ghost\'s state folder: the root, then 16 hex of its slug and the time it was made, the same from its folder as from the server\'s two values',
+     [true, true, true, false],
+     [gs === GS.stateDir('steady-heron', 1700000000), path.dirname(gs) === ROOT_OF, /^[0-9a-f]{16}$/.test(path.basename(gs)), gs.startsWith(`${g}/`)]);
+  const twin = GS.stateDir('steady-heron', 1700000001);
+  is('… a ghost made again under the same name has another, and one whose metadata names another slug has none', [false, null],
+     [twin === gs, (() => { const o = path.join(tmp, 'unit', 'amber-otter'); fs.mkdirSync(o, { recursive: true }); fs.writeFileSync(path.join(o, '.ghost.json'), JSON.stringify({ slug: 'steady-heron', created: 1700000000 })); return GS.stateDirOf(o); })()]);
+  // A socket's path is held in 104 bytes on a Mac (108 on Linux), its NUL included: under a home of
+  // 40 bytes, the longest a Mac account's usually is, with a slug longer than any name makes.
+  const longHome = `/Users/${'a'.repeat(33)}`;
+  const longSock = GS.SOCK_OF(GS.stateDir('a'.repeat(120), 4102444800000, { HOME: longHome }));
+  is('the control socket\'s path fits a Mac\'s 103 bytes under a 40-byte home, whatever the slug', [40, true],
+     [longHome.length, Buffer.byteLength(longSock) <= GS.SOCK_MOST('darwin')]);
   fs.writeFileSync(path.join(g, '.browser', 'profile', 'Default', 'Preferences'), JSON.stringify({ acme: { kept: 1 }, profile: { name: 'Steady Heron', password_manager_enabled: true } }));
   fs.chmodSync(path.join(g, '.browser'), 0o755);
   GB.prepareProfile(g);
-  const prefs = JSON.parse(read(path.join(g, '.browser', 'profile', 'Default', 'Preferences')));
-  is('the browser\'s folder is made 0700, and so is its profile', ['700', '700'], [mode(path.join(g, '.browser')), mode(path.join(g, '.browser', 'profile'))]);
+  const gp = GS.PROFILE_OF(gs);
+  const prefs = JSON.parse(read(path.join(gp, 'Default', 'Preferences')));
+  is('the state folder is made 0700, and so is its profile', ['700', '700'], [mode(gs), mode(gp)]);
+  is('a profile from before, in the ghost\'s own folder, is moved there: none is left in the ghost\'s folder, which is 0700', [false, '700'],
+     [there(path.join(g, '.browser', 'profile')), mode(path.join(g, '.browser'))]);
   is('the profile is told: no password manager, no autofill, no session restore', [false, false, false, false, 5],
      [prefs.credentials_enable_service, prefs.profile.password_manager_enabled, prefs.autofill.enabled, prefs.autofill.profile_enabled, prefs.session.restore_on_startup]);
   is('… and keeps what else it had', [1, 'Steady Heron'], [prefs.acme?.kept, prefs.profile.name]);
   is('… nothing fetched ahead of a click, and a download would land in its own folder, never the owner\'s', [2, path.join(g, '.browser', 'downloads'), false],
      [prefs.net?.network_prediction_options, prefs.download?.default_directory, prefs.download?.prompt_for_download]);
-  const l = path.join(tmp, 'unit', 'amber-otter');
+  const l = path.join(tmp, 'unit', 'quiet-tern');
   fs.mkdirSync(l, { recursive: true });
+  fs.writeFileSync(path.join(l, '.ghost.json'), JSON.stringify({ name: 'Quiet Tern', slug: 'quiet-tern', created: 1700000000 }));
   fs.symlinkSync(path.join(tmp, 'unit'), path.join(l, '.browser'));
   let threw = '';
   try { GB.prepareProfile(l); } catch (e) { threw = e.message; }
@@ -201,7 +231,7 @@ const server = http.createServer((req, res) => {
 function ghostDir(name, label) {
   const d = path.join(tmp, 'ghosts', name);
   fs.mkdirSync(path.join(d, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(d, '.ghost.json'), JSON.stringify({ name: label, created: 1 }));
+  fs.writeFileSync(path.join(d, '.ghost.json'), JSON.stringify({ name: label, slug: name, created: 1 }));
   return d;
 }
 function mcp(dir, serve, env = {}) {
@@ -237,10 +267,13 @@ function mcp(dir, serve, env = {}) {
   const end = async () => { p.stdin.end(); const t = setTimeout(() => p.kill('SIGKILL'), 40000); const c = await exited; clearTimeout(t); return c; };
   return { p, rpc, call, end, out: () => out, err: () => err };
 }
-// The owner's side: the control socket, one JSON line each way.
-function control(sock) {
-  const c = net.connect(sock);
-  let buf = '';
+// The owner's side: the control socket, one JSON line each way, each carrying this launch's token
+// as fleet-serve and the live view send it: read from the state folder when it asks. `token`
+// overrides it: null sends none.
+function control(state, { token } = {}) {
+  const c = net.connect(GS.SOCK_OF(state));
+  let buf = '', ended = false;
+  c.on('close', () => { ended = true; });
   const waiters = [], frames = [];
   c.setEncoding('utf8');
   c.on('data', (d) => {
@@ -257,9 +290,10 @@ function control(sock) {
   const ready = new Promise((res) => { c.once('connect', () => res(true)); c.once('error', () => res(false)); });
   const ask = async (o, ms = 90000) => {
     if (!(await ready)) return { error: 'no connection' };
-    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify(o)}\n`); });
+    const k = token !== undefined ? token : read(GS.TOKEN_OF(state)).trim();
+    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify(k === null ? o : { ...o, token: k })}\n`); });
   };
-  return { ask, frames, close: () => c.destroy() };
+  return { ask, frames, close: () => c.destroy(), ended: () => ended };
 }
 const refOf = (tree, re) => { const l = String(tree).split('\n').find(x => re.test(x)); const m = l && /\[(e\d+)/.exec(l); return m ? m[1] : null; };
 const lineOf = (tree, re) => String(tree).split('\n').find(x => re.test(x)) || '';
@@ -362,18 +396,27 @@ if (!found.ok) {
   try {
     // ── run 1: the ghost's tools, headless ──
     const dir = ghostDir('steady-heron', 'Steady Heron');
-    const profile = path.join(dir, '.browser', 'profile');
-    const sock = path.join(dir, '.browser', 'control.sock');
+    const state = GS.stateDirOf(dir);
+    const profile = GS.PROFILE_OF(state);
+    const sock = GS.SOCK_OF(state), tok = GS.TOKEN_OF(state);
     const m = mcp(dir, serveFile);
     const init = await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     is('the server says it is ghost-browser', 'ghost-browser', init.result?.serverInfo?.name);
     const list = await m.rpc('tools/list', {});
     is('its tools are exactly those of the contract', ['open', 'tree', 'look', 'click', 'type', 'key', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'done'],
        (list.result?.tools || []).map(t => t.name));
-    const ctl = control(sock);
+    const ctl = control(state);
+    const oldTok = read(GS.TOKEN_OF(state)).trim();
     const st0 = await ctl.ask({ op: 'state' });
     is('the control socket is there before any browser, 0600 in a 0700 folder, and says headless and not running', ['600', '700', 'headless', false],
-       [mode(sock), mode(path.join(dir, '.browser')), st0.mode, st0.running]);
+       [mode(sock), mode(state), st0.mode, st0.running]);
+    is('… beside this launch\'s token: 32 random bytes, in a 0600 file', [true, '600'], [/^[0-9a-f]{64}$/.test(read(tok).trim()), mode(tok)]);
+    // The token, refused three ways: none, a wrong one, and (below) the launch before's. Each is
+    // answered no, the connection is closed, and nothing it asked is done.
+    const bad = async (token) => { const c = control(state, { token }); const a = await c.ask({ op: 'show', how: 'view' }, 5000); let w = 0; while (!c.ended() && w < 3000) { await sleep(50); w += 50; } c.close(); return [a.ok, a.why, c.ended()]; };
+    const none = await bad(null), wrong = await bad('f'.repeat(64));
+    is('a control call with no token is refused and its connection closed, and one with a wrong token too', [[false, 'bad-token', true], [false, 'bad-token', true]], [none, wrong]);
+    is('… and neither was done: still headless', 'headless', (await ctl.ask({ op: 'state' })).mode);
     is('… and no browser was started for it', [], ofProfile(profile));
 
     let r = await m.call('open', { url: `${site.base}/login` });
@@ -384,12 +427,12 @@ if (!found.ok) {
     const argv1 = procs().find(p => p.pid === pid1)?.cmd || '';
     is('the browser runs headless over a pipe, and with no debugging port', [true, true, false],
        [/--headless/.test(argv1), argv1.includes('--remote-debugging-pipe'), argv1.includes('--remote-debugging-port')]);
-    is('… with its profile at <ghost>/.browser/profile', true, argv1.includes(`--user-data-dir=${profile}`));
+    is('… with its profile in its state folder, outside the ghost\'s own folder', [true, false], [argv1.includes(`--user-data-dir=${profile}`), profile.startsWith(`${dir}/`)]);
     is('… and it leads a process group of its own', pid1, procs().find(p => p.pid === pid1)?.pgid);
     const all1 = ofProfile(profile);
     is('no process of it listens on any TCP port', [], listening(all1));
     is('… and there is more than one process of it (the check is not of an empty list)', true, all1.length > 1);
-    is('the profile and the browser\'s folder are 0700', ['700', '700'], [mode(profile), mode(path.join(dir, '.browser'))]);
+    is('the profile and the state folder are 0700', ['700', '700'], [mode(profile), mode(state)]);
 
     let t = await m.call('tree');
     const user = refOf(t.text, /textbox "Username"/), pw = refOf(t.text, /textbox "Password"/), signIn = refOf(t.text, /button "Sign in"/);
@@ -632,6 +675,18 @@ if (!found.ok) {
     is('the session\'s end closes it: exit 0, no process of its group or its profile, no lock, no socket', [0, [], [], [], false],
        [code1, ofGroup(pid2), ofProfile(profile), singletons(profile), there(sock)]);
     is('… and no process of the first launch either', [], ofGroup(pid1));
+    is('… nor its token, and the ghost\'s own .browser holds its downloads and nothing of the profile', [false, []],
+       [there(tok), fs.readdirSync(path.join(dir, '.browser')).filter(n => n !== 'downloads')]);
+    // The launch before's token: the next session of the same ghost makes a new one.
+    const old = oldTok;
+    const mB = mcp(dir, serveFile);
+    await mB.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
+    const stale = await bad(old);
+    const fresh = control(state);
+    is('the next session of the same ghost has a new token, and the one before is refused and its connection closed', [true, [false, 'bad-token', true], 'headless'],
+       [!!read(tok).trim() && read(tok).trim() !== old, stale, (await fresh.ask({ op: 'state' })).mode]);
+    fresh.close();
+    await mB.end();
     const prefs = JSON.parse(read(path.join(profile, 'Default', 'Preferences')) || '{}');
     is('the profile still has the password manager and autofill off after the browser rewrote it', [false, false, false],
        [prefs.credentials_enable_service, prefs.profile?.password_manager_enabled, prefs.autofill?.profile_enabled]);
@@ -664,8 +719,9 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
     const argvs = () => read(launches).split('\n').filter(Boolean).map(l => l.split('\x1f').filter(Boolean));
 
     const dir2 = ghostDir('amber-otter', 'Amber Otter');
-    const profile2 = path.join(dir2, '.browser', 'profile');
-    const sock2 = path.join(dir2, '.browser', 'control.sock');
+    const state2 = GS.stateDirOf(dir2);
+    const profile2 = GS.PROFILE_OF(state2);
+    const sock2 = GS.SOCK_OF(state2);
     const m2 = mcp(dir2, serveFile, { GHOSTFLEET_BROWSER: exe, GHOSTFLEET_BROWSER_OPENER: opener, ...(MAC ? {} : { DISPLAY: ':99' }) });
     await m2.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     await m2.call('open', { url: `${site.base}/login` });
@@ -677,7 +733,7 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
     await m2.call('key', { key: 'enter', ref: refOf(t.text, /textbox "Code"/) });
     t = await m2.call('tree');
     is('through the stand-in launcher too, the ghost signs in', true, t.text.includes('Signed in as the ghost'));
-    const c2 = control(sock2);
+    const c2 = control(state2);
     const h1 = (await c2.ask({ op: 'state' })).pid;
     const askedBefore = asked.length;
     let s = await c2.ask({ op: 'show', how: 'window' });
@@ -711,7 +767,7 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
     const nLaunch = argvs().length;
     s = await c2.ask({ op: 'show', how: 'view' });
     is('show the live view: the browser stays headless, not started again', [true, 'view', nLaunch], [s.ok, s.mode, argvs().length]);
-    const c3 = control(sock2);
+    const c3 = control(state2);
     s = await c3.ask({ op: 'frames', on: true });
     let waited = 0;
     while (!c3.frames.length && waited < 10000) { await sleep(100); waited += 100; }
@@ -738,8 +794,8 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
     const h2 = (await c2.ask({ op: 'state' })).pid;
     c2.close(); c3.close();
     const code2 = await m2.end();
-    is('the session\'s end leaves nothing of any of the three launches, no lock and no socket', [0, [], [], [], [], false],
-       [code2, [h1, v1, v2, h2].filter(alive), ofProfile(profile2), ofGroup(h2), singletons(profile2), there(sock2)]);
+    is('the session\'s end leaves nothing of any of the three launches, no lock, no socket and no token', [0, [], [], [], [], false, false],
+       [code2, [h1, v1, v2, h2].filter(alive), ofProfile(profile2), ofGroup(h2), singletons(profile2), there(sock2), there(GS.TOKEN_OF(state2))]);
     is('no secret reached the second session\'s answers or stderr', [], SECRETS.filter(x => m2.out().includes(x) || m2.err().includes(x)));
     if (MAC) na('a window on Linux with no display says so', 'this is a Mac');
     else {
@@ -747,7 +803,7 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
       const n3 = argvs().length;
       const m3 = mcp(dir3, serveFile, { GHOSTFLEET_BROWSER: exe, DISPLAY: undefined, WAYLAND_DISPLAY: undefined });
       await m3.rpc('initialize', {});
-      const c4 = control(path.join(dir3, '.browser', 'control.sock'));
+      const c4 = control(GS.stateDirOf(dir3));
       s = await c4.ask({ op: 'show', how: 'window' });
       is('a window on Linux with no display says so, and nothing is launched', [false, 'no-display', n3], [s.ok, s.why, argvs().length]);
       c4.close();
@@ -771,7 +827,7 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
   const r = await m.call('open', { url: 'http://127.0.0.1:9/login' });
   is('no browser on the machine: open answers in words what to install, and installs nothing', [true, true, true],
      [r.error, MAC ? /Install Google Chrome/.test(r.text) : /apt install chromium/.test(r.text), /Nothing was installed/.test(r.text)]);
-  is('… and no profile was made', false, there(path.join(dir, '.browser', 'profile')));
+  is('… and no profile was made, in its state folder or its own', [false, false], [there(GS.PROFILE_OF(GS.stateDirOf(dir))), there(path.join(dir, '.browser', 'profile'))]);
   await m.end();
 
   const dead = net.createServer();
@@ -785,7 +841,7 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
   await m2.rpc('initialize', {});
   const r2 = await m2.call('open', { url: 'http://127.0.0.1:9/login' });
   is('a server that does not answer is a no: nothing is opened, and it says so', [true, true, false],
-     [r2.error, /could not ask/.test(r2.text) && /did not answer/.test(r2.text), there(path.join(dir2, '.browser', 'profile'))]);
+     [r2.error, /could not ask/.test(r2.text) && /did not answer/.test(r2.text), there(GS.PROFILE_OF(GS.stateDirOf(dir2)))]);
   await m2.end();
   server.close();
 }

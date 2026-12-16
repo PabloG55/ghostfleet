@@ -19,12 +19,13 @@
 //
 // The browser starts on the first call that needs it and is closed by `done` and by the end of the
 // session (stdin's end), and by a signal. Its profile stays, which is what keeps the ghost signed in.
-// The owner's side is the control socket (<ghost>/.browser/control.sock), made before any browser so
+// The owner's side is the control socket (<state>/control.sock, lib/ghost-state.mjs: outside the
+// ghost's folder, and every request carries this launch's token), made before any browser so
 // fleet-serve can always reach it: state, show, hide, frames, input. While the owner has the browser
 // every tool answers that, and does nothing.
 import fs from 'node:fs';
 import http from 'node:http';
-import { GhostBrowser, serveControl, CONTROL_SOCK } from '../lib/ghost-browser.mjs';
+import { GhostBrowser, serveControl } from '../lib/ghost-browser.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 const DIR = arg('--dir');
@@ -143,7 +144,7 @@ process.on('uncaughtException', (e) => { process.stderr.write(`ghost-browser: ${
 
 async function main() {
   if (DIR) {
-    const c = await serveControl(gb, CONTROL_SOCK(DIR));
+    const c = await serveControl(gb, gb.state);
     if (c.error) process.stderr.write(`ghost-browser: ${c.error}\n`);
     else control = c;
   }

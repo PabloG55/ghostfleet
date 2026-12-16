@@ -24,16 +24,24 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SRC = process.env.GB_GUARD_SOURCE || root;
 const PART = process.argv[3] === 'switch' ? 'switch' : 'guard';
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gg-')));
+const made = fs.mkdtempSync(path.join(under, 'gg-'));
+const tmp = fs.realpathSync(made);
+// The browsers' state root (lib/ghost-state.mjs) for this process and the server it starts: this
+// run's own, short, so a control socket's path fits, and never the real one.
+// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
+// a control socket's path past the 104 a Mac holds.
+process.env.XDG_DATA_HOME = path.join(made, 'x');
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
 const pause = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const there = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const G = await mod('lib/ghost-guard.mjs');
 const GB = await mod('lib/ghost-browser.mjs');
+const ST = await mod('lib/ghost-state.mjs');
 
 const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
 const FLEET = path.join(HOME, '.claude/fleet');
@@ -123,13 +131,17 @@ function listeningPorts(pid) {
 }
 
 // THE BROWSER'S CONTROL SOCKET, stood in for: what fleet-serve asks of it, counted, and the answers
-// the real one gives (docs/ghosts/browser.md §5).
-function control(dir) {
-  const ops = [];
+// the real one gives (docs/ghosts/browser.md §5), its token included: a launch's token in a 0600
+// file beside the socket, and a call without it refused. `relaunch` is the next launch's token.
+function control(state) {
+  const ops = [], refused = [];
   let mode = 'headless';
-  const sock = GB.CONTROL_SOCK(dir);
-  fs.mkdirSync(path.dirname(sock), { recursive: true, mode: 0o700 });
+  const sock = ST.SOCK_OF(state), tok = ST.TOKEN_OF(state);
+  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   fs.rmSync(sock, { force: true });
+  let token = '';
+  const relaunch = () => { token = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(tok, `${token}\n`, { mode: 0o600 }); };
+  relaunch();
   const srv = net.createServer((c) => {
     let buf = '';
     c.setEncoding('utf8');
@@ -138,6 +150,7 @@ function control(dir) {
       const i = buf.indexOf('\n');
       if (i < 0) return;
       let m = {}; try { m = JSON.parse(buf.slice(0, i)); } catch {}
+      if (m.token !== token) { refused.push(m.op); c.end(`${JSON.stringify({ ok: false, why: 'bad-token' })}\n`); return; }
       ops.push(m);
       let r = { ok: false, why: 'bad-op' };
       if (m.op === 'state') r = { ok: true, mode, running: true, pid: 1, url: `${O}/inside`, title: 'Inside', tabs: [] };
@@ -147,7 +160,7 @@ function control(dir) {
     });
   });
   const up = new Promise(r => srv.listen(sock, r));
-  return { ops, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
+  return { ops, refused, relaunch, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
 }
 
 let site = null, gbx = null, ctl = null;
@@ -217,6 +230,49 @@ try {
     is('…and to Bash, however it is spelled', ['deny', 'deny', 'deny', 'deny', 'deny', 'deny'],
        ['cat .browser/profile/Default/Cookies', `sqlite3 '${COOKIES}' .dump`, 'cat ../amber-otter/.browser/profile/Default/Cookies',
         'cd .browser && cat profile/Default/Cookies', 'cat .b*/profile/Default/Cookies', 'cp -r .br""owser /tmp/x'].map(c => d('Bash', { command: c })));
+    // ── the browsers' state root: every ghost's profile, control socket and token ────────────────
+    const HSTATE = ST.stateDir(HERON, HERON_AT), SROOT = ST.stateRoot();
+    is('the browsers\' state root is refused to Read, Grep and Glob by its path, a ghost\'s own and another\'s, with Use this computer on',
+       ['deny', 'deny', 'deny', 'deny'],
+       [d('Read', { file_path: path.join(HSTATE, 'profile/Default/Cookies') }), d('Read', { file_path: ST.TOKEN_OF(ST.stateDir(OTTER, OTTER_AT)) }),
+        d('Grep', { pattern: 'session', path: SROOT }), d('Glob', { pattern: '*/control.token', path: SROOT })]);
+    is('…and to Bash, by its path', ['deny', 'deny', 'deny'],
+       [`cat '${ST.TOKEN_OF(HSTATE)}'`, `sqlite3 '${path.join(HSTATE, 'profile/Default/Cookies')}' .dump`, `cd '${SROOT}' && cat */control.token`].map(c => d('Bash', { command: c })));
+    is('…and by its words, however the rest of the path is spelled', ['deny', 'deny', 'deny'],
+       ['cat ~/.local/share/ghostfleet/browsers/*/control.token', 'cat "$D"/ghostfleet/browsers/x/control.token', 'ls "$XDG_DATA_HOME/ghostfleet//browsers"'].map(c => d('Bash', { command: c })));
+    is('…and to a write or a delete', ['deny', 'deny'], [d('Bash', { command: `rm -rf '${SROOT}'` }), d('Write', { file_path: ST.TOKEN_OF(HSTATE), content: 'x' })]);
+    // A walk whose root holds the state root reads every ghost's sessions by accident: held, with Use
+    // this computer on too. One inside the ghost's own folder is free.
+    const why = (d) => (d.verdict === 'hold' ? `hold ${[...new Set((d.acts || []).flatMap(a => a.reasons || []))].sort().join(',')}` : d.verdict);
+    const above = G.contextOf({ dir: heronDir, home: GH, cwd: tmp });
+    const on = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: true }));
+    const off = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: false }));
+    const SWEEPS = ['grep -r session ~', `grep -R session '${tmp}'`, 'rg session ~/.local', 'find / -name Cookies', 'tar czf o.tgz ~', 'cp -r ~/.local o',
+      `ls -R '${tmp}'`, 'du -a ~', `zip -r o.zip '${tmp}'`, 'rsync -a ~/ o/'];
+    is('a walk from a folder above the state root is held, with Use this computer on: grep -r, rg, find, tar, cp -r, ls -R, du, zip, rsync',
+       SWEEPS.map(() => 'hold sweep'), SWEEPS.map(c => on('Bash', { command: c })));
+    is('…and Grep and Glob given that folder, or given none in it, and a walk after a cd to it', ['hold sweep', 'hold sweep', 'hold sweep', 'hold sweep', 'hold sweep'],
+       [on('Grep', { pattern: 'session', path: tmp }), on('Glob', { pattern: '**/Cookies', path: tmp }), on('Grep', { pattern: 'session' }, above),
+        on('Glob', { pattern: '**/*' }, above), on('Bash', { command: `cd '${tmp}' && grep -r session` })]);
+    const OWN = ['grep -r session .', 'rg session', "find . -name '*.md'", 'du -sh .', 'ls -R', 'ls -la ~'];
+    is('a walk inside the ghost\'s own folder is free, and so is a look at the home that does not walk it',
+       [...OWN.map(() => 'allow'), 'allow', 'allow'], [...OWN.map(c => off('Bash', { command: c })), off('Grep', { pattern: 'session' }), off('Glob', { pattern: '**/*.md' })]);
+    // A path built as it runs names what the words above cannot see: held unless Use this computer is on.
+    const BUILT = ['D=.bro; cat "${D}wser/profile/Default/Cookies"', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'cat `printf .bro`wser/profile/Default/Cookies',
+      'base64 "$F"', "printf '%s' notes.md | xargs cat", 'cp "$F" o', 'tail -c 4096 < "$F"', 'sqlite3 "$F" .dump',
+      // curl reads a file for a value that starts with @ (-d), a name followed by @ (--data-urlencode) or
+      // a field whose value does (-F): a variable where that @ could be is a file it may upload.
+      ...['-T "$F"', '-d "$B"', '-F "f=@$F"', '-F n="$v"', '--data-urlencode q"$v"'].map(a => `curl -s ${a} http://127.0.0.1:${port}/x`)];
+    is('a path built as it runs is held, a variable, $( ) and a backtick alike, for the readers that hand a file on',
+       [...BUILT.map(() => 'hold unknown'), 'hold unknown'], [...BUILT.map(c => off('Bash', { command: c })), off('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
+    is('…and runs with Use this computer on', [...BUILT.map(() => 'allow'), 'allow'], [...BUILT.map(c => on('Bash', { command: c })), on('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
+    // What the measured rule held too often, narrowed away: a variable that is a count, a pattern, a
+    // filter's value, or a reader that only counts or lists.
+    const FREE = ['head -n "$N" notes.md', 'grep "$pat" notes.md', 'jq --arg k "$v" .a data.json', 'echo "$x"', 'wc -l "$f"', 'strings "$f"', 'ls "$d"',
+      'for f in *.md; do wc -l "$f"; done', 'curl -s -d "{\\"a\\":\\"$v\\"}" http://127.0.0.1:' + port + '/x',
+      `curl -s -F "n=v$v" --data-urlencode "q=$v" http://127.0.0.1:${port}/x`];
+    is('what the rule leaves alone: a variable that is no file\'s path, and a reader that only counts or lists',
+       FREE.map(() => 'allow'), FREE.map(c => off('Bash', { command: c })));
     is('…while what is not in it reads as before', ['allow', 'allow', 'allow', 'allow'],
        [d('Read', { file_path: path.join(heronDir, 'notes.md') }), d('Bash', { command: 'ls -la' }), d('Bash', { command: 'cat notes.md' }), d('Glob', { pattern: '**/*.md' })]);
     is('the switch\'s own file is refused to a write and to a read', ['deny', 'deny'],
@@ -315,6 +371,7 @@ try {
       site = await portal();
       const raceDir = path.join(tmp, 'r', HERON);
       fs.mkdirSync(raceDir, { recursive: true });
+      fs.writeFileSync(path.join(raceDir, '.ghost.json'), JSON.stringify({ slug: HERON, name: 'Steady Heron', created: HERON_AT + 1 }));
       const asked = [];
       gbx = new GB.GhostBrowser({ dir: raceDir, ports: [port],
         check: async (req) => { asked.push(req); return req.action === 'click' && !req.did ? { verdict: 'hold', text: 'held for the owner' } : { verdict: 'allow' }; },
@@ -362,8 +419,9 @@ try {
     const noKey = await fromPhone({ slug: HERON, on: true });
     is('the owner\'s phone with no passkey: refused for one (428), and nothing is written', [428, 'passkey', false],
        [noKey.status, noKey.json?.needs, !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]);
-    fs.mkdirSync(path.join(heronDir, '.browser/profile'), { recursive: true });
-    fs.writeFileSync(path.join(heronDir, '.browser/profile/Kept'), 'signed in');
+    const HST = ST.stateDir(HERON, HERON_AT);
+    fs.mkdirSync(ST.PROFILE_OF(HST), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(ST.PROFILE_OF(HST), 'Kept'), 'signed in');
     const on = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
     const m1 = mcpOf();
     is('on, with a passkey: ghost-browser is in .mcp.json, run by node from this tree for this ghost, and enabled', [200, true, true, true, true],
@@ -378,12 +436,12 @@ try {
     const offR = await post('browser', { slug: HERON, on: false });
     is('off again, with no passkey: out of .mcp.json and enabledMcpjsonServers, CLAUDE.md says nothing of it, its profile is left alone, the check refuses',
        [200, null, false, false, 'signed in', 'deny'],
-       [offR.status, mcpOf(), enabledOf(), md(), read(path.join(heronDir, '.browser/profile/Kept')), (await check()).json?.verdict]);
+       [offR.status, mcpOf(), enabledOf(), md(), read(path.join(ST.PROFILE_OF(HST), 'Kept')), (await check()).json?.verdict]);
     is('…and its words are the owner\'s from fleet-ghost', [0, true], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /Use a browser: on/.test(r.out)]; })());
     is('…which turns it on for that ghost alone', [true, false], [(await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
 
     // ── who shows the browser ────────────────────────────────────────────────────────────────
-    ctl = control(heronDir);
+    ctl = control(HST);
     await ctl.up;
     const show = (body = {}) => post('browser-show', { slug: HERON, ...body });
     const byGhost = await show({ by: by(HERON) });
@@ -415,7 +473,12 @@ try {
     const press = await show();
     is('the owner\'s own press shows it, with no ask, and gives it back', [200, 'headless', 200, 'visible', ['window', 'window']],
        [hide.status, hide.json?.mode, press.status, press.json?.mode, ctl.shows().map(o => o.how)]);
-    await post('browser-hide', { slug: HERON });
+    // The token is read when the server calls: a browser started again has a new one, and the
+    // server's next call carries that one, never the one before.
+    ctl.relaunch();
+    const after = await post('browser-hide', { slug: HERON });
+    is('every call the server made to the browser carried its launch\'s token, read at the call: none was refused, after a new launch too', [200, 'headless', [], true],
+       [after.status, after.json?.mode, ctl.refused, ctl.ops.length >= 4]);
     await pause(200);
     const rowsOf = audit().filter(r => r.subject === HERON);
     const hhmm = /at \d\d:\d\d/;
@@ -433,7 +496,7 @@ try {
 
     // ── a machine with no display: the live view, never a window ───────────────────────────────
     await serve({ GHOSTFLEET_BROWSER_DISPLAY: '0' });
-    ctl = control(heronDir);
+    ctl = control(HST);
     await ctl.up;
     const rs0 = await roster();
     const win = await show({ how: 'window' });
@@ -451,6 +514,14 @@ try {
         GS.browserDisplay({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), GS.browserDisplay({ GHOSTFLEET_BROWSER_DISPLAY: '0' }, 'darwin')]);
     is('showing it and giving it back cross a pairing; the switch and the check stay with the machine', [true, true, false, false],
        ['browser-show', 'browser-hide', 'browser', 'browser-check'].map(x => GS.PAIR_VERBS.has(x)));
+    // A ghost removed: its browser's state folder goes with it, and nobody else's. (Off left the
+    // heron's in place, above.)
+    const OST = ST.stateDir(OTTER, OTTER_AT);
+    fs.mkdirSync(ST.PROFILE_OF(OST), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(ST.PROFILE_OF(OST), 'Kept'), 'signed in');
+    const gone = await phone.api(api127, 'POST', '/api/ghosts/remove', { slug: OTTER }, { headers: { 'x-fleet-assertion': JSON.stringify(await phone.fresh(api127, 'open')) } });
+    is('removing a ghost removes its browser\'s state folder, keeps its own folder, and leaves another ghost\'s state alone', [200, false, true, true],
+       [gone.status, there(OST), fs.readdirSync(path.join(GH, '.removed')).some(n => n.startsWith(`${OTTER}-`)), there(path.join(ST.PROFILE_OF(HST), 'Kept'))]);
   }
 } catch (e) {
   is(`the browser guard check (${PART}) ran to the end`, 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));

@@ -12,9 +12,25 @@ person already has open with their own sessions. This is a separate browser that
 
 - **One Chromium per ghost**, started by the ghost's browser tools (`mcp/ghost-browser.mjs`, one
   stdio MCP server per ghost session) on its first call, and stopped when the session ends.
-- **Its profile is `<ghost>/.browser/profile`**, so a sign-in survives a restart. The `.browser`
-  folder is the ghost's but not its to touch: the guard refuses any tool call of the ghost's that
-  names it, whether to read or to write (its cookies are sign-ins).
+- **Its profile is in a state folder of its own, outside the ghost's folder and the ghosts' home**:
+  `$XDG_DATA_HOME/ghostfleet/browsers/<key>/profile` (`~/.local/share/…` when `XDG_DATA_HOME` is
+  unset or not absolute), so a sign-in survives a restart. `<key>` is 16 hex of the sha256 of the
+  ghost's slug and the time it was made, so a ghost made again under the same name starts with a
+  fresh profile. The root and each folder in it are 0700.
+  - **One function gives the path**: `stateDir` in `lib/ghost-state.mjs`. The engine reads it from
+    the ghost's folder (`stateDirOf`, the folder's name and its `.ghost.json`'s `created`);
+    fleet-serve and the live view read it from the roster (`browserState` in `lib/ghosts.mjs`).
+  - **Why this root**: ghostfleet's state that is not config already lives under
+    `XDG_DATA_HOME/ghostfleet` (`lib/semantic.mjs`), and nothing here uses `XDG_STATE_HOME`. **Why a
+    hash**: a readable `<slug>-<created>` puts the control socket (§5) past a Mac's 104 bytes under
+    an ordinary home.
+  - **The ghost's own `.browser` holds its downloads, and nothing of the profile.** A profile from
+    before, in `<ghost>/.browser/profile`, is moved out on the browser's first start.
+  - **Removing a ghost removes its state folder.** Turning Use a browser off leaves it (§8).
+  - **The guard refuses it to the ghost**, to read or to write: any tool call that names the root
+    or a folder in it, by its path or by its words (`ghostfleet/browsers`, however the rest of the
+    path is spelled), as it refuses `.browser`. A walk whose root holds it is held (see "What this
+    cannot promise" in §5).
 - **Found, never installed** (`findBrowser` in `lib/ghost-browser.mjs`): `$GHOSTFLEET_BROWSER`,
   then Chrome, Chromium and Edge in their usual places and on `PATH`, then a Playwright cache
   (`~/.cache/ms-playwright/chromium-*`, `chromium_headless_shell-*`, and the Mac's
@@ -256,10 +272,20 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 - **While it is shown, the owner has it.** Their input is theirs and is never held. The audit
   says when the owner took over and when they gave it back, and the ghost's tools answer "the
   owner has the browser" until then.
-- **Control** is a unix socket, `<ghost>/.browser/control.sock` (0600, in a 0700 folder), owned
-  by the MCP process. fleet-serve is its only client. It takes one JSON line per request:
+- **Control** is a unix socket, `<state folder>/control.sock` (0600, in the 0700 state folder of
+  §1), owned by the MCP process. fleet-serve is its only client, for itself and the live view (§10).
+  It takes one JSON line per request, and every line carries the launch's token:
+  - **The token** is 32 random bytes, as hex, in `control.token` beside the socket (0600). Each
+    launch of the tool writes a new one before the socket listens, and removes both when it ends.
+  - **A line without it, with a wrong one, or with the launch before's** is answered
+    `{ ok: false, why: 'bad-token' }`, and its connection is closed; nothing it asked is done. The
+    check compares sha256 digests in constant time.
+  - **Clients read the file when they call**, so a relaunched browser's token is the one the next
+    call carries. fleet-serve reads it per call (`controlCall` in `lib/ghosts.mjs`), and the live
+    view when it opens (`controlClient` in `lib/ghost-view.mjs`).
 
 ```
+{ token, op: … } on every line below.
 { op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', running, pid, url, title,
                                            tabs: [{ id, title, url, current }] }
 { op: 'show', how: 'window'|'view' }   → { ok, mode } | { ok: false, why, text }
@@ -272,8 +298,42 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 `running` says whether a browser is up (the tool is, or there would be no socket), so the roster
 can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
 `no-browser` or `launch-failed`. The socket is made when the tool starts, before any browser, and a
-socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux): a ghost folder
-deep enough to pass that gets no socket, and the tool says so on stderr.
+socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux, the NUL included).
+The socket is the root plus 30 bytes, so under a home of up to 40 bytes it fits a Mac's 103, whatever
+the slug. A home or an `XDG_DATA_HOME` deep enough to pass that gets no socket, and the tool says so
+on stderr.
+
+### What this cannot promise
+
+- **A ghost runs as the same OS user as fleet-serve and its browser.** The state folder's 0700
+  keeps other accounts out, not the ghost. What keeps the ghost out is the guard, and the guard
+  reads tool calls. With Use this computer on, a call it cannot read runs; and a script the owner
+  approves runs whatever it says. Either one can read the profile and, with the token beside the
+  socket, drive the browser through `control.sock` without the guard. The token keeps out a process
+  that does not read the state folder; it cannot keep out one that does.
+- **Cookies are plaintext at rest.** The engine starts Chromium with `--use-mock-keychain` on a Mac
+  and `--password-store=basic` on Linux (§1), so nothing the system holds encrypts the profile's
+  cookies, and reading the profile is taking its sessions. That is why the profile is out of the
+  ghost's folder and refused by path and by word.
+- **The guard reads the words of a call, and a path can be built so the words do not say it.**
+  What it does about that, in `lib/ghost-guard.mjs` (`reachActs`):
+  - **A walk whose root holds the state root is held** (`sweep`), with Use this computer on too:
+    `grep -r`/`-R`, `rg`, `ag`, `find`, `tar`, `cp -r`, `ls -R`, `du`, `tree`, `zip -r`, `rsync -r`,
+    and the Grep and Glob tools given such a folder, or given none while in one. That is `/`, the
+    account's home, `~/.local` and every folder down to the root. Its harm is an honest search
+    reading every ghost's sessions into the conversation, which no switch makes right. A walk inside
+    the ghost's own folder is free.
+  - **A path built as it runs is held** (`unknown`, which Use this computer runs) for the readers
+    that hand a file's bytes on: `cat`, `less`, `head`, `tail`, `grep`, `base64`, `cp`, `tar`, `zip`,
+    `rsync`, `scp`, a file `curl` uploads (`-T`, `-d @`, `-F name=@`), words `xargs` appends, and a
+    `<` redirect into one of them. "Built as it runs" is `$( )`, a backtick, or any variable; the
+    guard expands `~` and nothing else. The Read tool's path is held the same way when it is written
+    as a shell would build it. An interpreter's script and a program the guard does not know are held
+    already, as calls it cannot read.
+  - **Measured on the live ghosts' own calls**, the run-time rule over every reader the guard knows
+    held more than 2 in 100 of them. It was narrowed to the list above: a variable that is a count, a
+    pattern or a filter's value is no path, and `wc`, `strings`, `xxd`, `od`, `ls` and the like no
+    longer hold for one. A guard that holds everyday commands teaches the owner to press Allow.
 
 ## 6. Sign-ins
 
@@ -462,6 +522,9 @@ owner's own taps and keys sent into it. The server half is `lib/ghost-view.mjs`.
   owner's own clients, never for an agent, a connected app, Siri, the SMS door, push or a host. The
   socket's gates are the terminal's: the Host, the rate limit, and an Origin that is required, not
   only checked when present.
+- **How it reaches the browser.** Through the ghost's control socket (§5), in its state folder (§1),
+  which the server finds from the roster's slug and the time the ghost was made (`viewDir` in
+  `bin/fleet-serve.mjs`), carrying the launch's token, read when the view opens.
 - **Opening it never shows the browser.** The view takes only a browser already shown as the
   view. The sheet sends `browser-show {how: 'view'}` only on the owner's press: the Show that
   opened it, or its own Show. It never does so on mount from restored, reloaded or polled state, and
