@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
-const { accountLoginReason, loggedOutFooter, firstRunScreen, claudeSigninReason } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
+const { accountLoginReason, loggedOutFooter, firstRunScreen, claudeSigninReason, accountLoginURL } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
 let n = 0;
 const fail = (s) => { console.error(s); process.exitCode = 1; };
 // EVERY CAPTURE, BOTH DIRECTIONS, for each reader: what it must say on its own captures, and that
@@ -28,6 +28,16 @@ const widths = (pre) => fs.readdirSync(path.join(root, 'test/fixtures')).filter(
 if (widths('claude-logged-out-start-') !== '40,56,80,120,200') fail(`signed-out start captures at ${widths('claude-logged-out-start-')}`);
 if (widths('claude-first-run-theme-') !== '40,56,80,120,200') fail(`first-run captures at ${widths('claude-first-run-theme-')}`);
 if (!(sets.other >= 100)) fail(`only ${sets.other} other captures to stay silent on`);
+if (widths('claude-account-login-short-link-') !== '56,80,120,200') fail(`short-link sign-in captures at ${widths('claude-account-login-short-link-')}`);
+// THE LINK, READ WHOLE, on every sign-in screen captured, in both of Claude's shapes. Claude breaks a
+// link wider than the pane over lines itself, and each capture's link ends in a run of placeholder
+// a's (the full link's state, the short link's handle), so a reader that stops at a break returns a
+// link that does not end in that run, or none at all.
+for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.startsWith('claude-account-login-'))) {
+  const url = accountLoginURL(fs.readFileSync(path.join(root, 'test/fixtures', file), 'utf8'));
+  if (!url || !url.endsWith('a'.repeat(43))) fail(`${file}: the link read is ${url ? `${url.length} characters, not the whole of it` : 'none'}`);
+  n++;
+}
 // Existing test/run.sh's auth-error pane is synthetic. There is no captured expired
 // pane in the starting tree; keep that provenance explicit instead of inventing one.
 for (const width of [56, 80, 120, 200]) {

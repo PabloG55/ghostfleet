@@ -183,6 +183,24 @@ export async function checkAccountLogin({ home, remote, rt, T, pushed, is, read,
     is('a Claude signed out at its prompt is offered as an account sign-in', 'api-1', (await offered())?.session);
     r = await start();
     is('its start types /login and reaches the code', [200, 'prompt', before.commands + 1], [r.status, (await state()).mode, (await state()).commands]);
+    // THE STATE, where the link carries one: a code whose state is another attempt's is refused, and
+    // nothing is typed. And 2.1.350's screen (test/fixtures/claude-account-login-short-link-*): its
+    // paste prompt over two lines and a short link with no state. Read for one line and a full link,
+    // it was not asking for a sign-in; asked for a state the link never had, every code for it was
+    // another attempt's. Its code goes to the Claude that drew the link, which holds the state.
+    const typed = (await state()).count;
+    const signedOut = read(path.join(remote.fleet, 'logins', `${r.json?.id}.json`));
+    r = await remote.auth.verb(remote.base, 'fleet_account_login_finish', { project: 'acme-api', id: signedOut.id, code: code.replace(/#.*$/, '#another-attempt') },
+      await remote.auth.fresh(remote.base, 'finish login'));
+    is('a code whose state is another attempt\'s is refused, and nothing is typed', [400, true, typed],
+      [r.status, /another sign-in attempt/.test(r.json?.text || ''), (await state()).count]);
+    await mode('short');
+    r = await start();
+    const short = read(path.join(remote.fleet, 'logins', `${r.json?.id}.json`));
+    is('a 2.1.350 sign-in screen is read, and its short link is the one offered', [200, `https://claude.ai/oauth/authorize?${'a'.repeat(45)}`], [r.status, short.authorize]);
+    r = await finish(short);
+    const shortDone = await state();
+    is('...and the code for it is typed into that Claude, exactly, once', [200, typed + 1, true], [r.status, shortDone.count, shortDone.exact]);
     tm(remote, 'kill-server'); currentSocket = 'cf-personal-acme-api'; fs.unlinkSync(control);
     const personalFleet = path.join(remote.home, '.claude-personal/fleet'); fs.mkdirSync(personalFleet, { recursive: true });
     fs.writeFileSync(path.join(remote.home, '.config/ghostfleet/projects'), `acme-api\t${remote.project}\twork\nacme-api\t${remote.project}\tpersonal\n`);
