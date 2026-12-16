@@ -2325,7 +2325,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
         return { title: d.getAttribute('aria-label'), body: d.querySelector('.modal-body > p')?.textContent.trim() ?? null,
                  steps: [...d.querySelectorAll('.ghost-mac-step')].map(li => ({ step: li.dataset.step, on: li.dataset.on === 'true',
                    name: li.querySelector('.ghost-mac-text > span')?.textContent.trim(), says: seen(li.querySelector('.ghost-mac-on')) ? 'on' : seen(li.querySelector('.ghost-mac-off')) ? 'off' : null,
+                   help: (() => { const h = li.querySelector('.ghost-mac-stuck'); return h && seen(h) ? h.textContent.trim() : null; })(),
+                   h: Math.round(li.getBoundingClientRect().height),
                    button: (() => { const b = li.querySelector('.ghost-mac-off button'); return b && seen(li.querySelector('.ghost-mac-off')) ? { text: b.textContent.trim(), primary: b.classList.contains('primary'), live: !b.disabled } : null; })() })),
+                 panel: Math.round(d.querySelector('.modal-body').getBoundingClientRect().height),
                  last: [...d.querySelectorAll('.ghost-mac-last > span')].filter(seen).map(x => x.textContent.trim()),
                  foot: [...d.querySelectorAll('footer button')].map(b => [b.textContent.trim(), b.classList.contains('primary')]),
                  tops: [...d.querySelectorAll('.ghost-mac-step, .ghost-mac-last, footer')].map(x => Math.round(x.getBoundingClientRect().top)) };
@@ -2413,6 +2416,15 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], ['x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'], [false, false], k0?.tops],
          [o1, o2, (k1?.steps || []).map(x => x.on), k1?.tops]);
 
+      // 2b. A switch he pressed Open for but has not come back from is not "still Off" yet: the slow
+      //     read every few seconds, sent while he is away, must not raise the help. (A switch turned
+      //     on on a stale row reads Off in the very same way, so the help is all the sheet can say.)
+      await browser.evaluate(() => { window.__macHold = 0; });
+      { const r = await reads(); await until(async () => (await reads()) > r, 8000); }
+      const kb = await mac();
+      is('...Open pressed on both, he has not come back (only the slow read ran): neither step shows the help, and the rows are as tall as they will be with it',
+         [[null, null], true], [(kb?.steps || []).map(x => x.help), (kb?.steps || []).every(x => x.h >= 56)]);
+
       // 3. A switch turned on in System Settings, read fresh, turns its step on. Each read is timed
       //    from just after one of the sheet's slow reads, so the next of those is seconds away and the
       //    step can only have turned on by the read the focus, or the page being seen again, asked for.
@@ -2432,6 +2444,18 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('...back from System Settings (the page gets the focus): the Mac is read again at once and Accessibility turns on where it stands; the next Open is the one to press, and nothing moved',
          [true, true, true, [['accessibility', 'on', null], ['recording', 'off', { text: 'Open', primary: true, live: true }]], ['Open takes you to that switch on this Mac. Come back here once it is on.'], [['Close', false]], k0?.tops],
          [flipped1 === true, ms1 < 1500, rf >= 1, (k2?.steps || []).map(x => [x.step, x.says, x.button]), k2?.last, k2?.foot, k2?.tops]);
+      is('...and the step he pressed Open for, came back to, and that still reads Off says what to do about a row that is on but old: Remove it with −, press Open again; the step that turned on says nothing, and neither the rows nor the panel moved',
+         [[null, 'Already on and still says Off? Remove it from the list with − and press Open again.'], kb?.steps.map(x => x.h), kb?.panel, k0?.tops],
+         [(k2?.steps || []).map(x => x.help), (k2?.steps || []).map(x => x.h), k2?.panel, k2?.tops]);
+      // Open again clears it until he is back again; turned on, it is gone.
+      await stepBtn('recording');
+      await until(async () => (await mac())?.steps?.[1]?.help === null, 4000);
+      const k2b = await mac();
+      is('...Open pressed again: the help goes until he comes back again, and nothing moved',
+         [[null, null], k2?.panel], [(k2b?.steps || []).map(x => x.help), k2b?.panel]);
+      await browser.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await until(async () => (await mac())?.steps?.[1]?.help !== null, 4000);
+      await macShots('mac-setup-stuck', MAC_WIN);
       await macShots('mac-setup-one-on', MAC_WIN);
       // ...the page being seen again, the same way.
       r0 = await afterPoll();
@@ -2441,6 +2465,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const rv = (await reads()) - r0;
       await atRest();
       const k3 = await mac();
+      is('...turned on, a step has no help even though it was pressed and came back to',
+         [[null, null]], [(k3?.steps || []).map(x => x.help)]);
       is('...and when the page is seen again: Screen & System Audio Recording turns on; both on, the sheet says so, its Continue is the one to press, and nothing moved',
          [true, true, [['accessibility', 'on'], ['recording', 'on']], ['Both are on. Next, turn on Use the screen for Steady Heron.'], [['Continue', true]], k0?.tops],
          [flipped2 === true, rv >= 1, (k3?.steps || []).map(x => [x.step, x.says]), k3?.last, k3?.foot, k3?.tops]);

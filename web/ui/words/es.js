@@ -1487,6 +1487,8 @@ export default {
   "ghosts.screen.macSetup.back": "Abrir te lleva a ese interruptor en esta Mac. Vuelve aquí cuando esté activado.",
   "ghosts.screen.macSetup.done": "Los dos están activados. Ahora activa Usar la pantalla para {name}.",
   "ghosts.screen.macSetup.continue": "Continuar",
+  "ghosts.screen.macSetup.stuck": "¿Ya está activado y sigue diciendo Desactivado? Bórralo de la lista con − y vuelve a apretar Abrir.",
+  "ghosts.screen.macSetup.stale": "Ghostfleet Screen se actualizó, así que cualquier fila suya en Ajustes del Sistema quedó vieja. Bórrala con − y luego aprieta Abrir.",
   "ghosts.screen.macSetup.opened": "Ajustes del Sistema está abierto en {what} en esta Mac. Activa Ghostfleet Screen allí.",
   "ghosts.screen.macTools.title": "Faltan las herramientas de línea de comandos de Apple",
   "ghosts.screen.macTools.body": "{name} usa la pantalla de esta Mac a través de una app auxiliar, Ghostfleet Screen, que se configura con las herramientas de línea de comandos de Apple. No están instaladas en esta Mac.",

@@ -1455,6 +1455,14 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   const mac = st.mac || {};
   const owner = !!fleet.ghostScreenHere && !!fleet.ghostVerb;
   const [busy, setBusy] = useState('');
+  // The help under a step that still reads Off: he pressed its Open, left, came back, and the Mac
+  // read after he came back still says Off. The switch itself cannot be read here (the list lives
+  // in a database a user program cannot open), so this is the only sign a row he turned on is an
+  // old one, from a program made earlier with the same id, which macOS does not count for this one.
+  const [stuck, setStuck] = useState([]);
+  const opened = useRef(new Set());   // steps whose Open he pressed this time the sheet has been up
+  const comeBack = useRef(false);     // he has come back since: the next read is the one that counts
+  const wasStale = useRef(false);     // the helper was made from an older source when the sheet saw it
   const said = useRef(onState); said.current = onState;
   useEffect(() => {
     if (!owner) return undefined;
@@ -1467,20 +1475,31 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
       if (document.visibilityState === 'hidden') return;
       if (asking) { again = true; return; }
       asking = true; again = false;
-      try { const r = await fleet.ghostScreenHere(); if (live && r && typeof r.here === 'string') said.current({ here: r.here, mac: r.mac || null }); }
+      // Only a read that went out after he came back counts as "still Off after coming back": the
+      // slow read every few seconds, sent while he was away in System Settings, must not.
+      const back = comeBack.current; comeBack.current = false;
+      try {
+        const r = await fleet.ghostScreenHere();
+        if (live && r && typeof r.here === 'string') {
+          said.current({ here: r.here, mac: r.mac || null });
+          if (back) setStuck([...opened.current]);
+        }
+      }
       catch {} finally { asking = false; }
       if (again && live) read();
     };
+    const returned = () => { if (opened.current.size) comeBack.current = true; read(); };
     read();
     const every = setInterval(read, MAC_POLL);
-    addEventListener('focus', read); document.addEventListener('visibilitychange', read);
-    return () => { live = false; clearInterval(every); removeEventListener('focus', read); document.removeEventListener('visibilitychange', read); };
+    addEventListener('focus', returned); document.addEventListener('visibilitychange', returned);
+    return () => { live = false; clearInterval(every); removeEventListener('focus', returned); document.removeEventListener('visibilitychange', returned); };
   }, [owner]);
   const on = (k) => mac[k] === true;
   const both = st.here === 'ok' && on('accessibility') && on('recording');
   const next = MAC_STEPS.find(k => !on(k));
   const open = async (which) => {
     if (busy || !owner) return;
+    opened.current.add(which); setStuck(x => x.filter(k => k !== which));   // pressed again: say nothing until he is back again
     setBusy(which);
     try {
       const r = await fleet.ghostVerb('screen-setup', { open: which });
@@ -1489,7 +1508,8 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
     } catch (x) { toast(x.message || String(x), 'bad'); }
     finally { setBusy(''); }
   };
-  const last = both ? 'done' : mac.built !== 'current' ? 'first' : 'back';
+  if (mac.built === 'stale') wasStale.current = true;
+  const last = both ? 'done' : wasStale.current ? 'stale' : mac.built !== 'current' ? 'first' : 'back';
   return (
     <Modal sheet title={t('ghosts.screen.macSetup.title')} onClose={onClose}>
       <div class="modal-body ghost-elsewhere ghost-mac">
@@ -1498,7 +1518,10 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
           {MAC_STEPS.map((k, i) => (
             <li key={k} class={`ghost-mac-step${on(k) ? ' is-on' : ''}`} data-step={k} data-on={on(k) ? 'true' : 'false'}>
               <span class="ghost-mac-n" aria-hidden="true">{on(k) ? <Icon name="check" /> : i + 1}</span>
-              <span class="ghost-mac-text"><span>{t(`ghosts.screen.macSetup.${k}`)}</span><span class="muted small">{t(`ghosts.screen.macSetup.${k}.what`)}</span></span>
+              <span class="ghost-mac-text"><span>{t(`ghosts.screen.macSetup.${k}`)}</span><span class="ghost-mac-sub small">
+                <span class="muted">{t(`ghosts.screen.macSetup.${k}.what`)}</span>
+                <span class="ghost-mac-stuck" data-stuck={stuck.includes(k) && !on(k) ? 'true' : undefined} aria-hidden={!(stuck.includes(k) && !on(k)) || undefined}>{t('ghosts.screen.macSetup.stuck')}</span>
+              </span></span>
               <span class="ghost-mac-state">
                 <span class="ghost-mac-on" aria-hidden={!on(k) || undefined}>{t('ghosts.screen.macSetup.on')}</span>
                 <span class="ghost-mac-off" aria-hidden={on(k) || undefined}>
@@ -1515,7 +1538,7 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
           ))}
         </ol>
         <p class="ghost-mac-last" aria-live="polite">
-          {['first', 'back', 'done'].map(k => (
+          {['first', 'stale', 'back', 'done'].map(k => (
             <span key={k} class={`ghost-mac-${k}`} aria-hidden={k !== last || undefined}>
               {k === 'done' ? <><Icon name="check" /><span>{t('ghosts.screen.macSetup.done', { name: g.name })}</span></> : t(`ghosts.screen.macSetup.${k}`)}
             </span>
