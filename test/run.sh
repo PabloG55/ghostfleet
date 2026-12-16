@@ -39591,6 +39591,62 @@ fi
 #   the vm going offline as one row under its heading with nothing above it moving.
 # Watched red against origin/feat/agents-mode's runtime, which refused every ghost route from a
 # pair, and against copies broken one row at a time (listed in the PR).
+group "Sign-in codes by email: an IMAP stub's newest code from the right sender, read only"
+# lib/otp-imap.mjs against test/helpers/imap-stub.mjs: a TLS IMAP server on 127.0.0.1 that writes
+# down every command it is sent and answers a write as if it had done it, so a reader that writes
+# is caught by what it SENT, not by what changed. The rows: the newest code from the sign-in's
+# sender after the moment it asked, never an older one or another sender's; EXAMINE and never
+# SELECT, no STORE, COPY, MOVE, EXPUNGE or DELETE, every body as BODY.PEEK[]; a password with a
+# quote, a backslash and non-ASCII goes as a literal; quoted-printable latin-1, base64 HTML and an
+# encoded From all read; a code that arrives during the wait is found by the next round; a wait
+# that runs out and a refused password say so in plain words with no code in them; and a
+# certificate from a CA nobody added, or for another name, is refused before a single command
+# goes out (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off).
+if command -v node >/dev/null 2>&1; then
+  GIM="$(mktemp -d "$TEST_RUNS.$$.otpimap.XXXXXX")"
+  node "$ROOT/test/helpers/otp-imap-check.mjs" > "$GIM/rows" 2> "$GIM/err"
+  is "email-code helper exits cleanly" "0" "$?"
+  is "...without complaining"            ""  "$(head -2 "$GIM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 17 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GIM/rows")" -ge 17 ] && echo yes || echo "no: $(grep -c "$US" "$GIM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIM/rows"
+  rm -rf "$GIM"
+else
+  skip "Sign-in codes by email" "node missing"
+fi
+
+group "Sign-in codes by SMS: the token is the door, a code lives ten minutes, and it crosses the pairing to the machine that asked"
+# lib/otp-sms.mjs, the /api/sms door and the signed /api/sign-in-codes/take, on two real
+# fleet-serves paired with each other (laptop and vm). The phone posts to the laptop; a ghost on
+# the vm is signing in. The rows: no token, a wrong one, an app's, a cut one and a revoked one
+# are each a bare 401; a text lives ten minutes (an injected clock, nobody waits), in memory, cut
+# at 2 KB; the vm's fill takes the laptop's code across the pairing and the take removes it, so
+# it is used once, while another sender's stays; only a paired machine may take one, not the
+# desk and not a phone; a door is made, listed and revoked on its own machine, and from the
+# paired machine's Connected apps; and no text, sender, code or token lands in either machine's
+# log, audit or home. The Mac's Messages is read off a chat.db made here with sqlite3 (a code
+# kept only in attributedBody, older and outgoing messages left), and a database it cannot open
+# says Full Disk Access; those rows are #NA off a Mac. The owner's own chat.db is never opened:
+# every reader is pointed at a throwaway path first.
+if command -v node >/dev/null 2>&1; then
+  GSM="$(mktemp -d "$TEST_RUNS.$$.otpsms.XXXXXX")"
+  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" > "$GSM/rows" 2> "$GSM/err"
+  is "SMS-code helper exits cleanly" "0" "$?"
+  is "...without complaining"          ""  "$(head -2 "$GSM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 31 rows on a Mac and off one (four of them #NA there) when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GSM/rows")" -ge 31 ] && echo yes || echo "no: $(grep -c "$US" "$GSM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GSM/rows"
+  rm -rf "$GSM"
+else
+  skip "Sign-in codes by SMS" "node missing"
+fi
+
 group "Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home"
 if command -v node >/dev/null 2>&1; then
   GPK="$(mktemp -d "$TEST_RUNS.$$.gpair.XXXXXX")"
@@ -39685,7 +39741,7 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env.
 GSI="$(mktemp -d "$TEST_RUNS.$$.signins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "56" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "57" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

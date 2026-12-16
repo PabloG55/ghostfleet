@@ -226,6 +226,10 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     sender pattern, polling up to `timeout` (default 120 s, at most 300 s).
   - It takes the code with the sign-in's pattern, or by default the first 4–8 digit number next to
     a word like code, código or verification.
+  - The sender pattern is a glob or a substring, case-blind. When a From header has a bracketed
+    address, only that address is the sender: an address written into the display name is not.
+  - The server's certificate is checked against the system's roots. `GHOSTFLEET_IMAP_CA` adds one
+    more root (a test's own CA), and nothing turns the check off.
 - **SMS** (`lib/otp-sms.mjs`): an in-memory inbox in fleet-serve. A code is kept until it is used
   or for 10 minutes, whichever comes first, and is never written to disk or to a log. It comes in
   two ways:
@@ -238,6 +242,8 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     machine's inbox (`POST /api/sign-in-codes/take`, signed with `peerRequest` and checked with
     `verifySigned`). It asks for a message newer than `since` that matches the sign-in's sender
     and pattern, and a take removes the code from that inbox, so it is used once.
+  - A text posted without a sender counts for any sign-in, but only after every text whose sender
+    matched, so a code is never handed to a sign-in that is waiting for someone else's.
 
 ## 8. Settings
 
@@ -296,8 +302,20 @@ owner's.
   - `source-save {id, command?, server?, values?}` → `{ source }`. A `command` or `server` of `null`
     clears it, and `values` go straight into the store under the source's names.
 - **SMS:**
-  - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool }, url }`
+  - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool, text? }, url }`.
+    `url` is the origin a phone reaches this machine at (the first origin it is configured with),
+    and the door is `<url>/api/sms`. Off a Mac, `mac` is `{ here: false, on: false, fda: false }`;
+    `text` says why Messages cannot be opened, in words that name Full Disk Access.
   - `sms-token` → `{ id, token, url }`. The token is shown once and is never readable again.
-  - `sms-token-revoke {id}`
-  - `sms-mac {on}`
-  - The tokens are also rows in Settings → Connected apps, each with a Revoke.
+  - `sms-token-revoke {id}` → `{ id, revoked: true }`, or 404 for an id this machine does not know.
+  - `sms-mac {on}` → `{ mac }`, the same shape as in `sms`. It is refused (409) off a Mac.
+  - The four are made on the machine itself: asked through a paired machine they are refused as
+    settings that stay home, and a ghost may ask none of them.
+  - The tokens are also rows in Settings → Connected apps, each with a Revoke. `GET /api/connect/apps`
+    carries them as `sms: [{ id, kind: 'sms', created, last_used, host, host_key }]`, apart from
+    `tokens`, because an app's row draws a sign-in switch and a door has none. Revoke is the same
+    `POST /api/connect/apps/revoke {id, host?}` as an app's, on this machine or a paired one.
+  - The door itself (`POST /api/sms`, the phone's, not the screens'): a bare `401 { ok: false }`
+    for anything but a live token, `{ ok: true }` and nothing more for one. The body is JSON
+    `{ text, from? }` or plain text, and a text is cut at 2 KB. The relay refuses it, since its
+    bearer is not a passkey session.
