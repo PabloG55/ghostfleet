@@ -200,7 +200,17 @@ const MAC = process.platform === 'darwin';
 // ── the tool, against a real browser ────────────────────────────────────────────────────────────
 const found = GB.findBrowser();
 const PASS = 'Pw-7Hq2-steady-heron', USER = 'heron-user-7781', CODE = '482913', TYPED = 'typed-secret-zq81';
-const SECRETS = [PASS, USER, CODE, TYPED];
+// Two more sign-ins' passwords, for the pages that move a value (stub-portal /echo-login, /swap): one
+// that an address, a form and a script each spell differently (a space, /, &, +, a letter beyond
+// ASCII), and one the page copies into text fields. Neither is asked of the profile at the end: the
+// first is in the next page's address and title, which the browser keeps in its history
+// (docs/ghosts/browser.md §4, what none of this covers), and nothing here keeps the second out of
+// what the browser saves of a tab, though one measured run found it nowhere in the profile.
+const ECHO = 'echo pw/7&q+Z ñ-quiet', SWAP = 'Sw-4Kd9-quiet-lark';
+const SECRETS = [PASS, USER, CODE, TYPED, ECHO, SWAP];
+// Every spelling of ECHO a result could carry it in, and how many of them a text holds.
+const SPELLED = [ECHO, encodeURIComponent(ECHO), new URLSearchParams({ p: ECHO }).toString().slice(2)];
+const spelled = (s) => SPELLED.filter(x => String(s).includes(x)).length;
 // What the browser must never bring back: a file of the owner's, and the fleet's own answers.
 const FILE_CANARY = 'planted-file-canary-quiet-tern-5531', FLEET_CANARY = 'fleet-answer-canary-amber-otter-8817';
 let fleetHits = [], extraHits = [], extraPorts = [];
@@ -209,6 +219,9 @@ let fleetHits = [], extraHits = [], extraPorts = [];
 // is held while `holdForm` is on, and one of the code page's forms while `holdCode` is.
 const asked = [], secretAsks = [];
 let allowed = '', holdForm = true, holdCode = false;
+// The 'flip' sign-in's value is answered only once the page has turned its form into a GET one
+// (stub-portal flip): a form changed while the value is on its way.
+let beforeFlip = null;
 const server = http.createServer((req, res) => {
   // Anything but the tool's own POSTs is a page reaching the fleet: counted, and answered with the
   // canary, as fleet-serve would answer a page of its own.
@@ -236,7 +249,9 @@ const server = http.createServer((req, res) => {
     if (req.url === '/api/ghosts/browser-secret') {
       secretAsks.push(body);
       if (body.origin !== allowed) return reply({ ok: false, text: 'That sign-in is not for this site' });
-      return reply({ ok: true, value: body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE });
+      const value = body.signin === 'echo' ? ECHO : body.signin === 'swap' ? SWAP : body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE;
+      if (body.signin === 'flip' && beforeFlip) return beforeFlip().then(() => reply({ ok: true, value }));
+      return reply({ ok: true, value });
     }
     if (req.url === '/api/ghosts/browser-signins') return reply({ signins: [{ id: 'portal', label: 'Billing portal', origin: allowed, code: 'totp' }] });
     res.writeHead(404); res.end('{}');
@@ -402,6 +417,7 @@ if (!found.ok) {
   extraPorts = [extra.address().port];
   const site = await portal({ username: USER, password: PASS, code: CODE });
   allowed = new URL(site.base).origin;
+  beforeFlip = () => site.flip();
   // The positive control for the port check: a port this helper listens on is seen.
   const probe = net.createServer();
   await new Promise(r => probe.listen(0, '127.0.0.1', r));
@@ -539,6 +555,7 @@ if (!found.ok) {
     t = await m.call('tree');
     const mpw = refOf(t.text, /textbox "Password"/), plain = refOf(t.text, /textbox "Plain"/), acct = refOf(t.text, /textbox "Account"/);
     r = await m.call('password', { signin: 'portal', ref: mpw, username_ref: acct });
+    is('a password field in no form at all is filled as before: it sends nothing by itself', 'filled', shown(r));
     r = await m.call('type', { ref: mpw, text: TYPED, replace: true });
     const typeAsk = asked.filter(a => a.action === 'type').at(-1);
     is('type into a password field: the check is told how many characters, never which', [TYPED.length, false], [typeAsk?.length, 'text' in (typeAsk || {})]);
@@ -558,6 +575,119 @@ if (!found.ok) {
     await m.call('open', { url: `${site.base}/mask?evil=1` });
     r = await m.call('look');
     is('a page that takes the cover away gets no picture', [true, false, true], [r.error, !!r.image, /removed a cover/.test(r.text)]);
+
+    // ── the value, wherever it goes (docs/ghosts/browser.md §4) ──
+    // In a block of its own: its names are its own.
+    {
+      // A GET form would send what is in it in the address it goes to: it is not filled, and the value
+      // is not even asked for. Four ways a form is one.
+      for (const [where, how] of [['/get-login', 'method=get'], ['/nomethod-login', 'no method'], ['/formmethod-login', 'a submit button with formmethod=get'],
+        ['/formmethod-login?how=image', 'an image button outside it with formmethod=get']]) {
+        await m.call('open', { url: `${site.base}${where}` });
+        t = await m.call('tree');
+        const n0 = secretAsks.length;
+        r = await m.call('password', { signin: 'portal', ref: refOf(t.text, /textbox "Password"/), username_ref: refOf(t.text, /textbox "Username"/) });
+        const did = asked.at(-1);
+        const after = await m.call('tree');
+        is(`a sign-in form with ${how}: nothing filled, and the ghost is told why in fixed words and to tell the owner`, [true, true, true, true, false],
+           [r.error, /^nothing was filled: this form would send the password in the page's address \(a GET form\)/.test(r.text), /tell the owner in one line/.test(r.text),
+            /\[secret, empty\]/.test(lineOf(after.text, /textbox "Password"/)), /value "|\[secret/.test(lineOf(after.text, /textbox "Username"/))]);
+        is(`… (${how}) and no value was asked of the server for it`, 0, secretAsks.length - n0);
+        if (where === '/get-login') {
+          is('… and the owner hears of it: the server is told the fill did not happen, and why', ['password', 'portal', 'unfilled', 'get'],
+             [did?.action, did?.signin, did?.did?.effect, did?.did?.why]);
+          // The page is a GET form: its Sign in sends the fields in the address, and they are empty.
+          await m.call('click', { ref: refOf(after.text, /button "Sign in"/) });
+          is('… and its Sign in sends the fields in the address, which hold nothing of the sign-in\'s', [1, false],
+             [site.got().length, site.got().some(q => SECRETS.some(s => q.includes(encodeURIComponent(s))))]);
+        }
+      }
+      // A form that turns into a GET one while the value is on its way: the set itself refuses it.
+      await m.call('open', { url: `${site.base}/flip-login` });
+      t = await m.call('tree');
+      const nf = secretAsks.length;
+      r = await m.call('password', { signin: 'flip', ref: refOf(t.text, /textbox "Password"/) });
+      t = await m.call('tree');
+      is('a form that turns into a GET one while the value is on its way: the set refuses it, in the same words, and the field stays empty', [1, true, true, true],
+         [secretAsks.length - nf, r.error, /\(a GET form\)/.test(r.text), /\[secret, empty\]/.test(lineOf(t.text, /textbox "Password"/))]);
+
+      // A POST sign-in whose next page puts the password in its address, its title, its text and a link:
+      // every result says [secret] where it was, in no spelling of it, and so does what the server is told.
+      await m.call('open', { url: `${site.base}/echo-login` });
+      t = await m.call('tree');
+      r = await m.call('password', { signin: 'echo', ref: refOf(t.text, /textbox "Password"/) });
+      const clicked = await m.call('click', { ref: refOf(t.text, /button "Sign in"/) });
+      const echoDid = asked.filter(a => a.did).at(-1);
+      t = await m.call('tree');
+      const echoTabs = await m.call('tabs');
+      const waited = await m.call('wait', { url: '/echo?p=' });
+      is('a sign-in whose next page puts the password in its address: click\'s answer, tree, tabs and wait say [secret] there, and hold it in no spelling',
+         ['filled', [0, true], [0, true], [0, true], [0, true]], [shown(r), ...[clicked, t, echoTabs, waited].map(x => [spelled(x.text), x.text.includes('[secret]')])]);
+      is('… the tree has its title, text and link with [secret] in them', [true, true, true],
+         [/^"Welcome \[secret\]" at /.test(t.text), t.text.includes('Your password is [secret]'), /link "Go on as \[secret\]"/.test(t.text)]);
+      const stEcho = await ctl.ask({ op: 'state' });
+      is('… and so do what the server is told the press did and the owner\'s state', [[0, true], [0, true]],
+         [[spelled(JSON.stringify(echoDid)), String(echoDid?.did?.url).includes('[secret]')], [spelled(JSON.stringify(stEcho)), String(stEcho.url).includes('[secret]')]]);
+      const part = await m.call('wait', { text: ECHO.slice(0, 7), timeout: 1 });
+      const around = await m.call('wait', { text: 'Your password is', timeout: 5 });
+      is('… and wait does not find part of the value, which would answer each guess at it, and does find the words around it', [true, false], [part.error, around.error]);
+
+      // A field the page swaps, copies or turns into a text one after the value is set into it is covered
+      // as the field it was set into: in the tree, and in a picture; in a frame too. The ordinary field
+      // beside them is not.
+      // Whichever reads the page first after the swap finds the field by what it holds, and from then
+      // on it is a secret field to the others too: so each way of finding it is proved by a run in
+      // which it reads first. `first` is tree, look, or a key sent to the focused field (the page's
+      // Show password focuses the field it puts in, as real ones do).
+      const swapped = async (where, first) => {
+        await m.call('open', { url: `${site.base}${where}` });
+        const s0 = await m.call('tree');
+        const f = await m.call('password', { signin: 'swap', ref: refOf(s0.text, /textbox "Password"/) });
+        await m.call('click', { ref: refOf(s0.text, /button "Show password"/) });
+        if (first === 'key') { await m.call('key', { key: 'backspace' }); return { filled: shown(f), s: await m.call('tree') }; }
+        await m.call('click', { ref: refOf(s0.text, /button "Copy below"/) });
+        const x = { filled: shown(f) };
+        const shoot = async () => { x.pic = await m.call('look'); try { x.im = x.pic.image ? png(x.pic.image.data) : null; } catch { x.im = null; } };
+        if (first === 'look') await shoot();
+        x.s = await m.call('tree');
+        if (first !== 'look') await shoot();
+        return x;
+      };
+      const coveredIn = (x, re) => { const l = lineOf(x.s.text, re); return [/\[secret\]$/.test(l), /value "/.test(l)]; };
+      const solid = (x, top) => (x.im ? x.im.colours(42, top + 2, 340, top + 40) : [`no picture: ${x.pic.text}`]);
+      for (const [where, how] of [['/swap', ''], ['/swap-framed', ', in a frame']]) {
+        const x = await swapped(where, 'tree');
+        is(`a password field the page replaces with a text one, value and all${how}: the tree says [secret] as for a secret field, not as a value`,
+           ['filled', [true, false]], [x.filled, coveredIn(x, /textbox "Password"/)]);
+        is(`… and so it does for the clone of it the page makes${how}`, [true, false], coveredIn(x, /textbox "Copy"/));
+        is(`… and the ordinary field beside them still shows its own value${how}`, true, /value "an ordinary note"/.test(lineOf(x.s.text, /textbox "Note"/)));
+        const y = await swapped(where, 'look');
+        is(`… look, before any tree: the replaced field is one solid box${how}`, ['filled', ['17,17,17']], [y.filled, solid(y, 120)]);
+        is(`… and the clone${how}`, ['17,17,17'], solid(y, 220));
+        is(`… and the ordinary field is not covered${how}`, true, y.im ? y.im.colours(42, 322, 340, 360).length > 1 : `no picture: ${y.pic.text}`);
+        is(`… and no result held the value${how}`, false, [x.s.text, x.pic.text, y.s.text, y.pic.text].some(s => s.includes(SWAP)));
+        if (how) continue;
+        // Once covered, covered: a key that changes what it holds leaves it covered (it holds part of the
+        // value then, which the value alone would not cover).
+        await m.call('key', { key: 'backspace', ref: refOf(x.s.text, /textbox "Password"/) });
+        const s2 = await m.call('tree'), pic2 = await m.call('look');
+        let im2 = null;
+        try { im2 = pic2.image ? png(pic2.image.data) : null; } catch {}
+        is('… and after a key takes a character off it, it is still [secret] and still covered, and the rest of it is in no result', [[true, false], ['17,17,17'], false],
+           [coveredIn({ s: s2 }, /textbox "Password"/), im2 ? im2.colours(42, 122, 340, 160) : [`no picture: ${pic2.text}`], s2.text.includes(SWAP.slice(0, -1))]);
+        // The key itself reads the field it goes to first: a key sent to the swapped field before any
+        // tree or picture finds it holding the value, so what is left of it after the key is covered.
+        const z = await swapped(where, 'key');
+        is('… and a key sent to the swapped field before anything read it leaves it [secret], and the rest of it in no result', ['filled', [true, false], false],
+           [z.filled, coveredIn(z, /textbox "Password"/), z.s.text.includes(SWAP.slice(0, -1))]);
+      }
+      // The same field turned into a text one in place: covered before this change too, by the field.
+      {
+        const x = await swapped('/swap?toggle=1', 'tree');
+        is('a password field the page turns into a text one in place: still [secret], and still covered', ['filled', [true, false], ['17,17,17']],
+           [x.filled, coveredIn(x, /textbox "Password"/), solid(x, 120)]);
+      }
+    }
 
     // A press that sends, held and then let through.
     await m.call('open', { url: `${site.base}/form` });

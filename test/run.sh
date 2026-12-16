@@ -39781,6 +39781,24 @@ fi
 # point of it: the network layer holds both open rows by itself. The profile is searched twice,
 # once right after the sign-in: Chrome saves a tab's last few pages, and the pages the network
 # rows visit would push the filled sign-in out of Default/Sessions before the end.
+# And the value, wherever the page takes it (docs/ghosts/browser.md §4). A password is not filled
+# into a GET form (method=get, no method, a submit button or an image button outside the form with
+# formmethod=get, and a form that turns into one while the value is on its way), and is not even
+# asked of the server for one, and the owner hears of it; a field in no form is filled as before. A
+# sign-in whose next page puts the password in its address, title, text and a link has [secret] in
+# its place in click's answer, tree, tabs, wait, the did the server is told and the owner's state, in
+# each spelling (as it is, as a script and as a form encode it), and wait cannot be asked a piece of
+# it. A field the page replaces, clones or turns into a text one is [secret] in the tree and a solid
+# box in a picture, in a frame too, whichever of tree, look or a key reads it first, and stays so
+# after a key; the ordinary field beside it is not. Watched red, one break at a time: the GET test
+# off (13: the GET rows, the flip, and both profile searches, since the GET form then put the
+# password in the address and the browser's history kept it), the test before the value is fetched
+# off alone (4: the server was asked), the test in the set off alone (1: the flip), a field in no
+# form read as a GET form's (4), results not scrubbed (3), the checks not scrubbed (1), the owner's
+# state not scrubbed (1), wait matched against the page's own text (1), the tree not covering by
+# value (4), look not covering by value (4: the swap rows read it before the tree does, because a
+# field found either way is a secret field to both after), no field kept as secret once found (2),
+# and a key not reading its field first (1).
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
@@ -39940,7 +39958,8 @@ fi
 # sms-mac on with no passkey (1) and off needing one (1), the fill before this one, which focused
 # the field and sent keys (2: it said "filled", the sign-in's field stayed empty and the other
 # site's frame got the password), no sign-in claim on the submit (1), and a sign-in that cannot be
-# saved (3: the row that saves one, and the two that need it).
+# saved (3: the row that saves one, and the two that need it). And the audit words a fill the
+# engine refused for a GET form (lib/ghost-browser.mjs unfilled): without its words (1).
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
