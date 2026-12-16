@@ -64,6 +64,7 @@ import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, de
 import { pairScope } from '../lib/projects.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
+import * as GV from '../lib/ghost-view.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
@@ -1599,6 +1600,11 @@ async function readBody(req, cap = 1024 * 1024, { raw = false } = {}) {
 }
 
 let listening = null;
+// EVERY PORT THIS SERVER LISTENS ON, read from each listener once it is up (listensOn). A
+// ghost's browser is told them all (lib/ghosts.mjs browserCheck): a page that can reach one is the
+// ghost asking this server for what only the owner may, from inside a browser that holds no key.
+const heardOn = new Set();
+const listensOn = (srv) => { const a = srv && srv.address && srv.address(); if (a && typeof a === 'object' && a.port) heardOn.add(a.port); return srv; };
 const localClient = { id: '@localhost', local: true };
 function localTrustOn() {
   try { return fs.readFileSync(LOCAL_TRUST, 'utf8').trim() === 'on'; } catch (e) { return e.code === 'ENOENT'; }
@@ -5628,6 +5634,9 @@ const GHOST_SETTING = {
   // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
   sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
   'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',
+  // Whether a ghost has a browser of its own, and what it may press there, are its machine's; only
+  // the owner's hands on it (browser-show, browser-hide, the answer to its ask) cross.
+  browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -5639,7 +5648,7 @@ function ghostDeps(req, c, ip, caller) {
     origin: connect.baseUrl((c.origins || [])[0]),
     // The ports this server answers on: a ghost's request to one of them is the ghost answering
     // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
-    ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
+    ports: [...new Set([...heardOn, req.socket.localPort, listening?.port, c.port || 8787].filter(Boolean))],
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
     send: async (t, slug, prompt, more = {}) => {
@@ -5661,6 +5670,7 @@ function ghostDeps(req, c, ip, caller) {
 }
 async function ghostRoutes(p, req, res, body, c, ip) {
   if (req.client.pair) return ghostPairServe(p, req, res, body, c, ip);
+  if (p === GV.OPEN_PATH) return viewOpen(p, req, res, body || {}, c, ip);
   if (req.method === 'POST' && body && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
   const by = req.localTrust && body && body.by && typeof body.by === 'object' ? body.by : null;
   const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
@@ -5755,6 +5765,7 @@ async function ghostForward(p, req, res, body, c, ip) {
   if (r.status === 401 || r.status === 403) return send(res, 502, { ok: false, host: peer.label, host_key: peer.key, text: `${peer.label} refused it: ${String(said || `HTTP ${r.status}`).slice(0, 300)}` });
   let j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? { ...r.json, host: peer.label, host_key: peer.key } : { ok: false, text: String(r.text || '').slice(0, 300) };
   if (j.ghost && typeof j.ghost === 'object') j.ghost = { ...j.ghost, host: peer.label, host_key: peer.key };
+  if (p === GV.OPEN_PATH && r.status === 200 && typeof j.ticket === 'string') j.ticket = viewRemoteTicket(req, peer, j.ticket, slug);
   return send(res, r.status, j);
 }
 // THE OTHER MACHINE'S SIDE: a paired host's request, signed and already inside the pairing
@@ -5771,6 +5782,7 @@ async function ghostPairServe(p, req, res, body, c, ip) {
   // ONE HOP, as pairAuth keeps it for projects: a request that names a machine has been
   // forwarded once already, and is never forwarded again.
   if (body && body.host != null && body.host !== '') return send(res, 403, { ok: false, text: 'a paired host asks about this host\'s own projects; a request is never forwarded a second time' });
+  if (p === GV.OPEN_PATH) return viewOpen(p, req, res, body || {}, c, ip);
   const r = await ghosts.route({ method: req.method, p, body: body || {}, deps: ghostDeps(req, c, ip, null) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   // Where the ghosts live on this disk is this machine's business; the rest is the roster.
@@ -5853,7 +5865,8 @@ function ticketCallerLive(t) {
 function relayTermUpgrade(req, sock, t, refuse) {
   const peer = peers().peers.find(p => p.id === t.remote.peer);
   if (!peer) return refuse(403, 'the host is no longer paired');
-  const u = new URL('/api/term/ws', peer.url);
+  const u = new URL(t.kind === 'view' ? GV.WS_PATH : '/api/term/ws', peer.url);
+  if (t.kind === 'view') u.searchParams.set('slug', t.slug);
   u.searchParams.set('ticket', t.remote.ticket);
   const pathq = u.pathname + u.search;
   const headers = { host: u.host, origin: u.origin, connection: 'Upgrade', upgrade: 'websocket',
@@ -6056,7 +6069,8 @@ function termUpgrade(req, sock) {
   sock.on('error', () => {});
   let url;
   try { url = new URL(req.url, 'http://x'); pathname = url.pathname; } catch { return refuse(400, 'bad request line'); }
-  if (pathname !== '/api/term/ws') return refuse(404, 'no WebSocket here');
+  const view = pathname === GV.WS_PATH;
+  if (pathname !== '/api/term/ws' && !view) return refuse(404, 'no WebSocket here');
   { const bad = relayHeaderRefused(req); if (bad) return refuse(400, `'${bad}' is not accepted through the relay`); }
   let c;
   try { c = loadConfig(); } catch (e) { return refuse(500, 'config unreadable'); }
@@ -6076,7 +6090,11 @@ function termUpgrade(req, sock) {
   const k = sha256(raw), t = raw && tickets.get(k);
   if (t?.local && !localRequest(req, c)) return refuse(403, 'a local ticket requires a direct localhost connection with local trust enabled');
   if (t) tickets.delete(k);                                  // single use, spent even on a refusal below
-  if (!t || t.exp <= now()) return refuse(401, 'no live terminal ticket — open the terminal again');
+  if (!t || t.exp <= now()) return refuse(401, view ? 'no live ticket for the live view — open it again' : 'no live terminal ticket — open the terminal again');
+  // A terminal's ticket opens a terminal and a live view's opens that ghost's view: neither opens
+  // the other, and a view's is for the one ghost it was minted for.
+  if ((t.kind === 'view') !== view) return refuse(403, 'that ticket is not for this WebSocket');
+  if (view && url.searchParams.get('slug') !== t.slug) return refuse(403, 'that ticket is for another ghost\'s browser');
   // A ticket is the listener's that minted it, as a session token is: one minted on the
   // tailnet is not a way in at localhost, nor the reverse. Spent above all the same.
   if (rpOfRow(c, t) !== scope.rp_id)
@@ -6087,6 +6105,7 @@ function termUpgrade(req, sock) {
     if (signed.error || signed.peer.id !== t.pair || signed.onBehalf !== t.onBehalf) return refuse(401, 'the terminal ticket belongs to another paired caller');
   } else if (req.headers['x-fleet-pair'] !== undefined) return refuse(401, 'this terminal ticket was not opened by a paired caller');
   if (t.remote) return relayTermUpgrade(req, sock, t, refuse);
+  if (view) return viewUpgrade(req, sock, t, ip, refuse);
   sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
              `Sec-WebSocket-Accept: ${wsAccept(req.headers['sec-websocket-key'])}\r\n\r\n`);
   sock.setNoDelay(true);
@@ -6185,6 +6204,68 @@ function termBridge(sock, t, ip) {
   }, Math.min(TERM_PING_MS, Math.max(1000, termIdle() * 250)));
   tick.unref?.();
   return b;
+}
+
+// ── THE LIVE VIEW OF A GHOST'S BROWSER (lib/ghost-view.mjs, docs/ghosts/browser.md §10) ──────
+// The terminal's WebSocket, for a ghost's browser: the same Host, the same required Origin, the
+// same rate limit and the same single-use ticket, minted here and spent in termUpgrade. What it
+// adds is whose it is. The OWNER'S ALONE:
+//   - a ghost's own call (local trust carrying `by`) is refused, as ownerOnly refuses it;
+//   - a connected app never reaches this: its gfapp_ bearer is no session, so /api/ghosts is a 401;
+//   - a paired machine only on its owner's behalf (an enrolled client of it, or its own localhost),
+//     never a session's tools (agent:…) or a service of its own (an app's hop, a push), and only
+//     inside the ghosts project's pair setting, which ghostPairServe asked before this.
+// And it opens only what is shown: the engine must say mode 'view' now, here and again at the
+// upgrade, or the answer is 409 { why: 'not-view' }. Showing it is Show's (browser-show), never this.
+const views = new Set();                   // the live bridges, for the per-client cap and shutdown
+const VIEW_MAX_PER_CLIENT = 2;
+const VIEW_NOT_OWNER = new Set([CONNECT_ON_BEHALF, SMS_ON_BEHALF, 'voice', 'push', 'host']);
+const viewDir = (slug) => path.join(ghosts.ghostsHome(), slug);
+async function viewOpen(p, req, res, body, c, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const owner = 'only the owner opens the live view of a ghost\'s browser, from the Ghosts screen';
+  if (req.localTrust && body.by) return send(res, 403, { ok: false, text: owner });
+  const pair = req.client.pair;
+  const behalf = String(req.client.onBehalf || '');
+  if (pair && (req.client.agent || !P.CLIENT_OK.test(behalf) || VIEW_NOT_OWNER.has(behalf))) return send(res, 403, { ok: false, text: owner });
+  if (!pair && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
+  const slug = typeof body.slug === 'string' ? body.slug : '';
+  if (!GV.SLUG_OK.test(slug) || !ghosts.list().some(g => g.slug === slug)) return send(res, 404, { ok: false, text: 'no such ghost' });
+  let mine = 0;
+  for (const b of views) if (b.client === req.client.id) mine++;
+  if (mine >= VIEW_MAX_PER_CLIENT) return send(res, 429, { ok: false, text: `this device already has ${mine} live views open — close one first` });
+  const st = await GV.stateOf(viewDir(slug));
+  if (!st.ok || st.mode !== 'view')
+    return send(res, 409, { ok: false, why: 'not-view', mode: st.ok ? st.mode : 'stopped', text: 'the ghost\'s browser is not shown here: Show it first' });
+  const t = ghosts.ghostsProject();
+  const ticket = rand(32);
+  tickets.set(sha256(ticket), { kind: 'view', client: req.client.id, ...ticketCaller(req), rp_id: scopeOf(c, req.ls).rp_id,
+    project: t ? t.name : '', sock: t ? t.sock : '', slug, exp: now() + TERM_TICKET_TTL });
+  for (const [k, v] of tickets) if (v.exp <= now()) tickets.delete(k);
+  return send(res, 200, { ok: true, slug, ticket, ttl: TERM_TICKET_TTL, title: String(st.title || ''), url: String(st.url || '') });
+}
+// A paired machine's ticket, wrapped in one of this machine's, as proxyRemote wraps a terminal's:
+// the browser connects only here, and relayTermUpgrade spends the other one, signed.
+function viewRemoteTicket(req, peer, remote, slug) {
+  const ticket = rand(32);
+  tickets.set(sha256(ticket), { kind: 'view', client: req.client.id, ...ticketCaller(req), rp_id: scopeOf(loadConfig(), req.ls).rp_id, slug,
+    remote: { peer: peer.id, ticket: remote, onBehalf: req.client.local ? 'localhost' : req.client.id }, exp: now() + TERM_TICKET_TTL });
+  return ticket;
+}
+function viewUpgrade(req, sock, t, ip, refuse) {
+  const dir = viewDir(t.slug);
+  GV.stateOf(dir).then((st) => {
+    if (sock.destroyed) return;
+    if (!st.ok || st.mode !== 'view') return refuse(409, 'the ghost\'s browser is not shown');
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+               `Sec-WebSocket-Accept: ${wsAccept(req.headers['sec-websocket-key'])}\r\n\r\n`);
+    sock.setNoDelay(true);
+    const b = GV.viewBridge(sock, t, { dir, ip, log, live: () => ticketCallerLive(t), onEnd: (x) => views.delete(x),
+      // The two rows a view writes, opened and closed: who, which ghost, and nothing it showed or took.
+      audit: (row) => auditAppend({ ts: now(), client: t.client, ip, verb: 'ghost_browser_view', project: ghosts.projectName(), subject: t.slug,
+        ...(t.pair ? { via: 'pair', origin_client: t.onBehalf } : t.local ? { confirmed: 'local' } : {}), result: row.result, output: row.output }) });
+    views.add(b);
+  }, () => refuse(502, 'the ghost\'s browser did not answer'));
 }
 
 let awakeHeld = false;
@@ -6347,6 +6428,7 @@ async function listenLocal(addrs, port, c, tune, { quiet = false } = {}) {
     srv.once('error', resolve);
     srv.listen(port, LOCAL_BIND, () => resolve(null));
   });
+  if (!err) listensOn(srv);
   if (err) {
     localErr = err.code || err.message;
     if (!quiet) log(`  localhost: NOT listening on ${LOCAL_BIND}:${port} (${localErr}) — the other listener is unaffected; retrying quietly, and saying so only when it comes up`);
@@ -6453,7 +6535,7 @@ async function serve(argv) {
       srv.once('error', resolve);
       srv.listen(port, bind, () => resolve(null));
     });
-    if (!err) { server = srv; return null; }
+    if (!err) { server = listensOn(srv); return null; }
     return err.code === 'EADDRNOTAVAIL' ? `${bind} is not an address on this machine right now`
          : err.code === 'EADDRINUSE' ? `port ${port} is already in use on ${bind} — another fleet-serve?`
          : `listen failed: ${err.message}`;
@@ -6567,6 +6649,7 @@ async function serve(argv) {
     // An upgraded socket is no longer the server's to drain, so close() would wait on it
     // for the whole grace. Say goodbye to each terminal; the tabs stay open in tmux.
     for (const t of [...terms]) t.end(1001, 'fleet-serve is restarting — open the terminal again');
+    for (const v of [...views]) v.end(1001, 'fleet-serve is restarting — open the live view again');
     try { relayRun?.link.stop(); } catch {}
     log(`${sig} — draining, then stopping`);
     const live = [server, localSrv].filter(Boolean);

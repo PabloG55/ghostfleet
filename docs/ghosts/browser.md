@@ -127,12 +127,13 @@ answer is a no.
   url,              // the page it is on, or where open goes
   origin,           // the origin of the frame the element is in (or of url, for open)
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
-            password: bool, otp: bool, secret: bool },   // what the tool read at the ref, never what the ghost said
+            password: bool, otp: bool, secret: bool, editable: bool },   // what the tool read at the ref, never what the ghost said
   text?,            // typed text; never into a password, otp or secret field
   length?,          // how many characters were typed (always sent with type)
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
-  signin?, replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
-→ { verdict: 'allow'|'hold'|'deny', reason?, text? }
+  signin?, filled?,  // a press on the form a sign-in's password was just set into: its id, and true
+  replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
+→ { verdict: 'allow'|'hold'|'deny', reason?, text?, ports: [n…] }
 ```
 
 After a press (`click`, `key`), the same body with `did: { effect, url?, refused? }` is one more
@@ -142,8 +143,9 @@ that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, 
 path with no query). An `open` that is refused, by its own address or by a redirect, is reported
 the same way with `effect: 'refused'`. That row allows nothing.
 
-The answer may carry `ports: [n…]`, the ports the server answers on. Each one is one of the fleet's
-from then on, which no page of this browser may reach (§1). While the owner has the
+Every answer carries `ports: [n…]`: every port the server listens on, read from each of its
+listeners (the configured one and the localhost one), with the default 8787 beside them. Each one
+is one of the fleet's from then on, which no page of this browser may reach (§1). While the owner has the
 browser (§5) a tool asks nothing: it answers that, and does nothing.
 
 `lib/ghost-guard.mjs` `browserDecide(req, guard)` decides. It uses the same four switches, the
@@ -164,7 +166,11 @@ owner's rules and Always:
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
 - **Signing in is not held.** A submit of a form whose password field `password` just filled, for
-  a sign-in of that same origin, is `signin`: allowed and audited.
+  a sign-in of that same origin, is `signin`: allowed and audited. The tool says so (`signin`,
+  `filled: true`), having checked in the page that the press is on that field's own form; the
+  server believes it only when it gave that sign-in's password for that origin in the last five
+  minutes, and only when the form posts back to that same origin. An owner's rule that matches the
+  press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen.
@@ -181,7 +187,10 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   → fleet-serve resolveFill()                    lib/ghost-signins.mjs
   → POST /api/ghosts/browser-secret response     loopback only, same uid, never paired, never logged
   → mcp/ghost-browser.mjs                        holds it for one call
-  → CDP Input.insertText into the ref            the field is marked as secret for masking
+  → set in the field itself (SET_FN)             in the tool's own world of the field's frame, the
+                                                 frame's origin checked in the same call; input and
+                                                 change fired; no focus, no keystrokes; the field
+                                                 is marked as secret for masking
   → tool result: "filled"
 ```
 
@@ -206,8 +215,12 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
     address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
+- **No keystroke carries a secret.** Typing needs the focus, and a page can move the focus between
+  the moment the tool checks it and the keys (to a frame of another site, which would get every one
+  of them). A value set on an element goes to that element or nowhere, so the fill sets it, with the
+  browser's own setter, in the tool's isolated world where no page script reaches.
 - **A field a secret went into is kept out of the page's saved state**: the tool sets
-  `autocomplete=off` on it before typing. Without that, the browser saves what a form's fields hold
+  `autocomplete=off` on it in the same call that sets the value. Without that, the browser saves what a form's fields hold
   with each history entry, and `Default/Sessions` was measured holding the username and the code.
 - **The leak test** (`test/helpers/ghost-browser-leak.mjs`; the browser's own suite group, in
   `test/helpers/ghost-browser-check.mjs`, already holds the tool's half: no value in a result, the
@@ -363,6 +376,8 @@ deep enough to pass that gets no socket, and the tool says so on stderr.
   - `browser-signins` (the tool's: `{ dir, by }` → `{ signins: [{ id, label, origin, code }] }`,
     where `code` is `none|totp|email|sms`; no username and no ref)
   - `browser-show {slug, how?}` / `browser-hide {slug}` (the owner's)
+  - `browser-view {slug, host?}` (the owner's: a ticket for the live view's WebSocket,
+    `/api/ghosts/browser-view/ws`; §10)
   - `signins {slug}` (the owner's list, without values)
   - `signin-save {slug, signin, values?}` (the owner's; `values` go straight into the store)
   - `signin-remove {slug, id}`
@@ -379,13 +394,15 @@ owner's.
   - Each ghost carries `guard.usesBrowser` and `browser: { mode: 'off'|'stopped'|'headless'|'visible'|'view' }`.
   - It carries `browser_display: true|false`: whether the machine the ghost runs on can open a
     window (a Mac, or `$DISPLAY`/`$WAYLAND_DISPLAY` on Linux). Absent means true, so an older
-    server reads as the window case. With `false`, Show opens the live view (or, until that is
-    built, a sheet that says it is coming).
+    server reads as the window case. With `false`, Show opens the live view (§10).
 - **The switch and the window:**
   - `browser {slug, on}` → `{ on, restart }`
   - `browser-show {slug, how: 'window'|'view'}` → `{ mode }`. A `window` on a machine with no
     display is refused with 409 `{ needs: 'view', text }`, and the screen opens the view instead.
   - `browser-hide {slug}` → `{ mode }`
+  - `browser-view {slug, host?}` → `{ ticket, ttl, title, url }`, through `fleet.ghostViewOpen`
+    rather than `ghostVerb`, and the ticket then goes to `fleet.ghostViewSocket`. It is refused
+    with 409 `{ why: 'not-view', mode }` while the browser is not shown as the view (§10).
 - **The ghost's ask for the browser** (`fleet-ghost ask --browser "why"`):
   - The ask carries `browser: true` (askOf keeps it), and `choices: ['Show the browser', 'Not now']`.
   - The card draws the two answers in the owner's language, with no text box.
@@ -423,3 +440,71 @@ owner's.
     for anything but a live token, `{ ok: true }` and nothing more for one. The body is JSON
     `{ text, from? }` or plain text, and a text is cut at 2 KB. The relay refuses it, since its
     bearer is not a passkey session.
+
+## 10. The live view
+
+On a machine with no display, the live view is the only way past a captcha or any step a ghost
+cannot take: a picture of the ghost's browser in a sheet (`web/ui/browser-view.jsx`), with the
+owner's own taps and keys sent into it. The server half is `lib/ghost-view.mjs`.
+
+- **Opening it.** `POST /api/ghosts/browser-view {slug, host?}` → `{ ok, slug, ticket, ttl, title,
+  url }`. The ticket lives 30 seconds, is good for one ghost, and opens
+  `/api/ghosts/browser-view/ws?slug=<slug>&ticket=<ticket>` once. It is spent on its first use,
+  even a refused one. A terminal's ticket does not open a view, and a view's ticket does not open a
+  terminal. The refusals:
+  - 409 `{ why: 'not-view', mode }` while the browser is not shown as the view. `mode` is
+    `headless`, `visible` or `stopped`.
+  - 404 for a ghost that is not there.
+  - 429 past two open views from one device.
+  - 403 for anyone but the owner.
+- **The owner's alone.** A ghost's own caller (local trust with `by`) is refused. A connected app's
+  bearer is not a session, so it gets 401. A paired machine may ask only on behalf of one of the
+  owner's own clients, never for an agent, a connected app, Siri, the SMS door, push or a host. The
+  socket's gates are the terminal's: the Host, the rate limit, and an Origin that is required, not
+  only checked when present.
+- **Opening it never shows the browser.** The view takes only a browser already shown as the
+  view. The sheet sends `browser-show {how: 'view'}` only on the owner's press: the Show that
+  opened it, or its own Show. It never does so on mount from restored, reloaded or polled state, and
+  never on a reconnect. A browser that is no longer shown reads "not shown", with a Show button.
+- **The wire.**
+  - Server to page:
+    - binary: one JPEG frame;
+    - `{t:'hello', slug, mode, title, url, w, h}` first;
+    - `{t:'size', w, h}` before a frame of a new size;
+    - `{t:'page', title, url}` when the tab moves;
+    - `{t:'refused', why}` for an input it did not send;
+    - `{t:'closed', code, why}` before it closes.
+  - Page to server: `{t:'ack'}` once a frame is drawn, and `{t:'input', kind, …}` in text messages
+    only. The kinds:
+    - `mouse {type: mousePressed|mouseReleased|mouseMoved|mouseWheel, x, y, button?, clickCount?,
+      deltaX?, deltaY?}`, inside the frame's size, with deltas within ±5000;
+    - `key {key}`, one of `enter backspace tab shift+tab escape delete up down left right home end
+      pageup pagedown`;
+    - `text {text}`, at most 1 KB, with no control characters.
+  - The refusals: `out-of-view`, `too-long`, `bad-key`, `bad-input`, and `busy` when 32 inputs are
+    unanswered.
+  - The close codes:
+    - 4009: not shown, hidden here or elsewhere;
+    - 4003: the session that opened it ended;
+    - 1003 / 1007: a message that is not text, or not JSON;
+    - 1001: it stopped answering pings;
+    - 1011: the browser went away.
+- **One frame in flight.** This is where the view diverges from §5: the engine's `frames` op has
+  no ack. It sends every screencast frame, and the server keeps at most one unsent, the newest,
+  until the page acks the one before it. A page that does not keep up loses frames and is never
+  buffered for: what waits for it is that one frame plus at most the socket's 2 MB. The engine has
+  one frame sink, so the newest view of a ghost takes the stream. An older one, on another device,
+  keeps its socket and its last picture.
+- **Written nowhere.** A frame or a typed word is never written to disk, a log or an audit row:
+  what the owner types may be a password.
+  - The log says when a view opened and closed, with counts: frames shown and dropped, the most it
+    held queued, inputs, and refusals.
+  - The audit has two rows for each view that opened, `ghost_browser_view` `ran` and `closed`, and
+    none for one that was refused or closed before its frames came.
+  - The sheet holds a keystroke in its hidden field for one event, then sends it. Nothing typed is
+    kept in its state, its storage or a draft.
+- **Closing is not Hide.** Closing the sheet, or a dropped socket, turns the frames off. The browser
+  stays shown as the view, and stays the owner's, until Hide (`browser-hide`).
+- **Across the pairing.** `browser-view` is a pair verb. For a ghost on a paired machine, this server
+  asks that machine for a ticket and wraps it in one of its own. The page connects only here, and
+  the upgrade is relayed, signed, as a terminal's is.
