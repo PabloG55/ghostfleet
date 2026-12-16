@@ -461,29 +461,46 @@ try {
     // environments of their own (a service and a login session are started with different
     // variables). Set on one side only, it must change nothing: the engine's socket is where the
     // server looks, and the server's state op (the roster's mode, lib/ghosts.mjs controlCall)
-    // reaches the engine. Nothing is made under it.
-    const XDG = path.join(made, 'xdg');
-    fs.mkdirSync(XDG, { recursive: true });
+    // reaches the engine. And nothing of OURS is made under it: on Linux the browser (or GLib and
+    // GTK inside it) keeps files of its own under XDG_DATA_HOME, which are not ours to forbid, and
+    // a Mac's Chrome ignores the variable, so "nothing at all" passed on a Mac and was red on
+    // Linux. Each row has a folder of its own, so neither reads what the other's run left, and a
+    // failure names what it found there, names only, so the next red says what made them.
+    const fresh = (name) => { const d = path.join(made, name); fs.mkdirSync(d, { recursive: true }); return d; };
+    const oursUnder = (xdg) => {
+      const top = fs.readdirSync(xdg).sort();
+      let ours = top.includes('ghostfleet');
+      const walk = (d, depth) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (ours) return;
+          if (e.name === 'control.sock' || e.name === 'control.token') ours = true;
+          else if (e.isDirectory() && depth < 6) walk(path.join(d, e.name), depth + 1);
+        }
+      };
+      walk(xdg, 0);
+      return ours ? { 'ours under XDG_DATA_HOME, which holds': top } : false;
+    };
     const modeNow = async () => { try { return ((await local('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === HERON)?.browser?.mode || null; } catch { return null; } };
-    const sideBySide = async (more) => {
+    const sideBySide = async (more, xdg) => {
       m = mcp(heronDir, standinFile, more);
       await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
       await m.call('open', { url: `${site.base}/form` });
       const up = !!(await until(() => fs.existsSync(GS.SOCK_OF(heronState)), 10000));
       const mode = (await until(async () => ((await modeNow()) === 'headless' ? 'headless' : null), 6000, 200)) || await modeNow();
-      const stray = fs.readdirSync(XDG).length > 0;
+      const stray = oursUnder(xdg);
       const code = await m.end(); m = null;
       return [up, mode, stray, code];
     };
-    is('XDG_DATA_HOME set for the ghost\'s browser tool only: its socket is in the state folder the server computes, the server\'s state op reaches it, and nothing is made under XDG_DATA_HOME',
-       [true, 'headless', false, 0], await sideBySide({ XDG_DATA_HOME: XDG }));
+    const XDG_E = fresh('xdg-engine'), XDG_S = fresh('xdg-serve');
+    is('XDG_DATA_HOME set for the ghost\'s browser tool only: its socket is in the state folder the server computes, the server\'s state op reaches it, and no ghostfleet folder, socket or token is made under XDG_DATA_HOME',
+       [true, 'headless', false, 0], await sideBySide({ XDG_DATA_HOME: XDG_E }, XDG_E));
     serve.kill('SIGTERM');
     await until(() => serve.exitCode !== null || serve.signalCode !== null, 5000);
     const logFd2 = fs.openSync(SLOG, 'a');
-    serve = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env: { ...env, XDG_DATA_HOME: XDG }, stdio: ['ignore', logFd2, logFd2], cwd: tmp });
+    serve = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env: { ...env, XDG_DATA_HOME: XDG_S }, stdio: ['ignore', logFd2, logFd2], cwd: tmp });
     fs.closeSync(logFd2);
     const again = await until(async () => { try { return (await local('GET', '/healthz')).status === 200; } catch { return false; } }, 15000, 100);
-    is('…and set for the server only, restarted with it: the same', [true, true, 'headless', false, 0], [!!again, ...(await sideBySide({}))]);
+    is('…and set for the server only, restarted with it: the same', [true, true, 'headless', false, 0], [!!again, ...(await sideBySide({}, XDG_S))]);
   }
 } catch (e) {
   is('the live view\'s run went to the end', 'no error', String(e && e.stack || e));
