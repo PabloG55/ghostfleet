@@ -13,15 +13,18 @@ person already has open with their own sessions. This is a separate browser that
 - **One Chromium per ghost**, started by the ghost's browser tools (`mcp/ghost-browser.mjs`, one
   stdio MCP server per ghost session) on its first call, and stopped when the session ends.
 - **Its profile is in a state folder of its own, outside the ghost's folder and the ghosts' home**:
-  `$XDG_DATA_HOME/ghostfleet/browsers/<key>/profile` (`~/.local/share/…` when `XDG_DATA_HOME` is
-  unset or not absolute), so a sign-in survives a restart. `<key>` is 16 hex of the sha256 of the
+  `~/.local/share/ghostfleet/browsers/<key>/profile` on every platform, so a sign-in survives a
+  restart. `<key>` is 16 hex of the sha256 of the
   ghost's slug and the time it was made, so a ghost made again under the same name starts with a
   fresh profile. The root and each folder in it are 0700.
   - **One function gives the path**: `stateDir` in `lib/ghost-state.mjs`. The engine reads it from
     the ghost's folder (`stateDirOf`, the folder's name and its `.ghost.json`'s `created`);
     fleet-serve and the live view read it from the roster (`browserState` in `lib/ghosts.mjs`).
-  - **Why this root**: ghostfleet's state that is not config already lives under
-    `XDG_DATA_HOME/ghostfleet` (`lib/semantic.mjs`), and nothing here uses `XDG_STATE_HOME`. **Why a
+  - **The root never follows `XDG_DATA_HOME`**, only the account's home (`stateRoot`): a service
+    (launchd, a systemd user unit) and a login session are started with different environments, and
+    the engine's socket and fleet-serve's client of it must name the same file. The guard asks the
+    same function (`contextOf`), and the suite refuses another spelling of the root outside
+    `lib/ghost-state.mjs`. **Why a
     hash**: a readable `<slug>-<created>` puts the control socket (§5) past a Mac's 104 bytes under
     an ordinary home.
   - **The ghost's own `.browser` holds its downloads, and nothing of the profile.** A profile from
@@ -200,6 +203,10 @@ owner's rules and Always:
     (4) It is audited as 'signin', like the password step.
     ANYTHING ELSE on that page is held as before, INCLUDING A SECOND SUBMIT AFTER THE CODE: the code
     grant is spent by its first submit.
+  - A press that reads as sending, paying, deleting or issuing is never a sign-in's: this narrows
+    decision 2, so the sign-in grant never covers delete, pay, send or issue, and such a press is
+    held like any other. A form that asks for the password again before "Delete repository" has a
+    filled password field, and its press is judged as any press.
   - How each bound is kept: the browser's engine keeps one record per field it filled
     (`filledFor`), drops it when the ghost types into that field or presses any key there but
     Enter and Tab, and claims `field: 'code'` only for a click on a submit of that field's own
@@ -216,6 +223,13 @@ owner's rules and Always:
   as on the screen.
 - **`password` / `code` into a frame whose origin is not the sign-in's own** is denied, not held.
   A password is never typed into another site.
+- **`password` goes only into a password field, and `code` only into a field that reads as one**:
+  `autocomplete=one-time-code`, or a name, id or label that is a word for a code (`readsAsCode` in
+  `lib/ghost-browser.mjs`). Anything else is denied, by the guard and again by the engine as it sets
+  the value (`SET_FN`). A real code field with none of those marks is refused, and the ghost tells
+  the owner, who types the code through Show: a code set into any other field of the sign-in's site
+  would ride the code's grant through that field's form. A field a code went into stays one for the
+  next code, though setting the value turned its autocomplete off.
 
 A held call is a hold card in the ghost's chat box (`holdOrOnce`), with the words in
 `lib/ghosts-model.mjs` and `web/ui/ghosts.jsx`.
@@ -323,9 +337,8 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
 `no-browser` or `launch-failed`. The socket is made when the tool starts, before any browser, and a
 socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux, the NUL included).
-The socket is the root plus 30 bytes, so under a home of up to 40 bytes it fits a Mac's 103, whatever
-the slug. A home or an `XDG_DATA_HOME` deep enough to pass that gets no socket, and the tool says so
-on stderr.
+The socket is the home plus 63 bytes, so under a home of up to 40 bytes it fits a Mac's 103, whatever
+the slug. A home deep enough to pass that gets no socket, and the tool says so on stderr.
 
 ### What this cannot promise
 
@@ -347,10 +360,19 @@ on stderr.
     account's home, `~/.local` and every folder down to the root. Its harm is an honest search
     reading every ghost's sessions into the conversation, which no switch makes right. A walk inside
     the ghost's own folder is free.
-  - **A path built as it runs is held** (`unknown`, which Use this computer runs) for the readers
-    that hand a file's bytes on: `cat`, `less`, `head`, `tail`, `grep`, `base64`, `cp`, `tar`, `zip`,
-    `rsync`, `scp`, a file `curl` uploads (`-T`, `-d @`, `-F name=@`), words `xargs` appends, and a
-    `<` redirect into one of them. "Built as it runs" is `$( )`, a backtick, an assignment from
+  - **A reading tool's `~` is the account's home**, as Claude Code reads it: Read, Grep and Glob
+    expand `~` and `~/…`, so the guard does too before every check, and a Glob walks from the part
+    of its pattern before the first wildcard (`~/**/x`, `/**/x`, `../../**`), whatever its path
+    says. Any other `~` form (`~user`, `~+`) is held as built. A reading tool's path is refused by its
+    words as well as by where it resolves, as a Glob pattern is.
+  - **A path built as it runs is held** (`unknown`, which Use this computer runs) for every reader
+    that writes a file's content out, as it is or reworked: `cat`, `tac`, `less`, `more`, `head`,
+    `tail`, `grep`, `rg`, `ag`, `jq`, `yq`, `sort`, `uniq`, `cut`, `paste`, `column`, `fold`, `fmt`,
+    `nl`, `rev`, `comm`, `join`, `diff`, `xxd`, `od`, `hexdump`, `strings`, `iconv`, `look` and
+    `base64`; for `cp`, `tar`, `zip`, `rsync` and `scp`; for a file `curl` uploads (`-T`, `-d @`,
+    `-F name=@`), words `xargs` appends, and a `<` redirect into one of them. A reader that prints
+    only about a file is not held for one: `ls`, `wc`, `stat`, `file`, `du`, `tree`, `cmp` and the
+    sums. "Built as it runs" is `$( )`, a backtick, an assignment from
     either, a `while read` loop's variable, `$1` and its kin, and any variable the guard does not
     know. The hold says so on its card in those words: a path built while the command runs, inside a
     command that reads, copies or sends files. The Read tool's path is held the same way when it is
@@ -368,10 +390,13 @@ on stderr.
     guard refuses is refused like the path itself.
   - **Measured on the live ghosts' own calls**, the run-time rule over every reader the guard knows
     held more than 2 in 100 of them. A guard that holds everyday commands teaches the owner to press
-    Allow, so it was narrowed: first to the readers above (a variable that is a count, a pattern or a
-    filter's value is no path, and `wc`, `strings`, `xxd`, `od`, `ls` and the like no longer hold for
-    one), then by what the guard knows, as just said. On a sample of 51 calls, one held call is
-    already 1.96 in 100: a sample this size cannot tell a 2% rule from a 4% rule.
+    Allow, so it was narrowed by what a variable is (one that is a count, a pattern or a filter's
+    value is no path) and by what the guard knows, as just said. The reader list was narrowed too, to
+    `cat`, `less`, `head`, `tail`, `grep` and `base64`, and that was one word from useless: `strings`
+    or `tac` over a built path read the cookie file `cat` was held for. Widened back to every reader
+    that writes a file's content out, it holds 1 of 51 live calls and 0 of 91 suite calls, the same
+    as the narrow list. On a sample of 51 calls, one held call is already 1.96 in 100: a sample this
+    size cannot tell a 2% rule from a 4% rule.
 
 ## 6. Sign-ins
 

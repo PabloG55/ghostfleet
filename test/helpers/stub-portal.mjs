@@ -219,6 +219,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     if (u.pathname === '/steal/heard' && req.method === 'POST') return body0().then((b) => { stolen.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/filled' && req.method === 'POST') return body0().then((b) => { filled.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/login' && req.method === 'POST') return body().then(() => { posted++; send(200, page('In', '<h1>Signed in</h1>')); });
+    // A code field marked by its autocomplete alone: its label, name and id are not words for a code.
+    if (u.pathname === '/otp-only') return send(200, page('Code only', `<h1>Code only</h1>
+        <form method="post" action="/otp-only"><input aria-label="Enter it here" autocomplete="one-time-code"><button>Go</button></form>`));
     if (u.pathname === '/mask') {
       // A counter the page keeps of the covers it saw come and go, which the tree reads back. With
       // ?evil=1 the page takes every cover away the moment it appears.

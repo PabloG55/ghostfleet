@@ -39,12 +39,24 @@ const MCP = path.join(root, 'mcp/ghost-browser.mjs');
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
 const made = fs.mkdtempSync(path.join(under, 'gb-'));
 const tmp = fs.realpathSync(made);
-// Every ghost's profile and control socket are under the state root (lib/ghost-state.mjs), which
-// is $XDG_DATA_HOME's when it is set: this run's own, short, so the socket's path fits.
-// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
-// a control socket's path past the 104 a Mac holds.
-process.env.XDG_DATA_HOME = path.join(made, 'x');
-const ROOT_OF = path.join(made, 'x', ...GS.STATE_PARTS);
+// Every ghost's profile and control socket are under the state root (lib/ghost-state.mjs), which is
+// the account's home's and nothing else's: this process and every tool it starts get the run's own
+// HOME, so it is never the real one. It sits right in the folder the suite gave (<that folder>/h),
+// because a control socket's path is the home plus 63 bytes and a Mac holds 103; spelled as given,
+// not resolved, for the same reason (on a Mac /tmp is /private/tmp, 8 bytes more). The browser is
+// still the one the account has: a Playwright cache, or a Mac's ~/Applications, under the real home
+// is named outright.
+const REAL_HOME = os.homedir();
+const HOME = path.join(under === os.tmpdir() ? made : under, 'h');
+fs.mkdirSync(HOME, { recursive: true });
+process.env.HOME = HOME;
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+  const pw = [path.join(REAL_HOME, '.cache', 'ms-playwright'), path.join(REAL_HOME, 'Library', 'Caches', 'ms-playwright')].find(c => fs.existsSync(c));
+  if (pw) process.env.PLAYWRIGHT_BROWSERS_PATH = pw;
+}
+if (!process.env.GHOSTFLEET_BROWSER && !GB.findBrowser().ok) { const f = GB.findBrowser({ home: REAL_HOME }); if (f.ok) process.env.GHOSTFLEET_BROWSER = f.path; }
+// Spelled out here, not taken from the lib: the place the rows expect, whatever the lib says.
+const ROOT_OF = path.join(HOME, '.local', 'share', 'ghostfleet', 'browsers');
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const na = (n, why) => rows.push(['#NA', n, why].join('\x1f'));
@@ -504,6 +516,22 @@ if (!found.ok) {
     is('… and text that is not there is waited for, then said', [true, true], [r.error, /waited 1 s/.test(r.text)]);
     r = await m.call('wait', { url: '/inside' });
     is('… and an address', false, r.error);
+    // A code goes only into a field that reads as one: the engine refuses any other itself, though the
+    // check here let it (SET_FN), and a field marked only by its autocomplete takes one, and takes
+    // another once that autocomplete has been turned off.
+    await m.call('open', { url: `${site.base}/mask` });
+    t = await m.call('tree');
+    r = await m.call('code', { signin: 'portal', ref: refOf(t.text, /textbox "Plain"/) });
+    is('code into a field with no mark of a code: refused by the engine itself', 'refused: that is not a field this goes into. Nothing was filled.', shown(r));
+    await m.call('open', { url: `${site.base}/otp-only` });
+    t = await m.call('tree');
+    const only = refOf(t.text, /textbox "Enter it here"/);
+    const once = await m.call('code', { signin: 'portal', ref: only });
+    t = await m.call('tree');
+    const again = await m.call('code', { signin: 'portal', ref: refOf(t.text, /textbox "Enter it here"/) });
+    const onlyAsk = asked.filter(a => a.action === 'code').at(-1);
+    is('…into a field marked only autocomplete=one-time-code: filled, and filled again, read as a field for a code both times', ['filled', 'filled', true],
+       [shown(once), shown(again), onlyAsk?.target?.otp]);
 
     // A picture with the secrets on it, written where they would show.
     await m.call('open', { url: `${site.base}/mask` });
@@ -851,7 +879,9 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
   const r = await m.call('open', { url: 'http://127.0.0.1:9/login' });
   is('no browser on the machine: open answers in words what to install, and installs nothing', [true, true, true],
      [r.error, MAC ? /Install Google Chrome/.test(r.text) : /apt install chromium/.test(r.text), /Nothing was installed/.test(r.text)]);
-  is('… and no profile was made, in its state folder or its own', [false, false], [there(GS.PROFILE_OF(GS.stateDirOf(dir))), there(path.join(dir, '.browser', 'profile'))]);
+  // Its state folder is the one under the HOME it was started with, not this process's.
+  is('… and no profile was made, in its state folder or its own', [false, false],
+     [there(GS.PROFILE_OF(GS.stateDirOf(dir, { HOME: path.join(empty, 'home') }))), there(path.join(dir, '.browser', 'profile'))]);
   await m.end();
 
   const dead = net.createServer();
@@ -871,5 +901,5 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
 }
 
 process.stdout.write(`${rows.join('\n')}\n`);
-try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+try { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); } catch {}
 process.exit(0);

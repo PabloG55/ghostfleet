@@ -26,11 +26,6 @@ const PART = process.argv[3] === 'switch' ? 'switch' : 'guard';
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
 const made = fs.mkdtempSync(path.join(under, 'gg-'));
 const tmp = fs.realpathSync(made);
-// The browsers' state root (lib/ghost-state.mjs) for this process and the server it starts: this
-// run's own, short, so a control socket's path fits, and never the real one.
-// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
-// a control socket's path past the 104 a Mac holds.
-process.env.XDG_DATA_HOME = path.join(made, 'x');
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
@@ -43,7 +38,15 @@ const G = await mod('lib/ghost-guard.mjs');
 const GB = await mod('lib/ghost-browser.mjs');
 const ST = await mod('lib/ghost-state.mjs');
 
-const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+// The browsers' state root (lib/ghost-state.mjs) is the account's home's and nothing else's, so this
+// process and the server it starts are given the run's own HOME, and it is never the real one. It sits
+// right in the folder the suite gave (<that folder>/h), because a control socket's path is the home
+// plus 63 bytes and a Mac holds 103; spelled as given, not resolved, for the same reason (on a Mac
+// /tmp is /private/tmp, 8 bytes more).
+const HOME = path.join(under === os.tmpdir() ? made : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+process.env.HOME = HOME;
+// The folder that holds that home, and so the state root: a walk from it reads every ghost's sessions.
+const ABOVE = path.dirname(HOME);
 const FLEET = path.join(HOME, '.claude/fleet');
 const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json'), SENT = path.join(tmp, 'sent');
 const HERON = 'steady-heron', OTTER = 'amber-otter', HERON_AT = 1797000000, OTTER_AT = 1797000100;
@@ -203,6 +206,9 @@ try {
         v(dec(fillReq('password', O, undefined, 's9'), ON, si)), v(dec(fillReq('code', O, field('Code', { otp: true })), ON, si)),
         v(dec(fillReq('code', ELSE, field('Code', { otp: true })), ON, si))]);
     is('…and with every switch off, a password into another site is still refused', 'deny origin', v(dec(fillReq('password', ELSE), OFF, si)));
+    is('a code goes only into a field that reads as one: one with no mark of a code is refused, and so is a password field; one marked as a code is let',
+       ['deny field', 'deny field', 'allow'],
+       [v(dec(fillReq('code', O, field('Answer')), ON, si)), v(dec(fillReq('code', O), ON, si)), v(dec(fillReq('code', O, field('Enter it here', { otp: true })), ON, si))]);
     // ADDENDUM 1: where a ghost's browser never goes, whatever a switch says.
     const other = await free();
     is('open file:, open chrome://settings and open this server\'s /api/ are refused, with every switch off',
@@ -241,22 +247,84 @@ try {
     is('…and by its words, however the rest of the path is spelled', ['deny', 'deny', 'deny'],
        ['cat ~/.local/share/ghostfleet/browsers/*/control.token', 'cat "$D"/ghostfleet/browsers/x/control.token', 'ls "$XDG_DATA_HOME/ghostfleet//browsers"'].map(c => d('Bash', { command: c })));
     is('…and to a write or a delete', ['deny', 'deny'], [d('Bash', { command: `rm -rf '${SROOT}'` }), d('Write', { file_path: ST.TOKEN_OF(HSTATE), content: 'x' })]);
+    // ONE ROOT, whatever XDG_DATA_HOME says: the real hook, run with it set to a folder of its own,
+    // still refuses a read into the home's root and holds a walk over the home. Its --serve names a
+    // port nothing answers on, so a hold comes back as the owner not reached, a refusal as the
+    // guard's own words, and a call let through as nothing at all.
+    const XDG = path.join(tmp, 'xdg'), dead = path.join(tmp, 'dead-serve.json');
+    fs.mkdirSync(XDG, { recursive: true });
+    fs.writeFileSync(dead, JSON.stringify({ port: 9 }));
+    const hook = (tool_name, tool_input) => {
+      const r = spawnSync(process.execPath, [path.join(RT, 'hooks/fleet-ghost-guard.mjs'), '--dir', heronDir, '--serve', dead],
+        { input: JSON.stringify({ tool_name, tool_input, cwd: heronDir }), env: { ...env, XDG_DATA_HOME: XDG }, encoding: 'utf8', timeout: 30000 });
+      const o = (r.stdout || '').trim();
+      if (!o) return r.status === 0 ? 'allow' : `exit ${r.status}`;
+      let why = '';
+      try { why = JSON.parse(o).hookSpecificOutput.permissionDecisionReason || ''; } catch { return 'unreadable'; }
+      return /could not reach the owner/.test(why) ? 'held' : 'refused';
+    };
+    is('with XDG_DATA_HOME set in the hook\'s env, the guard still refuses a read into the home\'s root (spelled so its words miss it) and still holds a Grep over the home',
+       ['refused', 'held', 'allow'],
+       [hook('Read', { file_path: path.join(HOME, '.local/share/ghostfleet/./browsers', path.basename(HSTATE), 'control.token') }),
+        hook('Grep', { pattern: 'session', path: HOME }), hook('Read', { file_path: path.join(heronDir, 'notes.md') })]);
+    // …and the root is spelled in ONE file: no shipped file but lib/ghost-state.mjs joins STATE_PARTS
+    // or names ghostfleet/browsers, so a second spelling cannot drift from the first. SECRET_WORD's
+    // regex names it to REFUSE it, which is the one other place it may appear.
+    const spelled = [];
+    const SPELL = /ghostfleet['"`]?\s*(?:,|\\?\/+|\+)\s*['"`]?browsers|\bSTATE_PARTS\b|\bSTATE_WORD\b/;
+    const walkSrc = (dir) => {
+      let es = [];
+      try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of es) {
+        if (['node_modules', 'fixtures', '.git'].includes(e.name)) continue;
+        const f = path.join(dir, e.name), rel = path.relative(SRC, f);
+        if (e.isDirectory()) { walkSrc(f); continue; }
+        if (!e.isFile() || rel === path.join('lib', 'ghost-state.mjs') || !/(\.(m?js|cjs|jsx|sh|bash|zsh)|^[^.]+)$/.test(e.name)) continue;
+        read(f).split('\n').forEach((l, n) => {
+          if (/^\s*(\/\/|#|\*)/.test(l) || !SPELL.test(l)) return;
+          if (rel === path.join('lib', 'ghost-guard.mjs') && /^const SECRET_WORD = /.test(l)) return;
+          spelled.push(`${rel}:${n + 1}`);
+        });
+      }
+    };
+    for (const dd of ['lib', 'bin', 'mcp', 'hooks', 'tmux', 'mods', 'web', 'scripts']) walkSrc(path.join(SRC, dd));
+    is('the browsers\' state root is spelled in one file: no shipped file but lib/ghost-state.mjs joins STATE_PARTS or names ghostfleet/browsers (SECRET_WORD\'s regex excepted)',
+       [], spelled);
     // A walk whose root holds the state root reads every ghost's sessions by accident: held, with Use
     // this computer on too. One inside the ghost's own folder is free.
     const why = (d) => (d.verdict === 'hold' ? `hold ${[...new Set((d.acts || []).flatMap(a => a.reasons || []))].sort().join(',')}` : d.verdict);
-    const above = G.contextOf({ dir: heronDir, home: GH, cwd: tmp });
+    const above = G.contextOf({ dir: heronDir, home: GH, cwd: ABOVE });
     const on = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: true }));
     const off = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: false }));
-    const SWEEPS = ['grep -r session ~', `grep -R session '${tmp}'`, 'rg session ~/.local', 'find / -name Cookies', 'tar czf o.tgz ~', 'cp -r ~/.local o',
-      `ls -R '${tmp}'`, 'du -a ~', `zip -r o.zip '${tmp}'`, 'rsync -a ~/ o/'];
+    const SWEEPS = ['grep -r session ~', `grep -R session '${ABOVE}'`, 'rg session ~/.local', 'find / -name Cookies', 'tar czf o.tgz ~', 'cp -r ~/.local o',
+      `ls -R '${ABOVE}'`, 'du -a ~', `zip -r o.zip '${ABOVE}'`, 'rsync -a ~/ o/'];
     is('a walk from a folder above the state root is held, with Use this computer on: grep -r, rg, find, tar, cp -r, ls -R, du, zip, rsync',
        SWEEPS.map(() => 'hold sweep'), SWEEPS.map(c => on('Bash', { command: c })));
     is('…and Grep and Glob given that folder, or given none in it, and a walk after a cd to it', ['hold sweep', 'hold sweep', 'hold sweep', 'hold sweep', 'hold sweep'],
-       [on('Grep', { pattern: 'session', path: tmp }), on('Glob', { pattern: '**/Cookies', path: tmp }), on('Grep', { pattern: 'session' }, above),
-        on('Glob', { pattern: '**/*' }, above), on('Bash', { command: `cd '${tmp}' && grep -r session` })]);
+       [on('Grep', { pattern: 'session', path: ABOVE }), on('Glob', { pattern: '**/Cookies', path: ABOVE }), on('Grep', { pattern: 'session' }, above),
+        on('Glob', { pattern: '**/*' }, above), on('Bash', { command: `cd '${ABOVE}' && grep -r session` })]);
     const OWN = ['grep -r session .', 'rg session', "find . -name '*.md'", 'du -sh .', 'ls -R', 'ls -la ~'];
     is('a walk inside the ghost\'s own folder is free, and so is a look at the home that does not walk it',
        [...OWN.map(() => 'allow'), 'allow', 'allow'], [...OWN.map(c => off('Bash', { command: c })), off('Grep', { pattern: 'session' }), off('Glob', { pattern: '**/*.md' })]);
+    // `~` in a reading tool's path is the account's home: Claude Code expands it in Read, Grep and
+    // Glob, so a guard that resolved it against the cwd read `~/.local/…` as a folder named `~` in the
+    // ghost's own, and let it through. A throwaway account home, whose default state root is a root.
+    const UH = path.join(tmp, 'uh'); fs.mkdirSync(UH, { recursive: true });
+    const tctx = G.contextOf({ dir: heronDir, home: GH, userHome: UH });
+    is('`~` in Read\'s path is the account\'s home: Read ~/.local/share/ghostfleet/browsers/<key>/profile/Default/Cookies is refused',
+       'deny', on('Read', { file_path: '~/.local/share/ghostfleet/browsers/0123456789abcdef/profile/Default/Cookies' }, tctx));
+    is('…Grep with path ~ is held as a walk', 'hold sweep', on('Grep', { pattern: 'session', path: '~' }, tctx));
+    is('…Grep with path ~/.local is held as a walk', 'hold sweep', on('Grep', { pattern: 'session', path: '~/.local' }, tctx));
+    is('…Glob ~/**/Cookies is held as a walk', 'hold sweep', on('Glob', { pattern: '~/**/Cookies' }, tctx));
+    is('…Glob **/Cookies with path ~ is held as a walk', 'hold sweep', on('Glob', { pattern: '**/Cookies', path: '~' }, tctx));
+    is('…a spelling its words miss (ghostfleet/./browsers) is refused by where it resolves, and a Glob that climbs above the root is a walk',
+       ['deny', 'hold sweep'], [on('Read', { file_path: '~/.local/share/ghostfleet/./browsers/0123456789abcdef/control.token' }, tctx), on('Glob', { pattern: '../../../**/Cookies' })]);
+    is('…any other ~ form (~user, ~+) is held as built', ['hold built', 'hold built', 'hold built'],
+       [off('Read', { file_path: '~other/.local/share/x' }, tctx), off('Grep', { pattern: 'x', path: '~+' }, tctx), off('Glob', { pattern: '~root/**/x' }, tctx)]);
+    is('…a reading tool\'s path is refused by its words too, as a Glob pattern is', ['deny', 'deny'],
+       [on('Read', { file_path: '/srv/copy/ghostfleet/browsers/k/control.token' }, tctx), on('Grep', { pattern: 'x', path: '/srv/copy/.ghostfleet-signins.json' }, tctx)]);
+    is('…and a look at the home that does not reach the root stays free: Read ~/notes.md, Glob ~/*.md, Grep in ~/projects', ['allow', 'allow', 'allow'],
+       [off('Read', { file_path: '~/notes.md' }, tctx), off('Glob', { pattern: '~/*.md' }, tctx), off('Grep', { pattern: 'x', path: '~/projects' }, tctx)]);
     // A path built as it runs names what the words above cannot see: held unless Use this computer is on.
     const BUILT = ['D=.bro; cat "${D}wser/profile/Default/Cookies"', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'cat `printf .bro`wser/profile/Default/Cookies',
       'base64 "$F"', "printf '%s' notes.md | xargs cat", 'cp "$F" o', 'tail -c 4096 < "$F"', 'sqlite3 "$F" .dump',
@@ -269,9 +337,22 @@ try {
     is('…and runs with Use this computer on', [...BUILT.map(() => 'allow'), 'allow'], [...BUILT.map(c => on('Bash', { command: c })), on('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
     // What the measured rule held too often, narrowed away: a variable that is a count, a pattern, a
     // filter's value, or a reader that only counts or lists.
-    const FREE = ['head -n "$N" notes.md', 'grep "$pat" notes.md', 'jq --arg k "$v" .a data.json', 'echo "$x"', 'wc -l "$f"', 'strings "$f"', 'ls "$d"',
+    const FREE = ['head -n "$N" notes.md', 'grep "$pat" notes.md', 'jq --arg k "$v" .a data.json', 'echo "$x"', 'wc -l "$f"', 'ls "$d"',
       'for f in *.md; do wc -l "$f"; done', 'curl -s -d "{\\"a\\":\\"$v\\"}" http://127.0.0.1:' + port + '/x',
       `curl -s -F "n=v$v" --data-urlencode "q=$v" http://127.0.0.1:${port}/x`];
+    // Every reader that writes a file's content out is held for a built path, whatever its name: a list
+    // that named cat but not strings or tac was beaten by one word. Those that print only about a file
+    // are not.
+    const DUMP = ['strings "$(printf %s ~/.local/share/ghostfl)eet/browsers/k/profile/Default/Cookies"', 'tac "$(printf %s ~/.local/share/ghostfl)eet/browsers/k/profile/Default/Cookies"'];
+    is('strings and tac over a path built as it runs are held as built, as cat is', ['hold built', 'hold built'], DUMP.map(c => off('Bash', { command: c })));
+    const CONTENT = ['more "$F"', 'rg x "$F"', 'ag x "$F"', 'jq . "$F"', 'yq . "$F"', 'sort "$F"', 'uniq "$F"', 'cut -c1-9 "$F"', 'paste "$F"', 'column "$F"',
+      'fold "$F"', 'fmt "$F"', 'nl "$F"', 'rev "$F"', 'comm "$F" b', 'join "$F" b', 'diff "$F" b', 'xxd "$F"', 'od "$F"', 'hexdump "$F"', 'iconv -f utf-8 "$F"',
+      'look x "$F"'];
+    is('…and so is every other reader that writes a file\'s content out', CONTENT.map(c => `${c.split(' ')[0]} hold built`),
+       CONTENT.map(c => `${c.split(' ')[0]} ${off('Bash', { command: c })}`));
+    const ABOUT = ['wc -l "$f"', 'ls "$F"', 'stat "$F"', 'file "$F"', 'cmp "$F" b', 'md5 "$F"', 'shasum "$F"', 'sha256sum "$F"', 'cksum "$F"', 'sum "$F"'];
+    is('…while one that prints only about a file stays free: wc, ls, stat, file, cmp and the sums', ABOUT.map(c => `${c.split(' ')[0]} allow`),
+       ABOUT.map(c => `${c.split(' ')[0]} ${off('Bash', { command: c })}`));
     is('what the rule leaves alone: a variable that is no file\'s path, and a reader that only counts or lists',
        FREE.map(() => 'allow'), FREE.map(c => off('Bash', { command: c })));
     // Narrowed by principle: a variable whose value the guard knows as it checks is that value, and a
@@ -375,6 +456,21 @@ try {
     const at = (pwAgo, codeAgo) => G.browserDecide(click(btn('Verify', { submits: true, form: postForm(`${O}/login/code`) }), { signin: 'sx', filled: true, field: 'code' }), ON,
       { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - pwAgo }, { signin: 'sx', origin: O, what: 'code', at: 10000 - codeAgo }] }).verdict;
     is('(3) a fresh code after a password step older than 5 minutes is held; one within them is not', ['hold', 'allow', 'hold'], [at(301, 1), at(299, 1), at(400, 0)]);
+    // Neither grant covers a press that reads as sending, paying, deleting or issuing: a form that asks
+    // for the password again before a deletion has a filled password field too.
+    const granted = (req, what) => {
+      const d = G.browserDecide({ ...req, signin: 'sx', filled: true, ...(what === 'code' ? { field: 'code' } : {}) }, ON,
+        { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990 }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995 }] : [])] });
+      return d.verdict === 'allow' ? `allow ${d.by || ''}`.trim() : v(d);
+    };
+    const press = (name) => click(btn(name, { submits: true, form: postForm(`${O}/login`) }));
+    is('a sign-in\'s grant never covers a press that reads as deleting or paying: a filled password\'s "Delete repository", a filled code\'s "Pay now"',
+       [true, true], [/^hold (.*,)?delete(,|$)/.test(granted(press('Delete repository'), 'password')), /^hold (.*,)?pay(,|$)/.test(granted(press('Pay now'), 'code'))]);
+    is('…while "Sign in", "Verify", and Enter in the password or the code field are still a sign-in\'s',
+       ['allow signin', 'allow signin', 'allow signin', 'allow signin'],
+       [granted(press('Sign in'), 'password'), granted(press('Verify'), 'code'),
+        granted(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) })), 'password'),
+        granted(key('enter', field('Code', { otp: true, form: postForm(`${O}/login`) })), 'code')]);
     const pwElse = await check({ action: 'password', url: `${ELSE}/login`, origin: ELSE, signin: S1, target: field('Password', { type: 'password', password: true }) });
     is('a password into another site is refused, not held', 'deny', pwElse.json?.verdict);
 
@@ -592,7 +688,7 @@ try {
   if (site) await site.close();
   if (ctl) await ctl.close();
   if (server) { const s = server; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
-  if (!process.env.KEEP_GUARD_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  if (!process.env.KEEP_GUARD_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

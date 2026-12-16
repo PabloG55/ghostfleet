@@ -44,18 +44,29 @@ const SHOTS = process.argv[3] || '';
 const made = fs.mkdtempSync(path.join(under, 'gv-'));
 const tmp = fs.realpathSync(made);
 reapTmux(tmp);
-// The browsers' state root (lib/ghost-state.mjs) for this process, the engine it starts and the
-// server alike: this run's own, short, so the control socket's path fits, and never the real one.
-// Spelled as the suite gave it, not resolved: on a Mac /tmp is /private/tmp, and those 8 bytes put
-// a control socket's path past the 104 a Mac holds.
-process.env.XDG_DATA_HOME = path.join(made, 'x');
+// The browsers' state root (lib/ghost-state.mjs) is the account's home's and nothing else's: this
+// process, the engine it starts and the server alike get the run's own HOME (below), so it is never
+// the real one. XDG_DATA_HOME is taken out of all three, because the rows near the end set it on one
+// side at a time.
+delete process.env.XDG_DATA_HOME;
+const REAL_HOME = os.homedir();
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skipRow = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 const until = async (fn, ms = 10000, step = 50) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(step); } };
 
-const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g');
+// Right in the folder the suite gave (<that folder>/h), because a control socket's path is the home
+// plus 63 bytes and a Mac holds 103; spelled as given, not resolved, for the same reason (on a Mac
+// /tmp is /private/tmp, 8 bytes more). The browser is still the one the account has.
+const HOME = path.join(under === os.tmpdir() ? made : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g');
+fs.mkdirSync(HOME, { recursive: true });
+process.env.HOME = HOME;
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+  const pw = [path.join(REAL_HOME, '.cache', 'ms-playwright'), path.join(REAL_HOME, 'Library', 'Caches', 'ms-playwright')].find(c => fs.existsSync(c));
+  if (pw) process.env.PLAYWRIGHT_BROWSERS_PATH = pw;
+}
+if (!process.env.GHOSTFLEET_BROWSER && !GB.findBrowser().ok) { const f = GB.findBrowser({ home: REAL_HOME }); if (f.ok) process.env.GHOSTFLEET_BROWSER = f.path; }
 const CONNECT = path.join(CFG, 'connect');
 // THIS process's too, not only the server's: lib/connect-auth.mjs reads the variable when it is
 // called, and a connected app registered in-process below would otherwise be written to the
@@ -129,8 +140,8 @@ const standin = http.createServer((req, res) => {
 });
 
 // The ghost's browser tool, over stdio as a session drives it (ghost-browser-check.mjs mcp()).
-function mcp(dir, serve) {
-  const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir) };
+function mcp(dir, serve, more = {}) {
+  const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir), ...more };
   const p = spawn(process.execPath, [path.join(root, 'mcp/ghost-browser.mjs'), '--dir', dir, '--serve', serve], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', id = 0, err = '';
   const waits = new Map();
@@ -358,7 +369,8 @@ try {
     const ownerHere = await local('POST', '/api/ghosts/browser-view', { slug: HERON });
     is('a ghost\'s own caller (local trust, `by` set) is refused; the owner at this machine is given a ticket', [403, false, 200, true],
        [ghostCaller.status, 'ticket' in (ghostCaller.json || {}), ownerHere.status, typeof ownerHere.json?.ticket === 'string']);
-    if (!CA.connectDir().startsWith(tmp)) throw new Error(`refusing to register a test app outside this run: ${CA.connectDir()}`);
+    // This run's own folder or its own HOME (which sits beside it, for the socket's length).
+    if (![tmp, HOME].some(r => CA.connectDir().startsWith(`${r}${path.sep}`))) throw new Error(`refusing to register a test app outside this run: ${CA.connectDir()}`);
     CA.addClient({ id: 'acme-app', name: 'Acme app', redirect: 'http://localhost/callback' });
     const app = CA.mintToken({ client: 'acme-app', agent: { sock: 'cf-ghosts', session: HERON, profile: 'work' } });
     // Sent as the phone sends its own (not over local trust, which outranks any bearer): the two
@@ -443,6 +455,35 @@ try {
     ctl.close(); ctl = null;
     const code0 = await m.end(); m = null;
     is('the ghost\'s browser tool ends cleanly when its session does', 0, code0);
+
+    // ── ONE ROOT, whatever XDG_DATA_HOME says on either side ─────────────────────────────────
+    // The engine and the server each ask lib/ghost-state.mjs for the ghost's state folder, in
+    // environments of their own (a service and a login session are started with different
+    // variables). Set on one side only, it must change nothing: the engine's socket is where the
+    // server looks, and the server's state op (the roster's mode, lib/ghosts.mjs controlCall)
+    // reaches the engine. Nothing is made under it.
+    const XDG = path.join(made, 'xdg');
+    fs.mkdirSync(XDG, { recursive: true });
+    const modeNow = async () => { try { return ((await local('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === HERON)?.browser?.mode || null; } catch { return null; } };
+    const sideBySide = async (more) => {
+      m = mcp(heronDir, standinFile, more);
+      await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
+      await m.call('open', { url: `${site.base}/form` });
+      const up = !!(await until(() => fs.existsSync(GS.SOCK_OF(heronState)), 10000));
+      const mode = (await until(async () => ((await modeNow()) === 'headless' ? 'headless' : null), 6000, 200)) || await modeNow();
+      const stray = fs.readdirSync(XDG).length > 0;
+      const code = await m.end(); m = null;
+      return [up, mode, stray, code];
+    };
+    is('XDG_DATA_HOME set for the ghost\'s browser tool only: its socket is in the state folder the server computes, the server\'s state op reaches it, and nothing is made under XDG_DATA_HOME',
+       [true, 'headless', false, 0], await sideBySide({ XDG_DATA_HOME: XDG }));
+    serve.kill('SIGTERM');
+    await until(() => serve.exitCode !== null || serve.signalCode !== null, 5000);
+    const logFd2 = fs.openSync(SLOG, 'a');
+    serve = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env: { ...env, XDG_DATA_HOME: XDG }, stdio: ['ignore', logFd2, logFd2], cwd: tmp });
+    fs.closeSync(logFd2);
+    const again = await until(async () => { try { return (await local('GET', '/healthz')).status === 200; } catch { return false; } }, 15000, 100);
+    is('…and set for the server only, restarted with it: the same', [true, true, 'headless', false, 0], [!!again, ...(await sideBySide({}))]);
   }
 } catch (e) {
   is('the live view\'s run went to the end', 'no error', String(e && e.stack || e));
@@ -695,4 +736,5 @@ try {
 
 console.log(rows.join('\n'));
 fs.rmSync(tmp, { recursive: true, force: true });
+fs.rmSync(HOME, { recursive: true, force: true });
 process.exit(0);
