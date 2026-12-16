@@ -39849,6 +39849,49 @@ else
   skip "Ghosts: Use a browser" "node missing"
 fi
 
+# ── Ghosts: the leak test ──
+# test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
+# HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned
+# and driven over stdio as a session drives it, with ONE headless browser; three stub portals, one
+# for each way a code comes (an authenticator, the IMAP stub's mailbox, the fleet's SMS door); and a
+# push service stand-in that decrypts what it is sent. A password, a TOTP seed, an emailed code, a
+# texted code and the mailbox's password are made at run time (24+ random characters, never in the
+# source) and planted where the owner puts them. Every tool is driven: three sign-ins reach the
+# stub's signed-in page and read it, a submit that is not a sign-in's is held with its id, and with
+# Use a browser off the same press is refused. Then each value is searched for as its bytes, its
+# first 16 characters, UTF-16, base64 and base64url at each alignment, URL- and form-encoded and hex
+# (the seed as its key bytes too) in every MCP result, the tool's stderr, the serve log, the audit,
+# the push and Telegram outboxes, .ghost.json, the ghost's folder, the browser's profile (by
+# PROFILE_DIR), the run's own run.txt and pictures, and the whole run folder; a control row first
+# proves the search finds each value in each of those forms. A row names the sink and the form on a
+# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: the fill's answer
+# carrying the value it filled (6: the transcript, run.txt, the run folder, and the three sign-in
+# rows, whose answer is no longer "filled"), browser-secret's audit row writing the value it gave
+# (2: the audit and the run folder), autocomplete=off left out of the fill (3: the profile, the
+# ghost's folder and the run folder; the emailed and texted codes land in Default/Sessions as
+# UTF-16 only, so a search for the raw bytes passes), the email reader logging the message it
+# fetched (2: the serve log and the run folder), fleet-serve logging browser-secret's answer (2: the
+# same), and the tool writing that answer to its stderr (1).
+group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
+if command -v node >/dev/null 2>&1; then
+  GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-leak.mjs" "$GBL" > "$GBL/rows" 2> "$GBL/err"
+  is "leak test helper exits cleanly" "0" "$?"
+  is "leak test helper: no errors" "" "$(cat "$GBL/err")"
+  # 31 rows with a browser; with none, the rows before the browser and its skip.
+  GBL_WANT=31
+  if grep -q '^#SKIP' "$GBL/rows"; then GBL_WANT=3; fi
+  is "leak test helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBL/rows")" -ge "$GBL_WANT" ] && echo yes || echo "no: $(wc -l < "$GBL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBL/rows"
+  rm -rf "$GBL"
+else
+  skip "Ghosts: the leak test" "node missing"
+fi
+
 # ── Ghosts: one that dies comes back ──
 # lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
 # and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
@@ -40045,14 +40088,18 @@ rm -rf "$GM"
 # keys and every word the sheets use is in both; a password and an authenticator key typed into a
 # sign-in are read by Save alone, after which the boxes are empty and neither value is in storage,
 # the fixture's call log, a toast or the page; a key for the iPhone is in its sheet once and nowhere
-# after; the ghost's ask for its browser is two answers in the owner's language and no box.
+# after; the ghost's ask for its browser is two answers in the owner's language and no box; a sheet
+# over a sheet over a sheet leaves the page as dimmed as two do, not darker with each; and every hint
+# in a sign-in sheet fits its box at a phone's width, in both languages.
 #   Watched red, one break at a time, each on a client the preamble rebuilt: the boxes' clear after
 # a save, and a replaced box's return to Saved (both on a sign-in saved twice from one sheet, the
 # case no remount covers); the key for the iPhone put in its toast; the switch turning on at once
 # instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
 # reason appended under the field instead of said in its line; the values written into the
-# fixture's call log; the off words stacked under the window row instead of in its place; and one
-# es key deleted. Each turned the row that guards it red.
+# fixture's call log; the off words stacked under the window row instead of in its place; one es
+# key deleted; every scrim drawing its own dark again (the page 1% at five deep, which reads as
+# black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
+# the row that guards it red.
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
