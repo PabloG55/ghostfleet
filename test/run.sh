@@ -19980,7 +19980,7 @@ if command -v tmux >/dev/null 2>&1; then
   printf '#!/bin/sh\nprintf "%%s\\n" " Welcome" "" "────────────────────────────────────────" "❯ " "────────────────────────────────────────"\nexec sleep 120\n' > "$FA/stub/agent-here"
   chmod +x "$FA/stub/agent-here"
   fa() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR \
-           HOME="$FA/home" PATH="$FA/stub:$PATH" "$ROOT/bin/fleet-companion" "$@" 2>&1; }
+           -u CLAUDE_FLEET_YOLO HOME="$FA/home" PATH="$FA/stub:$PATH" "$ROOT/bin/fleet-companion" "$@" 2>&1; }
   # Outside any $( ): bash 3.2 reads a case pattern's `)` inside one as the substitution's end.
   fahas() { case "$2" in *"$1"*) echo yes ;; *) echo "no: $2" ;; esac; }
   falacks() { case "$2" in *"$1"*) echo "has it: $2" ;; *) echo no ;; esac; }
@@ -20023,6 +20023,21 @@ if command -v tmux >/dev/null 2>&1; then
   fa -s cfgas --as amber-otter --resume "$FA/amber-otter" >/dev/null
   is "--resume starts on the folder's own conversation" "0" \
      "$(tmux -L cfgas show-environment -t '=amber-otter' 2>/dev/null | grep -c '^CLAUDE_FLEET_FRESH=1' || true)"
+
+  # --no-bypass, the sign-in's pane (lib/ghosts.mjs signinPaneUp): what the LAUNCHER sees, written
+  # down by the stub, since claude-here is what reads it. On a server it starts, the client's
+  # environment becomes the global one every later session inherits, so it starts a new server
+  # here, and a session without the flag is started beside it after.
+  printf '#!/bin/sh\nprintf "%%s %%s\\n" "$1" "${CLAUDE_FLEET_YOLO:-default}" >> "%s"\nprintf "%%s\\n" " Welcome" "" "────────────────────────────────────────" "❯ " "────────────────────────────────────────"\nexec sleep 120\n' "$FA/yolo" > "$FA/stub/agent-here"
+  tmux -L cfgnb kill-server 2>/dev/null
+  out="$(fa -s cfgnb --as quiet-tern --no-bypass "$FA/amber-otter")"; rc=$?
+  fa -s cfgnb --as slow-wren "$FA/amber-otter" >/dev/null
+  is "--no-bypass starts a session whose launcher is told not to bypass permissions" "0:quiet-tern 0" \
+     "$rc:$(grep '^quiet-tern ' "$FA/yolo" 2>/dev/null)"
+  is "...in that session's environment, never the server's: one started after it keeps the default" \
+     "slow-wren default:no" \
+     "$(grep '^slow-wren ' "$FA/yolo" 2>/dev/null):$(tmux -L cfgnb show-environment -g 2>/dev/null | grep -c '^CLAUDE_FLEET_YOLO=' | sed 's/^0$/no/')"
+  tmux -L cfgnb kill-server 2>/dev/null
 
   printf '#!/bin/sh\nexit 1\n' > "$FA/stub/agent-here"
   out="$(fa -s cfgas --as quiet-tern "$FA/amber-otter")"; rc=$?
