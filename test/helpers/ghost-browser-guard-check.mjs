@@ -369,6 +369,19 @@ try {
        STILL.map(() => true), STILL.map(c => /^hold (.*,)?built(,|$)/.test(off('Bash', { command: c }))));
     is('…and what a known value or a loop names is judged as if written out: refused where the path written out is', ['deny', 'deny'],
        ['cat "$HOME"/.local/share/ghostfl*/browsers/x', 'for f in .bro*; do cat "$f/Default/Cookies"; done'].map(c => off('Bash', { command: c })));
+    // Neither a walk over the sign-ins' folder nor a path built as it runs has an Always (onceOnly):
+    // nothing is kept for one, and an allow for its exact call, kept before the rule or written by
+    // hand, does not let it through. A call the guard only cannot read keeps its Always, as before.
+    {
+      const kept = (c) => ({ ...OFF, allows: [{ id: 'a0a0a0a0', at: 1, kind: 'call', fp: G.fingerprint('Bash', { command: c }), label: 'kept by hand' }] });
+      const toKeep = (c) => { const r = G.decide('Bash', { command: c }, OFF, gctx); return (r.acts || []).flatMap(a => G.allowsFor(a, r.fp)).length; };
+      const withKept = (c, computer) => why(G.decide('Bash', { command: c }, kept(c), gctx, { computer }));
+      const WALK = 'grep -r session ~', MADE = BUILT[1], CANNOT = BUILT[7];
+      is('a walk over the folder that holds the browsers\' sign-ins has no Always: nothing to keep for it, and an allow for its exact call does not let it through, with Use this computer off or on',
+         [0, 'hold sweep', 'hold sweep'], [toKeep(WALK), withKept(WALK, false), withKept(WALK, true)]);
+      is('…nor has a path built as the command runs', [0, 'hold built'], [toKeep(MADE), withKept(MADE, false)]);
+      is('…while a call the guard cannot read still keeps the Always it was given', [1, 'allow'], [toKeep(CANNOT), withKept(CANNOT, false)]);
+    }
     is('…while what is not in it reads as before', ['allow', 'allow', 'allow', 'allow'],
        [d('Read', { file_path: path.join(heronDir, 'notes.md') }), d('Bash', { command: 'ls -la' }), d('Bash', { command: 'cat notes.md' }), d('Glob', { pattern: '**/*.md' })]);
     is('the switch\'s own file is refused to a write and to a read', ['deny', 'deny'],
@@ -485,6 +498,24 @@ try {
     const h2 = await save(O), h3 = await save(ELSE);
     is('…and the same submit is not held there any more, and is still held on another site', [['allow', 'always'], 'hold'],
        [[h2.json?.verdict, h2.json?.by], h3.json?.verdict]);
+    // …and the server keeps none for a call that could reach the browsers' sign-ins (onceOnly), asked
+    // as the ghost's hook asks it: Always on one is refused, nothing is kept, the hold still asks, and
+    // Allow once still answers it. What is open is answered first: a ghost may have only so many.
+    {
+      for (const x of ((await ghostOf(HERON))?.holds || []).filter(x => !x.state)) await post('hold-answer', { slug: HERON, id: x.id, answer: 'no' });
+      const tryAlways = async (command) => {
+        const h = await post('guard-check', { dir: heronDir, by: by(HERON), tool_name: 'Bash', tool_input: { command }, cwd: heronDir }), id = h.json?.hold;
+        const n0 = ((await ghostOf(HERON))?.guard?.allows || []).length;
+        const al = await post('hold-answer', { slug: HERON, id, answer: 'always' });
+        const g = await ghostOf(HERON);
+        const st = (g?.holds || []).find(x => x.id === id)?.state ?? null;
+        const once = await post('hold-answer', { slug: HERON, id, answer: 'once' });
+        return [h.json?.verdict, al.status, (g?.guard?.allows || []).length - n0, st, once.status];
+      };
+      is('Always on a hold that could reach the browsers\' sign-ins is refused: nothing is kept, the hold still asks, and Allow once answers it; a walk over the home folder, and a path built as it runs',
+         [['hold', 409, 0, null, 200], ['hold', 409, 0, null, 200]],
+         [await tryAlways('grep -r session ~'), await tryAlways('cat "$(printf .bro)wser/profile/Default/Cookies"')]);
+    }
     // A control with no name: an Always for that exact press only.
     const blind = (role) => check(click({ role, name: '', tag: 'div', type: '' }));
     const b1 = await blind('button');

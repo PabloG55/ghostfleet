@@ -1390,8 +1390,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const builtEs = await builtWords();
       await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); });
       is('a path built as it runs, for a command that reads, copies or sends files: held, and the card says why, in both languages',
-         ['held', [['Read, copy or send a file it names only when the command runs'], ['A path built while the command runs, inside a command that reads, copies or sends files']],
-          [['Leer, copiar o enviar un archivo que solo nombra al ejecutar el comando'], ['Una ruta que se arma mientras corre el comando, dentro de un comando que lee, copia o envía archivos']]],
+         ['held', [['Read, copy or send a file it names only when the command runs'], ['That file could be one of the browsers\' sign-ins']],
+          [['Leer, copiar o enviar un archivo que solo nombra al ejecutar el comando'], ['Ese archivo podría ser una de las sesiones de los navegadores']]],
          [heldNow, builtEn, builtEs]);
       fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), amberWas);
       await browser.evaluate(() => location.reload());
@@ -1859,6 +1859,48 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [false, true], [all.some(b => /plugin sent a message|ghostfleet ledger|fleet-ledger/.test(b)), all.includes('The rule is proposed.')]);
       fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...JSON.parse(was), stamp: 'h2' }));
       await until(async () => !(await drawn()), 6000);
+    }
+    {
+      // A hold that could reach the browsers' sign-ins (lib/ghost-guard.mjs onceOnly) is Allow once or
+      // Don't, never Always: one tap would let every later run of the same words through. Its card says
+      // the folder as a person would, never as a `~`; each answer on one line, the two of one height and
+      // inside their box, at 360 and 390.
+      const cards = [];
+      for (const command of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"']) {
+        // The newest card is the last one in the chat; an older one still open would come first.
+        const rows = () => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-answers').length);
+        const n = (meta(SH)?.holds || []).length, r0 = await rows();
+        const held = call(SH, 'Bash', { command });
+        await until(() => (meta(SH)?.holds || []).length > n, 5000);
+        const id = (meta(SH)?.holds || []).at(-1)?.id;
+        await until(async () => (await rows()) > r0, 10000);
+        const card = await browser.evaluate(() => {
+          const m = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1)?.closest('.msg');
+          return [[...m.querySelectorAll('.ghost-hold-what')].map(x => x.textContent.trim()), [...m.querySelectorAll('.ghost-hold-why')].map(x => x.textContent.trim()),
+                  [...m.querySelectorAll('.ghost-hold-answers button')].map(x => x.textContent.trim())];
+        });
+        const fit = [];
+        for (const w of [360, 390]) {
+          await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: true });
+          await sleep(400);
+          fit.push(await browser.evaluate(() => {
+            const row = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1), b = [...row.querySelectorAll('button')], box = row.closest('.bubble').getBoundingClientRect();
+            const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+            const h = b.map(x => Math.round(x.getBoundingClientRect().height));
+            const inBox = [...row.closest('.msg').querySelectorAll('.ghost-hold-what, .ghost-hold-why, button')].every(x => x.getBoundingClientRect().right <= box.right + 0.5);
+            return [b.map(lines), Math.max(...h) - Math.min(...h) <= 1, inBox];
+          }));
+        }
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await api('POST', '/api/ghosts/hold-answer', { slug: SH, id, answer: 'no' });
+        await until(async () => (await rows()) === r0, 8000);
+        cards.push([held, ...card, fit]);
+      }
+      const two = [[[1, 1], true, true], [[1, 1], true, true]];
+      is('a walk over the home folder is held with two answers, no Always, and says so in words: "your home folder", never ~',
+         ['held', ['Read every file in your home folder'], ['It would read the browsers\' sign-ins too'], ['Allow once', 'Don\'t'], two], cards[0]);
+      is('…and so is a path built as the command runs', ['held', ['Read, copy or send a file it names only when the command runs'],
+         ['That file could be one of the browsers\' sign-ins'], ['Allow once', 'Don\'t'], two], cards[1]);
     }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());

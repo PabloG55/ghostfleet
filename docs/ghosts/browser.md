@@ -379,10 +379,19 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     only about a file is not held for one: `ls`, `wc`, `stat`, `file`, `du`, `tree`, `cmp` and the
     sums. "Built as it runs" is `$( )`, a backtick, an assignment from
     either, a `while read` loop's variable, `$1` and its kin, and any variable the guard does not
-    know. The hold says so on its card in those words: a path built while the command runs, inside a
-    command that reads, copies or sends files. The Read tool's path is held the same way when it is
-    written as a shell would build it. An interpreter's script and a program the guard does not know
-    are held already, as calls it cannot read.
+    know. Its card says what it would do ("Read, copy or send a file it names only when the command
+    runs") and why it asks ("That file could be one of the browsers' sign-ins"). The Read tool's
+    path is held the same way when it is written as a shell would build it. An interpreter's script
+    and a program the guard does not know are held already, as calls it cannot read.
+  - **Neither has an Always** (`onceOnly`). A walk over a folder that holds the sign-ins, and a path
+    built as it runs, are answered Allow once or Don't. An Always is kept by the call's words, so one
+    tap would let every later run of the same words through, and the next `grep -r` over the home
+    folder would read every ghost's cookies into the conversation. The card offers the two answers
+    only. The server refuses an Always for one and has nothing to keep for it (`answerHold`,
+    `allowsFor`). And `decide` reads no allow for one, so an Always kept before this rule, or written
+    into the ghost's guard by hand, does not cover it either. The card says the folder in words a
+    person uses: "your home folder", "this computer", and any other folder by its name, in the small
+    line.
   - **What is not built, and is judged as if written out** (`knownOf` and `loopRuns`):
     - a variable whose value the guard knows as it checks: `$HOME`, `$USER`, `$TMPDIR`, and `$PWD`
       with no `cd` in the command; never when the command names it any other way (`HOME=`, `export`,

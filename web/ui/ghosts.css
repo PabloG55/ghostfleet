@@ -336,6 +336,8 @@
    answers that did not. At 320 no padding lets three equal thirds hold it, so there the longer
    label takes what it needs and the other two share the rest; the three keep one height. */
 .ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+/* A hold that could reach the browsers' sign-ins has no Always (ghosts.jsx HoldCard): its two answers share the row in halves. */
+.ghost-chat .ghost-hold-answers.two { grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
 .ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; padding-inline: 8px; justify-content: center; text-align: center; white-space: nowrap; }
 .ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
 .ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }

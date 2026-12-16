@@ -1068,15 +1068,22 @@ function actWords(a, ghost = '') {
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
   if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
-  if (a.kind === 'sweep') return t('ghosts.hold.sweep', { where: a.what || '~' });
+  if (a.kind === 'sweep') return t(`ghosts.hold.sweep.${sweepAt(a.what)}`);
   if (a.kind === 'unknown' && a.built) return t('ghosts.hold.built');
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
-function reasonWords(r, rules = []) {
+// A walk over a folder that holds the browsers' sign-ins (lib/ghost-guard.mjs reachActs sends it as
+// `~`, `~/…`, `/` or a folder above the home folder): said as the folder a person knows, never as a
+// `~`. The home folder and the whole computer need no name; any other folder is named in the small
+// line, where it tells two of them apart.
+const sweepAt = (w = '') => (w === '/' ? 'computer' : !w || w === '~' ? 'home' : w.startsWith('~/') ? 'inHome' : 'aboveHome');
+const sweepFolder = (w = '') => (w.startsWith('~/') ? w.slice(2) : w);
+function reasonWords(r, rules = [], a = null) {
   if (String(r).startsWith('rule:')) {
     const x = rules.find(k => `rule:${k.id}` === r);
     return x ? t('ghosts.why.rule', { words: x.words }) : t('ghosts.why.aRule');
   }
+  if (r === 'sweep' && a && ['inHome', 'aboveHome'].includes(sweepAt(a.what))) return t('ghosts.why.sweepIn', { folder: sweepFolder(a.what) });
   return t(`ghosts.why.${r}`);
 }
 // An Always, as the Edit sheet lists it: what it lets the ghost do without asking.
@@ -1099,13 +1106,19 @@ function allowWords(x) {
 // the ghost no. A tapped answer is the card's at once, where the buttons were, and goes back to
 // the buttons with the reason if the server refuses it. The hold is kept by the server
 // (lib/ghosts.mjs guardCheck), so a reload, another device or the next day finds it asking.
+//   TWO, with no Always, when what it holds could reach the browsers' sign-ins (lib/ghost-guard.mjs
+// onceOnly: a walk over the folder that holds them, a path built as the command runs). One Always
+// would let every later run of the same words through; the server refuses to keep one either way.
 const ANSWERS = ['once', 'always', 'no'];
+const ONCE_ONLY = new Set(['sweep', 'built']);
+const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(null);
   const state = h.state || picked;
   const rules = g.guard?.rules || [];
+  const answers = answersOf(h);
   const answer = async (k) => {
     if (busy || state) return;
     setBusy(true); setPicked(k);
@@ -1126,13 +1139,13 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
         {h.acts.map((a, i) => (
           <li key={i}>
             <span class="ghost-hold-what">{actWords(a, g.name)}</span>
-            {a.reasons?.length ? <span class="ghost-hold-why">{a.reasons.map(r => reasonWords(r, rules)).join(' · ')}</span> : null}
+            {a.reasons?.length ? <span class="ghost-hold-why">{a.reasons.map(r => reasonWords(r, rules, a)).join(' · ')}</span> : null}
           </li>
         ))}
       </ul>
       {!state ? (
-        <div class="ghost-choices ghost-hold-answers" role="group" aria-label={t('ghosts.hold.q')} data-hick="equal">
-          {ANSWERS.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
+        <div class={`ghost-choices ghost-hold-answers${answers.length === 2 ? ' two' : ''}`} role="group" aria-label={t('ghosts.hold.q')} data-hick="equal">
+          {answers.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
         </div>
       ) : (
         <p class={`ghost-ask-done ghost-hold-done${state === 'no' ? ' muted' : ''}`}>
