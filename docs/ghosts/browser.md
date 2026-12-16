@@ -267,10 +267,21 @@ owner's.
 - **The roster** (`GET /api/ghosts`):
   - It carries `browser_here: 'ok'|'none'` and `browser_install` (the words for what to install).
   - Each ghost carries `guard.usesBrowser` and `browser: { mode: 'off'|'stopped'|'headless'|'visible'|'view' }`.
+  - It carries `browser_display: true|false`: whether the machine the ghost runs on can open a
+    window (a Mac, or `$DISPLAY`/`$WAYLAND_DISPLAY` on Linux). Absent means true, so an older
+    server reads as the window case. With `false`, Show opens the live view (or, until that is
+    built, a sheet that says it is coming).
 - **The switch and the window:**
   - `browser {slug, on}` → `{ on, restart }`
-  - `browser-show {slug, how: 'window'|'view'}` → `{ mode }`
+  - `browser-show {slug, how: 'window'|'view'}` → `{ mode }`. A `window` on a machine with no
+    display is refused with 409 `{ needs: 'view', text }`, and the screen opens the view instead.
   - `browser-hide {slug}` → `{ mode }`
+- **The ghost's ask for the browser** (`fleet-ghost ask --browser "why"`):
+  - The ask carries `browser: true` (askOf keeps it), and `choices: ['Show the browser', 'Not now']`.
+  - The card draws the two answers in the owner's language, with no text box.
+  - Show sends `ask-answer {slug, id, text: choices[0]}`; the server then shows it, as a window
+    with a display and as the view without one. Not now sends `ask-answer {slug, id, skip: true}`.
+  - Only an answered browser ask, or the owner's own press, may show the browser.
 - **Sign-ins:**
   - `signins {slug}` → `{ signins: [{ id, label, origin, username, password: { source, item, set },
     otp: { method, …, seed?: { source, item, set }, imap?: { host, port, user, password: { source, item, set } } } }],
