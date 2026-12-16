@@ -39849,6 +39849,49 @@ else
   skip "Ghosts: Use a browser" "node missing"
 fi
 
+# ── Ghosts: the leak test ──
+# test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
+# HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned
+# and driven over stdio as a session drives it, with ONE headless browser; three stub portals, one
+# for each way a code comes (an authenticator, the IMAP stub's mailbox, the fleet's SMS door); and a
+# push service stand-in that decrypts what it is sent. A password, a TOTP seed, an emailed code, a
+# texted code and the mailbox's password are made at run time (24+ random characters, never in the
+# source) and planted where the owner puts them. Every tool is driven: three sign-ins reach the
+# stub's signed-in page and read it, a submit that is not a sign-in's is held with its id, and with
+# Use a browser off the same press is refused. Then each value is searched for as its bytes, its
+# first 16 characters, UTF-16, base64 and base64url at each alignment, URL- and form-encoded and hex
+# (the seed as its key bytes too) in every MCP result, the tool's stderr, the serve log, the audit,
+# the push and Telegram outboxes, .ghost.json, the ghost's folder, the browser's profile (by
+# PROFILE_DIR), the run's own run.txt and pictures, and the whole run folder; a control row first
+# proves the search finds each value in each of those forms. A row names the sink and the form on a
+# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: the fill's answer
+# carrying the value it filled (6: the transcript, run.txt, the run folder, and the three sign-in
+# rows, whose answer is no longer "filled"), browser-secret's audit row writing the value it gave
+# (2: the audit and the run folder), autocomplete=off left out of the fill (3: the profile, the
+# ghost's folder and the run folder; the emailed and texted codes land in Default/Sessions as
+# UTF-16 only, so a search for the raw bytes passes), the email reader logging the message it
+# fetched (2: the serve log and the run folder), fleet-serve logging browser-secret's answer (2: the
+# same), and the tool writing that answer to its stderr (1).
+group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
+if command -v node >/dev/null 2>&1; then
+  GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-leak.mjs" "$GBL" > "$GBL/rows" 2> "$GBL/err"
+  is "leak test helper exits cleanly" "0" "$?"
+  is "leak test helper: no errors" "" "$(cat "$GBL/err")"
+  # 31 rows with a browser; with none, the rows before the browser and its skip.
+  GBL_WANT=31
+  if grep -q '^#SKIP' "$GBL/rows"; then GBL_WANT=3; fi
+  is "leak test helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBL/rows")" -ge "$GBL_WANT" ] && echo yes || echo "no: $(wc -l < "$GBL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBL/rows"
+  rm -rf "$GBL"
+else
+  skip "Ghosts: the leak test" "node missing"
+fi
+
 # ── Ghosts: one that dies comes back ──
 # lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
 # and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
