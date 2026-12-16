@@ -37773,7 +37773,8 @@ AGENT
   # The same handlers beside a fleet-send that ends the session just before the real one runs.
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
   RT="$CT/rt"; mkdir -p "$RT/bin" "$RT/test/helpers"; cp -R "$ROOT/lib" "$RT/lib"
-  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$RT/test/helpers/"
+  # The driver with the helpers it imports: alone, it stops at `import './isolated.mjs'`.
+  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
   cat > "$RT/bin/fleet-send" <<STUB
 #!/usr/bin/env bash
 case " \$* " in *' --would-queue '*) ;; *) tmux -L cf-personal-acme-web kill-session -t '=scratch-api' 2>/dev/null ;; esac
@@ -40128,6 +40129,12 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   sr_rows() { while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] && is "$name" "$want" "$got"; done <<< "$1"; }
   # The paths a resolve printed that are not under $2, as NAME=path; $1 picks the kinds (a regex).
   sr_outside() { awk -F'\t' -v k="^($1)\$" -v d="$2/" '$1 ~ k && index($3, d) != 1 && index($3, "/nonexistent/") != 1 { printf "%s=%s ", $2, $3 }' <<< "$3"; }
+  # A probe of where a resolver falls back to starts from a shell with NONE of the list's
+  # variables, not only the two the preamble exports: an earlier group in the same run may export
+  # one, and does — the live daemon's setup exports GHOSTFLEET_SERVE_CONFIG and _AUDIT for every
+  # group after it. A shard that ran those first read both as still in the run, under any HOME.
+  SRV="$(node "$SRS" vars)"
+  sr_bare() ( unset $SRV; "$@" )
 
   # THE LIST IS THE CODE'S: the scan, on this checkout and on a decoy that has one store the
   # list does not know and one path taken from the passwd entry.
@@ -40147,16 +40154,16 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   srr="$(node "$SRS" resolve 2>&1)"
   is "resolve: every resolver answered (a '!' is one that threw)" "" "$(grep -E $'^[a-z]+\t[^\t]+\t!' <<< "$srr" | cut -f2,3 | tr '\n' ' ')"
   is "resolve: under this run, every store, agent profile and derived path is inside the run" "" "$(sr_outside 'store|agent|derived' "$GF_TEST_RUN" "$srr")"
-  # ...and under a HOME outside the run, with the two the suite exports itself unset, every one
+  # ...and under a HOME outside the run, with none of the list's variables set, every one
   # of them follows THAT HOME: the row above is not green because the answers are constants.
   mkdir -p "$SR/elsewhere"
-  srr="$(env -u CLAUDE_FLEET_EXPERIMENTAL_DIR -u FLEET_HOLDS_FILE HOME="$SR/elsewhere" node "$SRS" resolve 2>&1)"
+  srr="$(sr_bare env HOME="$SR/elsewhere" node "$SRS" resolve 2>&1)"
   is "resolve: ...and under another HOME every one follows it" "" "$(sr_outside 'store|agent|derived' "$SR/elsewhere" "$srr")"
   is "resolve: ...all of them asked" "yes" "$([ "$(grep -c . <<< "$srr")" -ge 30 ] && echo yes || echo "no: $(grep -c . <<< "$srr") paths")"
 
   # THE ONE CALL HANDED THE REAL HOME BACK. A decoy stands in for the owner's HOME and profile.
   mkdir -p "$SR/owner"
-  srr="$(SUITE_HOME="$SR/owner" SUITE_CLAUDE_CONFIG_DIR="" with_real_home node "$SRS" resolve 2>&1)"
+  srr="$(SUITE_HOME="$SR/owner" SUITE_CLAUDE_CONFIG_DIR="" sr_bare with_real_home node "$SRS" resolve 2>&1)"
   is "with_real_home: every store, and the XDG-derived ones, in the run" "" "$(sr_outside 'store|derived' "$GF_TEST_RUN" "$srr")"
   is "with_real_home: ...while the agents' own profiles are the owner's, for the engine's login" "" "$(sr_outside 'agent' "$SR/owner" "$srr")"
   is "with_real_home: eng() goes through it" "yes" \
@@ -40173,7 +40180,7 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
     "const to = iso ? (await import(iso)).isolatedTo : '';" \
     "const { resolve } = await import(stores);" \
     "process.stdout.write('#to\t' + to + '\n' + (await resolve()).map(r => r.join('\t')).join('\n') + '\n');" > "$SR/hand.mjs"
-  sr_hand() { env -u CLAUDE_FLEET_EXPERIMENTAL_DIR -u FLEET_HOLDS_FILE HOME="$SR/owner" GF_ISOLATED_ALSO_OWNER="$SR/owner" \
+  sr_hand() { sr_bare env HOME="$SR/owner" GF_ISOLATED_ALSO_OWNER="$SR/owner" \
                 GHOSTFLEET_CONNECT_DIR="$SR/owner/.config/ghostfleet/connect" CLAUDE_FLEET_DIR="$SR/owner/.claude/fleet" \
                 node "$SR/hand.mjs" "$@" 2>"$SR/hand.err"; }
   srr="$(sr_hand "" "$SRS")"
@@ -40187,7 +40194,7 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
      "$(grep -c '^isolated.mjs:' "$SR/hand.err" || true) $(grep -q 'dropped GHOSTFLEET_CONNECT_DIR CLAUDE_FLEET_DIR' "$SR/hand.err" && echo yes || echo no)"
   is "by hand, with it: the throwaway is gone when the helper exits" "gone" "$([ -n "$srto" ] && [ ! -e "$srto" ] && echo gone || echo "${srto:-never made}")"
   # Under the suite (a HOME that is nobody's), it changes nothing: HOME and the variables stay.
-  srr="$(env HOME="$SR/elsewhere" GHOSTFLEET_CONNECT_DIR="$SR/elsewhere/c" node "$SR/hand.mjs" "$ROOT/test/helpers/isolated.mjs" "$SRS" 2>"$SR/hand.err")"
+  srr="$(sr_bare env HOME="$SR/elsewhere" GHOSTFLEET_CONNECT_DIR="$SR/elsewhere/c" node "$SR/hand.mjs" "$ROOT/test/helpers/isolated.mjs" "$SRS" 2>"$SR/hand.err")"
   is "under the suite, isolated.mjs moves nothing and says nothing" "|$SR/elsewhere/c|0" \
      "$(awk -F'\t' '$1 == "#to" { print $2 }' <<< "$srr")|$(awk -F'\t' '$2 == "GHOSTFLEET_CONNECT_DIR" { print $3 }' <<< "$srr")|$(grep -c . "$SR/hand.err" || true)"
 
@@ -40201,6 +40208,18 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   srd="$(node "$SRS" importers "$SR/decoy" | tr '\037' '|')"
   is "importers: a helper without the import is named, and one with it is not" "acme-check.mjs acme-late.mjs" \
      "$(grep '^every helper that can reach a store' <<< "$srd" | cut -d'|' -f3 | grep -oE 'acme-[a-z]+\.mjs' | sort | tr '\n' ' ' | sed 's/ $//')"
+
+  # A HELPER COPIED OUT OF THE TREE takes its imports along: this script, and a decoy script that
+  # copies acme-ok.mjs once without the two it imports and once, over a continuation line, with them.
+  sr_rows "$(node "$SRS" copies "$ROOT/test/run.sh")"
+  printf '%s\n' "import './stores.mjs';" > "$SR/decoy/test/helpers/isolated.mjs"
+  : > "$SR/decoy/test/helpers/stores.mjs"
+  printf '%s\n' 'cp "$ROOT/test/helpers/acme-ok.mjs" "$X/"' 'cp "$ROOT/test/helpers/acme-ok.mjs" \' \
+    '   "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$X/"' > "$SR/decoy/copies.sh"
+  srd="$(node "$SRS" copies "$SR/decoy/copies.sh" "$SR/decoy" | tr '\037' '|')"
+  is "copies: a copy without the helpers it imports is named, by line, and one with them is not" \
+     "acme-ok.mjs without isolated.mjs (line 1), acme-ok.mjs without stores.mjs (line 1)" \
+     "$(grep '^a helper copied out of test/helpers' <<< "$srd" | cut -d'|' -f3)"
 
   # THE TRIPWIRE'S LOGIC, on a fixture store. Ids only: a hash in the store never reaches output.
   SRC="$SR/fixture-connect"; mkdir -p "$SRC"

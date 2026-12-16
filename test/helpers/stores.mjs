@@ -7,6 +7,8 @@
 //     node test/helpers/stores.mjs resolve             kind<TAB>NAME<TAB>path<TAB>how, asked in THIS process
 //     node test/helpers/stores.mjs scan [<root>]       rows: name<US>want<US>got
 //     node test/helpers/stores.mjs importers [<root>]  rows: name<US>want<US>got
+//     node test/helpers/stores.mjs copies <script> [<root>]  rows: name<US>want<US>got
+//     node test/helpers/stores.mjs vars                every variable on the list but HOME, one per line
 //     node test/helpers/stores.mjs ids <dir>           the connect store's client and token ids
 //     node test/helpers/stores.mjs new <before> <dir>  the ids in <dir> that <before> did not have
 //
@@ -256,6 +258,53 @@ function importerRows(root) {
   ];
 }
 
+// ── copies: a helper the suite copies out of test/helpers takes its imports along ──
+// A group that runs a helper from a copy of the tree copies the files it needs by name, and the
+// import of ./isolated.mjs made one of those lists one file short: the copied driver threw
+// ERR_MODULE_NOT_FOUND before it served a request, and the row that needed it read as the product
+// answering wrong (CI, both legs). So every `cp` in the script that names a helper is read with
+// its continuation lines, and each helper's ./ imports, followed through, must be named on it too.
+export function copies(script, root = ROOT) {
+  const lines = fs.readFileSync(script, 'utf8').split('\n');
+  const seen = [], missing = [];
+  const local = (h) => {
+    const out = new Set(), todo = [h];
+    while (todo.length) {
+      const f = todo.pop();
+      for (const s of specs(read(root, `test/helpers/${f}`))) {
+        if (!s.spec || !s.spec.startsWith('./')) continue;
+        const d = path.basename(s.spec);
+        if (!out.has(d) && fs.existsSync(path.join(root, 'test', 'helpers', d))) { out.add(d); todo.push(d); }
+      }
+    }
+    return out;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const at = i + 1;
+    let cmd = lines[i];
+    while (cmd.endsWith('\\') && i + 1 < lines.length) cmd = cmd.slice(0, -1) + ' ' + lines[++i];
+    if (!/(?:^|[;&|(\s])cp\s/.test(cmd)) continue;
+    const named = new Set([...cmd.matchAll(/test\/helpers\/([\w.-]+\.mjs)\b/g)].map(m => m[1]));
+    for (const h of named) {
+      seen.push(h);
+      for (const d of local(h)) if (!named.has(d)) missing.push(`${h} without ${d} (line ${at})`);
+    }
+  }
+  return { seen, missing };
+}
+function copyRows(script, root) {
+  const { seen, missing } = copies(script, root);
+  return [
+    ['copies: it finds the helpers the suite copies (connect-turns-driver.mjs)', 'yes', seen.includes('connect-turns-driver.mjs') ? 'yes' : 'no'],
+    ['a helper copied out of test/helpers is copied with every helper it imports', '', missing.join(', ')],
+  ];
+}
+
+// Every variable the list knows that moves a store, an agent's profile or an XDG base: HOME is
+// left out, because it is the one a probe sets. A row about where a resolver falls back to starts
+// from a shell that has none of these; an earlier group in the same run may have exported one.
+export const VARS = [...new Set([...STORES.map(s => s.env), ...AGENTS.map(s => s.env), ...BASES.filter(b => b !== 'HOME')])];
+
 // ── ids: the connect store's client and token ids, never anything else ──────
 // Two jq-shaped paths, .clients[].id and .tokens[].id, read with node because jq is not on every
 // machine the suite runs on. A token row holds a sha256 of the token and never the token; even
@@ -280,6 +329,8 @@ if (isMain) {
   else if (cmd === 'resolve') for (const r of await resolve()) process.stdout.write(r.join('\t') + '\n');
   else if (cmd === 'scan') rows(scanRows(rest[0] || ROOT));
   else if (cmd === 'importers') rows(importerRows(rest[0] || ROOT));
+  else if (cmd === 'copies' && rest[0]) rows(copyRows(rest[0], rest[1] || ROOT));
+  else if (cmd === 'vars') process.stdout.write(VARS.join('\n') + '\n');
   else if (cmd === 'ids' && rest[0]) process.stdout.write(ids(rest[0]).join('\n') + '\n');
   else if (cmd === 'new' && rest[0] && rest[1]) {
     const before = new Set(fs.readFileSync(rest[0], 'utf8').split('\n').filter(Boolean));
@@ -287,7 +338,7 @@ if (isMain) {
     if (now[0] === '#absent') process.stdout.write('');
     else process.stdout.write(now.filter(r => !before.has(r)).map(r => r + '\n').join(''));
   } else {
-    process.stderr.write('usage: stores.mjs env <home> | resolve | scan [<root>] | importers [<root>] | ids <dir> | new <before> <dir>\n');
+    process.stderr.write('usage: stores.mjs env <home> | resolve | vars | scan [<root>] | importers [<root>] | copies <script> [<root>] | ids <dir> | new <before> <dir>\n');
     process.exit(2);
   }
 }
