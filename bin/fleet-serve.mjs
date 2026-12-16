@@ -69,6 +69,7 @@ import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
+import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
 import { connectingUid } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
@@ -3003,8 +3004,15 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // a revoke from its Settings, its sign-in switch from its Settings (an ON only from a pairing this
 // host lets act on it, connectRoutes), and the app's own request relayed with its bearer inside
 // the signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
+// A SIGN-IN CODE THAT CAME BY TEXT (docs/ghosts/browser.md §7, signInCodeTake below): the machine a
+// ghost runs on asks this one for the newest code a text brought here, from the sign-in's sender,
+// after the moment the fill asked. It is the one way a code crosses, and it crosses toward the
+// ghost's own fill only: the code is in no row on either machine, and the take REMOVES it here, so
+// a code is used once wherever it landed. Nothing else about a text crosses (no text, no sender,
+// no list), and a phone or a connected app asking this route is refused: it answers a pairing.
 const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
-                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop']);
+                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop',
+                            '/api/sign-in-codes/take']);
 // A SESSION'S TOOLS, FROM THE OTHER MACHINE (mcp/fleet-remote.mjs; the on-behalf name is
 // `agent:<socket>/<session>`, peers.mjs AGENT_OK). The owner's ask: the master on either machine
 // works the other. It is its OWN allowlist, not PAIR_VERBS widened, because the two answer
@@ -3038,7 +3046,7 @@ export function agentRefuses(method, p, body, peer) {
   }
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -3539,6 +3547,73 @@ function voiceText(res, status, text, lang = 'en') {
   return send(res, status, { text: voice.redact(text), lang });
 }
 
+// ── SIGN-IN CODES THAT COME BY TEXT (docs/ghosts/browser.md §7, lib/otp-sms.mjs) ──────────────
+// THE IPHONE'S DOOR. A Shortcuts automation on the owner's phone posts each text it gets here with
+// a gfsms_ bearer (made with the `sms-token` verb, shown once, kept as a sha256). The bearer opens
+// this route and no other, and is checked before the passkey gate, which would read it as a dead
+// session. A missing, wrong or revoked bearer is a bare 401: it says nothing about why. A text is
+// kept in lib/otp-sms.mjs's memory and nowhere else: the request log has the path and the status,
+// the audit row says that a text arrived and through which door, and neither has the text, the
+// sender or a code. The answer is `{ ok: true }` whatever the text held, so the door tells nobody
+// what it found. The body is JSON `{ text, from? }` or the text itself; it is read up to
+// SMS_BODY_CAP and the text cut to otp-sms's MAX_TEXT. Not through the relay (RELAY_REFUSED): its
+// bearer is not a passkey session's.
+const SMS_BODY_CAP = 16 * 1024;
+async function smsDoor(req, res, ip, bearer) {
+  const shut = (status) => { try { req.resume(); } catch {} return send(res, status, { ok: false }); };
+  if (req.method !== 'POST') return shut(405);
+  if (req.headers['x-fleet-pair'] !== undefined || req.headers['x-fleet-on-behalf'] !== undefined) return shut(401);
+  const door = connect.checkSmsToken(bearer);
+  if (!door) return shut(401);
+  let raw;
+  try { raw = await readBody(req, SMS_BODY_CAP, { raw: true }); }
+  catch (e) { return shut(e.tooBig ? 413 : 400); }
+  const s = raw.toString('utf8'), ct = String(req.headers['content-type'] || '').toLowerCase();
+  let text = s, from = '';
+  if (ct.includes('json') || (!ct && /^\s*\{/.test(s))) {
+    let j;
+    try { j = JSON.parse(s); } catch { return shut(400); }
+    text = typeof j?.text === 'string' ? j.text : '';
+    from = typeof j?.from === 'string' ? j.from : '';
+  }
+  const kept = SMS.receive({ text, from });
+  auditAppend({ ts: now(), client: `sms:${door.id}`, ip, verb: 'sms_text', subject: door.id, result: 'ran',
+                output: kept ? 'a text arrived for sign-in codes' : 'an empty text arrived and was not kept' });
+  return send(res, 200, { ok: true });
+}
+// THE TAKE, ACROSS THE PAIRING (PAIR_POSTS). Only a paired machine's signed request is answered: a
+// phone, the desk and a connected app have no business taking a code out of this inbox, since the
+// only reader of a code is the fill on the machine the ghost runs on. The answer is the code or
+// null, and the code is gone from here once it is handed over.
+async function signInCodeTake(req, res, body, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const pair = req.client?.pair;
+  if (!pair) {
+    auditAppend({ ts: now(), client: req.client?.id || '-', ip, verb: 'sign_in_code_take', subject: '-', result: 'refused', output: 'only a paired machine takes a sign-in code from here' });
+    return send(res, 403, { ok: false, text: 'only a paired machine takes a sign-in code from here' });
+  }
+  const since = Number(body?.since);
+  if (!Number.isFinite(since) || since <= 0) return send(res, 400, { ok: false, text: 'since is a moment in milliseconds' });
+  const code = await SMS.takeHere({ since, from: typeof body?.from === 'string' ? body.from : '', pattern: typeof body?.pattern === 'string' ? body.pattern : '' });
+  auditAppend({ ts: now(), client: req.client.id, ip, verb: 'sign_in_code_take', subject: '-', via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf,
+                result: 'ran', output: code ? 'a code that came by text was handed over' : 'no code by text here' });
+  return send(res, 200, { ok: true, code: code || null });
+}
+// smsCode's other half (lib/otp-sms.mjs): each paired machine asked in turn, the first code wins. A
+// machine that just failed is skipped for a few seconds (callPeer's fan), so a three-second poll
+// does not wait out a sleeping laptop's timeout every time round.
+const SMS_ON_BEHALF = 'sign-in-codes';
+SMS.configure({
+  askPeers: async ({ since, from, pattern }) => {
+    for (const peer of peers().peers) {
+      const r = await callPeer(peer, { method: 'POST', pathq: '/api/sign-in-codes/take', onBehalf: SMS_ON_BEHALF, timeout: 8000,
+        body: { since, ...(from ? { from } : {}), ...(pattern ? { pattern } : {}) } }, { fan: true });
+      if (r.status === 200 && r.json?.ok && typeof r.json.code === 'string' && r.json.code) return r.json.code;
+    }
+    return '';
+  },
+});
+
 async function voiceRequest(req, res, url, ip, bearer) {
   if (req.method !== 'POST') return voiceText(res, 405, 'POST only.');
   let body, token = bearer;
@@ -3721,6 +3796,8 @@ async function connectRegistry({ sessions = false, scope = null } = {}) {
   return { ok: true,
     clients: connect.clients().map(c => ({ id: c.id, name: c.name, redirect: c.redirect, ...(c.setup ? { setup: c.setup } : {}), consent: connect.scopeSummary(c.scope) })),
     tokens: connect.listTokens().filter(t => visible(t.agent.sock)).map(t => ({ ...t, agent: { ...t.agent, project: projects().find(x => x.sock === t.agent.sock)?.name || t.agent.sock } })),
+    // The doors for texts (lib/otp-sms.mjs): no agent and no scope, only when made and last used.
+    sms: connect.listSmsTokens(),
     ...(sessions ? { sessions: await connectSessions(scope) } : {}) };
 }
 
@@ -4019,7 +4096,8 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
   if (p === '/api/connect/mint' && req.method === 'POST')
     return appSend(res, await connectMint(body || {}, { scope: peerScope(req), who, ip }));
   if (p === '/api/connect/revoke' && req.method === 'POST') {
-    const ok = connect.revokeToken(String(body?.id || ''));
+    const rid = String(body?.id || '');
+    const ok = connect.isSmsTokenId(rid) ? connect.revokeSmsToken(rid) : connect.revokeToken(rid);
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: String(body?.id || '-').slice(0, 40), result: ok ? 'ran' : 'refused', output: ok ? 'revoked from a paired host' : 'no such token' });
     return send(res, ok ? 200 : 404, { ok, ...(ok ? {} : { text: 'no such token here' }) });
   }
@@ -4129,12 +4207,17 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
         ...(h.key ? { remote_switch: !h.reg?.pairing ? 'update' : h.reg.pairing.agents === true ? 'allowed' : 'pairing',
                       ...(h.reg?.pairing && h.reg.pairing.agents !== true && P.KEY_OK.test(String(h.reg.pairing.key || ''))
                         ? { remote_cmd: `fleet-serve pair --agents on ${h.reg.pairing.key}` } : {}) } : {}) }))),
+      // THE DOORS FOR TEXTS (lib/otp-sms.mjs), rows of their own kind beside the apps': a door talks
+      // to no session and has no switch, so it carries only what its Revoke and its words need.
+      // Kept out of `tokens`, whose rows each draw a switch. Revoke is the apps' own route.
+      sms: hosts.flatMap(h => (Array.isArray(h.reg?.sms) ? h.reg.sms : []).filter(x => connect.isSmsTokenId(x?.id)).map(x => ({
+        id: x.id, kind: 'sms', created: x.created || null, last_used: x.last_used || null, host: h.label, host_key: h.key }))),
       offline: hosts.filter(h => h.offline).map(h => h.label) });
   }
   if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
     const id = String(body?.id || ''), key = String(body?.host || '');
     let ok;
-    if (!key) ok = connect.revokeToken(id);
+    if (!key) ok = connect.isSmsTokenId(id) ? connect.revokeSmsToken(id) : connect.revokeToken(id);
     else {
       const peer = peers().peers.find(x => x.key === key);
       if (!peer) return send(res, 404, { ok: false, text: `no paired host '${key.slice(0, 24)}'` });
@@ -4301,6 +4384,8 @@ async function api(req, res, url, ip) {
   // Siri's device bearer belongs only to this exact route. The phone's existing
   // /api/voice readiness and /api/voice/hear still pass through passkey auth.
   if (p === '/api/voice/ask') return voiceRequest(req, res, url, ip, bearer);
+  // ...and the iPhone's door for texts, its own gfsms_ bearer and nothing else (smsDoor).
+  if (p === '/api/sms') return smsDoor(req, res, ip, bearer);
 
   let pairBody = null;
   if (!OPEN.has(p) && req.headers['x-fleet-pair'] !== undefined) {
@@ -4375,6 +4460,7 @@ async function api(req, res, url, ip) {
   }
 
   if (p.startsWith('/api/connect/')) return connectRoutes(req, res, p, url, body, ip, scope);
+  if (p === '/api/sign-in-codes/take') return signInCodeTake(req, res, body, ip);
 
   // ── auth: the passkey's three requests ────────────────────────────────────
   if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
@@ -5459,6 +5545,9 @@ const GHOST_SETTING = {
   signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins',
   sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
   'browser-signins': 'a ghost\'s sign-ins', 'browser-secret': 'what a ghost\'s browser signs in with',
+  // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
+  sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
+  'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -5466,6 +5555,8 @@ function ghostDeps(req, c, ip, caller) {
   const pair = req.client.pair;
   return {
     auto: automations, client: req.client, caller, serialize,
+    // The origin the phone reaches this server at: an iPhone's door for texts is <origin>/api/sms.
+    origin: connect.baseUrl((c.origins || [])[0]),
     // The ports this server answers on: a ghost's request to one of them is the ghost answering
     // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
     ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
@@ -6446,7 +6537,7 @@ function relayScope() {
   return { rp_id: o.rp_id, origins: [o.value], host: o.host, local: false, relay: true };
 }
 
-const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair']);
+const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair', '/api/sms']);
 const relayRefused = (p) => RELAY_REFUSED.has(p) || p.startsWith('/api/connect/') || p.startsWith('/api/relay/') || CONNECT_APP.test(p);
 // Headers that claim something about the network path or about another identity. Through a
 // tunnel the device key says who is asking and the machine says from where, so a phone sending
