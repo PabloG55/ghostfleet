@@ -10,9 +10,10 @@
 //   fleet-ghost heartbeat <ghost> <minutes|off> [--text TEXT]
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
-//   fleet-ghost ask [--key "friendly name" | --choice "…" …] "question"   (from a ghost: a box in its chat)
+//   fleet-ghost ask [--key "friendly name" | --choice "…" … | --browser] "question"   (from a ghost: a box in its chat)
 //   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME | --click NAME)   (a rule's exact form)
 //   fleet-ghost screen <ghost> on|off                (the owner only: lets it use this computer's screen)
+//   fleet-ghost browser <ghost> on|off               (the owner only: lets it use a browser of its own)
 //   fleet-ghost allows [<ghost>]                     (what it may do without asking; from a ghost: its own, each with an id)
 //   fleet-ghost hand <ghost> <id>                    (from a ghost: a copy of one of those to a ghost it made, in its first half hour)
 //
@@ -32,20 +33,22 @@
 // `ask` knows whose chat the question goes in. From a terminal of the owner's, `ask --ghost <ghost>`.
 //   `ask` returns as soon as the box is up and waits for nothing: the answer reaches the ghost as
 // the owner's next message, so the ghost asks and ends its turn. With --key the box hides what is
-// typed and saves it under a name (lib/ghosts.mjs answerAsk), which is all the ghost is sent.
+// typed and saves it under a name (lib/ghosts.mjs answerAsk), which is all the ghost is sent. With
+// --browser it asks the owner to take its browser (a captcha, a step it cannot pass): the box has
+// two answers, Show the browser and Not now, and Show is the owner's press that shows it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 22).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 23).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
 // argv → positionals and --flags. A flag's value is the next word, so a prompt can start with "--"
-// only when written --prompt=…; --principal, --none and --json take none.
-const BARE = new Set(['principal', 'none', 'json', 'help']);
+// only when written --prompt=…; --principal, --none, --json and --browser take none.
+const BARE = new Set(['principal', 'none', 'json', 'help', 'browser']);
 function parse(argv) {
   const pos = [], opt = {};
   for (let i = 0; i < argv.length; i++) {
@@ -226,9 +229,10 @@ async function main() {
     case 'remove': case 'rm': say((await post('remove', { slug: await slugOf(a1) })).text); return;
     case 'ask': {
       const question = pos.slice(1).join(' ').trim();
-      if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…"] "the question"', 2);
+      if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…" | --browser] "the question"', 2);
       if (!by() && !opt.ghost) die('which ghost asks? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
-      const j = await post('ask', { question, ...(opt.key !== undefined ? { key: opt.key } : {}), ...(opt.choice ? { choices: opt.choice } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
+      if (opt.browser && (opt.key !== undefined || opt.choice)) die('a --browser ask has its own two answers, Show the browser and Not now: no --key, no --choice', 2);
+      const j = await post('ask', { question, ...(opt.browser ? { browser: true } : {}), ...(opt.key !== undefined ? { key: opt.key } : {}), ...(opt.choice ? { choices: opt.choice } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });
       say(j.text);
       return;
     }
@@ -247,6 +251,11 @@ async function main() {
     case 'screen': {
       if (!a1 || !['on', 'off'].includes(a2)) die('fleet-ghost screen <ghost> on|off', 2);
       say((await post('screen', { slug: await slugOf(a1), on: a2 === 'on' })).text);
+      return;
+    }
+    case 'browser': {
+      if (!a1 || !['on', 'off'].includes(a2)) die('fleet-ghost browser <ghost> on|off', 2);
+      say((await post('browser', { slug: await slugOf(a1), on: a2 === 'on' })).text);
       return;
     }
     default: die(`unknown command '${cmd}'\n${USAGE}`, 2);

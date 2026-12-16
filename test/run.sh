@@ -39768,6 +39768,98 @@ else
   skip "Ghosts memory" "node missing"
 fi
 
+# ── Ghosts: the browser's guard ──
+# test/helpers/ghost-browser-guard-check.mjs guard: lib/ghost-guard.mjs browserDecide, and the
+# server's browser-check (lib/ghosts.mjs browserCheck) on a throwaway fleet-serve with two ghosts
+# as files and stand-ins for every session command. What it holds: a press is read per kind and per
+# site, both ways (a POST form's submit, Send, Pay, Delete and Issue, each with its switch on and
+# off, in English and Spanish); a control with no name is held while any switch is on; a new site
+# (opening one, a link or a GET form to one, another port of this machine) is held as host, and the
+# same site is not; a submit held, Always for that site lets it through there and nowhere else; a
+# sign-in's submit is let through only after the server gave that sign-in's password, and only to
+# its own site; a password into another site is refused, not held, with every switch off; file:,
+# chrome:// and this server's /api/ are refused whatever the switches say, address for address as
+# the engine refuses them, and every port the server listens on (read from the process) is in every
+# answer; .browser and the switch's file are refused to Read, Grep, Glob and Bash however spelled,
+# and fleet-ghost browser to a ghost; the audit says what was typed, except into a secret field,
+# and where a press went without its query; sms-mac on needs a passkey and off does not. And the
+# fill, in ONE headless browser against the stub portal's /steal page, which moves the focus to a
+# frame of another site the moment its password field is selected or gets a key: the value is set
+# in the field itself, so the frame hears no key and no secret, and the form's submit says it
+# carries a sign-in just filled while the page's other form does not. Watched red, one break at a
+# time: reads held (1 row), the switches swapped between kinds (3), no submit kind for a POST form
+# (8: every row that presses one), no host kind for a new site (3), a nameless control read as
+# named (2), every press read as nameless (11), Enter in a form's field not its submit (1), a form
+# to its own site read as a new site (5), a password let into another site (3), a password into a
+# field that is not one (1), the address refusals off along with open's own scheme check (3),
+# every port of this machine refused as the fleet's (3: and the guard no longer agrees with the
+# engine), the path rule for .browser renamed (1: Read, Grep and Glob), the word rule off (the same
+# 1), both (2: Bash too, which either rule holds alone in every spelling here), a refusal that
+# reached the ghost's whole folder (2), the switch's file left unprotected (1), fleet-ghost browser
+# let through (1), no ports in the answer (2), the hold's id dropped (4), an Always for any site (1),
+# an Always kept for the wrong site (2), no Always for one nameless press (1), a sign-in's submit
+# let through with no password given (1), or to a form posting to another site (1), the server not
+# noting the password it gave (2), the typed text left out of its row (1), a password field's text
+# written in its row (1), a press's query kept (1), the check answered with Use a browser off (1),
+# sms-mac on with no passkey (1) and off needing one (1), the fill before this one, which focused
+# the field and sent keys (2: it said "filled", the sign-in's field stayed empty and the other
+# site's frame got the password), no sign-in claim on the submit (1), and a sign-in that cannot be
+# saved (3: the row that saves one, and the two that need it).
+group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
+if command -v node >/dev/null 2>&1; then
+  GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
+  is "browser guard helper exits cleanly" "0" "$?"
+  is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 38 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBG/rows"
+  rm -rf "$GBG"
+else
+  skip "Ghosts: the browser's guard" "node missing"
+fi
+
+# ── Ghosts: Use a browser, and who shows it ──
+# test/helpers/ghost-browser-guard-check.mjs switch: the same throwaway machine, with a stand-in for
+# the browser's control socket that counts every show and hide it is asked. What it holds: off, a
+# ghost's .mcp.json and enabledMcpjsonServers have no ghost-browser and the check refuses; a ghost
+# cannot turn it on (its own, another's, through fleet-ghost), and the owner's phone needs a passkey
+# to; on, ghost-browser is wired for that ghost alone and CLAUDE.md tells it of the browser; off
+# again takes all of that out and leaves its signed-in profile alone. Only the owner shows the
+# browser: a ghost cannot, a plain ask's choice of the same words does not, Not now does not, and an
+# ask that is not there does not; the owner's own press does, and so does Show the browser in the
+# ghost's own `fleet-ghost ask --browser`, a window where there is a display and the live view where
+# there is none (a window there is a 409 that says to show the view). Each takeover and give-back
+# is an audit row with the time. Watched red, one break at a time: the check answered with the
+# switch off (2), the owner's check dropped from the switch (2), on with no passkey (1), ghost-browser
+# never wired (1) and always wired (1), CLAUDE.md not told (1), no browser_display in the roster (2),
+# off deleting the signed-in profile (1), fleet-ghost browser gone (13: every row after it runs with
+# the switch off), one ghost's switch read as every ghost's (2), a ghost that shows its browser (6),
+# a plain ask's "Show the browser" that shows it (5), an ask that forgets it is a browser ask (7),
+# Not now that shows it (4), Show the browser that shows nothing (5), the ghost not told (1), the
+# roster's mode not read from the browser (1), the owner's press refused without an ask (5), no time
+# in the audit (1), ask --browser with the switch off (1), the not-running words (1), a dead socket
+# read as headless (2), a window with no display (2), an ask's show always a window (1),
+# WAYLAND_DISPLAY ignored (1), and the switch crossing a pairing (1).
+group "Ghosts: Use a browser is the owner's switch, and only the owner shows the browser"
+if command -v node >/dev/null 2>&1; then
+  GBS="$(mktemp -d "$TEST_RUNS.$$.gbs.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBS" switch > "$GBS/rows" 2> "$GBS/err"
+  is "browser switch helper exits cleanly" "0" "$?"
+  is "browser switch helper: no errors" "" "$(cat "$GBS/err")"
+  is "browser switch helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBS/rows")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$GBS/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GBS/rows"
+  rm -rf "$GBS"
+else
+  skip "Ghosts: Use a browser" "node missing"
+fi
+
 # ── Ghosts: one that dies comes back ──
 # lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
 # and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
