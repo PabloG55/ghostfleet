@@ -1,0 +1,413 @@
+// A GHOST'S SIGN-INS, end to end on a throwaway machine (lib/ghost-signins.mjs, lib/secret-sources/,
+// docs/ghosts/browser.md §4 and §6): a real fleet-serve on a HOME of its own, two ghosts written as
+// files, and stand-ins for `op` and `bw` that check their own argv and environment and say what
+// they saw. Nothing here reaches a real store, Keychain, password manager or mailbox.
+//
+// What each row proves, both ways where it can be: a value reaches the ghost's own browser and
+// nobody else; a command runs only if the owner configured it, and a stand-in that writes a marker
+// file is the proof that one never ran (and a row where it DID run proves the marker is read); and
+// no value is in the audit, the server's log, or any file but the encrypted store.
+import { reapTmux } from './reap.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { request, Authenticator } from './serve-client.mjs';
+import * as P from '../../lib/peers.mjs';
+import * as G from '../../lib/ghost-guard.mjs';
+import * as OTP from '../../lib/otp.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-signins-')));
+reapTmux(tmp);
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+
+const HOME = path.join(tmp, 'home'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'ghosts');
+// The ghosts run as the WORK profile here, so its store is ~/.claude/fleet: refused until the
+// owner opts it in, which is the first thing these rows check.
+const FLEET = path.join(HOME, '.claude/fleet');
+const BIN = path.join(tmp, 'bin'), EVIL = path.join(tmp, 'evil'), LOOSE = path.join(tmp, 'loose');
+const LOG = path.join(tmp, 'standin.log'), MARK = path.join(tmp, 'evil-ran'), MARK2 = path.join(tmp, 'run-ran');
+const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json');
+const HERON = 'steady-heron', OTTER = 'amber-otter', HERON_AT = 1797000000, OTTER_AT = 1797000100;
+const heronDir = path.join(GH, HERON), otterDir = path.join(GH, OTTER);
+
+// Every value the owner types or a source hands out, each one unique to this run.
+const R = crypto.randomBytes(6).toString('hex');
+const SEED_KEY = crypto.randomBytes(20);
+const V = {
+  pw: `pw-ghostfleet-${R}`, otterPw: `pw-otter-${R}`, imap: `imap-pass-${R}`,
+  seed: `otpauth://totp/Portal:heron%40example.com?secret=${OTP.base32Encode(SEED_KEY).replace(/=+$/, '')}&issuer=Portal&algorithm=SHA256&digits=8&period=60`,
+  opToken: `ops_${R}token`, opPw: `pw-onepassword-${R}`,
+  bwClientid: `user.${R}`, bwClientsecret: `bwsecret-${R}`, bwPassword: `bwmaster-${R}`, bwSession: `c2Vzc2lvbi${R}AAAA`,
+  bwPw: `pw-bitwarden-${R}`, bwUser: `bwuser-${R}@example.com`, bwCode: '93027481',
+  stderr: `STDERR-${R}`, canary: `canary-${R}`,
+};
+const OP_REF = 'op://Private/billing-svc/password';
+const BW_ITEM = '5f2c8d1e-0b7a-4c3e-9a61-2d4f8e7b1c09';
+
+const env = { ...process.env };
+for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') || k === 'CLAUDECODE') delete env[k];
+delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN;
+Object.assign(env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_SERVE_CONFIG: CONFIG, GHOSTFLEET_SERVE_AUDIT: AUDIT,
+  CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', CLAUDE_FLEET_GHOSTS_KEEP: 'off', GHOSTFLEET_SECRET_FILE_KEY: '1',
+  // In the server's environment and in no command's: a stand-in that sees it was handed the
+  // server's whole environment, not the few names its step needs.
+  GF_CANARY_SECRET: V.canary });
+
+// THE STAND-INS. A node script with node's absolute path as its shebang, so the environment it sees
+// is exactly the one it was given (a shell in between would add its own). It refuses anything but
+// the argv and environment the real tool's step would get, notes what it saw (names, never values)
+// and prints what the real tool would. Its stderr always carries a marker and, when it refuses,
+// its whole environment: the server must never echo either.
+const STANDIN = `#!${process.execPath}
+const fs = require('fs'), path = require('path');
+const W = ${JSON.stringify({ LOG, opToken: V.opToken, op: { [OP_REF]: V.opPw }, bw: { clientid: V.bwClientid, clientsecret: V.bwClientsecret, password: V.bwPassword, session: V.bwSession,
+  items: { [BW_ITEM]: { password: V.bwPw, username: V.bwUser, totp: V.bwCode } } }, bwDir: path.join(FLEET, 'bitwarden'), stderr: V.stderr })};
+// macOS adds __CF_USER_TEXT_ENCODING to every process it starts, whatever environment it was
+// given (measured: a child given exactly { A } sees A and it), so it is the OS's and not counted.
+const tool = path.basename(process.argv[1]), argv = process.argv.slice(2), env = process.env;
+const keys = Object.keys(env).filter(k => k !== '__CF_USER_TEXT_ENCODING').sort();
+process.stderr.write('stand-in ' + W.stderr + '\\n');
+const note = (more) => fs.appendFileSync(W.LOG, JSON.stringify({ tool, argv, keys, ...more }) + '\\n');
+const bad = (why) => { note({ bad: why }); process.stderr.write(JSON.stringify(env) + '\\n'); process.exit(3); };
+if (env.GF_CANARY_SECRET) bad('the server environment leaked in');
+if (tool === 'op') {
+  if (argv.length !== 2 || argv[0] !== 'read') bad('argv');
+  if (env.OP_SERVICE_ACCOUNT_TOKEN !== W.opToken) bad('token');
+  if (!W.op[argv[1]]) bad('no such item');
+  note({}); process.stdout.write(W.op[argv[1]] + '\\n'); process.exit(0);
+}
+if (tool === 'bw') {
+  if (env.BITWARDENCLI_APPDATA_DIR !== W.bwDir || env.BW_NOINTERACTION !== 'true') bad('app data');
+  const sf = path.join(env.BITWARDENCLI_APPDATA_DIR, 'standin-state.json');
+  let st = { status: 'unauthenticated' }; try { st = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch {}
+  const save = () => fs.writeFileSync(sf, JSON.stringify(st));
+  const [verb, ...rest] = argv;
+  if (verb === 'status') { note({}); process.stdout.write(JSON.stringify({ status: st.status, serverUrl: st.server || null })); process.exit(0); }
+  if (verb === 'config') { if (rest[0] !== 'server' || rest.length !== 2 || st.status !== 'unauthenticated') bad('config'); st.server = rest[1]; save(); note({}); process.exit(0); }
+  if (verb === 'login') {
+    if (rest.join(' ') !== '--apikey' || env.BW_CLIENTID !== W.bw.clientid || env.BW_CLIENTSECRET !== W.bw.clientsecret || env.BW_PASSWORD || env.BW_SESSION) bad('login');
+    st.status = 'locked'; save(); note({}); process.exit(0);
+  }
+  if (verb === 'unlock') {
+    if (rest.join(' ') !== '--passwordenv BW_PASSWORD --raw' || env.BW_PASSWORD !== W.bw.password || env.BW_CLIENTSECRET || st.status === 'unauthenticated') bad('unlock');
+    st.status = 'unlocked'; save(); note({}); process.stdout.write(W.bw.session); process.exit(0);
+  }
+  if (verb === 'get') {
+    if (env.BW_SESSION !== W.bw.session || env.BW_PASSWORD || env.BW_CLIENTSECRET || rest.length !== 2) bad('get');
+    const v = (W.bw.items[rest[1]] || {})[rest[0]]; if (!v) { note({ missing: true }); process.exit(1); }
+    note({}); process.stdout.write(v); process.exit(0);
+  }
+  if (verb === 'sync' || verb === 'lock') { if (env.BW_SESSION !== W.bw.session) bad(verb); if (verb === 'lock') { st.status = 'locked'; save(); } note({}); process.exit(0); }
+  bad('verb');
+}
+bad('tool');
+`;
+const standinLog = () => read(LOG).split('\n').filter(Boolean).map(l => JSON.parse(l));
+
+let server = null;
+try {
+  // ── the throwaway machine ────────────────────────────────────────────────────────────────
+  for (const d of [CFG, FLEET, BIN, EVIL, LOOSE, path.join(tmp, 'elsewhere')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(CFG, 'projects'), `ghosts\t${GH}\twork\n`);
+  fs.writeFileSync(path.join(CFG, 'local-trust'), 'on\n');
+  fs.mkdirSync(GH, { recursive: true });
+  fs.writeFileSync(path.join(GH, '.ghostfleet-ghosts'), 'This folder holds ghosts (ghostfleet). Each one is a folder with a .ghost.json.\n');
+  for (const [slug, name, created] of [[HERON, 'Steady Heron', HERON_AT], [OTTER, 'Amber Otter', OTTER_AT]]) {
+    fs.mkdirSync(path.join(GH, slug), { recursive: true });
+    fs.writeFileSync(path.join(GH, slug, '.ghost.json'), JSON.stringify({ slug, name, created, color: 'teal' }));
+  }
+  // Use a browser: on for the heron, off (absent) for the otter, as the owner's route writes it.
+  fs.writeFileSync(path.join(GH, '.ghostfleet-browser.json'), JSON.stringify({ [HERON]: { created: HERON_AT, at: 1, by: 'local' } }));
+  for (const t of ['op', 'bw']) fs.writeFileSync(path.join(BIN, t), STANDIN, { mode: 0o755 });
+  // The program a ghost would like to have run: it leaves a marker, and prints a "value".
+  const evil = `#!/bin/sh\necho ran >> '${MARK}'\necho evil-value\n`;
+  fs.writeFileSync(path.join(EVIL, 'op'), evil, { mode: 0o755 });
+  fs.writeFileSync(path.join(heronDir, 'op'), evil, { mode: 0o755 });
+  fs.writeFileSync(path.join(LOOSE, 'op'), evil, { mode: 0o755 });
+  fs.chmodSync(path.join(LOOSE, 'op'), 0o777);
+
+  const free = net.createServer();
+  await new Promise(r => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port;
+  await new Promise(r => free.close(r));
+  const base = `http://localhost:${port}`;
+  fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 100 } }));
+  const log = fs.openSync(SLOG, 'w');
+  server = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log], cwd: tmp });
+  fs.closeSync(log);
+  const api = (method, route, body) => request(`http://127.0.0.1:${port}`, method, route, { body, headers: { host: `localhost:${port}`, origin: base } });
+  let up = false;
+  for (let n = 0; n < 150 && !up; n++) { try { up = (await api('GET', '/healthz')).status === 200; } catch {} if (!up) await pause(100); }
+  if (!up) throw new Error('the throwaway fleet-serve never answered');
+  const post = (verb, body) => api('POST', `/api/ghosts/${verb}`, body);
+  const by = (slot) => ({ sock: 'cf-ghosts', slot });
+  const cli = (args, more = {}, cwd = tmp) => spawnSync(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), ...args],
+    { env: { ...env, ...more }, cwd, encoding: 'utf8', timeout: 15000 });
+  const usable = () => spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import(${JSON.stringify(pathToFileURL(path.join(root, 'lib/secrets.mjs')).href)}).then(S => { try { S.usableDir(process.env.CHECK_DIR); console.log('allowed'); } catch (e) { console.log('refused: ' + e.message); } })`],
+    { env: { ...env, CHECK_DIR: FLEET }, encoding: 'utf8' }).stdout.trim();
+  const PROFILES = path.join(CFG, 'secret-profiles.json');
+
+  // ── the work profile: off until the owner says otherwise ─────────────────────────────────
+  is('work profile: refused by default (usableDir on HOME/.claude/fleet)', 'refused: secrets are disabled for the work profile', usable());
+  const early = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', password: { source: 'ghostfleet', item: 'PORTAL_PW' } }, values: { password: V.pw } });
+  is('work profile: a sign-in\'s value is refused before the owner opts in, and no store is made',
+     [409, true, false], [early.status, /fleet-secret work-profile on/.test(early.json?.text || ''), fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
+  const asSlot = cli(['work-profile', 'on'], { CLAUDE_FLEET_SLOT: HERON });
+  const asCwd = cli(['work-profile', 'on'], {}, heronDir);
+  is('work profile: the opt-in from a ghost\'s session is refused (its slot, its folder), and nothing is written',
+     [2, 2, false], [asSlot.status, asCwd.status, fs.existsSync(PROFILES)]);
+  // The guard refuses the verb itself, however it is spelled, with Use this computer off AND on:
+  // the command's own check can be cleared by the ghost (cd, unset, env -u), the guard's cannot.
+  const gctx = G.contextOf({ dir: heronDir, home: GH });
+  const off = { switches: { message: false, data: false, money: false, host: false } };
+  const SPELLINGS = ['fleet-secret work-profile on', 'cd / && fleet-secret work-profile on', 'unset CLAUDE_FLEET_SLOT; fleet-secret work-profile on',
+    'env -u CLAUDE_FLEET_SLOT fleet-secret work-profile on', 'env -i fleet-secret work-profile on', 'env -C / fleet-secret work-profile on',
+    'env -S "fleet-secret work-profile" on', 'sh -c "fleet-secret work-profile on"', 'V=work-profile; fleet-secret $V on',
+    'echo work-profile on | xargs fleet-secret', `${path.join(root, 'bin/fleet-secret')} work-profile on`,
+    '~/.local/bin/fleet-secret work-profile on', 'env -u CLAUDE_FLEET_SLOT ./fleet-secret work-profile on'];
+  const verdicts = SPELLINGS.flatMap(c => [G.decide('Bash', { command: c }, off, gctx).verdict, G.decide('Bash', { command: c }, off, gctx, { computer: true }).verdict]);
+  is('guard: `fleet-secret work-profile` is refused in every spelling, with Use this computer off and on',
+     SPELLINGS.flatMap(() => ['deny', 'deny']), verdicts);
+  // A refusal is the only thing a fleet command's NAME earns outside the trusted folders: the same
+  // name elsewhere asking for anything else is a program this cannot vouch for, as before.
+  is('guard: by another path, fleet-ghost screen is refused too, and any other verb is still unknown',
+     [['deny', 'deny'], ['hold', 'allow'], ['hold', 'allow']],
+     ['~/.local/bin/fleet-ghost screen steady-heron on', `${path.join(tmp, 'elsewhere')}/fleet-secret list`, './fleet-ghost list']
+       .map(c => [G.decide('Bash', { command: c }, off, gctx).verdict, G.decide('Bash', { command: c }, off, gctx, { computer: true }).verdict]));
+  is('guard: the rest of fleet-secret still runs (list, request, run)', ['allow', 'allow', 'allow'],
+     ['fleet-secret list', 'fleet-secret request PORTAL_KEY "for the portal"', 'fleet-secret run PORTAL_KEY -- ls'].map(c => G.decide('Bash', { command: c }, off, gctx).verdict));
+  is('guard: the sign-ins file is protected like the screen\'s', ['deny', 'deny'],
+     [G.decide('Write', { file_path: path.join(GH, G.SIGNINS_FILE), content: '{}' }, {}, gctx).verdict,
+      G.decide('Bash', { command: `echo '{}' > ${path.join(GH, G.SIGNINS_FILE)}` }, off, gctx, { computer: true }).verdict]);
+  const opted = cli(['work-profile', 'on']);
+  is('work profile: the owner turns it on, is told the threat model, and the store opens',
+     [0, true, true, 'allowed'], [opted.status, /0600 file beside the store/.test(opted.stdout), /shared work machine/.test(opted.stdout), usable()]);
+  is('work profile: status reads it back', true, /: on since /.test(cli(['work-profile', 'status']).stdout));
+
+  // ── sources: the owner's commands, and only theirs ───────────────────────────────────────
+  const CONF = path.join(FLEET, 'secret-sources.json');
+  const ghostSave = await post('source-save', { id: '1password', command: path.join(BIN, 'op'), values: { token: V.opToken }, by: by(HERON) });
+  is('source-save from a ghost is refused, and no source is configured', [403, false], [ghostSave.status, fs.existsSync(CONF)]);
+  const named = await Promise.all([path.join(heronDir, 'op'), path.join(LOOSE, 'op'), 'op', `${BIN}/../evil/op`].map(c => post('source-save', { id: '1password', command: c })));
+  is('source-save refuses a command in the ghosts\' folder, one others can change, a bare name, a path with ..',
+     [400, 400, 400, 400], named.map(r => r.status));
+  const opSaved = await post('source-save', { id: '1password', command: path.join(BIN, 'op'), values: { token: V.opToken } });
+  const bwSaved = await post('source-save', { id: 'bitwarden', command: path.join(BIN, 'bw'), server: 'https://vault.example.com',
+    values: { clientid: V.bwClientid, clientsecret: V.bwClientsecret, password: V.bwPassword } });
+  is('source-save: 1Password and Bitwarden are ready once the owner names the command and saves its secrets',
+     [200, true, 200, true], [opSaved.status, opSaved.json?.source?.ready, bwSaved.status, bwSaved.json?.source?.ready]);
+  const srcView = await post('sources', {});
+  const byId = Object.fromEntries((srcView.json?.sources || []).map(s => [s.id, s]));
+  is('sources: names and yes-or-no, the command the owner set, never a value',
+     [true, path.join(BIN, 'op'), { name: 'SOURCE_1PASSWORD_TOKEN', set: true }, 'https://vault.example.com', false],
+     [byId.ghostfleet?.ready, byId['1password']?.command, byId['1password']?.secrets?.token, byId.bitwarden?.server,
+      [V.opToken, V.bwClientsecret, V.bwPassword, V.bwClientid].some(v => srcView.text.includes(v))]);
+
+  // ── sign-ins: a record names a source and an item, never a command ────────────────────────
+  const carry = await Promise.all([
+    post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', password: { source: '1password', item: OP_REF, command: path.join(EVIL, 'op') } } }),
+    post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', command: path.join(EVIL, 'op'), password: { source: '1password', item: OP_REF } } }),
+    post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', password: { source: path.join(EVIL, 'op'), item: OP_REF } } }),
+    post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', password: { source: '1password', item: `--account=${path.join(EVIL, 'op')}` } } }),
+  ]);
+  is('signin-save refuses a record that carries a command (in a ref, beside it, as the source, as an item)',
+     [400, 400, 400, 400, false], [...carry.map(r => r.status), fs.existsSync(MARK)]);
+  is('signin-save refuses an origin with a path, a query, or a user in it', [400, 400, 400],
+     (await Promise.all(['https://portal.example.com/login', 'https://portal.example.com/?next=1', 'https://heron@portal.example.com']
+       .map(o => post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: o, password: { source: '1password', item: OP_REF } } })))).map(r => r.status));
+  // The store exists by now (the sources' own tokens), so what is asked is that no sign-in name
+  // was added to it: the password typed beside the bad seed is not saved either.
+  const namesBefore = cli(['list'], { CLAUDE_FLEET_DIR: FLEET }).stdout;
+  is('signin-save refuses a seed that is not one, and saves nothing (not even the password beside it)', [400, false, true],
+     [(await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', otp: { method: 'totp' } }, values: { password: V.pw, seed: 'not-a-seed' } })).status,
+      cli(['list'], { CLAUDE_FLEET_DIR: FLEET }).stdout.includes('SIGNIN_'), namesBefore === cli(['list'], { CLAUDE_FLEET_DIR: FLEET }).stdout]);
+  const fromGhost = await post('signin-save', { slug: HERON, by: by(HERON), signin: { label: 'Portal', origin: 'https://portal.example.com' }, values: { password: V.pw } });
+  is('signin-save from a ghost is refused', 403, fromGhost.status);
+
+  const s1 = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'HTTPS://Portal.Example.com:443/', username: 'heron@example.com', otp: { method: 'totp' } },
+    values: { password: V.pw, seed: V.seed } });
+  const S1 = s1.json?.signin?.id;
+  is('signin-save: the owner\'s values go into the store under names the server makes, and the origin is the URL\'s own',
+     [200, 'https://portal.example.com', { source: 'ghostfleet', item: `SIGNIN_${String(S1).toUpperCase()}_PASSWORD`, set: true },
+      { source: 'ghostfleet', item: `SIGNIN_${String(S1).toUpperCase()}_SEED`, set: true }, false],
+     [s1.status, s1.json?.signin?.origin, s1.json?.signin?.password, s1.json?.signin?.otp?.seed, s1.text.includes(V.pw) || s1.text.includes(V.seed)]);
+  const s2 = await post('signin-save', { slug: HERON, signin: { label: 'Billing', origin: 'https://billing.example.com:8443', username: 'heron', password: { source: '1password', item: OP_REF } } });
+  const s3 = await post('signin-save', { slug: HERON, signin: { label: 'Acme', origin: 'https://acme-api.example.com',
+    username: { source: 'bitwarden', item: BW_ITEM }, password: { source: 'bitwarden', item: BW_ITEM }, otp: { method: 'totp', seed: { source: 'bitwarden', item: BW_ITEM } } } });
+  const s4 = await post('signin-save', { slug: HERON, signin: { label: 'Mail portal', origin: 'https://mail.example.com', username: 'heron',
+    password: { source: '1password', item: OP_REF }, otp: { method: 'email', imap: { host: 'imap.example.com', user: 'heron@example.com' }, from: 'no-reply@example.com' } },
+    values: { imap_password: V.imap } });
+  const s5 = await post('signin-save', { slug: OTTER, signin: { label: 'Otter portal', origin: 'https://portal.example.com', username: 'otter' }, values: { password: V.otterPw } });
+  const [S2, S3, S4, S5] = [s2, s3, s4, s5].map(r => r.json?.signin?.id);
+  is('signin-save: a 1Password, a Bitwarden, an emailed-code and a second ghost\'s sign-in are saved', [200, 200, 200, 200], [s2, s3, s4, s5].map(r => r.status));
+  const owners = await post('signins', { slug: HERON });
+  is('signins: the owner\'s list has every ref with set, the username, and no value',
+     [4, 'heron@example.com', true, true, false], [owners.json?.signins?.length, owners.json?.signins?.[0]?.username,
+      owners.json?.signins?.every(s => s.password.set), owners.json?.sources?.every(s => s.ready),
+      [V.pw, V.seed, V.imap, V.opPw, V.bwPw, V.opToken].some(v => owners.text.includes(v))]);
+
+  // ── the browser's list: enough to choose, nothing to take elsewhere ──────────────────────
+  const listed = await post('browser-signins', { dir: heronDir, by: by(HERON) });
+  is('browser-signins: id, label, origin and how its code comes, for this ghost\'s sign-ins only',
+     [200, [[S1, 'Portal', 'https://portal.example.com', 'totp'], [S2, 'Billing', 'https://billing.example.com:8443', 'none'],
+            [S3, 'Acme', 'https://acme-api.example.com', 'totp'], [S4, 'Mail portal', 'https://mail.example.com', 'email']]],
+     [listed.status, (listed.json?.signins || []).map(s => [s.id, s.label, s.origin, s.code])]);
+  is('browser-signins carries no username, ref, store name or value', false,
+     ['heron@example.com', 'op://', BW_ITEM, 'SIGNIN_', 'username', V.pw, V.seed].some(v => listed.text.includes(v)));
+  is('browser-signins is refused to a ghost that names another\'s folder, and to the otter (Use a browser off)', [403, 403],
+     [(await post('browser-signins', { dir: otterDir, by: by(HERON) })).status, (await post('browser-signins', { dir: otterDir, by: by(OTTER) })).status]);
+
+  // ── the fill ─────────────────────────────────────────────────────────────────────────────
+  const fill = (body) => post('browser-secret', { dir: heronDir, by: by(HERON), ...body });
+  const t0 = Date.now();
+  const f1 = await Promise.all(['password', 'username', 'code'].map(what => fill({ signin: S1, what, origin: 'https://portal.example.com' })));
+  const codes = new Set([OTP.codeOrSeed(V.seed, t0), OTP.codeOrSeed(V.seed, Date.now())]);
+  is('browser-secret: the ghostfleet store fills the password, the username, and a TOTP made here from the seed',
+     [[200, V.pw], [200, 'heron@example.com'], [200, true]],
+     [[f1[0].status, f1[0].json?.value], [f1[1].status, f1[1].json?.value], [f1[2].status, codes.has(f1[2].json?.value)]]);
+  is('browser-secret: the answer is { ok, value } and nothing more', ['ok', 'value'], Object.keys(f1[0].json || {}).sort());
+
+  fs.rmSync(LOG, { force: true });
+  const f2 = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  const opRuns = standinLog();
+  is('1Password: `op read <ref>` runs with the service-account token and nothing else in its environment',
+     [200, V.opPw, [{ tool: 'op', argv: ['read', OP_REF], keys: ['HOME', 'LANG', 'OP_SERVICE_ACCOUNT_TOKEN', 'PATH'] }]],
+     [f2.status, f2.json?.value, opRuns]);
+
+  fs.rmSync(LOG, { force: true });
+  const f3 = [];
+  for (const what of ['password', 'username', 'code']) f3.push(await fill({ signin: S3, what, origin: 'https://acme-api.example.com' }));
+  const bwRuns = standinLog();
+  is('Bitwarden: password, username and code come from `bw get password|username|totp <id>`',
+     [[200, V.bwPw], [200, V.bwUser], [200, V.bwCode]], f3.map(r => [r.status, r.json?.value]));
+  is('Bitwarden: the first fill sets the owner\'s server, logs in with the API key, unlocks, gets and locks; later ones only unlock',
+     [['status'], ['config', 'server', 'https://vault.example.com'], ['login', '--apikey'], ['unlock', '--passwordenv', 'BW_PASSWORD', '--raw'], ['get', 'password', BW_ITEM], ['lock'],
+      ['status'], ['unlock', '--passwordenv', 'BW_PASSWORD', '--raw'], ['get', 'username', BW_ITEM], ['lock'],
+      ['status'], ['unlock', '--passwordenv', 'BW_PASSWORD', '--raw'], ['get', 'totp', BW_ITEM], ['lock']],
+     bwRuns.map(r => r.argv));
+  is('Bitwarden: each step\'s environment holds only the secret that step needs, and no step refused',
+     [['BITWARDENCLI_APPDATA_DIR', 'BW_CLIENTID', 'BW_CLIENTSECRET', 'BW_NOINTERACTION', 'HOME', 'LANG', 'PATH'],
+      ['BITWARDENCLI_APPDATA_DIR', 'BW_NOINTERACTION', 'BW_PASSWORD', 'HOME', 'LANG', 'PATH'],
+      ['BITWARDENCLI_APPDATA_DIR', 'BW_NOINTERACTION', 'BW_SESSION', 'HOME', 'LANG', 'PATH'], false],
+     [bwRuns[2]?.keys, bwRuns[3]?.keys, bwRuns[4]?.keys, bwRuns.some(r => r.bad)]);
+
+  if (fs.existsSync(path.join(root, 'lib/otp-imap.mjs'))) skip('an emailed code is not built yet, and says so', 'lib/otp-imap.mjs exists: its own group checks emailCode');
+  else {
+    const f4 = await fill({ signin: S4, what: 'code', origin: 'https://mail.example.com' });
+    is('an emailed code is not built yet, and says so', [501, 'this code method is not built yet', false], [f4.status, f4.json?.text, 'value' in (f4.json || {})]);
+  }
+
+  // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
+  const refusals = [];
+  const refused = async (name, want, r) => {
+    refusals.push(r);
+    is(name, [want, false], [r.status, 'value' in (r.json || {}) || [V.pw, V.otterPw].some(v => r.text.includes(v))]);
+  };
+  for (const o of ['https://portal.example.com.billing.example.com', 'http://portal.example.com', 'https://portal.example.com:8443', 'https://portal.example.com/'])
+    await refused(`browser-secret: refused on a page that is not exactly the sign-in's origin (${o})`, 403, await fill({ signin: S1, what: 'password', origin: o }));
+  await refused('browser-secret: refused for another ghost\'s sign-in', 404, await fill({ signin: S5, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-secret: refused to a ghost with Use a browser off, for its own sign-in', 403,
+    await post('browser-secret', { dir: otterDir, by: by(OTTER), signin: S5, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-secret: refused to a ghost that names another\'s folder', 403,
+    await post('browser-secret', { dir: otterDir, by: by(HERON), signin: S5, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-secret: refused to a caller that is not a ghost', 403, await post('browser-secret', { dir: heronDir, signin: S1, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-secret: refused when the request carries anything else (a command)', 400,
+    await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443', command: path.join(EVIL, 'op') }));
+
+  // A PAIRED MACHINE, signed as one: the same request is refused, while a read it is allowed is
+  // answered, so the refusal is about the verb and not a pairing that does not work.
+  const shared = { id: crypto.randomUUID(), created: Math.floor(Date.now() / 1000) };
+  const toHere = 'a'.repeat(64), toThere = 'b'.repeat(64);
+  P.savePeers(P.peersFile(CONFIG), { self: 'acme-api', peers: [{ ...shared, key: 'billing-svc', label: 'billing-svc', url: 'http://127.0.0.1:9', out: toThere, in: toHere }] });
+  const asPeer = { ...shared, key: 'acme-api', label: 'acme-api', url: base, out: toHere, in: toThere };
+  const pairRead = await P.peerRequest(asPeer, { method: 'GET', pathq: '/api/ghosts', onBehalf: 'phone' });
+  await refused('browser-secret: refused to a paired machine (signed), whose read of the roster is answered', 403,
+    await P.peerRequest(asPeer, { method: 'POST', pathq: '/api/ghosts/browser-secret', onBehalf: 'phone',
+      body: { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' } }));
+  is('the paired machine\'s signed read of the roster is answered', 200, pairRead.status);
+  // A PHONE, signed in with a passkey: a session, but not this computer's own process.
+  const code = execFileSync(process.execPath, [path.join(root, 'bin/fleet-serve.mjs'), 'enroll', 'phone'], { env, encoding: 'utf8' }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+  const phone = new Authenticator({ rpId: 'localhost', origin: base });
+  await phone.enroll(`http://127.0.0.1:${port}`, code);
+  const phoneRead = await phone.api(`http://127.0.0.1:${port}`, 'GET', '/api/ghosts');
+  await refused('browser-secret: refused to a phone signed in with a passkey, even one that says it is the ghost', 403,
+    await phone.api(`http://127.0.0.1:${port}`, 'POST', '/api/ghosts/browser-secret', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' }));
+  is('the phone\'s session is live (its read of the roster is answered)', 200, phoneRead.status);
+
+  // A RECORD CHANGED ON DISK to carry a command: nothing is filled from it, and nothing runs.
+  const FILE = path.join(GH, G.SIGNINS_FILE), kept = read(FILE);
+  const tampered = JSON.parse(kept);
+  tampered[HERON].signins.find(s => s.id === S2).password.command = path.join(EVIL, 'op');
+  fs.writeFileSync(FILE, JSON.stringify(tampered));
+  fs.rmSync(LOG, { force: true });
+  await refused('browser-secret: a record that says more than a sign-in may is refused at the fill', 409,
+    await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' }));
+  is('...and neither the named command nor the configured one ran', [false, 0], [fs.existsSync(MARK), standinLog().length]);
+  fs.writeFileSync(FILE, kept);
+
+  // THE MARKER IS READ: the same program, named by the OWNER in a folder only they can change,
+  // does run, so every "it never ran" above is a marker that would have been there.
+  await post('source-save', { id: '1password', command: path.join(EVIL, 'op') });
+  const control = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  is('control: the owner\'s own command runs, and leaves the marker the rows above never found', [200, 'evil-value', true],
+     [control.status, control.json?.value, fs.existsSync(MARK)]);
+  fs.rmSync(MARK, { force: true });
+  await post('source-save', { id: '1password', command: path.join(BIN, 'op') });
+
+  // ── a sign-in's names are the fill's alone ───────────────────────────────────────────────
+  const storeEnv = { CLAUDE_FLEET_DIR: FLEET };
+  const PW_NAME = `SIGNIN_${S1.toUpperCase()}_PASSWORD`;
+  const runs = [PW_NAME, 'SOURCE_1PASSWORD_TOKEN'].map(n => cli(['run', n, '--', '/bin/sh', '-c', `echo ran > '${MARK2}'`], storeEnv));
+  is('fleet-secret run refuses a sign-in\'s password and a source\'s token, and the command never runs',
+     [2, 2, false], [runs[0].status, runs[1].status, fs.existsSync(MARK2)]);
+  is('fleet-secret request and forget refuse those names too', [2, 2],
+     [cli(['request', PW_NAME, 'why', '--timeout', '1'], storeEnv).status, cli(['forget', 'SOURCE_1PASSWORD_TOKEN'], storeEnv).status]);
+  const listedNames = cli(['list'], storeEnv).stdout;
+  is('fleet-secret list shows the names, which are not secret', [true, true], [listedNames.includes(PW_NAME), listedNames.includes('SOURCE_1PASSWORD_TOKEN')]);
+
+  // ── removing one forgets what was saved for it ───────────────────────────────────────────
+  const gone = await post('signin-remove', { slug: HERON, id: S1 });
+  const after = cli(['list'], storeEnv).stdout;
+  is('signin-remove: the record goes, its password and seed are forgotten, and the others stay',
+     [200, false, false, true, 404],
+     [gone.status, after.includes(PW_NAME), after.includes(`SIGNIN_${S1.toUpperCase()}_SEED`), after.includes(`SIGNIN_${S5.toUpperCase()}_PASSWORD`),
+      (await fill({ signin: S1, what: 'password', origin: 'https://portal.example.com' })).status]);
+
+  // ── where every value is not ─────────────────────────────────────────────────────────────
+  await pause(300);
+  const audit = read(AUDIT).split('\n').filter(Boolean).map(l => JSON.parse(l));
+  const fills = audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'ran');
+  is('the audit has a row per fill: who, which sign-in by label, what and where',
+     [true, true, `${'cf-ghosts'}/${HERON}`],
+     [fills.some(r => r.output === 'password of "Portal" at https://portal.example.com' && r.subject === HERON),
+      fills.some(r => r.output === 'code of "Acme" at https://acme-api.example.com'), fills[0]?.by]);
+  is('the audit has a refused row for each refusal, with no value', [true, true],
+     [audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').length >= 6,
+      audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').every(r => !String(r.output).includes(V.pw))]);
+  const VALUES = [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
+    V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes];
+  const filesUnder = (d) => fs.readdirSync(d, { recursive: true }).map(x => path.join(d, x)).filter(x => { try { return fs.statSync(x).isFile(); } catch { return false; } });
+  const hits = (files) => files.flatMap(f => { const b = fs.readFileSync(f); return VALUES.filter(v => b.includes(v)).map(v => `${path.relative(tmp, f)}: ${VALUES.indexOf(v)}`); });
+  is('no value, no stand-in stderr and no canary in the audit file or any serve log line', [[], []], [hits([AUDIT]), hits([SLOG])]);
+  is('no value in any other file of the machine (the encrypted store aside), the ghosts\' folders included', [],
+     hits([...filesUnder(HOME), ...filesUnder(GH)].filter(f => path.basename(f) !== 'secrets.enc')));
+  is('control: the same sweep finds the values where they are (the stand-ins\' own source)', true, hits(filesUnder(BIN)).length > 0);
+  is('the serve log has a line for the fills, and only the request line', true, /POST \/api\/ghosts\/browser-secret -> 200/.test(read(SLOG)));
+} catch (e) {
+  is('the sign-ins check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
+} finally {
+  if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
+  if (!process.env.KEEP_SIGNINS_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  else console.error(`kept ${tmp}`);
+}
+console.log(rows.join('\n'));

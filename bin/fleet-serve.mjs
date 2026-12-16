@@ -5454,6 +5454,11 @@ const GHOST_SETTING = {
   screen: 'Use the screen', 'screen-check': 'what a ghost may press on the screen',
   // A Mac's setup makes an app there and opens its System Settings: a press for whoever sits at it.
   'screen-setup': 'setting up Use the screen',
+  // A ghost's sign-ins live with the machine it runs on, and their values never leave it: the
+  // records, the password managers that keep them, and the fill its browser asks for.
+  signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins',
+  sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
+  'browser-signins': 'a ghost\'s sign-ins', 'browser-secret': 'what a ghost\'s browser signs in with',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.

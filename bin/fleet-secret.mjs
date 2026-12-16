@@ -3,11 +3,14 @@
 // Prevents accidental transcript/log/context disclosure. A session can deliberately
 // transform a value (base64, split it) and print it; this is not a sandbox.
 // There is no get verb. Works identically for Claude, Codex and other fleet agents.
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { Transform } from 'node:stream';
-import { secretDir, validName, createRequest, requestStatus, namedRequest, cancelRequest, listSecrets, forgetSecret, commandSecrets } from '../lib/secrets.mjs';
+import { secretDir, validName, createRequest, requestStatus, namedRequest, cancelRequest, listSecrets, forgetSecret, commandSecrets,
+  workProfileStatus, setWorkProfile, WORK_PROFILE_THREAT, RESERVED } from '../lib/secrets.mjs';
 
-const usage = 'fleet-secret request NAME "why" [--timeout seconds] [--ttl seconds]\nfleet-secret wait NAME [--timeout seconds]\nfleet-secret cancel NAME\nfleet-secret run NAME[,NAME2] -- command...\nfleet-secret list\nfleet-secret forget NAME\n\nRequests live 1 hour; each waiter waits 90 seconds by default. Killing a waiter leaves the ask pending.\nExit: saved 0, declined 3, request expired 4, still pending 5, cancelled 6, error 2. run preserves command exit status.\nNo get operation. Exact output is masked; deliberately transformed values can still leak.';
+const usage = 'fleet-secret request NAME "why" [--timeout seconds] [--ttl seconds]\nfleet-secret wait NAME [--timeout seconds]\nfleet-secret cancel NAME\nfleet-secret run NAME[,NAME2] -- command...\nfleet-secret list\nfleet-secret forget NAME\nfleet-secret work-profile on|off|status   (the owner\'s, from their own terminal)\n\nRequests live 1 hour; each waiter waits 90 seconds by default. Killing a waiter leaves the ask pending.\nExit: saved 0, declined 3, request expired 4, still pending 5, cancelled 6, error 2. run preserves command exit status.\nNo get operation. Exact output is masked; deliberately transformed values can still leak.';
 
 function waitOptions(args, ttlAllowed) {
   const options = { timeout: 90, ttl: 3600 };
@@ -62,13 +65,44 @@ function sessionName() {
   }
   return 'local';
 }
+// A GHOST'S SESSION, as far as a command can tell: run from inside the ghosts home, or with the
+// fleet slot of a ghost there. A ghost can clear both (cd elsewhere, unset the slot), which is why
+// the guard refuses `fleet-secret work-profile` outright too (lib/ghost-guard.mjs): this is the
+// second lock, for a session the guard does not watch.
+async function ghostSession() {
+  const { ghostsHome } = await import('../lib/ghosts.mjs');
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const home = real(ghostsHome());
+  const inside = (p) => p === home || p.startsWith(home + path.sep);
+  if (inside(real(process.cwd()))) return true;
+  const slot = process.env.CLAUDE_FLEET_SLOT || '';
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(slot) && fs.existsSync(path.join(home, slot, '.ghost.json'));
+}
+// THE WORK PROFILE (lib/secrets.mjs, THE WORK PROFILE, BY THE OWNER'S OPT-IN): status reads it,
+// on and off are the owner's. On says once what it means.
+async function workProfile(args) {
+  const [what, ...rest] = args;
+  if (rest.length || !['on', 'off', 'status'].includes(what)) throw new Error('usage: fleet-secret work-profile on|off|status');
+  const say = (st) => console.log(`work profile ${st.profile}: ${st.on ? `on${st.at ? ` since ${new Date(st.at).toISOString()}` : ''}` : 'off (fleet-secret work-profile on to keep secrets for it)'}`);
+  if (what === 'status') { say(workProfileStatus()); return; }
+  if (await ghostSession()) {
+    console.error('fleet-secret: the work profile is the owner\'s to turn on or off, from their own terminal, never from a ghost\'s session');
+    process.exitCode = 2; return;
+  }
+  const st = setWorkProfile(what === 'on', { by: 'terminal' });
+  if (st.on) console.log(WORK_PROFILE_THREAT);
+  say(st);
+}
 async function main() {
   const [verb, ...args] = process.argv.slice(2);
   if (verb === '--help' || verb === '-h') { console.log(usage); return; }
+  if (verb === 'work-profile') return workProfile(args);
   if (!['request', 'wait', 'cancel', 'run', 'list', 'forget'].includes(verb)) throw new Error('unknown secret operation');
   const dir = secretDir();
   if (verb === 'list') { if (args.length) throw new Error('list takes no arguments'); for (const r of listSecrets(dir)) console.log(`${r.name}\t${r.sock ? r.sock + '/' : ''}${r.session}\t${new Date(r.at).toISOString()}`); return; }
-  if (verb === 'forget') { if (args.length !== 1) throw new Error('forget takes one name'); forgetSecret(dir, args[0]); return; }
+  // A sign-in's and a source's values are the owner's sheet's to remove (signin-remove), never a
+  // session's: a ghost that forgot its own password would only look like a broken sign-in.
+  if (verb === 'forget') { if (args.length !== 1) throw new Error('forget takes one name'); if (RESERVED.test(args[0])) throw new Error('kept for a sign-in'); forgetSecret(dir, args[0]); return; }
   if (verb === 'cancel') {
     if (args.length !== 1) throw new Error('cancel takes one name');
     cancelRequest(dir, args[0]); console.log(`cancelled ${args[0]}`); return;
