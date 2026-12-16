@@ -1497,6 +1497,74 @@ export function termSocket(ticket) {
   return ws;
 }
 
+// ── THE LIVE VIEW OF A GHOST'S BROWSER (web/ui/browser-view.jsx, lib/ghost-view.mjs) ─────────
+// The terminal's shape: a ticket from POST /api/ghosts/browser-view, good for one upgrade within
+// half a minute, then the socket. Its own request, not autoPost: that one writes the body's slug to
+// the call log, and the call log is the wrong place to start a habit of logging what this sheet
+// sends. What the owner types goes through the socket and nothing else here: not record(), not
+// storage, not a toast.
+//   A refusal keeps the server's `why`: 'not-view' is the browser not being shown, which the sheet
+// draws as such rather than as an error. `host` (a ghost on a paired machine) is the roster's
+// host_key; the machine that answered mints the ticket the socket spends.
+//   FIXTURE MODE answers with the fixture's ticket, and its socket draws one canned frame of a
+// sign-in portal (fixtures/browser-view.png) and drops whatever is sent to it: the demo has no
+// ghost's browser to reach, and nothing typed into it is kept anywhere either.
+export const VIEW_FIXTURE = { ticket: 'fixture', title: 'Report', url: 'https://portal.example.com/form', w: 1280, h: 900 };
+export async function ghostViewOpen(body) {
+  if ((await ready()).mode !== 'server') return { ok: true, slug: body.slug, ticket: VIEW_FIXTURE.ticket, title: VIEW_FIXTURE.title, url: VIEW_FIXTURE.url, ttl: 30 };
+  if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
+  let r;
+  try {
+    r = await net(baseUrl() + '/api/ghosts/browser-view', {
+      method: 'POST', cache: 'no-store',
+      headers: { Authorization: `Bearer ${sent}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug: body.slug, ...(body.host ? { host: body.host } : {}) }),
+    });
+  } catch (e) { throw new OfflineError(String(e && e.message || e)); }
+  slid(r);
+  const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
+  if (r.status === 401) { refused(sent); throw Object.assign(new AuthError('the server refused the session'), { status: 401 }); }
+  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', mode: j.mode || '' });
+  return j;
+}
+export function ghostViewSocket(ticket, slug) {
+  if (ticket === VIEW_FIXTURE.ticket) return new ViewFixtureSocket();
+  const q = `slug=${encodeURIComponent(slug)}&ticket=${encodeURIComponent(ticket)}`;
+  if (BRIDGE) return new BridgeSocket(`/api/ghosts/browser-view/ws?${q}`);
+  const u = new URL(baseUrl() + `/api/ghosts/browser-view/ws?${q}`);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(u.href);
+  ws.binaryType = 'arraybuffer';
+  return ws;
+}
+// The fixture's socket: a WebSocket's four handlers and two methods, a hello and one frame. send()
+// takes the message and keeps nothing of it, as the demo has nowhere for it to go.
+class ViewFixtureSocket {
+  constructor() {
+    this.readyState = 0; this.binaryType = 'arraybuffer';
+    this.onopen = this.onmessage = this.onclose = this.onerror = null;
+    setTimeout(async () => {
+      if (this.readyState !== 0) return;
+      this.readyState = 1;
+      this.onopen?.({ type: 'open' });
+      const f = VIEW_FIXTURE;
+      this.onmessage?.({ data: JSON.stringify({ t: 'hello', slug: '', mode: 'view', title: f.title, url: f.url, w: f.w, h: f.h }) });
+      try {
+        const r = await net('./fixtures/browser-view.png', { cache: 'no-store' });
+        const b = await r.arrayBuffer();
+        if (this.readyState === 1) this.onmessage?.({ data: b });
+      } catch {}
+    }, 30);
+  }
+  send() {}
+  close(code = 1000) {
+    if (this.readyState >= 2) return;
+    this.readyState = 3;
+    setTimeout(() => this.onclose?.({ code, reason: '', wasClean: true }), 0);
+  }
+}
+
 // ── the machines this one answers for (fleet-serve pair) ─────────────────────
 // Unpair and rename, from the settings sheet. Neither is a verb: they change this daemon's
 // pairing file rather than a fleet, and a paired host can ask for neither.

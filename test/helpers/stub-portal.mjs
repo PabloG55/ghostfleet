@@ -3,7 +3,10 @@
 //   /login         a username, a password and "Sign in" (real autocomplete attributes), which goes on
 //                  to /login/code: one six-digit code field and "Verify", which goes on to /inside
 //   /inside        only with the session cookie (a cookie with no expiry, as most sign-ins are)
-//   /form          a text field and "Send report", a POST this stub counts
+//   /form          a text field and "Send report", a POST this stub counts (and keeps the note of,
+//                  notes()); /form?big=1 is the same form drawn as two bands of the page, so a click
+//                  at a fixed point lands on the same thing whatever fonts the machine has
+//   /ticking       a page that draws new noise on every frame, for a stream that never runs dry
 //   /other         a link to the same stub under its other name (localhost against 127.0.0.1,
 //                  which a browser takes as another site)
 //   /framed        /login of that other site in a frame, and /note of this one in another
@@ -55,7 +58,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   const wantCode = () => (otp && typeof otp.totp === 'function' ? String(otp.totp(seed)) : code);
   const sessions = new Set(), pending = new Set();
   let posted = 0, failed = 0;
-  const seen = [];
+  // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
+  // typed reached the page (ghost-view-check.mjs).
+  const seen = [], notes = [];
   const cookie = (req, name) => { const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || ''); return m ? m[1] : ''; };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -102,10 +107,22 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       return send(200, page('Inside', '<h1>Signed in as the ghost</h1><p>Your invoices are here.</p><a href="/form">Reports</a>'));
     }
     if (u.pathname === '/form' && req.method === 'GET') {
-      return send(200, page('Report', `<h1>Monthly report</h1><form method="post" action="/form">
+      // big: the field fills y 150-450 and the button y 500-800 of a 1280x900 page, give or take a
+      // line of text, which is far less than either band.
+      const big = u.searchParams.get('big') ? `<style>h1{margin:0;height:100px} label{margin:0;height:50px}
+        input{position:absolute;left:24px;top:150px;width:1200px;height:300px;font-size:40px}
+        button{position:absolute;left:24px;top:500px;width:1200px;height:300px;font-size:40px}</style>` : '';
+      return send(200, page('Report', `${big}<h1>Monthly report</h1><form method="post" action="/form">
         <label>Note <input name="note"></label><button type="submit">Send report</button></form>`));
     }
-    if (u.pathname === '/form' && req.method === 'POST') return body().then(() => { posted++; send(200, page('Sent', '<h1>Report sent</h1>')); });
+    if (u.pathname === '/ticking') {
+      // Noise in 8px squares, new every frame: a JPEG of it is hundreds of kB, so a stream of it
+      // fills any buffer that does not drop.
+      return send(200, page('Ticking', `<canvas id="c" width="1280" height="800" style="position:fixed;inset:0"></canvas><script>
+        const x = document.getElementById('c').getContext('2d');
+        (function tick() { for (let i = 0; i < 160; i++) for (let j = 0; j < 100; j++) { x.fillStyle = '#' + (Math.random() * 0xffffff | 0).toString(16).padStart(6, '0'); x.fillRect(i * 8, j * 8, 8, 8); } requestAnimationFrame(tick); })();</script>`));
+    }
+    if (u.pathname === '/form' && req.method === 'POST') return body().then((b) => { posted++; notes.push(b.get('note') || ''); send(200, page('Sent', '<h1>Report sent</h1>')); });
     if (u.pathname === '/other') {
       const host = String(req.headers.host || '').startsWith('localhost') ? '127.0.0.1' : 'localhost';
       return send(200, page('Other', `<h1>Elsewhere</h1><a href="http://${host}:${port}/login">The other site</a>`));
@@ -185,7 +202,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   const port = server.address().port;
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
-    posted: () => posted, failed: () => failed, seen: () => seen.slice(),
+    posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),
   };
 }
