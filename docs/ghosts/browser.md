@@ -278,11 +278,16 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   with each history entry, and `Default/Sessions` was measured holding the username and the code.
 - **The leak test** (`test/helpers/ghost-browser-leak.mjs`; the browser's own suite group, in
   `test/helpers/ghost-browser-check.mjs`, already holds the tool's half: no value in a result, the
-  tree, a check, stderr or the profile) plants one known value as a password,
-  one as a TOTP seed and one as an emailed code. It drives every tool against the stub site, then
-  greps every tool result, the serve log, the audit file, the push and Telegram outboxes, the
-  ghost's `.ghost.json` and folder (the profile included) and the transcript. Not one byte of any
-  of the three may appear.
+  tree, a check, stderr or the profile) makes five values at run time, never in the source: a
+  password, a TOTP seed, an emailed code, a texted code and the mailbox's password, each 24 or more
+  random characters. It signs in to three copies of the stub site, one for each way a code comes,
+  through the tool over stdio as a session drives it. Then it looks for each value as its bytes, its
+  first 16 characters, UTF-16, base64 and base64url at all three alignments, URL- and form-encoded
+  and hex, and the seed as its key bytes too, in every tool result, the tool's stderr, the serve
+  log, the audit file, the push (decrypted) and Telegram outboxes, the ghost's `.ghost.json` and
+  folder, the browser's profile in its state folder, the run's own pictures and transcript, and the
+  whole run folder besides. Not one byte of any of the five may appear, and a row that fails names
+  the value, the form and the file, never the value's bytes.
 
 ## 5. Showing the browser (headless ↔ visible)
 
