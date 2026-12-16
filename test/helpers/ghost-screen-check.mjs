@@ -22,7 +22,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -304,7 +304,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   const onMac = (interactive) => scripted({ hello: () => ({ ok: true, platform: 'mac', interactive }), windows: () => ({ ok: true, windows: [{ title: 'Ledger', process: 'acme-web', handle: 3 }], foreground: 3 }) });
   const NOBODY = 'nobody is signed in at this computer\'s screen, so there is nothing to see or press';
   {
-    const h = onMac(false), s = new Screen({ helper: h, check: checker().check, signedIn: consoleOf(501) });
+    const h = onMac(false), s = new Screen({ helper: h, check: checker().check, signedIn: consoleOf(501), locked: () => false });
     const r = await s.call('windows');
     is('a Mac whose console is this user\'s is ready, though its helper says nobody is signed in: the windows are listed',
        [false, true, true, ['hello', 'state', 'watch:background', 'windows']], [r.isError === true, /"Ledger" \(acme-web\)/.test(words(r)), s.mac, h.sent]);
@@ -333,6 +333,46 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
        [await s1.ready(), await s2.ready(), s2.mac, asked]);
     s1.close(); s2.close();
   }
+}
+{
+  // A LOCKED SCREEN: the Mac's Accessibility API lists no window for any app, so the ghost is told so
+  // (not handed an empty list), on every call, and the helper is asked nothing past hello.
+  const onMac = () => scripted({ hello: () => ({ ok: true, platform: 'mac', interactive: false }), windows: () => ({ ok: true, windows: [{ title: 'Ledger', process: 'acme-web', handle: 3 }], foreground: 3 }) });
+  const here = () => true;
+  {
+    const h = onMac(), s = new Screen({ helper: h, check: checker().check, signedIn: here, locked: () => true });
+    const r = await s.call('windows');
+    is('a locked Mac says so, as an error, and the helper is asked nothing past hello', [true, LOCKED, ['hello']], [r.isError === true, words(r), h.sent]);
+    s.close();
+  }
+  {
+    const h = onMac(), s = new Screen({ helper: h, check: checker().check, signedIn: here, locked: () => false });
+    const r = await s.call('windows');
+    is('an unlocked Mac lists its windows', [false, true], [r.isError === true, /"Ledger" \(acme-web\)/.test(words(r))]);
+    s.close();
+  }
+  {
+    let lock = false;
+    const h = onMac(), s = new Screen({ helper: h, check: checker().check, signedIn: here, locked: () => lock });
+    const a = await s.call('windows'); lock = true;
+    const before = h.sent.length, b = await s.call('windows');
+    is('a screen that locks between two calls: the second gets the sentence and the helper is not asked again', [false, true, LOCKED, 0],
+       [a.isError === true, b.isError === true, words(b), h.sent.length - before]);
+    s.close();
+  }
+  {
+    const lockedXml = (uid, on) => `<plist><dict><key>IOConsoleUsers</key><array><dict><key>CGSSessionScreenIsLocked</key>${on ? '<true/>' : '<false/>'}<key>kCGSSessionUserIDKey</key><integer>${uid}</integer></dict></array><key>Other</key><array><dict></dict></array></dict></plist>`;
+    const q = (out, uid = 501) => macLocked({ run: () => { if (out instanceof Error) throw out; return out; }, uid });
+    is('macLocked: this uid locked is true; unlocked, another uid, no entry, garbage and a failing ioreg are all NOT locked',
+       [true, false, false, false, false, false], [q(lockedXml(501, true)), q(lockedXml(501, false)), q(lockedXml(502, true)), q('<plist></plist>'), q('not xml'), q(new Error('ETIMEDOUT'))]);
+  }
+  {
+    let asked = 0;
+    const s = new Screen({ helper: scripted({ hello: () => ({ ok: true, interactive: true }) }), check: checker().check, locked: () => { asked++; return true; } });
+    is('on Windows macLocked is not asked', [null, 0], [await s.ready(), asked]);
+    s.close();
+  }
+  is('the Swift is untouched: macSourceHash is the one on staging', '0662cbcce0157847', macSourceHash());
 }
 {
   // THE ORDER: patterns before messages, `none` goes on, the first that works is the last tried.
