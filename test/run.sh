@@ -39672,9 +39672,11 @@ fi
 # (web/ui/browser-view.jsx) in a browser of its own, once the ghost's has closed.
 # What it holds: frames only while the browser is shown as the view; the owner's click and text
 # reach the page with nothing asked of the check; the terminal's gates, and the owner's alone; a
-# slow reader is dropped frames, and what waits for it stays small; no frame or typed word in the
-# log or the audit; and the sheet shows the browser only from a press, maps a tap, a drag and the
-# keys, moves nothing between its states, and keeps nothing typed once closed.
+# slow reader is dropped frames, and what waits for it stays small; a second view of one ghost takes
+# its one stream and the first is told; no frame or typed word in the log or the audit; and the
+# sheet shows the browser only from a press, maps a tap, a drag and the keys, says so when it was
+# taken and comes back only from Open here, moves nothing between its states, and keeps nothing
+# typed once closed.
 # Each row was watched go red on its own break:
 #   - the server:
 #       - the not-view check out of the open (a ticket while headless);
@@ -39690,7 +39692,12 @@ fi
 #       - a pump that never drops (the never-answering and the stalled reader, the second with no
 #         bound on its queue);
 #       - the bridge logging its inputs (the canary row);
-#       - no closed audit row.
+#       - no closed audit row;
+#       - the take left out (the older of two views kept its last picture and said live);
+#       - the engine starting a cast that is already running (refused by Chrome, which left neither
+#         view with a frame);
+#       - a start Chrome refused left marked as running, and a reset that kept the cast (each told
+#         the next view yes and gave it nothing).
 #   - the sheet:
 #       - a mount that may show;
 #       - a reconnect that may show;
@@ -39703,7 +39710,10 @@ fi
 #       - Enter out of the key map;
 #       - a draft kept in sessionStorage;
 #       - the canned frame's path wrong;
-#       - a Spanish word removed.
+#       - a Spanish word removed (Open here's);
+#       - the taken word unread, the line then dropping with no code (it came back on its own);
+#       - a 4010 read as a dropped line (the same);
+#       - an Open here that shows the browser.
 # A draft written in flush() did NOT turn the storage row red: insertText arrives through
 # beforeinput, which goes to type() and never reaches flush. The break that counts is in type(),
 # which every typed path goes through.
@@ -39719,8 +39729,9 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-view-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
   is "live view helper exits cleanly" "0" "$?"
   is "live view helper: no errors" "" "$(cat "$GV/err")"
-  # With no browser here the real runs are #SKIP rows, and the words row still runs.
-  gvmin=25; grep -q '^#SKIP' "$GV/rows" && gvmin=1
+  # With no browser here the real runs are #SKIP rows, and the words and engine rows still run.
+  # It gives 38 with one; a floor near that is what notices the helper stopping partway.
+  gvmin=35; grep -q '^#SKIP' "$GV/rows" && gvmin=1
   is "live view helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge "$gvmin" ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue

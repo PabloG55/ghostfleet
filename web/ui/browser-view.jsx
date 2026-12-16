@@ -37,11 +37,16 @@ const PIECE = 250;
 // Close codes that mean "do not come back" (lib/ghost-view.mjs): not shown, the session ended, and
 // the three a protocol refusal uses. Anything else is a dropped line, and it reconnects.
 const NOT_SHOWN = 4009, SESSION = 4003, FINAL = new Set([1003, 1007, 1008, SESSION]);
+// TAKEN: the ghost's browser has one stream, and a newer view of it took it. Never followed by a
+// reconnect of our own: two open sheets would take it from each other in a loop. Only Open here,
+// the owner's press, takes it back.
+const TAKEN = 4010;
 const BACKOFF = [1000, 2000, 4000, 8000, 15000];
 
 export function BrowserView({ g, onClose, pressed = false }) {
   const fleet = useFleet();
   // 'connecting' | 'live' | 'reconnecting' | 'hidden' (not shown) | 'busy' (too many open) | 'failed'
+  // | 'taken' (opened on another device)
   const [phase, setPhase] = useState('connecting');
   const [page, setPage] = useState({ title: '', url: '' });
   const [size, setSize] = useState(SIZE);
@@ -97,12 +102,15 @@ export function BrowserView({ g, onClose, pressed = false }) {
       if (o.t === 'hello') { tries.current = 0; setPage({ title: o.title || '', url: o.url || '' }); if (o.w && o.h) setSize({ w: o.w, h: o.h }); setPhase('live'); }
       else if (o.t === 'size' && o.w && o.h) setSize({ w: o.w, h: o.h });
       else if (o.t === 'page') setPage({ title: o.title || '', url: o.url || '' });
+      // Dropped at once, so the close that follows reaches no handler that would come back.
+      else if (o.t === 'taken') { drop(); clearTimeout(timer.current); setPhase('taken'); }
     };
     s.onclose = (e) => {
       if (sock.current !== s) return;
       sock.current = null;
       if (gone.current) return;
       if (e.code === NOT_SHOWN) { setAway(''); setPhase('hidden'); }
+      else if (e.code === TAKEN) setPhase('taken');
       else if (FINAL.has(e.code)) setPhase('failed');
       else later();
     };
@@ -243,7 +251,7 @@ export function BrowserView({ g, onClose, pressed = false }) {
   // change of state moves nothing. Where the picture cannot be used, it says why in full, in the
   // picture's place, with the one thing to do about it.
   const said = t(`browserView.state.${phase}`);
-  const over = phase === 'hidden' || phase === 'failed' || phase === 'busy';
+  const over = phase === 'hidden' || phase === 'failed' || phase === 'busy' || phase === 'taken';
   return <div class="browser-view"><Modal sheet wide title={t('browserView.title', { name: g.name })} onClose={onClose}>
     <div class="modal-body bv-body" data-phase={phase}>
       <div class="bv-where">
@@ -266,6 +274,8 @@ export function BrowserView({ g, onClose, pressed = false }) {
           <p>{t(`browserView.over.${phase}`, { name: g.name })}</p>
           {phase === 'hidden' ? <Btn kind="primary" onClick={() => show(false)} disabled={!!working}>{t(working === 'show' ? 'browserView.showing' : 'browserView.show')}</Btn>
             : phase === 'failed' ? <Btn onClick={() => { setPhase('connecting'); tries.current = 0; connect(false); }}>{t('browserView.retry')}</Btn>
+            // Open here takes the stream back, and never shows: the browser is still shown as the view.
+            : phase === 'taken' ? <Btn kind="primary" onClick={() => { setPhase('connecting'); tries.current = 0; connect(false); }}>{t('browserView.openHere')}</Btn>
             : null}
         </div> : null}
       </div>

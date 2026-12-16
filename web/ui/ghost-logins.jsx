@@ -13,7 +13,7 @@
 //     from an authenticator key, a mailbox or a text.
 //   - A password manager not set up yet opens its setup (SourceSetup); a texted code opens the
 //     setup of texts (SmsSetup), whose key for the iPhone is shown once (TokenSheet).
-//   - With no display to open a window on, Show opens BrowserViewSoon, the live view's place, through
+//   - With no display to open a window on, Show opens the live view (web/ui/browser-view.jsx) through
 //     useBrowserView: the one opener, which the ghost's ask for its browser uses too.
 //
 // A TYPED VALUE LIVES IN THE INPUT AND IN THE ONE REQUEST THAT SAVES IT, as in secrets.jsx: never
@@ -31,6 +31,7 @@ import { useFleet } from './adapter.jsx';
 import { Btn, Modal, Confirm, toast, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { Icon } from './icon.jsx';
+import { BrowserView } from './browser-view.jsx';
 import { t, locale } from './i18n.js';
 
 // The server's sentence, in Spanish where it has one (ghosts.jsx refusal).
@@ -195,30 +196,16 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
 }
 
 // THE LIVE VIEW'S ONE OPENER. A machine with no display shows its ghost's browser as a screencast in
-// a sheet (browser.md §5), which comes in its own change. Both ways to it, Show in Ask me first and
-// Show the browser on the ghost's ask, go through this hook, and this hook alone draws the sheet:
-// the live view replaces BrowserViewSoon on the one line marked below, keeping its props (the ghost
-// and how to close it), and nothing else in the client names either.
+// a sheet (browser.md §10). Both ways to it, Show in Ask me first and Show the browser on the ghost's
+// ask, go through this hook, and this hook alone draws the sheet. Every caller of open() is the
+// owner's press, and nothing restores `open` from a hash, storage or a poll: that is what makes
+// `pressed` true here, and what lets the sheet show the browser as the view itself.
 export function useBrowserView(g) {
   const [open, setOpen] = useState(false);
   const sheet = open
-    ? <BrowserViewSoon key="browser-view" g={g} onClose={() => setOpen(false)} /> // the live view's one line
+    ? <BrowserView key="browser-view" g={g} pressed onClose={() => setOpen(false)} /> // the live view's one line
     : null;
   return { open: () => setOpen(true), sheet };
-}
-
-// Until the live view lands: a sheet that says it is coming, and that the ghost goes on using its
-// browser hidden and asks before anything that matters.
-function BrowserViewSoon({ g, onClose }) {
-  return (
-    <Modal sheet title={t('ghosts.browser.view.title')} onClose={onClose}>
-      <div class="modal-body ghost-elsewhere ghost-browser-view">
-        <p>{t('ghosts.browser.view.body', { name: g.name })}</p>
-        <p class="ghost-elsewhere-do"><b>{t('ghosts.browser.view.do', { name: g.name })}</b></p>
-      </div>
-      <footer><Btn kind="primary" onClick={onClose}>{t('common.close')}</Btn></footer>
-    </Modal>
-  );
 }
 
 // ── the sign-ins ─────────────────────────────────────────────────────────────────────────────────
