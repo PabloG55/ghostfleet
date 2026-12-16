@@ -400,9 +400,14 @@ else {
   await typeText(':wq'); await key('Enter');
   const saved = await until(() => { try { return fs.readFileSync(`${REPO}/${FILE}`, 'utf8'); } catch { return ''; } }, 8000);
   is('term-ui: insert, Esc from the key row, :wq — and the file is written', 'hello from nvim\n', saved);
-  // This row has gone red on one runner OS only, three times, each time green on a rerun
+  // This row has gone red on one runner OS only, four times, each time green on a rerun
   // and with the file already written, and 61 local runs under slower frames, a slower
-  // browser and the runner's tmux never once reproduced it. So a red says what both ends
+  // browser and the runner's tmux never once reproduced it. THE CAUSE WAS THE PROMPT: with a
+  // 60-character runner hostname the default prompt wrapped across two rows at phone width,
+  // and once nvim left, the last row held `ner$` plus leftover cells of an earlier wrapped
+  // line, so /\$ *$/ never matched. Reproduced by giving the shell such a prompt (1 run in 3
+  // went red); the suite now sets a short fixed one in the tab shell's ~/.profile (run.sh), so
+  // nothing here wraps. The diagnostic stays for the next cause. A red says what both ends
   // held: what the page drew, and what tmux holds for the same pane. One answers the other:
   // a prompt in the pane and nvim on the page is the page behind; nvim in both is nvim
   // still running.

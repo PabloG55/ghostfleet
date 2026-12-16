@@ -24932,6 +24932,15 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   # chooser after the unlock, and term-check's every row after "the app unlocked" waits for a
   # .main that the chooser does not draw: eighteen rows red over one missing file.
   printf 'ghostfleet\n' > "$WT/home/.config/ghostfleet/ui-mode"
+  # A SHORT, FIXED PROMPT, SET WHERE THE TAB'S SHELL READS IT. The tab runs `$SHELL -l`, and on
+  # macOS /bin/sh is bash: /etc/profile sources /etc/bashrc, which sets PS1 to `\h:\W \u\$ ` over
+  # whatever the environment passed in (the PS1='$ ' below never survives it). A runner whose
+  # hostname is 60 characters then draws a prompt wider than the phone's 64 columns; it wraps
+  # across two rows, and after a full-screen program exits the last row ends in leftover cells
+  # from an earlier wrapped line, so term-check's /\$ *$/ never matched. Four reds,
+  # one OS only, green on every rerun, never reproduced on a short hostname. ~/.profile is read
+  # after /etc/profile, so it has the last word.
+  printf "PS1='\$ '\nunset PROMPT_COMMAND\n" > "$WT/home/.profile"
   printf 'wtprobe\t%s\twork\nwtui\t%s\twork\n' "$WT/probe" "$WT/ui" > "$WT/home/.config/ghostfleet/projects"
   WTPORT="$(free_port)"; WTPORT="${WTPORT:-18961}"
   WTBASE="http://localhost:$WTPORT"
