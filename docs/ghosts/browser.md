@@ -16,17 +16,23 @@ person already has open with their own sessions. This is a separate browser that
   folder is the ghost's but not its to touch: the guard refuses any tool call of the ghost's that
   names it, whether to read or to write (its cookies are sign-ins).
 - **Found, never installed** (`findBrowser` in `lib/ghost-browser.mjs`): `$GHOSTFLEET_BROWSER`,
-  then Chrome, Chromium and Edge in their usual places, then a Playwright cache
+  then Chrome, Chromium and Edge in their usual places and on `PATH`, then a Playwright cache
   (`~/.cache/ms-playwright/chromium-*`, `chromium_headless_shell-*`, and the Mac's
-  `~/Library/Caches/ms-playwright/…`). When none is found, the answer names what to install and
-  nothing is installed.
+  `~/Library/Caches/ms-playwright/…`), a full browser before a headless shell (which cannot be
+  shown) and the newest revision first. When none is found, the answer names what to install
+  (`installWords`; `browserHere()` is the roster's `'ok'|'none'`) and nothing is installed. A
+  `$GHOSTFLEET_BROWSER` that names nothing is that answer too, never a fall-through to another
+  browser. `$GHOSTFLEET_BROWSER_ROOT` stands a folder in for the machine, for the suite.
 - **Driven over `--remote-debugging-pipe`** (fd 3 and 4, NUL-delimited JSON): no port is opened at
   all, so no other user or machine can reach it. No npm dependency.
 - **Headless by default.** It is visible only when the owner asks for it (§5).
 - **Nothing is saved that should not be**: the password manager and autofill are off in the profile,
-  and so is "continue where you left off".
+  and so is "continue where you left off". They are written into `Default/Preferences` before every
+  launch, not only the first, so a switch turned on in a shown window does not outlive it.
 - **It leaves nothing behind when the ghost stops**: `Browser.close`, then the process group is
-  killed if it is still there, and the profile's `Singleton*` files go too. The profile itself stays.
+  killed if it is still there (and every process whose command line carries the profile), and the
+  profile's `Singleton*` files go too. The profile itself stays. Closing the pipe also ends the
+  browser, so a tool that dies without a word does not leave one running.
 
 ## 2. The tools (`mcp__ghost-browser__*`)
 
@@ -46,7 +52,11 @@ person already has open with their own sessions. This is a separate browser that
 | `code`     | `signin`, `ref`                                | get the sign-in's one-time code and fill it. Answers `filled` |
 | `done`     |                                                | close the browser                                    |
 
-Refs come from the last `tree`, and a ref that is gone answers "read the page again".
+Refs come from the last `tree`, and a ref that is gone answers "read the page again". A page that
+went elsewhere takes its refs with it.
+
+A click lands on the centre of the element, in whatever frame it is in, and only if that element is
+what is at that point: one with something laid over it is refused, not clicked.
 
 ## 3. Every call is asked first
 
@@ -62,12 +72,15 @@ answer is a no.
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
             password: bool, otp: bool, secret: bool },   // what the tool read at the ref, never what the ghost said
   text?,            // typed text; never into a password, otp or secret field
-  length?, key?, signin? }
+  length?,          // how many characters were typed (always sent with type)
+  key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
+  signin?, replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
 → { verdict: 'allow'|'hold'|'deny', reason?, text? }
 ```
 
-After the action, the same body with `did: { effect, url? }` is one more audit row. That row
-allows nothing.
+After a press (`click`, `key`), the same body with `did: { effect, url? }` is one more audit row,
+where `effect` is `navigated`, `changed` or `none`. That row allows nothing. While the owner has the
+browser (§5) a tool asks nothing: it answers that, and does nothing.
 
 `lib/ghost-guard.mjs` `browserDecide(req, guard)` decides. It uses the same four switches, the
 owner's rules and Always:
@@ -120,11 +133,21 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
     the value.
   - The response is never written to any log.
 - **`look` masks** every `input[type=password]`, every field with `autocomplete=one-time-code` or a
-  name or id that reads as a code (`otp|totp|2fa|mfa|code|pin`), and every field a secret was typed
+  name, id or label that reads as a code (`readsAsCode`), and every field a secret was typed
   into this session. Each is covered with a solid box before the capture, and the box comes off
-  after it.
+  after it. A page that takes a box away while the picture is taken gets no picture.
+  - "Reads as a code" goes by words, not letters: the name is split into its words
+    (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
+    `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
+    match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
+    address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
-- **The leak test** (`test/helpers/ghost-browser-leak.mjs`) plants one known value as a password,
+- **A field a secret went into is kept out of the page's saved state**: the tool sets
+  `autocomplete=off` on it before typing. Without that, the browser saves what a form's fields hold
+  with each history entry, and `Default/Sessions` was measured holding the username and the code.
+- **The leak test** (`test/helpers/ghost-browser-leak.mjs`; the browser's own suite group, in
+  `test/helpers/ghost-browser-check.mjs`, already holds the tool's half: no value in a result, the
+  tree, a check, stderr or the profile) plants one known value as a password,
   one as a TOTP seed and one as an emailed code. It drives every tool against the stub site, then
   greps every tool result, the serve log, the audit file, the push and Telegram outboxes, the
   ghost's `.ghost.json` and folder (the profile included) and the transcript. Not one byte of any
@@ -138,8 +161,17 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   accepted browser ask.
 - **The same profile, relaunched.** Going from headless to visible keeps the session, and so does
   going back.
-- **It never takes the front.** On a Mac the window starts behind the others, without focus. On
-  Linux it opens on `$DISPLAY` / `$WAYLAND_DISPLAY` if there is one.
+- **It never takes the front.** On a Mac the window starts behind the others, without focus:
+  `open -g -n -a <the browser's app> --args …`, a new instance even while the person's own Chrome
+  runs. `open` cannot hand a pipe through, so that mode alone is driven over a debugging port the
+  system picks, on loopback, read from the profile's `DevToolsActivePort`. On Linux it opens on
+  `$DISPLAY` / `$WAYLAND_DISPLAY` if there is one, still over the pipe. A headless shell cannot be
+  shown, and says so.
+- **What carries over** a relaunch is the cookies (a sign-in is mostly a cookie the browser keeps
+  only in memory, and session restore is off) and the tabs' addresses, held in the tool's memory
+  for the relaunch only.
+- **The owner closing the window** gives it back: the tool is headless again, and its next call
+  starts the browser.
 - **With no display**, Show offers the live view instead: a screencast of the page
   (`Page.startScreencast`) in a sheet, into which the owner can click and type. This crosses the
   pairing, so it works from the phone.
@@ -151,12 +183,20 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   by the MCP process. fleet-serve is its only client. It takes one JSON line per request:
 
 ```
-{ op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', url, title, tabs }
-{ op: 'show', how: 'window'|'view' }   → { ok, mode }
+{ op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', running, pid, url, title,
+                                           tabs: [{ id, title, url, current }] }
+{ op: 'show', how: 'window'|'view' }   → { ok, mode } | { ok: false, why, text }
 { op: 'hide' }                         → { ok, mode: 'headless' }
-{ op: 'frames', on: bool }             → then { frame: <jpeg b64>, w, h } lines while on
-{ op: 'input', kind: 'mouse'|'key'|'text', … }   → { ok }   (only while mode is 'view')
+{ op: 'frames', on: bool }             → then { frame: <jpeg b64>, w, h } lines while on (only in 'view')
+{ op: 'input', kind: 'mouse', type, x, y, button?, clickCount?, deltaX?, deltaY? }
+{ op: 'input', kind: 'key', key } | { op: 'input', kind: 'text', text }   → { ok }   (only in 'view')
 ```
+
+`running` says whether a browser is up (the tool is, or there would be no socket), so the roster
+can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
+`no-browser` or `launch-failed`. The socket is made when the tool starts, before any browser, and a
+socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux): a ghost folder
+deep enough to pass that gets no socket, and the tool says so on stderr.
 
 ## 6. Sign-ins
 

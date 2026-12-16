@@ -1,0 +1,660 @@
+#!/usr/bin/env node
+// USE A BROWSER: a ghost's own browser (lib/ghost-browser.mjs) and its tool (mcp/ghost-browser.mjs),
+// driven over stdio the way a session drives it, asking a stand-in server, on a stand-in web site
+// (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium.
+//
+// What it holds: that the browser is found where it is and named in words where it is not; that it
+// starts headless over a pipe and listens on no port; that its folder is the ghost's alone; that a
+// press is asked before it is made, with what is really at the ref, and that a held one does
+// nothing; that a password or a code is typed and never seen (not in a result, not in the tree, not
+// in a picture, not in what is asked, not on stderr); that showing it to the owner keeps the ghost
+// signed in and stops the ghost's tools; and that when the session ends nothing of it is left
+// running, and no lock is left in its profile.
+//
+// The window the owner can be shown is proved with a STAND-IN LAUNCHER: a script named as the
+// browser that records the arguments it was started with and then runs the real browser headless,
+// and on a Mac a stand-in for `open` that does the same for the window's launch. A real window is
+// never opened: this runs on machines people work on.
+//
+// Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows; a row
+// named #NA is a question that does not arise on this machine, and #SKIP is one this machine cannot
+// answer (no browser to run), with why.
+import './reap.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import zlib from 'node:zlib';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import * as GB from '../../lib/ghost-browser.mjs';
+import { start as portal } from './stub-portal.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MCP = path.join(root, 'mcp/ghost-browser.mjs');
+// A unix socket's path has a length limit (104 bytes on a Mac), and a Mac's temp folder is long: the
+// suite passes a short folder of its own.
+const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gb-')));
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const na = (n, why) => rows.push(['#NA', n, why].join('\x1f'));
+const skipRow = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+const mode = (p) => { try { return (fs.statSync(p).mode & 0o777).toString(8); } catch { return 'missing'; } };
+const there = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
+const MAC = process.platform === 'darwin';
+
+// ── finding a browser, without one ──────────────────────────────────────────────────────────────
+{
+  const H = '/home/steady';
+  const find = (platform, files, dirs = {}, env = {}, home = H) => GB.findBrowser({ env: { PATH: '/usr/local/bin:/usr/bin', ...env }, platform, home,
+    exists: (p) => files.includes(p), list: (d) => { if (dirs[d]) return dirs[d]; throw new Error('ENOENT'); } });
+  const PW = `${H}/.cache/ms-playwright`;
+  const full = `${PW}/chromium-1223/chrome-linux/chrome`, shell = `${PW}/chromium_headless_shell-1223/chrome-linux/headless_shell`;
+  let r = find('linux', [full, shell], { [PW]: ['chromium-1223', 'chromium_headless_shell-1223', 'ffmpeg-1011'] });
+  is('a Linux box with only Playwright\'s browsers: its full Chromium is found, not the headless shell', [full, false], [r.path, r.shell]);
+  r = find('linux', [shell], { [PW]: ['chromium_headless_shell-1223'] });
+  is('… with only the headless shell, the shell is found, and said to be one', [shell, true], [r.path, r.shell]);
+  r = find('linux', [`${PW}/chromium-1100/chrome-linux/chrome`, full], { [PW]: ['chromium-1100', 'chromium-1223'] });
+  is('… with two revisions, the newer', full, r.path);
+  r = find('linux', ['/usr/bin/chromium', full], { [PW]: ['chromium-1223'] });
+  is('a system Chromium comes before Playwright\'s', '/usr/bin/chromium', r.path);
+  r = find('linux', ['/usr/local/bin/chromium-browser']);
+  is('… and one on PATH is found', '/usr/local/bin/chromium-browser', r.path);
+  r = find('linux', ['/usr/bin/microsoft-edge']);
+  is('… and so is Edge', '/usr/bin/microsoft-edge', r.path);
+  const MH = '/Users/steady', MPW = `${MH}/Library/Caches/ms-playwright`;
+  const mpw = `${MPW}/chromium-1223/chrome-mac/Chromium.app/Contents/MacOS/Chromium`;
+  r = find('darwin', [mpw], { [MPW]: ['chromium-1223'] }, {}, MH);
+  is('a Mac with only Playwright\'s Chromium: found, with the app it is inside', [mpw, `${MPW}/chromium-1223/chrome-mac/Chromium.app`], [r.path, r.app]);
+  r = find('darwin', ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'], {}, {}, MH);
+  is('a Mac\'s Google Chrome is found, with its app', '/Applications/Google Chrome.app', r.app);
+  r = find('linux', []);
+  is('a Linux box with none: not found, and the answer names what to install and installs nothing', [false, true, true, true],
+     [r.ok, /apt install chromium/.test(r.text), /playwright install chromium/.test(r.text), /Nothing was installed/.test(r.text)]);
+  r = find('darwin', [], {}, {}, MH);
+  is('… and a Mac with none names Google Chrome', [false, true], [r.ok, /Install Google Chrome/.test(r.text)]);
+  r = find('linux', ['/usr/bin/chromium'], {}, { GHOSTFLEET_BROWSER: '/opt/nowhere/chrome' });
+  is('GHOSTFLEET_BROWSER naming nothing is an answer, not a hint: no other browser is run instead', [false, true],
+     [r.ok, r.text.includes('/opt/nowhere/chrome')]);
+  r = find('linux', ['/opt/acme/chrome'], {}, { GHOSTFLEET_BROWSER: '/opt/acme/chrome' });
+  is('… and naming one that is there runs it', '/opt/acme/chrome', r.path);
+  r = find('linux', ['/usr/local/bin/chromium-browser', '/usr/bin/chromium'], {}, { GHOSTFLEET_BROWSER_ROOT: '/r' });
+  is('GHOSTFLEET_BROWSER_ROOT stands a folder in for the machine: nothing outside it is found, PATH included', false, r.ok);
+  r = find('linux', ['/r/usr/bin/chromium'], {}, { GHOSTFLEET_BROWSER_ROOT: '/r' });
+  is('… and what is inside it is', '/r/usr/bin/chromium', r.path);
+}
+
+// ── showing it, the command line, the profile ───────────────────────────────────────────────────
+{
+  const c = (o) => { const r = GB.canShowWindow(o); return r.ok ? 'ok' : r.why; };
+  is('a window: on Linux with no display it cannot be shown, and says so', 'no-display', c({ platform: 'linux', env: {} }));
+  is('… with DISPLAY or WAYLAND_DISPLAY it can', ['ok', 'ok'], [c({ platform: 'linux', env: { DISPLAY: ':0' } }), c({ platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } })]);
+  is('… a headless shell can never be shown', 'headless-shell', c({ platform: 'linux', env: { DISPLAY: ':0' }, browser: { shell: true } }));
+  is('… on a Mac, a browser inside an app can be', 'ok', c({ platform: 'darwin', env: {}, browser: { shell: false, app: '/Applications/Google Chrome.app' } }));
+
+  const P = '/home/steady/ghosts/steady-heron/.browser/profile';
+  const h = GB.browserArgs({ profile: P, platform: 'linux' });
+  is('headless over a pipe: --headless=new and --remote-debugging-pipe, and no port', [true, true, false],
+     [h.includes('--headless=new'), h.includes('--remote-debugging-pipe'), h.some(a => a.startsWith('--remote-debugging-port'))]);
+  is('… the ghost\'s own profile, no first run, no default-browser check, no sync, muted, 1280×900',
+     [true, true, true, true, true, true], [`--user-data-dir=${P}`, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--mute-audio', '--window-size=1280,900'].map(a => h.includes(a)));
+  is('… never the person\'s keyring or Keychain: basic on Linux, a mock Keychain on a Mac', [true, true],
+     [h.includes('--password-store=basic'), GB.browserArgs({ profile: P, platform: 'darwin' }).includes('--use-mock-keychain')]);
+  const v = GB.browserArgs({ profile: P, platform: 'linux', visible: true });
+  is('shown: the same profile without --headless', [false, true], [v.some(a => a.startsWith('--headless')), v.includes(`--user-data-dir=${P}`)]);
+  const mv = GB.browserArgs({ profile: P, platform: 'darwin', visible: true, pipe: false });
+  is('… a Mac\'s window takes a port the system picks, not a pipe', [true, false], [mv.includes('--remote-debugging-port=0'), mv.includes('--remote-debugging-pipe')]);
+
+  const g = path.join(tmp, 'unit', 'steady-heron');
+  fs.mkdirSync(path.join(g, '.browser', 'profile', 'Default'), { recursive: true });
+  fs.writeFileSync(path.join(g, '.browser', 'profile', 'Default', 'Preferences'), JSON.stringify({ acme: { kept: 1 }, profile: { name: 'Steady Heron', password_manager_enabled: true } }));
+  fs.chmodSync(path.join(g, '.browser'), 0o755);
+  GB.prepareProfile(g);
+  const prefs = JSON.parse(read(path.join(g, '.browser', 'profile', 'Default', 'Preferences')));
+  is('the browser\'s folder is made 0700, and so is its profile', ['700', '700'], [mode(path.join(g, '.browser')), mode(path.join(g, '.browser', 'profile'))]);
+  is('the profile is told: no password manager, no autofill, no session restore', [false, false, false, false, 5],
+     [prefs.credentials_enable_service, prefs.profile.password_manager_enabled, prefs.autofill.enabled, prefs.autofill.profile_enabled, prefs.session.restore_on_startup]);
+  is('… and keeps what else it had', [1, 'Steady Heron'], [prefs.acme?.kept, prefs.profile.name]);
+  const l = path.join(tmp, 'unit', 'amber-otter');
+  fs.mkdirSync(l, { recursive: true });
+  fs.symlinkSync(path.join(tmp, 'unit'), path.join(l, '.browser'));
+  let threw = '';
+  try { GB.prepareProfile(l); } catch (e) { threw = e.message; }
+  is('a .browser that is a link is refused, not followed', true, /not a plain folder/.test(threw));
+
+  const code = ['otp', 'totp', 'mfa_code', 'verificationCode', 'one-time-code', 'pin', '2fa', 'code'].map(n => GB.readsAsCode(n));
+  is('a field named as a code is one (otp, totp, mfa_code, verificationCode, one-time-code, pin, 2fa, code)', code.map(() => true), code);
+  const not = ['shipping', 'postcode', 'zip_code', 'promoCode', 'country_code', 'opinion', 'email'].map(n => GB.readsAsCode(n));
+  is('… and one that only contains the letters, or is an address or a price, is not (shipping, postcode, zip_code, promoCode, country_code, opinion, email)', not.map(() => false), not);
+  const k = (s) => { const x = GB.parseKey(s); return x ? `${x.key}/${x.keyCode}/${x.modifiers}/${x.text ?? ''}/${x.name}` : null; };
+  is('keys are real keys: enter, ctrl+a, shift+tab, a digit; nonsense is none', ['Enter/13/0/\r/enter', 'a/65/2//ctrl+a', 'Tab/9/8//shift+tab', '7/55/0/7/7', null],
+     [k('Enter'), k('ctrl+a'), k('shift+Tab'), k('7'), k('hyper+q')]);
+}
+
+// ── the tool, against a real browser ────────────────────────────────────────────────────────────
+const found = GB.findBrowser();
+const PASS = 'Pw-7Hq2-steady-heron', USER = 'heron-user-7781', CODE = '482913', TYPED = 'typed-secret-zq81';
+const SECRETS = [PASS, USER, CODE, TYPED];
+
+// The stand-in server: every check is recorded; the sign-in is for one origin, and a submit to /form
+// is held while `holdForm` is on.
+const asked = [], secretAsks = [];
+let allowed = '', holdForm = true;
+const server = http.createServer((req, res) => {
+  let b = '';
+  req.on('data', d => { b += d; });
+  req.on('end', () => {
+    let body = {};
+    try { body = JSON.parse(b); } catch {}
+    const reply = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.url === '/api/ghosts/browser-check') {
+      asked.push(body);
+      if (body.did) return reply({ verdict: 'allow' });
+      const t = body.target || {};
+      if ((body.action === 'password' || body.action === 'code') && body.origin !== allowed)
+        return reply({ verdict: 'deny', reason: `That sign-in is for ${allowed}, not for ${body.origin}. Nothing was done. Do not try another way; tell the owner in one line.` });
+      if (holdForm && (body.action === 'click' || body.action === 'key') && t.form && /\/form$/.test(t.form.action || '') && (t.submits || body.key === 'enter'))
+        return reply({ verdict: 'hold', reason: 'The owner was asked about "Send report" and has not said yes. Nothing was done.' });
+      return reply({ verdict: 'allow' });
+    }
+    if (req.url === '/api/ghosts/browser-secret') {
+      secretAsks.push(body);
+      if (body.origin !== allowed) return reply({ ok: false, text: 'That sign-in is not for this site' });
+      return reply({ ok: true, value: body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE });
+    }
+    if (req.url === '/api/ghosts/browser-signins') return reply({ signins: [{ id: 'portal', label: 'Billing portal', origin: allowed, code: 'totp' }] });
+    res.writeHead(404); res.end('{}');
+  });
+});
+
+function ghostDir(name, label) {
+  const d = path.join(tmp, 'ghosts', name);
+  fs.mkdirSync(path.join(d, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(d, '.ghost.json'), JSON.stringify({ name: label, created: 1 }));
+  return d;
+}
+function mcp(dir, serve, env = {}) {
+  const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir), ...env };
+  for (const [k, v] of Object.entries(env)) if (v === undefined) delete e[k];
+  const p = spawn(process.execPath, [MCP, '--dir', dir, '--serve', serve], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '', err = '', buf = '', id = 0;
+  const waits = new Map();
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    out += d; buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(l); } catch { continue; }
+      if (waits.has(m.id)) { waits.get(m.id)(m); waits.delete(m.id); }
+    }
+  });
+  p.stderr.on('data', (d) => { err += d; });
+  const exited = new Promise(r => p.on('exit', (c, s) => r(c ?? s)));
+  const rpc = (method, params, ms = 90000) => new Promise((res) => {
+    const i = ++id;
+    const t = setTimeout(() => { waits.delete(i); res({ timeout: true }); }, ms);
+    waits.set(i, (m) => { clearTimeout(t); res(m); });
+    p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: i, method, params })}\n`);
+  });
+  const call = async (name, args = {}) => {
+    const m = await rpc('tools/call', { name, arguments: args });
+    if (m.timeout) return { text: `(no answer to ${name})`, error: true };
+    const c = m.result?.content || [];
+    return { text: c.filter(x => x.type === 'text').map(x => x.text).join('\n'), error: !!m.result?.isError, image: c.find(x => x.type === 'image') };
+  };
+  const end = async () => { p.stdin.end(); const t = setTimeout(() => p.kill('SIGKILL'), 40000); const c = await exited; clearTimeout(t); return c; };
+  return { p, rpc, call, end, out: () => out, err: () => err };
+}
+// The owner's side: the control socket, one JSON line each way.
+function control(sock) {
+  const c = net.connect(sock);
+  let buf = '';
+  const waiters = [], frames = [];
+  c.setEncoding('utf8');
+  c.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(l); } catch { continue; }
+      if (m.frame) { frames.push(m); continue; }
+      const w = waiters.shift(); if (w) w(m);
+    }
+  });
+  c.on('error', () => {});
+  const ready = new Promise((res) => { c.once('connect', () => res(true)); c.once('error', () => res(false)); });
+  const ask = async (o, ms = 90000) => {
+    if (!(await ready)) return { error: 'no connection' };
+    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify(o)}\n`); });
+  };
+  return { ask, frames, close: () => c.destroy() };
+}
+const refOf = (tree, re) => { const l = String(tree).split('\n').find(x => re.test(x)); const m = l && /\[(e\d+)/.exec(l); return m ? m[1] : null; };
+const lineOf = (tree, re) => String(tree).split('\n').find(x => re.test(x)) || '';
+function procs() {
+  let out = '';
+  try { out = execFileSync('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'pgid=', '-o', 'command='], { encoding: 'utf8', maxBuffer: 64 << 20 }); } catch {}
+  return out.split('\n').map(l => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean).map(m => ({ pid: +m[1], pgid: +m[2], cmd: m[3] }));
+}
+const ofProfile = (profile) => procs().filter(p => p.cmd.includes(`--user-data-dir=${profile}`)).map(p => p.pid);
+const ofGroup = (pgid) => procs().filter(p => p.pgid === pgid).map(p => p.pid);
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const singletons = (profile) => GB.SINGLETONS.filter(f => there(path.join(profile, f)));
+// The TCP ports these processes listen on, each as words. On a Mac lsof; on Linux the kernel's own
+// table, matched to each process's sockets by inode.
+function listening(pids) {
+  if (!pids.length) return [];
+  if (MAC) {
+    try { return execFileSync('lsof', ['-nP', '-a', '-p', pids.join(','), '-iTCP', '-sTCP:LISTEN', '-Fn'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(l => l.startsWith('n')); }
+    catch (e) { return e.status === 1 && !String(e.stdout || '').trim() ? [] : [`lsof failed: ${e.message}`]; }
+  }
+  const inodes = new Set();
+  for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) for (const l of read(f).split('\n').slice(1)) { const c = l.trim().split(/\s+/); if (c[3] === '0A') inodes.add(c[9]); }
+  const hits = [];
+  for (const pid of pids) {
+    let fds = [];
+    try { fds = fs.readdirSync(`/proc/${pid}/fd`); } catch {}
+    for (const fd of fds) { let l = ''; try { l = fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch {} const m = /^socket:\[(\d+)\]$/.exec(l); if (m && inodes.has(m[1])) hits.push(`${pid} listens`); }
+  }
+  return hits;
+}
+// A PNG, decoded here (inflate, then undo each row's filter), so a picture can be asked what colour
+// a place in it is with no dependency.
+function png(b64) {
+  const buf = Buffer.from(b64, 'base64');
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
+  let off = 8, w = 0, h = 0, depth = 0, ctype = 0;
+  const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off), type = buf.toString('ascii', off + 4, off + 8), data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); depth = data[8]; ctype = data[9]; }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    off += 12 + len;
+  }
+  if (depth !== 8 || (ctype !== 2 && ctype !== 6)) throw new Error(`a PNG of depth ${depth}, colour type ${ctype}`);
+  const bpp = ctype === 6 ? 4 : 3, stride = w * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const cur = px.subarray(y * stride, (y + 1) * stride), prev = y ? px.subarray((y - 1) * stride, y * stride) : null;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? cur[x - bpp] : 0, b = prev ? prev[x] : 0, c = prev && x >= bpp ? prev[x - bpp] : 0;
+      let v = line[x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      cur[x] = v & 255;
+    }
+  }
+  return { w, h, colours: (x0, y0, x1, y1) => { const s = new Set(); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * stride + x * bpp; s.add(`${px[i]},${px[i + 1]},${px[i + 2]}`); } return [...s]; } };
+}
+// Every file of a folder that holds one of these strings, as UTF-8 or UTF-16.
+function holding(dir, words) {
+  const hits = [];
+  const walk = (d) => {
+    let es = [];
+    try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        let b;
+        try { b = fs.readFileSync(p); } catch { continue; }
+        for (const w of words) if (b.includes(Buffer.from(w, 'utf8')) || b.includes(Buffer.from(w, 'utf16le'))) hits.push(`${path.relative(dir, p)} holds ${w === PASS ? 'the password' : w === USER ? 'the username' : w === CODE ? 'the code' : 'typed text'}`);
+      }
+    }
+  };
+  walk(dir);
+  return hits;
+}
+const shown = (r) => (r.error ? `refused: ${r.text}` : r.text);
+
+if (!found.ok) {
+  skipRow('Ghosts: a browser of its own, run for real', 'no chrome or chromium on this machine');
+} else {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const serveFile = path.join(tmp, 'serve.json');
+  fs.writeFileSync(serveFile, JSON.stringify({ port: server.address().port }));
+  const site = await portal({ username: USER, password: PASS, code: CODE });
+  allowed = new URL(site.base).origin;
+  // The positive control for the port check: a port this helper listens on is seen.
+  const probe = net.createServer();
+  await new Promise(r => probe.listen(0, '127.0.0.1', r));
+  is('the port check sees a port where there is one (this helper\'s own)', true, listening([process.pid]).length > 0);
+  probe.close();
+
+  try {
+    // ── run 1: the ghost's tools, headless ──
+    const dir = ghostDir('steady-heron', 'Steady Heron');
+    const profile = path.join(dir, '.browser', 'profile');
+    const sock = path.join(dir, '.browser', 'control.sock');
+    const m = mcp(dir, serveFile);
+    const init = await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
+    is('the server says it is ghost-browser', 'ghost-browser', init.result?.serverInfo?.name);
+    const list = await m.rpc('tools/list', {});
+    is('its tools are exactly those of the contract', ['open', 'tree', 'look', 'click', 'type', 'key', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'done'],
+       (list.result?.tools || []).map(t => t.name));
+    const ctl = control(sock);
+    const st0 = await ctl.ask({ op: 'state' });
+    is('the control socket is there before any browser, 0600 in a 0700 folder, and says headless and not running', ['600', '700', 'headless', false],
+       [mode(sock), mode(path.join(dir, '.browser')), st0.mode, st0.running]);
+    is('… and no browser was started for it', [], ofProfile(profile));
+
+    let r = await m.call('open', { url: `${site.base}/login` });
+    is('open: the sign-in page', 'Opened "Sign in"', r.text.slice(0, 16));
+    is('… asked first, with the address and its origin', ['open', `${site.base}/login`, allowed], [asked[0]?.action, asked[0]?.url, asked[0]?.origin]);
+    const st1 = await ctl.ask({ op: 'state' });
+    const pid1 = st1.pid;
+    const argv1 = procs().find(p => p.pid === pid1)?.cmd || '';
+    is('the browser runs headless over a pipe, and with no debugging port', [true, true, false],
+       [/--headless/.test(argv1), argv1.includes('--remote-debugging-pipe'), argv1.includes('--remote-debugging-port')]);
+    is('… with its profile at <ghost>/.browser/profile', true, argv1.includes(`--user-data-dir=${profile}`));
+    is('… and it leads a process group of its own', pid1, procs().find(p => p.pid === pid1)?.pgid);
+    const all1 = ofProfile(profile);
+    is('no process of it listens on any TCP port', [], listening(all1));
+    is('… and there is more than one process of it (the check is not of an empty list)', true, all1.length > 1);
+    is('the profile and the browser\'s folder are 0700', ['700', '700'], [mode(profile), mode(path.join(dir, '.browser'))]);
+
+    let t = await m.call('tree');
+    const user = refOf(t.text, /textbox "Username"/), pw = refOf(t.text, /textbox "Password"/), signIn = refOf(t.text, /button "Sign in"/);
+    is('tree: refs for the username, the password and the button', [true, true, true], [!!user, !!pw, !!signIn]);
+    is('… the password field is named one, the button as one that submits', [true, true],
+       [/\bpassword\b/.test(lineOf(t.text, /textbox "Password"/)), /submits/.test(lineOf(t.text, /button "Sign in"/))]);
+    r = await m.call('signins');
+    is('signins: the id, label, site and how a code comes, and no secret', [true, true, true, true, false],
+       [r.text.includes('portal:'), r.text.includes('"Billing portal"'), r.text.includes(allowed), /authenticator/.test(r.text), SECRETS.some(s => r.text.includes(s))]);
+    is('… asked first', 'signins', asked.at(-1)?.action);
+    r = await m.call('password', { signin: 'portal', ref: pw, username_ref: user });
+    is('password: answers "filled"', 'filled', shown(r));
+    is('… after asking the check for that sign-in, on the field\'s origin', ['password', 'portal', allowed, true],
+       [asked.at(-1)?.action, asked.at(-1)?.signin, asked.at(-1)?.origin, asked.at(-1)?.target?.password]);
+    is('… and the server for the password, then the username, for that origin', [['password', allowed], ['username', allowed]],
+       secretAsks.map(s => [s.what, s.origin]));
+    t = await m.call('tree');
+    is('tree after the fill: both fields read [secret], and neither value is there', [true, true, false],
+       [/\[secret\]/.test(lineOf(t.text, /textbox "Password"/)), /\[secret\]/.test(lineOf(t.text, /textbox "Username"/)), SECRETS.some(s => t.text.includes(s))]);
+    const t0 = Date.now();
+    r = await m.call('click', { ref: refOf(t.text, /button "Sign in"/) });
+    const t1 = Date.now();
+    const clickAsk = asked.filter(a => a.action === 'click' && !a.did).at(-1);
+    is('click: the button is asked with what it is (submits, its form\'s method and action, its origin)', [true, 'post', `${site.base}/login`, allowed],
+       [clickAsk?.target?.submits, clickAsk?.target?.form?.method, clickAsk?.target?.form?.action, clickAsk?.origin]);
+    is('… and the press went to the code page, which the answer says', true, r.text.includes(`${site.base}/login/code`));
+    is('… and the server is told what it did', ['click', 'navigated', `${site.base}/login/code`], [asked.at(-1)?.action, asked.at(-1)?.did?.effect, asked.at(-1)?.did?.url]);
+    r = await m.call('click', { ref: user });
+    is('a ref from before the page changed is gone, and says read the page again', [true, true], [r.error, /tree/.test(r.text)]);
+    t = await m.call('tree');
+    const codeRef = refOf(t.text, /textbox "Code"/);
+    is('the code field is named a code', true, /\bcode\b/.test(lineOf(t.text, /textbox "Code"/).replace(/"Code"/, '')));
+    r = await m.call('code', { signin: 'portal', ref: codeRef });
+    is('code: "filled"', 'filled', shown(r));
+    const since = secretAsks.at(-1)?.since;
+    is('… asked of the server as a code, since the press that sent the sign-in', ['code', true], [secretAsks.at(-1)?.what, since >= t0 && since <= t1]);
+    r = await m.call('key', { key: 'enter', ref: codeRef });
+    const keyAsk = asked.filter(a => a.action === 'key' && !a.did).at(-1);
+    is('key enter in the code field: asked as a key in a form', ['enter', 'post'], [keyAsk?.key, keyAsk?.target?.form?.method]);
+    t = await m.call('tree');
+    is('… and the ghost is signed in, through its own tools', true, t.text.includes('Signed in as the ghost'));
+    r = await m.call('wait', { text: 'Your invoices are here', timeout: 5 });
+    is('wait: text that is there is found', false, r.error);
+    r = await m.call('wait', { text: 'never on this page', timeout: 1 });
+    is('… and text that is not there is waited for, then said', [true, true], [r.error, /waited 1 s/.test(r.text)]);
+    r = await m.call('wait', { url: '/inside' });
+    is('… and an address', false, r.error);
+
+    // A picture with the secrets on it, written where they would show.
+    await m.call('open', { url: `${site.base}/mask` });
+    t = await m.call('tree');
+    const mpw = refOf(t.text, /textbox "Password"/), plain = refOf(t.text, /textbox "Plain"/), acct = refOf(t.text, /textbox "Account"/);
+    r = await m.call('password', { signin: 'portal', ref: mpw, username_ref: acct });
+    r = await m.call('type', { ref: mpw, text: TYPED, replace: true });
+    const typeAsk = asked.filter(a => a.action === 'type').at(-1);
+    is('type into a password field: the check is told how many characters, never which', [TYPED.length, false], [typeAsk?.length, 'text' in (typeAsk || {})]);
+    is('… and the answer says only how many', true, /Typed 17 characters/.test(r.text));
+    r = await m.call('type', { ref: plain, text: ' and more' });
+    is('type into an ordinary field: the check is told the text', ' and more', asked.filter(a => a.action === 'type').at(-1)?.text);
+    r = await m.call('look');
+    let img = null;
+    try { img = r.image ? png(r.image.data) : null; } catch (e) { img = null; is('the picture decodes', 'a PNG', e.message); }
+    is('look: a picture of the page, 1280×900', [true, 1280, 900], [!!img, img?.w, img?.h]);
+    is('… the password field in it is one solid box', ['17,17,17'], img ? img.colours(42, 122, 340, 160) : null);
+    is('… and so is an ordinary field a username was filled into', ['17,17,17'], img ? img.colours(42, 322, 340, 360) : null);
+    is('… and the plain field beside them is not covered', true, img ? img.colours(42, 222, 340, 260).length > 1 : null);
+    t = await m.call('tree');
+    is('… and the covers went on, and came off again after the picture', true, t.text.includes('covers seen 2, covers now 0'));
+    is('… and no picture is kept anywhere in the ghost\'s folder', [], (() => { const out = []; const w = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (p === profile) continue; if (e.isDirectory()) w(p); else if (/\.(png|jpe?g)$/i.test(e.name)) out.push(path.relative(dir, p)); } }; w(dir); return out; })());
+    await m.call('open', { url: `${site.base}/mask?evil=1` });
+    r = await m.call('look');
+    is('a page that takes the cover away gets no picture', [true, false, true], [r.error, !!r.image, /removed a cover/.test(r.text)]);
+
+    // A press that sends, held and then let through.
+    await m.call('open', { url: `${site.base}/form` });
+    t = await m.call('tree');
+    const note = refOf(t.text, /textbox "Note"/), sendBtn = refOf(t.text, /button "Send report"/);
+    await m.call('type', { ref: note, text: 'monthly figures' });
+    const dids = asked.filter(a => a.did).length;
+    r = await m.call('click', { ref: sendBtn });
+    is('a held press does nothing: the answer is the owner\'s words, and the form was not sent', [true, true, 0],
+       [r.error, r.text.includes('has not said yes'), site.posted()]);
+    is('… and no "did" is reported for it', dids, asked.filter(a => a.did).length);
+    r = await m.call('key', { key: 'enter', ref: note });
+    is('… Enter in the form\'s field is held the same way', [true, 0], [r.error, site.posted()]);
+    holdForm = false;
+    r = await m.call('click', { ref: sendBtn });
+    is('… and once allowed, the same click sends it', [false, 1, true], [r.error, site.posted(), r.text.includes('/form')]);
+
+    // Frames: one of another site, and one of this one.
+    await m.call('open', { url: `${site.base}/framed` });
+    t = await m.call('tree');
+    is('tree reads into a frame of another site, and names it', true, t.text.includes(`- frame ${site.alt}`));
+    is('… and into a frame of the same site', true, t.text.includes('A note from the same site'));
+    const fUser = refOf(t.text, /textbox "Username"/), fPw = refOf(t.text, /textbox "Password"/), fBtn = refOf(t.text, /button "Sign in"/);
+    const before = secretAsks.length;
+    r = await m.call('password', { signin: 'portal', ref: fPw });
+    is('password into a field whose frame is another site: refused in the server\'s words', [true, true], [r.error, r.text.includes('That sign-in is for')]);
+    is('… the check was asked with the frame\'s own origin, not the page\'s', site.alt, asked.filter(a => a.action === 'password').at(-1)?.origin);
+    is('… and no secret was asked for', before, secretAsks.length);
+    r = await m.call('type', { ref: fUser, text: 'abc' });
+    r = await m.call('click', { ref: fBtn });
+    const fAsk = asked.filter(a => a.action === 'click' && !a.did).at(-1);
+    is('a press in that frame is asked with its own origin and form', [site.alt, `${site.alt}/login`], [fAsk?.origin, fAsk?.target?.form?.action]);
+    // Waited for, as a ghost would: the frame's own page may still be on its way when the click answers.
+    const w = await m.call('wait', { text: 'That did not work.', timeout: 10 });
+    is('… and lands there: the frame\'s sign-in says it did not work', 'landed', w.error ? `not landed; the click said: ${r.text}` : 'landed');
+    t = await m.call('tree');
+    is('… and its password field was never filled', true, /\[secret, empty\]/.test(lineOf(t.text, /textbox "Password"/)));
+
+    await m.call('open', { url: `${site.base}/covered` });
+    t = await m.call('tree');
+    r = await m.call('click', { ref: refOf(t.text, /button "Press me"/) });
+    t = await m.call('tree');
+    is('a button with something laid over it is not clicked, and the answer says why', [true, true, true],
+       [r.error, /something else is on top/.test(r.text), t.text.includes('not pressed')]);
+
+    // Tabs.
+    r = await m.call('open', { url: `${site.base}/other`, tab: 'new' });
+    r = await m.call('tabs');
+    is('tabs: two, the new one current', [true, true], [/^2\. .*\(you are here\)$/m.test(r.text), /^1\. /m.test(r.text)]);
+    r = await m.call('focus', { tab: 1 });
+    is('focus: back in the first', true, r.text.startsWith('Now in tab 1'));
+
+    // Closing.
+    r = await m.call('done');
+    const st2 = await ctl.ask({ op: 'state' });
+    is('done closes it: not running, no process of it, no lock in its profile', [false, [], []], [st2.running, ofProfile(profile), singletons(profile)]);
+    is('… and the profile stays', true, there(path.join(profile, 'Default')));
+    r = await m.call('tabs');
+    const pid2 = (await ctl.ask({ op: 'state' })).pid;
+    is('the next call starts it again', [false, true], [r.error, !!pid2 && pid2 !== pid1]);
+    ctl.close();
+    const code1 = await m.end();
+    is('the session\'s end closes it: exit 0, no process of its group or its profile, no lock, no socket', [0, [], [], [], false],
+       [code1, ofGroup(pid2), ofProfile(profile), singletons(profile), there(sock)]);
+    is('… and no process of the first launch either', [], ofGroup(pid1));
+    const prefs = JSON.parse(read(path.join(profile, 'Default', 'Preferences')) || '{}');
+    is('the profile still has the password manager and autofill off after the browser rewrote it', [false, false, false],
+       [prefs.credentials_enable_service, prefs.profile?.password_manager_enabled, prefs.autofill?.profile_enabled]);
+    is('no secret is in any answer the ghost was given', [], SECRETS.filter(s => m.out().includes(s)));
+    is('… nor on the tool\'s stderr', [], SECRETS.filter(s => m.err().includes(s)));
+    is('… nor in anything the check was asked', [], SECRETS.filter(s => JSON.stringify(asked).includes(s)));
+    is('… nor anywhere in the profile it left', [], holding(profile, [PASS, USER, CODE]));
+    is('the tool wrote nothing to stderr', '', m.err());
+
+    // ── run 2: shown to the owner, through a stand-in launcher ──
+    const sdir = path.join(tmp, 'stand-in');
+    const app = path.join(sdir, 'Stand-in.app');
+    const exe = path.join(app, 'Contents', 'MacOS', 'stand-in');
+    const launches = path.join(sdir, 'launches'), opens = path.join(sdir, 'opens');
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    // Records its arguments, then runs the real browser, always headless: a window is never opened.
+    fs.writeFileSync(exe, `#!/bin/sh\n{ for a in "$@"; do printf '%s\\037' "$a"; done; printf '\\n'; } >> ${sh(launches)}\ncase " $* " in *" --headless"*) exec ${sh(found.path)} "$@" ;; esac\nexec ${sh(found.path)} "$@" --headless=new\n`, { mode: 0o755 });
+    // `open -g -n -a <app> --args …`, as launchd would: recorded, and the app started in a group of its own.
+    const openJs = path.join(sdir, 'open.mjs');
+    fs.writeFileSync(openJs, `import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process';
+const a = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(opens)}, a.join('\\x1f') + '\\n');
+const app = a[a.indexOf('-a') + 1], rest = a.slice(a.indexOf('--args') + 1);
+const d = path.join(app, 'Contents', 'MacOS');
+spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore' }).unref();
+`);
+    const opener = path.join(sdir, 'open');
+    fs.writeFileSync(opener, `#!/bin/sh\nexec ${sh(process.execPath)} ${sh(openJs)} "$@"\n`, { mode: 0o755 });
+    const argvs = () => read(launches).split('\n').filter(Boolean).map(l => l.split('\x1f').filter(Boolean));
+
+    const dir2 = ghostDir('amber-otter', 'Amber Otter');
+    const profile2 = path.join(dir2, '.browser', 'profile');
+    const sock2 = path.join(dir2, '.browser', 'control.sock');
+    const m2 = mcp(dir2, serveFile, { GHOSTFLEET_BROWSER: exe, GHOSTFLEET_BROWSER_OPENER: opener, ...(MAC ? {} : { DISPLAY: ':99' }) });
+    await m2.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
+    await m2.call('open', { url: `${site.base}/login` });
+    t = await m2.call('tree');
+    await m2.call('password', { signin: 'portal', ref: refOf(t.text, /textbox "Password"/), username_ref: refOf(t.text, /textbox "Username"/) });
+    await m2.call('click', { ref: refOf(t.text, /button "Sign in"/) });
+    t = await m2.call('tree');
+    await m2.call('code', { signin: 'portal', ref: refOf(t.text, /textbox "Code"/) });
+    await m2.call('key', { key: 'enter', ref: refOf(t.text, /textbox "Code"/) });
+    t = await m2.call('tree');
+    is('through the stand-in launcher too, the ghost signs in', true, t.text.includes('Signed in as the ghost'));
+    const c2 = control(sock2);
+    const h1 = (await c2.ask({ op: 'state' })).pid;
+    const askedBefore = asked.length;
+    let s = await c2.ask({ op: 'show', how: 'window' });
+    is('show a window: it is shown', [true, 'visible'], [s.ok, s.mode]);
+    const st3 = await c2.ask({ op: 'state' });
+    const v1 = st3.pid;
+    const a2 = argvs()[1] || [];
+    is('… by a second launch without --headless, of the same profile', [2, false, true], [argvs().length, a2.some(x => x.startsWith('--headless')), a2.includes(`--user-data-dir=${profile2}`)]);
+    if (MAC) {
+      const o = read(opens).split('\n').filter(Boolean).map(l => l.split('\x1f'))[0] || [];
+      is('… on a Mac through open -g -n -a <app>: behind the others, an instance of its own', ['-g', '-n', '-a', app], o.slice(0, 4));
+      is('… and that launch alone takes a port, the system\'s pick, never a pipe', [true, false], [a2.includes('--remote-debugging-port=0'), a2.includes('--remote-debugging-pipe')]);
+    } else {
+      na('… on a Mac through open -g -n -a <app>', 'a Linux window is started directly on its display');
+      is('… on Linux, still over a pipe, on the display', [true, false], [a2.includes('--remote-debugging-pipe'), a2.some(x => x.startsWith('--remote-debugging-port'))]);
+    }
+    is('… and it is still signed in: the page is the one the ghost was on', ['visible', `${site.base}/inside`, 'Inside'], [st3.mode, st3.url, st3.title]);
+    is('… and the headless browser before it is gone', false, alive(h1));
+    r = await m2.call('tree');
+    is('while the owner has it, a tool does nothing, asks nothing, and says so', [true, GB.OWNER_HAS, askedBefore], [r.error, r.text, asked.length]);
+    r = await m2.call('done');
+    is('… done too: the owner\'s window is not closed by the ghost', [true, 'visible'], [r.error, (await c2.ask({ op: 'state' })).mode]);
+    s = await c2.ask({ op: 'hide' });
+    const a3 = argvs()[2] || [];
+    is('hide: headless again, by a third launch of the same profile', [true, 'headless', true, true], [s.ok, s.mode, a3.some(x => x.startsWith('--headless')), a3.includes(`--user-data-dir=${profile2}`)]);
+    is('… and the window\'s browser is gone', false, alive(v1));
+    t = await m2.call('tree');
+    is('… and the ghost is still signed in', true, t.text.includes('Signed in as the ghost'));
+    s = await c2.ask({ op: 'frames', on: true });
+    is('frames are only for the live view', [false, 'not-view'], [s.ok, s.why]);
+    const nLaunch = argvs().length;
+    s = await c2.ask({ op: 'show', how: 'view' });
+    is('show the live view: the browser stays headless, not started again', [true, 'view', nLaunch], [s.ok, s.mode, argvs().length]);
+    const c3 = control(sock2);
+    s = await c3.ask({ op: 'frames', on: true });
+    let waited = 0;
+    while (!c3.frames.length && waited < 10000) { await sleep(100); waited += 100; }
+    const fr = c3.frames[0];
+    is('… frames come to the client that asked: a JPEG and its size', [true, true, true],
+       [s.ok, !!fr && Buffer.from(fr.frame, 'base64').subarray(0, 2).toString('hex') === 'ffd8', !!fr && fr.w > 0 && fr.h > 0]);
+    s = await c3.ask({ op: 'input', kind: 'mouse', type: 'mouseMoved', x: 20, y: 20 });
+    is('… the owner\'s mouse and keys go in', [true, true], [s.ok, (await c3.ask({ op: 'input', kind: 'key', key: 'tab' })).ok]);
+    r = await m2.call('tree');
+    is('… and the ghost\'s tools wait for it to be given back', [true, GB.OWNER_HAS], [r.error, r.text]);
+    s = await c2.ask({ op: 'hide' });
+    is('hide gives it back', [true, 'headless'], [s.ok, s.mode]);
+    r = await m2.call('tabs');
+    is('… and the tools work again', false, r.error);
+    // The owner closes the shown window: here its browser is ended, as closing its last window ends it.
+    s = await c2.ask({ op: 'show', how: 'window' });
+    const v2 = (await c2.ask({ op: 'state' })).pid;
+    try { process.kill(v2, 'SIGTERM'); } catch {}
+    let st4 = {};
+    for (let i = 0; i < 100; i++) { st4 = await c2.ask({ op: 'state' }); if (!st4.running) break; await sleep(100); }
+    is('the owner closing the window gives it back: headless, and not running', [true, 'headless', false], [s.ok, st4.mode, st4.running]);
+    r = await m2.call('tabs');
+    is('… and the next call starts it again, and says it had closed', [false, true], [r.error, /had closed/.test(r.text)]);
+    const h2 = (await c2.ask({ op: 'state' })).pid;
+    c2.close(); c3.close();
+    const code2 = await m2.end();
+    is('the session\'s end leaves nothing of any of the three launches, no lock and no socket', [0, [], [], [], [], false],
+       [code2, [h1, v1, v2, h2].filter(alive), ofProfile(profile2), ofGroup(h2), singletons(profile2), there(sock2)]);
+    is('no secret reached the second session\'s answers or stderr', [], SECRETS.filter(x => m2.out().includes(x) || m2.err().includes(x)));
+    if (MAC) na('a window on Linux with no display says so', 'this is a Mac');
+    else {
+      const dir3 = ghostDir('quiet-tern', 'Quiet Tern');
+      const n3 = argvs().length;
+      const m3 = mcp(dir3, serveFile, { GHOSTFLEET_BROWSER: exe, DISPLAY: undefined, WAYLAND_DISPLAY: undefined });
+      await m3.rpc('initialize', {});
+      const c4 = control(path.join(dir3, '.browser', 'control.sock'));
+      s = await c4.ask({ op: 'show', how: 'window' });
+      is('a window on Linux with no display says so, and nothing is launched', [false, 'no-display', n3], [s.ok, s.why, argvs().length]);
+      c4.close();
+      await m3.end();
+    }
+  } finally {
+    await site.close();
+  }
+}
+
+// ── no browser here, and no server ──────────────────────────────────────────────────────────────
+{
+  if (!server.listening) await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const serveFile = path.join(tmp, 'serve.json');
+  fs.writeFileSync(serveFile, JSON.stringify({ port: server.address().port }));
+  const empty = path.join(tmp, 'empty-machine');
+  fs.mkdirSync(path.join(empty, 'home'), { recursive: true });
+  const dir = ghostDir('none-here', 'None Here');
+  const m = mcp(dir, serveFile, { GHOSTFLEET_BROWSER_ROOT: empty, HOME: path.join(empty, 'home'), GHOSTFLEET_BROWSER: undefined, PLAYWRIGHT_BROWSERS_PATH: undefined });
+  await m.rpc('initialize', {});
+  const r = await m.call('open', { url: 'http://127.0.0.1:9/login' });
+  is('no browser on the machine: open answers in words what to install, and installs nothing', [true, true, true],
+     [r.error, MAC ? /Install Google Chrome/.test(r.text) : /apt install chromium/.test(r.text), /Nothing was installed/.test(r.text)]);
+  is('… and no profile was made', false, there(path.join(dir, '.browser', 'profile')));
+  await m.end();
+
+  const dead = net.createServer();
+  await new Promise(res => dead.listen(0, '127.0.0.1', res));
+  const deadPort = dead.address().port;
+  await new Promise(res => dead.close(res));
+  const deadFile = path.join(tmp, 'serve-dead.json');
+  fs.writeFileSync(deadFile, JSON.stringify({ port: deadPort }));
+  const dir2 = ghostDir('no-server', 'No Server');
+  const m2 = mcp(dir2, deadFile);
+  await m2.rpc('initialize', {});
+  const r2 = await m2.call('open', { url: 'http://127.0.0.1:9/login' });
+  is('a server that does not answer is a no: nothing is opened, and it says so', [true, true, false],
+     [r2.error, /could not ask/.test(r2.text) && /did not answer/.test(r2.text), there(path.join(dir2, '.browser', 'profile'))]);
+  await m2.end();
+  server.close();
+}
+
+process.stdout.write(`${rows.join('\n')}\n`);
+try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+process.exit(0);

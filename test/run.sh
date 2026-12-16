@@ -39514,6 +39514,50 @@ else
   skip "Ghosts: Use the screen on a Mac" "node missing"
 fi
 
+# ── Ghosts: a browser of its own ──
+# test/helpers/ghost-browser-check.mjs: lib/ghost-browser.mjs and mcp/ghost-browser.mjs driven over
+# stdio the way a session drives them, asking a stand-in server, on a stand-in site
+# (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium. What it holds: the browser
+# is found (a system one before Playwright's, a full one before a headless shell) and named in words
+# when it is not, and nothing is installed; it runs headless over --remote-debugging-pipe and no
+# process of it listens on a TCP port; its profile is <ghost>/.browser/profile in a 0700 folder, told
+# no password manager, no autofill, no session restore; every call is asked first, with what is
+# really at the ref and its frame's own origin, and a held press sends nothing; a password, a
+# username and a code are typed and never seen, not in an answer, the tree, a picture, a check, stderr
+# or the profile left behind; a picture covers every secret field and takes the covers off again;
+# shown to the owner (through a stand-in launcher, so no window ever opens) it is the same profile,
+# still signed in, and the ghost's tools do nothing until it is given back; and the session's end
+# leaves no process of it and no Singleton* lock. Watched red, one break at a time: a debugging port
+# added (3 rows), no covers (4), covers left on (1), cookies not carried over a relaunch (2), no
+# teardown (9), a hold read as allow (4), a password's text sent to the check (2), a value in an
+# answer (4) and on stderr (3), the tree showing values (3), tools working while shown (5), the
+# page's origin for a frame's field (4), a Mac's window started without open -g (2), a filled field
+# not kept out of the saved session (1: Default/Sessions held the username and the code), the
+# socket left at the umask (1), the password manager on (3: the profile kept the password), the
+# code field unflagged (1), frames outside the live view (2), a silent server read as yes (1),
+# `since` taken as now (1), a covered button clicked anyway (1), and a closed window left as shown
+# (2). Closing the pipe ends the browser by itself, which is why no teardown turns only the
+# shown window's rows red: that one is reached over a port.
+group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
+if command -v node >/dev/null 2>&1; then
+  GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-check.mjs" "$GB" > "$GB/rows" 2> "$GB/err"
+  is "browser helper exits cleanly" "0" "$?"
+  is "browser helper: no errors" "" "$(cat "$GB/err")"
+  # With no browser here the real runs are one #SKIP row, and the rest still run.
+  gbmin=100; grep -q '^#SKIP' "$GB/rows" && gbmin=25
+  is "browser helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GB/rows")" -ge "$gbmin" ] && echo yes || echo "no: $(wc -l < "$GB/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GB/rows"
+  rm -rf "$GB"
+else
+  skip "Ghosts: a browser of its own" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
