@@ -3367,16 +3367,25 @@ async function pairReply(req, res, body, ip) {
     log(`pair: refused an answer from ${pair.label}: ${r.error}`);
     return send(res, r.code, { ok: false, text: r.error });
   }
+  // NOTHING THE PEER SENT REACHES THE RELAY'S ARGV (test/run.sh, "fleet-serve does not fork the
+  // dispatch", its terms for fleet-relay-answer). `t` is the ticket this machine wrote when its own
+  // session asked, spent above; `from` and `how` are its address and session and literals — not
+  // the pairing's label either, which the other machine chose when it paired. The peer's text is
+  // cut to the relay's excerpt and goes in on stdin.
   const t = r.t;
   const from = `${t.address}/${t.session}`;
   const text = RT.capReply(b.text) || `(no text — read it with fleet_read on ${t.address}, session ${t.session})`;
-  const how = `Full reply: fleet_read with project "${t.address}" and session "${t.session}" (it is on ${pair.label}) — to ask it something else, fleet_send there with reply_to. Relayed automatically; no need to reply to this line.`;
+  const how = `Full reply: fleet_read with project "${t.address}" and session "${t.session}" — to ask it something else, fleet_send there with reply_to. Relayed automatically; no need to reply to this line.`;
   // The asker's own fleet, as a hook on this machine would run it. The relay calls fleet-send by
   // name, as the hook does, so THIS runtime's bin goes first: a daemon's PATH need not hold it at
   // all, and any other fleet-send on it is not the code this daemon runs.
   const env = { ...process.env, TMUX: '', CLAUDE_FLEET_DIR: t.dir, CLAUDE_FLEET_SOCK: t.sock, PATH: `${BIN}:${process.env.PATH || '/usr/bin:/bin'}` };
-  const out = await new Promise((done) => execFile(REPLY_RELAY, [t.sock, t.sess, t.dir, from, 'answered', text, how],
-    { encoding: 'utf8', env, timeout: 15000 }, (e, _o, se) => done(e ? { ok: false, why: String(se || e.message).trim() || 'the relay failed' } : { ok: true })));
+  const out = await new Promise((done) => {
+    const c = execFile(REPLY_RELAY, [t.sock, t.sess, t.dir, from, 'answered', how],
+      { encoding: 'utf8', env, timeout: 15000 }, (e, _o, se) => done(e ? { ok: false, why: String(se || e.message).trim() || 'the relay failed' } : { ok: true }));
+    c.stdin.on('error', () => {});
+    c.stdin.end(text);
+  });
   auditAppend({ ts: now(), ...row, project: t.address, subject: t.session, result: out.ok ? 'delivered' : 'not delivered',
                 output: out.ok ? `${Array.from(text).length} chars to ${t.sock}/${t.sess}` : out.why.slice(0, 300) });
   if (!out.ok) {

@@ -2264,7 +2264,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
           # A runtime staged without it still gets the row, which is the half nothing else carries.
           r_how="Full reply: fleet-read -s $CLAUDE_FLEET_SOCK $SLOT 3 — to ask it something else, fleet-send -s $CLAUDE_FLEET_SOCK --reply-to me $SLOT \"…\". Relayed automatically; no need to reply to this line."
           if [ -x "${_cf_bin:-}/fleet-relay-answer" ]; then
-            "$_cf_bin/fleet-relay-answer" "$r_sock" "$r_sess" "$r_dir" "${CLAUDE_FLEET_SOCK#cf-}/$SLOT" "$r_ev" "$r_txt" "$r_how" >/dev/null 2>&1
+            "$_cf_bin/fleet-relay-answer" "$r_sock" "$r_sess" "$r_dir" "${CLAUDE_FLEET_SOCK#cf-}/$SLOT" "$r_ev" "$r_how" <<< "$r_txt" >/dev/null 2>&1
           else
             printf '%s\t%s\t%s\t%s\n' "$now" "${CLAUDE_FLEET_SOCK#cf-}/$SLOT" "$r_ev" "$r_txt" \
               >> "$r_dir/$r_sock.inbox" 2>/dev/null || true

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <text> <how-to-read-it>
+# fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <how-to-read-it>   < text
 #
 # AN ANSWER, DELIVERED TO THE SESSION THAT ASKED FOR IT (fleet-send --reply-to), when it did not
 # reach them directly. Two things, as they always were:
@@ -16,14 +16,20 @@
 # so the asker reads an answer from another machine exactly as it reads one from next door: the
 # same row, the same line, the same guards. Only <how-to-read-it> differs, because the full reply
 # lives where the answering session lives.
-#   <text> arrives already cut to the relay's excerpt (220 characters) and on one line: the
-# caller is where the answer was read, and a tab here would shift the columns of a row nothing
-# else validates. It is flattened again anyway.
+#   THE TEXT COMES ON STDIN, NEVER AS AN ARGUMENT. For an answer from the paired machine it is the
+# one thing here the other machine wrote, and fleet-serve lets a bin/ command into its process
+# table only when no request field reaches the command's argv (test/run.sh, "fleet-serve does not
+# fork the dispatch"). Everything in argv is this machine's own: the asker's address out of the
+# ticket it minted, or the hook's own session. The text arrives already cut to the relay's excerpt
+# (220 characters) and on one line, because the caller is where the answer was read and a tab here
+# would shift the columns of a row nothing else validates. It is flattened again anyway, and no
+# more than 4 KiB of it is read, so a caller that forgot the cut cannot hand a pane a novel.
 #
 # Exits 0 once the row is written; the wake is detached and never holds the caller up.
 set -uo pipefail
-[ $# -eq 7 ] || { echo "usage: fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <text> <how-to-read-it>" >&2; exit 2; }
-r_sock="$1"; r_sess="$2"; r_dir="$3"; r_from="$4"; r_ev="$5"; r_txt="$6"; r_how="$7"
+[ $# -eq 6 ] || { echo "usage: fleet-relay-answer <sock> <session> <fleet-dir> <from> <event> <how-to-read-it>   < text" >&2; exit 2; }
+r_sock="$1"; r_sess="$2"; r_dir="$3"; r_from="$4"; r_ev="$5"; r_how="$6"
+r_txt=""; [ -t 0 ] || r_txt="$(head -c 4096)"
 # Every field is checked here, not trusted: the address came out of a file or across a network.
 case "$r_sock$r_sess" in ''|*[!A-Za-z0-9._~-]*) echo "fleet-relay-answer: '$r_sock/$r_sess' is not a session address" >&2; exit 2 ;; esac
 case "$r_dir" in /*) [ -d "$r_dir" ] || { echo "fleet-relay-answer: no fleet dir '$r_dir'" >&2; exit 2; } ;;
