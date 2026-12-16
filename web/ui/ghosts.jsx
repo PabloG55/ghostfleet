@@ -1068,14 +1068,17 @@ function actWords(a, ghost = '') {
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
   if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
+  if (a.kind === 'sweep' && a.follows) return t('ghosts.hold.sweep.links');
   if (a.kind === 'sweep') return t(`ghosts.hold.sweep.${sweepAt(a.what)}`);
+  if (a.kind === 'unknown' && a.cdp) return t('ghosts.hold.cdp');
   if (a.kind === 'unknown' && a.built) return t('ghosts.hold.built');
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
 // A walk over a folder that holds the browsers' sign-ins (lib/ghost-guard.mjs reachActs sends it as
 // `~`, `~/…`, `/` or a folder above the home folder): said as the folder a person knows, never as a
 // `~`. The home folder and the whole computer need no name; any other folder is named in the small
-// line, where it tells two of them apart.
+// line, where it tells two of them apart. One that follows links (`follows`) is held wherever it is,
+// its own folder too, for where a link could lead: said so, since that folder holds nothing of theirs.
 const sweepAt = (w = '') => (w === '/' ? 'computer' : !w || w === '~' ? 'home' : w.startsWith('~/') ? 'inHome' : 'aboveHome');
 const sweepFolder = (w = '') => (w.startsWith('~/') ? w.slice(2) : w);
 function reasonWords(r, rules = [], a = null) {
@@ -1083,6 +1086,7 @@ function reasonWords(r, rules = [], a = null) {
     const x = rules.find(k => `rule:${k.id}` === r);
     return x ? t('ghosts.why.rule', { words: x.words }) : t('ghosts.why.aRule');
   }
+  if (r === 'sweep' && a?.follows) return t('ghosts.why.sweepLinks', { folder: sweepFolder(a.what) });
   if (r === 'sweep' && a && ['inHome', 'aboveHome'].includes(sweepAt(a.what))) return t('ghosts.why.sweepIn', { folder: sweepFolder(a.what) });
   return t(`ghosts.why.${r}`);
 }
@@ -1107,10 +1111,11 @@ function allowWords(x) {
 // the buttons with the reason if the server refuses it. The hold is kept by the server
 // (lib/ghosts.mjs guardCheck), so a reload, another device or the next day finds it asking.
 //   TWO, with no Always, when what it holds could reach the browsers' sign-ins (lib/ghost-guard.mjs
-// onceOnly: a walk over the folder that holds them, a path built as the command runs). One Always
-// would let every later run of the same words through; the server refuses to keep one either way.
+// onceOnly: a walk over the folder that holds them or one that follows links, a path built as the
+// command runs, a browser's debugging port). One Always would let every later run of the same words
+// through; the server refuses to keep one either way.
 const ANSWERS = ['once', 'always', 'no'];
-const ONCE_ONLY = new Set(['sweep', 'built']);
+const ONCE_ONLY = new Set(['sweep', 'built', 'cdp']);
 const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();

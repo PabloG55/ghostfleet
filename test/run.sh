@@ -40015,6 +40015,44 @@ else
   skip "Ghosts: Use a browser" "node missing"
 fi
 
+# ── Ghosts: case, links, the store's key and a browser's debugging port ──
+# test/helpers/ghost-guard-case-check.mjs: lib/ghost-guard.mjs on a throwaway HOME and ghosts home,
+# with a browsers' state root holding a cookie file and a token, and the secret store's key as a
+# file in a profile's fleet folder; asked of decide() and of the real hook. What it holds, both ways:
+# a Mac's disk folds case (and ſ, the Kelvin sign, ß, ligatures) and a Linux runner's does not, and
+# the guard measures the volume rather than the platform; where it folds, every case variant of the
+# guard's settings files, the browsers' state and the fleet commands is judged exactly as its
+# lowercase twin, through decide() off and on and the hook, and so is each of #360's review cases
+# (test/fixtures/ghost-guard-review-cases.json); the ghost's own files stay its own in any case,
+# and where the volume does not fold another case is another file. GF_GUARD_ALSO_FOLD=1 folds on
+# any volume, and no value of it turns folding off. A link to what the guard protects is refused in
+# every form, and one to the ghost's own file is not; a walk that follows links is held once with no
+# Always, in the ghost's own folder too, and plain grep -r, rg, find and cp -R stay free. security
+# naming the store's service is refused in any spelling, on and off, and another service is judged
+# as before; so is the key file, by path and by name. A loopback port with /json, /devtools or a
+# websocket, and DevToolsActivePort, are held once with no Always, on and off. The measure writes
+# nothing into a folder that has a name with a case: the hook is a new process per tool call. Watched
+# red, one break at a time: folding off (9), the volume measured as not folding (3), that and the
+# switch ignored, which is the ubuntu leg without it (10), a probe file on every measure (1), no link
+# rule (3), following walks free in the ghost's own folder (3), security not read (2), the store's
+# name not refused by word (2), no key files (3), no debugging-port hold (3), that hold not once-only
+# (3), a Mac's cp -r read as GNU's (1); and the tree before any of it, 23 of 37.
+group "Ghosts: the guard reads names in any case the volume folds, refuses links to what it protects and the store's key, and holds a browser's debugging port once"
+if command -v node >/dev/null 2>&1; then
+  GGC="$(mktemp -d "$TEST_RUNS.$$.ggc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-guard-case-check.mjs" > "$GGC/rows" 2> "$GGC/err"
+  is "guard case helper exits cleanly" "0" "$?"
+  is "guard case helper: no errors" "" "$(cat "$GGC/err")"
+  is "guard case helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GGC/rows")" -ge 36 ] && echo yes || echo "no: $(wc -l < "$GGC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GGC/rows"
+  rm -rf "$GGC"
+else
+  skip "Ghosts: case, links, the store's key and a debugging port" "node missing"
+fi
+
 # ── Ghosts: the leak test ──
 # test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
 # HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned

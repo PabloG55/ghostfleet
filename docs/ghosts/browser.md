@@ -409,7 +409,7 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     and the Grep and Glob tools given such a folder, or given none while in one. That is `/`, the
     account's home, `~/.local` and every folder down to the root. Its harm is an honest search
     reading every ghost's sessions into the conversation, which no switch makes right. A walk inside
-    the ghost's own folder is free.
+    the ghost's own folder is free, unless it follows links (below).
   - **A reading tool's `~` is the account's home**, as Claude Code reads it: Read, Grep and Glob
     expand `~` and `~/…`, so the guard does too before every check, and a Glob walks from the part
     of its pattern before the first wildcard (`~/**/x`, `/**/x`, `../../**`), whatever its path
@@ -456,6 +456,56 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     that writes a file's content out, it holds 1 of 51 live calls and 0 of 91 suite calls, the same
     as the narrow list. On a sample of 51 calls, one held call is already 1.96 in 100: a sample this
     size cannot tell a 2% rule from a 4% rule.
+  - **A name is read in every case the disk reads it.** A Mac's disk answers `.Ghost.json`,
+    `~/.LOCAL/share/GhostFleet` and `FLEET-SECRET` as `.ghost.json`, `~/.local/share/ghostfleet`
+    and `fleet-secret`, and it folds more than case: `ſ` is `s`, the Kelvin sign is `k`, `ß` is
+    `ss`, `ﬁ` is `fi` (measured on APFS). So the guard measures the volumes it judges for: the
+    account's home, the ghosts' home and the state root (`caseFolds` makes a probe file and asks for
+    it in the other case, once per device). Where one folds, every protected name and every fleet
+    command's name is compared folded (`foldCase`: NFKC, then upper, then lower), and a path that
+    exists is resolved to the case the disk stored (`realpathSync.native`). A Linux disk does not
+    fold, and there `.Ghost.json` is another file, the ghost's own. What the ghost owns is still
+    compared exactly, since folding there would widen it. `GF_GUARD_ALSO_FOLD=1` folds on any volume
+    (the suite's switch); nothing turns folding off.
+  - **A link to what the guard protects is refused** (`linkActs`): `ln`, `ln -s`, `link`, `cp -s`
+    and `cp -l`, with `-t` or without, when the target is a protected path, a secret, or a folder
+    that holds one (the state root, the guard's own files, any ghost's settings, the store's key),
+    in any case and as a pattern. A link to the ghost's own file is not refused. A target built as it
+    runs is held, once. A read through a link that is already there resolves where the link points,
+    and is judged there.
+  - **A walk that follows links is held, once, wherever it starts** (`follows`), the ghost's own
+    folder included, with Use this computer on too: `grep -R`, `-S` and `--dereference-recursive`,
+    `rg -L`, `ag -f`, `find -L` and `-follow`, `du -L`, `ls -RL`, `tree -l`, `cp -L` and
+    `--dereference`, `tar -h`, `rsync -L`, `--copy-links` and `--copy-unsafe-links`, `zip -r`
+    without `-y`, `scp -r`, and a Mac's `cp -r`, which copies a link to a folder as the folder (GNU's
+    keeps the link, and is free). One link in the folder turns any of them into a read of whatever it
+    points to. The card says "Read every file in a folder, and the files its links lead to", because
+    "A link in “…” could lead to the browsers' sign-ins". Plain `grep -r`, `rg`, `find`, `cp -R` and
+    `zip -ry` keep a link as a link, and stay free in the ghost's own folder.
+  - **The secret store's key is refused by its name.** On a Mac it is the Keychain item whose
+    service is `ghostfleet.secrets.v1` (`lib/secrets.mjs`), behind which sit the store's passwords
+    and tokens. A `security` call naming it is refused in any spelling (a path to the program, any
+    case, quoted or escaped, behind `env`, `xargs`, `sh -c` or a heredoc) with Use this computer on
+    or off, and so is one that could be about it: no service named, a service built as it runs,
+    `-i` or `-p` reading commands from its input, `dump-keychain` and `export`, and a program the
+    guard cannot read handed a keychain verb (`securityActs`, `STORE_WORDS`). `security` naming
+    another service is judged as before: a call the guard cannot read. On Linux the key is
+    `secrets.key` in a profile's fleet folder (`CLAUDE_FLEET_DIR`, `CLAUDE_CONFIG_DIR/fleet`,
+    `~/.claude*/fleet`), refused by path, by pattern and by name, and a walk over its folder is held
+    as one over the state root.
+  - **A browser's debugging port on this machine is held, once, with Use this computer on too**
+    (`cdpActs`): a command that reaches a loopback address (`localhost`, `127.x` in any spelling,
+    `[::1]`, `0.0.0.0`) on a port, with `/json`, `/devtools` or a `ws://` or `wss://` address, and
+    any read of `DevToolsActivePort`. Such a port reads and works every tab of that browser, signed
+    in, and asks for nothing; a Mac's shown window has one (§5). The card says "Use a browser's
+    debugging port", because "That port can read and work every tab of that browser, signed in",
+    and offers Allow once or Don't. The fleet's own port stays refused to every client the guard
+    reads.
+  - **Where these stop.** An interpreter that builds the service's name or a path from pieces
+    (`python3 -c`, `node -e`) is a call the guard cannot read: held with Use this computer off, run
+    with it on. So is a path that starts with a variable the guard does not know, when the rest does
+    not spell the state folder's name (`$X/ghostfleet/brow*/…`). Finding a port (`lsof`, `ps`) is not
+    held; using one is.
 
 ## 6. Sign-ins
 

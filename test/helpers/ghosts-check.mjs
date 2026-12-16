@@ -1911,9 +1911,14 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // A hold that could reach the browsers' sign-ins (lib/ghost-guard.mjs onceOnly) is Allow once or
       // Don't, never Always: one tap would let every later run of the same words through. Its card says
       // the folder as a person would, never as a `~`; each answer on one line, the two of one height and
-      // inside their box, at 360 and 390.
-      const cards = [];
-      for (const command of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"']) {
+      // inside their box, at 360 and 390. So is a browser's debugging port, and a walk that follows
+      // links, held in the ghost's own folder for where a link could lead (lib/ghost-guard.mjs cdpActs,
+      // walkAct): their own words, which the walk's would have been false for ("holds the sign-ins").
+      // Watched red with 'cdp' out of the card's ONCE_ONLY (three answers), and with no line of
+      // their own (the walk said its folder "holds the browsers' sign-ins"); and with 'cdp' out of
+      // lib/ghost-guard.mjs onceOnly, the server took the port's Always ([409, 409, 200, 409]).
+      const cards = [], always = [];
+      for (const [i, command] of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'curl -s http://127.0.0.1:9222/json/list', 'grep -R notes .'].entries()) {
         // The newest card is the last one in the chat; an older one still open would come first.
         const rows = () => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-answers').length);
         const n = (meta(SH)?.holds || []).length, r0 = await rows();
@@ -1930,6 +1935,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
         for (const w of [360, 390]) {
           await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: true });
           await sleep(400);
+          await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1)?.closest('.msg')?.scrollIntoView({ block: 'center' }));
+          await shot(`hold-once-${i}-${w}`);
           fit.push(await browser.evaluate(() => {
             const row = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1), b = [...row.querySelectorAll('button')], box = row.closest('.bubble').getBoundingClientRect();
             const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
@@ -1939,6 +1946,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
           }));
         }
         await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        // An Always asked of the server anyway (an old card, a hand-made call) is refused, and the hold waits on.
+        always.push((await api('POST', '/api/ghosts/hold-answer', { slug: SH, id, answer: 'always' })).status);
         await api('POST', '/api/ghosts/hold-answer', { slug: SH, id, answer: 'no' });
         await until(async () => (await rows()) === r0, 8000);
         cards.push([held, ...card, fit]);
@@ -1948,6 +1957,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          ['held', ['Read every file in your home folder'], ['It would read the browsers\' sign-ins too'], ['Allow once', 'Don\'t'], two], cards[0]);
       is('…and so is a path built as the command runs', ['held', ['Read, copy or send a file it names only when the command runs'],
          ['That file could be one of the browsers\' sign-ins'], ['Allow once', 'Don\'t'], two], cards[1]);
+      is('…and a browser\'s debugging port on this machine', ['held', ['Use a browser\'s debugging port'],
+         ['That port can read and work every tab of that browser, signed in'], ['Allow once', 'Don\'t'], two], cards[2]);
+      is('…and a walk that follows links, in the ghost\'s own folder: for where a link could lead, not for a folder it says holds them',
+         ['held', ['Read every file in a folder, and the files its links lead to'], [`A link in “${path.join(GH, SH)}” could lead to the browsers' sign-ins`],
+          ['Allow once', 'Don\'t'], two], cards[3]);
+      is('…and the server refuses an Always for each of the four, as asked of it by hand', [409, 409, 409, 409], always);
     }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
