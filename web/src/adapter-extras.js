@@ -53,8 +53,9 @@ export const adapterExtras = {
   automationsSeen: api.automationsSeen,
   // Ghosts (web/ui/ghosts.jsx). Making or removing one starts or stops a session on this machine, as
   // does the last answer of a ghost's introduction (setup, step role), and turning on Use this
-  // computer hands a ghost the whole account, and Use the screen the mouse and keyboard
-  // (lib/ghosts.mjs needsPasskey),
+  // computer hands a ghost the whole account, Use the screen the mouse and keyboard
+  // (lib/ghosts.mjs needsPasskey), Use a browser a browser that signs in with the owner's sign-ins,
+  // and reading a Mac's Messages every code texted to it (docs/ghosts/browser.md §9),
   // so those ask for the passkey first, inside the tap, before anything is awaited.
   uiMode: api.getUiMode,
   setUiMode: api.setUiMode,
@@ -66,7 +67,7 @@ export const adapterExtras = {
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
-    const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen') && body?.on === true);
+    const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen' || verb === 'browser' || verb === 'sms-mac') && body?.on === true);
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
   },
 };
