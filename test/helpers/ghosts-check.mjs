@@ -19,7 +19,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { request } from './serve-client.mjs';
+import { request, Authenticator } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -181,6 +181,18 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   if (!await until(() => request(base, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000)) throw new Error('scratch server never answered');
   const H = { host: `localhost:${port}`, origin };
   const api = (method, route, body) => request(base, method, route, { headers: H, body });
+  // The owner at this machine, with a passkey enrolled for its localhost: turning Use this computer
+  // on takes one touched now, local trust or not (lib/ghosts.mjs PASSKEY_ON). Enrolled when first
+  // needed, so every row before it sees the server with no client.
+  let ownerKey = null;
+  const withPasskey = async (method, route, body) => {
+    if (!ownerKey) {
+      const code = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'mac'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+      ownerKey = new Authenticator({ rpId: 'localhost', origin, host: `localhost:${port}` });
+      await ownerKey.enroll(base, code);
+    }
+    return request(base, method, route, { headers: { ...H, 'x-fleet-assertion': JSON.stringify(await ownerKey.fresh(base, 'open')) }, body });
+  };
 
   // ── nothing chosen yet ───────────────────────────────────────────────────────────────────
   const m0 = (await api('GET', '/api/ui-mode')).json || {};
@@ -798,9 +810,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await switchesTo(['message', 'money']);
     const was = meta(AM).guard.switches;
     const c0 = rowsOf('ghost_computer').length, r0 = rowsOf('ghost_computer_ran').length;
-    const on = await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
+    const on = await withPasskey('POST', '/api/ghosts/computer', { slug: AM, on: true });
     const onRow = rowsOf('ghost_computer').slice(c0).at(-1) || {};
-    is('the owner turns it on: kept beside the ghosts with when, not in .ghost.json, listed, and audited with who and when',
+    is('the owner turns it on, with a passkey touched now: kept beside the ghosts with when, not in .ghost.json, listed, and audited with who and when',
        [200, true, true, true, false, ['ran', 'Use this computer: on', AM, true, true], was],
        [on.status, await listed(AM), Number(json(COMP)?.[AM]?.at) > 0, json(COMP)?.[AM]?.created === meta(AM).created, 'computer' in (meta(AM).guard || {}),
         [onRow.result, onRow.output, onRow.subject, typeof onRow.client === 'string' && onRow.client.length > 0, Number.isFinite(Date.parse(onRow.ts)) || Number(onRow.ts) > 0],
@@ -928,7 +940,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const words = async (c) => { call(AM, ...c); const h = openHolds(AM).at(-1); const w = h ? M.holdPlain(h, []) : null; await sayNo(AM); return w; };
     await switchesTo([]);
     const off = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN) };
-    await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
+    await withPasskey('POST', '/api/ghosts/computer', { slug: AM, on: true });
     const on = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN), card: await words(HELD[0]),
       data: await each(DATA), docs: await each(DOCS), still: await each(STILL) };
     await api('POST', '/api/ghosts/computer', { slug: AM, on: false });
@@ -1998,6 +2010,26 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine. It is not asked first.', true,
           ['Cancel', 'Turn on'], false, p0.tops, false],
          [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
+      // THIS BROWSER HAS NO PASSKEY YET, and local trust never stands in for one here (lib/ghosts.mjs
+      // PASSKEY_ON, web/src/adapter-extras.js switchPasskey): Turn on says so, and where it can be
+      // done, and the switch stays off.
+      const NONE = 'Turning this on takes your passkey, and this browser has none. Turn it on from your phone.';
+      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
+      await until(() => browser.evaluate((w) => (document.querySelector('.toasts')?.textContent || '').includes(w), NONE), 8000);
+      await until(async () => !(await sheet()) && (await pane()).on === false, 5000);
+      is('...with no passkey in this browser, Turn on says so and where to turn it on instead; the switch stays off, and so does the ghost',
+         [true, false, false], [await browser.evaluate((w) => (document.querySelector('.toasts')?.textContent || '').includes(w), NONE), (await pane()).on, await listedOn()]);
+      // A passkey for this browser at localhost: a virtual authenticator answers navigator.credentials,
+      // and the page's own web/passkey.js enrols it with the code `fleet-serve enroll` prints.
+      await browser.call('WebAuthn.enable', { enableUI: false });
+      await browser.call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+      const deskCode = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'desk'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+        .match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+      const deskKey = await browser.evaluate(async (c) => { const pk = await import('/passkey.js'); try { await pk.register(c); return pk.registered(); } catch (e) { return String(e?.message || e); } }, deskCode);
+      is('...a passkey enrolled in this browser at localhost, through the page\'s own passkey.js', true, deskKey);
+      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
+      await until(async () => !!(await sheet()), 5000);
       await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
       await until(async () => !(await sheet()) && (await pane()).on === true, 8000);
       await until(async () => (await head()).badge !== null, 10000);
@@ -2798,7 +2830,9 @@ try {
   delete process.env.CLAUDE_FLEET_GHOSTS_MAX;
   const starts = [];
   let passkey = null;
-  const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey };
+  // The switches take `passkey`, a passkey touched now that local trust never stands in for; here
+  // the same one this row hands out or withholds.
+  const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey, passkey: () => passkey };
   const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps });
   const st = (slug) => G.list().find(a => a.slug === slug) || {};
   const o1 = await say({}), o2 = await say({});

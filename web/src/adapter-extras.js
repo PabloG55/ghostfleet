@@ -3,6 +3,7 @@
 // deliberately use its dedicated, unrecorded path instead of verb().
 import * as api from '../api.js';
 import * as passkey from '../passkey.js';
+import { t } from '../ui/i18n.js';
 import { ACTIONS, EVENTS, STATES, needsPasskey } from '../../lib/automations-model.mjs';
 async function assertion(purpose) {
   if (api.localTrusted()) return null;
@@ -11,6 +12,17 @@ async function assertion(purpose) {
     throw new Error('Register a passkey before continuing');
   }
   return passkey.fresh(purpose);
+}
+// The owner's switches that hand a ghost more than a session: Use this computer, Use the screen,
+// Use a browser and this Mac's Messages, each turned ON. The server takes a passkey touched for it
+// now and never local trust (lib/ghosts.mjs PASSKEY_ON), so this asks this browser's passkey at
+// the desk too (adapter.js passkeyFor's shape). With none here, it says where it can be done rather
+// than sending a call the server can only refuse.
+const SWITCHES = new Set(['computer', 'screen', 'browser', 'sms-mac']);
+function switchPasskey(purpose) {
+  if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
+  if (passkey.bypassAllowed()) return Promise.resolve(null);
+  return Promise.reject(new Error(api.localTrusted() ? t('ghosts.switchNoPasskey') : t('lock.noPasskey', { why: passkey.unavailableReason() || t('lock.enrolHint') })));
 }
 const toPhone = value => JSON.parse(JSON.stringify(value).replace(/\{proyecto\}/g, '{project}').replace(/\{sesion\}/g, '{session}').replace(/\{fecha\}/g, '{date}').replace(/\{hora\}/g, '{time}'));
 const toShared = value => JSON.parse(JSON.stringify(value).replace(/\{project\}/g, '{proyecto}').replace(/\{session\}/g, '{sesion}').replace(/\{date\}/g, '{fecha}').replace(/\{time\}/g, '{hora}'));
@@ -67,7 +79,8 @@ export const adapterExtras = {
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
-    const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role') || ((verb === 'computer' || verb === 'screen' || verb === 'browser' || verb === 'sms-mac') && body?.on === true);
+    if (SWITCHES.has(verb) && body?.on === true) return api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
+    const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role');
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
   },
 };

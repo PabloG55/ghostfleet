@@ -1429,6 +1429,7 @@ export default {
   "ghosts.browser.title": "Let {name} use a browser?",
   "ghosts.browser.body": "{name} gets a browser of its own. It is not yours: none of your tabs, passwords or sign-ins are in it, and it never shows on your screen unless you show it.",
   "ghosts.browser.holds": "It asks you first before it submits a form, sends a message, pays or deletes anything. It signs in only with the sign-ins you keep here.",
+  "ghosts.switchNoPasskey": "Turning this on takes your passkey, and this browser has none. Turn it on from your phone.",
   "ghosts.browser.kept": "Turning it on asks for your passkey. If it is running, it restarts on the same chat to get the browser, once it is free. Turn it off here at any time.",
   "ghosts.browser.yes": "Turn on",
   "ghosts.browser.onDone": "{name} can use a browser when it next starts",

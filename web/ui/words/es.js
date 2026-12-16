@@ -1426,6 +1426,7 @@ export default {
   "ghosts.browser.title": "¿Dejar que {name} use un navegador?",
   "ghosts.browser.body": "{name} tendrá un navegador propio. No es el tuyo: no tiene tus pestañas, contraseñas ni sesiones, y nunca aparece en tu pantalla a menos que tú lo muestres.",
   "ghosts.browser.holds": "Te pregunta antes de enviar un formulario, mandar un mensaje, pagar o borrar algo. Solo inicia sesión con los inicios de sesión que guardas aquí.",
+  "ghosts.switchNoPasskey": "Para activarlo se pide tu passkey, y este navegador no tiene ninguna. Actívalo desde tu teléfono.",
   "ghosts.browser.kept": "Para activarlo se pide tu passkey. Si está en marcha, se reinicia en el mismo chat para tener el navegador, cuando quede libre. Puedes desactivarlo aquí cuando quieras.",
   "ghosts.browser.yes": "Activar",
   "ghosts.browser.onDone": "{name} podrá usar un navegador cuando vuelva a iniciar",

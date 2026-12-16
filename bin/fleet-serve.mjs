@@ -5662,6 +5662,9 @@ function ghostDeps(req, c, ip, caller) {
     },
     grid: (t) => gridJson(t),
     assertion: pair ? () => ({ purpose: 'pair' }) : () => headerAssertion(req, c),
+    // The owner's switches (lib/ghosts.mjs PASSKEY_ON): a passkey touched now, which local trust
+    // never answers. A paired machine has none to give here (they stay home, GHOST_SETTING).
+    passkey: pair ? () => null : () => freshPasskey(req, c),
     audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,
       ...(caller ? { by: `${caller.sock}/${caller.slot}` } : {}),
       ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf } : req.localTrust ? { confirmed: 'local' } : {}),
