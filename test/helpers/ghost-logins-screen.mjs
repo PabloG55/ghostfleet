@@ -8,7 +8,10 @@
 //   - a password typed into a sign-in is read by Save and nowhere else: after the save the box is
 //     empty, and the value is in no storage, no fixture call log, no toast and nowhere on the page;
 //   - a key for the iPhone is shown once: in its sheet, and gone with the sheet;
-//   - the ghost's ask for its browser is two answers in the owner's language, with no box.
+//   - the ghost's ask for its browser is two answers in the owner's language, with no box;
+//   - however deep the sheets go, the page is dimmed as two sheets dim it and each sheet under the
+//     top one is dimmed once (ui.css, the modal), so five deep is not a black hole;
+//   - every hint in the sign-in sheet fits its box at a phone's width, in en and in es.
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots, if anywhere (each taken dark and light).
 import fs from 'node:fs';
@@ -135,6 +138,25 @@ try {
       page: document.body.innerHTML.includes(x) || [...document.querySelectorAll('input, textarea')].some(i => i.value.includes(x)) };
   }, v);
   const NOWHERE = { storage: false, log: false, toast: false, page: false };
+  // How much of the page, and of each open sheet, still shows through what is drawn over it, in
+  // percent: every scrim's own dark and every sheet's own dimming, multiplied the way they paint.
+  const dimming = () => ev(() => {
+    const dark = (el) => { const p = (getComputedStyle(el).backgroundColor.match(/\(([^)]+)\)/)?.[1] || '0,0,0,0').split(',').map(Number); return p.length === 4 ? p[3] : 1; };
+    const lit = (el) => +(getComputedStyle(el).filter.match(/brightness\(([\d.]+)\)/)?.[1] ?? 1);
+    const scrims = [...document.querySelectorAll('.scrim')];
+    const through = (from) => scrims.slice(from).reduce((t, s) => t * (1 - dark(s)), 1);
+    return { depth: scrims.length, nested: scrims.every((s, i) => !i || s.parentElement === scrims[i - 1]),
+      page: Math.round(through(0) * 100), sheets: scrims.map((s, i) => Math.round(lit(s.querySelector(':scope > .modal')) * through(i + 1) * 100)) };
+  });
+  // The hints of the top sheet's fields that do not fit their box: an input does not wrap, so a
+  // longer hint is cut off mid-word, at a phone's width before any other.
+  const cutHints = () => ev(() => [...[...document.querySelectorAll('.modal[role=dialog]')].at(-1).querySelectorAll('input[placeholder]')].filter(i => i.placeholder && i.getClientRects().length).filter(i => {
+    const cs = getComputedStyle(i), c = document.createElement('canvas').getContext('2d');
+    c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return c.measureText(i.placeholder).width > i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  }).map(i => `${i.id}: ${i.placeholder}`));
+  const cut = { en: new Set(), es: new Set() };
+  const hints = async (l) => { for (const h of await cutHints()) cut[l].add(h); };
   const editGuard = async (slug) => {
     await until((s) => !!document.querySelector('.btn.ghost-edit'), 60, slug);
     await click('.btn.ghost-edit');
@@ -189,18 +211,21 @@ try {
      [list?.n, await ev(() => [...document.querySelectorAll('.ghost-signin-label')].map(e => e.textContent)),
       await ev(() => [...document.querySelectorAll('.ghost-code-tag')].map(e => e.textContent))]);
   await shot('signins-filled');
+  const dim2 = await dimming();
   await click('.ghost-signin-row', null);
   const edit = await reached(fill(en['ghosts.signin.editTitle'], { label: 'Customer portal' }), 3);
   is('a row opens its own sheet over the list, its password saved and never shown', [3, 'saved', ''],
      [edit?.n, await ev(() => document.querySelector('.ghost-secret[data-part=password] .ghost-secret-cell')?.dataset.state),
       await ev(() => document.getElementById('gs-password-value')?.value)]);
   await shot('signin-edit');
+  const dim3 = await dimming();
   await click('.modal > header .x');
   await sleep(200);
 
   // Add: the site checked as typed, the error in its line, nothing under it moving.
   await click('.modal footer .btn', en['ghosts.signins.add']);
   await reached(en['ghosts.signin.addTitle'], 3);
+  await hints('en');
   const labelTop = await topOf('#gs-label');
   await type('#gs-site', 'https://portal example.com');
   await sleep(120);
@@ -213,6 +238,7 @@ try {
   await type('#gs-password-value', PASSWORD);
   await click('.ghost-code-pick button', en['ghosts.code.totp']);
   await until(() => !!document.getElementById('gs-seed-value'));
+  await hints('en');
   await scrollTo('.ghost-code'); await shot('add-authenticator');
   await type('#gs-seed-value', 'not a seed');
   await click('.modal footer .btn', en['common.save']);
@@ -256,6 +282,7 @@ try {
   is('a code by email asks for the mailbox, port 993, its password as a secret, and the sender, with the pattern under Advanced',
      ['993', true, true, false], [await ev(() => document.getElementById('gs-imap-port').value), await ev(() => !!document.getElementById('gs-imap-value')),
        await ev(() => !!document.getElementById('gs-from')), await ev(() => !!document.getElementById('gs-pattern'))]);
+  await hints('en');
   await scrollTo('.ghost-code'); await shot('add-email');
   await click('.ghost-advanced-open .btn');
   await reached(en['ghosts.signin.advancedTitle'], 4);
@@ -281,6 +308,9 @@ try {
      [/^gfsms_[A-Za-z0-9_-]{20,}$/.test(token), await ev(() => document.querySelector('[data-value=address] .ghost-sms-code')?.textContent),
       await ev(() => document.querySelectorAll('.ghost-sms-steps li').length)]);
   await shot('sms-token');
+  is('a sheet over a sheet dims the page once as two do, and each sheet under the top one once, 2, 3 and 5 deep',
+     [{ depth: 2, nested: true, page: 16, sheets: [40, 100] }, { depth: 3, nested: true, page: 16, sheets: [40, 40, 100] }, { depth: 5, nested: true, page: 16, sheets: [40, 40, 40, 40, 100] }],
+     [dim2, dim3, await dimming()]);
   is('...while it is open, the key is in no storage, no fixture call log and no toast', { storage: false, log: false, toast: false, page: true }, await nowhere(token));
   await click('.modal footer .btn', en['ghosts.sms.tokenDone']);
   await until(() => !document.querySelector('.ghost-sms-token'));
@@ -364,8 +394,14 @@ try {
   const esTags = await ev(() => [...document.querySelectorAll('.ghost-code-tag')].map(e => e.textContent));
   await click('.modal footer .btn', es['ghosts.signins.add']);
   await until(() => !!document.getElementById('gs-site'));
+  await hints('es');
+  await shot('add-es');
+  await click('.ghost-code-pick button', es['ghosts.code.totp']);
+  await until(() => !!document.getElementById('gs-seed-value'));
+  await hints('es');
   await click('.ghost-code-pick button', es['ghosts.code.email']);
   await until(() => !!document.getElementById('gs-imap-host'));
+  await hints('es');
   await scrollTo('.ghost-code'); await shot('add-email-es');
   await click('.ghost-code-pick button', es['ghosts.code.sms']);
   await until(() => !!document.querySelector('.ghost-sms-open .btn'));
@@ -378,6 +414,8 @@ try {
   const stray = await ev(() => (document.body.innerText.match(/\b(ghosts|connect|common|secrets)\.[a-zA-Z.]+/g) || []));
   is('es: the switch, the tags and every sheet read in Spanish, with no key showing',
      [es['ghosts.browser'], [es['ghosts.code.totp'], es['ghosts.code.email'], es['ghosts.code.sms'], es['ghosts.code.none']], []], [esRow, esTags, stray]);
+
+  is('every hint in the sign-in sheet fits its box at a phone\'s width, in en and in es', [[], []], [[...cut.en], [...cut.es]]);
 
   is(`every one of the ${titles.length} sheets reached opened as a sheet, over the one it came from`, [], titles.filter(([, ok]) => !ok).map(([t]) => t));
 } catch (e) { console.error(e.stack); process.exitCode = 1; }

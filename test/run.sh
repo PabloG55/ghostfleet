@@ -40045,14 +40045,18 @@ rm -rf "$GM"
 # keys and every word the sheets use is in both; a password and an authenticator key typed into a
 # sign-in are read by Save alone, after which the boxes are empty and neither value is in storage,
 # the fixture's call log, a toast or the page; a key for the iPhone is in its sheet once and nowhere
-# after; the ghost's ask for its browser is two answers in the owner's language and no box.
+# after; the ghost's ask for its browser is two answers in the owner's language and no box; a sheet
+# over a sheet over a sheet leaves the page as dimmed as two do, not darker with each; and every hint
+# in a sign-in sheet fits its box at a phone's width, in both languages.
 #   Watched red, one break at a time, each on a client the preamble rebuilt: the boxes' clear after
 # a save, and a replaced box's return to Saved (both on a sign-in saved twice from one sheet, the
 # case no remount covers); the key for the iPhone put in its toast; the switch turning on at once
 # instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
 # reason appended under the field instead of said in its line; the values written into the
-# fixture's call log; the off words stacked under the window row instead of in its place; and one
-# es key deleted. Each turned the row that guards it red.
+# fixture's call log; the off words stacked under the window row instead of in its place; one es
+# key deleted; every scrim drawing its own dark again (the page 1% at five deep, which reads as
+# black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
+# the row that guards it red.
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
