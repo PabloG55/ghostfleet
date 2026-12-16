@@ -224,9 +224,41 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
   - `browser {slug, on}`
   - `browser-check` (the tool's)
   - `browser-secret` (the tool's)
+  - `browser-signins` (the tool's: `{ dir, by }` → `{ signins: [{ id, label, origin, code }] }`,
+    where `code` is `none|totp|email|sms`; no username and no ref)
   - `browser-show {slug, how?}` / `browser-hide {slug}` (the owner's)
   - `signins {slug}` (the owner's list, without values)
   - `signin-save {slug, signin, values?}` (the owner's; `values` go straight into the store)
   - `signin-remove {slug, id}`
   - `sms-token` / `sms-token-revoke`
   - `sources` / `source-save`
+
+## 9. What the screens call
+
+Each verb below is `fleet.ghostVerb(verb, body)` → `POST /api/ghosts/<verb>`, and each is the
+owner's.
+
+- **The roster** (`GET /api/ghosts`):
+  - It carries `browser_here: 'ok'|'none'` and `browser_install` (the words for what to install).
+  - Each ghost carries `guard.usesBrowser` and `browser: { mode: 'off'|'stopped'|'headless'|'visible'|'view' }`.
+- **The switch and the window:**
+  - `browser {slug, on}` → `{ on, restart }`
+  - `browser-show {slug, how: 'window'|'view'}` → `{ mode }`
+  - `browser-hide {slug}` → `{ mode }`
+- **Sign-ins:**
+  - `signins {slug}` → `{ signins: [{ id, label, origin, username, password: { source, item, set },
+    otp: { method, …, seed?: { source, item, set }, imap?: { host, port, user, password: { source, item, set } } } }],
+    sources: [{ id, label, ready }] }`. A ref of the ghostfleet store is `item` (its name) with
+    `set: true|false`, and its value is never returned.
+  - `signin-save {slug, signin, values?: { password?, seed?, imap_password? }}` → `{ signin }`. A
+    value goes straight into the store under a name the server makes, and the record keeps the ref.
+  - `signin-remove {slug, id}`
+- **Secret sources:**
+  - `sources` → `{ sources: [{ id, label, ready, command, secrets: { <field>: { name, set } } }] }`
+  - `source-save {id, command, values?}`
+- **SMS:**
+  - `sms` → `{ tokens: [{ id, at, last }], mac: { here: bool, on: bool, fda: bool }, url }`
+  - `sms-token` → `{ id, token, url }`. The token is shown once and is never readable again.
+  - `sms-token-revoke {id}`
+  - `sms-mac {on}`
+  - The tokens are also rows in Settings → Connected apps, each with a Revoke.
