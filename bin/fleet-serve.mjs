@@ -5630,7 +5630,7 @@ const GHOST_SETTING = {
   // records, the password managers that keep them, and the fill its browser asks for.
   signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins',
   sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
-  'browser-signins': 'a ghost\'s sign-ins', 'browser-secret': 'what a ghost\'s browser signs in with',
+  'browser-signins': 'a ghost\'s sign-ins', 'browser-fill': 'what a ghost\'s browser signs in with',
   // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
   sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
   'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',

@@ -31,6 +31,9 @@
 //   node ghost-browser-leak.mjs <short dir> [--shots DIR]
 //
 // The short dir is the suite's own: a unix socket's path has a length limit (104 bytes on a Mac).
+// The run's HOME is right in it (<short dir>/h), spelled as given: the ghost's browser listens on a
+// control socket under that home, the home plus 63 bytes, and the server fills through it. The rest
+// of the run is in a folder beside it, and the run's own folder is the short dir, both together.
 // --shots keeps run.txt (every MCP call and its answer, in order) and the `look` pictures in DIR;
 // without it they go in the run folder and leave with it. GB_LEAK_SOURCE runs another tree's code
 // against these rows (how each was watched go red). Prints one row per line, name \x1f want \x1f got.
@@ -125,7 +128,8 @@ const filesOf = (list, base) => list.filter(f => { try { return fs.statSync(f).i
   .map(f => ({ where: path.relative(base, f) || path.basename(f), buf: fs.readFileSync(f) }));
 
 // ── THE THROWAWAY MACHINE, in this process too ──────────────────────────────────────────────────
-const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+const OWN = under === os.tmpdir() ? tmp : fs.realpathSync(under);
+const HOME = path.join(under === os.tmpdir() ? tmp : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
 const FLEET = path.join(HOME, '.claude/fleet'), TG = path.join(CFG, 'telegram');
 const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json'), SENT = path.join(tmp, 'sent');
 const PUSHED = path.join(tmp, 'push.jsonl'), PUSHSUB = path.join(tmp, 'push-sub.json');
@@ -155,7 +159,7 @@ const found = GB.findBrowser({ env: ORIG_ENV, home: ORIG_HOME });
 // Where every store this run touches resolves to, as the libs themselves say: inside the run
 // folder, or nothing starts.
 const canon = (p) => { let a = path.resolve(p); while (!fs.existsSync(a)) a = path.dirname(a); return path.resolve(fs.realpathSync(a), path.relative(a, path.resolve(p))); };
-const inside = (p) => { const c = canon(p); return c === tmp || c.startsWith(tmp + path.sep); };
+const inside = (p) => { const c = canon(p); return c === OWN || c.startsWith(OWN + path.sep); };
 const STORES = [['the home folder', os.homedir()], ['the work profile (lib/secrets.mjs)', SEC.workProfile()],
   ['the work profile\'s opt-in', path.join(os.homedir(), '.config/ghostfleet', SEC.PROFILES_FILE)], ['the secret store', FLEET],
   ['the SMS doors and connected apps (lib/connect-auth.mjs)', CONN.connectDir()], ['Messages (lib/otp-sms.mjs)', SMSL.messagesDb()],
@@ -165,7 +169,7 @@ const STORES = [['the home folder', os.homedir()], ['the work profile (lib/secre
   ['the browsers\' state root (lib/ghost-state.mjs)', GST.stateRoot()], ['tmux', process.env.TMUX_TMPDIR]];
 const outside = STORES.filter(([, p]) => !p || !inside(p)).map(([l]) => l);
 is(`every store this run touches is inside its own folder, as the libs in this process resolve them (${STORES.length})`, [], outside);
-if (outside.length) { console.log(rows.join('\n')); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(0); }
+if (outside.length) { console.log(rows.join('\n')); fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); process.exit(0); }
 const env = { ...process.env };
 
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -409,7 +413,7 @@ try {
 }
 
 // With no browser there is nothing of the fill's to search: the rows so far, and the skip.
-if (noBrowser) { if (!process.env.KEEP_LEAK_CHECK) fs.rmSync(tmp, { recursive: true, force: true }); console.log(rows.join('\n')); process.exit(0); }
+if (noBrowser) { if (!process.env.KEEP_LEAK_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); } console.log(rows.join('\n')); process.exit(0); }
 
 // ── THE SEARCH ──────────────────────────────────────────────────────────────────────────────────
 // First, that it can find: each value written in each way a sink could hold it, inside other
@@ -440,7 +444,7 @@ const SINKS = [
   ['the browser\'s profile (PROFILE_DIR)', filesOf(walk(GB.PROFILE_DIR(heronDir)), GB.PROFILE_DIR(heronDir))],
   ['the ghost\'s whole folder', filesOf(walk(heronDir), heronDir)],
   ['this run\'s own outputs (run.txt and the pictures)', filesOf(walk(SHOTS), SHOTS)],
-  ['everything else in the run folder (its HOME, the stores, the tree the server ran from)', filesOf(walk(tmp), tmp)],
+  ['everything else in the run folder (its HOME, the stores, the tree the server ran from)', filesOf(walk(OWN), OWN)],
 ];
 const counts = [];
 for (const [sink, parts, count, unit] of SINKS) {
@@ -458,6 +462,6 @@ const said = hitsIn(Buffer.from(`${summary}\n${rows.join('\n')}`));
 is('no byte of a value in the rows and counts this helper prints', 0, said.length);
 if (!said.length) fs.writeFileSync(path.join(SHOTS, 'search.txt'), `${summary}\n`);
 const out = said.length ? rows.map(r => { const [n, w] = r.split('\x1f'); return [n, w, JSON.stringify('(withheld: it would carry a value)')].join('\x1f'); }) : rows;
-if (!process.env.KEEP_LEAK_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+if (!process.env.KEEP_LEAK_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
 console.log(out.join('\n'));
 process.exit(0);

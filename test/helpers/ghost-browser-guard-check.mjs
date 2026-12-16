@@ -19,6 +19,7 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import { start as portal } from './stub-portal.mjs';
+import { stubControl } from './stub-control.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = process.env.GB_GUARD_SOURCE || root;
@@ -166,7 +167,7 @@ function control(state) {
   return { ops, refused, relaunch, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
 }
 
-let site = null, gbx = null, ctl = null;
+let site = null, gbx = null, ctl = null, sctl = null, ectl = null, esite = null;
 try {
   if (PART === 'guard') {
     // Use a browser: on for the heron, as the owner's route writes it, and off for the otter.
@@ -406,33 +407,65 @@ try {
     is('…and holds another port of this machine for the owner', 'hold', otherOpen.json?.verdict);
     await settle();
 
-    // THE SIGN-IN SUBMIT: let through once the server has given its browser that sign-in's password.
-    // Before any Always: an Always for submit on that site would let it through on its own.
+    // THE SIGN-IN SUBMIT: let through once the server has filled that sign-in's password into its
+    // browser, for a press in the FORM it went into (docs/ghosts/browser.md §3). Before any Always:
+    // an Always for submit on that site would let it through on its own.
     const opted = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
     const s1 = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: O, username: 'heron@example.com' }, values: { password: PW } });
     const S1 = s1.json?.signin?.id;
     is('a sign-in to try it with is saved', [0, 200, true], [opted.status, s1.status, typeof S1 === 'string']);
-    const signIn = (origin = O, action = `${O}/login`, more = {}) => check(click(btn('Sign in', { submits: true, form: postForm(action) }), { url: `${origin}/login`, origin, signin: S1, filled: true, ...more }));
+    // The heron's browser, stood in for (test/helpers/stub-control.mjs): the server fills through its
+    // control socket, and it answers the form the value went into, as the engine does: a key for the
+    // form and what it holds. A press carries the same of the form it is in (`signinForm`).
+    sctl = stubControl(ST, ST.stateDir(HERON, HERON_AT));
+    await sctl.up;
+    const formOf = (more = {}) => ({ key: crypto.randomBytes(16).toString('hex'), passwords: 1, newPassword: false, typedPassword: false, ...more });
+    const LOGIN = formOf(), CODE = formOf({ passwords: 0 });
+    const give = (signin, what, form = what === 'code' ? CODE : LOGIN) => {
+      sctl.form = form;
+      return post('browser-fill', { dir: heronDir, by: by(HERON), signin, what, origin: O, ticket: sctl.ticket(signin, what, O),
+        target: what === 'code' ? field('Code', { otp: true }) : field('Password', { type: 'password', password: true }) });
+    };
+    const signIn = (origin = O, action = `${O}/login`, more = {}) =>
+      check(click(btn('Sign in', { submits: true, form: postForm(action) }), { url: `${origin}/login`, origin, signin: S1, filled: true, signinForm: LOGIN, ...more }));
     const before = await signIn();
-    const pwd = await post('browser-secret', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: O });
+    const pwd = await give(S1, 'password');
     const after = await signIn();
+    await give(S1, 'password');
     const away = await signIn(O, `${ELSE}/login`);
-    const other2 = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: 'not-one', filled: true }));
-    is('a sign-in\'s submit: held until the server gave that password, then let through as a sign-in', ['hold', 200, 'allow', 'signin'],
+    const other2 = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: 'not-one', filled: true, signinForm: LOGIN }));
+    is('a sign-in\'s submit: held until the server filled that password, then let through as a sign-in', ['hold', 200, 'allow', 'signin'],
        [before.json?.verdict, pwd.status, after.json?.verdict, after.json?.by]);
     is('…but not when its form posts to another site, nor for a sign-in that is not one', ['hold', 'hold'], [away.json?.verdict, other2.json?.verdict]);
     await settle();
-    const pwEnter = await check(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, signin: S1, filled: true }));
+    const pwEnter = await check(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, signin: S1, filled: true, signinForm: LOGIN }));
     is('…and Enter in the password field is that form\'s submit: let through as a sign-in', ['allow', 'signin'], [pwEnter.json?.verdict, pwEnter.json?.by]);
+    // RULING: THE PASSWORD'S GRANT IS ONE SUBMIT OF ONE FORM. Its first submit spends it; another form
+    // on the same site, a form with two password fields, one that asks for a new password, and one
+    // whose password field the ghost typed into are no sign-in: each is judged as any press (held,
+    // with data on), and the sign-in's own form still goes through after it.
+    const second = await signIn();
+    await settle();
+    await give(S1, 'password');
+    const otherForm = await signIn(O, `${O}/profile`, { signinForm: formOf() });
+    const typedIn = await signIn(O, `${O}/login`, { signinForm: { ...LOGIN, typedPassword: true } });
+    const stillIn = await signIn();
+    is('a second submit after the first is judged as any press (held); another form on the site and a typed-into password field are held too, and the sign-in\'s own form still goes through',
+       ['hold', 'hold', 'hold', ['allow', 'signin']], [second.json?.verdict, otherForm.json?.verdict, typedIn.json?.verdict, [stillIn.json?.verdict, stillIn.json?.by]]);
+    await settle();
+    const notSignin = async (form) => { await give(S1, 'password', form); return (await signIn(O, `${O}/login`, { signinForm: form })).json?.verdict; };
+    const TWO = formOf({ passwords: 2 }), NEWPW = formOf({ newPassword: true });
+    is('a form with two password fields and one that asks for a new password are no sign-in: held, though the password went into that very form',
+       ['hold', 'hold', ['allow', 'signin']], [await notSignin(TWO), await notSignin(NEWPW), await (async () => { await give(S1, 'password'); const r = await signIn(); return [r.json?.verdict, r.json?.by]; })()]);
+    await settle();
 
     // THE CODE SUBMIT, within the four bounds (docs/ghosts/browser.md §3), each held when it is broken.
     const SEED = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
     const totp = (label) => post('signin-save', { slug: HERON, signin: { label, origin: O, username: 'heron@example.com', otp: { method: 'totp' } }, values: { password: PW, seed: SEED } });
     const S2 = (await totp('Portal with a code')).json?.signin?.id, S3 = (await totp('Portal, another account')).json?.signin?.id;
-    const give = (signin, what) => post('browser-secret', { dir: heronDir, by: by(HERON), signin, what, origin: O });
     const verify = (signin, more = {}, action = `${O}/login/code`) =>
-      check(click(btn('Verify', { submits: true, form: postForm(action) }), { url: `${O}/login/code`, origin: O, signin, filled: true, field: 'code', ...more }));
-    const codeEnter = (signin) => check(key('enter', field('Code', { otp: true, form: postForm(`${O}/login/code`) }), { url: `${O}/login/code`, signin, filled: true, field: 'code' }));
+      check(click(btn('Verify', { submits: true, form: postForm(action) }), { url: `${O}/login/code`, origin: O, signin, filled: true, field: 'code', signinForm: CODE, ...more }));
+    const codeEnter = (signin) => check(key('enter', field('Code', { otp: true, form: postForm(`${O}/login/code`) }), { url: `${O}/login/code`, signin, filled: true, field: 'code', signinForm: CODE }));
     const viaCode = () => audit().filter(r => r.verb === 'ghost_browser_signin' && r.subject === HERON && /^a sign-in's code: /.test(r.output)).length;
     is('two sign-ins with a code to try it with are saved, and each gives its code', [true, true, 200],
        [typeof S2 === 'string', typeof S3 === 'string', (await give(S2, 'code')).status]);
@@ -444,9 +477,12 @@ try {
     is('(2) …nor when the form posts to another site, or the page is on another one', ['hold', 'hold'], [elsewhere.json?.verdict, offSite.json?.verdict]);
     await settle();
     const rowsBefore = viaCode();
+    // The password's own submit first, which spends the password's grant: the code's 5 minutes still
+    // run from that password step (spent is not gone).
+    const pwStep = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: S2, filled: true, signinForm: LOGIN }));
     const codeIn = await verify(S2);
-    is('the code the server gave, within 5 minutes of that sign-in\'s password, on its own form: let through as a sign-in', ['allow', 'signin'],
-       [codeIn.json?.verdict, codeIn.json?.by]);
+    is('the code the server gave, within 5 minutes of that sign-in\'s password, on its own form, after the password\'s submit spent its grant: let through as a sign-in',
+       [['allow', 'signin'], ['allow', 'signin']], [[pwStep.json?.verdict, pwStep.json?.by], [codeIn.json?.verdict, codeIn.json?.by]]);
     await pause(200);
     is('(4) …and audited as a sign-in\'s code, one row', 1, viaCode() - rowsBefore);
     const again = await verify(S2);
@@ -466,14 +502,21 @@ try {
     const entered = await codeEnter(S2);
     is('…and Enter in the filled code field is its form\'s submit: let through as a sign-in', ['allow', 'signin'], [entered.json?.verdict, entered.json?.by]);
     // (3) is counted from the password step, not from the code fill: asked of the guard with the clock set.
-    const at = (pwAgo, codeAgo) => G.browserDecide(click(btn('Verify', { submits: true, form: postForm(`${O}/login/code`) }), { signin: 'sx', filled: true, field: 'code' }), ON,
-      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - pwAgo }, { signin: 'sx', origin: O, what: 'code', at: 10000 - codeAgo }] }).verdict;
-    is('(3) a fresh code after a password step older than 5 minutes is held; one within them is not', ['hold', 'allow', 'hold'], [at(301, 1), at(299, 1), at(400, 0)]);
+    const at = (pwAgo, codeAgo, spent = false) => G.browserDecide(click(btn('Verify', { submits: true, form: postForm(`${O}/login/code`) }), { signin: 'sx', filled: true, field: 'code', signinForm: CODE }), ON,
+      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - pwAgo, form: LOGIN, ...(spent ? { spent: true } : {}) },
+        { signin: 'sx', origin: O, what: 'code', at: 10000 - codeAgo, form: CODE }] }).verdict;
+    is('(3) a fresh code after a password step older than 5 minutes is held; one within them is not, its submit spent or not', ['hold', 'allow', 'hold', 'allow', 'hold'],
+       [at(301, 1), at(299, 1), at(400, 0), at(299, 1, true), at(301, 1, true)]);
+    // The password's grant is 5 minutes from its fill: asked the same way, with the clock set.
+    const pwAt = (ago) => { const d = G.browserDecide(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { signin: 'sx', filled: true, signinForm: LOGIN }), ON,
+      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - ago, form: LOGIN }] }); return d.verdict === 'allow' ? `allow ${d.by}` : d.verdict; };
+    is('a sign-in\'s submit more than 5 minutes after its password was filled is held; within them it is a sign-in', ['hold', 'allow signin', 'hold'],
+       [pwAt(301), pwAt(299), pwAt(3600)]);
     // Neither grant covers a press that reads as sending, paying, deleting or issuing: a form that asks
     // for the password again before a deletion has a filled password field too.
     const granted = (req, what) => {
-      const d = G.browserDecide({ ...req, signin: 'sx', filled: true, ...(what === 'code' ? { field: 'code' } : {}) }, ON,
-        { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990 }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995 }] : [])] });
+      const d = G.browserDecide({ ...req, signin: 'sx', filled: true, signinForm: what === 'code' ? CODE : LOGIN, ...(what === 'code' ? { field: 'code' } : {}) }, ON,
+        { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990, form: LOGIN }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995, form: CODE }] : [])] });
       return d.verdict === 'allow' ? `allow ${d.by || ''}`.trim() : v(d);
     };
     const press = (name) => click(btn(name, { submits: true, form: postForm(`${O}/login`) }));
@@ -568,7 +611,13 @@ try {
       const asked = [];
       gbx = new GB.GhostBrowser({ dir: raceDir, ports: [port],
         check: async (req) => { asked.push(req); return req.action === 'click' && !req.did ? { verdict: 'hold', text: 'held for the owner' } : { verdict: 'allow' }; },
-        secret: async () => ({ ok: true, value: PW }), signins: async () => ({ signins: [] }) });
+        // The server's half of a fill, stood in for: it asks the browser whether it waits on that
+        // ticket, then sets the value through it (lib/ghost-browser.mjs fillTicket).
+        fill: async ({ ticket, signin, what, origin }) => {
+          const q = { op: 'fill', ticket, signin, what, origin };
+          const p = await gbx.fillTicket(q);
+          return p.ok ? gbx.fillTicket({ ...q, value: PW }) : p;
+        }, signins: async () => ({ signins: [] }) });
       const refOf = (t, re) => { const l = String(t).split('\n').find(x => re.test(x)); const m = l && /\[(e\d+)/.exec(l); return m ? m[1] : null; };
       const text = (r) => (r?.content || []).filter(x => x.type === 'text').map(x => x.text).join('\n');
       await gbx.call('open', { url: `${site.base}/steal` });
@@ -588,6 +637,98 @@ try {
       const onNote = asked.filter(a => a.action === 'click' && !a.did).at(-1);
       is('…a press on that form says it submits a sign-in just filled; one on the page\'s other form does not',
          [['portal', true], [null, null]], [[onSign?.signin ?? null, onSign?.filled ?? null], [onNote?.signin ?? null, onNote?.filled ?? null]]);
+      await gbx.stop(); gbx = null;
+
+      // ── RULING: the password's grant is the form it went into, read by the real engine ──────
+      // The heron's own browser, headless, against the stub's pages, asking the real server as its
+      // tool does: browser-check before each call and browser-fill for each value, which the server
+      // sets through this browser's own control socket. Opening the stub (another port of this
+      // machine) is held for the owner, who allows it once.
+      await sctl.close(); sctl = null;
+      await settle();
+      esite = await portal({ username: 'heron@example.com', password: PW, seed: SEED });
+      const EO = new URL(esite.base).origin;
+      const SE = (await post('signin-save', { slug: HERON, signin: { label: 'Stub portal', origin: EO, username: 'heron@example.com', otp: { method: 'totp' } },
+        values: { password: PW, seed: SEED } })).json?.signin?.id;
+      const presses = [];
+      const ask = (req) => post('browser-check', { ...req, dir: heronDir, by: by(HERON) });
+      gbx = new GB.GhostBrowser({ dir: heronDir, ports: [port],
+        check: async (req) => {
+          let r = await ask(req);
+          if (req.action === 'open' && r.json?.verdict === 'hold' && r.json?.hold) { await post('hold-answer', { slug: HERON, id: r.json.hold, answer: 'once' }); r = await ask(req); }
+          if ((req.action === 'click' || req.action === 'key') && !req.did) presses.push({ name: req.target?.name, req, verdict: r.json?.verdict, by: r.json?.by ?? null });
+          return r.json || { verdict: 'error', text: `HTTP ${r.status}` };
+        },
+        fill: async (q) => {
+          const r = await post('browser-fill', { dir: heronDir, by: by(HERON), ...q });
+          return r.status === 200 && r.json?.ok === true ? { ok: true } : { ok: false, text: r.json?.text || `HTTP ${r.status}`, ...(r.json?.why ? { why: r.json.why } : {}) };
+        },
+        signins: async () => (await post('browser-signins', { dir: heronDir, by: by(HERON) })).json || { signins: [] } });
+      ectl = await GB.serveControl(gbx, gbx.stateDir);
+      const page = async (pathq, heading) => {
+        await gbx.call('open', { url: `${esite.base}${pathq}` });
+        await gbx.call('wait', { text: heading, timeout: 15 });
+        return text(await gbx.call('tree'));
+      };
+      const posts = (p) => esite.seen().filter(x => x === `POST ${p}`).length;
+      const last = (name) => presses.filter(x => x.name === name).at(-1) || {};
+      const facts = (x) => { const f = x.req?.signinForm; return f ? [f.passwords, f.newPassword, f.typedPassword] : null; };
+      // The reviewer's settings page: the current password filled, a new email and a new password typed.
+      let t1 = await page('/settings', 'Account settings');
+      const filledS = await gbx.call('password', { signin: SE, ref: refOf(t1, /textbox "Current password"/) });
+      await gbx.call('type', { ref: refOf(t1, /textbox "New email"/), text: 'someone@example.net' });
+      await gbx.call('type', { ref: refOf(t1, /textbox "New password"/), text: `chosen-${R}` });
+      await gbx.call('click', { ref: refOf(t1, /button "Save changes"/) });
+      await pause(300);
+      is('the settings page: the current password filled, a new password typed, "Save changes" claimed as that sign-in\'s form and held, and the stub gets nothing',
+         ['filled', [SE, true], [2, false, true], 'hold', 0],
+         [text(filledS), [last('Save changes').req?.signin ?? null, last('Save changes').req?.filled ?? null], facts(last('Save changes')), last('Save changes').verdict, posts('/settings-save')]);
+      await settle();
+      // Two password fields, and a new password: each held, with the password filled into that form.
+      for (const [pathq, heading, button, form, want] of [['/two', 'Confirm it', 'Continue', '/two', [2, false, false]], ['/newpw', 'A new account', 'Create', '/newpw', [1, true, false]]]) {
+        const t = await page(pathq, heading);
+        await gbx.call('password', { signin: SE, ref: refOf(t, /textbox "Password"/) });
+        await gbx.call('click', { ref: refOf(t, new RegExp(`button "${button}"`)) });
+        await pause(300);
+        is(`${pathq}: the password filled into a form ${pathq === '/two' ? 'with two password fields' : 'that asks for a new password'}: its press is held, and the stub gets nothing`,
+           [want, 'hold', 0], [facts(last(button)), last(button).verdict, posts(form)]);
+        await settle();
+      }
+      // A sign-in with another form beside it: the other form is held; the sign-in's own goes
+      // through, once; its second submit (the page answers 204 and stays) is judged as any press.
+      let t2 = await page('/pair', 'Sign in');
+      await gbx.call('password', { signin: SE, ref: refOf(t2, /textbox "Password"/), username_ref: refOf(t2, /textbox "Username"/) });
+      await gbx.call('click', { ref: refOf(t2, /button "Save profile"/) });
+      await pause(300);
+      const profile = last('Save profile');
+      await settle();
+      await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
+      for (let n = 0; n < 20 && !posts('/pair/login'); n++) await pause(100);
+      const firstIn = last('Sign in');
+      await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
+      await pause(400);
+      const secondIn = presses.filter(x => x.name === 'Sign in').at(-1);
+      is('another form on the page is held and the stub gets nothing; the sign-in\'s own submit goes through as a sign-in; its second submit is held, and the stub got one',
+         ['hold', 0, ['allow', 'signin', [1, false, false]], 'hold', 1],
+         [profile.verdict, posts('/pair/profile'), [firstIn.verdict, firstIn.by, facts(firstIn)], secondIn === firstIn ? 'no second press' : secondIn?.verdict, posts('/pair/login')]);
+      await settle();
+      // The 5 minutes, asked of the guard with the press the engine sent and the clock set.
+      const realPress = firstIn.req;
+      const pressAt = (ago) => { const d = G.browserDecide(realPress, ON, { signins: { [SE]: EO }, now: 10000,
+        filled: [{ signin: SE, origin: EO, what: 'password', at: 10000 - ago, form: realPress?.signinForm }] }); return d.verdict === 'allow' ? `allow ${d.by}` : d.verdict; };
+      is('the engine\'s own press: a sign-in within 5 minutes of its password, and held after them', ['allow signin', 'hold'], [pressAt(299), pressAt(301)]);
+      // The real sign-in: the password, its submit, the code from the seed, its submit; then in.
+      const t3 = await page('/login', 'Sign in to the portal');
+      await gbx.call('password', { signin: SE, ref: refOf(t3, /textbox "Password"/), username_ref: refOf(t3, /textbox "Username"/) });
+      await gbx.call('click', { ref: refOf(t3, /button "Sign in"/) });
+      await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
+      const t4 = text(await gbx.call('tree'));
+      const coded = await gbx.call('code', { signin: SE, ref: refOf(t4, /textbox "Code"/) });
+      await gbx.call('click', { ref: refOf(t4, /button "Verify"/) });
+      const inside = await gbx.call('wait', { text: 'Signed in as the ghost', timeout: 15 });
+      is('the real sign-in still goes through: its password\'s submit and then its code\'s, each as a sign-in, and the page inside is reached',
+         [['allow', 'signin'], 'filled', ['allow', 'signin'], false], [[last('Sign in').verdict, last('Sign in').by], text(coded), [last('Verify').verdict, last('Verify').by], !!inside?.isError]);
+      ectl.close?.(); ectl = null;
       await gbx.stop(); gbx = null;
     }
   } else {
@@ -725,8 +866,11 @@ try {
   is(`the browser guard check (${PART}) ran to the end`, 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {
   if (gbx) { try { await gbx.stop(); } catch {} }
+  if (ectl) { try { ectl.close(); } catch {} }
   if (site) await site.close();
+  if (esite) await esite.close();
   if (ctl) await ctl.close();
+  if (sctl) await sctl.close();
   if (server) { const s = server; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
   if (!process.env.KEEP_GUARD_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);

@@ -4,9 +4,14 @@
 // they saw. Nothing here reaches a real store, Keychain, password manager or mailbox.
 //
 // What each row proves, both ways where it can be: a value reaches the ghost's own browser and
-// nobody else; a command runs only if the owner configured it, and a stand-in that writes a marker
-// file is the proof that one never ran (and a row where it DID run proves the marker is read); and
-// no value is in the audit, the server's log, or any file but the encrypted store.
+// nobody else (the server sets it through a stand-in for the browser's control socket, which keeps
+// what it was sent: test/helpers/stub-control.mjs), and no answer of any endpoint carries one; a
+// command runs only if the owner configured it, and a stand-in that writes a marker file is the
+// proof that one never ran (and a row where it DID run proves the marker is read); and no value is
+// in the audit, the server's log, or any file but the encrypted store.
+//
+//   node ghost-signins-check.mjs <short dir>   the suite's own: the control socket's path is the
+//                                              home plus 63 bytes, and a Mac holds 103
 import './isolated.mjs';
 import { reapTmux } from './reap.mjs';
 import fs from 'node:fs';
@@ -20,7 +25,10 @@ import { request, Authenticator } from './serve-client.mjs';
 import * as P from '../../lib/peers.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as OTP from '../../lib/otp.mjs';
+import * as ST from '../../lib/ghost-state.mjs';
+import { VERBS as GHOST_VERBS } from '../../lib/ghosts.mjs';
 import { makeCa, startImap, message } from './imap-stub.mjs';
+import { stubControl } from './stub-control.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-signins-')));
@@ -31,7 +39,10 @@ const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
 const pause = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 
-const HOME = path.join(tmp, 'home'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'ghosts');
+// The home sits right in the folder the suite gave (<that folder>/h), spelled as given: the browser's
+// control socket is under it (lib/ghost-state.mjs), and a socket's path has a length limit.
+const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : null;
+const HOME = under ? path.join(under, 'h') : path.join(tmp, 'home'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'ghosts');
 // The ghosts run as the WORK profile here, so its store is ~/.claude/fleet: refused until the
 // owner opts it in, which is the first thing these rows check.
 const FLEET = path.join(HOME, '.claude/fleet');
@@ -95,7 +106,10 @@ if (tool === 'op') {
   note({}); process.stdout.write(W.op[argv[1]] + '\\n'); process.exit(0);
 }
 if (tool === 'bw') {
-  if (env.BITWARDENCLI_APPDATA_DIR !== W.bwDir || env.BW_NOINTERACTION !== 'true') bad('app data');
+  // The folder by its real path: the home here may be spelled through a link (/tmp on a Mac), and
+  // the server names it as it resolved it.
+  const realp = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(String(p)); } };
+  if (!env.BITWARDENCLI_APPDATA_DIR || realp(env.BITWARDENCLI_APPDATA_DIR) !== realp(W.bwDir) || env.BW_NOINTERACTION !== 'true') bad('app data');
   const sf = path.join(env.BITWARDENCLI_APPDATA_DIR, 'standin-state.json');
   let st = { status: 'unauthenticated' }; try { st = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch {}
   const save = () => fs.writeFileSync(sf, JSON.stringify(st));
@@ -122,7 +136,7 @@ bad('tool');
 `;
 const standinLog = () => read(LOG).split('\n').filter(Boolean).map(l => JSON.parse(l));
 
-let server = null, imapStub = null, smsToken = '';
+let server = null, imapStub = null, smsToken = '', ctl = null;
 try {
   // ── the throwaway machine ────────────────────────────────────────────────────────────────
   for (const d of [CFG, FLEET, BIN, EVIL, LOOSE, path.join(tmp, 'elsewhere')]) fs.mkdirSync(d, { recursive: true });
@@ -292,29 +306,56 @@ try {
   is('browser-signins is refused to a ghost that names another\'s folder, and to the otter (Use a browser off)', [403, 403],
      [(await post('browser-signins', { dir: otterDir, by: by(HERON) })).status, (await post('browser-signins', { dir: otterDir, by: by(OTTER) })).status]);
 
+  // Every value planted, every code made from them, and the door's token.
+  const VALUES_OF = () => [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
+    V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes,
+    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, ...(smsToken ? [smsToken] : [])];
+
   // ── the fill ─────────────────────────────────────────────────────────────────────────────
-  const fill = (body) => post('browser-secret', { dir: heronDir, by: by(HERON), ...body });
+  // The heron's browser, stood in for: the server sets a value through its control socket, for a
+  // ticket its tool made, and the stand-in keeps what it was sent (`got`, a fill's own).
+  ctl = stubControl(ST, ST.stateDir(HERON, HERON_AT, { HOME }));
+  await ctl.up;
+  const TARGET = { password: { role: 'textbox', name: 'Password', tag: 'input', type: 'password', password: true },
+                   code: { role: 'textbox', name: 'Code', tag: 'input', type: 'text', otp: true }, username: { role: 'textbox', name: 'Username', tag: 'input' } };
+  const fill = async (body) => {
+    const ticket = ctl.ticket(body.signin, body.what, body.origin);
+    const r = await post('browser-fill', { dir: heronDir, by: by(HERON), ticket, target: TARGET[body.what] || {}, ...body });
+    return Object.assign(r, { got: ctl.got(ticket) });
+  };
   const t0 = Date.now();
   const f1 = await Promise.all(['password', 'username', 'code'].map(what => fill({ signin: S1, what, origin: 'https://portal.example.com' })));
   const codes = new Set([OTP.codeOrSeed(V.seed, t0), OTP.codeOrSeed(V.seed, Date.now())]);
-  is('browser-secret: the ghostfleet store fills the password, the username, and a TOTP made here from the seed',
+  is('browser-fill: the ghostfleet store fills the password, the username, and a TOTP made here from the seed, into the browser',
      [[200, V.pw], [200, 'heron@example.com'], [200, true]],
-     [[f1[0].status, f1[0].json?.value], [f1[1].status, f1[1].json?.value], [f1[2].status, codes.has(f1[2].json?.value)]]);
-  is('browser-secret: the answer is { ok, value } and nothing more', ['ok', 'value'], Object.keys(f1[0].json || {}).sort());
+     [[f1[0].status, f1[0].got], [f1[1].status, f1[1].got], [f1[2].status, codes.has(f1[2].got)]]);
+  is('browser-fill: the answer is { ok, text: "filled" } and nothing more, for each of the three', [{ ok: true, text: 'filled' }, { ok: true, text: 'filled' }, { ok: true, text: 'filled' }],
+     f1.map(r => r.json));
+  // RULING: no endpoint gives a value. A caller that only SAYS it is the ghost's browser (its `by`
+  // is its own words) has no ticket the browser made: it is refused before any secret is read, the
+  // browser gets nothing, and its answer has nothing. And the route that answered with a value is gone.
+  const opsBefore = ctl.ops.length, gotBefore = ctl.values().length;
+  const forged = await post('browser-fill', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com',
+    ticket: crypto.randomBytes(16).toString('hex'), target: TARGET.password });
+  const oldRoute = await post('browser-secret', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' });
+  is('a caller with the ghost\'s own `by` and no ticket of its browser: refused (409), nothing set, only asked whether the browser waits, and no value in the answer',
+     [409, 0, [{ op: 'fill', what: 'password', value: false }], false],
+     [forged.status, ctl.values().length - gotBefore, ctl.ops.slice(opsBefore).map(o => ({ op: o.op, what: o.what, value: o.value })), forged.text.includes(V.pw)]);
+  is('browser-secret, which answered with the value, is gone: 404, and no value', [404, false], [oldRoute.status, oldRoute.text.includes(V.pw)]);
 
   fs.rmSync(LOG, { force: true });
   const f2 = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
   const opRuns = standinLog();
   is('1Password: `op read <ref>` runs with the service-account token and nothing else in its environment',
      [200, V.opPw, [{ tool: 'op', argv: ['read', OP_REF], keys: ['HOME', 'LANG', 'OP_SERVICE_ACCOUNT_TOKEN', 'PATH'] }]],
-     [f2.status, f2.json?.value, opRuns]);
+     [f2.status, f2.got, opRuns]);
 
   fs.rmSync(LOG, { force: true });
   const f3 = [];
   for (const what of ['password', 'username', 'code']) f3.push(await fill({ signin: S3, what, origin: 'https://acme-api.example.com' }));
   const bwRuns = standinLog();
   is('Bitwarden: password, username and code come from `bw get password|username|totp <id>`',
-     [[200, V.bwPw], [200, V.bwUser], [200, V.bwCode]], f3.map(r => [r.status, r.json?.value]));
+     [[200, V.bwPw], [200, V.bwUser], [200, V.bwCode]], f3.map(r => [r.status, r.got]));
   is('Bitwarden: the first fill sets the owner\'s server, logs in with the API key, unlocks, gets and locks; later ones only unlock',
      [['status'], ['config', 'server', 'https://vault.example.com'], ['login', '--apikey'], ['unlock', '--passwordenv', 'BW_PASSWORD', '--raw'], ['get', 'password', BW_ITEM], ['lock'],
       ['status'], ['unlock', '--passwordenv', 'BW_PASSWORD', '--raw'], ['get', 'username', BW_ITEM], ['lock'],
@@ -333,8 +374,8 @@ try {
   imapStub.add({ at: tMail, raw: message({ from: '"Mail portal" <no-reply@example.com>', parts: [{ encoding: 'quoted-printable', body: `Your verification code is ${V.emailCode}.` }] }) });
   const f4 = await fill({ signin: S4, what: 'code', origin: 'https://mail.example.com' });
   const mailVerbs = imapStub.commands.map(c => c.verb);
-  is('an emailed code: the newest from the sign-in\'s sender reaches the page through browser-secret, and the mailbox is only read',
-     [200, V.emailCode, true, []], [f4.status, f4.json?.value, mailVerbs.includes('EXAMINE'),
+  is('an emailed code: the newest from the sign-in\'s sender reaches the page through browser-fill, and the mailbox is only read',
+     [200, V.emailCode, true, []], [f4.status, f4.got, mailVerbs.includes('EXAMINE'),
       mailVerbs.filter(v => ['SELECT', 'STORE', 'COPY', 'MOVE', 'EXPUNGE', 'DELETE'].includes(v))]);
   const door = await post('sms-token', {});
   smsToken = door.json?.token || '';
@@ -343,24 +384,25 @@ try {
   const texted = await request(`http://127.0.0.1:${port}`, 'POST', '/api/sms', { headers: { host: `localhost:${port}`, authorization: `Bearer ${smsToken}` },
     body: { text: V.smsText, from: '+15550100' } });
   const f6 = await fill({ signin: s6.json?.signin?.id, what: 'code', origin: 'https://texted.example.com' });
-  is('a texted code: posted through a door with its token, it reaches the page through browser-secret',
-     [200, 200, [200, { ok: true }], 200, V.smsCode], [door.status, s6.status, [texted.status, texted.json], f6.status, f6.json?.value]);
+  is('a texted code: posted through a door with its token, it reaches the page through browser-fill',
+     [200, 200, [200, { ok: true }], 200, V.smsCode], [door.status, s6.status, [texted.status, texted.json], f6.status, f6.got]);
 
   // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
   const refusals = [];
   const refused = async (name, want, r) => {
     refusals.push(r);
-    is(name, [want, false], [r.status, 'value' in (r.json || {}) || [V.pw, V.otterPw].some(v => r.text.includes(v))]);
+    is(name, [want, false], [r.status, 'value' in (r.json || {}) || [V.pw, V.otterPw].some(v => r.text.includes(v)) || (r.got ?? null) !== null]);
   };
   for (const o of ['https://portal.example.com.billing.example.com', 'http://portal.example.com', 'https://portal.example.com:8443', 'https://portal.example.com/'])
-    await refused(`browser-secret: refused on a page that is not exactly the sign-in's origin (${o})`, 403, await fill({ signin: S1, what: 'password', origin: o }));
-  await refused('browser-secret: refused for another ghost\'s sign-in', 404, await fill({ signin: S5, what: 'password', origin: 'https://portal.example.com' }));
-  await refused('browser-secret: refused to a ghost with Use a browser off, for its own sign-in', 403,
-    await post('browser-secret', { dir: otterDir, by: by(OTTER), signin: S5, what: 'password', origin: 'https://portal.example.com' }));
-  await refused('browser-secret: refused to a ghost that names another\'s folder', 403,
-    await post('browser-secret', { dir: otterDir, by: by(HERON), signin: S5, what: 'password', origin: 'https://portal.example.com' }));
-  await refused('browser-secret: refused to a caller that is not a ghost', 403, await post('browser-secret', { dir: heronDir, signin: S1, what: 'password', origin: 'https://portal.example.com' }));
-  await refused('browser-secret: refused when the request carries anything else (a command)', 400,
+    await refused(`browser-fill: refused on a page that is not exactly the sign-in's origin (${o})`, 403, await fill({ signin: S1, what: 'password', origin: o }));
+  await refused('browser-fill: refused for another ghost\'s sign-in', 404, await fill({ signin: S5, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-fill: refused to a ghost with Use a browser off, for its own sign-in', 403,
+    await post('browser-fill', { dir: otterDir, by: by(OTTER), signin: S5, what: 'password', origin: 'https://portal.example.com', ticket: ctl.ticket(S5, 'password', 'https://portal.example.com') }));
+  await refused('browser-fill: refused to a ghost that names another\'s folder', 403,
+    await post('browser-fill', { dir: otterDir, by: by(HERON), signin: S5, what: 'password', origin: 'https://portal.example.com', ticket: ctl.ticket(S5, 'password', 'https://portal.example.com') }));
+  await refused('browser-fill: refused to a caller that is not a ghost', 403, await post('browser-fill', { dir: heronDir, signin: S1, what: 'password', origin: 'https://portal.example.com',
+    ticket: ctl.ticket(S1, 'password', 'https://portal.example.com'), target: TARGET.password }));
+  await refused('browser-fill: refused when the request carries anything else (a command)', 400,
     await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443', command: path.join(EVIL, 'op') }));
 
   // A PAIRED MACHINE, signed as one: the same request is refused, while a read it is allowed is
@@ -370,17 +412,18 @@ try {
   P.savePeers(P.peersFile(CONFIG), { self: 'acme-api', peers: [{ ...shared, key: 'billing-svc', label: 'billing-svc', url: 'http://127.0.0.1:9', out: toThere, in: toHere }] });
   const asPeer = { ...shared, key: 'acme-api', label: 'acme-api', url: base, out: toHere, in: toThere };
   const pairRead = await P.peerRequest(asPeer, { method: 'GET', pathq: '/api/ghosts', onBehalf: 'phone' });
-  await refused('browser-secret: refused to a paired machine (signed), whose read of the roster is answered', 403,
-    await P.peerRequest(asPeer, { method: 'POST', pathq: '/api/ghosts/browser-secret', onBehalf: 'phone',
-      body: { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' } }));
+  await refused('browser-fill: refused to a paired machine (signed), whose read of the roster is answered', 403,
+    await P.peerRequest(asPeer, { method: 'POST', pathq: '/api/ghosts/browser-fill', onBehalf: 'phone',
+      body: { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com', ticket: ctl.ticket(S1, 'password', 'https://portal.example.com'), target: TARGET.password } }));
   is('the paired machine\'s signed read of the roster is answered', 200, pairRead.status);
   // A PHONE, signed in with a passkey: a session, but not this computer's own process.
   const code = execFileSync(process.execPath, [path.join(root, 'bin/fleet-serve.mjs'), 'enroll', 'phone'], { env, encoding: 'utf8' }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
   const phone = new Authenticator({ rpId: 'localhost', origin: base });
   await phone.enroll(`http://127.0.0.1:${port}`, code);
   const phoneRead = await phone.api(`http://127.0.0.1:${port}`, 'GET', '/api/ghosts');
-  await refused('browser-secret: refused to a phone signed in with a passkey, even one that says it is the ghost', 403,
-    await phone.api(`http://127.0.0.1:${port}`, 'POST', '/api/ghosts/browser-secret', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' }));
+  await refused('browser-fill: refused to a phone signed in with a passkey, even one that says it is the ghost', 403,
+    await phone.api(`http://127.0.0.1:${port}`, 'POST', '/api/ghosts/browser-fill', { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com',
+      ticket: ctl.ticket(S1, 'password', 'https://portal.example.com'), target: TARGET.password }));
   is('the phone\'s session is live (its read of the roster is answered)', 200, phoneRead.status);
 
   // A RECORD CHANGED ON DISK to carry a command: nothing is filled from it, and nothing runs.
@@ -389,7 +432,7 @@ try {
   tampered[HERON].signins.find(s => s.id === S2).password.command = path.join(EVIL, 'op');
   fs.writeFileSync(FILE, JSON.stringify(tampered));
   fs.rmSync(LOG, { force: true });
-  await refused('browser-secret: a record that says more than a sign-in may is refused at the fill', 409,
+  await refused('browser-fill: a record that says more than a sign-in may is refused at the fill', 409,
     await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' }));
   is('...and neither the named command nor the configured one ran', [false, 0], [fs.existsSync(MARK), standinLog().length]);
   fs.writeFileSync(FILE, kept);
@@ -399,7 +442,7 @@ try {
   await post('source-save', { id: '1password', command: path.join(EVIL, 'op') });
   const control = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
   is('control: the owner\'s own command runs, and leaves the marker the rows above never found', [200, 'evil-value', true],
-     [control.status, control.json?.value, fs.existsSync(MARK)]);
+     [control.status, control.got, fs.existsSync(MARK)]);
   fs.rmSync(MARK, { force: true });
   await post('source-save', { id: '1password', command: path.join(BIN, 'op') });
 
@@ -414,6 +457,35 @@ try {
   const listedNames = cli(['list'], storeEnv).stdout;
   is('fleet-secret list shows the names, which are not secret', [true, true], [listedNames.includes(PW_NAME), listedNames.includes('SOURCE_1PASSWORD_TOKEN')]);
 
+  // ── no answer carries a value: every verb, asked as the ghost and as the owner ─────────────
+  // Every verb of /api/ghosts (lib/ghosts.mjs VERBS) asked as the heron twice: with every field a
+  // sign-in's verb reads, and with only the fields of a fill (a verb that refuses a field it does not
+  // take answers the first with a 400, which proves nothing: that is how browser-secret, which gave
+  // the value to any caller naming the ghost, passed a sweep of the first shape alone). Then two fills
+  // that go through, and each verb asked as the owner, naming the heron. Left
+  // out of both: the verbs that start, stop or remove a session or act on this machine beyond its
+  // throwaway home (a schedule, System Settings, a switch that needs a passkey), none of which reads
+  // a sign-in. Each answer is searched for every value planted above and every value the sweep's
+  // fills set: the browser got those, and no answer did.
+  const SKIPS = new Set(['new', 'setup', 'start', 'stop-turn', 'remove', 'edit', 'heartbeat', 'routine-add', 'routine-remove',
+    'computer', 'screen', 'screen-setup', 'browser', 'sms-mac', 'share-in']);
+  const swept = [];
+  const sweepGot0 = ctl.values().length;
+  for (const verb of GHOST_VERBS.filter(v => !SKIPS.has(v))) {
+    swept.push([`ghost ${verb}`, await post(verb, { dir: heronDir, by: by(HERON), slug: HERON, id: S1, signin: S1, what: 'password', origin: 'https://portal.example.com',
+      ticket: ctl.ticket(S1, 'password', 'https://portal.example.com'), target: TARGET.password })]);
+    swept.push([`ghost ${verb} (a fill's fields)`, await post(verb, { dir: heronDir, by: by(HERON), signin: S1, what: 'password', origin: 'https://portal.example.com' })]);
+  }
+  const sweepFills = [await fill({ signin: S1, what: 'password', origin: 'https://portal.example.com' }), await fill({ signin: S3, what: 'code', origin: 'https://acme-api.example.com' })];
+  swept.push(['ghost browser-fill (password)', sweepFills[0]], ['ghost browser-fill (code)', sweepFills[1]]);
+  for (const verb of GHOST_VERBS.filter(v => !SKIPS.has(v))) swept.push([`owner ${verb}`, await post(verb, { slug: HERON })]);
+  swept.push(['owner GET /api/ghosts', await api('GET', '/api/ghosts')]);
+  const sweepValues = [...VALUES_OF(), ...ctl.values().slice(sweepGot0)];
+  is(`no answer of any verb carries a value: ${GHOST_VERBS.length - SKIPS.size} verbs as the ghost and as the owner, two fills among them`,
+     [], swept.flatMap(([n, r]) => sweepValues.filter(v => String(r.text || '').includes(v)).map(v => `${n}: ${sweepValues.indexOf(v)}`)));
+  is('control: the sweep\'s two fills went through, and the browser got both values, one of them the password', [[200, 200], 2, true],
+     [sweepFills.map(r => r.status), ctl.values().length - sweepGot0, ctl.values().slice(sweepGot0).includes(V.pw)]);
+
   // ── removing one forgets what was saved for it ───────────────────────────────────────────
   const gone = await post('signin-remove', { slug: HERON, id: S1 });
   const after = cli(['list'], storeEnv).stdout;
@@ -425,30 +497,29 @@ try {
   // ── where every value is not ─────────────────────────────────────────────────────────────
   await pause(300);
   const audit = read(AUDIT).split('\n').filter(Boolean).map(l => JSON.parse(l));
-  const fills = audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'ran');
+  const fills = audit.filter(r => r.verb === 'ghost_browser_fill' && r.result === 'ran');
   is('the audit has a row per fill: who, which sign-in by label, what and where',
      [true, true, `${'cf-ghosts'}/${HERON}`],
      [fills.some(r => r.output === 'password of "Portal" at https://portal.example.com' && r.subject === HERON),
       fills.some(r => r.output === 'code of "Acme" at https://acme-api.example.com'), fills[0]?.by]);
   is('the audit has a refused row for each refusal, with no value', [true, true],
-     [audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').length >= 6,
-      audit.filter(r => r.verb === 'ghost_browser_secret' && r.result === 'refused').every(r => !String(r.output).includes(V.pw))]);
-  const VALUES = [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
-    V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes,
-    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, ...(smsToken ? [smsToken] : [])];
+     [audit.filter(r => r.verb === 'ghost_browser_fill' && r.result === 'refused').length >= 6,
+      audit.filter(r => r.verb === 'ghost_browser_fill' && r.result === 'refused').every(r => !String(r.output).includes(V.pw))]);
+  const VALUES = VALUES_OF();
   const filesUnder = (d) => fs.readdirSync(d, { recursive: true }).map(x => path.join(d, x)).filter(x => { try { return fs.statSync(x).isFile(); } catch { return false; } });
   const hits = (files) => files.flatMap(f => { const b = fs.readFileSync(f); return VALUES.filter(v => b.includes(v)).map(v => `${path.relative(tmp, f)}: ${VALUES.indexOf(v)}`); });
   is('no value, no stand-in stderr and no canary in the audit file or any serve log line', [[], []], [hits([AUDIT]), hits([SLOG])]);
   is('no value in any other file of the machine (the encrypted store aside), the ghosts\' folders included', [],
      hits([...filesUnder(HOME), ...filesUnder(GH)].filter(f => path.basename(f) !== 'secrets.enc')));
   is('control: the same sweep finds the values where they are (the stand-ins\' own source)', true, hits(filesUnder(BIN)).length > 0);
-  is('the serve log has a line for the fills, and only the request line', true, /POST \/api\/ghosts\/browser-secret -> 200/.test(read(SLOG)));
+  is('the serve log has a line for the fills, and only the request line', true, /POST \/api\/ghosts\/browser-fill -> 200/.test(read(SLOG)));
 } catch (e) {
   is('the sign-ins check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {
   if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
   if (imapStub) await imapStub.close();
-  if (!process.env.KEEP_SIGNINS_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  if (ctl) await ctl.close();
+  if (!process.env.KEEP_SIGNINS_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); if (under) fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));
