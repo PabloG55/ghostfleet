@@ -95,9 +95,13 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       return send(200, page('Enter your code', `<h1>Enter the code from your authenticator</h1>
         <form method="post" action="/login/code">
           <label>Code <input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+          <label><input type="checkbox" name="remember"> Remember this device</label>
           <button>Verify</button>
-        </form>`));
+        </form>
+        <form method="post" action="/login/code/resend"><button>Send a new code</button></form>`));
     }
+    // Another form on the code page, as a real one has: what a press of it claims is checked, not what it does.
+    if (u.pathname === '/login/code/resend' && req.method === 'POST') return body().then(() => go('/login/code'));
     if (u.pathname === '/login/code' && req.method === 'POST') {
       return body().then((f) => {
         const p = cookie(req, 'pending');
@@ -215,6 +219,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     if (u.pathname === '/steal/heard' && req.method === 'POST') return body0().then((b) => { stolen.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/filled' && req.method === 'POST') return body0().then((b) => { filled.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/steal/login' && req.method === 'POST') return body().then(() => { posted++; send(200, page('In', '<h1>Signed in</h1>')); });
+    // A code field marked by its autocomplete alone: its label, name and id are not words for a code.
+    if (u.pathname === '/otp-only') return send(200, page('Code only', `<h1>Code only</h1>
+        <form method="post" action="/otp-only"><input aria-label="Enter it here" autocomplete="one-time-code"><button>Go</button></form>`));
     if (u.pathname === '/mask') {
       // A counter the page keeps of the covers it saw come and go, which the tree reads back. With
       // ?evil=1 the page takes every cover away the moment it appears.

@@ -24,18 +24,29 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SRC = process.env.GB_GUARD_SOURCE || root;
 const PART = process.argv[3] === 'switch' ? 'switch' : 'guard';
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gg-')));
+const made = fs.mkdtempSync(path.join(under, 'gg-'));
+const tmp = fs.realpathSync(made);
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skip = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
 const pause = (ms) => new Promise(r => setTimeout(r, ms));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const there = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const G = await mod('lib/ghost-guard.mjs');
 const GB = await mod('lib/ghost-browser.mjs');
+const ST = await mod('lib/ghost-state.mjs');
 
-const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+// The browsers' state root (lib/ghost-state.mjs) is the account's home's and nothing else's, so this
+// process and the server it starts are given the run's own HOME, and it is never the real one. It sits
+// right in the folder the suite gave (<that folder>/h), because a control socket's path is the home
+// plus 63 bytes and a Mac holds 103; spelled as given, not resolved, for the same reason (on a Mac
+// /tmp is /private/tmp, 8 bytes more).
+const HOME = path.join(under === os.tmpdir() ? made : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g'), RT = path.join(tmp, 'rt');
+process.env.HOME = HOME;
+// The folder that holds that home, and so the state root: a walk from it reads every ghost's sessions.
+const ABOVE = path.dirname(HOME);
 const FLEET = path.join(HOME, '.claude/fleet');
 const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json'), SENT = path.join(tmp, 'sent');
 const HERON = 'steady-heron', OTTER = 'amber-otter', HERON_AT = 1797000000, OTTER_AT = 1797000100;
@@ -123,13 +134,17 @@ function listeningPorts(pid) {
 }
 
 // THE BROWSER'S CONTROL SOCKET, stood in for: what fleet-serve asks of it, counted, and the answers
-// the real one gives (docs/ghosts/browser.md §5).
-function control(dir) {
-  const ops = [];
+// the real one gives (docs/ghosts/browser.md §5), its token included: a launch's token in a 0600
+// file beside the socket, and a call without it refused. `relaunch` is the next launch's token.
+function control(state) {
+  const ops = [], refused = [];
   let mode = 'headless';
-  const sock = GB.CONTROL_SOCK(dir);
-  fs.mkdirSync(path.dirname(sock), { recursive: true, mode: 0o700 });
+  const sock = ST.SOCK_OF(state), tok = ST.TOKEN_OF(state);
+  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   fs.rmSync(sock, { force: true });
+  let token = '';
+  const relaunch = () => { token = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(tok, `${token}\n`, { mode: 0o600 }); };
+  relaunch();
   const srv = net.createServer((c) => {
     let buf = '';
     c.setEncoding('utf8');
@@ -138,6 +153,7 @@ function control(dir) {
       const i = buf.indexOf('\n');
       if (i < 0) return;
       let m = {}; try { m = JSON.parse(buf.slice(0, i)); } catch {}
+      if (m.token !== token) { refused.push(m.op); c.end(`${JSON.stringify({ ok: false, why: 'bad-token' })}\n`); return; }
       ops.push(m);
       let r = { ok: false, why: 'bad-op' };
       if (m.op === 'state') r = { ok: true, mode, running: true, pid: 1, url: `${O}/inside`, title: 'Inside', tabs: [] };
@@ -147,7 +163,7 @@ function control(dir) {
     });
   });
   const up = new Promise(r => srv.listen(sock, r));
-  return { ops, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
+  return { ops, refused, relaunch, up, shows: () => ops.filter(o => o.op === 'show'), close: () => new Promise(r => srv.close(() => r())) };
 }
 
 let site = null, gbx = null, ctl = null;
@@ -190,6 +206,9 @@ try {
         v(dec(fillReq('password', O, undefined, 's9'), ON, si)), v(dec(fillReq('code', O, field('Code', { otp: true })), ON, si)),
         v(dec(fillReq('code', ELSE, field('Code', { otp: true })), ON, si))]);
     is('…and with every switch off, a password into another site is still refused', 'deny origin', v(dec(fillReq('password', ELSE), OFF, si)));
+    is('a code goes only into a field that reads as one: one with no mark of a code is refused, and so is a password field; one marked as a code is let',
+       ['deny field', 'deny field', 'allow'],
+       [v(dec(fillReq('code', O, field('Answer')), ON, si)), v(dec(fillReq('code', O), ON, si)), v(dec(fillReq('code', O, field('Enter it here', { otp: true })), ON, si))]);
     // ADDENDUM 1: where a ghost's browser never goes, whatever a switch says.
     const other = await free();
     is('open file:, open chrome://settings and open this server\'s /api/ are refused, with every switch off',
@@ -217,6 +236,139 @@ try {
     is('…and to Bash, however it is spelled', ['deny', 'deny', 'deny', 'deny', 'deny', 'deny'],
        ['cat .browser/profile/Default/Cookies', `sqlite3 '${COOKIES}' .dump`, 'cat ../amber-otter/.browser/profile/Default/Cookies',
         'cd .browser && cat profile/Default/Cookies', 'cat .b*/profile/Default/Cookies', 'cp -r .br""owser /tmp/x'].map(c => d('Bash', { command: c })));
+    // ── the browsers' state root: every ghost's profile, control socket and token ────────────────
+    const HSTATE = ST.stateDir(HERON, HERON_AT), SROOT = ST.stateRoot();
+    is('the browsers\' state root is refused to Read, Grep and Glob by its path, a ghost\'s own and another\'s, with Use this computer on',
+       ['deny', 'deny', 'deny', 'deny'],
+       [d('Read', { file_path: path.join(HSTATE, 'profile/Default/Cookies') }), d('Read', { file_path: ST.TOKEN_OF(ST.stateDir(OTTER, OTTER_AT)) }),
+        d('Grep', { pattern: 'session', path: SROOT }), d('Glob', { pattern: '*/control.token', path: SROOT })]);
+    is('…and to Bash, by its path', ['deny', 'deny', 'deny'],
+       [`cat '${ST.TOKEN_OF(HSTATE)}'`, `sqlite3 '${path.join(HSTATE, 'profile/Default/Cookies')}' .dump`, `cd '${SROOT}' && cat */control.token`].map(c => d('Bash', { command: c })));
+    is('…and by its words, however the rest of the path is spelled', ['deny', 'deny', 'deny'],
+       ['cat ~/.local/share/ghostfleet/browsers/*/control.token', 'cat "$D"/ghostfleet/browsers/x/control.token', 'ls "$XDG_DATA_HOME/ghostfleet//browsers"'].map(c => d('Bash', { command: c })));
+    is('…and to a write or a delete', ['deny', 'deny'], [d('Bash', { command: `rm -rf '${SROOT}'` }), d('Write', { file_path: ST.TOKEN_OF(HSTATE), content: 'x' })]);
+    // ONE ROOT, whatever XDG_DATA_HOME says: the real hook, run with it set to a folder of its own,
+    // still refuses a read into the home's root and holds a walk over the home. Its --serve names a
+    // port nothing answers on, so a hold comes back as the owner not reached, a refusal as the
+    // guard's own words, and a call let through as nothing at all.
+    const XDG = path.join(tmp, 'xdg'), dead = path.join(tmp, 'dead-serve.json');
+    fs.mkdirSync(XDG, { recursive: true });
+    fs.writeFileSync(dead, JSON.stringify({ port: 9 }));
+    const hook = (tool_name, tool_input) => {
+      const r = spawnSync(process.execPath, [path.join(RT, 'hooks/fleet-ghost-guard.mjs'), '--dir', heronDir, '--serve', dead],
+        { input: JSON.stringify({ tool_name, tool_input, cwd: heronDir }), env: { ...env, XDG_DATA_HOME: XDG }, encoding: 'utf8', timeout: 30000 });
+      const o = (r.stdout || '').trim();
+      if (!o) return r.status === 0 ? 'allow' : `exit ${r.status}`;
+      let why = '';
+      try { why = JSON.parse(o).hookSpecificOutput.permissionDecisionReason || ''; } catch { return 'unreadable'; }
+      return /could not reach the owner/.test(why) ? 'held' : 'refused';
+    };
+    is('with XDG_DATA_HOME set in the hook\'s env, the guard still refuses a read into the home\'s root (spelled so its words miss it) and still holds a Grep over the home',
+       ['refused', 'held', 'allow'],
+       [hook('Read', { file_path: path.join(HOME, '.local/share/ghostfleet/./browsers', path.basename(HSTATE), 'control.token') }),
+        hook('Grep', { pattern: 'session', path: HOME }), hook('Read', { file_path: path.join(heronDir, 'notes.md') })]);
+    // …and the root is spelled in ONE file: no shipped file but lib/ghost-state.mjs joins STATE_PARTS
+    // or names ghostfleet/browsers, so a second spelling cannot drift from the first. SECRET_WORD's
+    // regex names it to REFUSE it, which is the one other place it may appear.
+    const spelled = [];
+    const SPELL = /ghostfleet['"`]?\s*(?:,|\\?\/+|\+)\s*['"`]?browsers|\bSTATE_PARTS\b|\bSTATE_WORD\b/;
+    const walkSrc = (dir) => {
+      let es = [];
+      try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of es) {
+        if (['node_modules', 'fixtures', '.git'].includes(e.name)) continue;
+        const f = path.join(dir, e.name), rel = path.relative(SRC, f);
+        if (e.isDirectory()) { walkSrc(f); continue; }
+        if (!e.isFile() || rel === path.join('lib', 'ghost-state.mjs') || !/(\.(m?js|cjs|jsx|sh|bash|zsh)|^[^.]+)$/.test(e.name)) continue;
+        read(f).split('\n').forEach((l, n) => {
+          if (/^\s*(\/\/|#|\*)/.test(l) || !SPELL.test(l)) return;
+          if (rel === path.join('lib', 'ghost-guard.mjs') && /^const SECRET_WORD = /.test(l)) return;
+          spelled.push(`${rel}:${n + 1}`);
+        });
+      }
+    };
+    for (const dd of ['lib', 'bin', 'mcp', 'hooks', 'tmux', 'mods', 'web', 'scripts']) walkSrc(path.join(SRC, dd));
+    is('the browsers\' state root is spelled in one file: no shipped file but lib/ghost-state.mjs joins STATE_PARTS or names ghostfleet/browsers (SECRET_WORD\'s regex excepted)',
+       [], spelled);
+    // A walk whose root holds the state root reads every ghost's sessions by accident: held, with Use
+    // this computer on too. One inside the ghost's own folder is free.
+    const why = (d) => (d.verdict === 'hold' ? `hold ${[...new Set((d.acts || []).flatMap(a => a.reasons || []))].sort().join(',')}` : d.verdict);
+    const above = G.contextOf({ dir: heronDir, home: GH, cwd: ABOVE });
+    const on = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: true }));
+    const off = (tool, input, ctx = gctx) => why(G.decide(tool, input, OFF, ctx, { computer: false }));
+    const SWEEPS = ['grep -r session ~', `grep -R session '${ABOVE}'`, 'rg session ~/.local', 'find / -name Cookies', 'tar czf o.tgz ~', 'cp -r ~/.local o',
+      `ls -R '${ABOVE}'`, 'du -a ~', `zip -r o.zip '${ABOVE}'`, 'rsync -a ~/ o/'];
+    is('a walk from a folder above the state root is held, with Use this computer on: grep -r, rg, find, tar, cp -r, ls -R, du, zip, rsync',
+       SWEEPS.map(() => 'hold sweep'), SWEEPS.map(c => on('Bash', { command: c })));
+    is('…and Grep and Glob given that folder, or given none in it, and a walk after a cd to it', ['hold sweep', 'hold sweep', 'hold sweep', 'hold sweep', 'hold sweep'],
+       [on('Grep', { pattern: 'session', path: ABOVE }), on('Glob', { pattern: '**/Cookies', path: ABOVE }), on('Grep', { pattern: 'session' }, above),
+        on('Glob', { pattern: '**/*' }, above), on('Bash', { command: `cd '${ABOVE}' && grep -r session` })]);
+    const OWN = ['grep -r session .', 'rg session', "find . -name '*.md'", 'du -sh .', 'ls -R', 'ls -la ~'];
+    is('a walk inside the ghost\'s own folder is free, and so is a look at the home that does not walk it',
+       [...OWN.map(() => 'allow'), 'allow', 'allow'], [...OWN.map(c => off('Bash', { command: c })), off('Grep', { pattern: 'session' }), off('Glob', { pattern: '**/*.md' })]);
+    // `~` in a reading tool's path is the account's home: Claude Code expands it in Read, Grep and
+    // Glob, so a guard that resolved it against the cwd read `~/.local/…` as a folder named `~` in the
+    // ghost's own, and let it through. A throwaway account home, whose default state root is a root.
+    const UH = path.join(tmp, 'uh'); fs.mkdirSync(UH, { recursive: true });
+    const tctx = G.contextOf({ dir: heronDir, home: GH, userHome: UH });
+    is('`~` in Read\'s path is the account\'s home: Read ~/.local/share/ghostfleet/browsers/<key>/profile/Default/Cookies is refused',
+       'deny', on('Read', { file_path: '~/.local/share/ghostfleet/browsers/0123456789abcdef/profile/Default/Cookies' }, tctx));
+    is('…Grep with path ~ is held as a walk', 'hold sweep', on('Grep', { pattern: 'session', path: '~' }, tctx));
+    is('…Grep with path ~/.local is held as a walk', 'hold sweep', on('Grep', { pattern: 'session', path: '~/.local' }, tctx));
+    is('…Glob ~/**/Cookies is held as a walk', 'hold sweep', on('Glob', { pattern: '~/**/Cookies' }, tctx));
+    is('…Glob **/Cookies with path ~ is held as a walk', 'hold sweep', on('Glob', { pattern: '**/Cookies', path: '~' }, tctx));
+    is('…a spelling its words miss (ghostfleet/./browsers) is refused by where it resolves, and a Glob that climbs above the root is a walk',
+       ['deny', 'hold sweep'], [on('Read', { file_path: '~/.local/share/ghostfleet/./browsers/0123456789abcdef/control.token' }, tctx), on('Glob', { pattern: '../../../**/Cookies' })]);
+    is('…any other ~ form (~user, ~+) is held as built', ['hold built', 'hold built', 'hold built'],
+       [off('Read', { file_path: '~other/.local/share/x' }, tctx), off('Grep', { pattern: 'x', path: '~+' }, tctx), off('Glob', { pattern: '~root/**/x' }, tctx)]);
+    is('…a reading tool\'s path is refused by its words too, as a Glob pattern is', ['deny', 'deny'],
+       [on('Read', { file_path: '/srv/copy/ghostfleet/browsers/k/control.token' }, tctx), on('Grep', { pattern: 'x', path: '/srv/copy/.ghostfleet-signins.json' }, tctx)]);
+    is('…and a look at the home that does not reach the root stays free: Read ~/notes.md, Glob ~/*.md, Grep in ~/projects', ['allow', 'allow', 'allow'],
+       [off('Read', { file_path: '~/notes.md' }, tctx), off('Glob', { pattern: '~/*.md' }, tctx), off('Grep', { pattern: 'x', path: '~/projects' }, tctx)]);
+    // A path built as it runs names what the words above cannot see: held unless Use this computer is on.
+    const BUILT = ['D=.bro; cat "${D}wser/profile/Default/Cookies"', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'cat `printf .bro`wser/profile/Default/Cookies',
+      'base64 "$F"', "printf '%s' notes.md | xargs cat", 'cp "$F" o', 'tail -c 4096 < "$F"', 'sqlite3 "$F" .dump',
+      // curl reads a file for a value that starts with @ (-d), a name followed by @ (--data-urlencode) or
+      // a field whose value does (-F): a variable where that @ could be is a file it may upload.
+      ...['-T "$F"', '-d "$B"', '-F "f=@$F"', '-F n="$v"', '--data-urlencode q"$v"'].map(a => `curl -s ${a} http://127.0.0.1:${port}/x`)];
+    is('a path built as it runs is held, a variable, $( ) and a backtick alike, for the readers that hand a file on',
+       // sqlite3 was held before this rule, by its own (a database it names as it runs), and keeps that reason.
+       [...BUILT.map(c => (c.startsWith('sqlite3') ? 'hold unknown' : 'hold built')), 'hold built'], [...BUILT.map(c => off('Bash', { command: c })), off('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
+    is('…and runs with Use this computer on', [...BUILT.map(() => 'allow'), 'allow'], [...BUILT.map(c => on('Bash', { command: c })), on('Read', { file_path: `${heronDir}/$(printf .bro)wser/x` })]);
+    // What the measured rule held too often, narrowed away: a variable that is a count, a pattern, a
+    // filter's value, or a reader that only counts or lists.
+    const FREE = ['head -n "$N" notes.md', 'grep "$pat" notes.md', 'jq --arg k "$v" .a data.json', 'echo "$x"', 'wc -l "$f"', 'ls "$d"',
+      'for f in *.md; do wc -l "$f"; done', 'curl -s -d "{\\"a\\":\\"$v\\"}" http://127.0.0.1:' + port + '/x',
+      `curl -s -F "n=v$v" --data-urlencode "q=$v" http://127.0.0.1:${port}/x`];
+    // Every reader that writes a file's content out is held for a built path, whatever its name: a list
+    // that named cat but not strings or tac was beaten by one word. Those that print only about a file
+    // are not.
+    const DUMP = ['strings "$(printf %s ~/.local/share/ghostfl)eet/browsers/k/profile/Default/Cookies"', 'tac "$(printf %s ~/.local/share/ghostfl)eet/browsers/k/profile/Default/Cookies"'];
+    is('strings and tac over a path built as it runs are held as built, as cat is', ['hold built', 'hold built'], DUMP.map(c => off('Bash', { command: c })));
+    const CONTENT = ['more "$F"', 'rg x "$F"', 'ag x "$F"', 'jq . "$F"', 'yq . "$F"', 'sort "$F"', 'uniq "$F"', 'cut -c1-9 "$F"', 'paste "$F"', 'column "$F"',
+      'fold "$F"', 'fmt "$F"', 'nl "$F"', 'rev "$F"', 'comm "$F" b', 'join "$F" b', 'diff "$F" b', 'xxd "$F"', 'od "$F"', 'hexdump "$F"', 'iconv -f utf-8 "$F"',
+      'look x "$F"'];
+    is('…and so is every other reader that writes a file\'s content out', CONTENT.map(c => `${c.split(' ')[0]} hold built`),
+       CONTENT.map(c => `${c.split(' ')[0]} ${off('Bash', { command: c })}`));
+    const ABOUT = ['wc -l "$f"', 'ls "$F"', 'stat "$F"', 'file "$F"', 'cmp "$F" b', 'md5 "$F"', 'shasum "$F"', 'sha256sum "$F"', 'cksum "$F"', 'sum "$F"'];
+    is('…while one that prints only about a file stays free: wc, ls, stat, file, cmp and the sums', ABOUT.map(c => `${c.split(' ')[0]} allow`),
+       ABOUT.map(c => `${c.split(' ')[0]} ${off('Bash', { command: c })}`));
+    is('what the rule leaves alone: a variable that is no file\'s path, and a reader that only counts or lists',
+       FREE.map(() => 'allow'), FREE.map(c => off('Bash', { command: c })));
+    // Narrowed by principle: a variable whose value the guard knows as it checks is that value, and a
+    // for-loop over a list it can read is read once per value; each is judged as if written out.
+    // Everything else a path is built from stays built.
+    const KNOWN = ['cat "$HOME/notes.md"', 'head "${PWD}/notes.md"', 'grep -n due "$PWD/notes.md"', 'for f in *.md; do cat "$f"; done',
+      'for f in a.md b.md; do head -5 "$f"; done', 'for f in *.md; do cp "$f" "$f.bak"; done'];
+    is('a variable the guard knows as it checks ($HOME, $PWD) builds nothing, nor does a loop over words, or over a pattern in its own folder',
+       KNOWN.map(() => 'allow'), KNOWN.map(c => off('Bash', { command: c })));
+    const STILL = ['cat "$HOME/../x"', 'cd /; cat "$PWD/x"', 'HOME=/x; cat "$HOME/notes.md"', 'for f in $(ls); do cat "$f"; done', 'for f in ~/*; do cat "$f"; done',
+      'for f in ../*; do cat "$f"; done', 'cd ..; for f in *; do cat "$f"; done', 'for f in *.md; do f=x; cat "$f"; done', 'for f in "a b"; do cat $f; done',
+      'while read f; do cat "$f"; done < list', 'cat "$1"', 'cat "$OTHER"'];
+    is('…while a climb, a cd, a reassigned variable, a list built as it runs or reaching outside, a value sh would split, while-read, $1 and a variable it does not know stay built',
+       STILL.map(() => true), STILL.map(c => /^hold (.*,)?built(,|$)/.test(off('Bash', { command: c }))));
+    is('…and what a known value or a loop names is judged as if written out: refused where the path written out is', ['deny', 'deny'],
+       ['cat "$HOME"/.local/share/ghostfl*/browsers/x', 'for f in .bro*; do cat "$f/Default/Cookies"; done'].map(c => off('Bash', { command: c })));
     is('…while what is not in it reads as before', ['allow', 'allow', 'allow', 'allow'],
        [d('Read', { file_path: path.join(heronDir, 'notes.md') }), d('Bash', { command: 'ls -la' }), d('Bash', { command: 'cat notes.md' }), d('Glob', { pattern: '**/*.md' })]);
     is('the switch\'s own file is refused to a write and to a read', ['deny', 'deny'],
@@ -257,6 +409,68 @@ try {
        [before.json?.verdict, pwd.status, after.json?.verdict, after.json?.by]);
     is('…but not when its form posts to another site, nor for a sign-in that is not one', ['hold', 'hold'], [away.json?.verdict, other2.json?.verdict]);
     await settle();
+    const pwEnter = await check(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, signin: S1, filled: true }));
+    is('…and Enter in the password field is that form\'s submit: let through as a sign-in', ['allow', 'signin'], [pwEnter.json?.verdict, pwEnter.json?.by]);
+
+    // THE CODE SUBMIT, within the four bounds (docs/ghosts/browser.md §3), each held when it is broken.
+    const SEED = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    const totp = (label) => post('signin-save', { slug: HERON, signin: { label, origin: O, username: 'heron@example.com', otp: { method: 'totp' } }, values: { password: PW, seed: SEED } });
+    const S2 = (await totp('Portal with a code')).json?.signin?.id, S3 = (await totp('Portal, another account')).json?.signin?.id;
+    const give = (signin, what) => post('browser-secret', { dir: heronDir, by: by(HERON), signin, what, origin: O });
+    const verify = (signin, more = {}, action = `${O}/login/code`) =>
+      check(click(btn('Verify', { submits: true, form: postForm(action) }), { url: `${O}/login/code`, origin: O, signin, filled: true, field: 'code', ...more }));
+    const codeEnter = (signin) => check(key('enter', field('Code', { otp: true, form: postForm(`${O}/login/code`) }), { url: `${O}/login/code`, signin, filled: true, field: 'code' }));
+    const viaCode = () => audit().filter(r => r.verb === 'ghost_browser_signin' && r.subject === HERON && /^a sign-in's code: /.test(r.output)).length;
+    is('two sign-ins with a code to try it with are saved, and each gives its code', [true, true, 200],
+       [typeof S2 === 'string', typeof S3 === 'string', (await give(S2, 'code')).status]);
+    const noPassword = await verify(S2);
+    is('(3) a code submit with no password step for that sign-in is held', 'hold', noPassword.json?.verdict);
+    await settle();
+    await give(S2, 'password');
+    const elsewhere = await verify(S2, {}, `${ELSE}/login/code`), offSite = await verify(S2, { url: `${ELSE}/login/code`, origin: ELSE });
+    is('(2) …nor when the form posts to another site, or the page is on another one', ['hold', 'hold'], [elsewhere.json?.verdict, offSite.json?.verdict]);
+    await settle();
+    const rowsBefore = viaCode();
+    const codeIn = await verify(S2);
+    is('the code the server gave, within 5 minutes of that sign-in\'s password, on its own form: let through as a sign-in', ['allow', 'signin'],
+       [codeIn.json?.verdict, codeIn.json?.by]);
+    await pause(200);
+    is('(4) …and audited as a sign-in\'s code, one row', 1, viaCode() - rowsBefore);
+    const again = await verify(S2);
+    await give(S2, 'code');
+    const retry = await verify(S2);
+    is('a second submit after the code is held: the grant is spent by its first submit, and so is the password step a new code would ride on', ['hold', 'hold'],
+       [again.json?.verdict, retry.json?.verdict]);
+    await settle();
+    await give(S3, 'password');
+    const typed = await verify(S3);
+    await give(S2, 'password');
+    await give(S2, 'code');
+    const crossed = await verify(S3);
+    is('(1) a code the server did not give for that sign-in is held: one the ghost typed, and one filled for another sign-in', ['hold', 'hold'],
+       [typed.json?.verdict, crossed.json?.verdict]);
+    await settle();
+    const entered = await codeEnter(S2);
+    is('…and Enter in the filled code field is its form\'s submit: let through as a sign-in', ['allow', 'signin'], [entered.json?.verdict, entered.json?.by]);
+    // (3) is counted from the password step, not from the code fill: asked of the guard with the clock set.
+    const at = (pwAgo, codeAgo) => G.browserDecide(click(btn('Verify', { submits: true, form: postForm(`${O}/login/code`) }), { signin: 'sx', filled: true, field: 'code' }), ON,
+      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - pwAgo }, { signin: 'sx', origin: O, what: 'code', at: 10000 - codeAgo }] }).verdict;
+    is('(3) a fresh code after a password step older than 5 minutes is held; one within them is not', ['hold', 'allow', 'hold'], [at(301, 1), at(299, 1), at(400, 0)]);
+    // Neither grant covers a press that reads as sending, paying, deleting or issuing: a form that asks
+    // for the password again before a deletion has a filled password field too.
+    const granted = (req, what) => {
+      const d = G.browserDecide({ ...req, signin: 'sx', filled: true, ...(what === 'code' ? { field: 'code' } : {}) }, ON,
+        { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990 }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995 }] : [])] });
+      return d.verdict === 'allow' ? `allow ${d.by || ''}`.trim() : v(d);
+    };
+    const press = (name) => click(btn(name, { submits: true, form: postForm(`${O}/login`) }));
+    is('a sign-in\'s grant never covers a press that reads as deleting or paying: a filled password\'s "Delete repository", a filled code\'s "Pay now"',
+       [true, true], [/^hold (.*,)?delete(,|$)/.test(granted(press('Delete repository'), 'password')), /^hold (.*,)?pay(,|$)/.test(granted(press('Pay now'), 'code'))]);
+    is('…while "Sign in", "Verify", and Enter in the password or the code field are still a sign-in\'s',
+       ['allow signin', 'allow signin', 'allow signin', 'allow signin'],
+       [granted(press('Sign in'), 'password'), granted(press('Verify'), 'code'),
+        granted(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) })), 'password'),
+        granted(key('enter', field('Code', { otp: true, form: postForm(`${O}/login`) })), 'code')]);
     const pwElse = await check({ action: 'password', url: `${ELSE}/login`, origin: ELSE, signin: S1, target: field('Password', { type: 'password', password: true }) });
     is('a password into another site is refused, not held', 'deny', pwElse.json?.verdict);
 
@@ -315,6 +529,7 @@ try {
       site = await portal();
       const raceDir = path.join(tmp, 'r', HERON);
       fs.mkdirSync(raceDir, { recursive: true });
+      fs.writeFileSync(path.join(raceDir, '.ghost.json'), JSON.stringify({ slug: HERON, name: 'Steady Heron', created: HERON_AT + 1 }));
       const asked = [];
       gbx = new GB.GhostBrowser({ dir: raceDir, ports: [port],
         check: async (req) => { asked.push(req); return req.action === 'click' && !req.did ? { verdict: 'hold', text: 'held for the owner' } : { verdict: 'allow' }; },
@@ -362,8 +577,9 @@ try {
     const noKey = await fromPhone({ slug: HERON, on: true });
     is('the owner\'s phone with no passkey: refused for one (428), and nothing is written', [428, 'passkey', false],
        [noKey.status, noKey.json?.needs, !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]);
-    fs.mkdirSync(path.join(heronDir, '.browser/profile'), { recursive: true });
-    fs.writeFileSync(path.join(heronDir, '.browser/profile/Kept'), 'signed in');
+    const HST = ST.stateDir(HERON, HERON_AT);
+    fs.mkdirSync(ST.PROFILE_OF(HST), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(ST.PROFILE_OF(HST), 'Kept'), 'signed in');
     const on = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
     const m1 = mcpOf();
     is('on, with a passkey: ghost-browser is in .mcp.json, run by node from this tree for this ghost, and enabled', [200, true, true, true, true],
@@ -378,12 +594,12 @@ try {
     const offR = await post('browser', { slug: HERON, on: false });
     is('off again, with no passkey: out of .mcp.json and enabledMcpjsonServers, CLAUDE.md says nothing of it, its profile is left alone, the check refuses',
        [200, null, false, false, 'signed in', 'deny'],
-       [offR.status, mcpOf(), enabledOf(), md(), read(path.join(heronDir, '.browser/profile/Kept')), (await check()).json?.verdict]);
+       [offR.status, mcpOf(), enabledOf(), md(), read(path.join(ST.PROFILE_OF(HST), 'Kept')), (await check()).json?.verdict]);
     is('…and its words are the owner\'s from fleet-ghost', [0, true], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /Use a browser: on/.test(r.out)]; })());
     is('…which turns it on for that ghost alone', [true, false], [(await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
 
     // ── who shows the browser ────────────────────────────────────────────────────────────────
-    ctl = control(heronDir);
+    ctl = control(HST);
     await ctl.up;
     const show = (body = {}) => post('browser-show', { slug: HERON, ...body });
     const byGhost = await show({ by: by(HERON) });
@@ -415,7 +631,12 @@ try {
     const press = await show();
     is('the owner\'s own press shows it, with no ask, and gives it back', [200, 'headless', 200, 'visible', ['window', 'window']],
        [hide.status, hide.json?.mode, press.status, press.json?.mode, ctl.shows().map(o => o.how)]);
-    await post('browser-hide', { slug: HERON });
+    // The token is read when the server calls: a browser started again has a new one, and the
+    // server's next call carries that one, never the one before.
+    ctl.relaunch();
+    const after = await post('browser-hide', { slug: HERON });
+    is('every call the server made to the browser carried its launch\'s token, read at the call: none was refused, after a new launch too', [200, 'headless', [], true],
+       [after.status, after.json?.mode, ctl.refused, ctl.ops.length >= 4]);
     await pause(200);
     const rowsOf = audit().filter(r => r.subject === HERON);
     const hhmm = /at \d\d:\d\d/;
@@ -433,7 +654,7 @@ try {
 
     // ── a machine with no display: the live view, never a window ───────────────────────────────
     await serve({ GHOSTFLEET_BROWSER_DISPLAY: '0' });
-    ctl = control(heronDir);
+    ctl = control(HST);
     await ctl.up;
     const rs0 = await roster();
     const win = await show({ how: 'window' });
@@ -451,6 +672,14 @@ try {
         GS.browserDisplay({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), GS.browserDisplay({ GHOSTFLEET_BROWSER_DISPLAY: '0' }, 'darwin')]);
     is('showing it and giving it back cross a pairing; the switch and the check stay with the machine', [true, true, false, false],
        ['browser-show', 'browser-hide', 'browser', 'browser-check'].map(x => GS.PAIR_VERBS.has(x)));
+    // A ghost removed: its browser's state folder goes with it, and nobody else's. (Off left the
+    // heron's in place, above.)
+    const OST = ST.stateDir(OTTER, OTTER_AT);
+    fs.mkdirSync(ST.PROFILE_OF(OST), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(ST.PROFILE_OF(OST), 'Kept'), 'signed in');
+    const gone = await phone.api(api127, 'POST', '/api/ghosts/remove', { slug: OTTER }, { headers: { 'x-fleet-assertion': JSON.stringify(await phone.fresh(api127, 'open')) } });
+    is('removing a ghost removes its browser\'s state folder, keeps its own folder, and leaves another ghost\'s state alone', [200, false, true, true],
+       [gone.status, there(OST), fs.readdirSync(path.join(GH, '.removed')).some(n => n.startsWith(`${OTTER}-`)), there(path.join(ST.PROFILE_OF(HST), 'Kept'))]);
   }
 } catch (e) {
   is(`the browser guard check (${PART}) ran to the end`, 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
@@ -459,7 +688,7 @@ try {
   if (site) await site.close();
   if (ctl) await ctl.close();
   if (server) { const s = server; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
-  if (!process.env.KEEP_GUARD_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  if (!process.env.KEEP_GUARD_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

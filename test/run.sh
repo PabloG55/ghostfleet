@@ -39612,7 +39612,7 @@ fi
 # (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium. What it holds: the browser
 # is found (a system one before Playwright's, a full one before a headless shell) and named in words
 # when it is not, and nothing is installed; it runs headless over --remote-debugging-pipe and no
-# process of it listens on a TCP port; its profile is <ghost>/.browser/profile in a 0700 folder, told
+# process of it listens on a TCP port; its profile is in the ghost's 0700 state folder, outside its own, told
 # no password manager, no autofill, no session restore; every call is asked first, with what is
 # really at the ref and its frame's own origin, and a held press sends nothing; a password, a
 # username and a code are typed and never seen, not in an answer, the tree, a picture, a check, stderr

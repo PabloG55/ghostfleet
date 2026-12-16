@@ -6220,7 +6220,9 @@ function termBridge(sock, t, ip) {
 const views = new Set();                   // the live bridges, for the per-client cap and shutdown
 const VIEW_MAX_PER_CLIENT = 2;
 const VIEW_NOT_OWNER = new Set([CONNECT_ON_BEHALF, SMS_ON_BEHALF, 'voice', 'push', 'host']);
-const viewDir = (slug) => path.join(ghosts.ghostsHome(), slug);
+// The ghost's browser state folder, where its control socket is (lib/ghost-state.mjs stateDir, the
+// one function every caller asks), or null for no such ghost.
+const viewDir = (slug) => { const g = ghosts.list().find(x => x.slug === slug); return g ? ghosts.browserState(g) : null; };
 async function viewOpen(p, req, res, body, c, ip) {
   if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
   const owner = 'only the owner opens the live view of a ghost\'s browser, from the Ghosts screen';
@@ -6253,14 +6255,14 @@ function viewRemoteTicket(req, peer, remote, slug) {
   return ticket;
 }
 function viewUpgrade(req, sock, t, ip, refuse) {
-  const dir = viewDir(t.slug);
-  GV.stateOf(dir).then((st) => {
+  const state = viewDir(t.slug);
+  GV.stateOf(state).then((st) => {
     if (sock.destroyed) return;
     if (!st.ok || st.mode !== 'view') return refuse(409, 'the ghost\'s browser is not shown');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
                `Sec-WebSocket-Accept: ${wsAccept(req.headers['sec-websocket-key'])}\r\n\r\n`);
     sock.setNoDelay(true);
-    const b = GV.viewBridge(sock, t, { dir, ip, log, live: () => ticketCallerLive(t), onEnd: (x) => views.delete(x),
+    const b = GV.viewBridge(sock, t, { state, ip, log, live: () => ticketCallerLive(t), onEnd: (x) => views.delete(x),
       // The two rows a view writes, opened and closed: who, which ghost, and nothing it showed or took.
       audit: (row) => auditAppend({ ts: now(), client: t.client, ip, verb: 'ghost_browser_view', project: ghosts.projectName(), subject: t.slug,
         ...(t.pair ? { via: 'pair', origin_client: t.onBehalf } : t.local ? { confirmed: 'local' } : {}), result: row.result, output: row.output }) });

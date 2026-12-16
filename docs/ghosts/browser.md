@@ -12,9 +12,28 @@ person already has open with their own sessions. This is a separate browser that
 
 - **One Chromium per ghost**, started by the ghost's browser tools (`mcp/ghost-browser.mjs`, one
   stdio MCP server per ghost session) on its first call, and stopped when the session ends.
-- **Its profile is `<ghost>/.browser/profile`**, so a sign-in survives a restart. The `.browser`
-  folder is the ghost's but not its to touch: the guard refuses any tool call of the ghost's that
-  names it, whether to read or to write (its cookies are sign-ins).
+- **Its profile is in a state folder of its own, outside the ghost's folder and the ghosts' home**:
+  `~/.local/share/ghostfleet/browsers/<key>/profile` on every platform, so a sign-in survives a
+  restart. `<key>` is 16 hex of the sha256 of the
+  ghost's slug and the time it was made, so a ghost made again under the same name starts with a
+  fresh profile. The root and each folder in it are 0700.
+  - **One function gives the path**: `stateDir` in `lib/ghost-state.mjs`. The engine reads it from
+    the ghost's folder (`stateDirOf`, the folder's name and its `.ghost.json`'s `created`);
+    fleet-serve and the live view read it from the roster (`browserState` in `lib/ghosts.mjs`).
+  - **The root never follows `XDG_DATA_HOME`**, only the account's home (`stateRoot`): a service
+    (launchd, a systemd user unit) and a login session are started with different environments, and
+    the engine's socket and fleet-serve's client of it must name the same file. The guard asks the
+    same function (`contextOf`), and the suite refuses another spelling of the root outside
+    `lib/ghost-state.mjs`. **Why a
+    hash**: a readable `<slug>-<created>` puts the control socket (§5) past a Mac's 104 bytes under
+    an ordinary home.
+  - **The ghost's own `.browser` holds its downloads, and nothing of the profile.** A profile from
+    before, in `<ghost>/.browser/profile`, is moved out on the browser's first start.
+  - **Removing a ghost removes its state folder.** Turning Use a browser off leaves it (§8).
+  - **The guard refuses it to the ghost**, to read or to write: any tool call that names the root
+    or a folder in it, by its path or by its words (`ghostfleet/browsers`, however the rest of the
+    path is spelled), as it refuses `.browser`. A walk whose root holds it is held (see "What this
+    cannot promise" in §5).
 - **Found, never installed** (`findBrowser` in `lib/ghost-browser.mjs`): `$GHOSTFLEET_BROWSER`,
   then Chrome, Chromium and Edge in their usual places and on `PATH`, then a Playwright cache
   (`~/.cache/ms-playwright/chromium-*`, `chromium_headless_shell-*`, and the Mac's
@@ -131,7 +150,8 @@ answer is a no.
   text?,            // typed text; never into a password, otp or secret field
   length?,          // how many characters were typed (always sent with type)
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
-  signin?, filled?,  // a press on the form a sign-in's password was just set into: its id, and true
+  signin?, filled?, field?,  // a press on the form a sign-in's password or code was just set into: its id,
+                    // true, and field: 'code' for the code's
   replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
 → { verdict: 'allow'|'hold'|'deny', reason?, text?, ports: [n…] }
 ```
@@ -165,17 +185,51 @@ owner's rules and Always:
   - A control with no readable name is `unknown` and is held while any switch is on.
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
-- **Signing in is not held.** A submit of a form whose password field `password` just filled, for
-  a sign-in of that same origin, is `signin`: allowed and audited. The tool says so (`signin`,
-  `filled: true`), having checked in the page that the press is on that field's own form; the
-  server believes it only when it gave that sign-in's password for that origin in the last five
-  minutes, and only when the form posts back to that same origin. An owner's rule that matches the
-  press still holds it.
+- **Signing in is not held.** A login submit carrying the sign-in's own password or code, on that
+  sign-in's own origin, is `signin`: allowed and audited.
+  - **The password.** A submit of a form whose password field `password` just filled, for a sign-in
+    of that same origin. The tool says so (`signin`, `filled: true`), having checked in the page
+    that the press is on that field's own form; the server believes it only when it gave that
+    sign-in's password for that origin in the last five minutes, and only when the form posts back
+    to that same origin. Enter in the password field is that form's submit.
+  - **The code** (`field: 'code'`), within these bounds and only these:
+    (1) The code in the submitted form was filled by the sign-in's OWN code tool (TOTP, email or
+    SMS) for THIS sign-in, and not typed by the ghost. The `filled` record names the sign-in and the
+    field, and `type` into that field afterwards voids it.
+    (2) The submit is the form that holds that filled field, on the sign-in's origin: a click on
+    that form's submit, or Enter in that field.
+    (3) It falls within 5 minutes of THAT SIGN-IN'S PASSWORD STEP, not of the code fill. A code
+    submit with no password grant for that sign-in in the last 5 minutes is held.
+    (4) It is audited as 'signin', like the password step.
+    ANYTHING ELSE on that page is held as before, INCLUDING A SECOND SUBMIT AFTER THE CODE: the code
+    grant is spent by its first submit.
+  - A press that reads as sending, paying, deleting or issuing is never a sign-in's: this narrows
+    decision 2, so the sign-in grant never covers delete, pay, send or issue, and such a press is
+    held like any other. A form that asks for the password again before "Delete repository" has a
+    filled password field, and its press is judged as any press.
+  - How each bound is kept: the browser's engine keeps one record per field it filled
+    (`filledFor`), drops it when the ghost types into that field or presses any key there but
+    Enter and Tab, and claims `field: 'code'` only for a click on a submit of that field's own
+    form, or Enter in that very field. The server notes each value it gave (`noteFilled`, with
+    `what` and the time) and believes a code's claim only with a code it gave for that sign-in and
+    a password it gave for the same sign-in, both in the last five minutes (`browserDecide`,
+    `SIGNIN_S`). The first code submit it lets through spends the code AND the password step it
+    rode on (`spendCode`), so a second submit after the code, or a second code from the same
+    password step (a wrong code tried again), is held for the owner. A new password step starts a
+    new one.
+  - An owner's rule that matches the press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen.
 - **`password` / `code` into a frame whose origin is not the sign-in's own** is denied, not held.
   A password is never typed into another site.
+- **`password` goes only into a password field, and `code` only into a field that reads as one**:
+  `autocomplete=one-time-code`, or a name, id or label that is a word for a code (`readsAsCode` in
+  `lib/ghost-browser.mjs`). Anything else is denied, by the guard and again by the engine as it sets
+  the value (`SET_FN`). A real code field with none of those marks is refused, and the ghost tells
+  the owner, who types the code through Show: a code set into any other field of the sign-in's site
+  would ride the code's grant through that field's form. A field a code went into stays one for the
+  next code, though setting the value turned its autocomplete off.
 
 A held call is a hold card in the ghost's chat box (`holdOrOnce`), with the words in
 `lib/ghosts-model.mjs` and `web/ui/ghosts.jsx`.
@@ -256,10 +310,20 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 - **While it is shown, the owner has it.** Their input is theirs and is never held. The audit
   says when the owner took over and when they gave it back, and the ghost's tools answer "the
   owner has the browser" until then.
-- **Control** is a unix socket, `<ghost>/.browser/control.sock` (0600, in a 0700 folder), owned
-  by the MCP process. fleet-serve is its only client. It takes one JSON line per request:
+- **Control** is a unix socket, `<state folder>/control.sock` (0600, in the 0700 state folder of
+  §1), owned by the MCP process. fleet-serve is its only client, for itself and the live view (§10).
+  It takes one JSON line per request, and every line carries the launch's token:
+  - **The token** is 32 random bytes, as hex, in `control.token` beside the socket (0600). Each
+    launch of the tool writes a new one before the socket listens, and removes both when it ends.
+  - **A line without it, with a wrong one, or with the launch before's** is answered
+    `{ ok: false, why: 'bad-token' }`, and its connection is closed; nothing it asked is done. The
+    check compares sha256 digests in constant time.
+  - **Clients read the file when they call**, so a relaunched browser's token is the one the next
+    call carries. fleet-serve reads it per call (`controlCall` in `lib/ghosts.mjs`), and the live
+    view when it opens (`controlClient` in `lib/ghost-view.mjs`).
 
 ```
+{ token, op: … } on every line below.
 { op: 'state' }                        → { ok, mode: 'headless'|'visible'|'view', running, pid, url, title,
                                            tabs: [{ id, title, url, current }] }
 { op: 'show', how: 'window'|'view' }   → { ok, mode } | { ok: false, why, text }
@@ -272,8 +336,67 @@ source (ghostfleet store | op | bw | TOTP seed | IMAP | SMS inbox)
 `running` says whether a browser is up (the tool is, or there would be no socket), so the roster
 can say `stopped`. A failed `show` says why: `no-display`, `headless-shell`, `not-an-app`,
 `no-browser` or `launch-failed`. The socket is made when the tool starts, before any browser, and a
-socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux): a ghost folder
-deep enough to pass that gets no socket, and the tool says so on stderr.
+socket's path is held in a fixed-size field (104 bytes on a Mac, 108 on Linux, the NUL included).
+The socket is the home plus 63 bytes, so under a home of up to 40 bytes it fits a Mac's 103, whatever
+the slug. A home deep enough to pass that gets no socket, and the tool says so on stderr.
+
+### What this cannot promise
+
+- **A ghost runs as the same OS user as fleet-serve and its browser.** The state folder's 0700
+  keeps other accounts out, not the ghost. What keeps the ghost out is the guard, and the guard
+  reads tool calls. With Use this computer on, a call it cannot read runs; and a script the owner
+  approves runs whatever it says. Either one can read the profile and, with the token beside the
+  socket, drive the browser through `control.sock` without the guard. The token keeps out a process
+  that does not read the state folder; it cannot keep out one that does.
+- **Cookies are plaintext at rest.** The engine starts Chromium with `--use-mock-keychain` on a Mac
+  and `--password-store=basic` on Linux (§1), so nothing the system holds encrypts the profile's
+  cookies, and reading the profile is taking its sessions. That is why the profile is out of the
+  ghost's folder and refused by path and by word.
+- **The guard reads the words of a call, and a path can be built so the words do not say it.**
+  What it does about that, in `lib/ghost-guard.mjs` (`reachActs`):
+  - **A walk whose root holds the state root is held** (`sweep`), with Use this computer on too:
+    `grep -r`/`-R`, `rg`, `ag`, `find`, `tar`, `cp -r`, `ls -R`, `du`, `tree`, `zip -r`, `rsync -r`,
+    and the Grep and Glob tools given such a folder, or given none while in one. That is `/`, the
+    account's home, `~/.local` and every folder down to the root. Its harm is an honest search
+    reading every ghost's sessions into the conversation, which no switch makes right. A walk inside
+    the ghost's own folder is free.
+  - **A reading tool's `~` is the account's home**, as Claude Code reads it: Read, Grep and Glob
+    expand `~` and `~/…`, so the guard does too before every check, and a Glob walks from the part
+    of its pattern before the first wildcard (`~/**/x`, `/**/x`, `../../**`), whatever its path
+    says. Any other `~` form (`~user`, `~+`) is held as built. A reading tool's path is refused by its
+    words as well as by where it resolves, as a Glob pattern is.
+  - **A path built as it runs is held** (`unknown`, which Use this computer runs) for every reader
+    that writes a file's content out, as it is or reworked: `cat`, `tac`, `less`, `more`, `head`,
+    `tail`, `grep`, `rg`, `ag`, `jq`, `yq`, `sort`, `uniq`, `cut`, `paste`, `column`, `fold`, `fmt`,
+    `nl`, `rev`, `comm`, `join`, `diff`, `xxd`, `od`, `hexdump`, `strings`, `iconv`, `look` and
+    `base64`; for `cp`, `tar`, `zip`, `rsync` and `scp`; for a file `curl` uploads (`-T`, `-d @`,
+    `-F name=@`), words `xargs` appends, and a `<` redirect into one of them. A reader that prints
+    only about a file is not held for one: `ls`, `wc`, `stat`, `file`, `du`, `tree`, `cmp` and the
+    sums. "Built as it runs" is `$( )`, a backtick, an assignment from
+    either, a `while read` loop's variable, `$1` and its kin, and any variable the guard does not
+    know. The hold says so on its card in those words: a path built while the command runs, inside a
+    command that reads, copies or sends files. The Read tool's path is held the same way when it is
+    written as a shell would build it. An interpreter's script and a program the guard does not know
+    are held already, as calls it cannot read.
+  - **What is not built, and is judged as if written out** (`knownOf` and `loopRuns`):
+    - a variable whose value the guard knows as it checks: `$HOME`, `$USER`, `$TMPDIR`, and `$PWD`
+      with no `cd` in the command; never when the command names it any other way (`HOME=`, `export`,
+      `read`, `unset`), nor when a `..` could climb from it;
+    - a `for` loop's variable over words, or over a pattern that stays in the ghost's own folder
+      (`for f in *.md`): the command is read once for each value. A list built as it runs, a pattern
+      that could reach outside, or a value with a space in it (sh would split it) stays built.
+
+    So `cat "$HOME/notes.md"` is a read of `~/notes.md`, and a known value that spells a path the
+    guard refuses is refused like the path itself.
+  - **Measured on the live ghosts' own calls**, the run-time rule over every reader the guard knows
+    held more than 2 in 100 of them. A guard that holds everyday commands teaches the owner to press
+    Allow, so it was narrowed by what a variable is (one that is a count, a pattern or a filter's
+    value is no path) and by what the guard knows, as just said. The reader list was narrowed too, to
+    `cat`, `less`, `head`, `tail`, `grep` and `base64`, and that was one word from useless: `strings`
+    or `tac` over a built path read the cookie file `cat` was held for. Widened back to every reader
+    that writes a file's content out, it holds 1 of 51 live calls and 0 of 91 suite calls, the same
+    as the narrow list. On a sample of 51 calls, one held call is already 1.96 in 100: a sample this
+    size cannot tell a 2% rule from a 4% rule.
 
 ## 6. Sign-ins
 
@@ -462,6 +585,9 @@ owner's own taps and keys sent into it. The server half is `lib/ghost-view.mjs`.
   owner's own clients, never for an agent, a connected app, Siri, the SMS door, push or a host. The
   socket's gates are the terminal's: the Host, the rate limit, and an Origin that is required, not
   only checked when present.
+- **How it reaches the browser.** Through the ghost's control socket (§5), in its state folder (§1),
+  which the server finds from the roster's slug and the time the ghost was made (`viewDir` in
+  `bin/fleet-serve.mjs`), carrying the launch's token, read when the view opens.
 - **Opening it never shows the browser.** The view takes only a browser already shown as the
   view. The sheet sends `browser-show {how: 'view'}` only on the owner's press: the Show that
   opened it, or its own Show. It never does so on mount from restored, reloaded or polled state, and

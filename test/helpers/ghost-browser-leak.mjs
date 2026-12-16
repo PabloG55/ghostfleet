@@ -143,6 +143,7 @@ Object.assign(process.env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAK
   GHOSTFLEET_MESSAGES_DB: path.join(tmp, 'no-messages.db') });
 const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const GB = await mod('lib/ghost-browser.mjs');
+const GST = await mod('lib/ghost-state.mjs');
 const G = await mod('lib/ghost-guard.mjs');
 const SEC = await mod('lib/secrets.mjs');
 const SMSL = await mod('lib/otp-sms.mjs');
@@ -159,7 +160,9 @@ const STORES = [['the home folder', os.homedir()], ['the work profile (lib/secre
   ['the work profile\'s opt-in', path.join(os.homedir(), '.config/ghostfleet', SEC.PROFILES_FILE)], ['the secret store', FLEET],
   ['the SMS doors and connected apps (lib/connect-auth.mjs)', CONN.connectDir()], ['Messages (lib/otp-sms.mjs)', SMSL.messagesDb()],
   ['the Telegram outbox', process.env.GHOSTFLEET_TELEGRAM_DIR], ['the serve config', CONFIG], ['the audit', AUDIT], ['the ghosts', GH],
-  ['the browser\'s profile (PROFILE_DIR)', GB.PROFILE_DIR(heronDir)], ['tmux', process.env.TMUX_TMPDIR]];
+  // Before the ghost is made its profile has no folder yet (it is keyed by the date it was made):
+  // what this run will write to is the browsers' state root.
+  ['the browsers\' state root (lib/ghost-state.mjs)', GST.stateRoot()], ['tmux', process.env.TMUX_TMPDIR]];
 const outside = STORES.filter(([, p]) => !p || !inside(p)).map(([l]) => l);
 is(`every store this run touches is inside its own folder, as the libs in this process resolve them (${STORES.length})`, [], outside);
 if (outside.length) { console.log(rows.join('\n')); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(0); }

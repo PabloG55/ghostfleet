@@ -32,6 +32,7 @@ import { build } from 'vite';
 import { request, Authenticator } from './serve-client.mjs';
 import { start as portal } from './stub-portal.mjs';
 import * as GB from '../../lib/ghost-browser.mjs';
+import * as GS from '../../lib/ghost-state.mjs';
 import * as CA from '../../lib/connect-auth.mjs';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
@@ -40,15 +41,32 @@ import es from '../../web/ui/words/es.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
 const SHOTS = process.argv[3] || '';
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gv-')));
+const made = fs.mkdtempSync(path.join(under, 'gv-'));
+const tmp = fs.realpathSync(made);
 reapTmux(tmp);
+// The browsers' state root (lib/ghost-state.mjs) is the account's home's and nothing else's: this
+// process, the engine it starts and the server alike get the run's own HOME (below), so it is never
+// the real one. XDG_DATA_HOME is taken out of all three, because the rows near the end set it on one
+// side at a time.
+delete process.env.XDG_DATA_HOME;
+const REAL_HOME = os.homedir();
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const skipRow = (n, why) => rows.push(['#SKIP', n, why].join('\x1f'));
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 const until = async (fn, ms = 10000, step = 50) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(step); } };
 
-const HOME = path.join(tmp, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g');
+// Right in the folder the suite gave (<that folder>/h), because a control socket's path is the home
+// plus 63 bytes and a Mac holds 103; spelled as given, not resolved, for the same reason (on a Mac
+// /tmp is /private/tmp, 8 bytes more). The browser is still the one the account has.
+const HOME = path.join(under === os.tmpdir() ? made : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g');
+fs.mkdirSync(HOME, { recursive: true });
+process.env.HOME = HOME;
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+  const pw = [path.join(REAL_HOME, '.cache', 'ms-playwright'), path.join(REAL_HOME, 'Library', 'Caches', 'ms-playwright')].find(c => fs.existsSync(c));
+  if (pw) process.env.PLAYWRIGHT_BROWSERS_PATH = pw;
+}
+if (!process.env.GHOSTFLEET_BROWSER && !GB.findBrowser().ok) { const f = GB.findBrowser({ home: REAL_HOME }); if (f.ok) process.env.GHOSTFLEET_BROWSER = f.path; }
 const CONNECT = path.join(CFG, 'connect');
 // THIS process's too, not only the server's: lib/connect-auth.mjs reads the variable when it is
 // called, and a connected app registered in-process below would otherwise be written to the
@@ -122,8 +140,8 @@ const standin = http.createServer((req, res) => {
 });
 
 // The ghost's browser tool, over stdio as a session drives it (ghost-browser-check.mjs mcp()).
-function mcp(dir, serve) {
-  const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir) };
+function mcp(dir, serve, more = {}) {
+  const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir), ...more };
   const p = spawn(process.execPath, [path.join(root, 'mcp/ghost-browser.mjs'), '--dir', dir, '--serve', serve], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', id = 0, err = '';
   const waits = new Map();
@@ -155,9 +173,9 @@ function mcp(dir, serve) {
   return { rpc, call, end, err: () => err };
 }
 // The engine's control socket, standing in for the owner's Show and Hide (browser-show and
-// browser-hide, the server's own client of it).
-function control(sock) {
-  const c = net.connect(sock);
+// browser-hide, the server's own client of it), with the launch's token read when it asks.
+function control(state) {
+  const c = net.connect(GS.SOCK_OF(state));
   let buf = '';
   const waiters = [];
   c.setEncoding('utf8');
@@ -175,7 +193,8 @@ function control(sock) {
   const ready = new Promise((res) => { c.once('connect', () => res(true)); c.once('error', () => res(false)); });
   const ask = async (o, ms = 60000) => {
     if (!(await ready)) return { error: 'no connection' };
-    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify(o)}\n`); });
+    const token = read(GS.TOKEN_OF(state)).trim();
+    return new Promise((res) => { const t = setTimeout(() => res({ timeout: true }), ms); waiters.push((m) => { clearTimeout(t); res(m); }); c.write(`${JSON.stringify({ ...o, token })}\n`); });
   };
   return { ask, close: () => c.destroy() };
 }
@@ -284,7 +303,15 @@ try {
     m = mcp(heronDir, standinFile);
     await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     await m.call('open', { url: `${site.base}/form?big=1` });
-    ctl = control(path.join(heronDir, '.browser', 'control.sock'));
+    // The one path, from its three callers: the engine made its socket where ghost-state says for
+    // this ghost's slug and the time it was made, and the server's routes below reach it only by
+    // reading the same place from its own list (bin/fleet-serve.mjs viewDir, lib/ghosts.mjs
+    // controlCall), on a HOME of the server's own.
+    const heronState = GS.stateDir(HERON, 1797000000);
+    await until(() => fs.existsSync(GS.SOCK_OF(heronState)), 10000);
+    is('the engine\'s control socket and token are in the state folder of the ghost\'s slug and the time it was made, not in its folder',
+       [true, true, false, false], [fs.existsSync(GS.SOCK_OF(heronState)), fs.existsSync(GS.TOKEN_OF(heronState)), fs.existsSync(path.join(heronDir, '.browser', 'control.sock')), heronState.startsWith(`${heronDir}/`)]);
+    ctl = control(heronState);
     const headless = await openView();
     is('headless: the owner\'s open is refused, 409 not-view, and no ticket is given', [409, 'not-view', 'headless', false],
        [headless.status, headless.json?.why, headless.json?.mode, 'ticket' in (headless.json || {})]);
@@ -342,7 +369,8 @@ try {
     const ownerHere = await local('POST', '/api/ghosts/browser-view', { slug: HERON });
     is('a ghost\'s own caller (local trust, `by` set) is refused; the owner at this machine is given a ticket', [403, false, 200, true],
        [ghostCaller.status, 'ticket' in (ghostCaller.json || {}), ownerHere.status, typeof ownerHere.json?.ticket === 'string']);
-    if (!CA.connectDir().startsWith(tmp)) throw new Error(`refusing to register a test app outside this run: ${CA.connectDir()}`);
+    // This run's own folder or its own HOME (which sits beside it, for the socket's length).
+    if (![tmp, HOME].some(r => CA.connectDir().startsWith(`${r}${path.sep}`))) throw new Error(`refusing to register a test app outside this run: ${CA.connectDir()}`);
     CA.addClient({ id: 'acme-app', name: 'Acme app', redirect: 'http://localhost/callback' });
     const app = CA.mintToken({ client: 'acme-app', agent: { sock: 'cf-ghosts', session: HERON, profile: 'work' } });
     // Sent as the phone sends its own (not over local trust, which outranks any bearer): the two
@@ -427,6 +455,52 @@ try {
     ctl.close(); ctl = null;
     const code0 = await m.end(); m = null;
     is('the ghost\'s browser tool ends cleanly when its session does', 0, code0);
+
+    // ── ONE ROOT, whatever XDG_DATA_HOME says on either side ─────────────────────────────────
+    // The engine and the server each ask lib/ghost-state.mjs for the ghost's state folder, in
+    // environments of their own (a service and a login session are started with different
+    // variables). Set on one side only, it must change nothing: the engine's socket is where the
+    // server looks, and the server's state op (the roster's mode, lib/ghosts.mjs controlCall)
+    // reaches the engine. And nothing of OURS is made under it: on Linux the browser (or GLib and
+    // GTK inside it) keeps files of its own under XDG_DATA_HOME, which are not ours to forbid, and
+    // a Mac's Chrome ignores the variable, so "nothing at all" passed on a Mac and was red on
+    // Linux. Each row has a folder of its own, so neither reads what the other's run left, and a
+    // failure names what it found there, names only, so the next red says what made them.
+    const fresh = (name) => { const d = path.join(made, name); fs.mkdirSync(d, { recursive: true }); return d; };
+    const oursUnder = (xdg) => {
+      const top = fs.readdirSync(xdg).sort();
+      let ours = top.includes('ghostfleet');
+      const walk = (d, depth) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          if (ours) return;
+          if (e.name === 'control.sock' || e.name === 'control.token') ours = true;
+          else if (e.isDirectory() && depth < 6) walk(path.join(d, e.name), depth + 1);
+        }
+      };
+      walk(xdg, 0);
+      return ours ? { 'ours under XDG_DATA_HOME, which holds': top } : false;
+    };
+    const modeNow = async () => { try { return ((await local('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === HERON)?.browser?.mode || null; } catch { return null; } };
+    const sideBySide = async (more, xdg) => {
+      m = mcp(heronDir, standinFile, more);
+      await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
+      await m.call('open', { url: `${site.base}/form` });
+      const up = !!(await until(() => fs.existsSync(GS.SOCK_OF(heronState)), 10000));
+      const mode = (await until(async () => ((await modeNow()) === 'headless' ? 'headless' : null), 6000, 200)) || await modeNow();
+      const stray = oursUnder(xdg);
+      const code = await m.end(); m = null;
+      return [up, mode, stray, code];
+    };
+    const XDG_E = fresh('xdg-engine'), XDG_S = fresh('xdg-serve');
+    is('XDG_DATA_HOME set for the ghost\'s browser tool only: its socket is in the state folder the server computes, the server\'s state op reaches it, and no ghostfleet folder, socket or token is made under XDG_DATA_HOME',
+       [true, 'headless', false, 0], await sideBySide({ XDG_DATA_HOME: XDG_E }, XDG_E));
+    serve.kill('SIGTERM');
+    await until(() => serve.exitCode !== null || serve.signalCode !== null, 5000);
+    const logFd2 = fs.openSync(SLOG, 'a');
+    serve = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env: { ...env, XDG_DATA_HOME: XDG_S }, stdio: ['ignore', logFd2, logFd2], cwd: tmp });
+    fs.closeSync(logFd2);
+    const again = await until(async () => { try { return (await local('GET', '/healthz')).status === 200; } catch { return false; } }, 15000, 100);
+    is('…and set for the server only, restarted with it: the same', [true, true, 'headless', false, 0], [!!again, ...(await sideBySide({}, XDG_S))]);
   }
 } catch (e) {
   is('the live view\'s run went to the end', 'no error', String(e && e.stack || e));
@@ -679,4 +753,5 @@ try {
 
 console.log(rows.join('\n'));
 fs.rmSync(tmp, { recursive: true, force: true });
+fs.rmSync(HOME, { recursive: true, force: true });
 process.exit(0);

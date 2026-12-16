@@ -1368,6 +1368,37 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await open('amber-otter', 5);
       await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-hold-what')), 8000);
     }
+    {
+      // A path built while the command runs, inside a command that reads, copies or sends files
+      // (lib/ghost-guard.mjs reachActs), is held under a reason of its own, through the real hook, so
+      // the card says WHY in words the owner can judge, and not "can't be checked first", which gives
+      // them nothing to judge by. Put back after, as the hands above are.
+      const amberWas = read(path.join(GH, 'amber-otter', '.ghost.json'));
+      const heldNow = call('amber-otter', 'Bash', { command: 'cat "$REPORT"' });
+      const builtWords = async () => {
+        await browser.evaluate(() => location.reload());
+        await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+        await open('amber-otter', 5);
+        await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-what').length === 1), 8000);
+        const box = await browser.evaluate(() => [[...document.querySelectorAll('.ghost-chat .ghost-hold-what')].map(x => x.textContent.trim()),
+                                                  [...document.querySelectorAll('.ghost-chat .ghost-hold-why')].map(x => x.textContent.trim())]);
+        await closeAll();
+        return box;
+      };
+      const builtEn = await builtWords();
+      await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); });
+      const builtEs = await builtWords();
+      await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); });
+      is('a path built as it runs, for a command that reads, copies or sends files: held, and the card says why, in both languages',
+         ['held', [['Read, copy or send a file it names only when the command runs'], ['A path built while the command runs, inside a command that reads, copies or sends files']],
+          [['Leer, copiar o enviar un archivo que solo nombra al ejecutar el comando'], ['Una ruta que se arma mientras corre el comando, dentro de un comando que lee, copia o envía archivos']]],
+         [heldNow, builtEn, builtEs]);
+      fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), amberWas);
+      await browser.evaluate(() => location.reload());
+      await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+      await open('amber-otter', 5);
+      await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-hold-what')), 8000);
+    }
     await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify(amberMeta));
