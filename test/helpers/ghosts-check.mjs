@@ -217,27 +217,58 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [true, true, true, true, true], [md.includes('## How you talk'), md.includes('This comes before any other instruction'),
                                 md.includes('`fleet-ghost ask "your question"`'), md.includes('never WEATHER_KEY or a command'),
                                 md.includes('no message before or after asking')]);
-  // The one thing plain words let through. A ghost refused for a scope its key lacked told the
-  // owner "your key doesn't let me open emails": the plain-words rule had taken the scope's name
-  // for code and who could add it for detail, and the owner had to ask. Both halves together,
-  // since dropping the never-show line would pass the first and undo the block it is carved from.
+  // A thing plain words let through. A ghost refused for a scope its key lacked told the owner
+  // "your key doesn't let me open emails": the plain-words rule had taken the scope's name for code
+  // and who could add it for detail, and the owner had to ask. Both halves together, since dropping
+  // the never-show line would pass the first and undo the block it is carved from.
   const BLOCKED = 'When something you cannot change stops you';
   is('route new: CLAUDE.md says a blocked ghost names what is missing, once in quotes, and who can add it, and still shows no commands',
      [true, true, true, true, true], [md.includes(BLOCKED), md.includes('once and in quotes'), md.includes('who can add it'),
                                       md.includes('still no commands, request paths,'), md.includes('Never show them commands')]);
-  // A ghost made before the rule gets it at its next start: prepareStart writes the block again,
-  // and what the owner or the ghost wrote outside it stays. Its CLAUDE.md is put back as one from
-  // before (the block without the rule, a note of its own under it), and the ghost is started.
+  // ...and it says it is AN exception, since the links below are a second one: a paragraph that
+  // calls itself the only exception, read beside another, tells the ghost one of the two is wrong.
+  is('route new: the blocked ghost\'s rule calls itself an exception to the never-show rule, not the one exception',
+     [true, false], [md.includes('so it is an exception to the rule above'), md.includes('the one exception')]);
+  // The way to open what it found. A ghost summed up some emails with forty links to them in its
+  // own tool results and showed none: the plain-words rule had read every address as code. Each
+  // part the rule carries is asked for: the link as words, the search when the service gave none,
+  // that a built address is shown only once opened and seen to be that record (an unchecked one
+  // looks just as real), the note that saves the next search, the words when nothing works, the
+  // refusals, and the never-show line with them, since a rule that replaced that line would pass
+  // every other check here.
+  const LINKS = 'When you tell the owner about something you found';
+  is('route new: CLAUDE.md says to link what it found in the owner\'s app, to search when none was given, to show a built address only once opened and seen, never an API or signed one, and still no commands',
+     [true, true, true, true, true, true, true, true, true],
+     [md.includes(LINKS), md.includes('[the email from the venue](https://…)'), md.includes('If the service did not give you that address, look for it'),
+      md.includes('only after you opened it and saw that same record there'), md.includes('write how it is built in your notes'),
+      md.includes('(the section, then its name), with no link'), md.includes('Never link an API address'),
+      md.includes('a signature or an expiry'), md.includes('Never show them commands')]);
+  // The search's last step is the ghost's own browser, and it is said only while Use a browser is on:
+  // a ghost without one, told to look there, would go looking for a browser it does not have.
   {
-    const f = path.join(sh, 'CLAUDE.md'), at = md.indexOf(BLOCKED);
-    const NOTE = '## My notes\n\nThe owner wants the summary before nine.\n';
+    const M = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
+    const g = { name: 'Steady Heron', slug: 'steady-heron', role: 'Runs my day.', about: 'Runs my day' };
+    const STEP = 'then the app itself if your';
+    is('block: the browser step of the search is there with Use a browser on and absent with it off, the rest of the rule either way',
+       [true, false, true, true], [M.ghostBlock({ ...g, browser: true }).includes(STEP), M.ghostBlock(g).includes(STEP),
+                                   M.ghostBlock({ ...g, browser: true }).includes('saw that same record there'), M.ghostBlock(g).includes('saw that same record there')]);
+  }
+  // A ghost made before a rule gets it at its next start: prepareStart writes the block again, and
+  // what the owner or the ghost wrote outside it stays. Its CLAUDE.md is put back as one from
+  // before (the block without that rule, a note of its own under it), and the ghost is started.
+  // Once for each rule, each from the block as it was made.
+  for (const [RULE, NOTE, what] of [
+    [BLOCKED, '## My notes\n\nThe owner wants the summary before nine.\n', 'the rule'],
+    [LINKS, '## My notes\n\nThe owner reads the venue emails in the browser.\n', 'the links rule'],
+  ]) {
+    const f = path.join(sh, 'CLAUDE.md'), at = md.indexOf(RULE);
     const stale = (at >= 0 ? md.slice(0, at) + md.slice(md.indexOf('\n\n', at) + 2) : md) + `\n${NOTE}`;
     fs.writeFileSync(f, stale);
     const st = await api('POST', '/api/ghosts/start', { slug: 'steady-heron' });
     const now = read(f) || '';
-    is('start: a ghost whose CLAUDE.md predates the rule has it after its next start, its own notes kept, once',
-       [false, 200, true, true, true, 1], [stale.includes(BLOCKED), st.status, now.includes(BLOCKED), now.includes(NOTE),
-                                           now.includes('Never show them commands'), now.split(BLOCKED).length - 1]);
+    is(`start: a ghost whose CLAUDE.md predates ${what} has it after its next start, its own notes kept, once`,
+       [false, 200, true, true, true, 1], [stale.includes(RULE), st.status, now.includes(RULE), now.includes(NOTE),
+                                           now.includes('Never show them commands'), now.split(RULE).length - 1]);
   }
   // ── trusted before it starts (lib/ghosts.mjs trustHome) ──────────────────────────────────
   // A ghost's folder is in no repository, so claude would open it on the trust dialog with
