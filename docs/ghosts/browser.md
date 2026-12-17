@@ -87,10 +87,15 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
     network, and connects only to the address it checked. Nothing of the request has left by then.
   - "This computer or its network" means:
     - **IPv4:** 0/8, 10/8, 100.64/10 (shared, where a tailnet lives), 127/8, 169.254/16,
-      172.16/12, 192.168/16, 224/4 and 240/4.
-    - **IPv6:** `::`, `::1`, fc00::/7, fe80::/10, fec0::/10 and ff00::/8.
+      172.16/12, 192.168/16, 198.18/15 (benchmarking: a fake-IP DNS tool answers every name from
+      it, then resolves the name itself), 224/4 and 240/4.
+    - **IPv6:** `::`, `::1`, fc00::/7, fe80::/10, fec0::/10, ff00::/8 and Teredo (2001::/32, whole:
+      it carries a server's v4 and an obfuscated client's, and either can be private).
     - **v4 inside v6:** any v6 spelling of a blocked v4 address (mapped, compatible, SIIT, NAT64,
-      6to4).
+      6to4). The local-use NAT64 prefix 64:ff9b:1::/48 is read at every length RFC 6052 allows
+      (/48, /56, /64 and /96, which put the v4 in different bits around the u octet), and an
+      address in it is refused when the v4 at any of them is blocked; the well-known 64:ff9b::/96
+      is read as it always was.
     - **This machine's own addresses:** every address on its interfaces, read when asked. That
       includes its tailnet and public addresses, where a service on 0.0.0.0 answers.
     - **Names, before any lookup:** `localhost`, `*.localhost`, `*.local`, `*.internal` and this
@@ -166,7 +171,7 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 | `look`     |                                                | a screenshot, with secret fields masked              |
 | `click`    | `ref`                                          | click an element                                     |
 | `type`     | `ref`, `text`, `replace?`                      | type into a field                                    |
-| `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …)            |
+| `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …); never one that copies, cuts or pastes while a filled value is held |
 | `wait`     | `text?`, `url?`, `timeout?`                    | wait for text on the page or a URL, at most 60 s     |
 | `tabs`     |                                                | list the tabs                                        |
 | `focus`    | `tab`                                          | switch to a tab                                      |
@@ -456,7 +461,10 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
 - **`look` masks** every `input[type=password]`, every field with `autocomplete=one-time-code` or a
   name, id or label that reads as a code (`readsAsCode`), and every field a secret was typed
   into this session. Each is covered with a solid box before the capture, and the box comes off
-  after it. A page that takes a box away while the picture is taken gets no picture.
+  after it. A page that takes a box away while the picture is taken gets no picture. The picture is
+  of the page alone: no title, tab strip or address bar is drawn in it (measured headless, where
+  `look` is the only way it is taken), so a value a page puts in its title or address is `[secret]`
+  in every answer and is in no picture.
   - **The cover follows the value as well as the field.** Any input or textarea, in any frame and
     open shadow root, that holds a filled value is covered too: a "show password" that puts a text
     field in the password field's place, a clone of it, one turned into a text field. What each
@@ -465,19 +473,52 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
     whose fields cannot be read gets no picture. A field found holding one is a secret field from
     then on, so a key that then changes what it holds leaves it covered. `tree`, and every press and
     key, which read the field at its ref first, find such a field the same way.
+  - **…and into the page's text.** A page that writes a filled value into its own text (a "you
+    typed …" line, a summary, a copy in a frame) has it covered where it is drawn: in every frame
+    and open shadow root the field covers reach, every text node is read back to the tool, the value
+    is looked for there in every spelling `scrub` knows, and the page is handed only which node and
+    where in it, to measure as a range and cover line by line. The words around it stay readable.
+    Text inside a `select` is drawn by the select, so the select is covered. The text of a
+    `contenteditable` is text, and is covered the same way. A frame whose text cannot be read gets
+    no picture, as one whose fields cannot.
+  - **A code split into one-character boxes.** A page that draws a code as a row of boxes, one digit
+    each, gets the code in one of them and spreads it over the rest, or copies it there from a field
+    of its own. A group of such boxes is two or more text fields with a `maxlength` of 1 that come
+    one after another among the page's text fields, with no other text field between them, each
+    beside the one before it under the same parent or in the same form. On a page a code was set
+    into, a group is the code's when the code went into one of its boxes, or one of them holds a
+    part of it, and every box of it is then a secret field in `tree` (`[secret]`, with no digit) and
+    covered in `look`. It stays one, by node, as a field found holding a value does, for as long as
+    the code is remembered: until `done`, or until the browser closes by itself. Boxes on a page no
+    code was set into are ordinary fields.
   - "Reads as a code" goes by words, not letters: the name is split into its words
     (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
     `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
     match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
     address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
+- **`key` does not copy, cut or paste while a value is held.** While any field of this browser, in
+  any tab or frame, holds a filled value, or holds anything at all once it was found holding one, a
+  key that copies, cuts or pastes is not pressed and nothing is asked: Control or Meta with C, X or
+  V (either case, whatever else is held with it), Shift+Insert, Control+Insert and Shift+Delete. The
+  answer is fixed words, and says to use `type` to put text in a field. On Linux the browser maps
+  these keys itself, headless included: Show password, then Control+A and Control+C in the field
+  and Control+V in a search box, carried a filled password into that box, and on to the next page's
+  address and text. On a Mac, headless, the same keys moved nothing. Nor can the ghost's pointer
+  move a selection: `click` is one press and release of the left button at one point, so it
+  neither drags one nor pastes Linux's primary selection with the middle button. After `done` the
+  values are gone, and so is the refusal.
 - **What none of this covers.** A page can always show a value somewhere none of these look:
-  - text the page draws with the value in it is `[secret]` in `tree` but is in `look`'s picture,
-    and so is a value in a `contenteditable`, a canvas or an image;
+  - text the page draws with the value in it is covered only where the value is whole inside one
+    text node: one split over several (a digit or a letter to an element), drawn by CSS (`::before`,
+    `::after`), in a `placeholder`, inside a closed shadow root, on a canvas or in an image is in
+    `look`'s picture, though `[secret]` in `tree` wherever `tree` reads it whole;
   - a value the page changes is not recognised: encoded some other way (base64, hex), reversed,
     hashed, or broken up by more than one character;
+  - one-character boxes that are not one group by the rule above (each in a wrapper of its own and
+    in no form, or drawn as something other than text fields) are not covered as a code's boxes;
   - a value matches wherever it is, so a code's six digits are `[secret]` in any other text of the
-    same session too;
+    same session too, and covered in a picture wherever they are drawn as text;
   - the browser keeps the addresses and titles of the pages it showed, so a site that puts a value
     in either puts it in the profile: one put in the next page's address and title was measured in
     `Default/History` (as it is and encoded), the HTTP cache and `ukm_db`.
@@ -696,10 +737,11 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - **The owner's own commands are refused by their name, and by nothing else.** The guard refuses
     `fleet-secret keys` (and `work-profile`, its old name), `fleet-ghost screen`, and the four
     `fleet-serve` verbs that make a device or a machine's place: `enroll`, `pair`, `relay join` and
-    `relay pair`. It refuses them by the command's name: in any case, by a path to it, behind `env`,
-    `sh -c` or `xargs`, with any option after the verb, and with a verb built as it runs or globbed.
-    Any other `fleet-serve` verb (`status`, `revoke`, the daemon itself) is judged as a call the guard
-    cannot read, as before. Three spellings are not that name, and pass while Use this computer is on:
+    `relay pair`. It refuses them by the command's name: in any case the disk reads as that name
+    (above), by a path to it, behind `env`, `sh -c` or `xargs`, with any option after the verb, and
+    with a verb built as it runs or globbed. Any other `fleet-serve` verb (`status`, `revoke`, the
+    daemon itself) is judged as a call the guard cannot read, as before. Three spellings are not that
+    name, and pass while Use this computer is on:
     - A call through the runtime's own file, `node <runtime>/bin/fleet-secret.mjs keys …` or
       `node <runtime>/bin/fleet-serve.mjs enroll …`, is `node` running a script, a call the guard
       cannot read: held while Use this computer is off, and let through while it is on, as
@@ -707,7 +749,9 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     - So is an option placed before the verb (`fleet-secret --profile … keys off`, `fleet-serve
       --port … enroll`), though neither command reads it as that verb: `fleet-secret` refuses the
       form and `fleet-serve` starts the daemon instead, and neither changes anything.
-    - So is a variable naming the command (`$X enroll`), which the guard cannot read either.
+    - So is a variable that names the command (`f=fleet-secret; $f keys on`, `X=fleet-serve; $X
+      enroll`): held with Always offered while Use this computer is off, and let through while it is
+      on.
 
     Each command's own refusal of a ghost's session (its slot, its folder) is still in the way, but a
     ghost can clear it (`cd`, `env -u`), where the guard is the check it cannot. And while the switch
@@ -735,8 +779,10 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   lives, its `--proxy-server` port is free, and a listener planted there becomes that window's
   proxy. It sees every name the window asks for and any page sent without TLS, and it can steer
   where the window's connections go.
-- **"Its network" is the private, shared and link-local ranges and this machine's own addresses**
-  (§1). A device on the LAN with a global IPv6 address is reached like any host on the internet,
+- **"Its network" is the private, shared and link-local ranges, 198.18.0.0/15, Teredo
+  (2001::/32), the local-use NAT64 prefix at every length it can be used at, and this machine's
+  own addresses** (§1). It cannot know an operator's own NAT64 prefix, and it does not cover a
+  fake-IP DNS tool whose range is not 198.18.0.0/15. A device on the LAN with a global IPv6 address is reached like any host on the internet,
   and so is a port the router forwards back through its public IPv4 (hairpin NAT).
 - **A site on this computer or the LAN can't be used by a ghost.** The owner's router page, a NAS
   or a dev server on localhost don't load, and there is no switch to allow one.
