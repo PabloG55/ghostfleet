@@ -43,8 +43,9 @@ const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 // control socket is under it (lib/ghost-state.mjs), and a socket's path has a length limit.
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : null;
 const HOME = under ? path.join(under, 'h') : path.join(tmp, 'home'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'ghosts');
-// The ghosts run as the WORK profile here, so its store is ~/.claude/fleet: refused until the
-// owner opts it in, which is the first thing these rows check.
+// The ghosts run as ~/.claude here (the `work` profile's folder), so their store is ~/.claude/fleet:
+// it keeps keys by default like every profile's, and the owner turns them off and on again from a
+// terminal, which the first rows check.
 const FLEET = path.join(HOME, '.claude/fleet');
 const BIN = path.join(tmp, 'bin'), EVIL = path.join(tmp, 'evil'), LOOSE = path.join(tmp, 'loose');
 const LOG = path.join(tmp, 'standin.log'), MARK = path.join(tmp, 'evil-ran'), MARK2 = path.join(tmp, 'run-ran');
@@ -187,26 +188,39 @@ try {
     { env: { ...env, CHECK_DIR: FLEET }, encoding: 'utf8' }).stdout.trim();
   const PROFILES = path.join(CFG, 'secret-profiles.json');
 
-  // ── the work profile: off until the owner says otherwise ─────────────────────────────────
-  is('work profile: refused by default (usableDir on HOME/.claude/fleet)', 'refused: secrets are disabled for the work profile', usable());
+  // ── keys, per profile: on by default, off and on again from the owner's terminal ──────────
+  // The words are written out, not imported: a row that took them from lib/secrets.mjs would pass on
+  // any words at all.
+  const KEYS_OFF = 'keys are turned off for this profile on this computer; the owner can turn them on from their own terminal: fleet-secret keys on';
+  const KEYS_OFF_ES = 'las claves están desactivadas para este perfil en esta computadora; el dueño de esta computadora puede activarlas desde su propia terminal: fleet-secret keys on';
+  const CLAUDE = fs.realpathSync(path.join(HOME, '.claude'));
+  const said = [];
+  const keys = (args, more, cwd) => { const r = cli(['keys', ...args], more, cwd); said.push(r.stdout, r.stderr); return r; };
+  is('keys: on by default for ~/.claude, with no keys setting (usableDir on HOME/.claude/fleet)', ['allowed', false], [usable(), fs.existsSync(PROFILES)]);
+  const turnedOff = keys(['off']);
+  is('keys off (the ghosts\' profile, ~/.claude here): { on: false } for its canonical path, and the answer names it',
+     [0, `keys are off for ${CLAUDE} since`, { on: false, by: 'terminal' }],
+     [turnedOff.status, turnedOff.stdout.split('\n')[0].replace(/ since .*/, ' since'), (({ on, by }) => ({ on, by }))(JSON.parse(read(PROFILES) || '{}')[CLAUDE] || {})]);
   const early = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', password: { source: 'ghostfleet', item: 'PORTAL_PW' } }, values: { password: V.pw } });
-  is('work profile: a sign-in\'s value is refused before the owner opts in, and no store is made',
-     [409, true, false], [early.status, /fleet-secret work-profile on/.test(early.json?.text || ''), fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
-  const asSlot = cli(['work-profile', 'on'], { CLAUDE_FLEET_SLOT: HERON });
-  const asCwd = cli(['work-profile', 'on'], {}, heronDir);
-  is('work profile: the opt-in from a ghost\'s session is refused (its slot, its folder), and nothing is written',
-     [2, 2, false], [asSlot.status, asCwd.status, fs.existsSync(PROFILES)]);
+  said.push(early.text);
+  is('keys off: a sign-in\'s value is refused (409) in exactly the new words, English and Spanish, and no store is made',
+     [409, KEYS_OFF, KEYS_OFF_ES, false], [early.status, early.json?.text, early.json?.text_es, fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
+  const keysFromGhost = [keys(['on'], { CLAUDE_FLEET_SLOT: HERON }), keys(['on'], {}, heronDir),
+    cli(['work-profile', 'on'], { CLAUDE_FLEET_SLOT: HERON }), cli(['work-profile', 'on'], {}, heronDir)];
+  is('keys on from a ghost\'s session is refused (its slot, its folder, by either name), and keys stay off',
+     [[2, 2, 2, 2], false, `refused: ${KEYS_OFF}`], [keysFromGhost.map(r => r.status), JSON.parse(read(PROFILES) || '{}')[CLAUDE]?.on, usable()]);
   // The guard refuses the verb itself, however it is spelled, with Use this computer off AND on:
   // the command's own check can be cleared by the ghost (cd, unset, env -u), the guard's cannot.
+  // Each spelling is asked by both names of the verb.
   const gctx = G.contextOf({ dir: heronDir, home: GH });
   const off = { switches: { message: false, data: false, money: false, host: false } };
-  const SPELLINGS = ['fleet-secret work-profile on', 'cd / && fleet-secret work-profile on', 'unset CLAUDE_FLEET_SLOT; fleet-secret work-profile on',
-    'env -u CLAUDE_FLEET_SLOT fleet-secret work-profile on', 'env -i fleet-secret work-profile on', 'env -C / fleet-secret work-profile on',
-    'env -S "fleet-secret work-profile" on', 'sh -c "fleet-secret work-profile on"', 'V=work-profile; fleet-secret $V on',
-    'echo work-profile on | xargs fleet-secret', `${path.join(root, 'bin/fleet-secret')} work-profile on`,
-    '~/.local/bin/fleet-secret work-profile on', 'env -u CLAUDE_FLEET_SLOT ./fleet-secret work-profile on'];
+  const SPELLINGS = ['fleet-secret keys on', 'cd / && fleet-secret keys on', 'unset CLAUDE_FLEET_SLOT; fleet-secret keys on',
+    'env -u CLAUDE_FLEET_SLOT fleet-secret keys on', 'env -i fleet-secret keys on', 'env -C / fleet-secret keys on',
+    'env -S "fleet-secret keys" on', 'sh -c "fleet-secret keys on"', 'V=keys; fleet-secret $V on',
+    'echo keys on | xargs fleet-secret', `${path.join(root, 'bin/fleet-secret')} keys on`,
+    '~/.local/bin/fleet-secret keys on', 'env -u CLAUDE_FLEET_SLOT ./fleet-secret keys on'].flatMap(c => [c, c.replace(/keys/, 'work-profile')]);
   const verdicts = SPELLINGS.flatMap(c => [G.decide('Bash', { command: c }, off, gctx).verdict, G.decide('Bash', { command: c }, off, gctx, { computer: true }).verdict]);
-  is('guard: `fleet-secret work-profile` is refused in every spelling, with Use this computer off and on',
+  is('guard: `fleet-secret keys` and `work-profile` are refused in every spelling, with Use this computer off and on',
      SPELLINGS.flatMap(() => ['deny', 'deny']), verdicts);
   // A refusal is the only thing a fleet command's NAME earns outside the trusted folders: the same
   // name elsewhere asking for anything else is a program this cannot vouch for, as before.
@@ -219,10 +233,11 @@ try {
   is('guard: the sign-ins file is protected like the screen\'s', ['deny', 'deny'],
      [G.decide('Write', { file_path: path.join(GH, G.SIGNINS_FILE), content: '{}' }, {}, gctx).verdict,
       G.decide('Bash', { command: `echo '{}' > ${path.join(GH, G.SIGNINS_FILE)}` }, off, gctx, { computer: true }).verdict]);
-  const opted = cli(['work-profile', 'on']);
-  is('work profile: the owner turns it on, is told the threat model, and the store opens',
-     [0, true, true, 'allowed'], [opted.status, /0600 file beside the store/.test(opted.stdout), /shared work machine/.test(opted.stdout), usable()]);
-  is('work profile: status reads it back', true, /: on since /.test(cli(['work-profile', 'status']).stdout));
+  const turnedOn = keys(['on']);
+  is('keys on: the owner turns them on again, is told the threat model, and the store opens',
+     [0, true, true, true, 'allowed'], [turnedOn.status, /0600 file beside the store/.test(turnedOn.stdout), /any program this user runs can read/.test(turnedOn.stdout),
+       turnedOn.stdout.includes('fleet-secret keys off'), usable()]);
+  is('keys status reads it back, naming ~/.claude by its path', true, keys(['status']).stdout.startsWith(`keys are on for ${CLAUDE} since `));
 
   // ── sources: the owner's commands, and only theirs ───────────────────────────────────────
   const CONF = path.join(FLEET, 'secret-sources.json');
@@ -478,6 +493,19 @@ try {
   await ctl.up;
   const pwOtherFresh = await fill({ signin: S1, what: 'password', origin: PORTAL });
   is('…and the heron\'s browser started after it fills again', [200, V.pw], [pwOtherFresh.status, pwOtherFresh.got]);
+  // Keys turned off for the ghosts' profile: the fill is refused in the new words, the browser is only
+  // asked whether it waits and is set nothing; turned on again, the same sign-in fills.
+  keys(['off']);
+  const opsKeys = ctl.ops.length, gotKeys = ctl.values().length;
+  const pwKeysOff = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  said.push(pwKeysOff.text);
+  is('browser-fill with keys off for the profile: refused (409) in exactly the new words; the browser is only asked whether it waits, and set nothing',
+     [409, KEYS_OFF, [{ op: 'fill', what: 'password', value: false }], 0, false],
+     [pwKeysOff.status, pwKeysOff.json?.text, ctl.ops.slice(opsKeys).map(o => ({ op: o.op, what: o.what, value: o.value })), ctl.values().length - gotKeys, pwKeysOff.text.includes(V.pw)]);
+  keys(['on']);
+  const pwKeysOn = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is('…and with keys on again it fills', [200, V.pw], [pwKeysOn.status, pwKeysOn.got]);
+  is('nothing a person reads about keys in these rows says "work profile"', [], said.filter(t => /work[ -]?profile/i.test(t || '')));
 
   // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
   const refusals = [];

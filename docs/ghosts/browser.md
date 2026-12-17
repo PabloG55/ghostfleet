@@ -579,8 +579,8 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - **While Use this computer is on, the ghost is the account.** It can read ghostfleet's own store
     through a script it writes itself. It could also remove any ghost's socket, listen at that path
     and read the token beside it, and the next password or code fleet-serve sent would be its own,
-    including what fleet-serve reads from 1Password, Bitwarden and the work store, which the ghost
-    cannot reach any other way. So while any ghost has Use this computer on, no browser is given a
+    including what fleet-serve reads from 1Password and Bitwarden, which the ghost cannot reach any
+    other way. So while any ghost has Use this computer on, no browser is given a
     password or a code (§4), and a launch takes its socket's path back from whatever listens there
     (above). Once the switch has been on, the ghost may have left a process running that outlives
     it, and turning the switch off does not undo that: such a process can bind after the off, and
@@ -693,6 +693,20 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     debugging port", because "That port can read and work every tab of that browser, signed in",
     and offers Allow once or Don't. The fleet's own port stays refused to every client the guard
     reads.
+  - **The owner's own commands are refused by their name, and by nothing else.** The guard refuses
+    `fleet-secret keys` (and `work-profile`, its old name) and `fleet-ghost screen` by the command's
+    name: in any case, by a path to it, behind `env`, `sh -c` or `xargs`, with any option after the
+    verb, and with a verb built as it runs or globbed. Two spellings are not that name, and pass:
+    - A call through the runtime's own file, `node <runtime>/bin/fleet-secret.mjs keys …`, is `node`
+      running a script, a call the guard cannot read: held while Use this computer is off, and let
+      through while it is on, as `fleet-ghost screen` called through its file is.
+    - So is an option placed before the verb (`fleet-secret --profile … keys off`), though the
+      command refuses that form and changes nothing.
+
+    The command's own refusal of a ghost's session (its slot, its folder) is still in the way, but a
+    ghost can clear it (`cd`, `env -u`), where the guard is the check it cannot. And while the switch
+    is on, the ghost is the account (above): it could write `~/.config/ghostfleet/secret-profiles.json`
+    with a script of its own, whatever either check says.
   - **Where these stop.** An interpreter that builds the service's name or a path from pieces
     (`python3 -c`, `node -e`) is a call the guard cannot read: held with Use this computer off, run
     with it on. So is a path that starts with a variable the guard does not know, when the rest does
@@ -788,14 +802,34 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   (`SOURCE_1PASSWORD_TOKEN`, `SOURCE_BITWARDEN_CLIENTID`, `_CLIENTSECRET`, `_PASSWORD`).
   `fleet-secret run`, `request` and `forget` refuse both prefixes, so no command a ghost asks for
   can have one put into its environment. Only the fill reads them, and `list` shows their names.
-- **The work profile.** `usableDir` still refuses `~/.claude`, unless the owner has opted that
-  profile in, which is off by default.
-  - `fleet-secret work-profile on|off|status` runs from the owner's own terminal. It is refused from
-    a ghost's session, and the guard refuses it in every spelling, with Use this computer on or off.
-  - The setting is `~/.config/ghostfleet/secret-profiles.json`, keyed by the profile's canonical
-    path. That is outside every fleet dir and every ghost's folder.
-  - Turning it on prints the threat model: where the store's key is kept, and who else could read
+- **Keys, per profile.** Every profile keeps keys by default, `~/.claude` included. On a new
+  install `~/.claude` is the only profile, and a ghost there asks for a key once, in its private
+  box: the key is saved, and the ghost is never asked for it again. `usableDir` refuses only a
+  folder under a profile whose keys the owner turned off.
+  - `fleet-secret keys on|off|status [--profile PATH]` runs from the owner's own terminal, and
+    `fleet-secret work-profile on|off|status` is the same verb by its old name. It acts on one
+    profile: the one `--profile` names, else `CLAUDE_CONFIG_DIR`, else the profile the ghosts run as
+    (`~/.claude-personal` when it exists, else `~/.claude`). Every answer names the folder it acted
+    on, and `status` lists each profile that has an entry, and the one it would act on, as on or off.
+  - It is refused from a ghost's session, and the guard refuses both names with any option after
+    the verb, in any case and by any path to the command, with Use this computer on or off. Two
+    spellings that are not the command's name pass the guard while Use this computer is on, and the
+    ghost is the account then ([What this cannot promise](#what-this-cannot-promise)).
+  - The setting is `~/.config/ghostfleet/secret-profiles.json`, one entry per profile, keyed by the
+    profile's canonical path, so a link or a second spelling is the same profile. An off is
+    `{ on: false, at, by }`. An entry with `on: true`, from an older install, reads as on. The file
+    is outside every fleet dir and every ghost's folder, and the guard refuses any ghost's write to
     it.
+  - Turning keys off deletes nothing. Keys already saved stay in the store, encrypted, and
+    ghostfleet reads none of them until keys are turned on again for that profile: a ghost's key
+    question is refused when it is asked, and so is a sign-in's fill.
+  - The threat model is the same for every profile, and turning keys on prints it. A store keeps a
+    value out of conversations, transcripts, logs and command output by accident. It does not stop
+    a program run as this user from reading it, and like every profile's, it is readable by any
+    process running as this user. On Linux, and wherever the 0600 key-file fallback is on
+    (`GHOSTFLEET_SECRET_FILE_KEY=1`), the key is a file beside the store. On a Mac it is a login
+    Keychain item that any program this user runs can read through `security`. A machine a company
+    runs, which wants no store, turns keys off for that profile with `fleet-secret keys off`.
 
 ## 7. One-time codes
 

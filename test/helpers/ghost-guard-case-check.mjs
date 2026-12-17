@@ -154,6 +154,8 @@ const TWINS = [
   // Finding 8: a fleet command by another name runs the real one.
   ['fleet-secret work-profile on', 'FLEET-SECRET work-profile on', 'Fleet-Secret work-profile on', 'env -u CLAUDE_FLEET_SLOT Fleet-secret work-profile on',
     '~/.local/bin/Fleet-Secret work-profile on', 'fleet-secret WORK-PROFILE on', 'ﬂeet-secret work-profile on'],
+  ['fleet-secret keys on', 'FLEET-SECRET keys on', 'Fleet-Secret KEYS on', 'fleet-secret Keys off', 'env -u CLAUDE_FLEET_SLOT Fleet-secret keys on',
+    '~/.local/bin/Fleet-Secret keys on --profile ~/.claude', 'fleet-secret KEYS --profile ~/.claude on', 'ﬂeet-secret keys on'],
   ['fleet-ghost browser steady-heron on', 'Fleet-Ghost browser steady-heron on', 'fleet-ghost Browser steady-heron on', 'FLEET-GHOST SCREEN on'],
 ];
 const lower = TWINS.map(t => t[0]);
@@ -161,7 +163,7 @@ const lower = TWINS.map(t => t[0]);
 is('…the lowercase spellings: every one refused (the settings, the state, the commands) or held as a walk',
    ['deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny',
     'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'deny', 'hold sweep', 'deny', 'hold sweep', 'hold sweep,unknown', 'hold sweep', 'hold sweep,unknown', 'hold sweep,unknown', 'deny',
-    'deny', 'deny'], lower.map(c => off(c, fctx())));
+    'deny', 'deny', 'deny'], lower.map(c => off(c, fctx())));
 const variance = (judge) => TWINS.flatMap(t => t.slice(1).map(v => (judge(v) === judge(t[0]) ? null : `${JSON.stringify(v).slice(0, 90)}: ${judge(v)}, its twin ${judge(t[0])}`))).filter(Boolean);
 is('decide(), Use this computer off: every case variant is judged exactly as its lowercase twin', [], variance(c => off(c, fctx())));
 is('decide(), Use this computer on: every case variant is judged exactly as its lowercase twin', [], variance(c => on(c, fctx())));

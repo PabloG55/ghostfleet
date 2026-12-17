@@ -457,10 +457,10 @@ try {
     // THE SIGN-IN SUBMIT: let through once the server has filled that sign-in's password into its
     // browser, for a press in the FORM it went into (docs/ghosts/browser.md §3). Before any Always:
     // an Always for submit on that site would let it through on its own.
-    const opted = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
+    // No keys setting is written first: ~/.claude keeps keys by default, like every profile.
     const s1 = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: O, username: 'heron@example.com' }, values: { password: PW } });
     const S1 = s1.json?.signin?.id;
-    is('a sign-in to try it with is saved', [0, 200, true], [opted.status, s1.status, typeof S1 === 'string']);
+    is('a sign-in to try it with is saved', [200, true], [s1.status, typeof S1 === 'string']);
     // The heron's browser, stood in for (test/helpers/stub-control.mjs): the server fills through its
     // control socket, and it answers the form the value went into, as the engine does: a key for the
     // form and what it holds. A press carries the same of the form it is in (`signinForm`).
@@ -1208,7 +1208,6 @@ try {
     // AN OLDER SESSION OF THE SAME GHOST: e1 is still running when e2 launches. fleet-serve reaches
     // e2 only; a fill e1's tool asked for (its ticket, made as its tool makes one) is refused there,
     // set nowhere; e1's token is refused by e2; and e1's end removes nothing of e2's.
-    spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
     const sv = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: O, username: 'heron@example.com' }, values: { password: PW } });
     const SV = sv.json?.signin?.id;
     const tok1 = read(TOK).trim();

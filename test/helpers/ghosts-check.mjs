@@ -467,26 +467,32 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [plain.status, sentTo('quiet-tern'), asksOf('quiet-tern')[0]?.answered?.kind, asksOf('quiet-tern')[0]?.answered?.text]);
   const skip = await api('POST', '/api/ghosts/ask-answer', { slug: 'amber-otter', id: asksOf('amber-otter')[0].id, skip: true });
   is('Skip: the ghost is told "Skipped."', [200, ['Skipped.'], 'skip'], [skip.status, sentTo('amber-otter'), asksOf('amber-otter')[0]?.answered?.kind]);
-  // A key, under the work profile first: it keeps no secrets, so the question is refused as it is
-  // asked, and the ghost is told not to ask for the key in the chat instead.
+  // The key the rows below ask for and save, here and in Settings further on.
   const VALUE = 'wk_live_0xGHOSTSCHECK_4f1d9b';
   const KEYQ = { slug: 'quiet-tern', question: 'What is the key for the weather service?', key: 'Weather key' };
-  const kq0 = await api('POST', '/api/ghosts/ask', KEYQ);
-  is('a key question under the work profile: refused when asked, saying not to ask in the chat; no box',
-     [409, true, 1], [kq0.status, /never ask for the key in the chat/.test(kq0.json?.text || ''), asksOf('quiet-tern').length]);
-  // ...and under another profile, which keeps a store.
-  await withGhostsProfile('acme', async () => {
+  {
+    // A key. The ghosts' profile here is ~/.claude, with no keys setting: it keeps keys by default
+    // like every profile (lib/secrets.mjs, KEYS, PER PROFILE), so the question is a box, its answer
+    // goes into that profile's store, and the ghost's next need is met from there, not asked again.
+    // Written out, not imported: a row that took the words from the module it tests would pass on any.
+    const KEYS_OFF = 'keys are turned off for this profile on this computer; the owner can turn them on from their own terminal: fleet-secret keys on';
+    const KEYS_OFF_ES = 'las claves están desactivadas para este perfil en esta computadora; el dueño de esta computadora puede activarlas desde su propia terminal: fleet-secret keys on';
+    const SETTING = path.join(CFG, 'secret-profiles.json'), CLAUDE = fs.realpathSync(path.join(HOME, '.claude'));
     const kq = await api('POST', '/api/ghosts/ask', KEYQ);
-    const kid = kq.json?.ask?.id;
-    is('...under a profile with a store: a box for it, named', [200, { label: 'Weather key', name: 'WEATHER_KEY' }], [kq.status, asksOf('quiet-tern')[1]?.key]);
-    const saved = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kid, value: VALUE });
-    is('a key: saved under its name, and the ghost is told only the name',
-       [200, 'saved', 'WEATHER_KEY', ['https://status.acme-api.example/v1/today', 'Saved as WEATHER_KEY.']],
-       [saved.status, asksOf('quiet-tern')[1]?.answered?.kind, asksOf('quiet-tern')[1]?.answered?.name, sentTo('quiet-tern')]);
-    const store = path.join(HOME, '.claude-acme/fleet');
-    const run = spawnSync(path.join(RT, 'bin/fleet-secret'), ['run', 'WEATHER_KEY', '--', 'sh', '-c', 'printf %s "$WEATHER_KEY" | wc -c'],
-      { env: { ...env, CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-acme'), CLAUDE_FLEET_DIR: store }, encoding: 'utf8', timeout: 30000 });
-    is('...which the ghost\'s own fleet-secret runs a command with', [0, String(VALUE.length)], [run.status, (run.stdout || '').trim()]);
+    is('a key question under ~/.claude with no keys setting: a box for it, named', [false, 200, { label: 'Weather key', name: 'WEATHER_KEY' }],
+       [fs.existsSync(SETTING), kq.status, asksOf('quiet-tern')[1]?.key]);
+    const saved = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kq.json?.ask?.id, value: VALUE });
+    is('a key: saved under its name in ~/.claude\'s own store, and the ghost is told only the name',
+       [200, 'saved', 'WEATHER_KEY', ['https://status.acme-api.example/v1/today', 'Saved as WEATHER_KEY.'], true],
+       [saved.status, asksOf('quiet-tern')[1]?.answered?.kind, asksOf('quiet-tern')[1]?.answered?.name, sentTo('quiet-tern'), fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
+    // The ghost's own session, as fleetEnv gives it one: its profile and that profile's fleet folder.
+    const asGhost = { ...env, CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: 'quiet-tern', CLAUDE_CONFIG_DIR: path.join(HOME, '.claude'), CLAUDE_FLEET_DIR: FLEET };
+    // The box's answer leaves its own request behind, answered; the run must add none.
+    const requests = () => fs.readdirSync(path.join(FLEET, 'secret-requests')).filter(f => f.endsWith('.json')).sort();
+    const before = requests();
+    const run = spawnSync(path.join(RT, 'bin/fleet-secret'), ['run', 'WEATHER_KEY', '--', 'sh', '-c', 'printf %s "$WEATHER_KEY" | wc -c'], { env: asGhost, encoding: 'utf8', timeout: 30000 });
+    is('...which the same ghost\'s next need is met from: its own fleet-secret runs a command with it, and nothing is asked again',
+       [0, String(VALUE.length), 1, before], [run.status, (run.stdout || '').trim(), asksOf('quiet-tern').filter(x => x.key).length, requests()]);
     // Every file this machine wrote, the store's own excepted only by being sealed.
     const holding = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -495,12 +501,33 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     } };
     walk(tmp);
     is('...and the value is in no file: not the ghost\'s, the audit, the sends, the log or the store', [], holding);
+    // Keys turned off for ~/.claude, from the owner's terminal: a key question is refused as it is
+    // asked, before anyone types, in the new words with the ghost's instruction around them; and one
+    // asked while keys were on and answered after is refused at the answer, in both languages.
+    const keysCli = (w) => spawnSync(path.join(RT, 'bin/fleet-secret'), ['keys', w], { env, encoding: 'utf8', timeout: 30000 });
+    const turnedOff = keysCli('off'), asked = asksOf('quiet-tern').length;
+    const kOff = await api('POST', '/api/ghosts/ask', KEYQ);
+    is('keys off for ~/.claude: a key question is refused when asked (409), in the new words and the ghost\'s instruction; no box',
+       [0, `keys are off for ${CLAUDE} since`, 409, `${KEYS_OFF}. Never ask for the key in the chat; tell the owner you cannot use one here`, asked],
+       [turnedOff.status, (turnedOff.stdout || '').split('\n')[0].replace(/ since .*/, ' since'), kOff.status, kOff.json?.text, asksOf('quiet-tern').length]);
+    keysCli('on');
+    const kOpen = await api('POST', '/api/ghosts/ask', KEYQ);
+    keysCli('off');
+    const late = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kOpen.json?.ask?.id, value: VALUE });
+    is('...one asked while on and answered after they were turned off: refused (409) in English and Spanish, and the box stays open',
+       [200, 409, KEYS_OFF, KEYS_OFF_ES, null], [kOpen.status, late.status, late.json?.text, late.json?.text_es, asksOf('quiet-tern').at(-1)?.answered]);
+    const turnedOn = keysCli('on');
+    const again = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kOpen.json?.ask?.id, value: VALUE });
+    is('...and turned on again (the threat model printed), the same box saves it',
+       [0, true, 200, 'saved'], [turnedOn.status, (turnedOn.stdout || '').includes('fleet-secret keys off'), again.status, asksOf('quiet-tern').at(-1)?.answered?.kind]);
+    is('nothing a person reads about keys in these rows says "work profile"', [],
+       [turnedOff.stdout, turnedOff.stderr, turnedOn.stdout, kOff.text, late.text].filter(t => /work[ -]?profile/i.test(t || '')));
     const listed = (await api('GET', '/api/secrets')).json?.secrets || [];
     is('Keys lists it, from the ghosts\' store and marked so', [{ name: 'WEATHER_KEY', store: 'ghosts' }],
        listed.filter(r => r.name === 'WEATHER_KEY').map(r => ({ name: r.name, store: r.store })));
     const gone = await api('POST', '/api/secrets/forget', { name: 'WEATHER_KEY', store: 'ghosts' });
     is('...and forgets it there', [200, false], [gone.status, ((await api('GET', '/api/secrets')).json?.secrets || []).some(r => r.name === 'WEATHER_KEY')]);
-  });
+  }
   // Choices: a few short labels the owner taps. A question that numbers its own options is the
   // shape they replace, so it is refused with the way to say it; so is one choice, and a key.
   const asked0 = asksOf('quiet-tern').length;
@@ -1695,7 +1722,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const old = await api('POST', '/api/ghosts/routine-add', { slug: 'steady-heron', routine: { mode: 'days', days: [5], at: '17:30', prompt: 'Weekly summary: follow the summary skill (if it does not load by name, read .claude/skills/summary/SKILL.md in your folder).' } });
     // One question at a time: what earlier rows left open on it is skipped first.
     for (const x of (meta('steady-heron')?.asks || []).filter(x => !x.answered)) await api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: x.id, skip: true });
-    // A key is kept only off a work profile, as the key rows above have it.
+    // A key, kept in another profile's store, so the one the key rows above used is as they left it.
     const ka = await withGhostsProfile('acme', async () => {
       const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the key for the Today service?', key: 'Today service key' });
       return api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: kq.json?.ask?.id, value: 'not-a-real-key' });
