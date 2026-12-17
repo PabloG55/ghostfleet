@@ -40379,6 +40379,12 @@ else
   done < "$GLS_D/rows"
 fi
 rm -rf "${GLS_D:?}"
+# The chat line after a restart names its reason in words (web/ui/ghosts.jsx, t(`ghosts.reload.<why>`)),
+# and a reason with no words shows the key. test/helpers/reload-words-check.mjs reads the reasons
+# from lib/ghosts.mjs RELOAD_WHY itself. Watched red with Use a browser's and Use this computer's
+# missing, in both languages.
+IFS=$'\x1f' read -r label want got < <(node "$ROOT/test/helpers/reload-words-check.mjs" 2>/dev/null)
+is "${label:-the reload words helper printed its row}" "${want:-[]}" "${got:-no row}"
 
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"

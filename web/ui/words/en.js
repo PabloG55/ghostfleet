@@ -1666,6 +1666,8 @@ export default {
   "ghosts.event.reloading": "Restarting without losing the chat · {what}",
   "ghosts.event.reloaded": "Restarted without losing the chat · {what}",
   "ghosts.reload.screen": "Use the screen",
+  "ghosts.reload.browser": "Use a browser",
+  "ghosts.reload.computer": "Use this computer",
   "ghosts.reload.name": "new name",
   "ghosts.reload.role": "what it does",
   "ghosts.reload.principal": "its place in the team",
