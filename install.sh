@@ -568,6 +568,9 @@ else
 fi
 # THE MAC'S SPEAKING VOICE: Kokoro, which fleet-serve reads the phone's replies with when it
 # is here (lib/speech.mjs) — better English, real Spanish, and nothing leaves the machine.
+#   WHAT IT SAYS NAMES THIS MACHINE, NEVER "the Mac": the same question runs on Linux, and a
+# Linux install was offered "the Mac's voice" and told to add it later on a Mac it did not
+# have. The whisper status was fixed the same way (lib/jarvis.mjs voiceStatus).
 # The same shape as whisper above and one rule stricter: Enter means NO. Nothing is missing
 # without it (the phone reads with its own voice), so the ~350 MB is something a person has
 # to type a y for. Never under --yes, never with nobody watching; already working is
@@ -577,20 +580,20 @@ if [ "$_krc" = 0 ]; then :
 elif [[ "$_kk" == *"switched off"* ]]; then :      # CLAUDE_FLEET_KOKORO=off: asked and answered
 elif [ -t 1 ] && ( exec 3<>/dev/tty ) 2>/dev/null; then
   case "$_kk" in
-    *"not installed"*) _kq="· The phone can read replies in the Mac's voice: install Kokoro (~350 MB, optional, speech made on this machine only — without it the phone uses its own voice)?" ;;
-    *) _kq="! Kokoro, the Mac's voice for the phone, is broken: $(head -1 <<<"$_kk") — repair it?" ;;
+    *"not installed"*) _kq="· The phone can read replies in this machine's voice: install Kokoro (~350 MB, optional, speech made here only — without it the phone uses its own voice)?" ;;
+    *) _kq="! Kokoro, this machine's voice for the phone, is broken: $(head -1 <<<"$_kk") — repair it?" ;;
   esac
   _save_yes="$ASSUME_YES"; ASSUME_YES=0
   rc=0; ask_optional "$_kq" n || rc=$?
   ASSUME_YES="$_save_yes"
   case $rc in
     0) "$REPO/bin/fleet-jarvis" voice --kokoro --install || echo "! Kokoro was not set up — the phone reads with its own voice; retry with: fleet-jarvis voice --kokoro --install" ;;
-    *) echo "  Skipped. The Mac's voice later: fleet-jarvis voice --kokoro --install" ;;
+    *) echo "  Skipped. This machine's voice later: fleet-jarvis voice --kokoro --install" ;;
   esac
 else
   # Broken is a warning, and a warning never waits for --verbose; not-installed is a choice.
   case "$_kk" in
-    *"not installed"*) vsay "· the Mac's voice for the phone (optional, ~350 MB): fleet-jarvis voice --kokoro --install" ;;
+    *"not installed"*) vsay "· this machine's voice for the phone (optional, ~350 MB): fleet-jarvis voice --kokoro --install" ;;
     *) echo "! $(head -1 <<<"$_kk")" ;;
   esac
 fi
