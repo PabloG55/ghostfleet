@@ -17,8 +17,9 @@ and what is still owed, see [FLOW-AUDIT-2026-11.md](FLOW-AUDIT-2026-11.md).
 
 `fleet-secret` works identically for Claude, Codex and any other fleet agent. It does
 not depend on Ghosts mode. It runs locally through the owner's existing
-fleet-serve and authenticated phone/desktop screens, in the personal profile only.
-The work profile at `~/.claude` is refused. `CLAUDE_FLEET_DIR` (or
+fleet-serve and authenticated phone/desktop screens, in every profile, `~/.claude`
+included, unless the owner turned keys off for that profile from their own terminal
+(`fleet-secret keys off`, see [Keys, per profile](ghosts/browser.md#6-sign-ins)). `CLAUDE_FLEET_DIR` (or
 `CLAUDE_CONFIG_DIR/fleet`) selects the profile; without either, the default is
 `~/.claude-personal/fleet`. Install the new command with `./install.sh` after review,
 then restart fleet-serve so it loads the new API.

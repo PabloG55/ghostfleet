@@ -43,7 +43,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import { start as portal, reserveStubPorts } from './stub-portal.mjs';
@@ -161,8 +161,8 @@ const found = GB.findBrowser({ env: ORIG_ENV, home: ORIG_HOME });
 // folder, or nothing starts.
 const canon = (p) => { let a = path.resolve(p); while (!fs.existsSync(a)) a = path.dirname(a); return path.resolve(fs.realpathSync(a), path.relative(a, path.resolve(p))); };
 const inside = (p) => { const c = canon(p); return c === OWN || c.startsWith(OWN + path.sep); };
-const STORES = [['the home folder', os.homedir()], ['the work profile (lib/secrets.mjs)', SEC.workProfile()],
-  ['the work profile\'s opt-in', path.join(os.homedir(), '.config/ghostfleet', SEC.PROFILES_FILE)], ['the secret store', FLEET],
+const STORES = [['the home folder', os.homedir()], ['the ghosts\' profile, ~/.claude (lib/secrets.mjs)', SEC.profileKey(path.join(os.homedir(), '.claude'))],
+  ['the keys setting', path.join(os.homedir(), '.config/ghostfleet', SEC.PROFILES_FILE)], ['the secret store', FLEET],
   ['the SMS doors and connected apps (lib/connect-auth.mjs)', CONN.connectDir()], ['Messages (lib/otp-sms.mjs)', SMSL.messagesDb()],
   ['the Telegram outbox', process.env.GHOSTFLEET_TELEGRAM_DIR], ['the serve config', CONFIG], ['the audit', AUDIT], ['the ghosts', GH],
   // Before the ghost is made its profile has no folder yet (it is keyed by the date it was made):
@@ -240,7 +240,6 @@ try {
   const subscribed = await phone.api(api127, 'POST', '/api/push/subscribe', json(PUSHSUB));
 
   // ── the sign-ins, saved as the owner saves them ──────────────────────────────────────────────────
-  const opted = spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
   const totpSite = await portal({ username: USER, password: PW, seed: SEED });
   const mailSite = await portal({ username: USER, password: PW, code: EMAIL_CODE });
   const textSite = await portal({ username: USER, password: PW, code: SMS_CODE });
@@ -251,8 +250,9 @@ try {
   const s2 = await save('Portal by email', mailSite, { method: 'email', imap: { host: '127.0.0.1', port: imap.port, user: USER }, from: SENDER, pattern: CODE_RE, timeout: 15 }, { imap_password: IMAP_PW });
   const s3 = await save('Portal by text', textSite, { method: 'sms', from: PHONE, pattern: CODE_RE, timeout: 15 }, {});
   const [A, B, C] = [s1, s2, s3].map(r => r.json?.signin?.id);
-  is('the values are planted where a fill reads them: three sign-ins saved, a push subscription, and a store in the run folder', [0, 200, 200, 200, 201, true],
-     [opted.status, s1.status, s2.status, s3.status, subscribed.status, fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
+  // No keys setting is written first: ~/.claude keeps keys by default, like every profile.
+  is('the values are planted where a fill reads them: three sign-ins saved, a push subscription, and a store in the run folder', [200, 200, 200, 201, true],
+     [s1.status, s2.status, s3.status, subscribed.status, fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
 
   // ── the tool, as a Claude session runs it ────────────────────────────────────────────────────────
   if (!found.ok) {

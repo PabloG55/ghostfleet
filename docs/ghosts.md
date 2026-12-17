@@ -210,9 +210,13 @@ chat, with one input, **Send** beside it and **Skip** under it, and then ends it
   lists it as "Weather key, Saved Dec 4" (in Spanish, "Guardada el 4 dic").
 - **Skip** sends "Skipped.", and the ghost goes on without it.
 
-One box waits at a time, and a ghost cannot answer its own box. On a machine whose ghosts run on
-the work profile, which keeps no secrets, a key question is refused when the ghost asks it, not
-after the owner has typed the key: the ghost is told not to ask for it in the chat.
+One box waits at a time, and a ghost cannot answer its own box. A key is asked for once: saved,
+it stays in the store, and the ghost uses it by name from then on. Every profile keeps keys,
+`~/.claude` included, unless the owner turned them off for it from their own terminal
+(`fleet-secret keys off`, see [Keys, per profile](ghosts/browser.md#6-sign-ins)). Where they are off
+for the ghosts' profile, a key question is refused when the ghost asks it, not after the owner has
+typed the key: the ghost is told not to ask for it in the chat, and to tell the owner it cannot use
+one here.
 
 The keys appear in Settings under **Keys**, by their readable names, where each can be deleted.
 

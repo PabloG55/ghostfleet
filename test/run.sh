@@ -39645,6 +39645,12 @@ fi
 #   that crashed three times says so with the last lines its pane showed;
 #   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
 #   is Ghosts and Settings with every fleet address landing on Ghosts;
+#   a key under ~/.claude with no keys setting is a box, saved into that profile's store, and the
+#   same ghost's fleet-secret runs a command with it with no second ask; with keys turned off for
+#   it from the owner's terminal, a key question is refused when asked and one answered after is
+#   refused at the answer, in English and Spanish. Watched red one break at a time: no entry read
+#   as off (2), off ignored (5), the words changed (3), the refusal when asked gone (5), the
+#   answer's Spanish dropped (1);
 #   Ask me first: the hook a ghost's settings name holds a call for each switch and lets it run
 #   with that switch off, holds what it cannot read, holds a rule of the owner's only once they
 #   confirmed its exact form, and refuses what keeps it safe; Allow once runs one call, Always
@@ -40484,8 +40490,35 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$SC/rows"
 rm -rf "$SC"
 
+group "fleet-secret keys: every profile keeps keys unless its owner turned them off, from their own terminal"
+# lib/secrets.mjs (KEYS, PER PROFILE) and bin/fleet-secret.mjs `keys`, on throwaway HOMEs only, the
+# lib in the helper's own process with HOME pointed at one and the CLI handed it. A HOME with only
+# ~/.claude and no setting keeps keys; `keys off` writes { on: false } for the canonical path and
+# says so by the path, and usableDir and a session's own request refuse in exactly the words a
+# person reads (English and Spanish); `keys on` opens it again and prints the threat model;
+# `work-profile` is the same verb. The profile is --profile, else CLAUDE_CONFIG_DIR, else the ghosts'
+# (~/.claude-personal when it exists, else ~/.claude); a link is the same entry, and so is an off
+# written before its folder became a link; an older { on: true } reads as on. A ghost's session is
+# refused by the verb, and by the guard in every spelling with Use this computer off and on, and
+# cannot write the setting. The rows where a ghost meets it (a key asked and answered, a sign-in
+# saved and filled) are ghosts-check's and the sign-ins helper's.
+#   Watched red one break at a time: no entry read as off (4), on:false ignored (11), any entry
+# read as off (3), the entry's path not canonical (1), the stored path not canonical on read (1),
+# the words (7) and the Spanish (1) changed, --profile and CLAUDE_CONFIG_DIR swapped (3), the
+# work-profile spelling gone (3), the verb's own refusal of a ghost gone (1), no threat model on
+# `on` (2), the keys-off refusal hidden behind "request failed" (1), the guard's `keys` (1) or
+# `work-profile` (1) dropped, and the settings folder out of protectedRoots (1).
+SK="$(mktemp -d "$TEST_RUNS.$$.keys.XXXXXX")"
+node "$ROOT/test/helpers/secret-keys-check.mjs" > "$SK/rows" 2> "$SK/err"
+is "keys helper emits every row" "22" "$(wc -l < "$SK/rows" | tr -d ' ')"
+is "keys helper ran with no errors" "" "$(cat "$SK/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$SK/rows"
+rm -rf "$SK"
+
 group "Ghosts: sign-ins keep their secrets in the owner's sources and only the owner's commands run"
-# lib/ghost-signins.mjs, lib/secret-sources/ and the work profile's opt-in, against a real
+# lib/ghost-signins.mjs, lib/secret-sources/ and keys turned off and on for the ghosts' profile, against a real
 # fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env. A
 # value goes into the ghost's browser and nowhere else: the server sets it through a stand-in for
 # the browser's control socket (test/helpers/stub-control.mjs), which keeps what it got, and every
@@ -40501,9 +40534,15 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # record none; and the sign-ins file that holds it refuses a ghost's sed, script and Edit. Watched
 # red one break at a time: the save taking `login` from its body (1), the save keeping it across a
 # new site (1), signin-forget open to a ghost (1), signinOf taking a login with a query (1).
+#   Keys, per profile: ~/.claude keeps them with no setting, and turned off a sign-in's save and a
+# fill are refused (409) in the words a person reads, the save in Spanish too. Watched red one
+# break at a time: no entry read as off (1), on:false ignored (7), the words (4) and the Spanish
+# (1) changed, the verb's refusal of a ghost gone (1), no threat model on `on` (1), the guard's
+# `keys` (1) or `work-profile` (1) dropped, the save's refusal (1) and the fill's (1) put in other
+# words, and the sign-ins route dropping text_es (1).
 GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "80" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "84" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

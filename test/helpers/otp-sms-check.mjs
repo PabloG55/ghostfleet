@@ -18,7 +18,7 @@
 // The daemons are this script's children, killed by the pids it captured, never by pattern.
 import './isolated.mjs';
 import './reap.mjs';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -320,10 +320,10 @@ is('a door is made on its own machine only: asked through the other machine, or 
    [across.status, /stay with the machine/.test(across.json?.text || ''), signedVerb.status, JSON.stringify(signedVerb.json || {}).includes('gfsms_')]);
 
 // ── the fill on b takes the code a's phone posted ────────────────────────────────────────────
-const wp = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'fleet-secret.mjs'), 'work-profile', 'on'], { env: B.env, encoding: 'utf8', timeout: 15000 });
+// No keys setting is written first: b's ghosts' profile keeps keys by default, like every profile.
 const saved = await B.post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: 'https://portal.example.com', username: 'heron',
   otp: { method: 'sms', from: '+1 555 0100', timeout: 30 } }, values: { password: `pw-sms-${crypto.randomBytes(4).toString('hex')}` } });
-is('b: a sign-in whose code comes by text is saved', [0, 200], [wp.status, saved.status]);
+is('b: a sign-in whose code comes by text is saved', 200, saved.status);
 const signin = saved.json?.signin?.id;
 const t0 = Date.now();
 // A text posted as plain text has no sender, so it goes only to a sign-in that names none, and only
