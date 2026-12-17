@@ -79,6 +79,14 @@ function fmtWin(w, label) {
   if (!w) return `${label} —`.padEnd(44);
   return `${label} ${String(w.pct).padStart(3)}% (resets ${w.resets_at}, read ${w.read})`.padEnd(44);
 }
+// `ran opus, sonnet · refused fable · untried haiku`: what a turn on it has shown, never a guess.
+function modelsLine(m) {
+  if (!m) return 'models unknown';
+  const parts = [m.ran.length ? `ran ${m.ran.join(', ')}` : 'ran nothing yet',
+                 m.lacks.length ? `REFUSED ${m.lacks.join(', ')}` : '',
+                 m.untried.length ? `untried ${m.untried.join(', ')}` : ''].filter(Boolean);
+  return `models: ${parts.join(' · ')}`;
+}
 async function list(only) {
   const thr = A.threshold();
   const profs = only ? [prof(only)] : A.profiles();
@@ -95,7 +103,9 @@ async function list(only) {
     for (const a of d.accounts) {
       console.log(`  ${a.active ? '*' : ' '} ${a.name.padEnd(w)}  ${fmtWin(a.five_hour, '5h')} ${fmtWin(a.seven_day, '7d')} ${a.state}${a.active && a.state !== 'active' ? ' (active)' : ''}`);
       if (a.fix) console.log(`    ${a.fix}`);
-      const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers, a.without.length ? `lacks ${a.without.join(', ')}` : '',
+      // Which account is which: what it has run and been refused, and how old its last word is.
+      console.log(`      ${modelsLine(a.models)} · last reading ${a.last_read}`);
+      const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers,
                     a.auto ? 'saved from a /login (fleet-accounts add names it)' : '',
                     a.projects && a.projects.length ? `used by project ${a.projects.join(', ')} (fleet-project set <p> account default gives it back)` : ''].filter(Boolean);
       console.log(`      ${more.join(' · ')}`);

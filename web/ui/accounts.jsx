@@ -37,6 +37,17 @@ export function win(w, label, short = false) {
   return short ? `${label} ${w.pct}% (${label === '5h' ? w.left : w.day})` : t('acct.resets', { label, pct: w.pct, at: w.resets_at, read: w.read });
 }
 
+// Which account is which (the sheet only): the models a turn on it has run, those it was refused,
+// and the rest untried, then how old its newest reading is. Words from lib/accounts.mjs describe().
+export function modelsText(a) {
+  const m = a.models;
+  const parts = !m ? [] : [m.ran.length ? t('acct.models.ran', { list: m.ran.join(', ') }) : t('acct.models.none'),
+    m.lacks.length ? t('acct.models.refused', { list: m.lacks.join(', ') }) : '',
+    m.untried.length ? t('acct.models.untried', { list: m.untried.join(', ') }) : ''].filter(Boolean);
+  if (a.last_read) parts.push(t('acct.lastRead', { when: a.last_read === 'never' ? t('acct.never') : a.last_read }));
+  return parts.join(' · ');
+}
+
 // The line, as data: [{ profile, text, color }], the profile named only when there are two.
 export function usageLines(u) {
   if (!u) return [];
@@ -155,6 +166,7 @@ function AccountsDialog({ u, onClose }) {
                     <span class="u-state">{a.state}{a.active && a.state !== 'active' ? t('acct.activeTag') : ''}</span></div>
                   <div class="u-win">{win(a.five_hour, '5h')}</div>
                   <div class="u-win">{win(a.seven_day, '7d')}</div>
+                  <div class="u-win u-models">{modelsText(a)}</div>
                   {a.fix ? <p class="u-fix">{a.fix}</p> : null}
                 </div>
               ))}

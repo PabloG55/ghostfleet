@@ -8,9 +8,9 @@
 # can't depend on it.
 #
 # Policy: let every worker run FULL TILT — no early throttling. Only step in at the
-# ceiling: at/above --pause-at (default 98%) it NOTIFIES you and parks ALL workers
-# at once; when the window recovers below --resume (default 90%) it resumes the ones
-# IT parked (never a worker you paused by hand).
+# ceiling: at/above --pause-at (default: the accounts line, 97%) it NOTIFIES you and parks
+# ALL workers at once; when the window recovers below --resume (default: that line less the
+# resume gap, 92%) it resumes the ones IT parked (never a worker you paused by hand).
 #
 # TWO CEILINGS, AND THE MACHINE ONE GOES FIRST. Tokens are not the only shared pool a
 # wide fan-out drains: every worker runs tests on ONE laptop. On 2026-08-27 a fleet on
@@ -28,8 +28,10 @@
 #   - ps ax vs kern.maxproc                the process table that actually wedged it.
 #
 #   -s SOCKET      fleet socket (default: $CLAUDE_FLEET_SOCK)
-#   --pause-at P   notify + park ALL workers at/above this 5h usage % (default 98)
-#   --resume P     resume governor-parked workers below this % (default 90)
+#   --pause-at P   notify + park ALL workers at/above this 5h usage % (default: the
+#                  accounts line, `fleet-accounts threshold`, 97 unless set)
+#   --resume P     resume governor-parked workers below this % (default: that line less
+#                  lib/accounts.mjs RESUME_GAP, 92 unless set)
 #   --interval N   seconds between ticks (default 60)
 #   --confirm N    at the ceiling, re-read after N seconds and only park if it HOLDS
 #                  (default 20; 0 parks on the first reading). The status bar's figure
@@ -46,7 +48,7 @@
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
-INTERVAL=60; PAUSE_AT=98; RESUME=90; ONCE=0; DRY=0; CONFIRM=20
+INTERVAL=60; PAUSE_AT=""; RESUME=""; ONCE=0; DRY=0; CONFIRM=20
 # MEM_LEVEL DEFAULTS TO 4 (critical), NOT 2 (warning), and the difference is the whole
 # fleet. macOS sits at level 2 for long stretches on a machine that is completely healthy —
 # it is what memory compression looks like from the outside, not a problem. Parking every
@@ -78,6 +80,39 @@ done
 
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"      # sibling fleet-pause / fleet-resume
+LIB_DIR="$(cd "$BIN_DIR/../lib" 2>/dev/null && pwd)"
+
+# ── ONE LINE FOR "SPENT" (lib/accounts.mjs, ONE LINE) ─────────────────────────
+# This ceiling and the accounts engine's used to be two numbers — 98/90 here, 97 (or whatever
+# `fleet-accounts threshold` set) there — and a fleet that both of them touch was resumed by
+# one on a window the other had already called spent, and parked again within the minute.
+# So there is one: the engine's threshold, and its resume gap under it. Asked of the module
+# itself by import, not through its CLI (whose main-module guard is a path comparison a
+# symlinked install can fail), once at start; the threshold FILE is re-read every tick with
+# the shell's own `read`, so `fleet-accounts threshold 99` moves a running governor too. An
+# explicit --pause-at / --resume still wins, as before.
+LINE_FILE="${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/accounts.threshold"
+LINE_DEFAULT=""; LINE_GAP=""
+if command -v node >/dev/null 2>&1 && [ -f "$LIB_DIR/accounts.mjs" ]; then
+  # The path goes in by the environment, not argv: with -e, argv[1] would BE the module's
+  # path, and its own main-module guard would run its CLI instead of answering.
+  read -r LINE_DEFAULT LINE_GAP < <(GF_ACCOUNTS_MJS="$LIB_DIR/accounts.mjs" node --input-type=module -e \
+    'const A = await import(process.env.GF_ACCOUNTS_MJS); console.log(A.DEFAULT_THRESHOLD, A.RESUME_GAP)' 2>/dev/null) || true
+fi
+case "$LINE_DEFAULT" in ''|*[!0-9]*) LINE_DEFAULT="" ;; esac
+case "$LINE_GAP" in ''|*[!0-9]*) LINE_GAP="" ;; esac
+PAUSE_SET="$PAUSE_AT"; RESUME_SET="$RESUME"
+# Sets PAUSE_AT and RESUME for this tick. Without node the module cannot be asked, and the
+# ceiling is the one the governor had before it read the engine's: never no ceiling at all.
+lines() {
+  local thr=""
+  [ -f "$LINE_FILE" ] && { read -r thr < "$LINE_FILE" || true; }
+  case "$thr" in ''|*[!0-9]*) thr="$LINE_DEFAULT" ;; esac
+  { [ -n "$thr" ] && [ "$thr" -ge 1 ] && [ "$thr" -le 100 ]; } 2>/dev/null || thr=98
+  PAUSE_AT="${PAUSE_SET:-$thr}"
+  RESUME="${RESUME_SET:-$(( PAUSE_AT - ${LINE_GAP:-8} ))}"
+}
+lines
 PROJ="${SOCK#cf-}"
 log() { echo "[fleet-governor $(date +%H:%M:%S)] $*"; }
 INBOX="$FLEET_DIR/$SOCK.inbox"
@@ -578,6 +613,7 @@ resource_tick() {
 
 tick() {
   local pct="" w="" active=() resumed=0 n=0
+  lines
   # PER-PROJECT "ignore limit" override (grid settings page → , , or `touch
   # $FLEET_DIR/$SOCK.governor-off`). Read LIVE every tick, so flipping it takes effect
   # without restarting this loop — and it RELEASES whatever the governor parked, which
@@ -692,7 +728,6 @@ tick() {
 # the fleet that had just been moved onto a fresh one.
 #   0 = the accounts engine owns the budget this pass; 1 = not managed, tick() as before. The
 # switch file is checked here first so a fleet with the feature off pays one grep, not a node.
-LIB_DIR="$(cd "$BIN_DIR/../lib" 2>/dev/null && pwd)"
 accounts_tick() {
   local out rc
   local switch="${CLAUDE_FLEET_EXPERIMENTAL_DIR:-$HOME/.config/ghostfleet}/accounts.enabled"
