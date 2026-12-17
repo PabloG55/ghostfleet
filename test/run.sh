@@ -39593,7 +39593,11 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "local-trust helper produces its rows" "yes" "$([ "$(grep -c "$US" "$LT/rows")" -ge 40 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
-    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+    # #NA: the Mac's server rows off a Mac, where the question does not arise. #SKIP stays for
+    # what the machine lacks, such as uid 0 for the Linux different-uid row.
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    elif [ "$name" = '#NA' ]; then na "$want" "$got"
+    else is "$name" "$want" "$got"; fi
   done < "$LT/rows"
   rm -rf "$LT"
 else

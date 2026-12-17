@@ -9,7 +9,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 
@@ -20,7 +20,8 @@ const rows = [];
 const address = process.env.LOCAL_TRUST_V6 ? '::1' : '127.0.0.1';
 const dual = !!process.env.LOCAL_TRUST_DUAL;
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
-let server, peerServer, browser, elsewhere;
+let server, peerServer, macServer, browser, elsewhere;
+const stubPids = [];                        // every stub lsof's pid, so a sleeping one never outlives the helper
 const listeners = [];
 // Alive by every measure a stop has: there, and not a zombie waiting to be reaped.
 const alive = (pid) => { try { const st = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim(); return !!st && !st.startsWith('Z'); } catch { return false; } };
@@ -59,7 +60,8 @@ const killTmux = () => {
       try { execFileSync('tmux', ['-L', sock, 'kill-server'], { env, stdio: 'pipe', timeout: 10000 }); } catch {}
 };
 const stopNow = () => {
-  for (const ch of [...listeners.map(l => l.ch), peerServer, server]) try { ch?.kill('SIGKILL'); } catch {}
+  for (const ch of [...listeners.map(l => l.ch), peerServer, macServer, server]) try { ch?.kill('SIGKILL'); } catch {}
+  for (const pid of stubPids) try { process.kill(pid, 'SIGKILL'); } catch {}
   try { elsewhere?.close(); elsewhere?.closeAllConnections?.(); } catch {}
   killTmux();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
@@ -337,6 +339,216 @@ try {
     rows.push('#SKIP\x1fLinux different uid\x1fuid 0 not available; different-uid sockets also measured in Docker');
   }
 
+  // ON A MAC the same question is asked of lsof (lib/local-trust.mjs peerUids), and an ordinary
+  // user's lsof sees this account's processes and no one else's. So a second account's connection
+  // reads as NO MATCH: lsof lists the server's own end of it (this process, this uid) and nothing
+  // else. A real second account needs an admin to create, so a stub lsof stands in for it, and the
+  // same account is proven by the real one. The library rows run everywhere, against stubs; the
+  // server rows on macOS, against a second scratch server whose lsof the stub replaces.
+  // WATCHED GOING RED on a Mac, one break at a time, and all 17 rows red before the check existed.
+  //   - the darwin check removed from localRequest: the four server rows for another account, a
+  //     WebSocket from one and an unknown uid;
+  //   - an unknown read as this uid: three of them, all but the root's-eye row, whose 4242 is known;
+  //   - the tuple matched in the other direction: eight. The three parse rows; the two library rows
+  //     whose stub lists client ends only; and both other-account rows and the WebSocket, since the
+  //     server's own end is this uid in either lsof;
+  //   - no timeout: the four that wait on a sleeping lsof, which never answer (the helper kills the
+  //     sleeper by its pid on the way out).
+  step('a different account on a Mac', 90);
+  if (!dual) {
+    const LT = await import(pathToFileURL(path.join(tmp, 'rt/lib/local-trust.mjs')).href);
+    const me = process.getuid();
+    const parse = typeof LT.clientEndUid === 'function' ? LT.clientEndUid : () => 'no Mac lookup';
+    // lsof -Fpun's records: `p<pid>`, `u<uid>`, then `f<fd>` and `n<local>-><foreign>` per socket.
+    const rec = (pid, uid, name) => `p${pid}\nu${uid}\nf9\nn${name}\n`;
+    const t4 = { client: '127.0.0.1', clientPort: 50001, server: '127.0.0.1', serverPort: 8787 };
+    const serverEnd = rec(10, me, '127.0.0.1:8787->127.0.0.1:50001');
+    const clientEnd = (uid, name = '127.0.0.1:50001->127.0.0.1:8787') => rec(20, uid, name);
+    is('a Mac: the client end of the tuple is the caller, and the server\'s own end of it, though it is this uid, never is',
+       [me, 4242, null], [parse(serverEnd + clientEnd(me), t4), parse(serverEnd + clientEnd(4242), t4), parse(serverEnd, t4)]);
+    is('a Mac: only the whole tuple is the caller: another client port and another server port are not, and [::1] is',
+       [null, null, me], [parse(serverEnd + clientEnd(me, '127.0.0.1:50002->127.0.0.1:8787'), t4),
+                         parse(serverEnd + clientEnd(me, '127.0.0.1:50001->127.0.0.1:9999'), t4),
+                         parse(rec(20, me, '[::1]:50001->[::1]:8787'), { ...t4, client: '::1', server: '::1' })]);
+    is('a Mac: a holder whose uid cannot be read, and two holders that disagree, are unknown',
+       [null, null], [parse('p20\nuroot\nf9\nn127.0.0.1:50001->127.0.0.1:8787\n', t4), parse(serverEnd + clientEnd(me) + rec(30, 4242, '127.0.0.1:50001->127.0.0.1:8787'), t4)]);
+    is('a Mac: a lookup is bounded at 2s or less', true, LT.PEER_UID_TIMEOUT_MS > 0 && LT.PEER_UID_TIMEOUT_MS <= 2000);
+
+    // The lookup service, against a stub that prints what the row says and records its own pid.
+    const stub = path.join(tmp, 'lab-lsof'), stubOut = path.join(tmp, 'lab-lsof.out'), stubMode = path.join(tmp, 'lab-lsof.mode'), stubCalls = path.join(tmp, 'lab-lsof.calls');
+    fs.writeFileSync(stub, `#!/bin/sh\necho $$ >> '${stubCalls}'\ncase "$(cat '${stubMode}')" in\n  sleep) exec sleep 30 ;;\n  silent) exit 1 ;;\n  *) cat '${stubOut}' ;;\nesac\n`, { mode: 0o755 });
+    const callsOf = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(Number); } catch { return []; } };
+    const services = [];
+    const service = (opts) => { if (typeof LT.peerUids !== 'function') return null; const x = LT.peerUids(opts); services.push(x); return x; };
+    const lab = net.createServer(), labIn = [], labOut = [];
+    lab.on('connection', (sk) => { labIn.push(sk); for (const x of services) x.accepted(sk); });
+    await new Promise(r => lab.listen(0, '127.0.0.1', r));
+    const labPort = lab.address().port;
+    const labSocket = async () => {
+      const c = net.connect(labPort, '127.0.0.1'); labOut.push(c);
+      await new Promise(r => c.on('connect', r));
+      return until(() => labIn.find(sk => sk.remotePort === c.localPort), 3000);
+    };
+    const lists = (socks, uid) => `p1\nu${uid}\n` + socks.map(sk => `f9\nn127.0.0.1:${sk.remotePort}->127.0.0.1:${labPort}\n`).join('');
+    const settled = (p, ms) => p ? Promise.race([p.then(() => true), sleep(ms).then(() => false)]) : Promise.resolve(true);
+    try {
+      const x = service({ lsof: stub, timeout: 400 });
+      const six = []; for (let i = 0; i < 6; i++) six.push(await labSocket());
+      fs.writeFileSync(stubMode, 'list\n'); fs.writeFileSync(stubOut, lists(six, me));
+      const c0 = callsOf(stubCalls).length;
+      await Promise.all(six.map(sk => x?.lookup(sk)));
+      const burst = callsOf(stubCalls).length - c0;
+      is('a Mac lookup: six sockets asked at once share one lsof, each reads as this uid, and asking again asks nothing',
+         [1, six.map(() => me), six.map(() => null), 1],
+         [burst, six.map(sk => x?.known(sk) ?? null), six.map(sk => x ? x.lookup(sk) : 'no Mac lookup'), callsOf(stubCalls).length - c0]);
+      // Unknown, each of the four ways: no lsof at all, output it cannot read, none, and past the bound.
+      const unknown = async (mode) => {
+        const y = service({ lsof: mode === 'missing' ? path.join(tmp, 'no-such-lsof') : stub, timeout: 400 });
+        const sk = await labSocket();
+        fs.writeFileSync(stubMode, `${mode}\n`);
+        fs.writeFileSync(stubOut, `p1\nuroot\nf9\nn127.0.0.1:${sk.remotePort}->127.0.0.1:${labPort}\nnot lsof at all\n`);
+        const t0 = Date.now(), done = await settled(y?.lookup(sk), 5000), ms = Date.now() - t0;
+        return { known: y ? y.known(sk) : 'no Mac lookup', answered: done, ms };
+      };
+      const got = {};
+      for (const mode of ['missing', 'garbage', 'silent', 'sleep']) got[mode] = await unknown(mode);
+      const sleeper = callsOf(stubCalls).at(-1);
+      if (sleeper) stubPids.push(sleeper);
+      const gone = await until(() => !alive(sleeper), 2000);
+      is('a Mac lookup: no lsof, output it cannot read, no output and an lsof past its bound are each unknown, and each is answered',
+         { missing: [null, true], garbage: [null, true], silent: [null, true], sleep: [null, true] },
+         Object.fromEntries(Object.entries(got).map(([k, v]) => [k, [v.known, v.answered]])));
+      is('a Mac lookup past its bound is answered at the bound, not after the lsof, and that lsof is killed by its pid',
+         [true, true], [got.sleep.answered && got.sleep.ms >= 350 && got.sleep.ms < 2000, !!gone]);
+      // An answer is kept for the socket; an unknown is asked again on its next request.
+      const z = service({ lsof: stub, timeout: 400 });
+      const again = await labSocket();
+      fs.writeFileSync(stubMode, 'silent\n');
+      await settled(z?.lookup(again), 3000);
+      fs.writeFileSync(stubMode, 'list\n'); fs.writeFileSync(stubOut, lists([again], me));
+      const retry = z ? z.lookup(again) : null;
+      await settled(retry, 3000);
+      is('a Mac lookup: an unknown is asked again on the socket\'s next request, and the answer then is kept',
+         [true, me, null], [!!retry, z?.known(again) ?? null, z ? z.lookup(again) : 'no Mac lookup']);
+    } finally {
+      for (const c of labOut) c.destroy();
+      lab.close();
+    }
+  }
+  if (process.platform === 'darwin' && !dual) {
+    // A second scratch server, with a tailnet listener on ::1 and its localhost listener beside it,
+    // as a machine on the tailnet has, and its lsof replaced by a stub whose mode each row sets:
+    // the real lsof; the server's own end only, which is what an ordinary user's lsof sees of
+    // another account's connection; every other process's uid read as 4242, as root's would; and
+    // the three unknowns.
+    const libFile = path.join(tmp, 'rt/lib/local-trust.mjs'), libText = fs.readFileSync(libFile, 'utf8');
+    const macLsof = path.join(tmp, 'mac-lsof'), macMode = path.join(tmp, 'mac-lsof.mode'), macCalls = path.join(tmp, 'mac-lsof.calls');
+    fs.writeFileSync(macLsof, `#!/bin/sh\necho $$ >> '${macCalls}'\ncase "$(cat '${macMode}' 2>/dev/null)" in\n` +
+      `  own-end) exec /usr/sbin/lsof "$@" -a -p "$PPID" ;;\n` +
+      `  other-uid) /usr/sbin/lsof "$@" | awk -v me="$PPID" '/^p/ { p = substr($0, 2) } /^u/ && p != me { print "u4242"; next } { print }' ;;\n` +
+      `  garbage) printf 'p1\\nuroot\\nnnot a socket\\n' ;;\n  silent) exit 1 ;;\n  sleep) exec sleep 30 ;;\n  *) exec /usr/sbin/lsof "$@" ;;\nesac\n`, { mode: 0o755 });
+    const mode = (m) => fs.writeFileSync(macMode, `${m}\n`);
+    const calls = () => callsOfMac().length;
+    const callsOfMac = () => { try { return fs.readFileSync(macCalls, 'utf8').trim().split('\n').filter(Boolean).map(Number); } catch { return []; } };
+    const mf = net.createServer(); await new Promise(r => mf.listen(0, '127.0.0.1', r));
+    const macPort = mf.address().port; await new Promise(r => mf.close(r));
+    const macEnv = { ...env, GHOSTFLEET_SERVE_CONFIG: path.join(tmp, 'mac.json'), GHOSTFLEET_SERVE_AUDIT: path.join(tmp, 'mac-audit.jsonl') };
+    execFileSync(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs'), 'init', '--bind', '::1', '--port', String(macPort), '--rp-id', 'box.example.ts.net', '--origin', 'https://box.example.ts.net'], { env: macEnv, stdio: 'pipe', timeout: 30000 });
+    const mc = JSON.parse(fs.readFileSync(macEnv.GHOSTFLEET_SERVE_CONFIG));
+    mc.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
+    fs.writeFileSync(macEnv.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(mc));
+    // The scratch runtime's library points at the stub only while this server loads it.
+    fs.writeFileSync(libFile, libText.replace("const LSOF = '/usr/sbin/lsof';", `const LSOF = ${JSON.stringify(macLsof)};`));
+    mode('real');
+    const macLog = fs.openSync(path.join(tmp, 'mac.log'), 'w');
+    macServer = spawn(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs')], { env: macEnv, stdio: ['ignore', macLog, macLog] }); fs.closeSync(macLog);
+    const up = await until(() => request(`http://127.0.0.1:${macPort}`, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000);
+    fs.writeFileSync(libFile, libText);
+    if (!up) throw new Error('the Mac scratch server never answered');
+    const macOrigin = `http://localhost:${macPort}`;
+    // A NEW connection for every call, unless an agent is passed: a kept socket keeps its answer.
+    const fresh = (route = '/api/health', { method = 'GET', host = `localhost:${macPort}`, address: at = '127.0.0.1', extra = {}, body, agent = false, ms = 6000 } = {}) => new Promise((resolve) => {
+      const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+      const q = http.request({ host: at, port: macPort, path: route, method, agent, timeout: ms,
+        headers: { host, ...(method === 'GET' ? {} : { origin: macOrigin }), ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}), ...extra } }, (res) => {
+        let b = ''; res.on('data', d => b += d); res.on('end', () => { let j = null; try { j = JSON.parse(b); } catch {} resolve({ status: res.statusCode, json: j }); });
+      });
+      q.on('timeout', () => { q.destroy(); resolve({ status: `no answer in ${ms / 1000}s`, json: null }); });
+      q.on('error', (e) => resolve({ status: e.code || 'error', json: null }));
+      if (data) q.write(data);
+      q.end();
+    });
+    const local = async (opts) => { const r = await fresh('/api/health', opts); return [r.status, r.json?.local_trust ?? null]; };
+    const termOpen = async () => { const r = await fresh('/api/term/open', { method: 'POST', body: { project: 'acme-api' } }); return [r.status, r.json?.needs ?? null, !!r.json?.ticket]; };
+    const upgrade = (ticket) => new Promise((resolve) => {
+      const sk = net.connect(macPort, '127.0.0.1');
+      sk.setTimeout(6000, () => { sk.destroy(); resolve('no answer'); });
+      sk.on('error', () => resolve('error'));
+      sk.on('connect', () => sk.write(`GET /api/term/ws?ticket=${ticket || 'missing'} HTTP/1.1\r\nhost: localhost:${macPort}\r\norigin: ${macOrigin}\r\n` +
+        'upgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'));
+      sk.once('data', (d) => { sk.destroy(); resolve(Number(String(d).split(' ')[1]) || String(d).slice(0, 40)); });
+    });
+
+    const c0 = calls();
+    const mine = [await local(), await local()];
+    const asked = calls() - c0;
+    is('a Mac, the real lsof: this account\'s own new connections have local trust, each asked once', [[200, true], [200, true], 2], [...mine, asked]);
+    const keep = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const k0 = calls();
+    const kept = [await local({ agent: keep }), await local({ agent: keep }), await local({ agent: keep })];
+    keep.destroy();
+    is('a Mac: three requests on one kept-alive socket are asked about once', [[[200, true], [200, true], [200, true]], 1], [kept, calls() - k0]);
+    const b0 = calls();
+    const burst = await Promise.all(Array.from({ length: 6 }, () => local()));
+    const burstCalls = calls() - b0;
+    // One, and two only when a connection was accepted after the first lsof had started, which
+    // that lsof could not have seen (measured: 30 bursts of 30 took one on an idle Mac).
+    is('a Mac: a burst of six new connections all have local trust, and share one lsof (two at most)', [6, true], [burst.filter(r => r[1] === true).length, burstCalls >= 1 && burstCalls <= 2]);
+    const n0 = calls();
+    const notLocal = [await local({ address: '::1', host: 'box.example.ts.net' }), await local({ extra: { 'x-forwarded-for': '100.64.0.9' } }), await local({ extra: { 'sec-fetch-site': 'cross-site' } })];
+    is('a Mac: the tailnet listener, a proxied request and another site\'s get no local trust and never start an lsof, beside a direct one that did',
+       [[false, false, false], true, 0], [notLocal.map(r => r[1] === true), asked > 0, calls() - n0]);
+    const ticket = (await fresh('/api/term/open', { method: 'POST', body: { project: 'acme-api' } })).json?.ticket;
+    const ticket2 = (await fresh('/api/term/open', { method: 'POST', body: { project: 'acme-api' } })).json?.ticket;
+
+    mode('own-end');
+    const ordinary = [await local(), await termOpen()];
+    const wsOrdinary = await upgrade(ticket);
+    mode('other-uid');
+    const asRoot = [await local(), await termOpen()];
+    mode('real');
+    const wsMine = await upgrade(ticket2);
+    is('a Mac: another account\'s connection, as an ordinary user\'s lsof sees it (only the server\'s own end, this uid), gets the passkey lock, beside this account\'s',
+       [[200, true], [401, null], [401, 'passkey', false]], [mine[0], ...ordinary]);
+    is('a Mac: another account\'s connection, as root\'s lsof would see it (its client end uid 4242), gets the passkey lock',
+       [[401, null], [401, 'passkey', false]], asRoot);
+    is('a Mac: a local terminal ticket upgrades on this account\'s connection and not on another account\'s', [101, 403], [wsMine, wsOrdinary]);
+
+    const unknowns = {};
+    fs.renameSync(macLsof, macLsof + '.away');
+    unknowns.missing = await local();
+    fs.renameSync(macLsof + '.away', macLsof);
+    for (const m of ['garbage', 'silent']) { mode(m); unknowns[m] = await local(); }
+    mode('sleep');
+    const t0 = Date.now();
+    unknowns.sleep = await local();
+    const waited = Date.now() - t0;
+    const sleeper = callsOfMac().at(-1);
+    if (sleeper) stubPids.push(sleeper);
+    const gone = !!sleeper && await until(() => !alive(sleeper), 3000);
+    mode('real');
+    unknowns.then = await local();
+    is('a Mac: an unknown uid is the passkey lock: no lsof, output it cannot read, no output, and an lsof past its bound; and then the real one trusts this account again',
+       { missing: [401, null], garbage: [401, null], silent: [401, null], sleep: [401, null], then: [200, true] }, unknowns);
+    is('a Mac: a request whose lsof is past its bound is answered within 2s, and that lsof was asked and is killed by its pid', [true, true], [waited < 2900, gone]);
+  } else if (!dual) {
+    // Not applicable, never a skip: a skip names something the MACHINE is missing (run.sh's
+    // SKIP_ENV), and a Linux box is missing nothing. Whether this is a Mac is process.platform,
+    // which nothing in the code under test can change, and the library rows above ran regardless.
+    const p = process.platform;
+    rows.push(`#NA\x1fa different account on a Mac, through fleet-serve\x1fthe lsof lookup is the darwin branch of localRequest; this platform is ${p}${p === 'linux' ? ', whose branch the Linux uid rows test' : ''}`);
+  }
+
 
   // Exercise only the installer's setting function, never the installer itself.
   step('the installer\'s default');
@@ -407,6 +619,8 @@ try {
   try { elsewhere?.close(); elsewhere?.closeAllConnections?.(); } catch {}
   try { await browser?.close(); } catch {}
   if (peerServer && peerServer.exitCode === null) { peerServer.kill('SIGTERM'); await new Promise(r => peerServer.once('exit', r)); }
+  if (macServer && macServer.exitCode === null) { macServer.kill('SIGTERM'); await new Promise(r => macServer.once('exit', r)); }
+  for (const pid of stubPids) try { process.kill(pid, 'SIGKILL'); } catch {}
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
   killTmux();
   fs.rmSync(tmp, { recursive: true, force: true });
