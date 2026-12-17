@@ -26,6 +26,7 @@ const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(tmp, 'ghosts'), MEM = path.join(tmp, 'mem');
 const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids'), MODES = path.join(tmp, 'modes');
+const YOLOS = path.join(tmp, 'yolos');   // each start: its folder, and whether its launcher was told not to bypass
 const LOADED = path.join(tmp, 'loaded'), GOT = path.join(tmp, 'got'), CHAT = path.join(tmp, 'chat.sh');
 const FIX = path.join(root, 'test/fixtures/memory');
 
@@ -55,6 +56,7 @@ const LOGGEDOUT = screen('loggedout-screen.txt', 'claude-logged-out-start-80col.
 fs.mkdirSync(MODES, { recursive: true });
 fs.writeFileSync(path.join(RT, 'bin/claude-here'), `#!/bin/sh
 printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_FRESH:-resume}" >> '${STARTS}'
+printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_YOLO:-default}" >> '${YOLOS}'
 printf '%s\\n' "$$" >> '${PIDS}'
 me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
@@ -467,6 +469,24 @@ try {
     const again = await G.route({ method: 'POST', p: '/api/ghosts/signin', body: {}, deps: out(true, async () => { ups++; return { ok: true }; }) });
     is('...and signed in, it says so, with no pane opened and nothing typed', [200, true, 1, 1], [again.status, again.json?.signedIn, ups, (await stub()).commands]);
     spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', G.SIGNIN_PANE], { timeout: 10000 });
+  }
+  // ITS PANE, STARTED THE REAL WAY (signinPaneUp, through fleet-companion): without bypass. On a
+  // machine where Claude never ran bypassing permissions, a bypassing start opens on Claude's consent
+  // screen, which is no sign-in and which nobody at this pane answers, so the sheet waited on it for
+  // good. Every ghost is still started the launcher's way. And a pane that comes up asking nothing a
+  // sign-in can answer is ended, so the sheet's Try again starts one that can, not the same one.
+  {
+    const yolos = () => { try { return fs.readFileSync(YOLOS, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+    const home = `${path.basename(GH)} `;
+    let refused = null;
+    try {
+      await G.openSignin({ account: async () => ({ signedIn: false }), wait: 1,
+        login: async () => ({ json: { ok: false, text: 'session is not asking for an account sign-in' } }) });
+    } catch (e) { refused = e.status; }
+    is('the sign-in\'s own pane starts Claude without bypassing permissions, and every ghost with the default',
+       [[`${home}0`], []], [yolos().filter(l => l.startsWith(home)), yolos().filter(l => !l.startsWith(home) && !l.endsWith(' default'))]);
+    is('...and a pane up but asking nothing a sign-in answers is ended, so Try again starts a new one',
+       [409, false], [refused, sessions().includes(G.SIGNIN_PANE)]);
   }
   const askedOf = () => { try { return fs.readFileSync(ASKED, 'utf8').trim().split('\n'); } catch { return []; } };
   const heard = [];

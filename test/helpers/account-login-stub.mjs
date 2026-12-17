@@ -10,12 +10,16 @@ let mode = 'expired', input = '', count = 0, exact = true, cleared = 0, commands
 // that Enter on the first leads to, as it drew that too.
 const capture = (name) => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8').replace(/\n+$/, '');
 const firstRun = capture('claude-first-run-theme-120col.txt'), loggedOut = capture('claude-logged-out-start-120col.txt');
+// 2.1.350's sign-in screen, as a fresh install drew it: the paste prompt over two lines, and a
+// short link with no state (claude-account-login-short-link-*).
+const shortLink = capture('claude-account-login-short-link-120col.txt');
 const chooser = ' Select login method:\n\n ❯ 1. Claude account with subscription · Pro, Max, Team, or Enterprise\n\n   2. Anthropic Console account · API usage billing\n\n   3. 3rd-party platform · Amazon Bedrock, Microsoft Foundry, or Vertex AI\n';
 const authorize = 'https://claude.com/cai/oauth/authorize?code=true&state=placeholder-state&code_challenge=placeholder-challenge';
 function draw() {
   process.stdout.write('\x1b[2J\x1b[H' + (mode === 'expired' ? 'Not logged in · Please run /login\n❯ '
     : mode === 'firstrun' ? firstRun.replace(/\n/g, '\r\n') : mode === 'loggedout' ? loggedOut.replace(/\n/g, '\r\n')
     : mode === 'chooser' ? chooser.replace(/\n/g, '\r\n')
+    : mode === 'short' ? shortLink.replace(/\n/g, '\r\n')
     : mode === 'busy' ? '✻ Working… (12s · ↓ 2k tokens)\n'
     : mode === 'prompt' ? `Browser didn't open? Use the url below to sign in\n${authorize}\n\n Paste code here if prompted > ` : '❯ '));
 }

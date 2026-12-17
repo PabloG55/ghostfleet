@@ -24,18 +24,22 @@
 #   chose is not what they asked for.
 #     --resume   start on the folder's own conversation instead of a fresh one (agent-here picks
 #                it), for a ghost whose session the machine closed — a restart, a reboot.
+#     --no-bypass  start THIS session without bypassing permissions (CLAUDE_FLEET_YOLO=0 in its own
+#                environment, never the server's), for a session that only signs in and is ended:
+#                lib/ghosts.mjs's sign-in pane. Every other session keeps the launcher's default.
 #   The fleet may have no server yet (a ghosts fleet has no lead), so this one can be the
 #   start of it: the fleet's tmux config goes in, as fleet-project's start_master passes it.
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
-AS=""; RESUME=0
+AS=""; RESUME=0; NOBYPASS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -s)       SOCK="${2:-}"; shift 2 ;;
     --as)     AS="${2:?--as needs a name}"; shift 2 ;;
     --resume) RESUME=1; shift ;;
+    --no-bypass) NOBYPASS=1; shift ;;
     -*)       echo "fleet-companion: unknown option $1" >&2; exit 1 ;;
     *)        break ;;
   esac
@@ -97,6 +101,11 @@ else
   while tmux -L "$SOCK" has-session -t "$name" 2>/dev/null; do name="$base~q$i"; i=$((i + 1)); done
 fi
 FRESH=(-e "CLAUDE_FLEET_FRESH=1"); [ "$RESUME" = 1 ] && FRESH=()
+# -e, never this process's own environment: a session started on a fleet with no server yet IS
+# the server's start, and what the client carries becomes the server's global environment, which
+# every later session on it inherits. A sign-in pane is often the ghosts fleet's first session, so
+# an exported CLAUDE_FLEET_YOLO=0 would have taken bypass away from every ghost started after it.
+NOBYPASS_E=(); [ "$NOBYPASS" = 1 ] && NOBYPASS_E=(-e "CLAUDE_FLEET_YOLO=0")
 PROF_E=(); [ -n "${_prof:-}" ] && PROF_E=(-e "CLAUDE_FLEET_PROFILE=$_prof")
 CONF="$(cd "$(dirname "$_src")/../tmux" 2>/dev/null && pwd)/cf.tmux.conf"
 CONF_F=(); [ -f "$CONF" ] && CONF_F=(-f "$CONF")
@@ -111,7 +120,7 @@ CONF_F=(); [ -f "$CONF" ] && CONF_F=(-f "$CONF")
 sid="$(env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" ${_prof:+CLAUDE_FLEET_PROFILE="$_prof"} \
   tmux -L "$SOCK" ${CONF_F[@]+"${CONF_F[@]}"} new-session -d -P -F '#{session_id}' -s "$name" -c "$DIR" \
   -e "CLAUDE_CONFIG_DIR=$CFG_DIR" -e "CLAUDE_FLEET_DIR=$FDIR" ${PROF_E[@]+"${PROF_E[@]}"} -e "CLAUDE_FLEET_SOCK=$SOCK" \
-  ${FRESH[@]+"${FRESH[@]}"} "exec agent-here \"$name\"")" || { echo "fleet-companion: failed to start session" >&2; exit 1; }
+  ${FRESH[@]+"${FRESH[@]}"} ${NOBYPASS_E[@]+"${NOBYPASS_E[@]}"} "exec agent-here \"$name\"")" || { echo "fleet-companion: failed to start session" >&2; exit 1; }
 [ -f "$FLEET_ENV" ] && command -v node >/dev/null 2>&1 \
   && node "$FLEET_ENV" heal "$SOCK" 2>/dev/null | sed 's/^/fleet-companion: /' >&2
 
