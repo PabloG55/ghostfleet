@@ -61,6 +61,26 @@ try {
   const V6_OUT = ['2001:db8::1', '2606:4700::1111', '64:ff9b::c633:6407', '2002:c633:6407::1', '2001:db8:ffff::127.0.0.1', 'fe00::1', 'fbff::1'];
   is('…and the internet\'s are not: a global address, the NAT64 and 6to4 of a public v4, one that merely ends in 127.0.0.1, and the neighbours of the ranges',
      V6_OUT.map(() => false), blocked(V6_OUT));
+  // The local-use NAT64 prefix may be used at any RFC 6052 length: put a v4 at each of /48, /56, /64 and /96
+  // (the u octet, bits 64-71, skipped) and read every one. A v4 as four octets a.b.c.d:
+  const hx = (a, b) => ((a << 8) | b).toString(16);
+  const localUse = (len, [a, b, c, d]) => ({
+    48: ['64', 'ff9b', '1', hx(a, b), hx(0, c), hx(d, 0), '0', '0'], 56: ['64', 'ff9b', '1', hx(0, a), hx(0, b), hx(c, d), '0', '0'],
+    64: ['64', 'ff9b', '1', '0', hx(0, a), hx(b, c), hx(d, 0), '0'], 96: ['64', 'ff9b', '1', '0', '0', '0', hx(a, b), hx(c, d)] })[len].join(':');
+  const PRIV = [[127, 0, 0, 1], [10, 0, 0, 1], [192, 168, 1, 1]];
+  const EMBED_IN = [64, 56, 48, 96].flatMap(len => PRIV.map(v => localUse(len, v)));
+  // Nothing says which length is in use, so a public v4 is let through only where all four positions read public.
+  const EMBED_OUT = ['64:ff9b:1:5d5d:5d5d:5d5d:5d5d:5d5d', '64:ff9b:1:5db8:d822:2222:5db8:d822'];
+  is('the local-use NAT64 prefix is read at every length it can be used at (/48, /56, /64, /96): 127.0.0.1, 10.0.0.1 and 192.168.1.1 at each are refused, the review\'s own example included',
+     [EMBED_IN.map(() => true), true], [blocked(EMBED_IN), N.addressBlocked('64:ff9b:1:0:7f:0:100:0', none)]);
+  is('…and an address whose four positions all read public is not refused; one private position among public ones (127.0.0.1 only where /96 reads it) is, because nothing says which length the prefix is used at',
+     [EMBED_OUT.map(() => false), true], [blocked(EMBED_OUT), N.addressBlocked('64:ff9b:1:5d5d:5d5d:5d5d:7f00:1', none)]);
+  const TEREDO = ['2001:0:4136:e378:8000:63bf:80ff:fffe', '2001::1', '2001:0:ffff:ffff:ffff:ffff:ffff:ffff'];
+  is('Teredo (2001::/32) is refused whole: it carries a server\'s v4 and an obfuscated client one, and either may be private; 2001:db8::/32 and the rest of 2001::/16 are not',
+     [TEREDO.map(() => true), [false, false, false]], [blocked(TEREDO), blocked(['2001:1::1', '2001:db8::1', '2001:4860:4860::8888'])]);
+  const BENCH = ['198.18.0.0', '198.18.0.1', '198.19.255.254', '198.19.255.255'];
+  is('198.18.0.0/15 (the benchmarking range a fake-IP DNS tool answers every name from) is refused at both edges, and 198.17.255.255, 198.20.0.0 and a public v4 are not; a global IPv6 outside these prefixes is not',
+     [BENCH.map(() => true), [false, false, false, false]], [blocked(BENCH), blocked(['198.17.255.255', '198.20.0.0', '93.184.216.34', '2606:4700::1111'])]);
   const own = N.ownOf({ hostname: 'heron-mac.local', ifaces: { lo0: [{ address: '127.0.0.1', family: 'IPv4' }, { address: '::1', family: 'IPv6' }],
     en0: [{ address: '203.0.113.10', family: 'IPv4' }, { address: '2001:db8:5::10', family: 'IPv6' }, { address: 'fe80::10', family: 'IPv6', scopeid: 4 }],
     utun4: [{ address: shared('7', '8'), family: 'IPv4' }] } });
