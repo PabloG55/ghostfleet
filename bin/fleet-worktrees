@@ -142,8 +142,23 @@ GITROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)"
 PROOT="$(dirname "$GITROOT")"
 is_clone() { [ "$(git -C "$1" rev-parse --git-dir 2>/dev/null)" = "$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" ]; }
 
+# SIBLING DIRECTORY != SIBLING CLONE OF THIS REPO. The parent of a repo is only a project
+# root by convention; it is just as often a container holding repos that have nothing to do
+# with each other (every checkout under one parent folder). Walking every git directory
+# beside this one listed another repo's worktrees as "free to reuse", so a --reuse pasted from
+# that list would have put this repo's branch into someone else's folder. What makes a
+# sibling the SAME project is that it is a clone of the same remote, so compare origin urls,
+# normalised so ssh/https spellings of one repo match. A repo with no origin has no
+# identity to match on and is listed alone: an empty answer is safe (it just doesn't span
+# clones), a wrong one points a worker at the wrong repo.
+origin_id() {
+  git -C "$1" config --get remote.origin.url 2>/dev/null \
+    | sed -E 's#^[a-zA-Z+]+://##; s#^[^@/]*@##; s#:#/#; s#/+$##; s#\.git$##' | tr 'A-Z' 'a-z'
+}
+MY_ORIGIN="$(origin_id "$GITROOT")"
+
 repos="$GITROOT"
-if [ "$HERE" != 1 ]; then
+if [ "$HERE" != 1 ] && [ -n "$MY_ORIGIN" ]; then
   # The project root is the parent — the same assumption fleet-spawn makes when it
   # places a sibling worktree.
   for d in "$PROOT"/*/; do
@@ -153,6 +168,7 @@ if [ "$HERE" != 1 ]; then
     git -C "$d" rev-parse --show-toplevel >/dev/null 2>&1 || continue
     [ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$d" ] || continue
     is_clone "$d" || continue                 # a worktree, not a clone: its owner lists it
+    [ "$(origin_id "$d")" = "$MY_ORIGIN" ] || continue   # another repo that happens to sit beside this one
     repos="$repos
 $d"
   done
