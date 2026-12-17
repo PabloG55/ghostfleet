@@ -20,24 +20,58 @@ const rows = [];
 const address = process.env.LOCAL_TRUST_V6 ? '::1' : '127.0.0.1';
 const dual = !!process.env.LOCAL_TRUST_DUAL;
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
-let server, peerServer, browser;
+let server, peerServer, browser, elsewhere;
 const listeners = [];
 // Alive by every measure a stop has: there, and not a zombie waiting to be reaped.
-const alive = (pid) => { try { const st = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim(); return !!st && !st.startsWith('Z'); } catch { return false; } };
+const alive = (pid) => { try { const st = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim(); return !!st && !st.startsWith('Z'); } catch { return false; } };
 const env = { ...process.env, HOME: path.join(tmp, 'home'), TMUX_TMPDIR: tmp, TMUX: '',
   CLAUDE_FLEET_AWAKE: 'off', CLAUDE_FLEET_EDITOR: '/bin/sh', SHELL: '/bin/sh', ENV: '',
   GHOSTFLEET_SERVE_CONFIG: path.join(tmp, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(tmp, 'audit.jsonl') };
 for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') && !['CLAUDE_FLEET_AWAKE', 'CLAUDE_FLEET_EDITOR'].includes(k)) delete env[k];
 const cfg = path.join(env.HOME, '.config/ghostfleet');
 const setting = path.join(cfg, 'local-trust');
-const cli = (...args) => execFileSync(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs'), ...args], { env, encoding: 'utf8' });
-const tmux = (...args) => execFileSync('tmux', ['-L', 'cf-acme-api', ...args], { env, stdio: 'pipe' });
+const cli = (...args) => execFileSync(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs'), ...args], { env, encoding: 'utf8', timeout: 30000 });
 async function until(fn, ms = 6000) {
   const end = Date.now() + ms;
   do { const v = await fn(); if (v) return v; await sleep(80); } while (Date.now() < end);
   return false;
 }
+// EVERY STEP HAS A DEADLINE, AND A HANG IS A ROW THAT NAMES IT. A macOS CI job sat 17 minutes in
+// this helper, silent, until the job's timeout cancelled it: the rows print only at the end, so a
+// wait that never ended was a shard that said nothing at all. A stuck await cannot be made to
+// return, so when a step outlives its deadline the helper stops what it started itself (what the
+// finally stops, without waiting on any of it), prints its rows and one more naming the step, and
+// exits. The finally is a step too. And the end is explicit: a handle still open after the finally
+// (a browser a failed launch left running, a socket) no longer keeps the process from exiting.
+// A timer cannot end a synchronous call, so every execFileSync here carries its own timeout.
+let at = 'setting up', deadline = null, finished = false;
+const finish = (code) => {
+  if (finished) return; finished = true; clearTimeout(deadline);
+  fs.writeSync(1, rows.join('\n') + '\n');
+  process.exit(code);                       // and launch() ends its browser on the way out
+};
+// EVERY tmux server under this helper's own TMUX_TMPDIR, not the two it names: the scratch server
+// starts others itself (the app's first open starts the Claude sign-in pane on the ghosts' socket),
+// and a kill by name left that one running for good, its socket already removed with the rest.
+const killTmux = () => {
+  for (const d of (() => { try { return fs.readdirSync(tmp).filter(n => n.startsWith('tmux-')); } catch { return []; } })())
+    for (const sock of (() => { try { return fs.readdirSync(path.join(tmp, d)); } catch { return []; } })())
+      try { execFileSync('tmux', ['-L', sock, 'kill-server'], { env, stdio: 'pipe', timeout: 10000 }); } catch {}
+};
+const stopNow = () => {
+  for (const ch of [...listeners.map(l => l.ch), peerServer, server]) try { ch?.kill('SIGKILL'); } catch {}
+  try { elsewhere?.close(); elsewhere?.closeAllConnections?.(); } catch {}
+  killTmux();
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+};
+// Longer than any one wait inside the step that is bounded already (a browser call's minute), so a
+// failure that names its own call still does.
+const step = (name, s = 120) => {
+  at = name; clearTimeout(deadline);
+  deadline = setTimeout(() => { is('local-trust helper ran to completion', '', `stuck in "${name}" for ${s}s`); stopNow(); finish(1); }, s * 1000);
+};
 try {
+  step('setting up the scratch runtime and its listeners');
   fs.mkdirSync(cfg, { recursive: true });
   const shell = path.join(tmp, 'fixture-shell');
   fs.writeFileSync(shell, "#!/bin/sh\nexport PS1='$ '\nexec /bin/sh -i\n", { mode: 0o755 });
@@ -58,7 +92,7 @@ try {
   fs.copyFileSync(path.join(root, 'install.sh'), path.join(tmp, 'rt/install.sh'));
   if (process.env.LOCAL_TRUST_BASELINE) {
     for (const file of ['bin/fleet-serve.mjs', 'web/api.js', 'web/phone.js', 'install.sh'])
-      fs.writeFileSync(path.join(tmp, 'rt', file), process.env.LOCAL_TRUST_BASELINE === '1' ? execFileSync('git', ['show', 'HEAD:' + file], { cwd: root }) : fs.readFileSync(path.join(process.env.LOCAL_TRUST_BASELINE, file)));
+      fs.writeFileSync(path.join(tmp, 'rt', file), process.env.LOCAL_TRUST_BASELINE === '1' ? execFileSync('git', ['show', 'HEAD:' + file], { cwd: root, timeout: 30000 }) : fs.readFileSync(path.join(process.env.LOCAL_TRUST_BASELINE, file)));
   }
   if (process.env.LOCAL_TRUST_SERVE_SOURCE) fs.copyFileSync(process.env.LOCAL_TRUST_SERVE_SOURCE, path.join(tmp, 'rt/bin/fleet-serve.mjs'));
   fs.writeFileSync(path.join(cfg, 'projects'), `acme-api\t${tmp}/acme-api\twork\n`);
@@ -95,6 +129,7 @@ try {
   c.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
   fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c));
   fs.writeFileSync(setting, 'on\n');
+  step('starting the scratch server');
   const log = fs.openSync(path.join(tmp, 'server.log'), 'w');
   server = spawn(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log] });
   fs.closeSync(log);
@@ -102,6 +137,7 @@ try {
   const headers = { host: `localhost:${port}`, origin };
   const call = (method, route, extra = {}, body) => request(base, method, route, { headers: Object.fromEntries(Object.entries({ ...headers, ...extra }).filter(([, v]) => v !== undefined)), body });
   const open = (extra = {}, kind = 'term') => call('POST', '/api/term/open', extra, { project: 'acme-api', kind, cols: 100, rows: 30 });
+  step('local trust: tickets, Details and a stop');
   const good = await open();
   const accepted = good.status === 200 && !!good.json?.ticket;
   is('local: terminal ticket without an assertion', true, accepted);
@@ -138,6 +174,7 @@ try {
   is('...and ended exactly that pid, not its twin in the same folder', [false, true], [alive(listeners[0].pid), alive(listeners[1].pid)]);
   const audit = fs.readFileSync(env.GHOSTFLEET_SERVE_AUDIT, 'utf8').trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return {}; } }).filter(a => a.verb === 'ports_stop');
   is('local: every stop is an audit row, the refused ones too', ['refused:work local', 'refused:changed local', 'stopped local'], audit.map(a => `${a.result} ${a.confirmed}`));
+  step('proxy headers, the Host gate and the browser\'s word for where a request came from');
   for (const h of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'tailscale-user-login', 'tailscale-headers-info', 'via', 'x-real-ip', 'x-fleet-on-behalf', 'x-proxy-scratch']) {
     const r = await open({ [h]: '' });
     is(`local + ${h}: only direct gets a ticket`, [true, h === 'x-fleet-on-behalf' ? 403 : 401, h === 'x-fleet-on-behalf' ? null : 'passkey'], [accepted, r.status, r.json?.needs ?? null]);
@@ -180,6 +217,7 @@ try {
   for (const route of ['/api/term/open', '/api/term/enable', '/api/auth/end', '/api/verb']) {
     is(`${route}: foreign Origin refused, direct accepted`, [true, 403], [accepted, (await call('POST', route, { origin: 'https://evil.example' }, {})).status]);
   }
+  step('WebSockets and the local-trust setting');
   const absent = await open({ origin: undefined });
   is('missing Origin cannot use local trust', [true, 401], [accepted, absent.status]);
   const ws = (ticket, extra = {}, run = false) => new Promise((resolve, reject) => {
@@ -222,6 +260,7 @@ try {
   fs.writeFileSync(setting, 'on\n');
   is('terminal device switch is gone', 410, (await call('POST', '/api/term/enable', {}, { on: true })).status);
 
+  step('a signed-in phone');
   const auth = new Authenticator({ rpId: 'localhost', origin, host: headers.host });
   const code = cli('enroll', 'phone').match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
   const enrolled = await auth.enroll(base, code);
@@ -245,6 +284,7 @@ try {
   is('ticket dies with the exact session that minted it', [200, 401], [remoteTerm.status, await ws(ending.json?.ticket, { 'x-forwarded-for': '100.64.0.9' })]);
 
   // Two disposable daemons paired with fixture secrets, in this helper's own namespace.
+  step('the paired host');
   const peerDir = path.join(tmp, 'peer');
   fs.mkdirSync(path.join(peerDir, 'home/.config/ghostfleet'), { recursive: true });
   fs.mkdirSync(path.join(peerDir, 'home/.claude/fleet'), { recursive: true });
@@ -253,7 +293,7 @@ try {
   const peerEnv = { ...env, HOME: path.join(peerDir, 'home'), GHOSTFLEET_SERVE_CONFIG: path.join(peerDir, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(peerDir, 'audit.jsonl') };
   const pf = net.createServer(); await new Promise(r => pf.listen(0, '127.0.0.1', r));
   const peerPort = pf.address().port; await new Promise(r => pf.close(r));
-  execFileSync(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs'), 'init', '--bind', '127.0.0.1', '--port', String(peerPort), '--rp-id', 'localhost', '--origin', `http://localhost:${peerPort}`], { env: peerEnv, stdio: 'pipe' });
+  execFileSync(process.execPath, [path.join(tmp, 'rt/bin/fleet-serve.mjs'), 'init', '--bind', '127.0.0.1', '--port', String(peerPort), '--rp-id', 'localhost', '--origin', `http://localhost:${peerPort}`], { env: peerEnv, stdio: 'pipe', timeout: 30000 });
   const pair = { id: 'fixture-pair', key: 'vm', label: 'toolbox', in: 'fixture-secret', out: 'fixture-secret', url: `http://localhost:${peerPort}`, created: 1 };
   fs.writeFileSync(path.join(tmp, 'serve-peers.json'), JSON.stringify({ self: 'acme-api', peers: [pair] }));
   fs.writeFileSync(path.join(peerDir, 'serve-peers.json'), JSON.stringify({ self: 'toolbox', peers: [{ ...pair, label: 'acme-api', key: 'desk', url: origin }] }));
@@ -281,6 +321,7 @@ try {
   await call('POST', '/api/auth/end', remoteHeaders, {});
   is('paired ticket dies with its home session', [200, 401], [pairTerm.status, await ws(pairEnding.json?.ticket)]);
 
+  step('a different uid on Linux');
   if (process.platform === 'linux' && process.getuid() === 0) {
     // Child owns its socket AFTER setuid, while the daemon stays uid 0. The proc
     // table must select the client tuple rather than the accepted server socket.
@@ -298,33 +339,37 @@ try {
 
 
   // Exercise only the installer's setting function, never the installer itself.
+  step('the installer\'s default');
   const installFn = fs.readFileSync(path.join(tmp, 'rt/install.sh'), 'utf8').match(/^local_trust_default\(\) \{[\s\S]*?^\}/m)?.[0] || '';
   const installHome = path.join(tmp, 'install-home'); fs.mkdirSync(installHome);
   const installSetting = path.join(installHome, '.config/ghostfleet/local-trust');
-  const runDefault = () => { try { execFileSync('bash', ['-c', installFn + '\nlocal_trust_default'], { env: { ...env, HOME: installHome }, stdio: 'pipe' }); return true; } catch { return false; } };
+  const runDefault = () => { try { execFileSync('bash', ['-c', installFn + '\nlocal_trust_default'], { env: { ...env, HOME: installHome }, stdio: 'pipe', timeout: 10000 }); return true; } catch { return false; } };
   const installed = runDefault();
   is('installer enables local trust on a new machine', true, installed && fs.readFileSync(installSetting, 'utf8').trim() === 'on');
   fs.mkdirSync(path.dirname(installSetting), { recursive: true }); fs.writeFileSync(installSetting, 'off\n');
   is('installer preserves an existing off choice', [true, 'off'], [runDefault(), fs.readFileSync(installSetting, 'utf8').trim()]);
 
   if (!process.env.LOCAL_TRUST_NO_BROWSER) {
+  step('launching the browser');
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
   await browser.call('Network.enable');
   await browser.call('Network.setBypassServiceWorker', { bypass: true });
   // A PAGE OF ANOTHER SITE, in a real browser, before the app has run: its image and its no-cors
   // fetch of a GET that makes something (the push key, made on the first ask) are sent with no
   // Origin, and made nothing.
+  step('a page of another site, in the browser', 90);
   const pushKey = () => !!JSON.parse(fs.readFileSync(env.GHOSTFLEET_SERVE_CONFIG, 'utf8')).push?.vapid;
   const keyBefore = pushKey();
-  const elsewhere = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' });
+  elsewhere = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' });
     r.end(`<img src="${origin}/api/push/key?img"><script>fetch('${origin}/api/push/key?fetch', { mode: 'no-cors' }).then(() => { document.title = 'sent'; }, () => { document.title = 'sent'; })</script>`); });
   await new Promise(r => elsewhere.listen(0, '127.0.0.1', r));
   await browser.call('Page.navigate', { url: `http://127.0.0.1:${elsewhere.address().port}/` });
   const sent = await until(() => browser.evaluate(() => document.title === 'sent'));
   await sleep(500);
-  elsewhere.close();
+  elsewhere.close(); elsewhere.closeAllConnections?.();
   is('a page of another site that asks this server for something by an image and a no-cors fetch, with no Origin: neither is done in the owner\'s name',
      [false, true, false], [keyBefore, !!sent, pushKey()]);
+  step('the app at 1280 on localhost', 90);
   await browser.call('Page.navigate', { url: origin });
   const app = await until(() => browser.evaluate(() => !!document.querySelector('.app')));
   is('1280 localhost opens straight into the app', true, !!app);
@@ -338,6 +383,7 @@ try {
   await until(() => browser.evaluate(() => [...document.querySelectorAll('.side .nav')].some(n => n.textContent.includes('acme-api'))));
   await sleep(400);
   await shot('local-app');
+  step('Settings and the Terminal tab', 90);
   await browser.evaluate(() => { location.hash = '#/settings'; });
   await sleep(500);
   is('settings has no terminal switch', [true, false], [!!app, await browser.evaluate(() => [...document.querySelectorAll('.main h2')].some(n => n.textContent.trim() === 'Terminal'))]);
@@ -354,14 +400,15 @@ try {
     for (const f of ['server.log', 'peer.log']) if (fs.existsSync(path.join(tmp, f))) fs.copyFileSync(path.join(tmp, f), path.join(process.env.LOCAL_TRUST_SHOTS, f));
   }
   if (/no chrome:/.test(String(e))) rows.push('#SKIP\x1fLocal trust browser proof\x1fno chrome installed');
-  else is('local-trust helper ran to completion', '', String(e.stack || e).split('\n').slice(0, 2).join(' '));
+  else is('local-trust helper ran to completion', '', `${at}: ${String(e.stack || e).split('\n').slice(0, 2).join(' ')}`);
 } finally {
+  step('stopping what the helper started', 60);
   for (const l of listeners) try { l.ch.kill('SIGTERM'); } catch {}
+  try { elsewhere?.close(); elsewhere?.closeAllConnections?.(); } catch {}
   try { await browser?.close(); } catch {}
   if (peerServer && peerServer.exitCode === null) { peerServer.kill('SIGTERM'); await new Promise(r => peerServer.once('exit', r)); }
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
-  try { tmux('kill-server'); } catch {}
-  try { execFileSync('tmux', ['-L', 'cf-toolbox', 'kill-server'], { env, stdio: 'pipe' }); } catch {}
+  killTmux();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
-console.log(rows.join('\n'));
+finish(0);

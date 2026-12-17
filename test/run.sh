@@ -12537,6 +12537,11 @@ fi
 # alive, no row anywhere saying which call. The helper stops ITS OWN Chrome (by the pid
 # launch() returns) and asks it something. WATCHED GOING RED with the deadline taken out of
 # lib/browser.mjs's send(): the call never returned and the helper's own 45s bound reported it.
+# A LAUNCH WHOSE FIRST TAB NEVER OPENS: launch() threw with its Chrome still running and handed
+# its caller nothing to close it with, so the caller printed its rows, ran its finally and never
+# exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
+# GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
+# Chrome processes on its profile, and the profile still there.
 group "a browser that stops answering is a red row, not a hung job"
 if command -v node >/dev/null 2>&1; then
   BST="$(mktemp -d "$TEST_RUNS.$$.bst.XXXXXX")"
@@ -39569,6 +39574,15 @@ else
 fi
 
 
+# A HANG IN THIS HELPER IS A RED ROW NAMING ITS STEP, not a silent shard: a macOS job sat 17
+# minutes here until its timeout, the helper's rows printed and its finally run, held alive by a
+# Chrome a failed launch() had left running. Every step has a deadline; past it the helper stops
+# what it started, prints its rows and one naming the step, and exits. WATCHED GOING RED: the
+# other site's page never finishing (stuck in that step, exit 1 after 94s, nothing left running);
+# the browser's launch failing after Chrome started (the committed helper and lib/browser.mjs
+# still running at a 60s cap with Chrome alive and the servers gone, which is what the job left;
+# now a row naming the launch, in 5s); and the finally waiting on a server never told to stop
+# (stuck in the stopping, after 67s).
 group "fleet-serve: local trust and chat authorize terminals and editors"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   LT="$(mktemp -d)"
