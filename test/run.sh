@@ -11170,6 +11170,39 @@ else
   skip "subagent dispatch guard" "git or jq missing"
 fi
 
+# ── SendMessage on a paired machine: steered to fleet_send <name>@<machine>, never refused ──
+# Seen live: a session with a finished file for a session on the paired machine listed agents,
+# found only this machine's, was told Remote Control was off, and gave up. The guard puts the
+# fleet's way across BESIDE the call (additionalContext), and only where there is a pairing to
+# point at. Never a deny: SendMessage is how a local asker gets its answer, and a guard that
+# blocked it would break reply_to on every machine with a pairing. Both directions, and the deny
+# that must not appear, because "always says it" and "never says it" are each one line away.
+group "SendMessage on a paired machine points at fleet_send <name>@<machine>"
+if command -v jq >/dev/null 2>&1; then
+  SM="$(mktemp -d)"; mkdir -p "$SM/cfg"
+  printf '{"self":"laptop","peers":[{"id":"p1","key":"vm","label":"vm","out":"o","in":"i","url":"https://vm.example"}]}\n' > "$SM/cfg/serve-peers.json"
+  smg() { SMOUT="$(printf '{"hook_event_name":"PreToolUse","tool_name":"%s","cwd":"/","tool_input":{"to":"master","message":"hi"}}' "$1" \
+            | env -u TMUX GHOSTFLEET_SERVE_CONFIG="$2/serve.json" bash "$ROOT/hooks/fleet-guard.sh" 2>&1)"; SMRC=$?; }
+  smg SendMessage "$SM/cfg"
+  is "SendMessage on a paired machine goes ahead"            "0" "$SMRC"
+  is "...with the way to the other machine beside it"        "PreToolUse" "$(jq -r '.hookSpecificOutput.hookEventName // "none"' <<< "$SMOUT" 2>/dev/null)"
+  is "...naming fleet_send, the address and the machine"     "yes" "$(grep -q 'paired with vm.*fleet_send with project "<name>@<machine>".*fleet_send_file' <<< "$(jq -r '.hookSpecificOutput.additionalContext // ""' <<< "$SMOUT" 2>/dev/null)" && echo yes || echo no)"
+  is "...and never a deny: a local reply still uses it"     "none" "$(jq -r '.hookSpecificOutput.permissionDecision // "none"' <<< "$SMOUT" 2>/dev/null)"
+  smg ListAgents "$SM/cfg"
+  is "ListAgents gets the same line"                         "yes" "$(grep -q 'ListAgents reach Claude sessions on THIS machine only' <<< "$(jq -r '.hookSpecificOutput.additionalContext // ""' <<< "$SMOUT" 2>/dev/null)" && echo yes || echo no)"
+  mkdir -p "$SM/none"
+  smg SendMessage "$SM/none"
+  is "no pairing: nothing is said, and it goes ahead"       "0|" "$SMRC|$SMOUT"
+  printf '{"self":"laptop","peers":[]}\n' > "$SM/none/serve-peers.json"
+  smg SendMessage "$SM/none"
+  is "a pairing file with no peers says nothing either"     "0|" "$SMRC|$SMOUT"
+  # install.sh's matcher must carry both, or the guard is never asked.
+  is "install.sh hands the guard SendMessage and ListAgents" "1" "$(grep -c 'matcher: "[^"]*SendMessage|ListAgents[^"]*"' "$ROOT/install.sh" || true)"
+  rm -rf "$SM"
+else
+  skip "SendMessage steer" "jq missing"
+fi
+
 # ── 4a10b3. every fleet session carries the observation contract ─────────────
 # MEASURED, and it is the reason this exists: of 172 build turns that changed a screen
 # file, 154 ran a test/lint/build and FOUR opened a browser — on exactly the surfaces
@@ -20536,8 +20569,9 @@ rm -rf "$PARTD"
 is "the daemon's two lists were parsed" "1" "$([ "$part" != PARSED-NOTHING ] && echo 1 || echo 0)"
 # fleet_telegram_send is the second: it messages the owner on Telegram, and the phone client
 # is already a channel to the owner, so a button there that pings the owner's other phone
-# app has no use.
-is "the unserved MCP tools are the companion and the Telegram send" "fleet_companion,fleet_telegram_send" "$part"
+# app has no use. fleet_send_file is the third: it reads a file by its path on the CALLER's disk,
+# which a request to this daemon could only mean as a path on the daemon's, the wrong machine's.
+is "the unserved MCP tools are the file handoff, the companion and the Telegram send" "fleet_send_file,fleet_companion,fleet_telegram_send" "$part"
 is "...and the daemon says so, rather than 'unknown'" "1" \
    "$(grep -c 'is an MCP tool, but this daemon does not serve it' "$ROOT/bin/fleet-serve.mjs" || true)"
 is "...keeping 'unknown tool' for a real typo"        "1" \
@@ -26737,7 +26771,10 @@ fi
 # the vm turns it on, and then land in the vm's pane and fleet, never marked as the owner speaking.
 # A hidden project answers as one that never was. A forged, replayed or re-labelled signature is a
 # 401; the phone's proxy gains no spawn. A bare name stays on this machine though the vm has the
-# same project. Both chains audit and verify. Watched red: 45 of its rows against staging's tree,
+# same project. Both chains audit and verify. A FILE crosses too (fleet_send_file and the
+# fleet-send-file CLI): stored on the vm byte for byte, its path sent to the vm session, refused
+# while the switch is off and over 6 MB on both sides, and a session not on this machine is
+# answered with the way to the other one. Watched red: 45 of its rows against staging's tree,
 # and each of 25 deliberate breaks (switch check gone, no peek, owner mark kept, nonce table
 # dropped, on-behalf unsigned, the MCP server exiting before its answer is written, ...) turns at
 # least one row red for its own reason.
