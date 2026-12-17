@@ -1469,6 +1469,7 @@ export default {
   "ghosts.browser.holds": "It asks you first before it submits a form, sends a message, pays or deletes anything. It signs in only with the sign-ins you keep here.",
   "ghosts.switchNoPasskey": "Turning this on takes a passkey, and this computer has none yet.",
   "passkeySetup.title": "Set up a passkey",
+  "passkeySetup.elsewhereTitle": "Do it from your other device",
   "passkeySetup.body": "Turning on {what} asks for a passkey, and this computer has none yet. Set one up here: your computer asks for your fingerprint or its password, and the passkey stays on it.",
   "passkeySetup.make": "Set up passkey",
   "passkeySetup.getting": "Getting ready…",

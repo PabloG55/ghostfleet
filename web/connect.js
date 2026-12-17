@@ -267,7 +267,7 @@ function consent(s, byKey = false) {
   ready();
   const title = t('connect.page.consentTitle', { name: appName(), session: s.session });
   const box = h('div', { class: 'modal sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
-    h('header', null, h('h2', null, title)),
+    h('header', null, h('h2', null, t('connect.page.consentTitle', { name: appName(), session: s.session.replace(/-/g, '‑') }))),
     h('div', { class: 'modal-body' },
       h('p', null, t('connect.page.consentBody', { name: appName(), session: s.session })),
       h('p', { class: 'muted small' }, where(s)),

@@ -114,7 +114,7 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
   // stays mounted, out of the flow, for a screen reader.
   const quiet = st === 'elsewhere';
   return (
-    <Modal title={t('passkeySetup.title')} onClose={onClose} sheet>
+    <Modal title={t(st === 'elsewhere' ? 'passkeySetup.elsewhereTitle' : 'passkeySetup.title')} onClose={onClose} sheet>
       <div class="modal-body passkey-setup">
         <p>{t(st === 'elsewhere' ? word(verb, 'elsewhere', 'passkeySetup.elsewhere') : word(verb, 'body', 'passkeySetup.body'), { what })}</p>
         <div class={`passkey-said${quiet ? ' quiet' : ''}`}>

@@ -173,14 +173,17 @@ try {
       const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === tt);
       if (!d) return null;
       const now = d.querySelector('.passkey-now');
-      return { body: [...d.querySelectorAll('.modal-body > p')].map(p => p.textContent.trim()), said: now ? now.textContent.trim() : null,
+      return { heading: d.querySelector('header h2')?.textContent.trim() ?? null,
+               body: [...d.querySelectorAll('.modal-body > p')].map(p => p.textContent.trim()), said: now ? now.textContent.trim() : null,
                state: now?.dataset.state ?? null, buttons: [...d.querySelectorAll('footer button')].map(x => [x.textContent.trim(), x.disabled]),
                height: Math.round(d.getBoundingClientRect().height),
                // From the last sentence to the buttons: the column's gap and the footer's padding.
                blank: d.querySelector('.modal-body > p:last-of-type') && d.querySelector('footer')
                  ? Math.round(d.querySelector('footer').getBoundingClientRect().top - d.querySelector('.modal-body > p:last-of-type').getBoundingClientRect().bottom) : null };
     }, title);
-    const sheet = () => dialog(word('passkeySetup.title'));
+    // Its heading is the setup's until the server says the passkey has to come from another device,
+    // and then it says that: Set up a passkey over a sentence saying not here read as a contradiction.
+    const sheet = async () => (await dialog(word('passkeySetup.title'))) || dialog(word('passkeySetup.elsewhereTitle'));
     const press = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l)?.click(), label);
     const toasts = () => b.evaluate(() => document.querySelector('.toasts')?.textContent || '');
     // Tap the switch on, and Turn on in the sheet that asks first.
@@ -291,9 +294,9 @@ try {
     const opens0 = ranOpens();
     await elsewhere();
     const e0 = await sheet();
-    is('a passkey is set up and this browser holds none: the sheet says to turn the switch on from that device, Close is its one button; no window opens, the switch stays off',
-       [[word('passkeySetup.elsewhere').replace('{what}', word('ghosts.computer'))], [[word('common.close'), false]], opens0, ['desk'], false],
-       [e0?.body, e0?.buttons, ranOpens(), clientIds(), computerOn()]);
+    is('a passkey is set up and this browser holds none: the sheet says to turn the switch on from that device, under a heading that says so; Close is its one button; no window opens, the switch stays off',
+       [word('passkeySetup.elsewhereTitle'), [word('passkeySetup.elsewhere').replace('{what}', word('ghosts.computer'))], [[word('common.close'), false]], opens0, ['desk'], false],
+       [e0?.heading, e0?.body, e0?.buttons, ranOpens(), clientIds(), computerOn()]);
     await press(word('common.close'));
 
     // Connect a phone, from Settings (full mode), and joining a relay from the same sheet.
@@ -384,8 +387,8 @@ try {
     const keyed = await toKey();
     const k0 = await sheet();
     is('a key for texts, in a browser with no passkey of its own once one is set up: the setup sheet says to make it from that device, in the key\'s words; no key, no window',
-       [true, [word('passkeySetup.key.elsewhere')], [[word('common.close'), false]], doors0, opensK],
-       [!!keyed, k0?.body, k0?.buttons, await doors(), ranOpens()]);
+       [true, word('passkeySetup.elsewhereTitle'), [word('passkeySetup.key.elsewhere')], [[word('common.close'), false]], doors0, opensK],
+       [!!keyed, k0?.heading, k0?.body, k0?.buttons, await doors(), ranOpens()]);
     // Elsewhere says it all in its sentence, so the line under it keeps no room above Close.
     const tight = (x) => (!x ? 'no sheet' : x.blank != null && x.blank <= 20 ? 'at most 20px' : `${x.blank}px`);
     is('...and nothing stands between that sentence and Close, here or in a switch\'s: no blank room for a line it will not say',
