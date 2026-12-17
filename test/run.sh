@@ -9594,27 +9594,27 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
   fhhead() { git -C "$FH/$1" rev-parse HEAD 2>/dev/null; }
   is "the fixture's three commits differ"        "3" "$(printf '%s\n' "$FHLOCAL" "$FHDET" "$FHMAIN" | sort -u | wc -l | tr -d ' ')"
 
-  out="$(nlspawn "$FH/site-hyphen" fh-head --from HEAD --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/site-hyphen" fh-head --from HEAD --new)"
   is "--from HEAD: the child gets the caller's unpushed commit" "$FHLOCAL" "$(fhhead fh-head)"
   is "...and the line names the branch and the sha it used" "1" \
      "$(grep -cF "branched from wip/site-hyphen ($(git -C "$FH/fh-head" rev-parse --short HEAD))" <<< "$out" || true)"
-  out="$(nlspawn "$FH/site-hyphen" fh-up --from HEAD~1 --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/site-hyphen" fh-up --from HEAD~1 --new)"
   is "--from HEAD~1 is read in the caller's checkout too" "$(git -C "$FH/site-hyphen" rev-parse HEAD~1)" "$(fhhead fh-up)"
   is "...and a bare sha is printed as a commit, not a name" "1" \
      "$(grep -cF "branched from commit $(git -C "$FH/fh-up" rev-parse --short HEAD)," <<< "$out" || true)"
-  out="$(nlspawn "$FH/det" fh-det --from HEAD --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/det" fh-det --from HEAD --new)"
   is "--from HEAD from a DETACHED linked worktree gives its commit" "$FHDET" "$(fhhead fh-det)"
   is "...and the line names that commit, never a branch" "1:0" \
      "$(grep -cF "branched from commit $(git -C "$FH/fh-det" rev-parse --short HEAD)," <<< "$out" || true):$(grep -cE 'branched from (HEAD|staging|elsewhere)' <<< "$out" || true)"
   # the default path: no --from at all. The sub-lead's own branch is the base, and its
   # unpushed commits come along (measured, not assumed); a detached sub-lead's commit does too.
-  out="$(nlspawn "$FH/site-hyphen" fh-default --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/site-hyphen" fh-default --new)"
   is "no --from: the child gets the parent's unpushed commits" "$FHLOCAL" "$(fhhead fh-default)"
-  out="$(nlspawn "$FH/det" fh-det-default --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/det" fh-det-default --new)"
   is "no --from, detached parent: its commit, not the main checkout's" "$FHDET" "$(fhhead fh-det-default)"
   # a named branch is shared by every worktree: spelled from the DETACHED main checkout it
   # still means the sub-lead's commit
-  out="$(nlspawn "$FH/toolbox" fh-named --from wip/site-hyphen --new --prompt 'Done when: x.')"
+  out="$(nlspawn "$FH/toolbox" fh-named --from wip/site-hyphen --new)"
   is "a named local branch resolves the same from anywhere" "$FHLOCAL" "$(fhhead fh-named)"
   is "an unresolvable HEAD-relative ref creates nothing" "0" \
      "$(nlspawn "$FH/site-hyphen" fh-bad --from HEAD~99 --new >/dev/null; [ -e "$FH/fh-bad" ] && echo 1 || echo 0)"
@@ -9639,7 +9639,9 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
   nlfire api-fix-tests Stop
   is "a child's done lands in its sub-lead's inbox" "1" "$(nlc 'api-fix-tests	done' "$NLF/cfnl.api-fix.inbox")"
   is "...and NOT in the top master's"               "0" "$(nlc 'api-fix-tests' "$NLF/cfnl.inbox")"
-  wait_for 5 "the sub-lead's wake" '[ -s "$NL/sent" ]' || true
+  # Wait for THE WAKE, not for any line: this file also takes every brief a spawn sends, and
+  # anything that writes it first ends a bare -s wait before the wake has landed.
+  wait_for 20 "the sub-lead's wake" 'grep -q "^--nudge -s cfnl api-fix " "$NL/sent"' || true
   # marked as the fleet's own wake-up (fleet-send --nudge), so the sub-lead's ledger records
   # no request for it; "not the master" matches with or without the marker, so it cannot
   # pass just because the marker moved the arguments along.
