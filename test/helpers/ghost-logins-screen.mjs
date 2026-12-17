@@ -483,7 +483,15 @@ try {
     await until(() => document.querySelectorAll('.ghost-chat .ghost-hold').length >= 2, 80);
     const want = [
       [fill(W['ghosts.hold.login.q'], { site: 'portal.example.com' }), fill(W['ghosts.hold.browser.login'], { what: '“Sign in”', page: '/login' }), W['ghosts.why.login'], [W['ghosts.hold.once'], W['ghosts.hold.no']], true],
-      [fill(W['ghosts.hold.login.q'], { site: 'billing-svc.example.com' }), fill(W['ghosts.hold.browser.loginTo'], { what: '“Continue”', page: '/signin', path: '/api/session' }), W['ghosts.why.login'], [W['ghosts.hold.once'], W['ghosts.hold.no']], true]];
+      [fill(W['ghosts.hold.login.q'], { site: 'billing\u2011svc.example.com' }), fill(W['ghosts.hold.browser.loginTo'], { what: '“Continue”', page: '/signin', path: '/api/session' }), W['ghosts.why.login'], [W['ghosts.hold.once'], W['ghosts.hold.no']], true]];
+    // The hint names the answer that keeps the page by the button's own words, quoted: "Allow once
+    // keeps this" read in Spanish as "only this time it saves it", for a page then kept for good. Asked
+    // of the drawn card, so a button renamed without its hint is a red row, not a hint naming nothing.
+    is(`${l}: a first sign-in's hint quotes its Allow once button by the button's own words`, [true, true], await ev(() => {
+      const msg = [...document.querySelectorAll('.ghost-chat .ghost-hold')].at(-1).closest('.msg');
+      const hint = msg.querySelector('.ghost-hold-why')?.textContent || '', once = msg.querySelector('.ghost-hold-answers button')?.textContent.trim() || '-';
+      return [hint.includes(`“${once}”`) || hint.includes(`«${once}»`), hint.indexOf(once) < hint.indexOf('.')];
+    }));
     for (const w of [390, 360]) {
       await width(w);
       is(`${l} at ${w}: a sign-in's first submit asks whether this is its login page, names the page and the button (and where a script's sends), offers Allow once and No only, and fits its box`,
@@ -493,6 +501,35 @@ try {
              [...msg.querySelectorAll('.ghost-hold-answers button')].map(b => b.textContent.trim()),
              [...msg.querySelectorAll('p.plain, .ghost-hold-what, .ghost-hold-why, .ghost-hold-answers button')].every(x => !!box && x.getBoundingClientRect().right <= box.right + 0.5)];
          })));
+      // A SITE NAME IS ONE NAME (web/ui/ghost-logins.jsx Site): broken at its hyphen, "billing-" and
+      // "svc.example.com" read as two names on the card the owner recognises a site by. Asked of what is
+      // drawn: no hyphen a line can break at in a card's words; each card's name drawn as one box with the
+      // ":" after it inside (a box that ends a line otherwise sends the ":" to the next line alone); and
+      // each name, shorter than its line here, on one line (at 360 Spanish broke it at the hyphen, and then
+      // at its dot, with the next line free to hold it).
+      is(`${l} at ${w}: a site name on a hold card has no hyphen a line can break at, and is drawn on one line`,
+         [true, [], ['portal.example.com:', 'billing\u2011svc.example.com:'], []], await ev(() => {
+           const cards = [...document.querySelectorAll('.ghost-chat .ghost-hold')].slice(-2).map(c => c.closest('.msg'));
+           const text = cards.map(m => [...m.querySelectorAll('p.plain, .ghost-hold-what, .ghost-hold-why')].map(x => x.textContent).join(' ')).join(' ');
+           const names = cards.flatMap(m => [...m.querySelectorAll('.ghost-site')]);
+           const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter(x => x.width).map(x => Math.round(x.top))).size; };
+           return [text.includes('billing‑svc.example.com'), [...text.matchAll(/[a-z0-9]+-[a-z0-9-]*\.[a-z0-9.-]+/gi)].map(m => m[0]), names.map(n => n.textContent), names.filter(n => lines(n) > 1).map(n => n.textContent)];
+         }));
+      // ...and one longer than its line breaks only after a dot: the card's line narrowed until the name
+      // cannot fit, every piece between dots still on one line, and a new line starting only after a dot.
+      if (w === 360) is(`${l}: a site name longer than its line breaks only after a dot`, [true, [], true], await ev(() => {
+        const p = [...document.querySelectorAll('.ghost-chat .ghost-hold')].at(-1).closest('.msg').querySelector('p.plain');
+        const name = p.querySelector('.ghost-site'), was = p.style.width;
+        p.style.width = '96px';
+        const tops = (n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()].filter(x => x.width).map(x => Math.round(x.top)); };
+        const texts = [...name.childNodes].filter(n => n.nodeType === 3);
+        const split = texts.filter(n => new Set(tops(n)).size > 1).map(n => n.data);
+        const wrapped = new Set(tops(name)).size > 1;
+        const starts = texts.map(n => Math.min(...tops(n)));
+        const afterDot = texts.every((n, i) => i === 0 || starts[i] === starts[i - 1] || texts[i - 1].data.endsWith('.'));
+        p.style.width = was;
+        return [wrapped, split, afterDot];
+      }));
       await ev(() => [...document.querySelectorAll('.ghost-chat .ghost-hold')].at(-1)?.closest('.msg')?.scrollIntoView({ block: 'end' }));
       await shotW(`login-card-${l}`, w);
     }
@@ -518,6 +555,21 @@ try {
   for (const [l, W] of [['en', en], ['es', es]]) {
     await open(`lang=${l}`, '/ghosts/steady-heron');
     await openSignin(0);
+    // The list under this sheet draws each row's site as one name too (Site), billing-svc and acme-api
+    // among them; and a row's site line stays one line, ellipsised (ghosts.css .ghost-signin-text >
+    // span): a <wbr> in it broke "portal.example." / "com" in two, nowrap or not. Asked again with each
+    // line narrower than its name, where a name drawn as a wrapping box would break the row at its dots.
+    is(`${l}: the sign-ins list draws each site as one name, with no hyphen a line can break at, each row's site line one line, a long name included`, [true, [], [], []], await ev(() => {
+      const rows = [...document.querySelectorAll('.ghost-signin-row .muted.small')], sites = rows.map(x => x.textContent);
+      const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter(x => x.width).map(x => Math.round(x.top))).size; };
+      const wide = rows.filter(r => lines(r) > 1).map(r => r.textContent);
+      const was = rows.map(r => r.style.width);
+      rows.forEach(r => { r.style.width = '96px'; });
+      const narrow = rows.filter(r => lines(r) > 1).map(r => r.textContent);
+      rows.forEach((r, i) => { r.style.width = was[i]; });
+      return [['billing‑svc.example.com', 'acme‑api.example.com'].every(n => sites.some(x => x.startsWith(n))),
+              sites.flatMap(x => [...x.matchAll(/[a-z0-9]+-[a-z0-9-]*\.[a-z0-9.-]+/gi)].map(m => m[0])), wide, narrow];
+    }));
     for (const w of [390, 360]) {
       await width(w);
       is(`${l} at ${w}: the sign-in's sheet shows the login page it learned as one line under its site, with Forget, inside the sheet`,

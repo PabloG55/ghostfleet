@@ -1747,7 +1747,7 @@ export default {
   "ghosts.why.submit": "Envía un formulario",
   "ghosts.why.send": "Escribe a personas",
   "ghosts.why.pay": "Gasta dinero",
-  "ghosts.why.login": "Solo esta vez la guarda como su página para iniciar sesión. Después, su contraseña solo va aquí.",
+  "ghosts.why.login": "Si eliges «Solo esta vez», queda guardada como su página para iniciar sesión. Después, su contraseña solo va aquí.",
   "ghosts.why.typed": "Escribió en este formulario, así que no cuenta como iniciar sesión",
   "ghosts.why.delete": "Borra algo",
   "ghosts.why.open": "Un sitio nuevo",

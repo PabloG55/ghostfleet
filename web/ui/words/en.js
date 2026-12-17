@@ -1751,7 +1751,7 @@ export default {
   "ghosts.why.submit": "Sends a form",
   "ghosts.why.send": "Messages people",
   "ghosts.why.pay": "Spends money",
-  "ghosts.why.login": "Allow once keeps this as its login page. After that, its password goes only here.",
+  "ghosts.why.login": "Choosing “Allow once” keeps this as its login page. After that, its password goes only here.",
   "ghosts.why.typed": "It typed into this form, so this is not treated as signing in",
   "ghosts.why.delete": "Deletes something",
   "ghosts.why.open": "A new site",

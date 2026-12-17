@@ -77,6 +77,42 @@ const METHODS = ['none', 'totp', 'email', 'sms'];
 const srcName = (s) => (s.id === 'ghostfleet' ? t('ghosts.source.ghostfleet') : s.label);
 const hostOf = (origin) => String(origin || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
 
+// A SITE NAME IS ONE NAME. A line may break after a hyphen, and billing-svc.example.com broken there
+// reads as two names, "billing-" and "svc.example.com". A hold card and a sign-in sheet show a site
+// so the owner can recognise it, and a lookalike is where a name read in two pieces matters. So in
+// a site name a hyphen is drawn as U+2011, the hyphen that does not break; Chrome draws it with the
+// face's own hyphen, even where the face's unicode-range leaves it out (measured). Only the drawing
+// changes: an aria-label built from the same words keeps the real name.
+//   Where its line wraps, the name is one box (.ghost-site, inline-block): it moves to the next line
+// whole when it fits there, and only a name longer than a line breaks, after a dot (<wbr>). With the
+// dots alone as the breaks, Chrome took the last one that fitted, and "billing-svc." / "example.com"
+// split a name that the next line had room for. The punctuation after the name goes in its box: a
+// box that fills its last line otherwise sends the ":" after it to the start of the next one alone.
+//   `oneLine` is for a line that never wraps (a sign-ins row ellipsises its site line): Chrome honours
+// a <wbr> even under white-space: nowrap, and the row broke in two at "portal.example." / "com".
+const nbHyphens = (label) => label.replace(/-/g, '‑');
+export function Site({ name, tail = '', oneLine = false }) {
+  const labels = String(name).split('.').map(nbHyphens);
+  if (oneLine) return labels.join('.') + tail;
+  return <span class="ghost-site">{labels.map((l, i) => <Fragment key={i}>{l}{i < labels.length - 1 ? <>.<wbr /></> : null}</Fragment>)}{tail}</span>;
+}
+// A line of words with site names in it: each one drawn as Site, the longest first, so a name never
+// loses a piece to a shorter one inside it, and never matched inside a longer name it is the end of.
+export function withSites(text, sites) {
+  const s = String(text ?? ''), names = [...new Set((sites || []).filter(x => typeof x === 'string' && x))].sort((a, b) => b.length - a.length);
+  if (!names.length) return s;
+  const out = [];
+  let at = 0;
+  const re = new RegExp(`(?<![\\w.-])(?:${names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})([:;,.!?)\\]»”’]*)`, 'g');
+  for (const m of s.matchAll(re)) {
+    if (m.index > at) out.push(s.slice(at, m.index));
+    out.push(<Site key={m.index} name={m[0].slice(0, m[0].length - m[1].length)} tail={m[1]} />);
+    at = m.index + m[0].length;
+  }
+  if (at < s.length) out.push(s.slice(at));
+  return out;
+}
+
 // ── Edit → Ask me first: the switch, its window and the sign-ins row ─────────────────────────────
 // `here` is the roster's browser_here ('ok' | 'none'), `install` its browser_install, `display` its
 // browser_display (absent is true: an older server is the window case). Returns the rows for the
@@ -253,7 +289,7 @@ function SigninsSheet({ g, onClose }) {
                       <button type="button" class="ghost-signin-row" aria-label={t('ghosts.signins.open', { label: s.label })} onClick={() => setEditing(s)}>
                         <span class="ghost-signin-text">
                           <span class="ghost-signin-label">{s.label}</span>
-                          <span class="muted small">{hostOf(s.origin)}{user ? ` · ${user}` : ''}</span>
+                          <span class="muted small"><Site name={hostOf(s.origin)} oneLine />{user ? ` · ${user}` : ''}</span>
                           {s.password && !s.password.set && src && s.password.source !== 'ghostfleet'
                             ? <span class="small ghost-signin-warn">{t('ghosts.signin.notReady', { source: srcName(src) })}</span> : null}
                         </span>
@@ -503,7 +539,7 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
   } else if (sheet === 'remove') {
     over = (
       <Confirm key="remove" title={t('ghosts.signin.removeTitle', { label: rec.label })} action={t('ghosts.signin.removeYes')} danger sheet
-               body={<p>{t('ghosts.signin.removeBody', { name: g.name, site: hostOf(rec.origin) })}</p>}
+               body={<p>{withSites(t('ghosts.signin.removeBody', { name: g.name, site: hostOf(rec.origin) }), [hostOf(rec.origin)])}</p>}
                onYes={async () => {
                  try { await fleet.ghostVerb('signin-remove', { slug: g.slug, id: rec.id }); toast(t('ghosts.signin.removed', { label: rec.label }), 'good'); onRemoved(); }
                  catch (x) { toast(said(x), 'bad'); }
@@ -526,7 +562,7 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
             <FieldLine id="gs-site-line" show={siteLine} hint={t('ghosts.signin.siteHint')} bad={t('ghosts.signin.siteBad')} />)}
           {rec && login && originOf(origin) === rec.origin ? (
             <div class="ghost-signin-login">
-              <span class="grow">{t('ghosts.signin.loginAt', { page: `${hostOf(rec.origin)}${login}` })}</span>
+              <span class="grow">{withSites(t('ghosts.signin.loginAt', { page: `${hostOf(rec.origin)}${login}` }), [hostOf(rec.origin)])}</span>
               <Btn onClick={forget} disabled={busy || forgetting} aria-busy={forgetting ? 'true' : undefined} aria-label={t('ghosts.signin.forgetLabel')}>{t('ghosts.signin.forget')}</Btn>
             </div>
           ) : null}

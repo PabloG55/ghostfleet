@@ -330,7 +330,11 @@
   border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
 .ghost-chat .ghost-hold li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ghost-chat .ghost-hold-what { color: var(--white); overflow-wrap: anywhere; }
-.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+/* A site name moves to the next line whole, and breaks only after a dot when it is longer than a line
+   (ghost-logins.jsx Site says why). The card's lines and the sign-in sheet's both draw it. */
+.ghost-site { display: inline-block; }
+/* text-wrap: pretty, so a hint's last line is never one word alone ("aquí." under a Spanish hint at 360). */
+.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); text-wrap: pretty; }
 /* Equal thirds where each label fits one, and never narrower than its label on one line: a third
    of a 393 phone was 94px, "Allow once" with a button's padding 99, and it broke in two beside two
    answers that did not. At 320 no padding lets three equal thirds hold it, so there the longer

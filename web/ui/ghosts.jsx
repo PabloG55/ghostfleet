@@ -38,7 +38,7 @@ import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
-import { useBrowserSetting, useBrowserView } from './ghost-logins.jsx';
+import { useBrowserSetting, useBrowserView, withSites } from './ghost-logins.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
 import './ghosts.css';
 
@@ -1050,6 +1050,9 @@ function screenWords(a, ghost = '') {
 // A press in the ghost's own browser (lib/ghost-guard.mjs browserAct), on the site it is on: an
 // address without its scheme, as lib/ghosts-model.mjs browserPlain says it to the ghost.
 const siteOf = (o) => String(o || '').replace(/^https?:\/\//, '');
+// Every site a held act names (its page, where its form or write goes, a request's host): drawn by
+// the card as one name each (ghost-logins.jsx Site).
+const sitesOf = (a) => [siteOf(a.origin), siteOf(a.to), a.form?.host, a.sent?.host, a.host];
 function browserWords(a) {
   const site = siteOf(a.origin);
   const what = a.name ? `“${a.name}”` : t('ghosts.hold.browser.noName');
@@ -1156,12 +1159,12 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   const box = useSettle(state || '');
   return (
     <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
-      <p class="plain">{q}</p>
+      <p class="plain">{login ? withSites(q, sitesOf(login)) : q}</p>
       <ul class="ghost-hold">
         {h.acts.map((a, i) => (
           <li key={i}>
-            <span class="ghost-hold-what">{actWords(a, g.name)}</span>
-            {a.reasons?.length ? <span class="ghost-hold-why">{a.reasons.map(r => reasonWords(r, rules, a)).join(' · ')}</span> : null}
+            <span class="ghost-hold-what">{withSites(actWords(a, g.name), sitesOf(a))}</span>
+            {a.reasons?.length ? <span class="ghost-hold-why">{withSites(a.reasons.map(r => reasonWords(r, rules, a)).join(' · '), sitesOf(a))}</span> : null}
           </li>
         ))}
       </ul>
