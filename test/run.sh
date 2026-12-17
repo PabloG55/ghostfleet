@@ -9565,6 +9565,60 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
   is "...on the same fleet"                      "1" "$(tmux -L cfnl has-session -t api-fix-tests 2>/dev/null && echo 1 || echo 0)"
   wait_for 20 "the child's brief to be dispatched" '[ -s "$NL/sent" ]' || true
   is "...and its brief names the PR base"        "1" "$([ "$(grep -c 'against feat/api-fix' "$NL/sent" 2>/dev/null)" -ge 1 ] && echo 1 || echo 0)"
+  # ── --from HEAD means the CALLER's HEAD, not the main checkout's ──
+  # A sub-lead in a linked worktree on a branch with an unpushed commit ran
+  # `fleet-spawn <child> --from HEAD` while the main checkout sat detached at another
+  # commit: the child landed on the main checkout's commit and the success line still
+  # named the sub-lead's branch. Everything is cut from a repo with an upstream, so the
+  # "ahead" rule is the one in play, and the main checkout is detached somewhere that
+  # none of the expected answers is.
+  FH="$NL/fh"; mkdir -p "$FH"
+  git init -q --bare -b staging "$FH/remote.git" 2>/dev/null
+  git init -q -b staging "$FH/toolbox" 2>/dev/null
+  git -C "$FH/toolbox" config user.email t@t; git -C "$FH/toolbox" config user.name t
+  git -C "$FH/toolbox" remote add origin "$FH/remote.git"
+  git -C "$FH/toolbox" commit -qm base --allow-empty; git -C "$FH/toolbox" push -q -u origin staging 2>/dev/null
+  FHBASE="$(git -C "$FH/toolbox" rev-parse HEAD)"
+  git -C "$FH/toolbox" worktree add -q "$FH/site-hyphen" -b wip/site-hyphen --track origin/staging 2>/dev/null
+  git -C "$FH/site-hyphen" commit -qm local-one --allow-empty
+  git -C "$FH/site-hyphen" commit -qm local-two --allow-empty
+  FHLOCAL="$(git -C "$FH/site-hyphen" rev-parse HEAD)"
+  git -C "$FH/toolbox" worktree add -q --detach "$FH/det" "$FHBASE" 2>/dev/null
+  git -C "$FH/det" commit -qm detached-work --allow-empty
+  FHDET="$(git -C "$FH/det" rev-parse HEAD)"
+  git -C "$FH/toolbox" checkout -q -b elsewhere; git -C "$FH/toolbox" commit -qm elsewhere --allow-empty
+  git -C "$FH/toolbox" checkout -q --detach                          # the main checkout: detached, on its own commit
+  FHMAIN="$(git -C "$FH/toolbox" rev-parse HEAD)"
+  tmux -L cfnl new-session -d -s site-hyphen -c "$FH/site-hyphen" "$NL/stub/agent-here"
+  tmux -L cfnl new-session -d -s det         -c "$FH/det"         "$NL/stub/agent-here"
+  fhhead() { git -C "$FH/$1" rev-parse HEAD 2>/dev/null; }
+  is "the fixture's three commits differ"        "3" "$(printf '%s\n' "$FHLOCAL" "$FHDET" "$FHMAIN" | sort -u | wc -l | tr -d ' ')"
+
+  out="$(nlspawn "$FH/site-hyphen" fh-head --from HEAD --new --prompt 'Done when: x.')"
+  is "--from HEAD: the child gets the caller's unpushed commit" "$FHLOCAL" "$(fhhead fh-head)"
+  is "...and the line names the branch and the sha it used" "1" \
+     "$(grep -cF "branched from wip/site-hyphen ($(git -C "$FH/fh-head" rev-parse --short HEAD))" <<< "$out" || true)"
+  out="$(nlspawn "$FH/site-hyphen" fh-up --from HEAD~1 --new --prompt 'Done when: x.')"
+  is "--from HEAD~1 is read in the caller's checkout too" "$(git -C "$FH/site-hyphen" rev-parse HEAD~1)" "$(fhhead fh-up)"
+  is "...and a bare sha is printed as a commit, not a name" "1" \
+     "$(grep -cF "branched from commit $(git -C "$FH/fh-up" rev-parse --short HEAD)," <<< "$out" || true)"
+  out="$(nlspawn "$FH/det" fh-det --from HEAD --new --prompt 'Done when: x.')"
+  is "--from HEAD from a DETACHED linked worktree gives its commit" "$FHDET" "$(fhhead fh-det)"
+  is "...and the line names that commit, never a branch" "1:0" \
+     "$(grep -cF "branched from commit $(git -C "$FH/fh-det" rev-parse --short HEAD)," <<< "$out" || true):$(grep -cE 'branched from (HEAD|staging|elsewhere)' <<< "$out" || true)"
+  # the default path: no --from at all. The sub-lead's own branch is the base, and its
+  # unpushed commits come along (measured, not assumed); a detached sub-lead's commit does too.
+  out="$(nlspawn "$FH/site-hyphen" fh-default --new --prompt 'Done when: x.')"
+  is "no --from: the child gets the parent's unpushed commits" "$FHLOCAL" "$(fhhead fh-default)"
+  out="$(nlspawn "$FH/det" fh-det-default --new --prompt 'Done when: x.')"
+  is "no --from, detached parent: its commit, not the main checkout's" "$FHDET" "$(fhhead fh-det-default)"
+  # a named branch is shared by every worktree: spelled from the DETACHED main checkout it
+  # still means the sub-lead's commit
+  out="$(nlspawn "$FH/toolbox" fh-named --from wip/site-hyphen --new --prompt 'Done when: x.')"
+  is "a named local branch resolves the same from anywhere" "$FHLOCAL" "$(fhhead fh-named)"
+  is "an unresolvable HEAD-relative ref creates nothing" "0" \
+     "$(nlspawn "$FH/site-hyphen" fh-bad --from HEAD~99 --new >/dev/null; [ -e "$FH/fh-bad" ] && echo 1 || echo 0)"
+
   # the other direction: a spawn from the MAIN checkout is still a top-level worker
   out="$(nlspawn "$NL/acme-api" billing-svc --new)"
   is "a spawn from the main checkout still starts" "1" "$(grep -c "started 'billing-svc'" <<< "$out" || true)"
@@ -18680,14 +18734,25 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   CW="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$CW/proj"
   mk2() { git init -q -b main "$CW/proj/$1" 2>/dev/null; git -C "$CW/proj/$1" config user.email t@t
           git -C "$CW/proj/$1" config user.name t; : > "$CW/proj/$1/f"
-          git -C "$CW/proj/$1" add -A; git -C "$CW/proj/$1" commit -qm i 2>/dev/null; }
-  mk2 a; mk2 b                                     # two independent clones
+          git -C "$CW/proj/$1" add -A; git -C "$CW/proj/$1" commit -qm i 2>/dev/null
+          git -C "$CW/proj/$1" remote add origin "$2" 2>/dev/null; }
+  # a and b are independent clones of ONE remote (written two ways, ssh and https, which
+  # must read as the same); c is another repo that merely sits in the same parent folder
+  mk2 a git@github.com:acme/widget.git; mk2 b https://github.com/acme/widget; mk2 c git@github.com:acme/gadget.git
+  git -C "$CW/proj/c" worktree add -q "$CW/proj/c/.worktrees/cw" -b cw 2>/dev/null
   git -C "$CW/proj/a" worktree add -q "$CW/proj/a/.worktrees/aw" -b aw 2>/dev/null
   git -C "$CW/proj/b" worktree add -q "$CW/proj/b/.worktrees/bw" -b bw 2>/dev/null
   tmux -L cfclone kill-server 2>/dev/null; tmux -L cfclone new-session -d -s master 'sleep 60' 2>/dev/null
   fwt() { ( cd "$CW/proj/a" && env -u TMUX CLAUDE_FLEET_SOCK=cfclone "$ROOT/bin/fleet-worktrees" "$@" 2>/dev/null ); }
   free="$(fwt --free | awk -F'\t' '{print $1}' | sed "s|$CW/proj/||" | sort | tr '\n' ' ')"
   is "sees BOTH clones' worktrees" "a/.worktrees/aw b/.worktrees/bw " "$free"
+  # The other direction, and the reason this group has a third repo: a folder holding
+  # unrelated repos is not one project. Offering c's tree here puts a's branch in c's folder.
+  is "...and not the unrelated repo beside them" "0" "$(fwt --free | grep -c 'proj/c/' || true)"
+  is "...nor does the table list it"             "0" "$(fwt | grep -c 'c/.worktrees/cw' || true)"
+  # from c, the same folder gives c alone: its remote matches neither a nor b
+  is "an unrelated repo sees only its own"       "c/.worktrees/cw " \
+     "$( cd "$CW/proj/c" && env -u TMUX CLAUDE_FLEET_SOCK=cfclone "$ROOT/bin/fleet-worktrees" --free 2>/dev/null | awk -F'\t' '{print $1}' | sed "s|$CW/proj/||" | sort | tr '\n' ' ')"
   # --here is the old behaviour, and has to stay available
   hfree="$(fwt --here --free | awk -F'\t' '{print $1}' | sed "s|$CW/proj/||" | sort | tr '\n' ' ')"
   is "--here restricts to this repo"  "a/.worktrees/aw " "$hfree"

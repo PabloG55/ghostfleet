@@ -143,6 +143,10 @@ fi
 
 GITROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)" \
   || { echo "fleet-spawn: not inside a git repo" >&2; exit 1; }
+# THE CHECKOUT THE CALLER STANDS IN, kept before GITROOT is moved to the main checkout below.
+# GITROOT answers "where do worktrees and dependencies live"; this answers "what does HEAD
+# mean", and the two differ exactly when a sub-lead spawns from its linked worktree.
+CALLER_ROOT="$GITROOT"
 # A WORKER CAN RUN ITS OWN WORKERS — ONE LEVEL DOWN, AND NO FURTHER.
 #
 # This used to refuse outright from a linked worktree, on the reasoning that a worker
@@ -648,15 +652,32 @@ assert_branch_nameable() {         # <repo-dir> <branch> — refuses, creating n
 # on stdout (warnings on stderr); empty --from -> "" (git uses current HEAD).
 #   local behind & not ahead -> the remote tip (don't start stale), warn
 #   local ahead (unpushed)   -> your LOCAL ref (has commits the remote lacks), warn
-#   HEAD / sha / tag / no upstream / in sync / diverged -> the ref as given, local
+#   sha / tag / no upstream / in sync / diverged -> the ref as given, local
+#
+# HEAD IS PER CHECKOUT, A BRANCH NAME IS NOT. refs/heads/* is shared by every worktree of a
+# repo, so a branch name means the same commit wherever git is asked. HEAD, `@`, HEAD~1,
+# @{u} and the rest of that family mean "the checkout I am standing in", and this script
+# runs its git against $GITROOT, the MAIN checkout: from a sub-lead's linked worktree that
+# was the wrong HEAD (a detached main read as the literal word HEAD, and `worktree add`
+# then resolved it in the main checkout too) while the success line went on naming the
+# sub-lead's branch. So a HEAD-relative spelling is read in $CALLER_ROOT and handed on as a
+# branch name (attached) or a full sha (detached, or anything other than bare HEAD).
+head_relative() { case "$1" in HEAD|HEAD[~^@]*|@|@[~^{]*) return 0 ;; esac; return 1; }
 resolve_base() {
-  local from="$1" ref="" up="" lr="" ahead="" behind=""
+  local from="$1" ref="" up="" lr="" ahead="" behind="" sha=""
   [ -n "$from" ] || return 0
-  if [ "$from" != HEAD ] && ! git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$from"; then
+  if head_relative "$from"; then
+    case "$from" in HEAD|@) ref="$(git -C "$CALLER_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null)" ;; esac
+    if [ -z "$ref" ]; then               # detached, or HEAD~1 / @{u}: a commit, not a branch
+      sha="$(git -C "$CALLER_ROOT" rev-parse --verify --quiet "$from^{commit}" 2>/dev/null)" \
+        || { echo "fleet-spawn: --from $from does not name a commit in $CALLER_ROOT" >&2; return 1; }
+      echo "$sha"; return 0
+    fi
+  elif ! git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$from"; then
     echo "$from"; return 0                               # sha / tag / remote ref -> as-is
+  else
+    ref="$from"
   fi
-  ref="$from"; [ "$from" = HEAD ] && ref="$(git -C "$GITROOT" symbolic-ref --quiet --short HEAD 2>/dev/null)"
-  [ -n "$ref" ] || { echo "$from"; return 0; }           # detached HEAD -> as-is
   up="$(git -C "$GITROOT" rev-parse --abbrev-ref --symbolic-full-name "$ref@{u}" 2>/dev/null)"
   [ -n "$up" ] || { echo "$ref"; return 0; }             # no upstream -> local
   git -C "$GITROOT" fetch --quiet "${up%%/*}" "${up#*/}" 2>/dev/null || true
@@ -672,6 +693,19 @@ resolve_base() {
     echo "$ref"
   fi
 }
+
+# What a new worktree was ACTUALLY cut from, for the success line: the base's name when it
+# is one, plus the short sha it landed on. Read off the worktree's own HEAD right after the
+# add, so it cannot name anything the code did not use. Empty base = git's default, the main
+# checkout's HEAD.
+describe_base() {                      # <worktree> <base-as-passed-to-git>
+  local wt="$1" base="$2" sha="" name=""
+  sha="$(git -C "$wt" rev-parse --short HEAD 2>/dev/null)"
+  if [ -z "$base" ]; then name="$(git -C "$GITROOT" symbolic-ref --quiet --short HEAD 2>/dev/null)"
+  elif ! [[ $base =~ ^[0-9a-f]{7,64}$ ]]; then name="$base"; fi
+  if [ -n "$name" ]; then printf '%s (%s)' "$name" "$sha"; else printf 'commit %s' "$sha"; fi
+}
+BASE_DESC=""
 
 # Symlink the source checkout's node_modules into a fresh worktree so workers can
 # run lint/typecheck/tests (a new worktree has none). Opt out: CLAUDE_FLEET_LINK_NM=0.
@@ -739,13 +773,14 @@ if [ -n "$REUSE" ]; then
     # BEFORE the reset --hard: a recycle throws the tree away, and doing that only to
     # fail on the checkout is the same half-done state the guard exists to prevent.
     assert_branch_nameable "$WT" "$BRANCH"
-    base="$(resolve_base "$FROM")"
+    base="$(resolve_base "$FROM")" || exit 1
     git -C "$WT" reset --hard >/dev/null 2>&1
     git -C "$WT" clean -fd   >/dev/null 2>&1
     if git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
       git -C "$WT" checkout "$BRANCH" >&2 || exit 1
     else
       git -C "$WT" checkout -b "$BRANCH" ${base:+"$base"} >&2 || exit 1
+      BASE_DESC="$(describe_base "$WT" "$base")"
     fi
     echo "fleet-spawn: recycled $WT onto '$BRANCH'${base:+ (from $base)}" >&2
   else
@@ -786,8 +821,9 @@ else
   if git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
     git -C "$GITROOT" worktree add "$WT" "$BRANCH" >&2 || exit 1
   else
-    base="$(resolve_base "$FROM")"
+    base="$(resolve_base "$FROM")" || exit 1
     git -C "$GITROOT" worktree add "$WT" -b "$BRANCH" ${base:+"$base"} >&2 || exit 1
+    BASE_DESC="$(describe_base "$WT" "$base")"
   fi
 fi
 
@@ -987,7 +1023,7 @@ echo "fleet-spawn: started '$name' in $WT (branch $BRANCH)${AGENT:+ [agent: $AGE
 # parse is untouched and a reader of either stream sees the tree.
 [ -n "$KIND_NOTE" ] && echo "fleet-spawn: $KIND_NOTE"
 if [ -n "$PARENT_BRANCH" ]; then
-  echo "fleet-spawn: '$name' is a child of '$PARENT_SESS' — branched from $PARENT_BRANCH, its PR goes into $PARENT_BRANCH, and its done/need-you go to '$PARENT_SESS'"
+  echo "fleet-spawn: '$name' is a child of '$PARENT_SESS' — branched from ${BASE_DESC:-the existing branch $BRANCH (no new base was cut)}, its PR goes into $PARENT_BRANCH, and its done/need-you go to '$PARENT_SESS'"
 elif [ -n "$PARENT_SESS" ]; then
   echo "fleet-spawn: '$name' is a child of '$PARENT_SESS': its done and need-you come to you. Wait for its report."
 fi
