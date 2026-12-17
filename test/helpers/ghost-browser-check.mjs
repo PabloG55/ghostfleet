@@ -217,8 +217,14 @@ const PASS = 'Pw-7Hq2-steady-heron', USER = 'heron-user-7781', CODE = '482913', 
 // first is in the next page's address and title, which the browser keeps in its history
 // (docs/ghosts/browser.md §4, what none of this covers), and nothing here keeps the second out of
 // what the browser saves of a tab, though one measured run found it nowhere in the profile.
-const ECHO = 'echo pw/7&q+Z ñ-quiet', SWAP = 'Sw-4Kd9-quiet-lark';
-const SECRETS = [PASS, USER, CODE, TYPED, ECHO, SWAP];
+// A third, for the page that writes what its field holds into its own text (stub-portal /reflect),
+// neither in its title nor its address, and not asked of the profile either, for the second's reason.
+const ECHO = 'echo pw/7&q+Z ñ-quiet', SWAP = 'Sw-4Kd9-quiet-lark', REFLECT = 'Rf-8Lm3-quiet-wren';
+const SECRETS = [PASS, USER, CODE, TYPED, ECHO, SWAP, REFLECT];
+// What key says to a key that copies, cuts or pastes while a field holds a filled value: spelled out
+// here, not taken from the lib, so the row asks for the words the docs give.
+const MOVES = 'no key was pressed: that key copies, cuts or pastes, and a field in this browser holds a value a sign-in filled, '
+  + 'which nothing may carry anywhere else. To put text in a field, use type.';
 // Every spelling of ECHO a result could carry it in, and how many of them a text holds.
 const SPELLED = [ECHO, encodeURIComponent(ECHO), new URLSearchParams({ p: ECHO }).toString().slice(2)];
 const spelled = (s) => SPELLED.filter(x => String(s).includes(x)).length;
@@ -265,7 +271,7 @@ const server = http.createServer((req, res) => {
       if (body.origin !== allowed) return reply({ ok: false, text: 'That sign-in is not for this site' });
       const c = control(GS.stateDirOf(body.dir));
       const q = { op: 'fill', ticket: body.ticket, signin: body.signin, what: body.what, origin: body.origin };
-      const value = body.signin === 'echo' ? ECHO : body.signin === 'swap' ? SWAP : body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE;
+      const value = body.signin === 'echo' ? ECHO : body.signin === 'swap' ? SWAP : body.signin === 'reflect' ? REFLECT : body.what === 'password' ? PASS : body.what === 'username' ? USER : CODE;
       return (async () => {
         const p = await c.ask(q, 15000);
         // /flip-login turns its form into a GET one while the value is on its way: after the
@@ -719,6 +725,89 @@ if (!found.ok) {
         is('a password field the page turns into a text one in place: still [secret], and still covered', ['filled', [true, false], ['17,17,17']],
            [x.filled, coveredIn(x, /textbox "Password"/), solid(x, 120)]);
       }
+
+      // THE COVER FOLLOWS THE VALUE INTO TEXT: a page that writes what the field holds into its own text
+      // has it covered there in a picture, in a line of the page, a line in an open shadow root and a
+      // line in a frame of the same site, as the field it copied it to is. The line that holds nothing
+      // is not covered. Each region is inside where the value is drawn (18 characters of 24px monospace
+      // from x=40), so a cover over anything else does not pass for it.
+      await m.call('open', { url: `${site.base}/reflect` });
+      t = await m.call('tree');
+      const rFill = await m.call('password', { signin: 'reflect', ref: refOf(t.text, /textbox "Password"/) });
+      const rPic = await m.call('look');
+      let rIm = null;
+      try { rIm = rPic.image ? png(rPic.image.data) : null; } catch {}
+      const inPic = (x0, y0, x1, y1) => (rIm ? rIm.colours(x0, y0, x1, y1) : [`no picture: ${rPic.text}`]);
+      const rTree = await m.call('tree');
+      is('a page that writes a filled value into a line of its text: the picture covers it there with one solid box', ['filled', ['17,17,17']],
+         [shown(rFill), inPic(46, 228, 200, 244)]);
+      is('… and in a line inside an open shadow root, and in a line in a frame of the same site', [['17,17,17'], ['17,17,17']],
+         [inPic(46, 328, 200, 344), inPic(46, 428, 200, 444)]);
+      is('… and in the field it copied it to', ['17,17,17'], inPic(42, 522, 340, 560));
+      is('… and the line beside them that holds nothing is not covered', true, inPic(40, 624, 260, 648).length > 1);
+      is('… and the tree says [secret] in each line, and neither answer holds the value', [true, false],
+         [rTree.text.split('\n').filter(l => /^\s*- text /.test(l)).join(' ').split('[secret]').length - 1 >= 3, [rTree.text, rPic.text].some(x => x.includes(REFLECT))]);
+
+      // A CODE SPLIT INTO ONE-CHARACTER BOXES: the code is set into one field and the page spreads it over
+      // six boxes, one digit each. Every box of the group is then [secret] in the tree, with no digit in
+      // it, and covered in a picture: when the code went into the first box, and when it went into a
+      // field of its own and the boxes only copy it. Each is read first by a different tool (tree, then
+      // look), since whichever reads the boxes first is what finds them.
+      for (const [where, how, into, first] of [['/otp-boxes', 'set into the first of the boxes', /textbox "Box 1"/, 'tree'],
+        ['/otp-boxes?apart', 'set into a field of its own and copied to the boxes by the page', /textbox "Verification code"/, 'look']]) {
+        await m.call('open', { url: `${site.base}${where}` });
+        t = await m.call('tree');
+        const cFill = await m.call('code', { signin: 'portal', ref: refOf(t.text, into) });
+        let cTree = null, cPic = null;
+        if (first === 'tree') cTree = await m.call('tree');
+        cPic = await m.call('look');
+        if (!cTree) cTree = await m.call('tree');
+        let cIm = null;
+        try { cIm = cPic.image ? png(cPic.image.data) : null; } catch {}
+        const six = [0, 1, 2, 3, 4, 5];
+        is(`a code ${how}: every one of the six boxes is [secret] in the tree, and no digit is in it`, ['filled', six.map(() => true), false],
+           [shown(cFill), six.map(i => /\[secret\]$/.test(lineOf(cTree.text, new RegExp(`textbox "Box ${i + 1}"`)))), /value "\d"/.test(cTree.text)]);
+        is(`… (${first} first) and every box is one solid box in the picture`, six.map(() => ['17,17,17']),
+           six.map(i => (cIm ? cIm.colours(42 + i * 56, 122, 86 + i * 56, 166) : [`no picture: ${cPic.text}`])));
+      }
+      // Five ordinary one-character boxes, with no code set into any of them: as before. Each shows what
+      // it holds, none is [secret], and none is covered.
+      await m.call('open', { url: `${site.base}/boxes` });
+      const bTree = await m.call('tree'), bPic = await m.call('look');
+      let bIm = null;
+      try { bIm = bPic.image ? png(bPic.image.data) : null; } catch {}
+      const five = [0, 1, 2, 3, 4];
+      is('five ordinary one-character boxes with no code set into them: each shows what it holds, and none is [secret]', five.map(() => [true, false]),
+         five.map(i => { const l = lineOf(bTree.text, new RegExp(`textbox "Box ${i + 1}"`)); return [l.includes(`value "${i + 1}"`), l.includes('[secret')]; }));
+      is('… and none is covered in a picture', five.map(() => true), five.map(i => (bIm ? bIm.colours(42 + i * 56, 122, 86 + i * 56, 166).length > 1 : `no picture: ${bPic.text}`)));
+
+      // KEYS THAT MOVE TEXT: while a field holds a filled value, a key that copies, cuts or pastes is not
+      // pressed, and says so in fixed words. On Linux the browser maps these itself: at the commit before
+      // this, Show password, then Control+A and Control+C in the field and Control+V in another, carried
+      // a filled password into that other field and on with its form. The last row is that run, so on a
+      // Linux leg it is red with the refusal taken away; on a Mac, where these keys move nothing, the
+      // words are what goes red.
+      await m.call('open', { url: `${site.base}/swap` });
+      t = await m.call('tree');
+      const kFill = await m.call('password', { signin: 'swap', ref: refOf(t.text, /textbox "Password"/) });
+      await m.call('click', { ref: refOf(t.text, /button "Show password"/) });
+      t = await m.call('tree');
+      const kPw = refOf(t.text, /textbox "Password"/), kNote = refOf(t.text, /textbox "Note"/);
+      const kAll = await m.call('key', { key: 'ctrl+a', ref: kPw });
+      const chords = ['ctrl+c', 'Control+Shift+X', 'meta+v', 'CMD+C', 'alt+ctrl+V', 'shift+insert', 'ctrl+insert', 'shift+delete'];
+      const kSaid = [];
+      for (const k of chords) kSaid.push(await m.call('key', { key: k, ref: kPw }));
+      is('while a field holds a filled value, every key that copies, cuts or pastes is refused, in fixed words', ['filled', false, chords.map(() => [true, MOVES])],
+         [shown(kFill), kAll.error, kSaid.map(x => [x.error, x.text])]);
+      const kPaste = await m.call('key', { key: 'ctrl+v', ref: kNote });
+      t = await m.call('tree');
+      is('… and Control+V in another field is refused too, and that field holds only its own value', [[true, MOVES], true, false],
+         [[kPaste.error, kPaste.text], /value "an ordinary note"$/.test(lineOf(t.text, /textbox "Note"/)), t.text.includes(SWAP)]);
+      // What is left once a key took a character off the value is part of it, and is held too.
+      await m.call('key', { key: 'end', ref: kPw });
+      await m.call('key', { key: 'backspace', ref: kPw });
+      const kPart = await m.call('key', { key: 'ctrl+c', ref: kPw });
+      is('… and so is one while that field holds what is left of the value once a key took a character off it', [true, MOVES], [kPart.error, kPart.text]);
     }
 
     // A press that sends, held and then let through.
@@ -772,11 +861,27 @@ if (!found.ok) {
     r = await m.call('focus', { tab: 1 });
     is('focus: back in the first', true, r.text.startsWith('Now in tab 1'));
 
+    // A value filled in this tab, and a key that would paste pressed in the other one: refused there too.
+    // Show password puts the value in a field nothing has read yet (the filled one is gone), so it is
+    // the other tab's page that is read for it, not a field already marked secret.
+    await m.call('open', { url: `${site.base}/swap` });
+    t = await m.call('tree');
+    await m.call('password', { signin: 'swap', ref: refOf(t.text, /textbox "Password"/) });
+    await m.call('click', { ref: refOf(t.text, /button "Show password"/) });
+    await m.call('focus', { tab: 2 });
+    r = await m.call('key', { key: 'ctrl+v' });
+    is('a key that pastes, in a tab whose page holds nothing, while a field in another tab holds a filled value: refused', [true, MOVES], [r.error, r.text]);
+
     // The profile, read here as well as at the end: the browser writes a tab's last few pages into
     // Default/Sessions with what their fields held, and the pages below would push the sign-in out
     // of it before the end. Closed first, so what it saves is on disk.
     await m.call('done');
     is('the profile holds no secret once the browser is closed after a sign-in and a code', [], holding(profile, [PASS, USER, CODE]));
+    // done forgets every value: the same key is pressed again.
+    await m.call('open', { url: `${site.base}/swap` });
+    t = await m.call('tree');
+    r = await m.call('key', { key: 'ctrl+c', ref: refOf(t.text, /textbox "Note"/) });
+    is('… and after done, a key that copies is pressed again', [false, false], [r.error, r.text === MOVES]);
 
     // ── not a way around the guard: what a page may load ──
     const F = `http://127.0.0.1:${server.address().port}`, X = `http://127.0.0.1:${extra.address().port}`;
@@ -1052,6 +1157,51 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
       is('a window on Linux with no display says so, and nothing is launched', [false, 'no-display', n3], [s.ok, s.why, argvs().length]);
       c4.close();
       await m3.end();
+    }
+
+    // A FRAME WHOSE TEXT CANNOT BE READ GETS NO PICTURE, as one whose fields cannot be read. No page
+    // makes that happen by itself: its text is read in the same isolated world, by the same kind of
+    // call, as its fields are, and a sandboxed frame (srcdoc or src) read both. So the engine is run in
+    // this process, and the browser's answer to the read of one frame's text (the frame of /reflect) is
+    // made an exception, where the browser would give one. The same page with its text read is the
+    // positive control.
+    {
+      const dir4 = ghostDir('still-wren', 'Still Wren');
+      const own = (o) => (o.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+      let gb = null;
+      gb = new GB.GhostBrowser({
+        dir: dir4, ports: [server.address().port],
+        check: async () => ({ verdict: 'allow' }),
+        signins: async () => ({ signins: [{ id: 'reflect', label: 'Reflect', origin: allowed, code: 'totp' }] }),
+        fill: async ({ signin, what, ticket, origin }) => {
+          const q = { ticket, what, signin, origin };
+          const a = await gb.fillTicket(q);
+          return a && a.ok === true ? gb.fillTicket({ ...q, value: REFLECT }) : a;
+        },
+      });
+      try {
+        await gb.call('open', { url: `${site.base}/reflect` });
+        const t4 = own(await gb.call('tree'));
+        const f4 = own(await gb.call('password', { signin: 'reflect', ref: refOf(t4, /textbox "Password"/) }));
+        const callOn = gb.callOn.bind(gb);
+        let failed = 0;
+        gb.callOn = async (sid, method, params = {}) => {
+          if (method === 'Runtime.callFunctionOn' && params.executionContextId && /NodeFilter\.SHOW_TEXT/.test(params.functionDeclaration || '')) {
+            const fr = [...gb.worlds.entries()].find(([, ctx]) => ctx === params.executionContextId);
+            const fid = fr && fr[0].slice(fr[0].indexOf(':') + 1);
+            const f = fid && (await gb.frames()).find(x => x.frameId === fid);
+            if (f && f.url.endsWith('/reflect/frame')) { failed++; return { exceptionDetails: { text: 'unreadable' } }; }
+          }
+          return callOn(sid, method, params);
+        };
+        const no = await gb.call('look', {});
+        gb.callOn = callOn;
+        const yes = await gb.call('look', {});
+        const pic = (o) => (o.content || []).some(c => c.type === 'image');
+        is('a frame whose text cannot be read: no picture of the page, and it says why', ['filled', 1, true, false, true],
+           [f4, failed, !!no.isError, pic(no), /could not be covered, so no picture was taken/.test(own(no))]);
+        is('… and the same page, its text read, has its picture', [false, true], [!!yes.isError, pic(yes)]);
+      } finally { await gb.call('done'); }
     }
   } finally {
     await site.close();

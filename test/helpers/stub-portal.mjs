@@ -47,6 +47,16 @@
 //                  known place (40,120 / 40,220 / 40,320, 300×40) with nothing hiding its text.
 //                  /swap-framed is the same page in a frame of this site that fills the window, so
 //                  each is at the same place in a picture
+//   /reflect       a password field in a POST form (40,120) whose page writes what it holds, as it
+//                  changes, into page text: a line (40,220), a line in an open shadow root (40,320),
+//                  a line in a frame of this site (/reflect/frame, at 40,420), and a plain "Copy" field
+//                  (40,520). An ordinary line that holds nothing is at 40,620. Every line is 24px
+//                  monospace, and none goes in the title or the address.
+//   /otp-boxes     a code drawn as six one-character boxes in one form (40,120, each 48×48, 8 apart):
+//                  the first is autocomplete=one-time-code and takes the whole code, which the page then
+//                  spreads one digit to a box. With ?apart, the code goes into a field of its own above
+//                  them (40,40) and the six boxes are only the page's copy of it
+//   /boxes         five ordinary one-character boxes holding 1 to 5, the same size and place, and no code
 //   /settings      an account's "Save changes": a new email, the current password and a new one, two
 //                  password fields in one POST form (a password's grant must never cover it)
 //   /two           one POST form with "Password" and "Confirm password", and "Continue"
@@ -416,6 +426,44 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           document.getElementById('show').onclick = () => { ${show} };
           document.getElementById('copy').onclick = () => { const c = pw().cloneNode(); c.type = 'text'; c.id = 'copy'; c.setAttribute('aria-label', 'Copy'); c.style.top = '220px'; document.body.append(c); };
         </script>`));
+    }
+    if (u.pathname === '/reflect') {
+      const line = (top) => `position:fixed;left:40px;top:${top}px;margin:0;font:24px/32px monospace;color:#000;white-space:pre`;
+      return send(200, page('Reflect', `<h1>Sign in</h1>
+        <form method="post" action="/reflect"><input id="pw" type="password" autocomplete="current-password" aria-label="Password"
+          style="position:fixed;left:40px;top:120px;width:300px;height:40px;font:24px monospace;border:1px solid #999"></form>
+        <p id="out" style="${line(220)}"></p>
+        <div id="host" style="position:fixed;left:40px;top:320px"></div>
+        <iframe id="fr" title="Echo" src="/reflect/frame" style="position:fixed;left:40px;top:420px;width:700px;height:60px;border:0"></iframe>
+        <input id="copy" aria-label="Copy" style="position:fixed;left:40px;top:520px;width:300px;height:40px;font:24px monospace;border:1px solid #999">
+        <p style="${line(620)}">an ordinary line</p>
+        <script>
+          const root = document.getElementById('host').attachShadow({ mode: 'open' });
+          root.innerHTML = '<p id="s" style="${line(0).replace('position:fixed;left:40px;top:0px;', '')}"></p>';
+          const pw = document.getElementById('pw');
+          pw.addEventListener('input', () => {
+            const v = pw.value;
+            document.getElementById('out').textContent = v;
+            root.getElementById('s').textContent = v;
+            document.getElementById('fr').contentDocument.getElementById('o').textContent = v;
+            document.getElementById('copy').value = v;
+          });
+        </script>`));
+    }
+    if (u.pathname === '/reflect/frame') {
+      return send(200, `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff}</style></head><body><p id="o" style="margin:0;font:24px/32px monospace;color:#000;white-space:pre"></p></body></html>`);
+    }
+    if (u.pathname === '/otp-boxes' || u.pathname === '/boxes') {
+      const box = (i, attrs) => `<input id="b${i}" maxlength="1" inputmode="numeric" aria-label="Box ${i + 1}" ${attrs}
+        style="position:fixed;left:${40 + i * 56}px;top:120px;width:48px;height:48px;box-sizing:border-box;font:28px monospace;text-align:center;border:1px solid #999">`;
+      if (u.pathname === '/boxes') return send(200, page('Boxes', `<h1>Pick five</h1><form method="post" action="/boxes">${[0, 1, 2, 3, 4].map(i => box(i, `value="${i + 1}"`)).join('')}</form>`));
+      const apart = u.searchParams.has('apart');
+      const spread = "const v = this.value; if (v.length > 1) [...document.querySelectorAll('[id^=b]')].forEach((b, i) => { b.value = v[i] || ''; });";
+      return send(200, page('Verify', `<form method="post" action="/otp-boxes">${apart
+        ? `<input id="whole" autocomplete="one-time-code" maxlength="6" aria-label="Verification code" oninput="${spread}" style="position:fixed;left:40px;top:40px;width:300px;height:40px;font:24px monospace">`
+          + [0, 1, 2, 3, 4, 5].map(i => box(i, '')).join('')
+        : [0, 1, 2, 3, 4, 5].map(i => box(i, i ? '' : `autocomplete="one-time-code" oninput="${spread}"`)).join('')}
+        <button style="position:fixed;left:400px;top:200px">Verify</button></form>`));
     }
     if (u.pathname === '/swap-framed') {
       return send(200, page('Swap framed', '<iframe title="Sign in" src="/swap" style="position:fixed;left:0;top:0;width:100%;height:100%;border:0"></iframe>'));
