@@ -1141,7 +1141,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       .then(r => { const p = draftFiles(dkey).find(y => y.id === id)?.preview; if (p) keepPreview(r.path, p); setFiles(x => x.map(y => y.id === id ? { ...y, state: 'ok', path: r.path, why: '' } : y)); })
       .catch(e => {
         const why = t(whyKey(e), { n: Math.round(fleet.attachMaxMb || 6) });
-        setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why } : y));
+        setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why, raw: String(e && e.message || '') } : y));
         toast(why, 'bad');
       });
   };
@@ -1407,7 +1407,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         {files.length ? (
           <div class="att-list">
             {files.map(f => (
-              <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name}>
+              <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name} data-refused={f.raw || undefined}>
                 {f.state === 'err'
                   ? <button type="button" class="att-view att-why" aria-haspopup="dialog" aria-label={`${f.name}: ${f.why}`} onClick={() => setFailed(f.id)}>
                       {f.preview && !undrawn.has(f.id)
