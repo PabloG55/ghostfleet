@@ -803,6 +803,12 @@ function pushText(d) {
       ? { title: named.length === 1 ? `${named[0].project} is waiting on you` : 'a master is waiting on you', body: 'open to answer it' }
       : { title: `${n} projects are waiting on you`, body: named.length ? named.map(x => x.project).join(' · ') : 'open to answer them' };
   }
+  // SINCE YOU LEFT (fleet-serve sincePush): the one push of an absence, sent when something now
+  // waits on the owner. `n` is how many things wait; what happened is the card the app opens on.
+  if (d.kind === 'since') {
+    return { title: n === 1 ? '1 thing waits on you' : `${n} things wait on you`,
+             body: 'while you were away — open ghostfleet to see what happened' };
+  }
   const kind = d.kind === 'needs-you' ? 'needs-you' : d.kind === 'mixed' ? 'mixed' : 'answer';
   const verb = kind === 'needs-you' ? 'needs you' : kind === 'mixed' ? 'needs you' : 'has an answer';
   if (n === 1) {

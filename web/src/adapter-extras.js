@@ -19,6 +19,8 @@ export const adapterExtras = {
   hasPeople: false,
   screenProjects: api.getProjects,
   waiting: api.getWaiting,
+  // since-you-left (web/ui/since.jsx): the card for an absence, or null
+  since: api.getSince,
   reviews: api.getShots,
   review: api.getShotsRun,
   saveReview: api.postShotsVerdict,

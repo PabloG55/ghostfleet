@@ -42,6 +42,10 @@ import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 // and everything else as before. cf-sync stages lib/ beside bin/, so the real install has it.
 let lostSessions = () => [], serverStart = () => 0, profileDirs = (own) => [own];
 try { ({ lostSessions, serverStart, profileDirs } = await import(new URL('../lib/fleet-scan.mjs', import.meta.url))); } catch {}
+// SINCE YOU LEFT (lib/since-you-left.mjs), loaded for the same reason: a copy of this file with no
+// ../lib draws no card and everything else as before.
+let SYL = null;
+try { SYL = await import(new URL('../lib/since-you-left.mjs', import.meta.url)); } catch {}
 
 const HOME = os.homedir();
 // Everything is scoped to one Claude config dir (= one account/profile).
@@ -2273,6 +2277,60 @@ function buildItems() {
 
 function cols() { return Math.max(1, Math.floor(W() / (CW + 3))); }
 
+// ── SINCE YOU LEFT: the card at the top of the grid after an absence ───────────────────────
+// The grid is one of the owner's two surfaces (lib/since-you-left.mjs): its own keystrokes, and a
+// keystroke into any fleet pane (tmux's client_activity), say the owner is here. A return is the
+// grid opening, or a key reaching it, when neither has happened for the away threshold.
+//   THE KEY THAT WAKES IT IS NOT ACTED ON. It is how the owner said "I'm back", and acting on it
+// too would make the first thing they see a session they attached to by accident — Enter would
+// leave the grid before the card was drawn. So the first key shows the card and does nothing else,
+// as a screen saver's does; every key after it is the grid's, and Esc puts the card away.
+//   THE TMUX READING IS SAMPLED, NOT ASKED AT THE KEY. A grid drawn inside a tmux pane moves that
+// client's activity on the very keystroke being judged, so asking then would always answer "here".
+// A reading taken by the timer before the key cannot contain it; a minute's staleness cannot move
+// a thirty-minute answer.
+//   THE CARD ITSELF is the module's CLI, run asynchronously: it reads every fleet's files and asks
+// tmux about each, and the grid must not freeze while it does.
+let sinceCard = null, sinceTmux = 0, sinceTmuxAt = 0;
+function sinceSampleTmux(force = false) {
+  if (!SYL || (!force && Date.now() - sinceTmuxAt < 60000)) return;
+  sinceTmuxAt = Date.now();
+  const socks = [...new Set([SOCK, ...ALL_PROJECTS.map(t => t.sock)])];
+  sinceTmux = SYL.tmuxActivity(socks);
+}
+function sinceCheck(why) {
+  if (!SYL) return false;
+  const r = SYL.checkReturn('grid', { extra: sinceTmux });
+  if (why === 'key') SYL.markTyped('grid');     // an open is not typing; a re-exec opens too
+  if (!r.back) return false;
+  sinceCard = { since: r.since, loading: true, why };
+  execFile(process.execPath, [fileURLToPath(new URL('../lib/since-you-left.mjs', import.meta.url)), 'card', '--since', String(r.since), '--json'],
+    { encoding: 'utf8', timeout: 30000, maxBuffer: 4 << 20 }, (err, stdout) => {
+      if (!sinceCard || sinceCard.since !== r.since) return;
+      try { sinceCard = { ...JSON.parse(stdout), since: r.since }; } catch { sinceCard = { since: r.since, failed: String((err && err.message) || 'no answer').split('\n')[0] }; }
+      if (mode === 'grid') render();
+    });
+  return true;
+}
+const SINCE_MARK = { waiting: ['!', 'yellow'], blocked: ['×', 'red'], merged: ['⇡', 'cyan'], finished: ['✓', 'green'] };
+// A line that is a link (a PR) is an OSC 8 hyperlink: a terminal that knows them opens it on a
+// click, and one that does not prints the text alone.
+const osc8 = (href, text) => (/^https:\/\//.test(href || '') ? `\x1b]8;;${href}\x1b\\${text}\x1b]8;;\x1b\\` : text);
+function sinceLines() {
+  if (!sinceCard) return '';
+  const w = Math.max(30, W() - 4);
+  const hint = `${C.dim}  esc dismisses${C.reset}`;
+  if (sinceCard.loading) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — reading what happened…${C.reset}${hint}\x1b[K\n\x1b[K\n`;
+  if (sinceCard.failed) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — could not be read: ${clip(sinceCard.failed, w - 40)}${C.reset}${hint}\x1b[K\n\x1b[K\n`;
+  let b = ` ${C.yellow}${C.bold}${clip(sinceCard.head || 'Since you left', w - 16)}${C.reset}${hint}\x1b[K\n`;
+  for (const l of sinceCard.lines || []) {
+    const [m, col] = SINCE_MARK[l.kind] || ['·', 'dim'];
+    b += `   ${C[col] || ''}${m}${C.reset} ${osc8(l.href, clip(l.text, w - 4))}\x1b[K\n`;
+  }
+  if (sinceCard.more > 0) b += `   ${C.dim}… and ${sinceCard.more} more${C.reset}\x1b[K\n`;
+  return b + '\x1b[K\n';
+}
+
 function renderGrid() {
   // Counted by statusCounts() so the header, --plain and --json cannot disagree; limit
   // and interrupted are separate buckets there and never folded into ready.
@@ -2292,6 +2350,7 @@ function renderGrid() {
     `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
       (parked ? ` · ${C.grey}${parked} parked${C.reset}` : ''),
   ]) ?? (header + '\x1b[K\n');
+  buf += sinceLines();
   const killW = confirmKill ? cards.find(c => c.name === confirmKill)?.workers : null;
   if (confirmReopen)
     buf += `${C.yellow}${C.bold} reopen all ${confirmReopen.length} lost session${confirmReopen.length === 1 ? '' : 's'} in this fleet?${C.reset}` +
@@ -2958,6 +3017,12 @@ function onKey(key) {
       }
     }
     return;   // swallow other mouse events (release, scroll, non-grid modes, misses)
+  }
+  // SINCE YOU LEFT: the first key after an absence wakes the card and is not acted on (above);
+  // Esc puts a shown card away when nothing else on the screen is asking for one.
+  if (mode === 'grid' && sinceCheck('key')) { render(); return; }
+  if (mode === 'grid' && sinceCard && key === '\x1b' && srchQ == null && !confirmKill && !confirmWt && !confirmReopen && !gSettings && !jumpStage) {
+    sinceCard = null; render(); return;
   }
   if (mode === 'grid') {
     // The outcome of the last removal is cleared by the NEXT key, not by the poll — the
@@ -5100,6 +5165,8 @@ if (SCREEN === 'projects') {
   process.stdin.on('data', keyReader(onKey));
   sweepRemovingMarkers();          // a previous grid may have left one behind (see above)
   buildItems();
+  // An OPEN is a return too (sinceCheck): the launcher typed into a shell is not a fleet pane.
+  sinceSampleTmux(true); sinceCheck('open');
   if (!checkJump()) render();
-  timer = setInterval(() => { if (mode === 'grid') { buildItems(); if (checkJump()) return; render(); } }, 1200);
+  timer = setInterval(() => { sinceSampleTmux(); if (mode === 'grid') { buildItems(); if (checkJump()) return; render(); } }, 1200);
 }

@@ -62,6 +62,7 @@ import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
+import * as SYL from '../lib/since-you-left.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
@@ -1931,6 +1932,64 @@ function scanFleet() { return scanStatus(fleetDirs()); }
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
 const lastRead = new Map();       // client id -> when it last polled anything
 const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
+// The POSTs that are the owner typing on the web surface (lib/since-you-left.mjs): everything
+// but what a device does on its own — its push subscription, its sign-in, a connected app's
+// handshake — and the card's own read.
+const WEB_TYPED = (p) => !/^\/api\/(push|auth|connect|pair|since|lock)(\/|$)/.test(p);
+
+// ── SINCE YOU LEFT, ON THE PHONE: one push per absence ─────────────────────────
+// The owner has been away when nothing was typed on ANY surface — the web app, the grid, a
+// fleet pane, the Mac's own keyboard — for the away threshold (lib/since-you-left.mjs). When
+// that is so and something now waits on them (a master's for-you item, a held PR, a session
+// stopped on a prompt), ONE push goes, and no second one until they have been back: the
+// absence is named by the moment they were last active, and a push is recorded against it.
+// A phone that polled a moment ago is being looked at, so the absence is marked as seen
+// instead of rung. Nothing at all is said while the owner was never seen anywhere: with no
+// "when did they leave" there is no absence to be away for.
+//   PURE, so the suite can walk it: `idle` seconds since the owner was active, `pushed` when
+// the last since-push went, `readAt` the newest poll, `quiet` how recent a poll silences.
+export function sinceStep({ idle, away, waits, pushed = 0, now: t, readAt = 0, quiet = 30 }) {
+  if (!Number.isFinite(idle) || idle < away) return { send: false, why: 'here' };
+  const left = t - idle;
+  if (pushed >= left) return { send: false, why: 'told' };
+  if (!waits) return { send: false, why: 'nothing waits' };
+  if (readAt >= left && t - readAt < quiet) return { send: false, mark: true, why: 'looking' };
+  return { send: true, left };
+}
+let sinceLook = 0;                // when the card was last gathered for the push (at most once a minute)
+async function sincePush(subs, c) {
+  const p = SYL.readPresence();
+  const away = SYL.awaySecs();
+  // The file first: typing on the web or in the grid within the threshold settles it, and the
+  // keyboards (a Mac's HID, tmux, a paired host) are asked only when it does not.
+  if (SYL.ownerIdle({ p, now: now() }) < away) return;
+  const readings = await presenceReadings();
+  const kb = readings.filter(r => Number.isFinite(r.idle) && !r.locked).map(r => r.idle);
+  const fileIdle = SYL.ownerIdle({ p, now: now() });
+  const idle = Math.min(fileIdle, ...kb);
+  const readAt = Math.max(0, ...subs.map(s => lastRead.get(s.client) || 0));
+  const pre = sinceStep({ idle, away, waits: 1, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (!pre.send && !pre.mark) return;
+  if (now() - sinceLook < 60) return;
+  sinceLook = now();
+  const shown = shownToPhone();
+  const card = await SYL.gatherCard(now() - idle, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+  const step = sinceStep({ idle, away, waits: card.waits, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (step.mark) { SYL.markPushed(now()); log(`push: since — the phone is open, ${card.waits} waiting shown there`); return; }
+  if (!step.send) return;
+  SYL.markPushed(now());
+  sinceLook = 0;
+  const payload = { v: 1, kind: 'since', n: card.waits, at: now() };
+  for (const s of subs) {
+    let st;
+    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
+    catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
+    if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
+    if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
+    if (st >= 200 && st < 300) { log(`push: -> ${s.client} kind=since n=${card.waits} (away ${Math.round(idle / 60)}m)`); continue; }
+    log(`push: ${s.client} refused with HTTP ${st}`);
+  }
+}
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
 // answer for me" and "is blocked on me".
@@ -2605,6 +2664,8 @@ async function pushTick() {
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
+  // Beside the events, never instead of them: the absence's one push is its own decision.
+  try { await sincePush(subs, c); } catch (e) { log('push: since failed:', e.message); }
   if (!fresh.length && !pushHeld.length) return;
   // AT THE KEYBOARD: what would have been sent is held instead, and what was held goes when
   // he leaves (see holdStep). Read only when there is something to decide, and once per tick.
@@ -4410,6 +4471,10 @@ async function api(req, res, url, ip) {
     // and the decision has to be made HERE rather than in the service worker, because a
     // push the worker declines to show can cost the subscription (iOS).
     if (req.method === 'GET') lastRead.set(s.cl.id, now());
+    // ...AND WHEN DID THE OWNER LAST TYPE HERE: the web surface's half of "since you left"
+    // (lib/since-you-left.mjs). A change sent from the owner's own device is typing; a poll is
+    // not, and neither is the plumbing a device does by itself (a push subscription, a sign-in).
+    if (req.method === 'POST' && WEB_TYPED(p)) SYL.markTyped('web', now());
     if (!rateOk(req.method === 'POST' ? 'write' : 'read', `id:${s.cl.id}`, res))
       return send(res, 429, { ok: false, text: 'rate limited' });
   }
@@ -5105,6 +5170,21 @@ async function api(req, res, url, ip) {
   if (p === '/api/presence' && req.method === 'GET') {
     const a = presenceAnswer(await localPresence());
     return send(res, 200, { idle: a.idle, locked: a.locked });
+  }
+
+  // SINCE YOU LEFT (lib/since-you-left.mjs): asked by the app when it opens or comes back on
+  // screen. A return — nothing typed here for the away threshold — answers the card for the
+  // time away and records that it was shown, so the same absence never answers a second one.
+  // Anything else answers `card: null`. Not a pairing read: a card is about the person at
+  // THIS device, and a paired host's owner has their own.
+  if (p === '/api/since' && req.method === 'GET') {
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'since-you-left is answered to the owner\'s own device only' });
+    const r = SYL.checkReturn('web', { now: now() });
+    if (!r.back) return send(res, 200, { ok: true, card: null });
+    const shown = shownToPhone();
+    const card = await SYL.gatherCard(r.since, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+    log(`since: a return after ${Math.round((now() - r.since) / 60)}m — ${card.head.replace(/^.*?: /, '')}`);
+    return send(res, 200, { ok: true, card });
   }
 
   if (p === '/api/inbox' && req.method === 'GET') {

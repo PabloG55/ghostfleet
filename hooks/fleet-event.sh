@@ -1445,6 +1445,38 @@ _notify_quiet() {                     # $1=socket $2=fleet dir -> the quiet wind
   case "$q" in ''|*[!0-9]*) q=600 ;; esac
   printf '%s\n' "$q"
 }
+# ── WHILE THE OWNER IS AWAY, master's DONE wakes are folded (lib/since-you-left.mjs) ─────────
+# Every worker's DONE wakes master after the quiet window above, so a long absence is a column of
+# "[fleet] 1 worker finished" lines that each start a turn the owner reads none of: the card they
+# get on return (the same module) is what they read. So while nobody has typed on either surface
+# for the away threshold, the gathered DONEs for MASTER wait until an hour after the first of them
+# and go as one line. Not nothing until the owner returns: an overnight pipeline whose next step is
+# master's would stall for the whole night. Not for a sub-lead either: its children's DONEs are
+# its own pipeline, which no human reads. A NEED-YOU is not gathered and is untouched by any of it.
+#   The owner coming back undoes it at the next tick: the batch is then past its ordinary window
+# and goes at once. An owner who has never been seen (no presence file, no tmux client ever) is
+# not away: the old behaviour, which is what a fleet with no reading had before this existed.
+#   CLAUDE_FLEET_OWNER_IDLE stands in for the reading, as the suite needs; 0 in <sock>.notify-away
+# or CLAUDE_FLEET_NOTIFY_AWAY turns the fold off.
+CF_SYL="${_cf_lib:-}/since-you-left.mjs"; export CF_SYL
+_notify_away() {                      # $1=socket $2=fleet dir -> the away fold, in seconds (0 = off)
+  local q=""
+  [ -f "$2/$1.notify-away" ] && q="$(head -1 "$2/$1.notify-away" 2>/dev/null | tr -d '[:space:]')"
+  case "$q" in ''|*[!0-9]*) q="${CLAUDE_FLEET_NOTIFY_AWAY:-3600}" ;; esac
+  case "$q" in ''|*[!0-9]*) q=3600 ;; esac
+  printf '%s\n' "$q"
+}
+_owner_away() {                       # 0 when nobody has typed on any surface for the away threshold
+  local idle away
+  idle="${CLAUDE_FLEET_OWNER_IDLE:-}"
+  if [ -z "$idle" ]; then
+    [ -f "${CF_SYL:-}" ] || return 1
+    idle="$(node "$CF_SYL" idle 2>/dev/null | tr -d '[:space:]')"
+  fi
+  away="${CLAUDE_FLEET_AWAY:-1800}"; case "$away" in ''|*[!0-9]*) away=1800 ;; esac
+  case "$idle" in ''|*[!0-9]*) return 1 ;; esac     # -1 is "never seen": not away
+  [ "$idle" -ge "$away" ]
+}
 # 0 when a gathered DONE is still worth a wake. Fails toward news: a record that cannot be
 # read, or an inbox line that no longer holds this row (rotated), counts as unread and idle.
 _done_news() {                        # $1=socket $2=fleet dir $3=worker $4=done ts $5=inbox $6=its line
@@ -1474,7 +1506,7 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
   printf '%s\x1f%s\x1f%s\n' "${now:-$(date +%s)}" "$slot" "$line" >> "$g" 2>/dev/null || return 0
   p="$(cat "$g.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
-  export -f _pane_text _input_state _input_empty _defer_nudge _notify_quiet _done_news _dbg _wake _wake_failed _wake_follow
+  export -f _pane_text _input_state _input_empty _defer_nudge _notify_quiet _notify_away _owner_away _done_news _dbg _wake _wake_failed _wake_follow
   FLEET_DIR="$dir" nohup bash -c '
     sock="$1"; kind="$2"; to="$3"; inbox="$4"; tick="${5:-15}"
     case "$tick" in ""|*[!0-9]*|0) tick=15 ;; esac
@@ -1493,6 +1525,13 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
       now="$(date +%s)"; due=$(( last + q )); [ $(( first + cap )) -lt "$due" ] && due=$(( first + cap ))
       if [ "$now" -lt "$due" ]; then
         s=$(( due - now )); [ "$s" -gt "$tick" ] && s="$tick"; sleep "$s"; continue
+      fi
+      # the owner away: one line an hour from the first, asked only once the window is past
+      if [ "$to" = master ]; then
+        fold="$(_notify_away "$sock" "$FLEET_DIR")"
+        if [ "$fold" -gt 0 ] && [ "$now" -lt $(( first + fold )) ] && _owner_away; then
+          s=$(( first + fold - now )); [ "$s" -gt "$tick" ] && s="$tick"; sleep "$s"; continue
+        fi
       fi
       f="$g.firing.$$"; mv -f "$g" "$f" 2>/dev/null || exit 0
       # newest row per worker: read backwards, keep the first sight of each name

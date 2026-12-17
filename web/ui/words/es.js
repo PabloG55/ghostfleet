@@ -1613,4 +1613,14 @@ export default {
   "mode.later": "Puedes cambiarlo después en Ajustes.",
   "settings.appMode": "App",
   'settings.appModeHint': 'Simple muestra solo tus ayudantes y los Ajustes. Completo muestra todo, para desarrolladores.',
+  // DESDE QUE TE FUISTE (since.jsx)
+  'since.title': 'Desde que te fuiste',
+  'since.ago': 'hace {span}',
+  'since.dismiss': 'Cerrar',
+  'since.more': 'y {n} más',
+  'since.waiting': '{n} esperan por ti',
+  'since.blocked': '{n} bloqueados',
+  'since.merged': '{n} integrados',
+  'since.finished': '{n} terminados',
+  'since.nothing': 'No pasó nada.',
 };
