@@ -35371,6 +35371,26 @@ else
 fi
 rm -rf "$NW"
 
+# NPM'S EDITOR IS NOT THE READER'S. npm puts EDITOR=vi into every child when the reader set no
+# editor at all, so under npx the installer's Neovim offer (made only to somebody who named none)
+# never ran, and a fresh Linux image, which has no vi, was told its editor `vi` was missing. The
+# real entry runs a stand-in install.sh that prints the EDITOR it was given.
+group "npx install: npm's guessed EDITOR is not passed on as the reader's"
+if command -v node >/dev/null 2>&1; then
+  NE="$(mktemp -d)"; mkdir -p "$NE/pkg/bin"
+  cp "$ROOT/bin/npx-install.mjs" "$NE/pkg/bin/"
+  printf '#!/bin/bash\nprintf "EDITOR=[%%s]\\n" "${EDITOR-unset}"\n' > "$NE/pkg/install.sh"
+  ne() { (cd "$NE" && env -u EDITOR -u VISUAL -u npm_command "$@" node "$NE/pkg/bin/npx-install.mjs" 2>&1); }
+  is "under npx, npm's vi is not the reader's editor" "EDITOR=[unset]" "$(ne npm_command=exec EDITOR=vi)"
+  is "...a vi the reader set outside npm is kept"     "EDITOR=[vi]"    "$(ne EDITOR=vi)"
+  is "...an editor the reader named is kept"          "EDITOR=[nano]"  "$(ne npm_command=exec EDITOR=nano)"
+  is "...and so is one npm took from their VISUAL"    "EDITOR=[code]"  "$(ne npm_command=exec EDITOR=code VISUAL=code)"
+  is "...and a vi next to a VISUAL is kept"           "EDITOR=[vi]"    "$(ne npm_command=exec EDITOR=vi VISUAL=nvim)"
+  rm -rf "$NE"
+else
+  skip "npx install: npm's EDITOR" "node not available"
+fi
+
 # ── ONE CONVERSATION, ONE SLOT ───────────────────────────────────────────────
 # A fleet's lead came back after a crash running a WORKER's conversation, and days later was
 # launched with --resume of a third conversation that was live in its own card. Every card in
