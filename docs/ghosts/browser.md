@@ -87,10 +87,15 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
     network, and connects only to the address it checked. Nothing of the request has left by then.
   - "This computer or its network" means:
     - **IPv4:** 0/8, 10/8, 100.64/10 (shared, where a tailnet lives), 127/8, 169.254/16,
-      172.16/12, 192.168/16, 224/4 and 240/4.
-    - **IPv6:** `::`, `::1`, fc00::/7, fe80::/10, fec0::/10 and ff00::/8.
+      172.16/12, 192.168/16, 198.18/15 (benchmarking: a fake-IP DNS tool answers every name from
+      it, then resolves the name itself), 224/4 and 240/4.
+    - **IPv6:** `::`, `::1`, fc00::/7, fe80::/10, fec0::/10, ff00::/8 and Teredo (2001::/32, whole:
+      it carries a server's v4 and an obfuscated client's, and either can be private).
     - **v4 inside v6:** any v6 spelling of a blocked v4 address (mapped, compatible, SIIT, NAT64,
-      6to4).
+      6to4). The local-use NAT64 prefix 64:ff9b:1::/48 is read at every length RFC 6052 allows
+      (/48, /56, /64 and /96, which put the v4 in different bits around the u octet), and an
+      address in it is refused when the v4 at any of them is blocked; the well-known 64:ff9b::/96
+      is read as it always was.
     - **This machine's own addresses:** every address on its interfaces, read when asked. That
       includes its tailnet and public addresses, where a service on 0.0.0.0 answers.
     - **Names, before any lookup:** `localhost`, `*.localhost`, `*.local`, `*.internal` and this
@@ -696,12 +701,14 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - **The owner's own commands are refused by their name, and by nothing else.** The guard refuses
     `fleet-secret keys` (and `work-profile`, its old name) and `fleet-ghost screen` by the command's
     name: in any case, by a path to it, behind `env`, `sh -c` or `xargs`, with any option after the
-    verb, and with a verb built as it runs or globbed. Two spellings are not that name, and pass:
+    verb, and with a verb built as it runs or globbed. Three spellings are not that name, and pass:
     - A call through the runtime's own file, `node <runtime>/bin/fleet-secret.mjs keys …`, is `node`
       running a script, a call the guard cannot read: held while Use this computer is off, and let
       through while it is on, as `fleet-ghost screen` called through its file is.
     - So is an option placed before the verb (`fleet-secret --profile … keys off`), though the
       command refuses that form and changes nothing.
+    - So is a variable that names the command (`f=fleet-secret; $f keys on`): held with Always
+      offered while Use this computer is off, and let through while it is on.
 
     The command's own refusal of a ghost's session (its slot, its folder) is still in the way, but a
     ghost can clear it (`cd`, `env -u`), where the guard is the check it cannot. And while the switch
@@ -719,8 +726,10 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   lives, its `--proxy-server` port is free, and a listener planted there becomes that window's
   proxy. It sees every name the window asks for and any page sent without TLS, and it can steer
   where the window's connections go.
-- **"Its network" is the private, shared and link-local ranges and this machine's own addresses**
-  (§1). A device on the LAN with a global IPv6 address is reached like any host on the internet,
+- **"Its network" is the private, shared and link-local ranges, 198.18.0.0/15, Teredo
+  (2001::/32), the local-use NAT64 prefix at every length it can be used at, and this machine's
+  own addresses** (§1). It cannot know an operator's own NAT64 prefix, and it does not cover a
+  fake-IP DNS tool whose range is not 198.18.0.0/15. A device on the LAN with a global IPv6 address is reached like any host on the internet,
   and so is a port the router forwards back through its public IPv4 (hairpin NAT).
 - **A site on this computer or the LAN can't be used by a ghost.** The owner's router page, a NAS
   or a dev server on localhost don't load, and there is no switch to allow one.

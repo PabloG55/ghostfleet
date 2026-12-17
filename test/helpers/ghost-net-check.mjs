@@ -75,6 +75,16 @@ try {
      [EMBED_IN.map(() => true), true], [blocked(EMBED_IN), N.addressBlocked('64:ff9b:1:0:7f:0:100:0', none)]);
   is('…and an address whose four positions all read public is not refused; one private position among public ones (127.0.0.1 only where /96 reads it) is, because nothing says which length the prefix is used at',
      [EMBED_OUT.map(() => false), true], [blocked(EMBED_OUT), N.addressBlocked('64:ff9b:1:5d5d:5d5d:5d5d:7f00:1', none)]);
+  // One length at a time: the v4 only where that length reads it, public filler (93) at every other, so a
+  // length left unread is a row that goes red rather than one the other positions' zeros catch.
+  const POS = { 48: [6, 7, 9, 10], 56: [7, 9, 10, 11], 64: [9, 10, 11, 12], 96: [12, 13, 14, 15] };
+  const only = (len, v4) => { const b = Array(16).fill(93); [0x00, 0x64, 0xff, 0x9b, 0x00, 0x01].forEach((x, i) => { b[i] = x; }); b[8] = 0;
+    POS[len].forEach((i, k) => { b[i] = v4[k]; });
+    return Array.from({ length: 8 }, (_, k) => ((b[2 * k] << 8) | b[2 * k + 1]).toString(16)).join(':'); };
+  for (const len of [48, 56, 64, 96]) {
+    const ONE = [[192, 168, 1, 1], [172, 16, 0, 1]].map(v => only(len, v));
+    is(`the local-use NAT64 prefix at /${len} alone: a private v4 where /${len} reads it, public everywhere else, is refused`, ONE.map(() => true), blocked(ONE));
+  }
   const TEREDO = ['2001:0:4136:e378:8000:63bf:80ff:fffe', '2001::1', '2001:0:ffff:ffff:ffff:ffff:ffff:ffff'];
   is('Teredo (2001::/32) is refused whole: it carries a server\'s v4 and an obfuscated client one, and either may be private; 2001:db8::/32 and the rest of 2001::/16 are not',
      [TEREDO.map(() => true), [false, false, false]], [blocked(TEREDO), blocked(['2001:1::1', '2001:db8::1', '2001:4860:4860::8888'])]);
