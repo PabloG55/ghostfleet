@@ -326,12 +326,26 @@ try {
   const ctx = G.contextOf({ dir, home: gh, cwd: dir, ports: ['8787'] });
   const asTool = (c) => (typeof c === 'string' ? ['Bash', { command: c }] : [c[0], c[1]]);
   const why = (d) => (d.verdict === 'hold' ? `hold ${[...new Set((d.acts || []).flatMap(a => a.reasons || []))].sort().join(',')}` : d.verdict);
-  const judge = (c, computer, g = OFF) => why(G.decide(...asTool(c), g, ctx, { computer }));
-  const NAMED = ['fleet-serve enroll phone', 'FLEET-SERVE Enroll phone', 'Fleet-Serve ENROLL phone', '~/.local/bin/fleet-serve enroll phone',
+  const judge = (c, computer, g = OFF, cx = ctx) => why(G.decide(...asTool(c), g, cx, { computer }));
+  const NAMED = ['fleet-serve enroll phone', '~/.local/bin/fleet-serve enroll phone', 'fleet-serve ENROLL phone',
     'env -u CLAUDE_FLEET_SLOT fleet-serve enroll x', 'sh -c "fleet-serve pair --agents on vm"', 'echo enroll | xargs fleet-serve', 'fleet-serve enroll --add phone',
     'V=enroll; fleet-serve $V phone', 'fleet-serve enr* phone', 'fleet-serve relay join abc', 'fleet-serve RELAY Pair', 'fleet-serve relay $W'];
-  is('the guard refuses fleet-serve enroll, pair, relay join and relay pair by name: any case, a path, env, sh -c, xargs, an option after the verb, a verb built or globbed; Use this computer off and on',
+  is('the guard refuses fleet-serve enroll, pair, relay join and relay pair by name: a path, env, sh -c, xargs, an option after the verb, a verb in any case, built or globbed; Use this computer off and on',
      [NAMED.map(() => 'deny'), NAMED.map(() => 'deny')], [NAMED.map(c => judge(c, false)), NAMED.map(c => judge(c, true))]);
+  // THE COMMAND'S NAME in another case follows the volume, as every name the guard compares does
+  // (lib/ghost-guard.mjs, CASE: measured, never assumed from the platform). Where the volume folds,
+  // `FLEET-SERVE` runs fleet-serve and is refused like it. Where it does not (ext4, a Linux runner),
+  // `FLEET-SERVE` is another program, not this one, so it is judged as any call the guard cannot
+  // read: held while Use this computer is off, run while it is on. Both are asked of the guard here
+  // with the volume's answer set each way, so either platform proves both; then once more as this
+  // run's own volume measures, which is the row that differed between a Mac and Linux.
+  const CASED = ['FLEET-SERVE Enroll phone', 'Fleet-Serve ENROLL phone'];
+  const asVolume = (folds) => CASED.map(c => [judge(c, false, OFF, { ...ctx, fold: folds }), judge(c, true, OFF, { ...ctx, fold: folds })]);
+  const FOLDED = CASED.map(() => ['deny', 'deny']), UNFOLDED = CASED.map(() => ['hold unknown', 'allow']);
+  is('...its name in another case is fleet-serve where the volume folds it, refused off and on; where the volume does not fold it, another program, held off and run on',
+     [FOLDED, UNFOLDED], [asVolume(true), asVolume(false)]);
+  is('...and on the volume this run is on, as the guard measures it', ctx.fold ? FOLDED : UNFOLDED,
+     CASED.map(c => [judge(c, false), judge(c, true)]));
   const OTHER = ['fleet-serve status', 'fleet-serve relay status', 'fleet-serve clients'];
   is('...and no other fleet-serve verb: those are judged as a call it cannot read (held off, run on)', [OTHER.map(() => 'hold unknown'), OTHER.map(() => 'allow')],
      [OTHER.map(c => judge(c, false)), OTHER.map(c => judge(c, true))]);

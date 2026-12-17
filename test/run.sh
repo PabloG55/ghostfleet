@@ -40612,15 +40612,20 @@ group "Ghosts: local trust opens a window only while no passkey is set up, and e
 # gate's: alone on an empty install, then a passkey touched for 'connect-app' or 'sms-token', while a
 # phone's session is left as it was. A new passkey is told to every other device, never to
 # itself, and answered only with a passkey; a ghost's session is refused the terminal's verbs while a
-# person's is not, and the guard refuses them by name and holds the routes once. With the server,
-# guard and card from the revision before the window rows (PGC_SOURCE), 23 of those 30 rows are red;
-# the 7 left are the controls and the residual, which hold both ways. Of the 15 rows for the consent
-# and the key, 10 are red against the revision before them; the 5 left are the empty install, the
-# phone's session and a ghost asking, which that revision already answered the same way.
+# person's is not, and the guard refuses them by name and holds the routes once. The command's own
+# name in another case follows the volume, as every name the guard compares does: refused where the
+# volume folds case, and another program where it does not (held while Use this computer is off, run
+# while it is on), which two rows ask of the guard both ways on every platform and then as this run's
+# volume measures. With the server, guard and card from the revision before the window rows
+# (PGC_SOURCE), 25 of those 32 rows are red on a volume that folds case and 24 on one that does not,
+# where that revision's answer for an unknown program is already the right one; the 7 left are the
+# controls and the residual, which hold both ways. Of the 15 rows for the consent and the key, 10
+# are red against the revision before them; the 5 left are the empty install, the phone's session
+# and a ghost asking, which that revision already answered the same way.
 GPG="$(mktemp -d "$TEST_RUNS.$$.passkey-gate.XXXXXX")"
 node "$ROOT/test/helpers/passkey-gate-check.mjs" > "$GPG/rows" 2> "$GPG/err"
 is "passkey gate helper exits cleanly" "0" "$?"
-is "passkey gate helper emits every row" "45" "$(wc -l < "$GPG/rows" | tr -d ' ')"
+is "passkey gate helper emits every row" "47" "$(wc -l < "$GPG/rows" | tr -d ' ')"
 is "passkey gate helper ran with no errors" "" "$(cat "$GPG/err")"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
