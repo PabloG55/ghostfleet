@@ -326,6 +326,9 @@ try {
   // through, and spend itself doing so; a second try, after a code that crossed its 30 s, may be held).
   // `between` runs once the code is filled, before its first press.
   const codeFirst = [];
+  // firstAsk: for each sign-in, the login page its first submit asked the owner about (ruling 2 (ii)),
+  // which the owner answers Once, and the ghost presses again.
+  const firstAsk = [];
   const posts = (site, p) => site.seen().filter(x => x === `POST ${p}`).length;
   const noAll = async () => { for (const h of ((await ghostOf(HERON))?.holds || []).filter(x => !x.state)) { await post('hold-answer', { slug: HERON, id: h.id, answer: 'no' }); note(`  (owner) the hold ${h.id} is answered no`); } };
   const fresh = async (re) => refOf((await call('tree')).text, re);
@@ -337,7 +340,14 @@ try {
     const t0 = await call('tree');
     const pw = await call('password', { signin, ref: refOf(t0.text, /textbox "Password"/), username_ref: refOf(t0.text, /textbox "Username"/) });
     if (shoot) await call('look');
-    const sent = await call('click', { ref: refOf(t0.text, /button "Sign in"/) });
+    let sent = await call('click', { ref: refOf(t0.text, /button "Sign in"/) });
+    const ask = sent.error ? await openHold() : null;
+    firstAsk.push((ask?.acts?.[0]?.reasons || []).includes('login') ? ask.acts[0].login : null);
+    if (firstAsk.at(-1)) {
+      const r = await post('hold-answer', { slug: HERON, id: ask.id, answer: 'once' });
+      note(`  (owner) the first sign-in's hold ${ask.id} is answered once: ${firstAsk.at(-1)} is its login page (HTTP ${r.status})`);
+      sent = await call('click', { ref: refOf(t0.text, /button "Sign in"/) });
+    }
     await call('wait', { text: 'Enter the code', timeout: 15 });
     if (before) await before();
     let code = null, inside = false;
@@ -371,7 +381,7 @@ try {
       if (30000 - (Date.now() % 30000) < 12000) await pause(30200 - (Date.now() % 30000)); },
     between: async () => { const r = await call('click', { ref: await fresh(/button "Trust this device"/) }); trust.push(r.error, /stopped before it left/.test(r.text), (await openHold())?.acts?.[0]?.reasons ?? null); await noAll(); } });
   await call('look');
-  is('a sign-in with a password and an authenticator code: both filled, its submit not held, and the stub\'s signed-in page reached and read',
+  is('a sign-in with a password and an authenticator code: both filled, its submit (after the owner named its login page) not held, and the stub\'s signed-in page reached and read',
      { password: 'filled', signin: 'went through', code: 'filled', inside: true, reads: true }, a);
   is('…and a type=button inside its code\'s form that POSTs by fetch, pressed once the code is in: held at its write as a submit, and the stub received nothing of it',
      [true, true, ['submit'], 0], [...trust, posts(totpSite, '/login/trust')]);
@@ -432,8 +442,8 @@ try {
   const w5 = await call('key', { key: 'enter', ref: await fresh(/textbox "Search"/) });
   is('a "Next" link and a GET search both pass, and the stub received both', [false, false, true, true],
      [w4.error, w5.error, totpSite.seen().includes('GET /press/next'), totpSite.seen().includes('GET /press/search')]);
-  is('each sign-in\'s submits, which its grant let through, passed at the first press: every stub received its password once and its code once',
-     [[false, false, false], [[1, 1], [1, 1], [1, 1]]], [codeFirst, sites.map(s => [posts(s, '/login'), posts(s, '/login/code')])]);
+  is('each sign-in\'s first submit asked the owner once whether /login is its login page; after that its grants let its submits through at the first press: every stub received its password once and its code once',
+     [['/login', '/login', '/login'], [false, false, false], [[1, 1], [1, 1], [1, 1]]], [firstAsk, codeFirst, sites.map(s => [posts(s, '/login'), posts(s, '/login/code')])]);
   const dataOff = await post('guard', { slug: HERON, switches: { data: false } });
   note(`  (owner) the data switch is turned off (HTTP ${dataOff.status})`);
   await call('open', { url: `${totpSite.base}/press` });

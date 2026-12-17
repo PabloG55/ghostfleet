@@ -5628,7 +5628,7 @@ const GHOST_SETTING = {
   'screen-setup': 'setting up Use the screen',
   // A ghost's sign-ins live with the machine it runs on, and their values never leave it: the
   // records, the password managers that keep them, and the fill its browser asks for.
-  signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins',
+  signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins', 'signin-forget': 'a ghost\'s sign-ins',
   sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
   'browser-signins': 'a ghost\'s sign-ins', 'browser-fill': 'what a ghost\'s browser signs in with',
   // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.

@@ -1063,6 +1063,10 @@ function browserWords(a) {
     return s;
   };
   if (a.action === 'open') return t('ghosts.hold.browser.open', { site: siteOf(a.to || a.origin) });
+  // A sign-in's first submit (lib/ghost-guard.mjs browserDecide, login): the page and the button, and
+  // where it sends, when that is not the page itself (the path the owner's Once keeps).
+  if (typeof a.login === 'string') return t(a.login === a.page ? 'ghosts.hold.browser.login' : 'ghosts.hold.browser.loginTo',
+    { what: a.action === 'key' && a.button ? `“${a.button}”` : what, page: a.page || '/', path: a.login });
   if (a.action === 'type') return t('ghosts.hold.browser.type', { what, site });
   if (a.action === 'key') return a.name || a.role ? to(t('ghosts.hold.browser.press', { key: keyName(a.key), what, site })) : t('ghosts.hold.browser.pressPage', { key: keyName(a.key), site });
   if (a.action === 'click') return to(t('ghosts.hold.browser.click', { what, site }));
@@ -1122,9 +1126,10 @@ function allowWords(x) {
 //   TWO, with no Always, when what it holds could reach the browsers' sign-ins (lib/ghost-guard.mjs
 // onceOnly: a walk over the folder that holds them or one that follows links, a path built as the
 // command runs, a browser's debugging port). One Always would let every later run of the same words
-// through; the server refuses to keep one either way.
+// through; the server refuses to keep one either way. And a sign-in's first submit (login), whose
+// Once names its login page: the card asks that question instead of its own.
 const ANSWERS = ['once', 'always', 'no'];
-const ONCE_ONLY = new Set(['sweep', 'built', 'cdp']);
+const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login']);
 const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();
@@ -1133,6 +1138,8 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   const state = h.state || picked;
   const rules = g.guard?.rules || [];
   const answers = answersOf(h);
+  const login = h.acts.find(a => typeof a.login === 'string');
+  const q = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : t('ghosts.hold.q');
   const answer = async (k) => {
     if (busy || state) return;
     setBusy(true); setPicked(k);
@@ -1148,7 +1155,7 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   const box = useSettle(state || '');
   return (
     <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
-      <p class="plain">{t('ghosts.hold.q')}</p>
+      <p class="plain">{q}</p>
       <ul class="ghost-hold">
         {h.acts.map((a, i) => (
           <li key={i}>
@@ -1158,7 +1165,7 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
         ))}
       </ul>
       {!state ? (
-        <div class={`ghost-choices ghost-hold-answers${answers.length === 2 ? ' two' : ''}`} role="group" aria-label={t('ghosts.hold.q')} data-hick="equal">
+        <div class={`ghost-choices ghost-hold-answers${answers.length === 2 ? ' two' : ''}`} role="group" aria-label={q} data-hick="equal">
           {answers.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
         </div>
       ) : (

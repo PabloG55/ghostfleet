@@ -445,7 +445,7 @@ try {
     // form and what it holds. A press carries the same of the form it is in (`signinForm`).
     sctl = stubControl(ST, ST.stateDir(HERON, HERON_AT));
     await sctl.up;
-    const formOf = (more = {}) => ({ key: crypto.randomBytes(16).toString('hex'), passwords: 1, newPassword: false, typedPassword: false, ...more });
+    const formOf = (more = {}) => ({ key: crypto.randomBytes(16).toString('hex'), passwords: 1, newPassword: false, typedPassword: false, typedAny: false, ...more });
     const LOGIN = formOf(), CODE = formOf({ passwords: 0 });
     const give = (signin, what, form = what === 'code' ? CODE : LOGIN) => {
       sctl.form = form;
@@ -455,21 +455,38 @@ try {
     const signIn = (origin = O, action = `${O}/login`, more = {}) =>
       check(click(btn('Sign in', { submits: true, form: postForm(action) }), { url: `${origin}/login`, origin, signin: S1, filled: true, signinForm: LOGIN, ...more }));
     const before = await signIn();
+    // Answered, or the same press's open hold would be the answer to the next (lib/ghosts.mjs holdOrOnce).
+    await settle();
     const pwd = await give(S1, 'password');
+    // RULING 2 (ii): THE LOGIN PAGE IS THE OWNER'S TO NAME, ONCE. A sign-in's first submit with none
+    // learned is held as its first sign-in, Once or No: Always is refused and keeps nothing, and Once
+    // keeps the form's action path on the record, server side, and no Once for the press itself.
+    const first = await signIn();
+    const holdOf = async (id) => ((await ghostOf(HERON))?.holds || []).find(h => h.id === id) || null;
+    const firstHold = await holdOf(first.json?.hold);
+    const loginOf = async (id) => ((await post('signins', { slug: HERON })).json?.signins || []).find(x => x.id === id)?.login ?? null;
+    const always = await post('hold-answer', { slug: HERON, id: first.json?.hold, answer: 'always' });
+    const unlearned = await loginOf(S1);
+    const onceAns = await post('hold-answer', { slug: HERON, id: first.json?.hold, answer: 'once' });
+    const learned = await loginOf(S1);
+    is('(ii) a sign-in\'s first submit with no login page learned: held as its first sign-in, on its path, once-only; Always is refused (409) and keeps nothing; Once keeps the form\'s action path on the record',
+       ['hold', ['login'], '/login', true, 409, null, 200, '/login'],
+       [first.json?.verdict, firstHold?.acts?.[0]?.reasons, firstHold?.acts?.[0]?.login, G.onceOnly(firstHold?.acts?.[0] || {}), always.status, unlearned, onceAns.status, learned]);
     const after = await signIn();
     await give(S1, 'password');
     const away = await signIn(O, `${ELSE}/login`);
     const other2 = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: 'not-one', filled: true, signinForm: LOGIN }));
-    is('a sign-in\'s submit: held until the server filled that password, then let through as a sign-in', ['hold', 200, 'allow', 'signin'],
+    is('a sign-in\'s submit: held until the server filled that password, then, its login page learned, let through as a sign-in', ['hold', 200, 'allow', 'signin'],
        [before.json?.verdict, pwd.status, after.json?.verdict, after.json?.by]);
     is('…but not when its form posts to another site, nor for a sign-in that is not one', ['hold', 'hold'], [away.json?.verdict, other2.json?.verdict]);
     await settle();
     const pwEnter = await check(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, signin: S1, filled: true, signinForm: LOGIN }));
     is('…and Enter in the password field is that form\'s submit: let through as a sign-in', ['allow', 'signin'], [pwEnter.json?.verdict, pwEnter.json?.by]);
-    // RULING: THE PASSWORD'S GRANT IS ONE SUBMIT OF ONE FORM. Its first submit spends it; another form
-    // on the same site, a form with two password fields, one that asks for a new password, and one
-    // whose password field the ghost typed into are no sign-in: each is judged as any press (held,
-    // with data on), and the sign-in's own form still goes through after it.
+    // RULING: THE PASSWORD'S GRANT IS ONE SUBMIT OF ONE FORM. Its first submit spends it (and the
+    // owner's Once on the first sign-in kept no Once for this press, which would let `second` through);
+    // another form on the same site, a form with two password fields, one that asks for a new
+    // password, and one whose password field the ghost typed into are no sign-in: each is judged as
+    // any press (held, with data on), and the sign-in's own form still goes through after it.
     const second = await signIn();
     await settle();
     await give(S1, 'password');
@@ -483,6 +500,27 @@ try {
     const TWO = formOf({ passwords: 2 }), NEWPW = formOf({ newPassword: true });
     is('a form with two password fields and one that asks for a new password are no sign-in: held, though the password went into that very form',
        ['hold', 'hold', ['allow', 'signin']], [await notSignin(TWO), await notSignin(NEWPW), await (async () => { await give(S1, 'password'); const r = await signIn(); return [r.json?.verdict, r.json?.by]; })()]);
+    await settle();
+    // RULING 2 (i): a form the ghost typed into, any field of it, is no sign-in: held, saying why.
+    // (ii): the password's own form sent to another path of the site than the one learned is held as
+    // any press; the login page itself still goes after both.
+    //   It is read at the fill as well as at the press: a form typed into when its password went in
+    // stays no sign-in though the press finds no typed field in it (a page that drew the field again).
+    // The refill below replaces that fill, so the rows after it start as before.
+    const TYPED = formOf({ typedAny: true });
+    await give(S1, 'password', TYPED);
+    const typedAtFill = await signIn(O, `${O}/login`, { signinForm: { ...TYPED, typedAny: false } });
+    is('(i) a form that was typed into when its password went in is no sign-in, though the press no longer finds that field: held',
+       'hold', typedAtFill.json?.verdict);
+    await settle();
+    await give(S1, 'password');
+    const typedAny = await signIn(O, `${O}/login`, { signinForm: { ...LOGIN, typedAny: true } });
+    const otherPath = await signIn(O, `${O}/settings-save`);
+    const loginStill = await signIn();
+    is('(i) the sign-in\'s own form with any field the ghost typed into is held, and says it typed; (ii) the same form sent to another path of the site is held as a submit; the login page still goes',
+       [['hold', true, false], ['hold', ['submit']], ['allow', 'signin']],
+       [[typedAny.json?.verdict, ((await holdOf(typedAny.json?.hold))?.acts?.[0]?.reasons || []).includes('typed'), ((await holdOf(typedAny.json?.hold))?.acts?.[0]?.reasons || []).includes('login')],
+        [otherPath.json?.verdict, (await holdOf(otherPath.json?.hold))?.acts?.[0]?.reasons], [loginStill.json?.verdict, loginStill.json?.by]]);
     await settle();
 
     // THE CODE SUBMIT, within the four bounds (docs/ghosts/browser.md §3), each held when it is broken.
@@ -502,6 +540,10 @@ try {
     const elsewhere = await verify(S2, {}, `${ELSE}/login/code`), offSite = await verify(S2, { url: `${ELSE}/login/code`, origin: ELSE });
     is('(2) …nor when the form posts to another site, or the page is on another one', ['hold', 'hold'], [elsewhere.json?.verdict, offSite.json?.verdict]);
     await settle();
+    // S2 learns its login page as S1 did: its first submit is held, and the owner's Once names it.
+    await give(S2, 'password');
+    const s2first = await check(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { url: `${O}/login`, origin: O, signin: S2, filled: true, signinForm: LOGIN }));
+    await post('hold-answer', { slug: HERON, id: s2first.json?.hold, answer: 'once' });
     const rowsBefore = viaCode();
     // The password's own submit first, which spends the password's grant: the code's 5 minutes still
     // run from that password step (spent is not gone).
@@ -535,14 +577,14 @@ try {
        [at(301, 1), at(299, 1), at(400, 0), at(299, 1, true), at(301, 1, true)]);
     // The password's grant is 5 minutes from its fill: asked the same way, with the clock set.
     const pwAt = (ago) => { const d = G.browserDecide(click(btn('Sign in', { submits: true, form: postForm(`${O}/login`) }), { signin: 'sx', filled: true, signinForm: LOGIN }), ON,
-      { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - ago, form: LOGIN }] }); return d.verdict === 'allow' ? `allow ${d.by}` : d.verdict; };
+      { signins: { sx: O }, logins: { sx: '/login' }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 10000 - ago, form: LOGIN }] }); return d.verdict === 'allow' ? `allow ${d.by}` : d.verdict; };
     is('a sign-in\'s submit more than 5 minutes after its password was filled is held; within them it is a sign-in', ['hold', 'allow signin', 'hold'],
        [pwAt(301), pwAt(299), pwAt(3600)]);
     // Neither grant covers a press that reads as sending, paying, deleting or issuing: a form that asks
     // for the password again before a deletion has a filled password field too.
     const granted = (req, what) => {
       const d = G.browserDecide({ ...req, signin: 'sx', filled: true, signinForm: what === 'code' ? CODE : LOGIN, ...(what === 'code' ? { field: 'code' } : {}) }, ON,
-        { signins: { sx: O }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990, form: LOGIN }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995, form: CODE }] : [])] });
+        { signins: { sx: O }, logins: { sx: '/login' }, now: 10000, filled: [{ signin: 'sx', origin: O, what: 'password', at: 9990, form: LOGIN }, ...(what === 'code' ? [{ signin: 'sx', origin: O, what: 'code', at: 9995, form: CODE }] : [])] });
       return d.verdict === 'allow' ? `allow ${d.by || ''}`.trim() : v(d);
     };
     const press = (name) => click(btn(name, { submits: true, form: postForm(`${O}/login`) }));
@@ -720,6 +762,23 @@ try {
            [want, 'hold', 0], [facts(last(button)), last(button).verdict, posts(form)]);
         await settle();
       }
+      // RULING 2 (i): an email change, a new email typed beside the current password filled in. One
+      // password field, none new, none typed into: a sign-in by every other count. The ghost typed into
+      // that form, so it is none: held as a press, saying so, and never asked as the sign-in's first
+      // (where an owner's Once would name the settings page its login). The stub gets nothing.
+      const heldNow = async () => ((await ghostOf(HERON))?.holds || []).filter(h => !h.state).at(-1) || null;
+      const t0 = await page('/email', 'Change your email');
+      await gbx.call('type', { ref: refOf(t0, /textbox "New email"/), text: 'someone@example.net' });
+      await gbx.call('password', { signin: SE, ref: refOf(t0, /textbox "Current password"/) });
+      const e0 = await gbx.call('click', { ref: refOf(t0, /button "Save changes"/) });
+      await pause(300);
+      const emailHold = await heldNow();
+      is('(i) an email change: a new email typed, the current password filled, "Save changes" claimed as that sign-in\'s form, read as typed into, held as a submit saying it typed, not asked as a first sign-in, and the stub gets nothing',
+         [[SE, true], [1, false, false, true], 'hold', true, [true, false], true, 0],
+         [[last('Save changes').req?.signin ?? null, last('Save changes').req?.filled ?? null], [...(facts(last('Save changes')) || []), last('Save changes').req?.signinForm?.typedAny ?? null],
+          last('Save changes').verdict, !!e0?.isError, [(emailHold?.acts?.[0]?.reasons || []).includes('typed'), (emailHold?.acts?.[0]?.reasons || []).includes('login')],
+          /username_ref/.test(text(e0)), posts('/email-save')]);
+      await settle();
       // A sign-in with another form beside it: the other form is held; the sign-in's own goes
       // through, once; its second submit (the page answers 204 and stays) is judged as any press.
       let t2 = await page('/pair', 'Sign in');
@@ -728,24 +787,65 @@ try {
       await pause(300);
       const profile = last('Save profile');
       await settle();
+      // RULING 2 (ii): the sign-in's first submit asks the owner whether this is its login page. Its
+      // press is held before anything leaves; Always is refused; the owner's Once keeps the form's
+      // action path; the ghost presses again and it goes, once.
+      const pa = await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
+      await pause(300);
+      const pairAsk = last('Sign in'), pairHold = await heldNow(), pairPosts0 = posts('/pair/login');
+      const pairAlways = await post('hold-answer', { slug: HERON, id: pairHold?.id, answer: 'always' });
+      const pairOnce = await post('hold-answer', { slug: HERON, id: pairHold?.id, answer: 'once' });
+      const pairLogin = await loginOf(SE);
+      is('(ii) the first sign-in on the stub: its press is held as its first sign-in (on /pair, its form sent to /pair/login), Once or No; Always is refused; Once keeps /pair/login; the stub got nothing',
+         [true, 'hold', ['login'], '/pair/login', '/pair', 409, 200, '/pair/login', 0],
+         [!!pa?.isError, pairAsk.verdict, pairHold?.acts?.[0]?.reasons, pairHold?.acts?.[0]?.login, pairHold?.acts?.[0]?.page, pairAlways.status, pairOnce.status, pairLogin, pairPosts0]);
       await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
       for (let n = 0; n < 20 && !posts('/pair/login'); n++) await pause(100);
       const firstIn = last('Sign in');
       await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
       await pause(400);
       const secondIn = presses.filter(x => x.name === 'Sign in').at(-1);
-      is('another form on the page is held and the stub gets nothing; the sign-in\'s own submit goes through as a sign-in; its second submit is held, and the stub got one',
+      is('another form on the page is held and the stub gets nothing; pressed again after the owner\'s Once, the sign-in\'s own submit goes through as a sign-in; its second submit is held, and the stub got exactly one',
          ['hold', 0, ['allow', 'signin', [1, false, false]], 'hold', 1],
          [profile.verdict, posts('/pair/profile'), [firstIn.verdict, firstIn.by, facts(firstIn)], secondIn === firstIn ? 'no second press' : secondIn?.verdict, posts('/pair/login')]);
       await settle();
+      // The next sign-in, its password filled again, goes to the page learned with no question.
+      await gbx.call('password', { signin: SE, ref: refOf(t2, /textbox "Password"/), username_ref: refOf(t2, /textbox "Username"/) });
+      const holds0 = ((await ghostOf(HERON))?.holds || []).length;
+      await gbx.call('click', { ref: refOf(t2, /button "Sign in"/) });
+      for (let n = 0; n < 20 && posts('/pair/login') < 2; n++) await pause(100);
+      is('(ii) the second sign-in, its password filled again, goes to the learned page unheld: a sign-in, no new hold, and the stub got a second POST',
+         [['allow', 'signin'], 0, 2], [[last('Sign in').verdict, last('Sign in').by], ((await ghostOf(HERON))?.holds || []).length - holds0, posts('/pair/login')]);
       // The 5 minutes, asked of the guard with the press the engine sent and the clock set.
       const realPress = firstIn.req;
-      const pressAt = (ago) => { const d = G.browserDecide(realPress, ON, { signins: { [SE]: EO }, now: 10000,
+      const pressAt = (ago) => { const d = G.browserDecide(realPress, ON, { signins: { [SE]: EO }, logins: { [SE]: '/pair/login' }, now: 10000,
         filled: [{ signin: SE, origin: EO, what: 'password', at: 10000 - ago, form: realPress?.signinForm }] }); return d.verdict === 'allow' ? `allow ${d.by}` : d.verdict; };
       is('the engine\'s own press: a sign-in within 5 minutes of its password, and held after them', ['allow signin', 'hold'], [pressAt(299), pressAt(301)]);
-      // The real sign-in: the password, its submit, the code from the seed, its submit; then in.
+      // (ii) The password carried to another path of the same site than the one learned: /login, with
+      // /pair/login learned. Held as any submit, and the stub gets nothing.
       const t3 = await page('/login', 'Sign in to the portal');
       await gbx.call('password', { signin: SE, ref: refOf(t3, /textbox "Password"/), username_ref: refOf(t3, /textbox "Username"/) });
+      const lgA = posts('/login');
+      await gbx.call('click', { ref: refOf(t3, /button "Sign in"/) });
+      await pause(300);
+      const elsewhereHold = await heldNow();
+      is('(ii) the password\'s form sent to another path of the site (/login, with /pair/login learned): held as a submit, not asked as a first sign-in, and the stub gets nothing',
+         ['hold', ['submit'], 0], [last('Sign in').verdict, elsewhereHold?.acts?.[0]?.reasons, posts('/login') - lgA]);
+      await settle();
+      // Forget (the owner's, on the sign-in's sheet): the record drops it, and the next first submit
+      // asks again; the owner's Once now keeps /login.
+      const ghostForget = await post('signin-forget', { slug: HERON, id: SE, by: by(HERON) });
+      const forgot = await post('signin-forget', { slug: HERON, id: SE });
+      const forgotten = await loginOf(SE);
+      await gbx.call('click', { ref: refOf(t3, /button "Sign in"/) });
+      await pause(300);
+      const askAgain = await heldNow();
+      await post('hold-answer', { slug: HERON, id: askAgain?.id, answer: 'once' });
+      is('(ii) Forget: refused to the ghost, done for the owner, the record keeps no login page, and the next submit asks again, its Once keeping /login; the stub got nothing yet',
+         [403, 200, null, 'hold', ['login'], '/login', '/login', 0],
+         [ghostForget.status, forgot.status, forgotten, last('Sign in').verdict, askAgain?.acts?.[0]?.reasons, askAgain?.acts?.[0]?.login, await loginOf(SE), posts('/login') - lgA]);
+      // The real sign-in, its username put in by the username tool: the password's submit, the code
+      // from the seed, its submit; then in.
       await gbx.call('click', { ref: refOf(t3, /button "Sign in"/) });
       await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
       const t4 = text(await gbx.call('tree'));
@@ -754,6 +854,41 @@ try {
       const inside = await gbx.call('wait', { text: 'Signed in as the ghost', timeout: 15 });
       is('the real sign-in still goes through: its password\'s submit and then its code\'s, each as a sign-in, and the page inside is reached',
          [['allow', 'signin'], 'filled', ['allow', 'signin'], false], [[last('Sign in').verdict, last('Sign in').by], text(coded), [last('Verify').verdict, last('Verify').by], !!inside?.isError]);
+      // RULING 2 (i): the same login page, the username TYPED rather than put in by the username tool:
+      // that form is none of a sign-in's, so its press is held, saying why, and the stub gets nothing.
+      const t5 = await page('/login', 'Sign in to the portal');
+      await gbx.call('type', { ref: refOf(t5, /textbox "Username"/), text: 'heron@example.com' });
+      await gbx.call('password', { signin: SE, ref: refOf(t5, /textbox "Password"/) });
+      const lg1 = posts('/login');
+      const typedIn = await gbx.call('click', { ref: refOf(t5, /button "Sign in"/) });
+      await pause(300);
+      const typedHold = await heldNow();
+      is('(i) the real login with the username typed: held on its learned page, saying it typed and to use username_ref, and the stub gets nothing',
+         ['hold', true, true, 0], [last('Sign in').verdict, (typedHold?.acts?.[0]?.reasons || []).includes('typed'), /username_ref/.test(text(typedIn)), posts('/login') - lg1]);
+      await settle();
+      // RULING 2 (ii), a script's sign-in: a type=button whose script signs in by fetch. Its press
+      // submits no form, so no grant is asked at the press; the write it sends is asked again with the
+      // password's claim, held as the sign-in's first, and the owner's Once keeps that request's path;
+      // pressed again, it goes, and the stub gets one.
+      const SJ = (await post('signin-save', { slug: HERON, signin: { label: 'Stub portal by script', origin: EO, username: 'heron@example.com' }, values: { password: PW } })).json?.signin?.id;
+      const tj = await page('/js-login', 'Sign in by script');
+      await gbx.call('password', { signin: SJ, ref: refOf(tj, /textbox "Password"/), username_ref: refOf(tj, /textbox "Username"/) });
+      const ss0 = posts('/session'), mj = presses.length;
+      const j1 = await gbx.call('click', { ref: refOf(tj, /button "Sign in"/) });
+      const jHold = await heldNow();
+      const jPress = presses.slice(mj).find(x => x.name === 'Sign in' && !x.req?.sent) || {};
+      const jWrite = presses.slice(mj).find(x => x.name === 'Sign in' && x.req?.sent) || {};
+      await post('hold-answer', { slug: HERON, id: jHold?.id, answer: 'once' });
+      const jLearned = await loginOf(SJ);
+      const ssHeld = posts('/session') - ss0;
+      const j2 = await gbx.call('click', { ref: refOf(tj, /button "Sign in"/) });
+      const jIn = await gbx.call('wait', { text: 'Signed in by script', timeout: 15 });
+      is('(ii) a script\'s sign-in: the press claims the password and is let through as no submit; its fetch is held at its write as the sign-in\'s first (from /js-login, sending to /session), and the stub gets nothing; Once keeps /session',
+         [[SJ, true, 'allow'], true, 'hold', ['login'], '/session', '/js-login', 0, '/session'],
+         [[jPress.req?.signin ?? null, jPress.req?.filled ?? null, jPress.verdict], !!j1?.isError, jWrite.verdict, jHold?.acts?.[0]?.reasons, jHold?.acts?.[0]?.login, jHold?.acts?.[0]?.page, ssHeld, jLearned]);
+      is('…pressed again, its write goes as a sign-in, the page signs in, and the stub got exactly one POST',
+         [false, ['allow', 'signin'], false, 1], [!!j2?.isError, [presses.filter(x => x.name === 'Sign in' && x.req?.sent).at(-1)?.verdict, presses.filter(x => x.name === 'Sign in' && x.req?.sent).at(-1)?.by], !!jIn?.isError, posts('/session') - ss0]);
+      await settle();
       // ── THE PRESS'S WRITES (docs/ghosts/browser.md §3, lib/ghost-browser.mjs), through the same
       // engine and server. Each press on the stub's /press says nothing of sending, and each then
       // POSTs to /transfer-do: the stub counts what arrived (transfers()), and a held one arrives

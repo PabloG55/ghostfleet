@@ -307,7 +307,26 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           <label>Password <input type="password" name="password" autocomplete="current-password"></label><button>Sign in</button></form>
         <form method="post" action="/pair/profile"><label>Display name <input name="name"></label><button>Save profile</button></form>`));
     if (u.pathname === '/pair/login' && req.method === 'POST') return body().then(() => { res.writeHead(204); res.end(); });
-    if (['/settings-save', '/two', '/newpw', '/pair/profile'].includes(u.pathname) && req.method === 'POST') {
+    // An email change: a new email typed beside the current password, one password field, no new
+    // password: a sign-in by every count but what was typed into it.
+    if (u.pathname === '/email' && req.method === 'GET') return send(200, page('Email', `<h1>Change your email</h1>
+        <form method="post" action="/email-save"><label>New email <input name="email"></label>
+          <label>Current password <input type="password" name="current" autocomplete="current-password"></label><button>Save changes</button></form>`));
+    // A sign-in whose button is type=button and signs in by fetch: its form is never submitted, and
+    // the write the press sends is what carries the password. A POST form, which a password is
+    // filled into; a GET one is refused the fill. Not under /api/, which on a loopback port is
+    // refused as the fleet's own (lib/ghost-browser.mjs).
+    if (u.pathname === '/js-login' && req.method === 'GET') return send(200, page('Sign in', `<h1>Sign in by script</h1>
+        <form method="post" action="/js-login" onsubmit="return false"><label>Username <input id="u" name="username" autocomplete="username"></label>
+          <label>Password <input id="p" type="password" name="password" autocomplete="current-password"></label>
+          <button type="button" id="go">Sign in</button></form><p id="said"></p>
+        <script>document.getElementById('go').onclick = () => fetch('/session', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ username: document.getElementById('u').value, password: document.getElementById('p').value }) })
+          .then(r => { document.getElementById('said').textContent = r.ok ? 'Signed in by script' : 'That did not work'; }).catch(() => {});</script>`));
+    if (u.pathname === '/session' && req.method === 'POST') {
+      return body().then((f) => { const ok = f.get('username') === username && f.get('password') === password; if (!ok) failed++; res.writeHead(ok ? 200 : 401); res.end(); });
+    }
+    if (['/settings-save', '/email-save', '/two', '/newpw', '/pair/profile'].includes(u.pathname) && req.method === 'POST') {
       return body().then(() => send(200, page('Done', '<h1>Done</h1>')));
     }
     // A code field marked by its autocomplete alone: its label, name and id are not words for a code.

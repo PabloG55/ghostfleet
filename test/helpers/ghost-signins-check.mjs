@@ -529,6 +529,42 @@ try {
   is('...and neither the named command nor the configured one ran', [false, 0], [fs.existsSync(MARK), standinLog().length]);
   fs.writeFileSync(FILE, kept);
 
+  // RULING 2 (ii): A SIGN-IN'S LOGIN PAGE, named by the owner's Once on its first submit (lib/ghost-
+  // signins.mjs learnLogin, driven through the hold in ghost-browser-guard-check.mjs), stood in for
+  // here by the line the server writes. An edit keeps it while the site stays and never sets it; a
+  // new site forgets it; Forget is the owner's alone; one that is not a path makes the record none.
+  const viewOf = async (id) => ((await post('signins', { slug: HERON })).json?.signins || []).find(x => x.id === id) || null;
+  const plant = (login) => { const j = JSON.parse(read(FILE)); j[HERON].signins.find(x => x.id === S1).login = login; fs.writeFileSync(FILE, JSON.stringify(j)); };
+  plant('/login');
+  const v1 = await viewOf(S1);
+  const edit = (more) => post('signin-save', { slug: HERON, signin: { id: S1, label: v1.label, origin: v1.origin, username: v1.username, password: v1.password, otp: v1.otp, ...more } });
+  const kept1 = await edit({ login: '/settings-save' });
+  const login1 = (await viewOf(S1))?.login ?? null;
+  const moved = await edit({ origin: 'https://portal.example.com:8443' });
+  const login2 = (await viewOf(S1))?.login ?? null;
+  // With none learned, nothing else would overwrite a page the save was given: this edit is what
+  // shows the body's is never taken.
+  const back = await edit({ login: '/settings-save' });
+  is('(ii) the record shows its login page; an edit on the same site keeps it and never takes one from the save; a new site forgets it, and coming back does not restore it, nor take the page an edit names',
+     ['/login', 200, '/login', 200, null, 200, null], [v1?.login ?? null, kept1.status, login1, moved.status, login2, back.status, (await viewOf(S1))?.login ?? null]);
+  plant('/login');
+  const forgetGhost = await post('signin-forget', { slug: HERON, id: S1, by: by(HERON) });
+  const stillThere = (await viewOf(S1))?.login ?? null;
+  const forgetOwner = await post('signin-forget', { slug: HERON, id: S1 });
+  const forgetNone = await post('signin-forget', { slug: HERON, id: 'ffffffff' });
+  is('(ii) signin-forget: refused to the ghost (the page stays), done for the owner (it goes), and a 404 for a sign-in that is not one',
+     [403, '/login', 200, null, 404], [forgetGhost.status, stillThere, forgetOwner.status, (await viewOf(S1))?.login ?? null, forgetNone.status]);
+  plant('/login?next=/settings');
+  await refused('(ii) a record whose login page is not a bare path (a query in it) is none: refused at the fill', 409,
+    await fill({ signin: S1, what: 'password', origin: 'https://portal.example.com' }));
+  fs.writeFileSync(FILE, kept);
+  const SF = path.join(GH, G.SIGNINS_FILE);
+  is('(ii) a ghost cannot name its own login page: an edit of the sign-ins file by sed, by a script, and by Write is refused',
+     ['deny', 'deny', 'deny'],
+     [G.decide('Bash', { command: `sed -i '' 's#"login":"/login"#"login":"/settings-save"#' ${SF}` }, off, gctx, { computer: true }).verdict,
+      G.decide('Bash', { command: `node -e "const f='${SF}';const j=require(f);j.x.signins[0].login='/a';require('fs').writeFileSync(f,JSON.stringify(j))"` }, off, gctx, { computer: true }).verdict,
+      G.decide('Edit', { file_path: SF, old_string: '"login":"/login"', new_string: '"login":"/settings-save"' }, {}, gctx).verdict]);
+
   // THE MARKER IS READ: the same program, named by the OWNER in a folder only they can change,
   // does run, so every "it never ran" above is a marker that would have been there.
   await post('source-save', { id: '1password', command: path.join(EVIL, 'op') });

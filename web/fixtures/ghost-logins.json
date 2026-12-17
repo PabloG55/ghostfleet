@@ -1,7 +1,7 @@
 {
   "signins": {
     "steady-heron": [
-      { "id": "3a7f19c2", "label": "Customer portal", "origin": "https://portal.example.com", "username": "ops@acme.example",
+      { "id": "3a7f19c2", "label": "Customer portal", "origin": "https://portal.example.com", "username": "ops@acme.example", "login": "/login",
         "password": { "source": "ghostfleet", "item": "SIGNIN_3A7F19C2_PASSWORD", "set": true },
         "otp": { "method": "totp", "seed": { "source": "ghostfleet", "item": "SIGNIN_3A7F19C2_SEED", "set": true } } },
       { "id": "b41d0e88", "label": "Billing", "origin": "https://billing-svc.example.com", "username": "billing@acme.example",

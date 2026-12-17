@@ -393,6 +393,25 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
   const [bad, setBad] = useState(null);      // { field, text }
   const [why, setWhy] = useState('');
   const [sheet, setSheet] = useState(null);  // 'advanced' | 'sms' | 'remove' | { source }
+  // THE LOGIN PAGE the owner named at its first sign-in (lib/ghost-signins.mjs learnLogin): one line
+  // under the site, while the site is the one it was learned on (a new site forgets it on save), and
+  // Forget, after which its next first sign-in asks again. A question more is all Forget costs, so it
+  // asks nothing first.
+  const [login, setLogin] = useState(rec?.login || null);
+  const [forgetting, setForgetting] = useState(false);
+  const forget = async () => {
+    if (forgetting) return;
+    setForgetting(true);
+    try {
+      const r = await fleet.ghostVerb('signin-forget', { slug: g.slug, id: rec.id });
+      setLogin(null);
+      toast(t('ghosts.signin.forgotten'), 'good');
+      // The list holds the record this sheet opens from: given back as a save gives it, so it reloads.
+      onSaved(r?.signin || { ...rec, login: null });
+    }
+    catch (x) { toast(said(x), 'bad'); }
+    finally { setForgetting(false); }
+  };
   const pwBox = useRef(null), seedBox = useRef(null), imapBox = useRef(null);
   const touched = () => { setDirty(true); setWhy(''); };
   const site = siteState(origin);
@@ -500,6 +519,12 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
                    onInput={(e) => { setOrigin(e.currentTarget.value); if (bad?.field === 'site') setBad(null); touched(); }}
                    onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v && !/:\/\//.test(v) && bareHost(v)) setOrigin(`https://${v}`); }} />,
             <FieldLine id="gs-site-line" show={siteLine} hint={t('ghosts.signin.siteHint')} bad={t('ghosts.signin.siteBad')} />)}
+          {rec && login && originOf(origin) === rec.origin ? (
+            <div class="ghost-signin-login">
+              <span class="grow">{t('ghosts.signin.loginAt', { page: `${hostOf(rec.origin)}${login}` })}</span>
+              <Btn onClick={forget} disabled={busy || forgetting} aria-busy={forgetting ? 'true' : undefined} aria-label={t('ghosts.signin.forgetLabel')}>{t('ghosts.signin.forget')}</Btn>
+            </div>
+          ) : null}
           {field('label', t('ghosts.signin.label'),
             <input id="gs-label" value={label} maxLength={80} placeholder={t('ghosts.signin.labelPh')} autoComplete="off" aria-invalid={invalid('label')} disabled={busy}
                    onInput={(e) => { setLabel(e.currentTarget.value); touched(); }} />)}

@@ -1296,7 +1296,7 @@ export async function ghostVerb(verb, body, assertion = null) {
 // turn the ref they fill to `set: true`, and are dropped. The call log (record) gets the verb and
 // the slug or id, as autoPost writes it, never the body. A minted text key is in sms-token's
 // answer and nowhere in this state, which keeps its id alone.
-const LOGIN_VERBS = new Set(['browser', 'browser-show', 'browser-hide', 'signins', 'signin-save', 'signin-remove',
+const LOGIN_VERBS = new Set(['browser', 'browser-show', 'browser-hide', 'signins', 'signin-save', 'signin-remove', 'signin-forget',
   'sources', 'source-save', 'sms', 'sms-token', 'sms-token-revoke', 'sms-mac']);
 const logins = (() => {
   let base = null;
@@ -1370,6 +1370,8 @@ const logins = (() => {
         otp: o.method === 'totp' ? { method: 'totp', seed: refOf(o.seed, made.seed) }
           : o.method === 'email' ? { ...o, imap: { ...o.imap, port: Number(o.imap.port) || 993, password: refOf(o.imap.password, made.imap) } }
           : { ...o } };
+      // Its login page stays while its site does, as on the server; a save never sets one.
+      if (at >= 0 && list[at].login && list[at].origin === origin) rec.login = list[at].login;
       if (at < 0) list.push(rec); else list[at] = rec;
       return { ok: true, signin: rec, text: `sign-in "${rec.label}" saved` };
     }
@@ -1379,6 +1381,12 @@ const logins = (() => {
       b.signins[body.slug] = list.filter(x => x.id !== body.id);
       for (const p of ['PASSWORD', 'SEED', 'IMAP']) stored.delete(`SIGNIN_${String(body.id).toUpperCase()}_${p}`);
       return { ok: true, text: 'sign-in removed' };
+    }
+    if (v === 'signin-forget') {
+      const x = (b.signins[body.slug] || []).find(r => r.id === body.id);
+      if (!x) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      delete x.login;
+      return { ok: true, text: `sign-in "${x.label}" will ask again which page is its login` };
     }
     if (v === 'sources') return { ok: true, sources: sourcesOf(b) };
     if (v === 'source-save') {
