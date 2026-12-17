@@ -1774,21 +1774,48 @@ export function settleQuestions(ledger, text, { at, choiceTurn }) {
 // `fleet-ledger answer <id> "<words>"`. A question is answered (done, the person's); a request
 // held waiting on them is the agent's move again, with their words as a reply. Either way the
 // session is told in a message of its own (the caller sends it), and this is the ledger's half.
+//   ANSWERED ALREADY IS ANSWERED, not a failure. The phone tells the session first and marks the
+// item after, and the telling is the owner's own words, which settle the question as they land
+// (settleQuestions reads `Re your ledger item <id>`): by the time the mark arrives the item is
+// done, and reading that as "not waiting on the person" put a red "could not mark it answered"
+// under an answer that had worked. `already` says so, so a caller that would also tell the session
+// (/ledger answer, fleet-ledger answer) tells it nothing a second time.
+//   `words` is the answer as it is said to the session: an option alone ("b", or --option b with
+// no words) is said as the option's line, "b) hold it for the next release", the line the phone's
+// option button sends, so the record and the message are the same words.
 export function answerItem(ledger, id, text, { nowMs, option = '' }) {
   const it = ledger.items.find(i => i.id === String(id ?? '').trim())
   if (!it) return { ledger: null, said: `ledger: no item ${id}` }
+  if (it.source === QUESTION && it.state === 'done' && it.closedBy === 'person' && it.answer) {
+    return { ledger, item: it, already: true, words: it.answer.text, said: `ledger: ${it.id} was already answered: ${excerpt(it.answer.text, 80)}` }
+  }
   // A request held on the person is the agent's, but answering it by hand still hands it back.
   if (!forYou(it) && !(it.state === 'waiting' && owes(it))) return { ledger: null, said: `ledger: item ${it.id} is not waiting on the person (${it.state})` }
-  const words = oneLine(text)
+  const given = String(option || '').trim().toLowerCase()
+  if (given && it.options && !optionText(it, given)) return { ledger: null, said: `ledger: ${it.id} has no option "${given}" (${it.options.map(o => o.key).join(', ')})` }
+  const typed = oneLine(text)
+  // A bare key typed as the answer ("b", "(b)", "b)") is that option, as a reply in the chat is;
+  // one the item does not have is a slip of the key, never the words "z" recorded as a decision.
+  const key = given || (it.options && typed ? optionPicked(it, typed) : '')
+  const lone = /^\(?([a-z0-9])\)?[.):]?$/i.exec(typed)
+  if (!key && lone && it.options) return { ledger: null, said: `ledger: ${it.id} has no option "${lone[1].toLowerCase()}" (${it.options.map(o => o.key).join(', ')})` }
+  const bare = key && typed.replace(/[().:\s]/g, '').toLowerCase() === key
+  const words = key && optionText(it, key) && (!typed || bare) ? `${key}) ${optionText(it, key)}` : typed
   if (!words) return { ledger: null, said: `ledger: ${it.id} not answered: the answer is empty` }
-  const key = String(option || '').trim().toLowerCase()
   const o = key ? optionText(it, key) : ''
   const next = it.source === QUESTION
     ? answered(it, { text: excerpt(o && !words.includes(o) ? `${words} (${o})` : words, 200), ...(o ? { option: key } : {}) }, nowMs)
     : { ...reopened(it), woke: nowMs, replies: [...(it.replies || []), { at: nowMs, text: excerpt(words, 200), source: 'user', asked: excerpt(it.text, 400) }].slice(-3) }
   const out = { ...ledger, items: ledger.items.map(i => (i === it ? next : i)) }
-  return { ledger: it.source === QUESTION ? wakeAwaiting(out, [it.id], o && !words.includes(o) ? `${words} (${o})` : words, nowMs) : out, said: `ledger: ${it.id} answered` }
+  return { ledger: it.source === QUESTION ? wakeAwaiting(out, [it.id], o && !words.includes(o) ? `${words} (${o})` : words, nowMs) : out, item: it, words, said: `ledger: ${it.id} answered` }
 }
+
+// What the session is told when the person answers one of its items outside the chat: the
+// phone's reply box and option buttons (web/ui/queue.jsx replyText is this shape, and must stay
+// it), /ledger answer in the pane and fleet-ledger answer. replyOf reads it back on arrival, so
+// the answer is bound to the item by its id and never read as "1 a" against whatever the latest
+// numbered list was.
+export const replyFor = (item, words) => `Re your ledger item ${item.id}: "${oneLine(item.text)}"\n\n${String(words || '').trim()}`
 
 // What the person sees as theirs, one row per for-you item, oldest first and a turn's questions
 // in their order: the phone's list (fleet-serve /api/waiting, the team app's), the band's count
@@ -2519,6 +2546,21 @@ const ago = ms => {
 
 // The listing both the CLI and /ledger print. The plain list is what the band counts (owed);
 // an item still inside its turn is a count under it, and `all` lists it, marked.
+// A card's plain words as lines of at most `width` characters, broken between words. The pane
+// cannot tell a slash command its width, and Claude Code wraps a long line back to its own gutter,
+// so one long line came out with its first row indented under the card and every other row
+// flush left of it: the paragraph read as loose text. 64 under the card's indent and the gutter
+// fits an 80-column pane; a narrower one wraps it again, as it wraps the item line above it.
+export function paragraph(text, width) {
+  const lines = []
+  let line = ''
+  for (const word of String(text || '').split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = '' }
+    line = line ? `${line} ${word}` : word
+  }
+  return line ? [...lines, line] : lines
+}
+
 export function listing(ledger, nowMs, { all = false } = {}) {
   // A request held on the person is still the agent's (FOR YOU): listed here as waiting, with the
   // for-you items it waits on, and never among them.
@@ -2530,7 +2572,7 @@ export function listing(ledger, nowMs, { all = false } = {}) {
   // A decision card (askOwner) is the row and, under it, what is being decided in the asker's
   // plain words, then each option on its own line with the recommended one starred: the card the
   // phone draws, in the same rows. An item without them (asked in chat) is the one row it was.
-  const card = r => (r.plain ? [`       ${excerpt(r.plain.text, 600)}`, ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
+  const card = r => (r.plain ? [...paragraph(excerpt(r.plain.text, 900), 64).map(l => `       ${l}`), ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
   const waits = [
     ...(inTurn ? [`+${inTurn} in the turn answering ${inTurn === 1 ? 'it' : 'them'}, owed only if not done there (all lists them)`] : []),
     ...(yours.length ? [`for you (${yours.length}): answer by number in the chat, or ${yours.some(r => r.options) ? `${PANE_ANSWER} (it tells the session too), or ` : ''}${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
