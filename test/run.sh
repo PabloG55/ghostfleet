@@ -33374,6 +33374,10 @@ rm -rf "${CST:?}"
 # The desk is a Chrome of its own, launched with a mouse. When one Chrome had touch turned off for
 # the desk, a Linux runner, which has no pointing device, read it as (hover: none), and the four
 # hover rows went red there and nowhere else. The check says why at the top.
+# A swipe that comes down while the chat still coasts from a flick arrives uncancelable from its
+# first event, and the chat had read that as the browser's scroll and dropped a real swipe: red one
+# run in eight on a macOS runner, where the row's fixed pauses ended before the coast did. The
+# product now decides such a touch by its direction, and the row waits for the chat at rest.
 group "chat reply: a swipe or a Reply button answers one message, sent with its quote"
 CRP="$(mktemp -d "$TEST_RUNS.$$.chatreply.XXXXXX")"
 node "$ROOT/test/helpers/chat-reply-check.mjs" "$ROOT/web" > "$CRP/rows" 2> "$CRP/err"; rc=$?
@@ -33382,7 +33386,7 @@ if grep -q '^#SKIP' "$CRP/rows" 2>/dev/null; then
   skip "chat reply drawn" "no chrome to render it in"     # the format's rows below still run
 else
   cr_n="$(grep -c "$US" "$CRP/rows" || true)"
-  is "...and produced its rows (exactly what it prints: 160)" "yes" "$([ "${cr_n:-0}" -ge 160 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
 fi
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || [ "$label" = '#SKIP' ] || is "$label" "$want" "$got"

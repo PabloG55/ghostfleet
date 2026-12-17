@@ -11,7 +11,8 @@
 //      lead's, at 390 and 360 with touch and at 1280, in English and Spanish. A phone: a vertical
 //      drag over a message and a swipe from the screen's left edge start nothing; a swipe to the
 //      right drags the message and brings the reply arrow up behind it, and let go past the mark
-//      it starts the reply; with no hover there, no message shows its Reply button. A desk, in a
+//      it starts the reply; with no hover there, no message shows its Reply button; and a swipe
+//      that comes down while the chat still coasts from a flick starts all the same. A desk, in a
 //      Chrome of its own with a mouse: the Reply button shows on the hovered message and on no other,
 //      and focus plus Enter starts the reply, Esc lets it go. Then the strip over the box says
 //      whose message and its start; what is sent is exactly the format of half 1; the strip goes;
@@ -203,9 +204,25 @@ try {
   const drag = async (x, y, dx, dy, { hold = false, steps = 8 } = {}) => {
     await touch('touchStart', x, y); await sleep(30);
     for (let i = 1; i <= steps; i++) { await touch('touchMove', x + dx * i / steps, y + dy * i / steps); await sleep(16); }
-    if (!hold) { await touch('touchEnd', 0, 0); await sleep(60); }
+    if (!hold) { await touch('touchEnd', 0, 0); await settled(); }
   };
   const swipedRows = () => browser.evaluate(() => { const n = window.__swiped; window.__swiped = 0; return n; });
+  // THE CHAT AT REST, in the browser's word: three frames in a row drawn at the same scroll. A flick
+  // coasts on after the finger lifts, and goes on moving the chat after a script has set its scroll
+  // (measured: 40ms past one), so a position read while it coasts is not where the message is when
+  // the next finger comes down. A fixed pause was a guess at how long that takes, and on a slow
+  // runner the guess lost: the partial swipe landed on a chat still moving, and nothing started.
+  const settled = () => browser.evaluate(() => new Promise((done) => {
+    const box = document.querySelector('.chat'), t0 = performance.now();
+    if (!box) { done(false); return; }
+    let last = box.scrollTop, same = 0;
+    const step = () => {
+      const y = box.scrollTop; same = y === last ? same + 1 : 0; last = y;
+      if (same >= 3 || performance.now() - t0 > 4000) done(same >= 3); else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }));
+  const frames = (n) => browser.evaluate((n) => new Promise((done) => { const f = () => (--n <= 0 ? done(true) : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
   const cueOf = (k) => browser.evaluate((k) => {
     const c = document.querySelector('.chat > .reply-cue'), r = [...document.querySelectorAll('.chat > .msg')].find(x => x.dataset.k === k);
     const cr = c.getBoundingClientRect(), rr = r.getBoundingClientRect();
@@ -241,24 +258,26 @@ try {
         let row = await rowOf(keyOf(orig.text));
         is(`${tag}: the agent's first answer is drawn`, true, !!row);
         if (!row) continue;
-        await centre(row.k); await sleep(150);
+        await centre(row.k); await settled();
         row = await rowOf(keyOf(orig.text));
         if (phone) {
           await swipedRows();
           // Up and down is the chat's scroll, with a little sideways in it as a thumb has.
           const top0 = await browser.evaluate(() => document.querySelector('.chat').scrollTop);
           await drag(row.bx, row.by + 60, 7, -90);
-          await sleep(150);
           is(`${tag}: a drag up the chat over a message scrolls it, and starts no reply`, [0, null, true],
              [await swipedRows(), await strip(), (await browser.evaluate(() => document.querySelector('.chat').scrollTop)) !== top0]);
-          await centre(row.k); await sleep(150);
+          await centre(row.k); await settled();
           row = await rowOf(keyOf(orig.text));
           // From the left edge: the system's back gesture, not ours.
           await drag(12, row.by, 110, 4);
           is(`${tag}: a swipe from the screen's left edge is left to the system`, [0, null], [await swipedRows(), await strip()]);
-          // Part of the way.
+          // Part of the way, from where the message is now: read again with the chat at rest, just
+          // before the finger comes down.
+          await settled();
+          row = await rowOf(keyOf(orig.text));
           await drag(row.bx, row.by, 34, 3, { hold: true, steps: 6 });
-          await sleep(60);
+          await frames(2);
           const part = await cueOf(row.k);
           is(`${tag}: part of a swipe to the right: the message follows the finger and the arrow comes up behind it, not yet set`,
              { shown: true, armed: false, behind: true, level: true, moved: 34 }, { shown: part.shown, armed: part.armed, behind: part.behind, level: part.level, moved: part.moved });
@@ -345,6 +364,41 @@ try {
         const back = await rowOf(keyOf(orig.text));
         const lit = await browser.evaluate((k) => [...document.querySelectorAll('.chat > .msg')].find(x => x.dataset.k === k).hasAttribute('data-lit'), row.k);
         is(`${tag}: ...and pressing it takes the chat to the original${away?.seen ? '' : ', off the screen until then,'} and lights it`, [true, true], [back?.seen, lit]);
+        if (phone) {
+          // A swipe that comes down on the chat while it still coasts from a flick, as a person
+          // makes one right after scrolling. Chrome sends every event of that touch uncancelable.
+          // The finger comes down the moment the flick is let go, on the middle of a message as it
+          // will be by then: where it is at rest, less how far the coast has carried the chat when
+          // a finger lands, which the browser reports on each try (about 58px, measured, so that is
+          // the first guess). An attempt counts only if that touchstart was uncancelable and on a
+          // message, so a coast that ended first is tried again, never passed. Short of the mark:
+          // it starts no reply.
+          await browser.evaluate(() => { if (!window.__starts) { window.__starts = []; addEventListener('touchstart', (e) => window.__starts.push({ held: e.cancelable, on: !!e.target.closest?.('.msg[data-k]'), top: document.querySelector('.chat')?.scrollTop }), { capture: true, passive: true }); } });
+          let caught = false, started = false, shift = 58;
+          for (let i = 0; i < 4 && !caught; i++) {
+            await browser.evaluate(() => { const c = document.querySelector('.chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); });
+            await settled();
+            const at = await browser.evaluate((shift) => {
+              const box = document.querySelector('.chat').getBoundingClientRect();
+              const aims = [...document.querySelectorAll('.chat > .msg[data-k] .bubble')].map((b) => b.getBoundingClientRect())
+                .map((r) => ({ x: r.left + Math.min(r.width / 2, 80), y: r.top + r.height / 2 - shift, h: r.height }))
+                .filter((a) => a.y > box.top + 20 && a.y < box.bottom - 20).sort((a, b) => b.h - a.h);
+              return { x: aims[0]?.x ?? box.left + box.width / 2, y: aims[0]?.y ?? box.top + box.height / 2, fx: box.left + box.width / 2, fy: box.bottom - 40 };
+            }, shift);
+            await swipedRows();
+            await touch('touchStart', at.fx, at.fy);
+            for (let j = 1; j <= 4; j++) { await touch('touchMove', at.fx, at.fy - 15 * j); await sleep(10); }
+            await touch('touchEnd', 0, 0);
+            await touch('touchStart', at.x, at.y);
+            for (let j = 1; j <= 5; j++) { await touch('touchMove', at.x + 8 * j, at.y + 1); await sleep(16); }
+            const first = await browser.evaluate(() => window.__starts.at(-1));
+            started = (await swipedRows()) > 0;
+            await touch('touchEnd', 0, 0); await settled();
+            caught = !!first && !first.held && first.on;
+            if (first && Number.isFinite(first.top)) shift = first.top;
+          }
+          is(`${tag}: a swipe that comes down while the chat still coasts from a flick starts all the same`, [true, true], [caught, started]);
+        }
         if (!phone && lang === 'en') {
           // The owner's own reply, answered: it is quoted by its words, as "my message".
           const mine = await rowOf(keyOf(TYPE[lang]), true);

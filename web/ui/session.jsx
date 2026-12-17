@@ -523,7 +523,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       const row = e.target.closest?.('.msg[data-k]');
       if (!row || row.parentElement !== box || tch.clientX <= EDGE || !canReply.current.has(row.dataset.k)) return;
       if (e.target.closest('textarea, input, select, [contenteditable]') || sideways(e.target, row)) return;
-      rs.current = { id: tch.identifier, x: tch.clientX, y: tch.clientY, row, k: row.dataset.k, phase: 'wait', d: 0, armed: false };
+      rs.current = { id: tch.identifier, x: tch.clientX, y: tch.clientY, row, k: row.dataset.k, phase: 'wait', d: 0, armed: false, held: e.cancelable };
     };
     const move = (e) => {
       const s = rs.current;
@@ -533,9 +533,14 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       const dx = tch.clientX - s.x, dy = tch.clientY - s.y;
       if (s.phase === 'wait') {
         if (Math.abs(dx) < AXIS_PX && Math.abs(dy) < AXIS_PX) return;
-        // Across, to the right, and still ours to stop: a touch the browser is already scrolling
-        // is not cancelable, and is its own.
-        if (dx <= 0 || Math.abs(dx) < Math.abs(dy) * 1.5 || !e.cancelable) { s.phase = 'off'; return; }
+        // Across, to the right, and still ours to stop. A touch the browser has started scrolling
+        // stops being cancelable partway, and is its own. One that was never cancelable, not even
+        // its touchstart, came down on a chat still coasting from a fling. Chrome sends every
+        // event of that touch uncancelable, so being uncancelable says nothing about whose the
+        // touch is, and its direction alone decides. Refusing it dropped the swipe a person makes
+        // right after a flick, measured: all six events of a swipe right after a fling arrived
+        // uncancelable, and 40ms later, with the chat at rest, the same swipe arrived cancelable.
+        if (dx <= 0 || Math.abs(dx) < Math.abs(dy) * 1.5 || (s.held && !e.cancelable)) { s.phase = 'off'; return; }
         s.phase = 'on';
         begin(s);
       }
