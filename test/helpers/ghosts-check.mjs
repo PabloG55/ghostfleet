@@ -191,7 +191,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       ownerKey = new Authenticator({ rpId: 'localhost', origin, host: `localhost:${port}` });
       await ownerKey.enroll(base, code);
     }
-    return request(base, method, route, { headers: { ...H, 'x-fleet-assertion': JSON.stringify(await ownerKey.fresh(base, 'open')) }, body });
+    // Touched for this switch, as the screen names it (`<verb> ghost`, lib/ghosts.mjs): one touched
+    // for anything else is a 400.
+    const purpose = `${route.split('/').pop()} ghost`;
+    return request(base, method, route, { headers: { ...H, 'x-fleet-assertion': JSON.stringify(await ownerKey.fresh(base, purpose)) }, body });
   };
 
   // ── nothing chosen yet ───────────────────────────────────────────────────────────────────
@@ -1945,7 +1948,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // their own (the walk said its folder "holds the browsers' sign-ins"); and with 'cdp' out of
       // lib/ghost-guard.mjs onceOnly, the server took the port's Always ([409, 409, 200, 409]).
       const cards = [], always = [];
-      for (const [i, command] of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'curl -s http://127.0.0.1:9222/json/list', 'grep -R notes .'].entries()) {
+      for (const [i, command] of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'curl -s http://127.0.0.1:9222/json/list', 'grep -R notes .',
+                                  'curl -s -X POST https://box.example.test/api/desk-enrol'].entries()) {
         // The newest card is the last one in the chat; an older one still open would come first.
         const rows = () => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-answers').length);
         const n = (meta(SH)?.holds || []).length, r0 = await rows();
@@ -1989,7 +1993,14 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('…and a walk that follows links, in the ghost\'s own folder: for where a link could lead, not for a folder it says holds them',
          ['held', ['Read every file in a folder, and the files its links lead to'], [`A link in “${path.join(GH, SH)}” could lead to the browsers' sign-ins`],
           ['Allow once', 'Don\'t'], two], cards[3]);
-      is('…and the server refuses an Always for each of the four, as asked of it by hand', [409, 409, 409, 409], always);
+      // A route that makes a device, named on a host the guard cannot tell is fleet-serve's (on the
+      // port it knows, the call is refused as protected, before this): a passkey made there could turn
+      // on the owner's switches, so its Always is refused too (lib/ghost-guard.mjs enrolActs). Watched
+      // red with 'enrol' out of the card's ONCE_ONLY (three answers) and out of onceOnly ([..., 200]).
+      is('…and a route that makes a device: held with its own words beside the call\'s, Allow once or Don\'t',
+         ['held', ['Send a POST to box.example.test/api/desk-enrol', 'Reach the page that adds a passkey or a device to ghostfleet'],
+          ['Changes data · A new web address', 'A passkey made there could turn on what only your passkey turns on'], ['Allow once', 'Don\'t'], two], cards[4]);
+      is('…and the server refuses an Always for each of the five, as asked of it by hand', [409, 409, 409, 409, 409], always);
     }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
@@ -2058,6 +2069,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // computer with nowhere to turn it on. A virtual authenticator answers navigator.credentials,
       // as this computer's fingerprint or password would; the page's own web/passkey.js enrols it.
       // The sheet's gate and states have their own group (test/helpers/desk-enrol-check.mjs).
+      // ON AN INSTALL WITH NO PASSKEY, which is the only place this sheet makes one (fleet-serve
+      // windowGate): the owner's key the rows above enrolled is revoked first, as the terminal revokes
+      // it. With one set up, the sheet says where to turn it on instead (desk-enrol-check has that).
+      if (ownerKey) execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'revoke', 'mac'], { env, stdio: 'ignore' });
+      const liveKeys = (JSON.parse(fs.readFileSync(env.GHOSTFLEET_SERVE_CONFIG)).clients || []).filter(x => !x.revoked && (x.creds || []).length).length;
+      is('...on an install with no passkey left (the owner\'s, revoked at the terminal)', 0, liveKeys);
       await browser.call('WebAuthn.enable', { enableUI: false });
       await browser.call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
         hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });

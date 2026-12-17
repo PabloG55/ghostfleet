@@ -918,12 +918,29 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .passkey-said > p { grid-area: 1 / 1; margin: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; max-width: 60ch; }
 .passkey-said .px-ico { flex: none; margin-top: .15em; }
 .passkey-room { visibility: hidden; }
+/* Nothing to say (a notice not yet answered, a passkey sheet that ends elsewhere): the live line stays
+   mounted, out of the flow, so it takes no room and no gap. */
+.passkey-said.quiet { position: absolute; }
 .passkey-now[data-state="getting"] .px-ico, .passkey-now[data-state="waiting"] .px-ico { color: var(--cyan); }
 .passkey-now[data-state="done"] .px-ico { color: var(--green); }
 .passkey-now.err .px-ico { color: var(--red); }
+/* A new passkey, told to the other devices (enrol-notice.jsx): the passkey sheet's column, its facts
+ * as label and value in two columns that line up, a long device name broken anywhere rather than
+ * pushing the sheet wide, and its two answers side by side at one width, neither of them primary. */
+.modal-body.enrol-notice { display: flex; flex-direction: column; gap: 14px; }
+.enrol-notice > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.notice-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.notice-facts > div { display: contents; }
+.notice-facts dt { color: var(--dim); }
+.notice-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.notice-name { font-weight: 600; }
+.enrol-notice footer.notice-answers > .btn { flex: 1 1 0; justify-content: center; }
+
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* ...and in Connect a phone, when the code has to come from elsewhere: as wide as the words above it. */
+.pair-body .pair-cmd, .pair-join .pair-cmd { align-self: stretch; text-align: left; margin: 0; }
 /* A SHEET (Modal `sheet`): the dialog docked to the bottom edge at a phone's width, where the
  * thumb is, full width, over the home indicator's inset. At a desk it stays the centred dialog. */
 @media (max-width: 900px) {

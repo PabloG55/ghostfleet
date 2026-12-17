@@ -49,6 +49,9 @@ function Code({ way, part, first, ready, swap, onClose }) {
   const status = relay ? part.relay.status : part.status;
   const [got, setGot] = useState(null);          // the server's answer, with `until` in this clock
   const [err, setErr] = useState('');
+  // A passkey is set up here and this browser holds none (fleet-serve windowGate `enrolled`): the
+  // code cannot come from here, and the sheet says where it can, with the terminal's command.
+  const [enrolled, setEnrolled] = useState(null);
   const [ended, setEnded] = useState('');        // '' | 'expired' | 'used' | 'replaced'
   // The phone has scanned the code and is making its passkey. The window is spent but not yet
   // used, and the countdown running out under it must not call it expired.
@@ -62,14 +65,15 @@ function Code({ way, part, first, ready, swap, onClose }) {
     busy.current = true;
     // Asked before anything is drawn, so a passkey sheet is raised by the tap itself.
     const answer = asked || open();
-    setIdle(false); setErr(''); setGot(null); setEnded(''); setPending(false);
+    setIdle(false); setErr(''); setEnrolled(null); setGot(null); setEnded(''); setPending(false);
     try {
       const r = await answer;
       if (relay && !r.qr) throw new Error(t('pair.noQr'));
       setNow(Date.now());
       setGot({ ...r, until: Date.now() + (r.left || 0) * 1000 });
     } catch (e) {
-      setErr(unconfirmed(e) ? t('pair.unconfirmed') : String((e && e.message) || e));
+      if (e && e.why === 'enrolled') setEnrolled({ cmd: e.cmd || '' });
+      else setErr(unconfirmed(e) || (e && e.why === 'purpose') ? t('pair.unconfirmed') : String((e && e.message) || e));
     }
     busy.current = false;
   };
@@ -95,6 +99,21 @@ function Code({ way, part, first, ready, swap, onClose }) {
   useEffect(() => { if (live && left === 0 && !pending) setEnded('expired'); }, [live, left, pending]);
   const showing = live && !pending;
 
+  // A passkey is set up and this browser holds none (fleet-serve windowGate): the sentence says
+  // where it is done instead, and the terminal's command is behind a button, as a missing reason's
+  // is below, never in the sentence. The other way in is not offered here: the relay's QR, joining
+  // a relay and the tailnet's code all take the same passkey, so the link could only lead to this
+  // sentence again, and under it it read as the sentence's own next step.
+  if (enrolled) return <>
+    <p class="pair-missing" role="status">{t('pair.enrolled')}</p>
+    {enrolled.cmd ? <div class="row wrap"><Btn kind="ghost" onClick={() => setFix(true)}>{t('pair.doHow')}</Btn></div> : null}
+    {fix && enrolled.cmd ? <Modal title={t('pair.doHow')} onClose={() => setFix(false)} sheet>
+      <div class="modal-body">
+        <p class="pair-fix">{t('pair.fix.enrolled')}</p>
+        <pre class="pair-cmd"><code>{enrolled.cmd}</code></pre>
+      </div>
+    </Modal> : null}
+  </>;
   if (got?.missing) return <>
     <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p>
     {/* The commands a developer would type are behind this, never in the sentence: a person
@@ -162,12 +181,16 @@ function joinCheck(text) {
 // The daemon's reason, put into words (bin/fleet-serve.mjs relayJoin). Each says what to do next.
 // `elsewhere` is a code naming a page this computer does not open for its phones (relayPages): to
 // the person, the same as a code made for another computer — ask for a new one.
+// `enrolled`: a passkey is set up here and this browser holds none (fleet-serve windowGate), said
+// in words, with the terminal's command behind a button of its own.
 const JOIN_WHY = { empty: 'empty', bad: 'bad', version: 'version', used: 'used', refused: 'refused', offline: 'offline',
-                   client: 'elsewhere', url: 'elsewhere', elsewhere: 'elsewhere', busy: 'busy' };
+                   client: 'elsewhere', url: 'elsewhere', elsewhere: 'elsewhere', busy: 'busy', enrolled: 'enrolled' };
 
-function Join({ part, onJoined }) {
+function Join({ part, onJoined, onEnrolled }) {
   const [text, setText] = useState('');
   const [why, setWhy] = useState('');
+  const [cmd, setCmd] = useState('');
+  const [how, setHow] = useState(false);
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
   const submit = (e) => {
@@ -177,12 +200,14 @@ function Join({ part, onJoined }) {
     if (bad) { setWhy(bad); field.current?.focus(); return; }
     // Asked before anything is drawn, so a passkey sheet is raised by the tap itself.
     const asked = part.relay.join(text);
-    setBusy(true); setWhy('');
+    setBusy(true); setWhy(''); onEnrolled(false);
     asked.then((r) => { setBusy(false); onJoined(r); }, (x) => {
       setBusy(false);
       if (x && x.why === 'joined') { onJoined(null); return; }
       // What was pasted stays, so a retry is one tap.
-      setWhy(unconfirmed(x) || (x && x.needs === 'passkey') ? 'unconfirmed' : JOIN_WHY[x && x.why] || 'other');
+      setCmd(x && x.why === 'enrolled' ? x.cmd || '' : '');
+      onEnrolled(!!x && x.why === 'enrolled');
+      setWhy(x && x.why === 'enrolled' ? 'enrolled' : unconfirmed(x) || (x && x.needs === 'passkey') ? 'unconfirmed' : JOIN_WHY[x && x.why] || 'other');
     });
   };
   return (
@@ -195,6 +220,13 @@ function Join({ part, onJoined }) {
           onInput={(e) => { setText(e.currentTarget.value); if (why) setWhy(''); }} />
       </label>
       {why ? <p id="pair-join-err" class="err" role="alert">{t(why === 'unconfirmed' ? 'pair.unconfirmed' : `pair.join.err.${why}`)}</p> : null}
+      {why === 'enrolled' && cmd ? <div class="row wrap"><Btn kind="ghost" onClick={() => setHow(true)}>{t('pair.doHow')}</Btn></div> : null}
+      {how && why === 'enrolled' && cmd ? <Modal title={t('pair.doHow')} onClose={() => setHow(false)} sheet>
+        <div class="modal-body">
+          <p class="pair-fix">{t('pair.fix.joinEnrolled')}</p>
+          <pre class="pair-cmd"><code>{cmd}</code></pre>
+        </div>
+      </Modal> : null}
       <footer><Btn kind="primary" type="submit" disabled={busy} aria-busy={busy ? 'true' : undefined}>{t(busy ? 'pair.join.going' : 'pair.join.go')}</Btn></footer>
     </form>
   );
@@ -204,6 +236,9 @@ function Join({ part, onJoined }) {
 // then the sheet is the tailnet's alone, as it was before there was a relay.
 function Sheet({ part, rs, onState, start, first, onClose }) {
   const [way, setWay] = useState({ to: start, first, n: 0, ready: '' });
+  // Joining was refused `enrolled`: the tailnet's code takes the same passkey, so it is not offered
+  // under that refusal either (Code's enrolled state says why).
+  const [stuck, setStuck] = useState(false);
   const go = (to, ready = '') => {
     // Asked inside the tap that chose the way, for the passkey sheet's sake. Just after a join no
     // tap is left, so a device with a passkey is offered one (Code's idle box) instead.
@@ -220,8 +255,8 @@ function Sheet({ part, rs, onState, start, first, onClose }) {
     <Modal title={t('pair.title')} onClose={onClose} sheet>
       <div class="modal-body pair-body">
         {way.to === 'join' ? <>
-          <Join part={part} onJoined={() => { onState({ ...rs, joined: true }); go('relay', t('pair.joined')); }} />
-          {swap ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
+          <Join part={part} onEnrolled={setStuck} onJoined={() => { onState({ ...rs, joined: true }); go('relay', t('pair.joined')); }} />
+          {swap && !stuck ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
         </> : <Code key={way.n} way={way.to} part={part} first={way.first} ready={way.ready} swap={swap} onClose={onClose} />}
       </div>
     </Modal>

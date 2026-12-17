@@ -299,7 +299,9 @@ const codeOf = (r) => (r.json && 'code' in r.json ? r.json.code : 'missing');
 const takeAsB = (body) => P.peerRequest(bToA, { method: 'POST', pathq: '/api/sign-in-codes/take', body, onBehalf: 'sign-in-codes', timeout: 15000 });
 
 // ── the door ─────────────────────────────────────────────────────────────────────────────────
-const made = await A.post('sms-token', {});
+// A passkey is set up here (the phone's, above), so this computer's own app makes a key only with one
+// touched for it now (fleet-serve gateWindow, 'sms-token'); passkey-gate-check.mjs has the refusals.
+const made = await A.api('POST', '/api/ghosts/sms-token', {}, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-token')) });
 const TOKEN = made.json?.token || '', DOOR = made.json?.id || '';
 is('sms-token makes a door: a gfsms_ token shown once, its id, and the origin the phone reaches this machine at',
    [200, true, true, A.origin], [made.status, /^gfsms_[A-Za-z0-9_-]{43}$/.test(TOKEN), /^sm_[0-9a-f]{16}$/.test(DOOR), made.json?.url]);
@@ -360,8 +362,11 @@ const apps = await A.api('GET', '/api/connect/apps');
 const row = (apps.json?.sms || []).find(r => r.id === DOOR);
 is('Settings → Connected apps lists the door as a row of kind sms, apart from the apps\' tokens', [200, 'sms', '', false],
    [apps.status, row?.kind, row?.host_key, (apps.json?.tokens || []).some(t => t.id === DOOR)]);
-const second = await A.post('sms-token', {});
-const third = await A.post('sms-token', {});
+// Two more doors to revoke two other ways, each made the way the first was: a passkey is set up
+// here by now, so local trust alone is 428 and makes nothing (fleet-serve gateWindow, 'sms-token').
+const madeWithPasskey = async () => A.api('POST', '/api/ghosts/sms-token', {}, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-token')) });
+const second = await madeWithPasskey();
+const third = await madeWithPasskey();
 const fromB = (await B.api('GET', '/api/connect/apps')).json?.sms || [];
 const crossRow = fromB.find(r => r.id === third.json?.id);
 const crossRevoke = await B.api('POST', '/api/connect/apps/revoke', { id: third.json?.id, host: aKey });
@@ -375,7 +380,7 @@ is('...and the list is empty after', [], left.json?.tokens);
 
 // ── this Mac's Messages, switched by the owner ───────────────────────────────────────────────
 // On takes a passkey touched now, local trust or not (lib/ghosts.mjs PASSKEY_ON): the one enrolled above.
-const macOn = async () => A.api('POST', '/api/ghosts/sms-mac', { on: true }, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'open')) });
+const macOn = async () => A.api('POST', '/api/ghosts/sms-mac', { on: true }, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-mac ghost')) });
 if (MAC) {
   const on = await macOn();
   const offAgain = await A.post('sms-mac', { on: false });

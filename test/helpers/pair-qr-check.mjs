@@ -162,7 +162,9 @@ is('none of those opened a window', before, openId());
 const withKey = async (tamper, purpose = 'phone-pair', by = phone) =>
   ask(TAIL, tailHost, tailOrigin, { ...bearer(phone), ...header(await by.signChallenge({ purpose, tamper })) });
 is('an assertion without user verification is refused', 428, (await withKey({ flags: 0x01 })).status);
-is('an assertion made for something else is refused', 428, (await withKey({}, 'fleet_stop')).status);
+// One touched for another route is a 400 that asks again (fleet-serve assertionPurpose), not a 428.
+is('an assertion made for something else is refused, asking for it again', '400 purpose',
+   await withKey({}, 'fleet_stop').then(r => `${r.status} ${r.json?.why}`));
 const other = new Authenticator({ rpId: tailHost, origin: tailOrigin, host: tailHost });
 await other.enroll(TAIL, codeIn(cli('enroll', 'other')));
 other._base = TAIL;
@@ -195,8 +197,13 @@ for (const id of [added.clientId, 'other']) cli('revoke', id);
 is('revoking the opener closes the code it had open', 403,
    (await new Authenticator({ rpId: tailHost, origin: tailOrigin, host: tailHost }).enroll(TAIL, orphan.json?.code || '')).status);
 
-const got = await ask(LOCAL, LHOST, LORIGIN);
-is('this computer\'s own app is given a code', 200, got.status);
+// LOCAL TRUST ALONE OPENS NOTHING ONCE A PASSKEY IS SET UP HERE (fleet-serve windowGate): it says
+// the terminal's way instead. With one of this computer's passkeys touched for it, it opens.
+const bareLocal = await ask(LOCAL, LHOST, LORIGIN);
+is('with a passkey set up here, this computer\'s app on local trust alone is refused, naming the terminal\'s command',
+   '428 enrolled true', `${bareLocal.status} ${bareLocal.json?.why} ${/^fleet-serve enroll phone/.test(bareLocal.json?.cmd || '')}`);
+const got = await ask(LOCAL, LHOST, LORIGIN, header(await mac.fresh(LOCAL, 'phone-pair')));
+is('this computer\'s own app, with its passkey touched for it, is given a code', 200, got.status);
 const g = got.json || {};
 is('...whose QR reads back as the link with that code', pairLink({ url: tailOrigin }, g.code || ''),
    decode((g.qr || []).map(r => [...r].map(c => c === '1'))));
@@ -214,7 +221,7 @@ const scanned = new Authenticator({ rpId: tailHost, origin: tailOrigin, host: ta
 is('the code enrols one phone', 200, (await scanned.enroll(TAIL, g.code)).status);
 is('...and then says it was used', '403 used', state(await gate(g.code)));
 is('...to a second phone too', 403, (await new Authenticator({ rpId: tailHost, origin: tailOrigin, host: tailHost }).enroll(TAIL, g.code)).status);
-const again = (await ask(LOCAL, LHOST, LORIGIN)).json || {};
+const again = (await ask(LOCAL, LHOST, LORIGIN, header(await mac.fresh(LOCAL, 'phone-pair')))).json || {};
 is('the next phone is a client of its own', 'phone-3', again.client);
 is('a revoked name is not handed out again', true, conf().clients.some(x => x.id === 'phone' && x.revoked));
 is('local trust records no device as the opener', undefined, conf().enroll?.by);
@@ -322,9 +329,14 @@ try {
      !!(await until(async () => /That code expired\./.test((await page()).card))) || (await page()).card);
   is('...and makes no passkey', 0, await creds());
 
-  // THE SHEET, in this computer's own app.
-  trust(true);
+  // THE SHEET, in this computer's own app. A passkey is set up here already, so local trust alone
+  // opens no window (fleet-serve windowGate): this browser is given one of its own first, from a
+  // code the terminal opened, and the sheet touches it for 'phone-pair' each time it opens a code.
   await forget();
+  await scan(codeIn(cli('enroll', 'desk-own')));
+  is('this browser is given a passkey of its own first', true, !!(await until(async () => (await page()).in)) || (await page()).card);
+  trust(true);
+  const signed1 = await signs();
   await b.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await b.call('Page.navigate', { url: 'about:blank' });   // from the same page a # is no reload
   await b.call('Page.navigate', { url: `${LORIGIN}/#/settings` });
@@ -343,6 +355,7 @@ try {
   });
   const s = await until(drawn);
   is('the app on this computer opens a sheet with a QR', true, !!s);
+  is('...touching this browser\'s own passkey for it', true, (await signs()) > signed1);
   if (s) {
     const m = Array.from({ length: s.n }, () => new Array(s.n).fill(false));
     for (const [, x, y] of s.d.matchAll(/M(\d+) (\d+)/g)) m[y][x] = true;

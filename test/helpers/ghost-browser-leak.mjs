@@ -394,7 +394,9 @@ try {
   is('…with a code by email from the IMAP stub, read with EXAMINE and never SELECT: filled, and signed in', ['filled', true, true, false],
      [b.code, b.inside, imap.commands.some(c => c.verb === 'EXAMINE'), imap.commands.some(c => c.verb === 'SELECT')]);
   // 3. The same, with the code texted to the fleet's SMS door, in the tab it is in.
-  const tok = await post('sms-token', {});
+  // A passkey is set up here (the phone's), so this computer's own app makes the door's key only with
+  // one touched for it now (fleet-serve gateWindow, 'sms-token').
+  const tok = await api('POST', '/api/ghosts/sms-token', {}, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(api127, 'sms-token')) });
   const c = await signIn(textSite, C, { before: async () => {
     const r = await request(api127, 'POST', '/api/sms', { body: { text: `Your portal code: ${SMS_CODE}`, from: PHONE }, headers: { host: `localhost:${port}`, authorization: `Bearer ${tok.json?.token}` } });
     note(`  (harness) the code is texted to the SMS door (HTTP ${r.status})`);

@@ -94,6 +94,11 @@ export const adapterExtras = {
   async ghostVerb(verb, body) {
     if (SWITCHES.has(verb) && body?.on === true)
       return deskWithNone() ? switchBare(verb, body) : api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
+    // A key for the door texts come in by, made by this computer's own app: once a passkey is set up
+    // the server takes one touched for 'sms-token' (fleet-serve gateWindow), the switches' way. A
+    // session's request sends none (its sign-in was a passkey), so the phone's flow is as it was.
+    if (verb === 'sms-token' && api.localTrusted())
+      return deskWithNone() ? switchBare(verb, body) : api.ghostVerb(verb, body, await switchPasskey('sms-token'));
     const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role');
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
   },

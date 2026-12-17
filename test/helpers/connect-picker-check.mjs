@@ -6,8 +6,14 @@
 //     node test/helpers/connect-picker-check.mjs [web-dir]   one "name <US> want <US> got" row each
 //     PICKER_SHOTS=<dir> node test/helpers/connect-picker-check.mjs   ...and stills there
 //
+// Then the consent sheet on this computer's own address once a passkey is set up (fleet-serve
+// gateWindow, 'connect-app'): the stub's picker says `passkey`, and Allow must carry a passkey
+// touched for that word, from a virtual authenticator, served at `localhost` because a passkey's
+// rpId cannot be an IP address. The server's side of the same rule is passkey-gate-check.mjs's.
+//
 // `web-dir` defaults to this checkout's web/; a copy of staging's is how the rows were watched red.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { launch, sleep } from '../../lib/browser.mjs';
@@ -27,18 +33,33 @@ const SESSIONS = [
   s('scratch', 'playground', 'idle', false, '#87d787'),
 ];
 let asked = [], grants = 0, slowAll = 0;
+// The consent passkey: what the picker adds (`passkey`, `enrol`), what each Allow carried, and how
+// many Allows to refuse with the server's 428 first (a passkey set up after the picker was drawn).
+let pickExtra = {}, carried = [], refuse428 = 0, credId = '';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2' };
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (j) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
   if (u.pathname === '/api/health') return json({ ok: true, local_trust: true });
   if (u.pathname === '/api/connect/check') return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, cancel: 'toolbox://connect/done?error=access_denied' });
-  if (u.pathname === '/api/connect/authorize' && req.method === 'POST') { grants++; return json({ ok: true, redirect: 'about:blank' }); }
+  if (u.pathname === '/api/auth/challenge')
+    return json({ challenge: crypto.randomBytes(32).toString('base64url'), rp_id: 'localhost', ttl: 120, user: { id: 'desk', name: 'desk' },
+      allow: credId ? [{ type: 'public-key', id: credId }] : [], enrolling: false });
+  if (u.pathname === '/api/connect/authorize' && req.method === 'POST') {
+    const a = req.headers['x-fleet-assertion'];
+    carried.push(a ? (() => { try { const j = JSON.parse(a); return { id: j.id, purpose: j.purpose, signed: !!j.signature }; } catch { return 'unreadable'; } })() : null);
+    if (refuse428 > 0) {
+      refuse428--;
+      res.writeHead(428, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ok: false, needs: 'passkey', why: 'enrolled', text: 'a passkey is already set up for this computer, so connecting an app here takes one of them, touched for it now' }));
+    }
+    grants++; return json({ ok: true, redirect: 'about:blank' });
+  }
   if (u.pathname === '/api/connect/authorize') {
     const all = u.searchParams.get('all') === '1';
     asked.push(all ? 'all' : 'some');
     if (all && slowAll) await sleep(slowAll);
-    return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, hosts: [{ key: '', label: '', name: 'Toolbox', consent: { mcp: ['acme_api'], read: ['notes'], skills: [] } }],
+    return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, ...pickExtra, hosts: [{ key: '', label: '', name: 'Toolbox', consent: { mcp: ['acme_api'], read: ['notes'], skills: [] } }],
       sessions: all ? SESSIONS : SESSIONS.filter(x => !x.lead), leads_hidden: all ? 0 : 2, offline: [] });
   }
   const p = path.join(WEB, path.normalize(decodeURIComponent(u.pathname)));
@@ -177,6 +198,96 @@ try {
   await query('zzz');
   is('the field and the no-match line speak Spanish', ['Buscar por sesión o proyecto', 'Ninguna sesión coincide con «zzz»'],
      await b.evaluate(() => [document.querySelector('.connect-search input')?.placeholder ?? null, document.querySelector('.connect-nomatch')?.textContent ?? null]));
+  // ── consent on this computer's own address, once a passkey is set up ──
+  const local = `http://localhost:${server.address().port}`;
+  await b.call('WebAuthn.enable', { enableUI: false });
+  const auth = (await b.call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })).authenticatorId;
+  const key = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'der' });
+  const raw = crypto.randomBytes(16);
+  await b.call('WebAuthn.addCredential', { authenticatorId: auth, credential: { credentialId: raw.toString('base64'), isResidentCredential: false,
+    rpId: 'localhost', privateKey: key.toString('base64'), signCount: 0 } });
+  const W = { en: (await import(path.join(WEB, 'ui/words/en.js'))).default, es: (await import(path.join(WEB, 'ui/words/es.js'))).default };
+  // The sheet as drawn: what it says about the passkey, the command it shows, and whether Allow can be pressed.
+  const sheetNow = () => b.evaluate(() => {
+    const d = document.querySelector('[role=dialog]');
+    if (!d) return null;
+    const n = d.querySelector('.connect-passkey');
+    const allow = [...d.querySelectorAll('footer button')].pop();
+    return { said: n?.querySelector('p')?.textContent ?? '', cmd: n?.querySelector('.pair-cmd code')?.textContent ?? null,
+             allow: allow ? !allow.disabled : null, err: d.querySelector('.err')?.textContent ?? '' };
+  });
+  const pick = async (w, hgt, lang) => {
+    await open(local, w, hgt, lang);
+    await b.evaluate(() => [...document.querySelectorAll('.connect-row')].find(r => r.querySelector('b')?.textContent === 'api-fix')?.click());
+    await until(() => !!document.querySelector('[role=dialog]'));
+    await sleep(250);                                  // the challenge, fetched as the sheet opened
+  };
+  const tapAllow = async () => {
+    await b.evaluate(() => [...document.querySelectorAll('[role=dialog] footer button')].pop()?.click());
+    await sleep(600);
+  };
+
+  credId = raw.toString('base64url');
+  pickExtra = { passkey: 'connect-app' };
+  for (const [w, hgt] of [[390, 844], [1280, 800]]) for (const lang of ['en', 'es']) {
+    await pick(w, hgt, lang);
+    await shot(`consent-passkey-${w}-${lang}`);
+    if (w === 390 && lang === 'en') {
+      is('once a passkey is set up, the consent sheet says before the tap that Allow asks for it', { said: W.en['connect.page.passkeyAsk'], cmd: null, allow: true, err: '' }, await sheetNow());
+      carried = []; grants = 0;
+      await tapAllow();
+      is('...and Allow carries a passkey touched for connect-app, signed, from the key the server named', [[{ id: credId, purpose: 'connect-app', signed: true }], 1], [carried, grants]);
+    }
+    if (w === 390 && lang === 'es')
+      is('...in Spanish too', W.es['connect.page.passkeyAsk'], (await sheetNow())?.said ?? null);
+  }
+
+  // The person closes the prompt: nothing is sent, the sheet says so, and Allow can be tapped again.
+  await pick(390, 845, 'en');
+  carried = []; grants = 0;
+  await b.call('WebAuthn.setUserVerified', { authenticatorId: auth, isUserVerified: false });
+  await tapAllow();
+  const shut = await sheetNow();
+  await b.call('WebAuthn.setUserVerified', { authenticatorId: auth, isUserVerified: true });
+  is('a closed passkey prompt sends nothing, says so, and leaves Allow to tap again', [[], 0, W.en['connect.page.passkeyMissed'], true], [carried, grants, shut?.err ?? null, shut?.allow ?? null]);
+  await tapAllow();
+  is('...and the next tap goes through, with the passkey', [[{ id: credId, purpose: 'connect-app', signed: true }], 1], [carried, grants]);
+
+  // No passkey this address can use: the sheet says how this computer makes one, and Allow stays off.
+  credId = '';
+  pickExtra = { passkey: 'connect-app', enrol: 'fleet-serve enroll desk' };
+  for (const [w, hgt] of [[390, 844], [1280, 800]]) for (const lang of ['en', 'es']) {
+    await pick(w, hgt, lang);
+    await shot(`consent-none-${w}-${lang}`);
+    if (w === 1280 && lang === 'en') {
+      is('with no passkey for this address, the sheet says how this computer makes one, with the command, and Allow is off',
+         { said: W.en['connect.page.passkeyNone'], cmd: 'fleet-serve enroll desk', allow: false, err: '' }, await sheetNow());
+      carried = []; grants = 0;
+      await tapAllow();
+      is('...and pressing it anyway sends nothing', [[], 0], [carried, grants]);
+    }
+  }
+
+  // An empty install: the picker says nothing about a passkey, and Allow sends none, as before.
+  pickExtra = {};
+  await pick(390, 846, 'en');
+  is('before any passkey, the sheet says nothing about one', '', (await sheetNow())?.said ?? null);
+  carried = []; grants = 0;
+  await tapAllow();
+  is('...and Allow sends no passkey', [[null], 1], [carried, grants]);
+
+  // A passkey set up after the picker was drawn: the server's 428, then the sheet asks for it.
+  credId = raw.toString('base64url');
+  await pick(390, 847, 'en');
+  carried = []; grants = 0; refuse428 = 1;
+  await tapAllow();
+  const late = await sheetNow();
+  is('a 428 for a passkey set up since the picker: no code, the sheet now says Allow asks for it, and says to tap again',
+     [0, W.en['connect.page.passkeyAsk'], W.en['connect.page.passkeyAgain'], true], [grants, late?.said ?? null, late?.err ?? null, late?.allow ?? null]);
+  await tapAllow();
+  is('...and the next tap carries the passkey', [[null, { id: credId, purpose: 'connect-app', signed: true }], 1], [carried, grants]);
+
   is('no page error', [], errors);
 } catch (e) {
   if (/no chrome/i.test(String(e?.message || e))) { rows.length = 0; rows.push('#SKIP' + US + 'the connect picker in a browser' + US + 'no chrome'); }

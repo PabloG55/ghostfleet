@@ -227,6 +227,8 @@ const LS = {
   // at without a push service: a JSON {on, workers}, and each switch flipped here is written back.
   // Absent, demo data has no push at all and the section says so, as before.
   push: 'gf.fixture.push',
+  // The new-passkey notices the fixture's device has to answer (getNotices): a JSON array.
+  notices: 'gf.fixture.notices',
 };
 const fixtureHears = () => { try { return localStorage.getItem(LS.hear); } catch { return null; } };
 export const fixtureHearing = () => mode() !== 'server' && fixtureHears() != null;
@@ -1739,8 +1741,33 @@ async function postPairs(path, body, extra = {}) {
   // The server's own word for what went wrong rides on the error beside its text, so a screen
   // can put it into words in the person's language (web/ui/phonepair.jsx) instead of showing a
   // daemon's English.
-  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', needs: j.needs || '' });
+  // `cmd` is the terminal's way to the same thing, when the server refused this computer's own app
+  // because a passkey is already set up and this browser has none (fleet-serve windowGate).
+  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', needs: j.needs || '', cmd: j.cmd || '' });
   return j;
+}
+// A NEW PASSKEY, TOLD TO THE OTHER DEVICES (fleet-serve /api/notices, web/ui/enrol-notice.jsx). GET
+// is the notices this device has to answer; POST answers one, `mine` or `remove`. On local trust the
+// answer takes this browser's passkey, touched for it: this computer alone answers nothing.
+//   As fixtures, the notices are what `gf.fixture.notices` holds (a JSON array, the server's shape),
+// and an answer takes its notice out of it: the only way to look at the sheet without enrolling a
+// second device.
+export async function getNotices() {
+  if ((await ready()).mode !== 'server') {
+    let j = []; try { j = JSON.parse(localStorage.getItem(LS.notices) || '[]'); } catch {}
+    return { ok: true, notices: Array.isArray(j) ? j : [] };
+  }
+  return get('/api/notices');
+}
+export async function answerNotice(id, answer, assertion = null) {
+  if ((await ready()).mode !== 'server') {
+    await new Promise((r) => setTimeout(r, 240));
+    let j = []; try { j = JSON.parse(localStorage.getItem(LS.notices) || '[]'); } catch {}
+    try { localStorage.setItem(LS.notices, JSON.stringify((Array.isArray(j) ? j : []).filter((n) => n.id !== id))); } catch {}
+    record('enroll_notice', { id, answer }, 'ok (fixture — recorded, not executed)');
+    return { ok: true, answer };
+  }
+  return postPairs('/api/notices/answer', { id, answer }, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 // "Connect a phone" (fleet-serve /api/phone-pair). POST opens a one-use enrolment window and
 // answers its code and QR: on local trust, or with a fresh passkey assertion. GET says whether
@@ -1794,13 +1821,15 @@ async function connectFetch(path, { method = 'GET', body, assertion = null } = {
   // switch the machine and the command that allows it), so a screen can answer it with a sheet.
   if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status,
     ...(j && typeof j.needs === 'string' ? { needs: j.needs } : {}), ...(j && typeof j.cmd === 'string' ? { cmd: j.cmd } : {}),
-    ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
+    ...(j && typeof j.why === 'string' ? { why: j.why } : {}), ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
   return j;
 }
 // The page's first question takes no session: is this app, with this redirect, registered.
 export const connectCheck = (search) => connectFetch(`/api/connect/check${search}`);
 export const connectAuthorize = (search) => connectFetch(`/api/connect/authorize${search}`);
-export const connectGrant = (body) => connectFetch('/api/connect/authorize', { method: 'POST', body });
+// Allow, with the passkey touched for it when this computer's own page asks on local trust once one
+// is set up (fleet-serve gateWindow, 'connect-app'); a session's Allow sends none.
+export const connectGrant = (body, assertion = null) => connectFetch('/api/connect/authorize', { method: 'POST', body, assertion });
 // As fixtures, fleet-serve's answer: this machine's apps, and with a paired machine (gf.fixture.paired)
 // that one's tokens after them, each saying whether its sign-in switch can be turned on from here
 // (gf.fixture.pairAgents), or the machine listed as not answering. A switch flipped here stays flipped.

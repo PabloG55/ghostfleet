@@ -1110,6 +1110,7 @@ function actWords(a, ghost = '') {
   if (a.kind === 'sweep' && a.follows) return t('ghosts.hold.sweep.links');
   if (a.kind === 'sweep') return t(`ghosts.hold.sweep.${sweepAt(a.what)}`);
   if (a.kind === 'unknown' && a.cdp) return t('ghosts.hold.cdp');
+  if (a.kind === 'unknown' && a.enrol) return t('ghosts.hold.enrol');
   if (a.kind === 'unknown' && a.built) return t('ghosts.hold.built');
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
@@ -1155,7 +1156,7 @@ function allowWords(x) {
 // through; the server refuses to keep one either way. And a sign-in's first submit (login), whose
 // Once names its login page: the card asks that question instead of its own.
 const ANSWERS = ['once', 'always', 'no'];
-const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login']);
+const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login', 'enrol']);
 const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();

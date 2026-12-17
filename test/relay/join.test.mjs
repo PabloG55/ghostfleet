@@ -92,6 +92,10 @@ const browser = () => ({ host: LHOST, origin: LORIGIN, 'user-agent': 'Mozilla/5.
 const off = () => ({ ...browser(), 'x-not-a-browser': '1' });           // the same request, without local trust
 const tok = () => ({ ...off(), authorization: `Bearer ${mac.token}` });
 const assertion = async (purpose, tamper) => JSON.stringify(await mac.signChallenge({ purpose, tamper }));
+// THIS COMPUTER'S OWN APP, once a passkey is set up here (the desk's, enrolled below): local trust
+// alone opens no window then (fleet-serve windowGate), so the app brings one of this computer's
+// passkeys, touched for the route's own purpose, as a device does. A fresh one each call: one use.
+const app = async (purpose = 'relay-join') => ({ ...browser(), 'x-fleet-assertion': await assertion(purpose) });
 const post = (route, headers, body = {}) => request(LBASE, 'POST', route, { headers, body });
 // Off the relay again, as the terminal does it, so the next row joins a machine that has not.
 const leave = async () => { assert.equal((await cli('relay', 'leave', '--force')).code, 0); assert.equal(relayJson(), null); };
@@ -137,7 +141,7 @@ test('the sheet\'s first read says whether this machine is on a relay, before an
   assert.equal((await request(LBASE, 'GET', '/api/relay/pair', { headers: tok() })).json.joined, false, 'a device with a session may read it too');
 });
 
-test('the join gate: local trust, or a fresh passkey with UV made for joining â€” nothing less', async () => {
+test('the join gate: local trust while no passkey is set up, or a fresh passkey with UV made for joining â€” nothing less', async () => {
   const join = (headers) => post('/api/relay/join', headers, { code });
   const r1 = await join(tok());
   assert.equal(r1.status, 428, 'a session token alone');
@@ -146,7 +150,8 @@ test('the join gate: local trust, or a fresh passkey with UV made for joining â€
   assert.equal(r2.status, 428, 'an assertion without user verification');
   assert.match(r2.json.text, /user verification/);
   const r3 = await join({ ...tok(), 'x-fleet-assertion': await assertion('relay-pair') });
-  assert.equal(r3.status, 428, 'an assertion made to show the QR does not join');
+  assert.equal(r3.status, 400, 'an assertion made to show the QR does not join: a 400 that asks again');
+  assert.equal(r3.json.why, 'purpose');
   assert.match(r3.json.text, /something else/);
   // A paired machine, signing for the person it carries, with a good assertion beside it.
   const peer = { id: 'p-relay-join-0001', key: 'billing-svc', label: 'billing-svc', url: 'http://127.0.0.1:1', out: 'o'.repeat(43), in: 'i'.repeat(43), created: 0 };
@@ -167,19 +172,27 @@ test('the join gate: local trust, or a fresh passkey with UV made for joining â€
   assert.equal(router.joined.invite, INVITE, 'the invite the code carried is the one spent');
   await leave();
 
-  const local = await join(browser());
-  assert.equal(local.status, 200, 'this computer\'s own app, on local trust');
+  // A passkey is set up here (the desk's), so this computer's own app on local trust alone is
+  // refused, naming the terminal's way; with one of this computer's passkeys touched for it, it joins.
+  const bare = await join(browser());
+  assert.equal(bare.status, 428, 'local trust alone, with a passkey set up here');
+  assert.equal(bare.json.why, 'enrolled');
+  assert.equal(bare.json.cmd, 'fleet-serve relay join <join-code>');
+  assert.equal(relayJson(), null, 'and it joined nothing');
+  const local = await join(await app());
+  assert.equal(local.status, 200, `this computer's own app, its passkey touched for it: ${JSON.stringify(local.json)}`);
   // Each refusal and each join is audited, with how it was confirmed.
   const rows = audit('relay_join');
-  assert.ok(rows.filter((x) => x.result === 'refused').length >= 3, JSON.stringify(rows));
+  assert.ok(rows.filter((x) => x.result === 'refused').length >= 4, JSON.stringify(rows));
   assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'passkey:relay-join' && x.client === mac.clientId));
-  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'local'));
+  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'passkey:relay-join' && x.client === '@localhost'));
+  assert.ok(!rows.some((x) => x.result === 'ran' && x.confirmed === 'local'), 'no join ran on local trust alone');
 });
 
 test('joining twice is refused, from the app and from the terminal, and the first join stands', async () => {
   const first = relayJson();
   assert.ok(first, 'joined by the row before');
-  const r = await post('/api/relay/join', browser(), { code: joinCode({ url: router.url, invite: 'c2Vjb25kLWludml0ZS1mb3ItdGhlLXRlc3Q', client: CLIENT }) });
+  const r = await post('/api/relay/join', await app(), { code: joinCode({ url: router.url, invite: 'c2Vjb25kLWludml0ZS1mb3ItdGhlLXRlc3Q', client: CLIENT }) });
   assert.equal(r.status, 409);
   assert.equal(r.json.why, 'joined');
   const t = await cli('relay', 'join', code);
@@ -193,7 +206,7 @@ test('joining twice is refused, from the app and from the terminal, and the firs
 test('a bad code is refused before anything reaches the relay, with a reason the app can word', async () => {
   router.joined = undefined;
   for (const [c, why] of [['', 'empty'], ['not a code', 'bad'], [b64({ v: 9, r: router.url, i: INVITE, c: CLIENT }), 'version']]) {
-    const r = await post('/api/relay/join', browser(), { code: c });
+    const r = await post('/api/relay/join', await app(), { code: c });
     assert.equal(r.status, 400, `${why}: ${JSON.stringify(r.json)}`);
     assert.equal(r.json.why, why);
   }
@@ -201,7 +214,7 @@ test('a bad code is refused before anything reaches the relay, with a reason the
   assert.equal(relayJson(), null);
   // A relay that does not answer: this computer's network, and said so.
   const dead = await freePort();
-  const r = await post('/api/relay/join', browser(), { code: joinCode({ url: `http://127.0.0.1:${dead}/relay`, invite: INVITE, client: CLIENT }) });
+  const r = await post('/api/relay/join', await app(), { code: joinCode({ url: `http://127.0.0.1:${dead}/relay`, invite: INVITE, client: CLIENT }) });
   assert.equal(r.status, 502);
   assert.equal(r.json.why, 'offline');
   assert.equal(relayJson(), null);
@@ -218,7 +231,7 @@ test('a code pasted into the app must name the official page or one this machine
   const THEIRS = 'https://pages.example';
   const theirs = joinCode({ url: router.url, invite: INVITE, client: THEIRS });
   const before = audit('relay_join').length;
-  for (const h of [browser(), { ...tok(), 'x-fleet-assertion': await assertion('relay-join') }]) {
+  for (const h of [await app(), { ...tok(), 'x-fleet-assertion': await assertion('relay-join') }]) {
     const r = await post('/api/relay/join', h, { code: theirs });
     assert.equal(r.status, 400, JSON.stringify(r.json));
     assert.equal(r.json.why, 'elsewhere', 'the words for a code that is not for this computer');
@@ -227,11 +240,11 @@ test('a code pasted into the app must name the official page or one this machine
   assert.equal(router.joined, undefined, 'no sign-in reached the relay');
   const rows = audit('relay_join').slice(before);
   assert.deepEqual(rows.map((x) => `${x.result} ${x.subject} ${x.confirmed}`),
-    [`refused ${THEIRS} local`, `refused ${THEIRS} passkey:relay-join`], 'each refusal audited, naming the page');
+    [`refused ${THEIRS} passkey:relay-join`, `refused ${THEIRS} passkey:relay-join`], 'each refusal audited, naming the page');
   assert.ok(rows.every((x) => x.output.includes(THEIRS)), JSON.stringify(rows));
 
   // The official page, with nothing listed for it.
-  const official = await post('/api/relay/join', browser(), { code: joinCode({ url: router.url, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN }) });
+  const official = await post('/api/relay/join', await app(), { code: joinCode({ url: router.url, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN }) });
   assert.equal(official.status, 200, JSON.stringify(official.json));
   assert.equal(relayJson().client_origin, DEFAULT_CLIENT_ORIGIN);
   await leave();
@@ -240,12 +253,12 @@ test('a code pasted into the app must name the official page or one this machine
   const listed = joinCode({ url: router.url, invite: INVITE, client: CLIENT });
   listPages([]);
   router.joined = undefined;
-  const unlisted = await post('/api/relay/join', browser(), { code: listed });
+  const unlisted = await post('/api/relay/join', await app(), { code: listed });
   assert.equal(unlisted.status, 400, JSON.stringify(unlisted.json));
   assert.equal(unlisted.json.why, 'elsewhere');
   assert.equal(router.joined, undefined);
   listPages([`${CLIENT}/`]);                  // as pasted from an address bar: read in the browser's form
-  const ok = await post('/api/relay/join', browser(), { code: listed });
+  const ok = await post('/api/relay/join', await app(), { code: listed });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
   assert.equal(relayJson().client_origin, CLIENT);
   assert.match(audit('relay_join').pop().output, new RegExp(`phones will open ${CLIENT.replace(/\./g, '\\.')}$`));
@@ -285,7 +298,8 @@ test('the relay\'s QR from the app: the other purpose is refused, and the sheet 
   assert.ok(relayJson(), 'joined by the row before');
   const pair = (headers) => post('/api/relay/pair', headers);
   const r1 = await pair({ ...tok(), 'x-fleet-assertion': await assertion('relay-join') });
-  assert.equal(r1.status, 428, 'an assertion made to join does not show the QR');
+  assert.equal(r1.status, 400, 'an assertion made to join does not show the QR: a 400 that asks again');
+  assert.equal(r1.json.why, 'purpose');
   assert.match(r1.json.text, /something else/);
   const ok = await pair({ ...tok(), 'x-fleet-assertion': await assertion('relay-pair') });
   assert.equal(ok.status, 200);
@@ -300,7 +314,8 @@ test('the relay\'s QR from the app: the other purpose is refused, and the sheet 
   assert.equal((await st(tok())).window, null, 'a window the device did not open');
   assert.ok((await st(browser())).window, 'local trust sees any');
   // A phone spends a window: pending while it makes its passkey, then used.
-  const local = await pair(browser());
+  const local = await pair(await app('relay-pair'));
+  assert.equal(local.status, 200, JSON.stringify(local.json));
   const cur = relayJson();
   cur.devices.push({ id: 'dev0000test', pub: 'x', client: 'relay-dev0000test', name: 'phone', created: 0, pending: true });
   cur.pair = null; cur.pair_used = { wid: local.json.id, by: '', device: 'dev0000test' };

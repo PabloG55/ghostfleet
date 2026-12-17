@@ -71,8 +71,8 @@ GET <base>/connect?client_id=toolbox
 2. **The passkey**, the same gate the phone app uses (`/api/auth/challenge`,
    `/api/auth/assert`). The in-app browser does not share the phone app's storage, so the
    page offers every enrolled passkey and lets the platform pick, rather than the one id the
-   app remembers. On this computer over direct localhost, local trust stands in for it, as
-   it does everywhere else.
+   app remembers. On this computer over direct localhost, local trust stands in for the
+   sign-in, as it does everywhere else, but not for Allow once a passkey is set up (step 4).
 3. **The picker.** It lists live sessions in the owner's own profiles, on this machine and
    on every paired machine where the app is registered with the same redirect. It never
    lists the work profile. A project's lead is left out unless "Show project leads" is on,
@@ -86,6 +86,13 @@ GET <base>/connect?client_id=toolbox
    session, and what the app may use. **Allow** redirects to
    `toolbox://connect/done?code=<code>&state=<state>`. **Cancel**, from the picker or the
    sheet, redirects to `toolbox://connect/done?error=access_denied&state=<state>`.
+   On this computer's own local trust, Allow is one of the windows that make something
+   lasting (docs/ghosts/browser.md §8): alone only while no passkey is set up here, and after
+   the first with this browser's passkey touched for `connect-app`, with user verification,
+   asked inside the tap. Without it the answer is 428 `enrolled` and no code is issued;
+   touched for something else, 400 `purpose`. When this computer has no passkey of its own
+   for this address, the sheet says so, shows the terminal command that makes one, and Allow
+   stays off. A phone's Allow is unchanged: its sign-in was the passkey.
 
 The page asks `/api/connect/check` again before it draws anything, because a copy served from
 the phone's cache would otherwise carry an older answer. The authorize `POST` behind Allow
@@ -420,6 +427,7 @@ A message from the app is delivered even to a session whose task has shipped: th
 | a code is intercepted on its way to the app         | PKCE S256: the code is useless without the verifier, which never left the app |
 | a code is replayed                                  | one attempt, 120 seconds, bound to the client, redirect, challenge and session |
 | a page on another origin POSTs the authorize form    | the same-origin rule and passkey session every `POST` here has     |
+| a process on this computer allows an app on local trust | once a passkey is set up, Allow takes one touched for `connect-app` now; an empty install is the bootstrap browser.md §8 leaves open |
 | the app asks for more than one session              | a token names one session; every route serves only that one       |
 | an app is pointed at a work-profile session or a lead | the work profile is never offered or accepted; a lead only when the owner switches leads on |
 | a stolen token                                      | revoke from Settings or the terminal, live on the next request; 90 days unused ends it anyway |
