@@ -11,7 +11,8 @@
 //      lead's, at 390 and 360 with touch and at 1280, in English and Spanish. A phone: a vertical
 //      drag over a message and a swipe from the screen's left edge start nothing; a swipe to the
 //      right drags the message and brings the reply arrow up behind it, and let go past the mark
-//      it starts the reply. A desk: the Reply button shows on the hovered message and on no other,
+//      it starts the reply; with no hover there, no message shows its Reply button. A desk, in a
+//      Chrome of its own with a mouse: the Reply button shows on the hovered message and on no other,
 //      and focus plus Enter starts the reply, Esc lets it go. Then the strip over the box says
 //      whose message and its start; what is sent is exactly the format of half 1; the strip goes;
 //      the message as sent carries the card, and the card takes the chat back to the original and
@@ -111,14 +112,20 @@ const LEAD = { en: { ai: 'Replying to your message', me: 'Replying to my message
 const byHand = (lang, who, quote, body) => `${LEAD[lang][who]}: "${quote}"\n\n${body}`;
 const THANKS = { en: 'Thanks.', es: 'Gracias.' };
 const srv = await serveDir(WEB);
-let browser;
-try {
-  browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
-} catch (e) {
-  if (/no chrome/.test(String(e && e.message))) { console.log(['#SKIP', 'chat reply drawn', 'no chrome to render it in'].join('\x1f')); process.stdout.write(rows.join('\n') + '\n'); process.exit(0); }
-  throw e;
-}
-try {
+// ONE CHROME PER DEVICE: the phones, then a desk launched as a desk, with its mouse declared. One
+// browser switched from touch to desk was read as a phone at the desk on a Linux runner. The
+// runner has no pointing device, so headless Chrome there starts at (hover: none) and
+// (pointer: none). Touch emulation turned off goes back to that, not to a mouse, and the Reply
+// button, which a hover shows, never showed: four red rows on Linux and none on a Mac, where it
+// goes back to fine. The CSS is right as it stands, since a desk with a mouse reports hover.
+// CDP's Emulation.setEmulatedMedia takes `hover` and `pointer` without an error and changes
+// neither, measured. The launch switch is what sets them. Given two, Chrome takes the last, which
+// is how a Mac plays the runner: the no-pointer switch first, then this one.
+const MOUSE = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2';
+let browser, csp = [];
+async function device(phone) {
+  if (browser) { csp.push(...(browser.cspViolations ? browser.cspViolations() : [])); await browser.close(); browser = null; }
+  browser = await launch(phone ? { width: 390, height: 844, scale: 1, mobile: true } : { width: 1280, height: 800, scale: 1, mobile: false, args: [MOUSE] });
   await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // Fixture mode, and a record of every row that began a swipe, whatever happens to it after.
@@ -129,6 +136,16 @@ try {
       new MutationObserver((ms) => { for (const m of ms) if (m.target.getAttribute && m.target.getAttribute('data-swipe') === 'on') window.__swiped++; })
         .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-swipe'] });
     }` });
+  // A desk never has touch turned on, so it is never turned off.
+  if (phone) await browser.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+}
+try {
+  await device(true);
+} catch (e) {
+  if (/no chrome/.test(String(e && e.message))) { console.log(['#SKIP', 'chat reply drawn', 'no chrome to render it in'].join('\x1f')); process.stdout.write(rows.join('\n') + '\n'); process.exit(0); }
+  throw e;
+}
+try {
   const shot = async (name) => {
     if (!shots) return;
     const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
@@ -202,8 +219,13 @@ try {
 
   for (const [width, height] of [[390, 844], [360, 780], [1280, 800]]) {
     const phone = width < 900;
+    if (!phone) {
+      await device(false);
+      // Said here, so a desk that comes up as a phone is named as that, not as four hover rows.
+      is('the desk is a desk: a mouse, so (hover: hover) and (pointer: fine)', [true, true],
+         await browser.evaluate(() => [matchMedia('(hover: hover)').matches, matchMedia('(pointer: fine)').matches]));
+    }
     await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
-    await browser.call('Emulation.setTouchEmulationEnabled', phone ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
     for (const lang of ['en', 'es']) {
       const L = W[lang];
       setLangSource(() => lang);
@@ -246,6 +268,17 @@ try {
           is(`${tag}: ...past the mark the arrow is set, and the message drags no further than its stop`, [true, true], [far.armed, far.moved > 56 && far.moved <= 84]);
           await touch('touchEnd', 0, 0); await sleep(350);
           is(`${tag}: ...let go, the message is back in its place`, 0, (await cueOf(row.k)).moved);
+          // A finger has just been on that message. No hover on a touch screen, so no Reply button
+          // shows on any message: the swipe is the way in. Each button is still there, named, for
+          // a screen reader.
+          is(`${tag}: a touch screen has no hover, so with a finger just on a message no Reply button shows on any; each is still there for a screen reader`,
+             { hover: 'none', pointer: 'coarse', seen: 0, named: true },
+             await browser.evaluate(() => {
+               const bs = [...document.querySelectorAll('.chat > .msg .reply-btn')];
+               return { hover: matchMedia('(hover: none)').matches ? 'none' : 'hover', pointer: matchMedia('(pointer: coarse)').matches ? 'coarse' : 'not coarse',
+                 seen: bs.filter(b => Number(getComputedStyle(b).opacity) > 0.1 && b.getBoundingClientRect().width > 2).length,
+                 named: bs.length > 0 && bs.every(b => !!b.getAttribute('aria-label')) };
+             }));
         } else {
           // The mouse over the answer: its button and no other.
           await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(row.bx), y: Math.round(row.by) });
@@ -328,7 +361,7 @@ try {
       }
     }
   }
-  is('the page broke no content-security rule', [], browser.cspViolations ? browser.cspViolations() : []);
+  is('the page broke no content-security rule', [], [...csp, ...(browser.cspViolations ? browser.cspViolations() : [])]);
 } finally {
   try { await browser.close(); } catch {}
   srv.close();
