@@ -16,8 +16,8 @@
 //     setup of texts (SmsSetup) is the page's own sheet there, and a key for the iPhone is shown
 //     once over it (TokenSheet). A sign-in with a texted code has one line under its sender
 //     (SmsLine) saying whether they are; while they are not, its tap saves the sign-in and goes
-//     there, and closing the setup comes back to the sign-in (toSmsCodes). Nothing stacks past the
-//     sign-in's own sheet for it.
+//     there, and closing the setup comes back to the sign-in (toSmsCodes), with what the ghost's form
+//     had not saved put back in it once (takeHeld). Nothing stacks past the sign-in's own sheet for it.
 //   - With no display to open a window on, Show opens the live view (web/ui/browser-view.jsx) through
 //     useBrowserView: the one opener, which the ghost's ask for its browser uses too.
 //
@@ -128,7 +128,8 @@ export function withSites(text, sites) {
 // row under it.
 //   `open` is a sign-in to come back to ({ rec, read }: the record and the list it was read in,
 // ghosts.jsx's return from SMS codes): Sign-ins starts open, on that sign-in's sheet.
-export function useBrowserSetting({ g, here = 'ok', install = '', display = true, open = null, onChanged }) {
+//   `hold` answers what the ghost's form has not saved, for the line that leaves it (toSmsCodes).
+export function useBrowserSetting({ g, here = 'ok', install = '', display = true, open = null, hold = null, onChanged }) {
   const fleet = useFleet();
   const guard = g.guard || {};
   const [want, setWant] = useState(null);
@@ -241,7 +242,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
   } else if (view.sheet) {
     ask = view.sheet;
   } else if (signins) {
-    ask = <SigninsSheet key="signins" g={g} open={open} onClose={() => setSignins(false)} />;
+    ask = <SigninsSheet key="signins" g={g} open={open} hold={hold} onClose={() => setSignins(false)} />;
   }
   return { rows, ask };
 }
@@ -265,7 +266,7 @@ export function useBrowserView(g) {
 // again after each save or removal, and a read that fails says so where the list would be.
 //   Opened to come back to a sign-in (`open`), it starts on the list that sign-in was read in and
 // on its sheet, so the three sheets are drawn together, whole, and the list is read again under them.
-function SigninsSheet({ g, open = null, onClose }) {
+function SigninsSheet({ g, open = null, hold = null, onClose }) {
   const fleet = useFleet();
   const [read, setRead] = useState(open?.read || null);        // { signins, sources } | { failed }
   const [editing, setEditing] = useState(open?.rec || null);   // a record, or {} for a new one
@@ -278,7 +279,7 @@ function SigninsSheet({ g, open = null, onClose }) {
   const over = editing ? (
     <SigninEdit key={editing.id || 'new'} g={g} rec={editing.id ? editing : null} sources={read?.sources || []}
                 onSaved={(s) => { setEditing(s); load(); }} onRemoved={() => { setEditing(null); load(); }}
-                onSources={(sources) => setRead(x => ({ ...x, sources }))} onSms={(id) => toSmsCodes(g.slug, id)} onClose={() => setEditing(null)} />
+                onSources={(sources) => setRead(x => ({ ...x, sources }))} onSms={(id) => toSmsCodes(g.slug, id, hold?.())} onClose={() => setEditing(null)} />
   ) : null;
   return (
     <Modal sheet wide title={t('ghosts.signins.title', { name: g.name })} onClose={onClose} over={over}>
@@ -816,8 +817,25 @@ function SmsLine({ disabled, onSetup }) {
 // sheets from that), so closing the setup is one step back, the browser's own included.
 const SMS_GHOST = /^[a-z0-9][a-z0-9-]{0,62}$/, SMS_SIGNIN = /^[0-9a-f]{8}$/;
 export const smsReturn = (slug, id) => (SMS_GHOST.test(String(slug)) && SMS_SIGNIN.test(String(id)) ? `/ghosts/${slug}/signin/${id}` : null);
-function toSmsCodes(slug, id) {
+//   WHAT THE GHOST'S FORM HAD NOT SAVED goes too, but in this module's memory and nowhere else: not
+// storage, not the address, not the history entry, not the server. Settings takes the ghost's page's
+// place, so the form under the sign-in is gone with it, and its own fields (a new name, the line about
+// it, a rule half typed) would be dropped without a word. They are held here, keyed to their ghost,
+// and the return to that ghost's sign-in takes them back once (takeHeld, from ghosts.jsx); any other
+// opening of a form, that ghost's by hand or another ghost's return, never sees them. A reload
+// empties this module, so they are lost then, and the sign-in itself was saved before it left.
+// Settings opened directly holds nothing. The sign-in's own typed values are never here: the line
+// leaves only once its sheet is saved.
+let held = null;                                     // { slug, edits } | null
+export function takeHeld(slug) {
+  if (!held || held.slug !== slug) return null;
+  const { edits } = held;
+  held = null;
+  return edits;
+}
+function toSmsCodes(slug, id, edits = null) {
   const ret = smsReturn(slug, id);
+  held = ret && edits && Object.keys(edits).length ? { slug, edits } : null;
   if (!ret) { go('/settings/sms'); return; }
   readdress(ret);
   go(`/settings/sms/${slug}/${id}`);

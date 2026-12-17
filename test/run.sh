@@ -40444,10 +40444,17 @@ rm -rf "$GM"
 # the panel left out of Simple mode (2), the line always set up (1), a key not counted (3), the Mac's
 # switch not counted (1), the two wordings stacked (1), the setup opened over the sign-in again (5),
 # the tap going on after a field error (3) or skipping the save (3), the way back opening the form
-# alone (4), a setup Settings opened closing onto the ghosts (2, and the helper stopped), the typed
-# sender kept in session storage (1), the sender added to the address (2), the ghosts route dropping
-# the sign-in (5), a sign-in that is not there still opening the form (1), a sign-in id matched by its
-# start (1), and the Settings row on the line's long sentences, two lines at 360 in es (3).
+# alone (6, two of them the rows below of what the form had held), a setup Settings opened closing
+# onto the ghosts (2, and the helper stopped), the typed sender kept in session storage (1), the
+# sender added to the address (2), the ghosts route dropping the sign-in (5), a sign-in that is not
+# there still opening the form (1), a sign-in id matched by its start (1), and the Settings row on
+# the line's long sentences, two lines at 360 in es (3).
+#   What the ghost's form had not saved goes with the line in the page's memory only, keyed to its
+# ghost: back once on the return, still unsaved; gone from the form opened by hand and from the way
+# back taken again; never another ghost's; and in no storage, address or history entry. Off a Mac the
+# setup has no part for Messages. Watched red: the line holding nothing (2), what is held not dropped
+# once taken (1), held for whichever ghost comes back first (1), held in session storage too (1), and
+# the Mac's part drawn off a Mac (1).
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?

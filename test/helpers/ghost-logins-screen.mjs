@@ -70,11 +70,16 @@ try {
     window.fetch = (url, opts) => {
       const u = String(url);
       // Codes by text as this machine has them: the fixture has a key for an iPhone (set up);
-      // sms=none has no key and the Mac's Messages off (not set up), sms=mac no key and Messages on.
-      if (u.includes('/fixtures/ghost-logins.json') && q.get('sms'))
+      // sms=none has no key and the Mac's Messages off (not set up), sms=mac no key and Messages on,
+      // and sms=linux is a machine that is no Mac, as lib/otp-sms.mjs macState answers off one.
+      // otter=1 gives a second ghost a sign-in with a texted code, the API console's twin.
+      if (u.includes('/fixtures/ghost-logins.json') && (q.get('sms') || q.get('otter')))
         return real(url, opts).then(r => r.json()).then(j => {
           if (q.get('sms') === 'none') j.sms = { ...j.sms, tokens: [], mac: { ...j.sms.mac, on: false } };
           if (q.get('sms') === 'mac') j.sms = { ...j.sms, tokens: [], mac: { ...j.sms.mac, on: true } };
+          if (q.get('sms') === 'linux') j.sms = { ...j.sms, mac: { here: false, on: false, fda: false } };
+          if (q.get('otter') === '1')
+            j.signins['amber-otter'] = [{ ...j.signins['steady-heron'].find(x => x.id === 'c9e25a10'), id: 'd2c4e6f8', label: 'Status page' }];
           return new Response(JSON.stringify(j), { status: 200 });
         });
       if (u.includes('/fixtures/ghosts.json') && (q.get('display') || q.get('here') || q.get('ask') || q.get('holds')))
@@ -751,6 +756,81 @@ try {
   is('opened at its address with nothing behind it, closing still comes back to the sign-in', ['#/ghosts/steady-heron', signinTitles], await fresh('/settings/sms/steady-heron/c9e25a10'));
   is('...a sign-in the ghost does not have opens nothing over the ghost\'s page', ['#/ghosts/steady-heron', []], await fresh('/settings/sms/steady-heron/0badf00d'));
   is('...and an address with more than the two ids in it goes back to Settings', ['#/settings', []], await fresh('/settings/sms/steady-heron/c9e25a10%3Fx%3D1'));
+
+  // OFF A MAC there are no Messages to read: on Linux and Windows the server answers here: false
+  // (lib/otp-sms.mjs macState, whose own row is in otp-sms-check), and the setup draws its iPhone
+  // part and its keys and nothing of this Mac, its heading included.
+  await browser.call('Page.navigate', { url: `${srv.base}/blank?sms=linux` });
+  await until(() => document.readyState === 'complete');
+  await ev(() => { for (const key of Object.keys(localStorage)) if (key !== 'gf.base') localStorage.removeItem(key); sessionStorage.clear(); });
+  await browser.call('Page.navigate', { url: `${srv.base}/?sms=linux#/settings/sms` });
+  await sleep(300);
+  await smsOpen();
+  await until(() => document.querySelectorAll('.ghost-sms-keys li').length > 0, 40);
+  is('off a Mac (Linux, Windows), SMS codes shows the iPhone\'s part and its keys, and no part, switch or Full Disk Access line for this Mac\'s Messages',
+     [[en['ghosts.sms.iphone'], en['ghosts.sms.keys']], 1, false, false, false],
+     [await ev(() => [...document.querySelectorAll('.ghost-sms .ghost-sub')].map(h => h.textContent)), await ev(() => document.querySelectorAll('.ghost-sms-keys li').length),
+      await ev(() => !!document.getElementById('gs-sw-sms-mac')), await ev(() => !!document.querySelector('.ghost-sms-fda')), await ev(() => !!document.getElementById('gs-sms-mac'))]);
+  await shot('sms-sheet-notmac');
+
+  // THE FORM'S OWN UNSAVED EDITS go with the line, in memory only (ghost-logins.jsx toSmsCodes,
+  // takeHeld): back once on the return, still unsaved; gone from any other opening; never another
+  // ghost's; and in no storage, address or history entry on the way.
+  const NAME = 'Heron Draft 4d2e', ABOUT = 'Reads the status page 9b1f';
+  const formSays = () => ev(() => {
+    const f = document.querySelectorAll('.modal[role=dialog]')[0], save = f?.querySelector('footer button[type=submit]');
+    return f ? [document.getElementById('ghost-name')?.value, f.querySelector('.ghost-about')?.value, f.querySelector(':scope > header h2')?.textContent, !!save && !save.disabled] : null;
+  });
+  const heldWhere = () => ev((xs) => xs.map(x => [JSON.stringify(localStorage).includes(x) || JSON.stringify(sessionStorage).includes(x),
+    location.href.includes(x) || location.href.includes(encodeURIComponent(x)), JSON.stringify(history.state ?? null).includes(x)]), [NAME, ABOUT]);
+  const shut = async () => { for (let i = 0; i < 4 && await ev(() => !!document.querySelector('.modal[role=dialog]')); i++) { await click('.modal > header .x'); await sleep(200); } };
+  const leave = async (typed) => {
+    await until(() => !!document.querySelector('.btn.ghost-edit'), 60);
+    await click('.btn.ghost-edit');
+    await until(() => !!document.getElementById('ghost-name'));
+    if (typed) { await type('#ghost-name', NAME); await type('.ghost-about', ABOUT); }
+    await ev(() => document.getElementById('ghost-tab-guard').click());
+    await until(() => !!document.querySelector('.ghost-signins-open'));
+    await click('.ghost-signins-open');
+    await until(() => !!document.querySelector('[data-signin=c9e25a10] .ghost-signin-row'));
+    await ev(() => document.querySelector('[data-signin=c9e25a10] .ghost-signin-row').click());
+    await until(() => document.querySelector('.ghost-sms-line')?.dataset.show === 'unset', 40);
+    await click('.ghost-sms-go');
+    return until(() => location.hash === '#/settings/sms/steady-heron/c9e25a10' && !!document.querySelector('.ghost-sms-make'), 60);
+  };
+  const reopened = () => until(() => document.querySelectorAll('.modal[role=dialog]').length === 3 && !!document.getElementById('gs-from') && !location.hash.includes('/signin/'), 60);
+  await open('sms=none&otter=1', '/ghosts/steady-heron');
+  await leave(true);
+  const onSettings = await heldWhere();
+  await click('.modal > header .x');
+  await reopened();
+  const cameBack = await formSays(), afterBack = await heldWhere();
+  is('the ghost\'s form comes back from the line with what it had not saved, the typed name and line about it, still unsaved: its title is the saved name and Save is there to press',
+     [NAME, ABOUT, signinTitles[0], true], cameBack);
+  await shut();
+  await click('.btn.ghost-edit');
+  await until(() => !!document.getElementById('ghost-name'));
+  const byHand = await formSays();
+  await shut();
+  await ev(() => { location.hash = '#/ghosts/steady-heron/signin/c9e25a10'; });
+  await reopened();
+  const byAddress = await formSays();
+  is('...once: the form closed and opened again by hand, and the sign-in\'s way back taken again by its address, both have the saved name and no line about it',
+     [['Steady Heron', ''], ['Steady Heron', '']], [byHand?.slice(0, 2), byAddress?.slice(0, 2)]);
+  await shut();
+  await leave(true);
+  await ev(() => { location.hash = '#/ghosts/amber-otter/signin/d2c4e6f8'; });
+  const otterOpen = await until(() => document.querySelectorAll('.modal[role=dialog]').length === 3 && !!document.getElementById('gs-from') && location.hash === '#/ghosts/amber-otter', 60);
+  const otter = await formSays(), afterOtter = await heldWhere();
+  await shut();
+  await ev(() => { location.hash = '#/ghosts/steady-heron/signin/c9e25a10'; });
+  await reopened();
+  const heron = await formSays();
+  is('...and another ghost\'s form never gets them: held for one ghost, the other\'s sign-in opened by its address has its own name, and the first still gets its own back',
+     [true, ['Amber Otter', ''], [NAME, ABOUT]], [otterOpen, otter?.slice(0, 2), heron?.slice(0, 2)]);
+  is('...nothing of what is held reaches storage: localStorage and sessionStorage, the address and its history entry carry neither typed value, on Settings or after either way back',
+     [[[false, false, false], [false, false, false]], [[false, false, false], [false, false, false]], [[false, false, false], [false, false, false]]],
+     [onSettings, afterBack, afterOtter]);
 
   // The shots: the entry in Settings, its sheet, the line in Add sign-in not set up and set up, and
   // the sign-in it comes back to; at 390 and 360. Each wording of the line is one line in its sheet.

@@ -855,8 +855,10 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
 - **SMS codes** is a panel of Settings, right after the keys, in full mode and in Simple mode alike.
   Codes by text are set up there once, for every ghost's sign-ins: a key for the iPhone's
   automation (shown once, in a sheet of its own over the setup), the keys made so far with Revoke,
-  and on a Mac the switch that reads its Messages. Its row says whether codes are set up: a key
-  exists, or the Mac's Messages are on.
+  and on a Mac the switch that reads its Messages. Off a Mac (Linux, Windows) the server says there
+  are no Messages here, and the setup has the iPhone's part and its keys only: no part, switch or
+  line about Messages. Its row says whether codes are set up: a key exists, or the Mac's Messages
+  are on.
   - A sign-in whose code comes by text has one line under its sender. Set up, it says so. Not set
     up, or when that cannot be read, it is a link, **Set up SMS codes**. The tap saves the sign-in
     first, through Save and its checks: a field that is wrong is said in its place and the sheet
@@ -864,9 +866,14 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     on SMS codes. Nothing opens over the sign-in's own sheet for it.
   - Closing SMS codes reached from that line opens the ghost's form, its Sign-ins and that sign-in
     again, showing what was saved. Opened from Settings itself, closing stays on Settings.
+  - What the ghost's own form had not saved (a new name, the line about it, a rule half typed) is
+    held while Settings is open, in the page's memory only, for that ghost: the form comes back with
+    it, still unsaved, once. Opened any other way, by hand or as another ghost's way back, a form
+    starts from what is saved. A reload drops what was held; the sign-in itself was saved already.
   - The way back is in the address and is two ids, nothing more: `#/settings/sms/<ghost>/<sign-in>`.
-    What was typed is never carried; it went into the save or nowhere. A reload keeps the way back,
-    and an address whose ids are not a ghost's sign-in opens nothing over the ghost's page.
+    Nothing typed is in it, in storage or in the history entry: the sign-in's values went into its
+    save or nowhere, and the form's are held as above. A reload keeps the way back, and an address
+    whose ids are not a ghost's sign-in opens nothing over the ghost's page.
 - **Routes**, all under `/api/ghosts/<verb>`:
   - `browser {slug, on}`
   - `browser-check` (the tool's)
