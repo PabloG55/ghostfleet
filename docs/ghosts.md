@@ -321,9 +321,12 @@ call does not run.
 and only the owner turns it on, one ghost at a time (the route refuses a ghost), with a passkey
 touched for it now, at this machine too. Local trust never stands in for it: local trust is any
 process of the owner's account that reaches the loopback, and a ghost's own shell is one, so with
-local trust answering for the passkey a ghost could turn it on for itself. Off needs none. On, only the
-owner's own confirmed rules still hold a call; what a switch, or "it could not check", would have
-held runs, and each is one audit row in words, never the command line. Two things it never
+local trust answering for the passkey a ghost could turn it on for itself. At the computer itself,
+the first switch turned on with no passkey in that browser opens a sheet, **Set up a passkey**:
+**Set up passkey** asks the computer for a fingerprint or its password, and the passkey stays on that
+computer; turning the switch on then asks for it once more, for the switch itself. Off needs none.
+On, only the owner's own confirmed rules still hold a call; what a switch, or "it could not check",
+would have held runs, and each is one audit row in words, never the command line. Two things it never
 loosens: everything in the paragraph above is still refused, and so are a ghost's own clicks, keys
 and screenshots.
 

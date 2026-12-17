@@ -77,21 +77,51 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   and Chrome's shared styles (`chrome://resources/`); with them refused, a PDF is a blank page.
   Those two are Chrome's own files and hold nothing of the owner's. A page of either, or any other
   extension's file, is still refused.
-- **Refused: the fleet's own servers.** A request to this machine is refused on the fleet's ports,
-  whatever the path, and on any port for a path under `/api/` (decoded, slashes collapsed, any
-  case). "This machine" is `127.0.0.0/8`, `localhost` and its subdomains, `[::1]`, `0.0.0.0`,
-  `[::]` and their v4-in-v6 spellings, as the browser writes them (`2130706433` has become
-  `127.0.0.1` by then). The fleet's ports are:
+- **Refused: this computer and its network, by any name, address, port or protocol**
+  (`lib/ghost-net.mjs`).
+  - **How.** Every connection the browser makes goes through a SOCKS5 proxy the engine runs on
+    127.0.0.1. Chrome is started with `--proxy-server=socks5://…` and
+    `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. Chrome hands the
+    proxy the name and the port, for `http`, `https`, `ws` and `wss` alike.
+  - The proxy resolves the name, refuses it if *any* address it answers is this computer or its
+    network, and connects only to the address it checked. Nothing of the request has left by then.
+  - "This computer or its network" means:
+    - **IPv4:** 0/8, 10/8, 100.64/10 (shared, where a tailnet lives), 127/8, 169.254/16,
+      172.16/12, 192.168/16, 224/4 and 240/4.
+    - **IPv6:** `::`, `::1`, fc00::/7, fe80::/10, fec0::/10 and ff00::/8.
+    - **v4 inside v6:** any v6 spelling of a blocked v4 address (mapped, compatible, SIIT, NAT64,
+      6to4).
+    - **This machine's own addresses:** every address on its interfaces, read when asked. That
+      includes its tailnet and public addresses, where a service on 0.0.0.0 answers.
+    - **Names, before any lookup:** `localhost`, `*.localhost`, `*.local`, `*.internal` and this
+      machine's own names.
+  - **Rebinding.** A lookup is kept for 30 s, and the engine's own check uses the same one. A name
+    that answers a public address and then 127.0.0.1 is judged on what its connection would reach.
+  - **Redirects.** Each redirect hop is a new connection, refused like the first.
+  - **No local sites.** A site the owner runs on this computer or the LAN doesn't load in a ghost's
+    browser, on any port (§5).
+- **Refused in words first: the same, at the Fetch layer** (`refusalOf(url, ports, part)` in
+  `lib/ghost-browser.mjs`), so a page and `open` are told why. It refuses:
+  - the fleet's ports, whatever the path;
+  - any port, for a path under `/api/` (decoded, slashes collapsed, any case);
+  - every address and name above (`local`).
+
+  A connection only the proxy saw (a WebSocket, a name that resolved here) is audited with the
+  rest and said once: "that page tried to reach this computer or its network (…), which a ghost's
+  browser never may: nothing was loaded". The fleet's ports are:
   - `serve.json`'s `port`, from the `--serve` the tool is given (the localhost listener shares it);
   - every port in `ports` on any `browser-check` answer (§3);
   - while a Mac's window is shown, that window's own debugging port.
-
-  Every other port of this machine stays open: a site the owner runs locally loads.
-- **What this does not see, and what holds there instead.** A *name* that resolves to this machine
-  is not seen here, since a request carries the name and not the address: fleet-serve refuses a
-  Host it does not answer to. A WebSocket is not a request Fetch pauses (measured: neither Fetch
-  nor `Network.setBlockedURLs` stops one): fleet-serve's only WebSocket, `/api/term/ws`, requires
-  an Origin configured for its listener, which a page cannot forge, and a single-use ticket.
+- **What the proxy doesn't see is turned off.**
+  - **WebRTC** sends UDP of its own (STUN, ICE checks). The profile's
+    `webrtc.ip_handling_policy: disable_non_proxied_udp`, written before every launch, stops it. On
+    Chrome 159 the command-line switch of that name does nothing (measured).
+  - **WebTransport** sends nothing with a proxy set (measured).
+  - The proxy carries CONNECT only: BIND and UDP ASSOCIATE are refused.
+- **A WebSocket is not a request Fetch pauses** (measured: neither Fetch nor
+  `Network.setBlockedURLs` stops one), so the proxy is what refuses one to this computer.
+  fleet-serve's only WebSocket, `/api/term/ws`, also requires an Origin configured for its listener
+  and a single-use ticket.
 - **What the press's writes (§3) cannot stop.** They hold the requests a press sends, and only
   those Fetch pauses:
   - **A WebSocket's frames.** A message sent on a socket after a press is not a request, so a
@@ -131,7 +161,7 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 
 | tool       | arguments                                      | what it does                                         |
 |------------|------------------------------------------------|------------------------------------------------------|
-| `open`     | `url`, `tab?: "new"`                           | go to a page                                         |
+| `open`     | `url`, `tab?: "new"`                           | go to a page on the internet: never this computer or its network (§1) |
 | `tree`     | `depth?`                                       | the page as an accessibility snapshot, each element with a ref (`e12`) |
 | `look`     |                                                | a screenshot, with secret fields masked              |
 | `click`    | `ref`                                          | click an element                                     |
@@ -227,10 +257,13 @@ owner's rules and Always:
     worked out again here: a second submit after a sign-in's code is a new press, asked again.
     Only the press's own answer counts. A password or a code filled on the page passes no other
     press's writes: a `type=button` inside the code's form that POSTs by fetch does not submit
-    that form, so it claims no grant and is asked at its write and held, and the code's submit
-    after it still has its grant. A press can be let through as `signin` only by submitting the
-    form the server filled, and its writes then go with it, so no write can spend a grant on its
-    own.
+    that form, so it claims no code and is asked at its write, and the code's submit after it
+    still has its grant. A press is let through as `signin` by submitting the form the server
+    filled, and its writes then go with it. A press that submits nothing (a `type=button` whose
+    script signs in by fetch) claims the password, never the code, and is granted nothing; its
+    first write is asked again with that claim, and that write spends the password's grant when it
+    goes to the sign-in's learned login page on its own origin, or is held as the sign-in's first
+    when none is learned. So a write can spend a grant: the password's only, and only at that page.
   - Every other allowed press is asked again at its first write, with `sent` (the method, and the
     address with no query) and with `submit` added to its kinds. That one answer covers every other
     write the press sends in its window. Allow: they leave. Hold: none leaves, the press answers
@@ -248,6 +281,9 @@ owner's rules and Always:
     press's own. The owner's host rules read `sent` as they read a form's action.
   - GETs, ordinary navigation and a link pass as before, and every request is still held to
     `refusalOf` (§1).
+  - **A press's write to this computer or its network is refused, not asked.** The engine runs the
+    proxy's own lookup before it asks the server. Such a write is failed in the page and refused in
+    words, and no Once is spent on it.
 - **Signing in is not held.** A login submit carrying the sign-in's own password or code, on that
   sign-in's own origin, is `signin`: allowed and audited.
   - **The password**, within these bounds and only these:
@@ -259,14 +295,33 @@ owner's rules and Always:
     (c) It falls within 5 minutes of that fill.
     (d) The first submit spends it. A second submit of the same form is judged as any press; a
     new fill starts a new one. Enter in the password field is that form's submit.
+    (e) It is a submit to the sign-in's LOGIN PAGE: the path its form posts to, or, for a button
+    that submits nothing and signs in by script, the path of the write it sends (the press itself
+    is granted nothing; its write is asked again, under the press's writes). The owner names that
+    page once. A sign-in with none learned holds its first such submit as its first sign-in
+    (reason `login`), with the page it is on and the path it sends to; the card asks "First
+    sign-in on <site>: is this the login page?" with Allow once and No, never Always (a 409;
+    `ONCE_ONLY`). Once writes the path into the sign-in's record, on the server (`learnLogin`), and
+    keeps no Once for the press: the ghost presses it again and the grant lets it through. No keeps
+    nothing, and the next asks again. From then on, a submit to any other path of the site that
+    carries the password is judged as any press. The code's bounds are not changed by it.
     These forms are no sign-in, whatever the fill, and a press in one is judged as any press:
     one with two or more password fields; one with a field marked `autocomplete="new-password"`
-    (read before the fill turns that field's autocomplete off); and one with a password field the
-    ghost typed into. That is an account's settings, a password change and a new account: a
-    "Save changes" form that changes the email and sets a new password the ghost typed is held.
-    It does not cover a form with only the current password and a field of another kind (an
-    email change that asks for the password alone); a submit of that is held only by the rules
-    above if it reads as one.
+    (read before the fill turns that field's autocomplete off); and one with ANY field the ghost
+    typed into, read when the password goes in and again at the press. A username goes in with the
+    `password` tool's `username_ref`, which is not typing. That is an account's settings, a
+    password change and a new account: an email change beside the current password is held and
+    says it typed (`typed`), and so is a login whose username the ghost typed.
+    With the data switch off, nothing is held as a submit, this included: a first sign-in goes,
+    and nothing is learned.
+    One endpoint for everything (a site that logs in and changes settings at the same path, such
+    as GraphQL) is not told apart by (e): a script's write there carrying the password goes as the
+    sign-in's. A field typed into its form is still caught by the typed rule, so an email change
+    there is held; a form there that asks only for the password (a "turn off two-factor" with no
+    other field) is not.
+    The typed rule marks the fields themselves, the elements the ghost typed into. A page that
+    draws a typed field again as a new element (one re-made on every render) loses the mark, and
+    there the login page is what still holds.
   - **The code** (`field: 'code'`), within these bounds and only these:
     (1) The code in the submitted form was filled by the sign-in's OWN code tool (TOTP, email or
     SMS) for THIS sign-in, and not typed by the ghost. The `filled` record names the sign-in and the
@@ -284,21 +339,22 @@ owner's rules and Always:
     decision 2, so the sign-in grant never covers delete, pay, send or issue, and such a press is
     held like any other. A form that asks for the password again before "Delete repository" has a
     filled password field, and its press is judged as any press.
-  - How each bound is kept: the browser's engine keeps one record per field it filled
-    (`filledFor`), drops it when the ghost types into that field or presses any key there but
-    Enter and Tab, and claims `field: 'code'` only for a click on a submit of that field's own
-    form, or Enter in that very field. With each claim it sends the form's key and what the form
-    holds at press time (`signinForm`: how many password fields, whether one asks for a new
-    password, whether the ghost typed into one). The server notes each value it filled
-    (`noteFilled`, with `what`, the time, and the form key and facts the browser answered the fill
-    with) and believes a password's claim only for an unspent password it filled for that sign-in,
-    in that same form, in the last five minutes; and a code's only with an unspent code it filled
-    for that sign-in in that same form, and a password it filled for the same sign-in in the last
-    five minutes whose code has not been used (`browserDecide`, `SIGNIN_S`). The first password
-    submit it lets through spends the password (`spendPassword`); the first code submit spends the
-    code AND the password step it rode on (`spendCode`), so a second submit after the code, or a
-    second code from the same password step (a wrong code tried again), is held for the owner. A
-    new password step starts a new one.
+  - How each bound is kept: the browser's engine keeps one record per field it filled (`filledFor`),
+    drops it when the ghost types into that field or presses any key there but Enter and Tab, and
+    claims `field: 'code'` only for a click on a submit of that field's own form, or Enter in that
+    very field; a click that submits nothing claims the password only. With each claim it sends the
+    form's key and what the form holds at press time (`signinForm`: how many password fields,
+    whether one asks for a new password, whether the ghost typed into one, and whether it typed into
+    any field of it, `typedAny`). The server notes each value it filled (`noteFilled`, with `what`,
+    the time, and the form key and facts the browser answered the fill with) and believes a
+    password's claim only for an unspent password it filled for that sign-in, in that same form, in
+    the last five minutes; and a code's only with an unspent code it filled for that sign-in in that
+    same form, and a password it filled for the same sign-in in the last five minutes whose code has
+    not been used (`browserDecide`, `SIGNIN_S`). The first password submit it lets through spends
+    the password (`spendPassword`); the first code submit spends the code AND the password step it
+    rode on (`spendCode`), so a second submit after the code, or a second code from the same
+    password step (a wrong code tried again), is held for the owner. A new password step starts a
+    new one.
   - An owner's rule that matches the press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
@@ -357,6 +413,16 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
     field, a frame of another site).
   - It refuses a ghost whose Use a browser is off, and a record on disk that no longer reads as a
     sign-in (409), so a hand-edited record never reaches a command.
+  - **It gives no password or code while any ghost has Use this computer on**, and says whose
+    switch it is (409, "Turn off Use this computer for <ghost> to sign in"); a username still
+    fills. Such a ghost runs what it likes as the owner, and every ghost's control socket is a file
+    of that account: it can remove a teammate's socket as easily as its own, listen at that path
+    and read the token beside it (§5). This is asked before the socket is, so no source is read,
+    and again just before the value is sent, because an emailed code can take minutes and a switch
+    can go on meanwhile. Turning a switch off ends neither a listener the ghost left nor the
+    browsers it sat beside: a browser whose socket was bound before the off is refused too, in
+    words that say the browser has to start again, and the off asks every ghost with a socket for
+    the restart that binds a new one. Removing a ghost with the switch on counts as an off.
   - Its audit row says who, which sign-in (by label), what (`password`/`code`) and where, and never
     the value. Nothing about the value is written to any log, and no error or exception message
     carries it.
@@ -464,8 +530,11 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
 - **Control** is a unix socket, `<state folder>/control.sock` (0600, in the 0700 state folder of
   §1), owned by the MCP process. fleet-serve is its only client, for itself and the live view (§10).
   It takes one JSON line per request, and every line carries the launch's token:
-  - **The token** is 32 random bytes, as hex, in `control.token` beside the socket (0600). Each
-    launch of the tool writes a new one before the socket listens, and removes both when it ends.
+  - **The token** is 32 random bytes, as hex, in `control.token` beside the socket (0600).
+  - **Each launch takes the path back.** It binds its socket beside the path and renames it onto
+    the path, which replaces whatever listened there in one step, and only then writes a new
+    token, so no caller reads it while its connect could still reach what the path held. When the
+    tool ends it removes both, and only while they are still its own: a newer launch's are left.
   - **A line without it, with a wrong one, or with the launch before's** is answered
     `{ ok: false, why: 'bad-token' }`, and its connection is closed; nothing it asked is done. The
     check compares sha256 digests in constant time.
@@ -507,6 +576,20 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   approves runs whatever it says. Either one can read the profile and, with the token beside the
   socket, drive the browser through `control.sock` without the guard. The token keeps out a process
   that does not read the state folder; it cannot keep out one that does.
+  - **While Use this computer is on, the ghost is the account.** It can read ghostfleet's own store
+    through a script it writes itself. It could also remove any ghost's socket, listen at that path
+    and read the token beside it, and the next password or code fleet-serve sent would be its own,
+    including what fleet-serve reads from 1Password, Bitwarden and the work store, which the ghost
+    cannot reach any other way. So while any ghost has Use this computer on, no browser is given a
+    password or a code (§4), and a launch takes its socket's path back from whatever listens there
+    (above). Once the switch has been on, the ghost may have left a process running that outlives
+    it, and turning the switch off does not undo that: such a process can bind after the off, and
+    then passes.
+  - **The browser's secrets are protected from ghosts, not from the account's unguarded
+    sessions.** The same planted listener is open to every session of this account that runs
+    without the ghost guard, meaning fleet workers and leads, which bypass permissions by default.
+    Such a session can take the socket's path at any time, and every password or code sent until
+    the browser next starts goes to it.
 - **Cookies are plaintext at rest.** The engine starts Chromium with `--use-mock-keychain` on a Mac
   and `--password-store=basic` on Linux (§1), so nothing the system holds encrypts the profile's
   cookies, and reading the profile is taking its sessions. That is why the profile is out of the
@@ -615,6 +698,41 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     with it on. So is a path that starts with a variable the guard does not know, when the rest does
     not spell the state folder's name (`$X/ghostfleet/brow*/…`). Finding a port (`lsof`, `ps`) is not
     held; using one is.
+- **A Mac's shown window answers to any process of this account.** While it is shown, its
+  debugging port is on loopback, and through it any process of this user reads and works every tab,
+  signed in. The guard holds a ghost's use of such a port (`cdpActs`, above); nothing holds another
+  process's. The window is no child of the engine either: if the engine ends while the window
+  lives, its `--proxy-server` port is free, and a listener planted there becomes that window's
+  proxy. It sees every name the window asks for and any page sent without TLS, and it can steer
+  where the window's connections go.
+- **"Its network" is the private, shared and link-local ranges and this machine's own addresses**
+  (§1). A device on the LAN with a global IPv6 address is reached like any host on the internet,
+  and so is a port the router forwards back through its public IPv4 (hairpin NAT).
+- **A site on this computer or the LAN can't be used by a ghost.** The owner's router page, a NAS
+  or a dev server on localhost don't load, and there is no switch to allow one.
+- **Names go to this machine's resolver**, not to Chrome's own. The proxy resolves every name a
+  page uses with the system's lookup. A Secure DNS setting in Chrome doesn't apply to a ghost's
+  browser. Whatever the system resolver forwards to sees the names a ghost's pages ask for.
+- **HTTP/3 and UDP aren't used.** The proxy carries TCP only:
+  - a site loads over HTTP/2 or 1.1;
+  - a call's media goes over TURN on TCP, which goes through the proxy, or not at all;
+  - a site that serves only over QUIC doesn't load.
+- **The suite's way through is an environment variable.** The engine lets the loopback ports
+  listed in `GHOSTFLEET_BROWSER_STUB_PORTS` through, never the fleet's port, and only when the
+  variable is set on the process that launches the engine. A ghost cannot set it:
+  - a tool call that names it is denied, in any case;
+  - a call that builds the name as it runs is a script, held as a call the guard cannot read while
+    Use this computer is off;
+  - its `.mcp.json` entry sets no environment, and its settings and MCP files are protected;
+  - launching the engine at all needs the ghost's profile, which is protected too.
+
+  A process of the owner's account that launches the engine with it set opens those loopback
+  ports, and only those, to that ghost's browser.
+- **A sign-in's bounds read the page, and a page decides what it draws** (§3, the password's
+  bounds). A page that draws a field the ghost typed into again, as a new element, loses the typed
+  mark, and only the learned login page holds there. A site that signs in and changes its settings
+  at one endpoint, as GraphQL does, is not told apart by its login page: a form there that asks
+  only for the password is let through as the sign-in's.
 
 ## 6. Sign-ins
 
@@ -627,11 +745,18 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     otp: { method: 'none' }
        | { method: 'totp', seed: { source, item } }
        | { method: 'email', imap: { host, port, user, password: { source, item } }, from, pattern?, timeout? }
-       | { method: 'sms', from?, pattern?, timeout? } } ] } }
+       | { method: 'sms', from?, pattern?, timeout? },
+    login?: '/path' } ] } }
 ```
 
 - **Edited by the owner only**, and on the machine the ghost runs on, like the rest of its
   settings. The owner adds, edits and removes them in the ghost's settings, in a sheet.
+- **Its login page** (`login`, a path such as `/login`) is learned once, from the owner: their
+  Allow once on the sign-in's first submit writes it (§3, (e)). The sheet shows it as one line
+  under the site, "Login page: <site><path>", with Forget (`signin-forget`). Forget, or saving the
+  sign-in with another site, takes it away, and the next first submit asks again. `signin-save`
+  never takes one from its body, and an edit on the same site keeps it. A record whose `login` is
+  not a bare path (a query, a fragment, a backslash) is no sign-in, and its fill is refused.
 - **A username is text, or a ref.** As text it is what the `password` tool types into
   `username_ref`. As a ref it is read from its source at the fill, like a password, which is how
   `bw get username` serves it.
@@ -721,10 +846,11 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   in for it. Local trust is any process of the owner's account that reaches the loopback, and a
   ghost's own shell is one, so with local trust answering for the passkey a ghost could turn its own
   browser on. `fleet-ghost browser <ghost> on` is refused for the same reason, with words that say
-  to turn it on in the ghost's Edit; a browser with no passkey of its own says to turn it on from
-  the phone. Off needs none. On, the browser server is written into the ghost's `.mcp.json`
-  and `enabledMcpjsonServers`, and the ghost restarts on the same chat to load it. Off, both come
-  out and the profile is left alone.
+  to turn it on in the ghost's Edit. On this computer's own app, a browser with no passkey of its
+  own opens a sheet, **Set up a passkey**, that makes one, and only a browser that cannot make a
+  passkey says to use another browser or the phone. Off needs none. On, the browser server is
+  written into the ghost's `.mcp.json` and `enabledMcpjsonServers`, and the ghost restarts on the
+  same chat to load it. Off, both come out and the profile is left alone.
 - **Routes**, all under `/api/ghosts/<verb>`:
   - `browser {slug, on}`
   - `browser-check` (the tool's)
@@ -737,6 +863,7 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - `signins {slug}` (the owner's list, without values)
   - `signin-save {slug, signin, values?}` (the owner's; `values` go straight into the store)
   - `signin-remove {slug, id}`
+  - `signin-forget {slug, id}` (the owner's: the sign-in forgets its login page)
   - `sms-token` / `sms-token-revoke`
   - `sources` / `source-save`
 
@@ -767,12 +894,15 @@ owner's.
   - Only an answered browser ask, or the owner's own press, may show the browser.
 - **Sign-ins:**
   - `signins {slug}` → `{ signins: [{ id, label, origin, username, password: { source, item, set },
-    otp: { method, …, seed?: { source, item, set }, imap?: { host, port, user, password: { source, item, set } } } }],
-    sources: [{ id, label, ready }] }`. A ref of the ghostfleet store is `item` (its name) with
-    `set: true|false`, and its value is never returned.
+    otp: { method, …, seed?: { source, item, set }, imap?: { host, port, user, password: { source, item, set } } } },
+    login }], sources: [{ id, label, ready }] }`. A ref of the ghostfleet store is `item` (its
+    name) with `set: true|false`, and its value is never returned. `login` is the learned login
+    page's path, or null.
   - `signin-save {slug, signin, values?: { password?, seed?, imap_password? }}` → `{ signin }`. A
     value goes straight into the store under a name the server makes, and the record keeps the ref.
   - `signin-remove {slug, id}`
+  - `signin-forget {slug, id}` (the owner's) → `{ signin, text }`: the sign-in forgets its login
+    page.
 - **Secret sources:**
   - `sources` → `{ sources: [{ id, label, ready, command, server?, secrets: { <field>: { name, set } } }] }`.
     `server` is Bitwarden's only.

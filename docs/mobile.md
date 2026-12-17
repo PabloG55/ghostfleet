@@ -461,9 +461,18 @@ The server grants local access only when all of these hold:
 - there are no forwarding headers, including pair signatures; unknown headers also fail
   closed, using a small allowlist of normal browser headers;
 - every state-changing request and terminal WebSocket upgrade has the exact local Origin;
+- the browser did not say the request came from another site: `Sec-Fetch-Site` is absent,
+  `same-origin` or `none`, and anything else fails closed, `same-site` included. An `<img>` or a
+  no-cors fetch from another site sends no Origin, and its answer is opaque, but what it asks for
+  is done; this closes that. Every client of ours sends one of the three: the desk page in Chrome
+  and in WebKit, curl, the hooks and the MCP tools;
 - on Linux, the client socket belongs to the daemon's uid. The daemon finds the client's
   complete address/port tuple in `/proc/net/tcp` or `/proc/net/tcp6` and reads its uid.
   Another user on the same box, or an unreadable proc table, gets the passkey lock.
+
+A request with no Host, and every request at a listener that answers to no name, is refused. The
+403 says only "unexpected Host", and the names this server answers to go to its log, not to the
+client.
 
 These checks are per request. The client learns `local_trust` from `/api/health`; it never
 infers trust from the address bar and receives no reusable local bearer token. Every POST
@@ -513,6 +522,19 @@ Settings, **Connect a phone**, to either:
   trust (under WSL the browser reaches the daemon through a relay). The new passkey records
   which device opened its code (`fleet-serve clients`, and the audit log). Revoking
   a device closes a code it has open; devices it already added stay until revoked themselves.
+
+The computer's own app makes a passkey for itself through the same window. A switch that needs a
+passkey touched now (Use this computer, Use the screen, Use a browser, this Mac's Messages) opens
+**Set up a passkey** when the browser has none, and the sheet asks `POST /api/desk-enrol`:
+
+- it opens a window for a client named `desk`, numbered from the second one on, never a phone's
+  name;
+- it opens for this computer's own app on local trust, or for an enrolled device that has just
+  passed its passkey for this route;
+- a paired machine is refused, a relay is refused, and a session token alone is 428;
+- the code goes back to the page and on to `/api/auth/register`: it is never typed and never shown;
+- `fleet-serve clients` lists the desk, and the audit records `enroll_open`, confirmed `local` or
+  `passkey:desk-enrol`.
 
 A paired machine is refused in every case. With no HTTPS name a phone can reach, no QR is
 drawn and one line says what is missing. Under it, **Use it from anywhere** takes a join code
