@@ -103,12 +103,12 @@ async function list(only) {
     for (const a of d.accounts) {
       console.log(`  ${a.active ? '*' : ' '} ${a.name.padEnd(w)}  ${fmtWin(a.five_hour, '5h')} ${fmtWin(a.seven_day, '7d')} ${a.state}${a.active && a.state !== 'active' ? ' (active)' : ''}`);
       if (a.fix) console.log(`    ${a.fix}`);
-      // Which account is which: what it has run and been refused, and how old its last word is.
-      console.log(`      ${modelsLine(a.models)} · last reading ${a.last_read}`);
       const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers,
                     a.auto ? 'saved from a /login (fleet-accounts add names it)' : '',
                     a.projects && a.projects.length ? `used by project ${a.projects.join(', ')} (fleet-project set <p> account default gives it back)` : ''].filter(Boolean);
       console.log(`      ${more.join(' · ')}`);
+      // Which account is which: what it has run and been refused, and how old its last word is.
+      console.log(`      ${modelsLine(a.models)} · last reading ${a.last_read}`);
     }
   }
 }

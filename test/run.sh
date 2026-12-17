@@ -27167,7 +27167,7 @@ if command -v node >/dev/null 2>&1; then
   is "it carries no address, organization, token, login id, home path or unlisted profile" "0 of 7 accounts" \
      "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|hidden|'"$UA" "$UA/on.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.reduce((n, p) => n + p.accounts.length, 0)) } catch { console.log(0) }' "$UA/on.json") accounts"
   is "...and no key beyond the ones named" \
-     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,workers" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,lacks,last_read,left,models,name,ok,pct,pin,profile,profiles,ran,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,untried,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/on.json")"
   # ── profiles NOT set up for switching: one account each, read from its sessions' records ──
@@ -27194,7 +27194,7 @@ if command -v node >/dev/null 2>&1; then
   is "no address, organization, token or login in the bytes of the answer, of the profiles that carry a decoy" "0 of 2 profiles" \
      "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|@|sk-ant|email|'"$UA" "$UA/singles.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.filter(p => p.single).length) } catch { console.log(0) }' "$UA/singles.json") profiles"
   is "...and no key beyond the ones named, the single's own among them" \
-     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,workers" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,lacks,last_read,left,models,name,ok,pct,pin,profile,profiles,ran,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,untried,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/singles.json")"
   # The paired machine answers with its own list; the sheet gets this machine's profiles first, then
@@ -34076,7 +34076,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
      "$(grep -c 'parking ALL' <<< "$out" || true) $(grep -c 'budget 99%' <<< "$out" || true)"
   ax "$ROOT/bin/fleet-experimental" disable accounts >/dev/null
   out="$(gov)"
-  is "accounts off: the governor's own ceiling, exactly as before" "1" "$(grep -c 'budget 99% >= 98% -> parking ALL' <<< "$out" || true)"
+  is "accounts off: the governor's own ceiling, on the accounts line (one line for spent)" "1" "$(grep -c 'budget 99% >= 97% -> parking ALL' <<< "$out" || true)"
   # ── the launch says which login it started on, only with the switch on ──────────
   printf '#!/bin/sh\nexit 0\n' > "$AC/stub/claude"; chmod +x "$AC/stub/claude"
   here() { ax env CLAUDE_FLEET_DIR="$AW/fleet" CLAUDE_CONFIG_DIR="$AW" CLAUDE_FLEET_SOCK="$ASOCK" CLAUDE_FLEET_FRESH=1 \
@@ -34592,7 +34592,7 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   is "models: ...but it is the last resort, not never: with nothing else it is used, and the line names who cannot run" "backup 1" \
      "$(ptick $((T + 60))) $(logn 'switched from main to backup (5h at 98%) — backup cannot run fable: w1, w2 are on it')"
   out="$(CLK=$((T + 120)) fa list work)"
-  is "models: ...and list says what it lacks" "yes" "$(grep -q 'lacks fable' <<< "$(grep -A1 -E '^ +\* backup ' <<< "$out")" && echo yes || echo "no: $out")"
+  is "models: ...and list says what it lacks" "yes" "$(grep -q 'REFUSED fable' <<< "$(grep -A2 -E '^ +\* backup ' <<< "$out")" && echo yes || echo "no: $out")"
   # Learned from the refusal itself: the binary's sentence names the model.
   fresh2 main=alice backup=bob spare=carol
   rd spare 20 $((T + 90*H)) $((T - H))
