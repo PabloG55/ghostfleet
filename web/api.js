@@ -1741,6 +1741,12 @@ export async function openPhonePair(assertion = null) {
   return postPairs('/api/phone-pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function phonePairStatus() { return get('/api/phone-pair'); }
+// A passkey for this computer's own app (fleet-serve /api/desk-enrol, web/ui/passkey-setup.jsx):
+// the same gate as Connect a phone, and its code goes straight on to /api/auth/register from the
+// page, so the person never types it.
+export async function openDeskEnrol(assertion = null) {
+  return postPairs('/api/desk-enrol', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+}
 // The Update button (fleet-serve /api/update, web/ui/update.jsx). GET is what this computer runs,
 // whether something newer is out, and the last run; POST starts one. The owner only: a paired
 // machine, a connected app and a helper are refused by the server, not here.

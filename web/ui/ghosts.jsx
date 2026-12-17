@@ -39,6 +39,7 @@ import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WI
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView } from './ghost-logins.jsx';
+import { usePasskeySetup } from './passkey-setup.jsx';
 import './ghosts.css';
 
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
@@ -1553,6 +1554,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   // anyone. The four switches keep their own values under it, so off puts them back as they were.
   const [comp, setComp] = useState(null);
   const [compAsk, setCompAsk] = useState(false);
+  // ...and on this computer's own app with no passkey yet, its refusal opens the sheet that makes one
+  // (passkey-setup.jsx), whose last button turns the switch on again, for its own passkey.
+  const pks = usePasskeySetup();
   const [compBusy, setCompBusy] = useState(false);
   useEffect(() => { setComp(c => (c === !!guard.computer ? null : c)); }, [!!guard.computer]);
   const computer = comp === null ? !!guard.computer : comp;
@@ -1563,7 +1567,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       await fleet.ghostVerb('computer', { slug: ghost.slug, on });
       toast(t(on ? 'ghosts.computer.onDone' : 'ghosts.computer.offDone', { name: g.name }), 'good');
       onChanged?.();
-    } catch (x) { setComp(null); toast(x.message || String(x), 'bad'); }
+    } catch (x) { setComp(null); if (!pks.take(x, () => setComputer(true))) toast(x.message || String(x), 'bad'); }
     finally { setCompBusy(false); }
   };
   // USE THE SCREEN (lib/ghost-screen.mjs, lib/ghosts.mjs setScreen): the ghost's hands on a Windows
@@ -1602,7 +1606,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       // or where nothing keeps it, it has it when it next starts.
       toast(t(r?.restarting ? (on ? 'ghosts.screen.onRestart' : 'ghosts.screen.offRestart') : on ? 'ghosts.screen.onDone' : 'ghosts.screen.offDone', { name: g.name }), 'good');
       onChanged?.();
-    } catch (x) { setScr(null); toast(x.message || String(x), 'bad'); }
+    } catch (x) { setScr(null); if (!pks.take(x, () => setScreen(true))) toast(x.message || String(x), 'bad'); }
     finally { setScrBusy(false); }
   };
   const [words, setWords] = useState('');
@@ -1747,6 +1751,8 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   // USE A BROWSER asks, says what to install, opens its view and its sign-ins the same way, over
   // the form (ghost-logins.jsx).
   if (br.ask) ask = br.ask;
+  // A passkey for this computer, opened by one of those switches' refusal.
+  if (pks.sheet) ask = pks.sheet;
   // Share a copy opens over the form as Remove does, and the form is where it was when it closes.
   if (sharing) ask = <ShareSheet g={g} onClose={() => setSharing(false)} />;
 

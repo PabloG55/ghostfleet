@@ -40425,6 +40425,29 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$GST/rows"
 rm -rf "$GST"
 
+group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
+# bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a
+# real fleet-serve on a throwaway HOME with local trust on and nobody enrolled. The gate over HTTP:
+# this computer's own app on local trust opens the window, for a desk client of its own; a paired
+# machine is refused; with local trust off a session token alone, or a passkey made for something
+# else, is 428; registration with no window or a wrong code enrols nobody. Then in headless Chrome
+# with a virtual authenticator: Use this computer's refusal opens the sheet, a closed prompt and a
+# refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
+# on, and the devices list shows the desk; a browser that has one never sees the sheet. Watched red,
+# one break at a time: the route's own refusal of a paired machine (with the pairing's allowlist
+# opened too), the passkey gate on the window, register taking any code, the switch never going
+# bare, and a browser with a passkey going bare.
+GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
+node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
+is "desk enrolment helper exits cleanly" "0" "$?"
+# 16 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=16; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GDE/rows"
+rm -rf "$GDE"
+
 group "TOTP matches RFC 6238"
 GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"
 node "$ROOT/test/helpers/otp-check.mjs" > "$GOT/rows" 2> "$GOT/err"

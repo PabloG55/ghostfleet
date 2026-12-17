@@ -176,7 +176,15 @@ async function registerOnce(code = '') {
     throw new Error('no enrolment is open. On the Mac: fleet-serve enroll <client-id> — it prints a one-time code');
   if (server && !normCode(code))
     throw new Error('an enrolment code is required — `fleet-serve enroll <client-id>` prints one');
-  const cred = await navigator.credentials.create({
+  const cred = await navigator.credentials.create(makeOptions(ch, rpId, user));
+  if (!cred) throw new Error('registration was dismissed');
+  if (server) await registered_(cred, code);
+  else api.setToken('fixture-stub', Date.now() / 1000 + TOKEN_TTL);
+  try { localStorage.setItem(credKey(), b64u.enc(cred.rawId)); } catch {}
+  return true;
+}
+function makeOptions(ch, rpId, user) {
+  return {
     publicKey: {
       challenge: ch,
       rp: { id: rpId, name: 'ghostfleet' },
@@ -189,24 +197,83 @@ async function registerOnce(code = '') {
       timeout: 60_000,
       attestation: 'none',
     },
+  };
+}
+// NOTHING IS STORED UNTIL THE SERVER HAS SAID YES. Storing first is the other half of
+// the dead end: a refused registration still left a credential behind, so the next
+// open offered "unlock with Face ID" for a passkey the server had never seen, and
+// every assertion 401'd.
+function registered_(cred, code) {
+  return api.authPost('register', {
+    code: normCode(code),
+    id: b64u.enc(cred.rawId),
+    attestation: b64u.enc(cred.response.attestationObject),
+    client_data: b64u.enc(cred.response.clientDataJSON),
   });
-  if (!cred) throw new Error('registration was dismissed');
-  if (server) {
-    // NOTHING IS STORED UNTIL THE SERVER HAS SAID YES. Storing first is the other half of
-    // the dead end: a refused registration still left a credential behind, so the next
-    // open offered "unlock with Face ID" for a passkey the server had never seen, and
-    // every assertion 401'd.
-    await api.authPost('register', {
-      code: normCode(code),
-      id: b64u.enc(cred.rawId),
-      attestation: b64u.enc(cred.response.attestationObject),
-      client_data: b64u.enc(cred.response.clientDataJSON),
-    });
-  } else {
-    api.setToken('fixture-stub', Date.now() / 1000 + TOKEN_TTL);
-  }
-  try { localStorage.setItem(credKey(), b64u.enc(cred.rawId)); } catch {}
-  return true;
+}
+
+// ── A PASSKEY MADE INSIDE THE TAP, by this computer's own app (web/ui/passkey-setup.jsx) ──
+// The owner's switches take a passkey touched now, never local trust, so the desk app with none
+// makes one in a sheet. create() is refused by WebKit once a round trip has spent the tap's
+// activation, exactly as get() is (freshNow, below), so the sheet does the round trips when it
+// opens: `open` asks fleet-serve for an enrolment window (POST /api/desk-enrol, which answers its
+// code to this computer's own app on local trust and to nobody else without a fresh passkey), and
+// a challenge is fetched for it. The tap then only calls create() and sends what it made to
+// /api/auth/register with that code: the same gate every enrolment passes, so the code travels
+// inside the page and the person never types it. A window lives 15 minutes and a challenge two, so
+// a sheet left open re-asks for either before it runs out (enrolReady).
+// The window's code is kept apart from the challenge: a prompt the person closed spent the
+// challenge and not the code, so trying again asks only for a new challenge.
+let ewin = null, eprep = null, eprepping = null;
+const fresh_ = (until) => until - PREP_MARGIN_MS > Date.now();
+export function enrolReady() { return !!ewin && !!eprep && fresh_(eprep.exp) && fresh_(ewin.until); }
+export function prepareEnrol(open) {
+  if (enrolReady()) return Promise.resolve(true);
+  if (eprepping) return eprepping;
+  eprepping = (async () => {
+    try {
+      if (!ewin || ewin.until - 60_000 <= Date.now()) {
+        ewin = null;
+        const r = await open();
+        if (!normCode(r && r.code)) throw new Error('no enrolment code came back');
+        ewin = { code: r.code, until: Date.now() + (Number(r.left) || 0) * 1000 };
+      }
+      const c = await challenge();
+      eprep = { challenge: c.challenge, rpId: c.rpId, user: c.user, exp: Date.now() + c.ttl * 1000 };
+      return true;
+    } finally { eprepping = null; }
+  })();
+  return eprepping;
+}
+// Whether this browser can make the passkey at all: a secure context with WebAuthn, and a sensor or
+// a system password behind it (a platform authenticator that verifies who is holding it).
+export async function canMake() {
+  if (!available() || inFrame()) return false;
+  try { return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+}
+// create() synchronously, inside the tap; rejects with name 'NotReady' and touches nothing when the
+// sheet has no window or challenge ready. Resolves once the server has the passkey, this browser
+// knows it, and the switch's own challenge is fetched, so its second touch is inside its own tap.
+export function enrolNow() {
+  if (!available()) return Promise.reject(new Error(unavailableReason()));
+  if (!enrolReady()) return Promise.reject(Object.assign(new Error('getting the passkey ready — tap again in a moment'), { name: 'NotReady' }));
+  const p = eprep, w = ewin;
+  eprep = null;                       // one tap, one challenge, whatever happens next
+  let made;
+  ceremonies++;
+  try { made = navigator.credentials.create(makeOptions(p.challenge, p.rpId, p.user)); }
+  catch (e) { ceremonies--; return Promise.reject(e); }
+  return (async () => {
+    try {
+      const cred = await made;
+      if (!cred) throw Object.assign(new Error('the passkey prompt was dismissed'), { name: 'NotAllowedError' });
+      ewin = null;                    // sent: used or refused, it is not asked for again
+      await registered_(cred, w.code);
+      try { localStorage.setItem(credKey(), b64u.enc(cred.rawId)); } catch {}
+      await prepareFresh().catch(() => {});
+      return true;
+    } finally { ceremonies--; }
+  })();
 }
 
 // ── A CEREMONY IS A STATE, AND THE APP HAS TO BE ABLE TO SEE IT ───────────

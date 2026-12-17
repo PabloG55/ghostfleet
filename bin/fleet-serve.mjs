@@ -350,6 +350,14 @@ function nextPhoneId(c) {
   while (taken.has(n === 1 ? 'phone' : `phone-${n}`)) n++;
   return n === 1 ? 'phone' : `phone-${n}`;
 }
+// ...and every passkey this computer's own app makes for itself (POST /api/desk-enrol) is a desk
+// of its own, never a phone's name: the devices list (`fleet-serve clients`) says which is which.
+function nextDeskId(c) {
+  const taken = new Set((c.clients || []).map(x => x.id));
+  let n = 1;
+  while (taken.has(n === 1 ? 'desk' : `desk-${n}`)) n++;
+  return n === 1 ? 'desk' : `desk-${n}`;
+}
 // Why a code does not open the window, or null when it does. The reason is for the words on
 // the phone: a code that was scanned and refused has to say which thing happened to it. What is
 // let in is unchanged — an open window and its code.
@@ -4712,6 +4720,26 @@ async function api(req, res, url, ip) {
     }
     return why;
   };
+  // ── A PASSKEY FOR THIS COMPUTER'S OWN APP (web/ui/passkey-setup.jsx) ───────
+  // The owner's switches take a passkey touched now, which local trust never stands in for
+  // (lib/ghosts.mjs PASSKEY_ON), so a person at their own computer with none could not turn Use
+  // this computer on from it. This opens the window that makes one, behind the gate the code of
+  // Connect a phone is behind (relayGate): this computer's own app on local trust, or an enrolled
+  // device that has just passed its passkey again for this purpose; never a session token alone,
+  // and never a paired machine. The code goes back to the page, which hands it to
+  // /api/auth/register itself: the person never types it, and the register gate is the one
+  // every enrolment passes (enrolRefusal), so there is still no code-free way in. The tunnel
+  // reaches none of it (RELAY_REFUSED).
+  if (p === '/api/desk-enrol') {
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot add a passkey to this one' });
+    if (relayGate('desk-enrol', 'enroll_open', 'setting up a passkey for this computer')) return;
+    const by = req.localTrust ? null : req.client.id;
+    const { code, exp } = openEnrolment(c, nextDeskId(c), by);
+    auditAppend({ ts: now(), client: req.client.id, ip, verb: 'enroll_open', subject: c.enroll.id, result: 'ran',
+                  confirmed: by ? 'passkey:desk-enrol' : 'local', output: `'${req.client.id}' opened a code for '${c.enroll.id}' to set up a passkey on this computer` });
+    return send(res, 200, { ok: true, code, client: c.enroll.id, left: exp - now(), id: c.enroll.wid });
+  }
   if (p === '/api/relay/join') {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
     if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot put this one on a relay' });
@@ -6709,7 +6737,7 @@ function relayScope() {
   return { rp_id: o.rp_id, origins: [o.value], host: o.host, local: false, relay: true };
 }
 
-const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair', '/api/sms']);
+const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair', '/api/desk-enrol', '/api/sms']);
 const relayRefused = (p) => RELAY_REFUSED.has(p) || p.startsWith('/api/connect/') || p.startsWith('/api/relay/') || CONNECT_APP.test(p);
 // Headers that claim something about the network path or about another identity. Through a
 // tunnel the device key says who is asking and the machine says from where, so a phone sending
