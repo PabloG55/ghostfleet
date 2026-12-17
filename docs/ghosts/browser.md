@@ -718,8 +718,9 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - a call's media goes over TURN on TCP, which goes through the proxy, or not at all;
   - a site that serves only over QUIC doesn't load.
 - **The suite's way through is an environment variable.** The engine lets the loopback ports
-  listed in `GHOSTFLEET_BROWSER_STUB_PORTS` through, never the fleet's port, and only when the
-  variable is set on the process that launches the engine. A ghost cannot set it:
+  listed in the suite's variable (`STUB_ENV` in `lib/ghost-net.mjs`, the one file outside `test/`
+  that names it) through, never the fleet's port, and only when the variable is set on the process
+  that launches the engine. A ghost cannot set it:
   - a tool call that names it is denied, in any case;
   - a call that builds the name as it runs is a script, held as a call the guard cannot read while
     Use this computer is off;
