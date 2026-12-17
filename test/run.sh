@@ -2576,6 +2576,11 @@ mkdir -p "$PT/.config/ghostfleet"
 out="$(fp 2>&1)"; rc=$?
 is "a clean machine gets the step"      "0" "$rc"
 is "...counting nothing done"           "1" "$(grep -c '0 of 4 steps done' <<<"$out" || true)"
+# THE VOICE LINES PRINT AT ALL. They come from a node script inside single quotes, and an
+# apostrophe in one of its comments ended the quote early: node ran the first few lines,
+# printed nothing, and neither line had ever appeared, whatever was installed.
+is "...listing both halves of voice, hearing and speaking" "yes|yes" \
+   "$(grep -qE '^  [·✓!] hearing: ' <<<"$out" && echo yes || echo no)|$(grep -qE '^  [·✓!] speaking: ' <<<"$out" && echo yes || echo no)"
 is "...and the next command is init"    "yes" "$(grep -q 'fleet-serve init --bind' <<<"$(fp --next 2>&1)" && echo yes || echo no)"
 # IT REPORTS, IT NEVER RUNS. Every step opens a port, writes a config or spends a passkey,
 # and the one thing an onboarding command must not do is perform those because somebody
@@ -3792,6 +3797,10 @@ mv "$KK/src.away" "$KK/src"
 is "an existing install is detected and skipped"           "0"   "$rc"
 is "...saying so"                                          "yes" "$(grep -q 'already installed and verified' <<<"$out" && echo yes || echo no)"
 is "...without a download or a venv rebuild"               "$before" "$(ncalls)"
+# fleet-phone reports the same install, and names this machine rather than a Mac.
+out="$(env HOME="$KK/h" PATH="$KPATH" CLAUDE_FLEET_KOKORO_DIR="$KK/k2" CLAUDE_FLEET_KOKORO_PINS="$(kpins)" "$ROOT/bin/fleet-phone" 2>&1)"
+is "fleet-phone: a working Kokoro reads replies on this machine, not 'the Mac'" "yes|none" \
+   "$(grep -q '✓ speaking: Kokoro reads replies on this machine' <<<"$out" && echo yes || echo no)|$(grep -q 'speaking:.*Mac' <<<"$out" && echo named || echo none)"
 
 # 4. a bad checksum is never installed, and does not read as installed.
 out="$(kj "$KK/k4" "$(kpins "$(printf '0%.0s' $(seq 64))")" --install)"; rc=$?
@@ -3867,6 +3876,12 @@ out="$(offer missing 1)"
 is "...and --yes changes nothing"                          "|" "$out|$(cat "$KK/offer.log")"
 out="$(offer broken 0)"
 is "a broken install is a warning even unasked"            "yes" "$(grep -q '^! Kokoro in /x is broken' <<<"$out" && [ ! -s "$KK/offer.log" ] && echo yes || echo no)"
+# WHAT IT SAYS NAMES THIS MACHINE, NEVER THE MAC: the same offer runs on Linux, which was
+# offered "the Mac's voice" and told to add it later on a Mac it did not have.
+echo missing > "$KK/state"
+out="$(env REPO="$KK/repo" ASSUME_YES=0 VERBOSE=1 bash -c 'set -uo pipefail; . "$1"' _ "$KK/offer.sh" 2>&1)"
+is "--verbose with nobody watching names this machine, never the Mac" "yes|none" \
+   "$(grep -q "this machine's voice for the phone" <<<"$out" && echo yes || echo no)|$(grep -q 'Mac' <<<"$out" && echo named || echo none)"
 if ! command -v tmux >/dev/null 2>&1; then
   skip "the Kokoro prompt in a terminal" "tmux not installed"
 else
@@ -3887,7 +3902,7 @@ else
   scr="$(kpane missing 0 Enter)"
   is "in a terminal it asks, [y/N], saying the size and the fallback" "yes" \
      "$(grep -q 'install Kokoro (~350 MB, optional' <<<"$scr" && grep -q 'phone uses its own voice)? \[y/N\]' <<<"$scr" && echo yes || echo no)"
-  is "...and Enter is a NO"                                "|yes" "$(cat "$KK/offer.log")|$(grep -q 'Skipped. The Mac.s voice later: fleet-jarvis voice --kokoro --install' <<<"$scr" && echo yes || echo no)"
+  is "...and Enter is a NO"                                "|yes" "$(cat "$KK/offer.log")|$(grep -q 'Skipped. This machine.s voice later: fleet-jarvis voice --kokoro --install' <<<"$scr" && echo yes || echo no)"
   scr="$(kpane missing 1 Enter)"
   is "--yes still asks, and Enter is still a no"           "|yes" "$(cat "$KK/offer.log")|$(grep -q '\[y/N\]' <<<"$scr" && echo yes || echo no)"
   scr="$(kpane missing 0 y Enter)"
@@ -3896,6 +3911,11 @@ else
   is "an install that works is not offered again"          "no|" "$(grep -q 'Kokoro' <<<"$scr" && echo yes || echo no)|$(cat "$KK/offer.log")"
   scr="$(kpane broken 0 Enter)"
   is "a broken one is offered as a REPAIR"                 "yes" "$(grep -q 'is broken: .* repair it? \[y/N\]' <<<"$scr" && echo yes || echo no)"
+  is "...as this machine's voice, never the Mac's"         "yes|none" \
+     "$(grep -q "Kokoro, this machine's voice for the phone, is broken" <<<"$scr" && echo yes || echo no)|$(grep -q 'Mac' <<<"$scr" && echo named || echo none)"
+  scr="$(kpane missing 0 Enter)"
+  is "the offer and its skip name this machine, never the Mac" "yes|none" \
+     "$(grep -q "read replies in this machine's voice" <<<"$scr" && echo yes || echo no)|$(grep -q 'Mac' <<<"$scr" && echo named || echo none)"
 fi
 rm -rf "$KK"
 
