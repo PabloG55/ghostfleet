@@ -557,7 +557,16 @@ fi
 # ~550 MB download that nobody accepted by agreeing to "install missing dependencies" — only
 # a person at a terminal saying yes to this question gets it. Already working is silent. And
 # it can never fail the install: typing works without it, and the command says how to add it.
-if "$REPO/bin/fleet-jarvis" voice >/dev/null 2>&1; then :
+#   A QUESTION WHOSE ONLY ANSWER IS A FAILURE IS NOT ASKED. With no Homebrew, whisper.cpp is
+# built from source, and on a machine with no cmake the offer defaulted to Yes and then ended
+# in "this machine has no such tool". `voice --can-install` answers 3 with one line naming
+# what to install, and that line is printed where the question would have been.
+_vrdy=0; "$REPO/bin/fleet-jarvis" voice >/dev/null 2>&1 || _vrdy=$?
+_vcan=0; _vwhy=""
+[ "$_vrdy" = 0 ] || _vwhy="$("$REPO/bin/fleet-jarvis" voice --can-install 2>&1)" || _vcan=$?
+if [ "$_vrdy" = 0 ]; then :
+elif [ "$_vcan" = 3 ]; then
+  if [ -t 1 ]; then echo "· $_vwhy"; else vsay "· $_vwhy"; fi
 elif [ -t 1 ] && ( exec 3<>/dev/tty ) 2>/dev/null; then
   _save_yes="$ASSUME_YES"; ASSUME_YES=0
   rc=0; ask_optional "· The phone can talk to your sessions: install whisper.cpp + a speech model (~550 MB, transcribed on this machine only)?" || rc=$?
