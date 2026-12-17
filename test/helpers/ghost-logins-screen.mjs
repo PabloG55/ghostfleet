@@ -651,10 +651,14 @@ try {
             !!m.querySelector('#gs-from-line .ghost-field-hint')];
   });
   // The line is the link's own height, a tap's target, whichever wording shows: the two share one
-  // place, so neither pushes Advanced down when the other is drawn.
+  // place, so neither pushes Advanced down when the other is drawn. Asked of the wordings as well as
+  // the line's box: the sheet's body shrinks its items, so two wordings stacked one under the other
+  // kept the box at the link's height and drew the second outside it, over Advanced.
   const lineHeight = () => ev(() => {
     const line = [...document.querySelectorAll('.modal[role=dialog]')].at(-1)?.querySelector('.ghost-sms-line'), go = line?.querySelector('.ghost-sms-go');
-    return [Math.round(line?.getBoundingClientRect().height || 0), Math.round(go?.getBoundingClientRect().height || -1)];
+    const box = line?.getBoundingClientRect(), kids = [...(line?.children || [])].map(c => c.getBoundingClientRect());
+    const one = kids.length === 2 && kids[1].top < kids[0].bottom && kids[0].top < kids[1].bottom && kids.every(k => k.top >= box.top - 0.5 && k.bottom <= box.bottom + 0.5);
+    return [Math.round(box?.height || 0), Math.round(go?.getBoundingClientRect().height || -1), one];
   });
   const heights = [];
   for (const [sms, said, want] of [
@@ -667,7 +671,8 @@ try {
     is(`a sign-in whose code comes by text, ${said}`, want, await smsLine());
     heights.push(await lineHeight());
   }
-  is('...and the line is one height whichever it says: the link\'s, a tap\'s target', [true, true], [heights.every(([l, g]) => l === g && l >= 40), new Set(heights.map(([l]) => l)).size === 1]);
+  is('...and the line is one height whichever it says: the link\'s, a tap\'s target, with both wordings in one place inside it', [true, true, true],
+     [heights.every(([l, g]) => l === g && l >= 40), new Set(heights.map(([l]) => l)).size === 1, heights.every(([, , one]) => one)]);
 
   // The tap, from a sign-in with codes not set up. Every dialog drawn from here to Settings is counted.
   const SENDER = 'ACME Alerts 7c41';

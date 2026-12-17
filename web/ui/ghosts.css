@@ -469,7 +469,9 @@
 /* The one line under a texted code's sender (ghost-logins.jsx SmsLine): the way to Settings → SMS
    codes, or the words that they are set up. One cell, a finger's height whichever shows, and the
    same height while neither does, so the answer to the read moves nothing under it. */
-.ghost-form .ghost-sms-line { display: grid; align-items: center; min-height: var(--form-target); margin-top: -6px; font-size: 13px; line-height: 1.35; }
+/* flex: none, because the body is a column that shrinks its items to fit, and an explicit min-height
+   lets it squeeze the line to that height with a wrapped wording spilling out under it. */
+.ghost-form .ghost-sms-line { flex: none; display: grid; align-items: center; min-height: var(--form-target); margin-top: -6px; font-size: 13px; line-height: 1.35; }
 .ghost-form .ghost-sms-line > * { grid-area: 1 / 1; min-width: 0; }
 .ghost-form .ghost-sms-line > [aria-hidden] { visibility: hidden; }
 .ghost-form .ghost-sms-line > .link { justify-self: start; min-height: var(--form-target); font: inherit; text-align: left; }
