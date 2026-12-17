@@ -26,7 +26,7 @@ import * as P from '../../lib/peers.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as OTP from '../../lib/otp.mjs';
 import * as ST from '../../lib/ghost-state.mjs';
-import { VERBS as GHOST_VERBS } from '../../lib/ghosts.mjs';
+import { VERBS as GHOST_VERBS, boundAt } from '../../lib/ghosts.mjs';
 import { makeCa, startImap, message } from './imap-stub.mjs';
 import { stubControl } from './stub-control.mjs';
 
@@ -67,9 +67,10 @@ const V = {
 // six: the sweep below looks for each one in files full of 13-digit timestamps, where a six-digit
 // run turns up by chance often enough to fail a run now and then.
 const eights = new Set();
-while (eights.size < 4) eights.add(String(10000000 + crypto.randomInt(90000000)));
-[V.emailCode, V.oldEmail, V.otherEmail, V.smsCode] = [...eights];
+while (eights.size < 5) eights.add(String(10000000 + crypto.randomInt(90000000)));
+[V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsCode2] = [...eights];
 V.smsText = `Your verification code is ${V.smsCode}. Ref ${R}`;
+V.smsText2 = `Your verification code is ${V.smsCode2}. Ref ${R}`;
 const OP_REF = 'op://Private/billing-svc/password';
 const BW_ITEM = '5f2c8d1e-0b7a-4c3e-9a61-2d4f8e7b1c09';
 
@@ -309,7 +310,7 @@ try {
   // Every value planted, every code made from them, and the door's token.
   const VALUES_OF = () => [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
     V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes,
-    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, ...(smsToken ? [smsToken] : [])];
+    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, V.smsCode2, V.smsText2, ...(smsToken ? [smsToken] : [])];
 
   // ── the fill ─────────────────────────────────────────────────────────────────────────────
   // The heron's browser, stood in for: the server sets a value through its control socket, for a
@@ -386,6 +387,69 @@ try {
   const f6 = await fill({ signin: s6.json?.signin?.id, what: 'code', origin: 'https://texted.example.com' });
   is('a texted code: posted through a door with its token, it reaches the page through browser-fill',
      [200, 200, [200, { ok: true }], 200, V.smsCode], [door.status, s6.status, [texted.status, texted.json], f6.status, f6.got]);
+
+  // ── USE THIS COMPUTER: no password or code (docs/ghosts/browser.md §4) ─────────────────────
+  // While it is on, the ghost can do what this account does, a listener of its own at its browser's
+  // socket included: no password or code is filled, no source is read for one, and the browser is not
+  // even asked. Once it is off, none until that socket was bound after it went off: a listener
+  // planted while it was on is still there. The stand-in above has listened since before the switch
+  // went on, which is what such a listener is. The switch goes on as the owner's route writes it
+  // (that route takes a passkey: the switches group), and off through the route, which keeps when.
+  const WORDS = 'Turn off Use this computer to sign in';
+  const CFILE = path.join(GH, G.COMPUTER_FILE);
+  const switchOn = () => { let j = {}; try { j = JSON.parse(read(CFILE)) || {}; } catch {} fs.writeFileSync(CFILE, JSON.stringify({ ...j, [HERON]: { created: HERON_AT, at: 1, by: 'local' } })); };
+  const S6 = s6.json?.signin?.id, PORTAL = 'https://portal.example.com', TEXTED = 'https://texted.example.com';
+  // Turned on between the browser's answer to the fill's ask and the set: the second look holds it.
+  ctl.onAsked = () => { ctl.onAsked = null; switchOn(); };
+  const o0 = ctl.ops.length;
+  const between = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is('Use this computer turned on between the browser\'s answer and the set: refused in its words (409), and nothing is set',
+     [409, WORDS, null, [false]], [between.status, between.json?.text, between.got, ctl.ops.slice(o0).map(o => o.value)]);
+  switchOn();
+  fs.rmSync(LOG, { force: true });
+  const o1 = ctl.ops.length, b1 = ctl.bytes;
+  const pwOn = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  is('Use this computer on: a password is refused in its words (409), its source is never read (op ran 0 times), and the browser gets not a byte',
+     [409, WORDS, [], [], 0, null], [pwOn.status, pwOn.json?.text, standinLog(), ctl.ops.slice(o1), ctl.bytes - b1, pwOn.got]);
+  // A texted code waiting for the texted sign-in, sent after the switch went on: it stays where it
+  // is, and the same code fills once a browser started after the switch went off asks (below).
+  const smsSince = Date.now();
+  const texted2 = await request(`http://127.0.0.1:${port}`, 'POST', '/api/sms', { headers: { host: `localhost:${port}`, authorization: `Bearer ${smsToken}` },
+    body: { text: V.smsText2, from: '+15550100' } });
+  fs.rmSync(LOG, { force: true });
+  const b2 = ctl.bytes;
+  const codeOn = await fill({ signin: S3, what: 'code', origin: 'https://acme-api.example.com' });
+  const textOn = await fill({ signin: S6, what: 'code', origin: TEXTED, since: smsSince });
+  is('…a code too, from Bitwarden (bw ran 0 times) and by text (waiting, not taken): refused in its words, and the browser gets not a byte',
+     [200, [409, WORDS], [409, WORDS], [], 0], [texted2.status, [codeOn.status, codeOn.json?.text], [textOn.status, textOn.json?.text], standinLog(), ctl.bytes - b2]);
+  const userOn = await fill({ signin: S1, what: 'username', origin: PORTAL });
+  is('…and a username still fills', [200, 'heron@example.com'], [userOn.status, userOn.got]);
+  // OFF: kept with when it went off, and the socket bound before that gets no password or code.
+  const offR = await post('computer', { slug: HERON, on: false });
+  const offAt = G.computerOffAt(JSON.parse(read(CFILE) || '{}'), HERON, HERON_AT);
+  const SOCK = ST.SOCK_OF(ST.stateDir(HERON, HERON_AT, { HOME })), stamp = boundAt(SOCK)?.by;
+  const b3 = ctl.bytes;
+  const pwStale = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is(`Use this computer off: kept with when, and the socket bound while it was on (read by its ${stamp}) gets no password: refused in the same words, not a byte`,
+     [200, true, false, 409, WORDS, 0], [offR.status, offAt > 0, !!JSON.parse(read(CFILE) || '{}')[HERON], pwStale.status, pwStale.json?.text, ctl.bytes - b3]);
+  const userStale = await fill({ signin: S1, what: 'username', origin: PORTAL });
+  is('…its username still fills there', [200, 'heron@example.com'], [userStale.status, userStale.got]);
+  // A chmod and a touch move a file's ctime and never its birthtime: where the platform keeps one,
+  // they do not make the old socket new. Where it keeps none they do, which is the limit §5 names.
+  fs.chmodSync(SOCK, 0o600);
+  fs.utimesSync(SOCK, new Date(), new Date());
+  const pwTouched = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is(`…a chmod and a touch of that socket after the switch went off: ${stamp === 'birthtime' ? 'still refused, since its birthtime is what is read' : 'filled, since this platform keeps no birthtime (the limit §5 names)'}`,
+     stamp === 'birthtime' ? 409 : 200, pwTouched.status);
+  // A browser started after the switch went off: its socket is bound after, and it fills again.
+  await ctl.close();
+  await pause(50);
+  ctl = stubControl(ST, ST.stateDir(HERON, HERON_AT, { HOME }));
+  await ctl.up;
+  const pwFresh = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  const textFresh = await fill({ signin: S6, what: 'code', origin: TEXTED, since: smsSince });
+  is('…a browser whose socket was bound after the switch went off fills again: the password, and the texted code that waited',
+     [[200, V.pw], [200, V.smsCode2]], [[pwFresh.status, pwFresh.got], [textFresh.status, textFresh.got]]);
 
   // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
   const refusals = [];

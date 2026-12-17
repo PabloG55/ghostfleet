@@ -11,6 +11,9 @@
 //   const ticket = ctl.ticket(signin, 'password', origin);   // what the browser's tool would make
 //   ...POST browser-fill with that ticket...
 //   ctl.got(ticket)   the value the server set for it, or null; ctl.values() every value it set
+//   ctl.bytes         every byte any connection sent it, a line with a bad token included
+//   ctl.onAsked = fn  run when the server asks whether a ticket is waited on, before the answer:
+//                     a row changes the world between the server's ask and its set
 //
 // The socket's path is the home's length plus 63 bytes, and a Mac holds 103: a row gives the server
 // a short HOME, or this throws before anything listens.
@@ -28,7 +31,7 @@ export function stubControl(ST, state, { form = null } = {}) {
   const tickets = new Map(), got = new Map(), ops = [], refused = [];
   const self = {
     form: form || { key: crypto.randomBytes(16).toString('hex'), passwords: 1, newPassword: false, typedPassword: false },
-    ops, refused,
+    ops, refused, bytes: 0, onAsked: null,
     ticket(signin, what, origin) { const t = crypto.randomBytes(16).toString('hex'); tickets.set(t, { signin, what, origin }); return t; },
     got: (t) => (got.has(t) ? got.get(t) : null),
     values: () => [...got.values()],
@@ -38,7 +41,7 @@ export function stubControl(ST, state, { form = null } = {}) {
     const k = typeof m.ticket === 'string' ? tickets.get(m.ticket) : null;
     if (!k || k.signin !== m.signin || k.what !== m.what) return { ok: false, why: 'ticket' };
     if (k.origin !== m.origin) return { ok: false, why: 'origin' };
-    if (!Object.hasOwn(m, 'value')) return { ok: true, asked: true };
+    if (!Object.hasOwn(m, 'value')) { if (typeof self.onAsked === 'function') self.onAsked(m); return { ok: true, asked: true }; }
     tickets.delete(m.ticket);
     if (typeof m.value !== 'string') return { ok: false, why: 'failed' };
     got.set(m.ticket, m.value);
@@ -48,6 +51,7 @@ export function stubControl(ST, state, { form = null } = {}) {
     let buf = '';
     c.setEncoding('utf8');
     c.on('data', (d) => {
+      self.bytes += Buffer.byteLength(d);
       buf += d;
       const i = buf.indexOf('\n');
       if (i < 0) return;

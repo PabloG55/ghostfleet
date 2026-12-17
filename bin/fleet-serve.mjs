@@ -5667,7 +5667,11 @@ function ghostDeps(req, c, ip, caller) {
     passkey: pair ? () => null : () => freshPasskey(req, c),
     audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,
       ...(caller ? { by: `${caller.sock}/${caller.slot}` } : {}),
-      ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf } : req.localTrust ? { confirmed: 'local' } : {}),
+      // A switch turned on with a passkey touched now says so (lib/ghosts.mjs route), like the
+      // other passkey-gated routes' rows; local trust is what this request also had, not what let it.
+      ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf }
+        : typeof row.confirmed === 'string' && row.confirmed.startsWith('passkey:') ? { confirmed: row.confirmed }
+        : req.localTrust ? { confirmed: 'local' } : {}),
       result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
   };
 }

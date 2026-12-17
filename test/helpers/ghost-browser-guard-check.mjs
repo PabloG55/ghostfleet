@@ -168,6 +168,8 @@ function control(state) {
 }
 
 let site = null, gbx = null, ctl = null, sctl = null, ectl = null, esite = null;
+// What a row left listening, closed whatever happens: an open server keeps this process from exiting.
+const later = [];
 try {
   if (PART === 'guard') {
     // Use a browser: on for the heron, as the owner's route writes it, and off for the otter.
@@ -1005,6 +1007,76 @@ try {
         GS.browserDisplay({ WAYLAND_DISPLAY: 'wayland-0' }, 'linux'), GS.browserDisplay({ GHOSTFLEET_BROWSER_DISPLAY: '0' }, 'darwin')]);
     is('showing it and giving it back cross a pairing; the switch and the check stay with the machine', [true, true, false, false],
        ['browser-show', 'browser-hide', 'browser', 'browser-check'].map(x => GS.PAIR_VERBS.has(x)));
+    // ── THE ENGINE TAKES ITS SOCKET AT LAUNCH (lib/ghost-browser.mjs serveControl) ─────────────
+    // What a process of this account could leave where the heron's socket is, as a ghost with Use
+    // this computer on could: a listener of its own, with a token file of its own beside it. It
+    // counts every byte it is sent and answers nothing. The real engine (no browser: the socket is
+    // made before one) is launched after it, and fleet-serve's own call to the browser (the roster
+    // asks each one's state) must reach the engine and never the listener.
+    await ctl.close(); ctl = null;
+    const SOCK = ST.SOCK_OF(HST), TOK = ST.TOKEN_OF(HST);
+    const rawCall = (msg) => new Promise((res) => {
+      let buf = '';
+      const c = net.connect(SOCK);
+      const t = setTimeout(() => { c.destroy(); res(null); }, 3000);
+      c.setEncoding('utf8');
+      c.on('connect', () => c.write(`${JSON.stringify(msg)}\n`));
+      c.on('data', (d) => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { clearTimeout(t); c.destroy(); try { res(JSON.parse(buf.slice(0, i))); } catch { res(null); } } });
+      c.on('error', () => { clearTimeout(t); res(null); });
+    });
+    const planted = { bytes: 0, conns: 0 }, PT = crypto.randomBytes(32).toString('hex');
+    fs.rmSync(SOCK, { force: true });
+    const plant = net.createServer((c) => { planted.conns++; c.on('data', (d) => { planted.bytes += d.length; }); c.on('error', () => {}); });
+    await new Promise(r => plant.listen(SOCK, r));
+    later.push(() => new Promise(r => plant.close(() => r())));
+    fs.writeFileSync(TOK, `${PT}\n`, { mode: 0o600 });
+    // An engine, with what it is asked counted: its state (the roster's call) and its fills.
+    const engine = () => {
+      const gb = new GB.GhostBrowser({ dir: heronDir, ports: [port] });
+      const asked = { state: 0, fill: 0 };
+      const st = gb.state.bind(gb), ft = gb.fillTicket.bind(gb);
+      gb.state = async () => { asked.state++; return st(); };
+      gb.fillTicket = async (m) => { asked.fill++; return ft(m); };
+      return { gb, asked };
+    };
+    const e1 = engine();
+    const c1 = await GB.serveControl(e1.gb, e1.gb.stateDir);
+    if (c1.close) later.unshift(() => c1.close());
+    const m1st = (await ghostOf(HERON))?.browser?.mode;
+    const plantedTok = await rawCall({ op: 'state', token: PT });
+    is('a listener planted at the socket with a token of its own: the engine launched after it takes the path and answers fleet-serve, the listener gets no byte, and its token is refused',
+       [null, true, 'stopped', 0, 0, 'bad-token'], [c1.error ?? null, e1.asked.state > 0, m1st, planted.bytes, planted.conns, plantedTok?.why ?? null]);
+    // AN OLDER SESSION OF THE SAME GHOST: e1 is still running when e2 launches. fleet-serve reaches
+    // e2 only; a fill e1's tool asked for (its ticket, made as its tool makes one) is refused there,
+    // set nowhere; e1's token is refused by e2; and e1's end removes nothing of e2's.
+    spawnSync(process.execPath, [path.join(RT, 'bin/fleet-secret.mjs'), 'work-profile', 'on'], { env, cwd: tmp, encoding: 'utf8', timeout: 15000 });
+    const sv = await post('signin-save', { slug: HERON, signin: { label: 'Portal', origin: O, username: 'heron@example.com' }, values: { password: PW } });
+    const SV = sv.json?.signin?.id;
+    const tok1 = read(TOK).trim();
+    const e2 = engine();
+    const c2 = await GB.serveControl(e2.gb, e2.gb.stateDir);
+    if (c2.close) later.unshift(() => c2.close());
+    const ino2 = fs.lstatSync(SOCK).ino, tok2 = read(TOK);
+    const s1 = e1.asked.state;
+    const m2st = (await ghostOf(HERON))?.browser?.mode;
+    const ticket = crypto.randomBytes(16).toString('hex');
+    e1.gb.tickets.set(ticket, { f: { origin: O }, what: 'password', signin: SV });
+    const older = await post('browser-fill', { dir: heronDir, by: by(HERON), signin: SV, what: 'password', origin: O, ticket,
+      target: { role: 'textbox', name: 'Password', tag: 'input', type: 'password', password: true } });
+    const oldTok = await rawCall({ op: 'state', token: tok1 });
+    is('a newer launch of the same ghost\'s engine: fleet-serve reaches it and not the older one, and the older one\'s token is refused there',
+       [200, null, true, 'stopped', 0, 'bad-token'], [sv.status, c2.error ?? null, e2.asked.state > 0, m2st, e1.asked.state - s1, oldTok?.why ?? null]);
+    is('…a fill the older one asked for is refused (409), set into neither, and the planted listener still got no byte',
+       [409, 0, 1, 0, 0, 0], [older.status, e1.asked.fill, e2.asked.fill, e1.gb.values.size, e2.gb.values.size, planted.bytes]);
+    if (c1.close) c1.close();
+    const s2 = e2.asked.state;
+    const m3st = (await ghostOf(HERON))?.browser?.mode;
+    is('…and the older one\'s end leaves the newer one\'s socket and token where they are: fleet-serve still reaches it',
+       [true, true, 'stopped', true], [there(SOCK) && fs.lstatSync(SOCK).ino === ino2, read(TOK) === tok2, m3st, e2.asked.state > s2]);
+    if (c2.close) c2.close();
+    is('…and the newer one\'s own end removes both', [false, false], [there(SOCK), there(TOK)]);
+    await new Promise(r => plant.close(r));
+
     // A ghost removed: its browser's state folder goes with it, and nobody else's. (Off left the
     // heron's in place, above.)
     const OST = ST.stateDir(OTTER, OTTER_AT);
@@ -1019,6 +1091,7 @@ try {
 } finally {
   if (gbx) { try { await gbx.stop(); } catch {} }
   if (ectl) { try { ectl.close(); } catch {} }
+  for (const f of later) { try { await f(); } catch {} }
   if (site) await site.close();
   if (esite) await esite.close();
   if (ctl) await ctl.close();

@@ -40036,6 +40036,12 @@ fi
 # in the audit (1), ask --browser with the switch off (1), the not-running words (1), a dead socket
 # read as headless (2), a window with no display (2), an ask's show always a window (1),
 # WAYLAND_DISPLAY ignored (1), and the switch crossing a pairing (1).
+#   Its control socket is taken at every launch: a listener planted at the path with a token of its
+# own, then a launch, and fleet-serve reaches the engine, the listener gets no byte and its token is
+# refused; a newer launch beside an older one, and fleet-serve reaches the newer, a fill the older
+# asked for is refused and set nowhere, and the older one's end leaves the newer's socket and token.
+# Red with the old rule back, a live socket left to whoever answers (4); with the end removing
+# whatever is at the path (1); and bound at the path itself, unlinked first, with no rename (1).
 group "Ghosts: Use a browser is the owner's switch, and only the owner shows the browser"
 if command -v node >/dev/null 2>&1; then
   GBS="$(mktemp -d "$TEST_RUNS.$$.gbs.XXXXXX")"
@@ -40153,11 +40159,14 @@ fi
 # owner stopped stays stopped; three crashes in ten minutes leave it stopped with the last lines its
 # pane showed, and the owner is told once; with memory full it waits and says so once instead of
 # looping, and a Start is refused; after the machine restarts, every ghost that was running comes
-# back and the stopped one does not.
+# back and the stopped one does not. Use this computer on restarts nothing; off restarts it on the
+# same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
+# loaded) is a new process whose socket was bound after the switch went off. Red with the off's
+# restart removed from setComputer (4).
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"
-  node "$ROOT/test/helpers/ghost-keeper-check.mjs" > "$GKP/rows" 2> "$GKP/err"
+  node "$ROOT/test/helpers/ghost-keeper-check.mjs" "$GKP" > "$GKP/rows" 2> "$GKP/err"
   is "keeper helper exits cleanly" "0" "$?"
   is "keeper helper: no errors" "" "$(cat "$GKP/err")"
   is "keeper helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GKP/rows")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$GKP/rows") rows")"
@@ -40385,11 +40394,16 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env. A
 # value goes into the ghost's browser and nowhere else: the server sets it through a stand-in for
 # the browser's control socket (test/helpers/stub-control.mjs), which keeps what it got, and every
-# verb's answer is searched for every value. The socket sits under the home the helper is given
+# verb's answer is searched for every value. With Use this computer on, a password or a code is
+# refused in its words before any source is read and again just before the set, and a username still
+# fills; off, the browser whose socket was bound while it was on still gets none (read by birthtime
+# where there is one, and the row says which), and a fresh one fills. Red with the first check gone
+# (4), the second gone (1), the off moment ignored (2), ctime read in place of birthtime (1), and
+# refused for good once off (7). The socket sits under the home the helper is given
 # here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
 GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "62" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "70" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
@@ -40400,9 +40414,11 @@ group "Ghosts: the owner's switches take a passkey touched now, never local trus
 # lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
 # throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
 # Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+# Each on's audit row names the passkey that let it, never local; red with the stamp dropped in
+# lib/ghosts.mjs (1) or in fleet-serve (1).
 GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
 node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
-is "switch-trust helper emits every row" "16" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper emits every row" "17" "$(wc -l < "$GST/rows" | tr -d ' ')"
 is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
