@@ -39819,6 +39819,27 @@ fi
 # value (4), look not covering by value (4: the swap rows read it before the tree does, because a
 # field found either way is a secret field to both after), no field kept as secret once found (2),
 # and a key not reading its field first (1).
+#
+# The cover follows the value further, and the keys that would carry it are not pressed. A page
+# that writes a filled value into its own text has it covered there in a picture (a line, a line in
+# an open shadow root, a line in a frame of the same site), and the line beside them that holds
+# nothing is not. A frame whose text cannot be read gets no picture: shown in this process, with the
+# browser's answer to that read made an exception, since no page can make it fail by itself. A code
+# a page spreads over one-character boxes leaves every box [secret] in the tree with no digit, and
+# covered in a picture, whether the code went into the first box or into a field of its own; five
+# ordinary boxes on a page no code went into are as they were. While a field anywhere holds a
+# filled value, key refuses every key that copies, cuts or pastes, in fixed words, in another tab
+# too and on what is left of a value, and after done presses them again. The Control+V row is the
+# Linux run that carried a password into another field. With the refusal off, in a Linux container,
+# it went red on the words and on that field's value both: the paste landed. On a Mac those keys
+# moved nothing, so there the words alone go red. Watched red on a Mac, one break at a time:
+# the engine at the commit before this (11: every one of these rows but the controls), no text
+# covered (3, the unreadable frame's too, as nothing is read), an unreadable frame's text taken as
+# nothing to cover (1), shadow roots not walked for text (1), only the top frame's text read (2),
+# the boxes not found by tree (1) or by look (1), a box holding part of the code not counted (2),
+# every group of one-character boxes taken as a code's (2: the five ordinary boxes), the refusal off
+# (4), only the current tab read (1), the fields already marked secret not asked (1), and the
+# refusal always on (1: after done).
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
