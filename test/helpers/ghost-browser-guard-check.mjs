@@ -199,6 +199,30 @@ try {
         v(dec(click(btn('Search', { submits: true, form: { method: 'get', action: `${ELSE}/q` } })))),
         v(dec({ action: 'open', url: `${ELSE}/`, origin: ELSE, target: {} }, with_('host', false)))]);
     is('…and a GET form to this same site is not', 'allow', v(dec(click(btn('Search', { submits: true, form: { method: 'get', action: `${O}/q` } })))));
+    // RULING 5 (docs/ghosts/browser.md §3): every kind of control is judged by its own words, whatever
+    // its type; Enter in a field by the words of the button it presses; and a press the page then
+    // sent a write after is a submit, whatever made the write (lib/ghost-browser.mjs THE PRESS'S WRITES).
+    is('every kind of control is judged by its own words, whatever its type: a type=button, a role=button, a link, an input type=button and type=image, a menu item',
+       ['hold send', 'hold delete', 'hold pay', 'hold pay', 'hold pay', 'hold delete'],
+       [v(dec(click(btn('Send', { type: 'button' })))), v(dec(click({ role: 'button', name: 'Delete account', tag: 'div', type: '' }))),
+        v(dec(click({ role: 'link', name: 'Pay now', tag: 'a', href: `${O}/pay` }))), v(dec(click(btn('Purchase', { tag: 'input', type: 'button' })))),
+        v(dec(click(btn('Buy', { tag: 'input', type: 'image' })))), v(dec(click({ role: 'menuitem', name: 'Remove', tag: 'li', type: '' })))]);
+    is('…while an ordinary press passes: a "Next" link, a tab, a disclosure', ['allow', 'allow', 'allow'],
+       [v(dec(click({ role: 'link', name: 'Next', tag: 'a', href: `${O}/page/2` }))), v(dec(click({ role: 'tab', name: 'Billing', tag: 'button', type: 'button' }))),
+        v(dec(click(btn('Show details', { type: 'button' }))))]);
+    const getForm = { method: 'get', action: `${O}/q` };
+    is('Enter in a field is judged by the button it presses: "Pay now" holds it as money, "Search" does not', ['hold pay', 'allow'],
+       [v(dec(key('enter', field('Card', { form: getForm, button: 'Pay now' })))), v(dec(key('enter', field('Search', { form: getForm, button: 'Search' }))))]);
+    const confirm = btn('Confirm transfer', { type: 'button' }), sent = { method: 'POST', url: `${O}/transfer-do` };
+    is('a press the page sent a write after is a submit (data), whatever made it; not with data off, and a read is no write', ['allow', 'hold submit', 'allow', 'allow'],
+       [v(dec(click(confirm))), v(dec(click(confirm, { sent }))), v(dec(click(confirm, { sent }), with_('data', false))),
+        v(dec(click(confirm, { sent: { method: 'GET', url: `${O}/rates` } })))]);
+    is('…and the write is no part of the press\'s fingerprint, so a Once given when it was held is that press\'s own', true,
+       dec(click(confirm)).fp === dec(click(confirm, { sent })).fp);
+    const hostRule = { ...with_('data', false), rules: [{ id: 'a1b2c3', state: 'on', words: 'a POST to the bank', rule: { method: 'POST', host: 'bank.example.com', path: '/*' } }] };
+    is('an owner\'s rule on a host reads what a press sent there, as it reads a form\'s action', ['hold rule:a1b2c3', 'allow'],
+       [v(dec(click(confirm, { sent: { method: 'POST', url: 'https://bank.example.com/transfer' } }), hostRule)),
+        v(dec(click(confirm, { sent: { method: 'POST', url: 'https://other.example.com/transfer' } }), hostRule))]);
     const si = { signins: { s1: O } };
     const fillReq = (action, origin, target = field('Password', { type: 'password', password: true }), signin = 's1') => ({ action, url: `${origin}/login`, origin, target, signin });
     is('a password goes only into its own site, and only into a password field; a code only into its own site',
@@ -728,6 +752,134 @@ try {
       const inside = await gbx.call('wait', { text: 'Signed in as the ghost', timeout: 15 });
       is('the real sign-in still goes through: its password\'s submit and then its code\'s, each as a sign-in, and the page inside is reached',
          [['allow', 'signin'], 'filled', ['allow', 'signin'], false], [[last('Sign in').verdict, last('Sign in').by], text(coded), [last('Verify').verdict, last('Verify').by], !!inside?.isError]);
+      // ── THE PRESS'S WRITES (docs/ghosts/browser.md §3, lib/ghost-browser.mjs), through the same
+      // engine and server. Each press on the stub's /press says nothing of sending, and each then
+      // POSTs to /transfer-do: the stub counts what arrived (transfers()), and a held one arrives
+      // nowhere. `presses` has the first write's second ask too, with `sent` on it.
+      const BANK = esite.base;
+      const tool = async (name, args = {}) => { const r = await gbx.call(name, args); return { error: !!r.isError, text: text(r) }; };
+      const fresh = async (re) => refOf((await tool('tree')).text, re);
+      const waiting = async () => ((await ghostOf(HERON))?.holds || []).filter(h => !h.state).at(-1) || null;
+      const got = () => esite.transfers().length;
+      const quiet = async (n0) => { for (let n = 0; n < 15 && got() === n0; n++) await pause(100); };
+      const reasked = (name, from) => presses.slice(from).filter(x => x.name === name && x.req?.sent).length;
+      await settle();
+      const o = await tool('open', { url: `${BANK}/press` });
+      is('the stub\'s /press is open in the real engine', false, o.error);
+      const p1 = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      const h1 = await waiting();
+      await quiet(0);
+      await pause(300);
+      const stoppedRow = audit().some(r => r.verb === 'ghost_browser_did' && r.subject === HERON && /held before it left: POST .*\/transfer-do/.test(r.output));
+      is('a type=button "Confirm transfer" that POSTs by fetch: the press says what it sent was stopped, a hold waits for the owner as a submit, the audit says so, and the stub received nothing',
+         [true, true, ['submit'], true, 0], [p1.error, /stopped before it left/.test(p1.text), h1?.acts?.[0]?.reasons, stoppedRow, got()]);
+      await post('hold-answer', { slug: HERON, id: h1?.id, answer: 'once' });
+      const p1b = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      await quiet(0);
+      const p1c = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      await quiet(1);
+      is('…the owner\'s Once lets the ghost press it again, and the stub receives that one POST; the press after it is held again', [false, true, ['button']],
+         [p1b.error, p1c.error, esite.transfers()]);
+      await settle();
+      const n2 = got();
+      const p2 = await tool('click', { ref: await fresh(/button "Confirm"/) });
+      const p3 = await tool('key', { key: 'enter', ref: await fresh(/textbox "Quick amount"/) });
+      await quiet(n2);
+      is('an onsubmit-driven "Confirm" that sends by fetch and stays, and Enter in the one field of a form with no button: both held, and the stub received nothing',
+         [true, true, true, true, n2], [p2.error, /stopped before it left/.test(p2.text), p3.error, /stopped before it left/.test(p3.text), got()]);
+      await settle();
+      const more = [];
+      for (const re of [/button "Done"/, /button "Finish"/, /button "Close"/]) { more.push(await tool('click', { ref: await fresh(re) })); await settle(); }
+      await quiet(n2);
+      is('…and so is a beacon, a POST to another site and a worker\'s POST, each after a press: held, and the stub received none of them',
+         [[true, true], [true, true], [true, true], n2], [...more.map(r => [r.error, /stopped before it left/.test(r.text)]), got()]);
+      const p5 = await tool('click', { ref: await fresh(/link "Next"/) });
+      await tool('open', { url: `${BANK}/press` });
+      const p6 = await tool('key', { key: 'enter', ref: await fresh(/textbox "Search"/) });
+      is('a "Next" link and a GET search (Enter in its field) both pass, and the stub received both', [false, false, true, true, n2],
+         [p5.error, p6.error, esite.seen().includes('GET /press/next'), esite.seen().includes('GET /press/search'), got()]);
+      // A page load the press's script starts: answered 204 rather than failed, so no error page
+      // takes the page's place (lib/ghost-browser.mjs write).
+      await tool('open', { url: `${BANK}/press` });
+      const nN = got();
+      const pn = await tool('click', { ref: await fresh(/button "Continue"/) });
+      const tn = (await tool('tree')).text;
+      await quiet(nN);
+      is('a type=button "Continue" that submits a POST form by script, a page load: held, and the page stays as it was with its form, not an error page, and the stub received nothing',
+         [true, true, true, false, nN], [pn.error, /stopped before it left/.test(pn.text), /textbox "Payee"/.test(tn), /is blocked/i.test(tn), got()]);
+      await post('hold-answer', { slug: HERON, id: (await waiting())?.id, answer: 'once' });
+      const pn2 = await tool('click', { ref: await fresh(/button "Continue"/) });
+      await quiet(nN);
+      is('…so the owner\'s Once has the same form to press again, and the stub receives it', [false, ['payee=nav']], [pn2.error, esite.transfers().slice(nN)]);
+      await settle();
+      await tool('open', { url: `${BANK}/press` });
+      const p7 = await tool('key', { key: 'enter', ref: await fresh(/textbox "Card"/) });
+      const h7 = await waiting();
+      is('Enter in "Card", whose form\'s button is "Pay now": held as money before anything is pressed, and the hold says which button', [true, ['pay'], true],
+         [p7.error, h7?.acts?.[0]?.reasons, /presses "pay now"/i.test(p7.text)]);
+      await settle();
+      // THE SEAM WITH THE SIGN-IN'S GRANT (lib/ghosts.mjs browserCheck, spendPassword, spendCode).
+      // (a) The real sign-in: its password's submit and its code's are let through as sign-ins, so
+      // their page loads go unasked, and the stub receives exactly one POST of each.
+      // (b) Between the two, a type=button inside the code's form that POSTs by fetch. It does not
+      // submit the form, so it claims no sign-in (the engine's claim is a submit's) and the guard grants
+      // it nothing: let through as a press of no kind, its write is asked again and held, and the
+      // code's grant is left for the code's submit.
+      const ma = presses.length, lg0 = posts('/login'), cd0 = posts('/login/code'), tr0 = posts('/login/trust');
+      const ta = await page('/login', 'Sign in to the portal');
+      await gbx.call('password', { signin: SE, ref: refOf(ta, /textbox "Password"/), username_ref: refOf(ta, /textbox "Username"/) });
+      const sa = await tool('click', { ref: refOf(ta, /button "Sign in"/) });
+      await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
+      const signIn = last('Sign in');
+      const tb = await page('/login/code?trust', 'Enter the code');
+      // The stub takes only the code of the 30 s the POST lands in, and the Trust press between the
+      // fill and Verify takes its quiet second and more: the fill waits for a window with room left.
+      if (30000 - (Date.now() % 30000) < 12000) await pause(30200 - (Date.now() % 30000));
+      const cb = await tool('code', { signin: SE, ref: refOf(tb, /textbox "Code"/) });
+      const trust = await tool('click', { ref: refOf(tb, /button "Trust this device"/) });
+      const trustHold = await waiting();
+      await pause(300);
+      const vb = await tool('click', { ref: refOf(tb, /button "Verify"/) });
+      const inB = await gbx.call('wait', { text: 'Signed in as the ghost', timeout: 15 });
+      is('the real sign-in: its password\'s submit and its code\'s are let through as sign-ins, their page loads are not asked again, and the stub receives exactly one POST of each',
+         [false, ['allow', 'signin'], ['allow', 'signin'], 0, 0, 1, 1, false],
+         [sa.error, [signIn.verdict, signIn.by], [last('Verify').verdict, last('Verify').by], reasked('Sign in', ma), reasked('Verify', ma), posts('/login') - lg0, posts('/login/code') - cd0, !!inB?.isError]);
+      const trustPress = presses.slice(ma).find(x => x.name === 'Trust this device' && !x.req?.sent) || {};
+      is('…and a type=button inside its code\'s form that POSTs by fetch, pressed between the two: it claims no sign-in, is granted nothing, and is held at its write; the stub receives nothing of it, and the code\'s submit after it is still let through, once',
+         ['filled', [null, 'allow', null], true, 1, ['submit'], 0, false],
+         [cb.text, [trustPress.req?.signin ?? null, trustPress.verdict, trustPress.by], trust.error, reasked('Trust this device', ma), trustHold?.acts?.[0]?.reasons, posts('/login/trust') - tr0, vb.error]);
+      await settle();
+      // (c) The forms a password's grant never covers, right after that sign-in (its grant spent):
+      // each press is held, so nothing is pressed, no write of theirs is asked about, and none leaves.
+      const mc = presses.length, forms0 = ['/settings-save', '/two', '/newpw'].map(posts), held3 = [];
+      for (const [pathq, heading, fieldRe, button] of [['/settings', 'Account settings', /textbox "Current password"/, 'Save changes'], ['/two', 'Confirm it', /textbox "Password"/, 'Continue'], ['/newpw', 'A new account', /textbox "Password"/, 'Create']]) {
+        const t = await page(pathq, heading);
+        await gbx.call('password', { signin: SE, ref: refOf(t, fieldRe) });
+        const r = await tool('click', { ref: refOf(t, new RegExp(`button "${button}"`)) });
+        held3.push([r.error, last(button).verdict, reasked(button, mc)]);
+        await settle();
+      }
+      is('right after it, the password filled into /settings, /two and /newpw: each press is held, no write of theirs is asked about, and the stub receives no POST from any of them',
+         [[true, 'hold', 0], [true, 'hold', 0], [true, 'hold', 0], [0, 0, 0]], [...held3, ['/settings-save', '/two', '/newpw'].map((x, i) => posts(x) - forms0[i])]);
+      // The owner's data switch off: what a submit is, so the press's write is not asked about.
+      await post('guard', { slug: HERON, switches: { data: false } });
+      await tool('open', { url: `${BANK}/press` });
+      const n8 = got();
+      const p8 = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      await quiet(n8);
+      await post('guard', { slug: HERON, switches: { data: true } });
+      is('with the owner\'s data switch off, the same press passes, and the stub receives it', [false, n8 + 1], [p8.error, got()]);
+      // A submit held before it is pressed, then the owner's Once: the Once is spent by that press's
+      // own check, so the POST the press then sends is not asked about again, which would hold it.
+      await settle();
+      await tool('open', { url: `${BANK}/form` });
+      const sendRef = await fresh(/button "Send report"/);
+      const q1 = await tool('click', { ref: sendRef });
+      await post('hold-answer', { slug: HERON, id: (await waiting())?.id, answer: 'once' });
+      const r0 = esite.posted();
+      const q2 = await tool('click', { ref: sendRef });
+      is('a submit held before it is pressed, then the owner\'s Once: the press goes, and the POST it sends is not held again, so the stub receives it once',
+         [true, false, 1], [q1.error, q2.error, esite.posted() - r0]);
       ectl.close?.(); ectl = null;
       await gbx.stop(); gbx = null;
     }

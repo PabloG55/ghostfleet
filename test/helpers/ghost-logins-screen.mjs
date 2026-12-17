@@ -64,7 +64,7 @@ try {
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => {
       const u = String(url);
-      if (u.includes('/fixtures/ghosts.json') && (q.get('display') || q.get('here') || q.get('ask')))
+      if (u.includes('/fixtures/ghosts.json') && (q.get('display') || q.get('here') || q.get('ask') || q.get('holds')))
         return real(url, opts).then(r => r.json()).then(j => {
           if (q.get('display') === '0') j.browser_display = false;
           if (q.get('here') === 'none') j.browser_here = 'none';
@@ -72,6 +72,18 @@ try {
             const g = j.ghosts.find(x => x.slug === 'steady-heron');
             g.asks = [{ id: 'b1', at: Math.floor(Date.now() / 1000) - 30, q: 'The portal wants a picture puzzle solved. Can you look?', browser: true,
                         choices: ['Show the browser', 'Not now'] }];
+          }
+          if (q.get('holds') === '1') {
+            // Presses held for what they do past their own words, as lib/ghost-guard.mjs actOf hands
+            // them over: a write the page sent to its own site, Enter that presses "Pay now", and a
+            // write to another site.
+            const g = j.ghosts.find(x => x.slug === 'steady-heron'), now = Math.floor(Date.now() / 1000), O = 'https://portal.example.com';
+            const act = (more) => ({ kind: 'browser', origin: O, role: 'button', via: 'click', action: 'click', ...more });
+            g.holds = [
+              { id: 'w1', at: now - 90, tool: 'mcp__ghost-browser__click', state: null, acts: [act({ reasons: ['submit'], name: 'Confirm transfer', sent: { method: 'POST', host: 'portal.example.com', path: '/transfer-do' } })] },
+              { id: 'w2', at: now - 60, tool: 'mcp__ghost-browser__key', state: null, acts: [act({ reasons: ['submit', 'pay'], action: 'key', key: 'enter', via: 'field', role: 'textbox', name: 'Card',
+                form: { method: 'POST', host: 'portal.example.com', path: '/pay' }, button: 'Pay now' })] },
+              { id: 'w3', at: now - 30, tool: 'mcp__ghost-browser__click', state: null, acts: [act({ reasons: ['submit'], name: 'Finish', sent: { method: 'POST', host: 'collect.example.net', path: '/beacon' } })] }];
           }
           return new Response(JSON.stringify(j), { status: 200 });
         });
@@ -410,6 +422,32 @@ try {
        await ev(() => { const c = document.querySelector('.ghost-browser-ask'); const said = c?.closest('[class*=said], .msg, li') || c?.parentElement;
          return [[...(c?.querySelectorAll('button') || [])].map(b => b.textContent.trim()), said ? said.querySelectorAll('.ghost-ask input').length : -1]; }));
     if (l === 'en') await shot('ask-card'); else await shot('ask-card-es');
+  }
+
+  // ── a press held for what it does past its own words ──
+  // The owner answers for what the press does, so the card says what the ghost is told
+  // (lib/ghosts-model.mjs browserPlain): the button Enter presses, and the other site a write it sent
+  // was going to. A write to the page's own site is the reason line alone. Each fits its box at 360.
+  for (const [l, W] of [['en', en], ['es', es]]) {
+    await open(`holds=1&lang=${l}`, '/ghosts/steady-heron');
+    await until(() => document.querySelectorAll('.ghost-chat .ghost-hold').length >= 3, 80);
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 360, height: 844, deviceScaleFactor: 1, mobile: true });
+    await sleep(300);
+    const site = 'portal.example.com';
+    const want = [
+      [fill(W['ghosts.hold.browser.click'], { what: '“Confirm transfer”', site }), W['ghosts.why.submit']],
+      [fill(W['ghosts.hold.browser.button'], { what: fill(W['ghosts.hold.browser.press'], { key: 'Enter', what: '“Card”', site }), button: '“Pay now”' }), `${W['ghosts.why.submit']} · ${W['ghosts.why.pay']}`],
+      [fill(W['ghosts.hold.browser.sends'], { what: fill(W['ghosts.hold.browser.click'], { what: '“Finish”', site }), site: 'collect.example.net' }), W['ghosts.why.submit']]];
+    const got = await ev(() => [...document.querySelectorAll('.ghost-chat .ghost-hold')].slice(-3).map((c) => {
+      const box = c.closest('.bubble')?.getBoundingClientRect();
+      const fits = [...c.closest('.msg').querySelectorAll('.ghost-hold-what, .ghost-hold-why, button')].every(x => !!box && x.getBoundingClientRect().right <= box.right + 0.5);
+      return [c.querySelector('.ghost-hold-what')?.textContent.trim(), c.querySelector('.ghost-hold-why')?.textContent.trim(), fits];
+    }));
+    is(`${l}: a held press's card says the button Enter presses and the other site its write was going to, and each fits its box at 360`,
+       want.map(x => [...x, true]), got);
+    await ev(() => [...document.querySelectorAll('.ghost-chat .ghost-hold')].at(-1)?.closest('.msg')?.scrollIntoView({ block: 'end' }));
+    await shot(`hold-writes-${l}`);
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   }
 
   // ── in Spanish ──

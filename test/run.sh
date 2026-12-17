@@ -39940,7 +39940,16 @@ fi
 # fill, in ONE headless browser against the stub portal's /steal page, which moves the focus to a
 # frame of another site the moment its password field is selected or gets a key: the value is set
 # in the field itself, so the frame hears no key and no secret, and the form's submit says it
-# carries a sign-in just filled while the page's other form does not. Watched red, one break at a
+# carries a sign-in just filled while the page's other form does not. And what a press SENDS
+# (docs/ghosts/browser.md §3), through the real engine against the stub's /press, asking this
+# server as the tool does: a type=button that POSTs by fetch, an onsubmit that sends by fetch and
+# stays, Enter in the one field of a form with no button, a beacon, a POST to another site, a
+# worker's POST, and a type=button that submits a POST form by script are each held, and the stub
+# counts that none arrived; the held page load leaves the page as it was, and the owner's Once lets
+# the same press go again; a Next link and a GET search pass; a sign-in's password and code submits
+# pass at the first press, and so does a press the owner's Once let through; Enter in a field is
+# judged by its form's button ("Pay now" is money); with the data switch off the press passes; an
+# owner's host rule reads what a press sent. Watched red, one break at a
 # time: reads held (1 row), the switches swapped between kinds (3), no submit kind for a POST form
 # (8: every row that presses one), no host kind for a new site (3), a nameless control read as
 # named (2), every press read as nameless (11), Enter in a form's field not its submit (1), a form
@@ -39972,14 +39981,29 @@ fi
 # password field ignored (1), an hour for five minutes (3), a spent password step taken as gone
 # (4: the code after it held, and the real sign-in stops at its code), and a press that says
 # nothing of its form (6: every engine row, the real sign-in included, since no press is one).
-# 88 rows with no browser here (the engine's are one skip), 95 with.
+# For what a press sends (docs/ghosts/browser.md §3, the stub's /press), each break against the
+# final tree: all of it at the branch point (12), the press's writes never asked (8), a write not
+# read as a submit (9), a Once or a sign-in's grant asked again (5: the real sign-in stops at its
+# password's submit, in the grant's own row above and in both of the seam's below; the other form's
+# row on /pair; and the press after a Once), no `by: once` from the server (1), the engine not
+# reading Enter's button (1) or the guard not judging it (2), a host rule not reading `sent` (1), a
+# held page load failed rather than answered 204 (2: an error page took
+# its place, and the Once had no form to press), and `sent` in the press's fingerprint (1). The seam
+# with the sign-in's grant, on the real sign-in: its two submits go as sign-ins with their page
+# loads unasked and the stub gets one POST of each; a type=button inside the code's form that POSTs
+# by fetch, between them, claims nothing and is held at its write, and the code still goes once;
+# and right after, the password filled into /settings, /two and /newpw is held at each press, with
+# no POST. Watched red with a press's writes passed whenever a fill is held for its site, whatever
+# the press's own answer (1: that type=button's write left). The code is filled with 12 s of its
+# 30 left, since the stub takes only the current one and the press between takes a second or two.
+# 94 rows with no browser here (the engine's are one skip), 115 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 88 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 94 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
@@ -40091,14 +40115,25 @@ fi
 # sends the browser's socket (2: the same), and the tool writing the fill it was sent to its stderr
 # (1). An answer of browser-fill that carries the value is the sign-ins group's row: the tool keeps
 # only `ok` and the words of an answer, so no sink here would see it.
+# Between the sign-ins and the held submit, presses on the stub's /press that send by script
+# (docs/ghosts/browser.md §3): held, a Next link and a GET search pass, each sign-in's submits passed
+# at the first press with each stub getting one POST of each, and with the data switch off the
+# press passes. The first sign-in's code page has a type=button inside the code's form that POSTs
+# by fetch, pressed once the code is in: held at its write, and Enter still signs in. After the
+# sign-ins, the password filled into /settings, /two and /newpw: each press held, no POST. Watched
+# red: all of it at the branch point (4), the press's writes never asked (4), a sign-in's grant
+# asked again (5: the three sign-ins, the type=button's row, which never reached its code page,
+# and the row that says their first press passed), and a press's writes passed whenever a fill is
+# held for its site (4: the type=button and the three /press rows, after the fills into /settings).
+# A held page load failed rather than answered 204 is not caught here (0) but in the guard's group.
 group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
 if command -v node >/dev/null 2>&1; then
   GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-leak.mjs" "$GBL" > "$GBL/rows" 2> "$GBL/err"
   is "leak test helper exits cleanly" "0" "$?"
   is "leak test helper: no errors" "" "$(cat "$GBL/err")"
-  # 31 rows with a browser; with none, the rows before the browser and its skip.
-  GBL_WANT=31
+  # 36 rows with a browser; with none, the rows before the browser and its skip.
+  GBL_WANT=38
   if grep -q '^#SKIP' "$GBL/rows"; then GBL_WANT=3; fi
   is "leak test helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBL/rows")" -ge "$GBL_WANT" ] && echo yes || echo "no: $(wc -l < "$GBL/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
@@ -40320,7 +40355,8 @@ rm -rf "$GM"
 # fixture's call log; the off words stacked under the window row instead of in its place; one es
 # key deleted; every scrim drawing its own dark again (the page 1% at five deep, which reads as
 # black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
-# the row that guards it red.
+# the row that guards it red. The hold card for a press says what the press does past its words: with
+# the button Enter presses and the other site a write was going to left out, both languages' rows.
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?

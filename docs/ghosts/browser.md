@@ -92,6 +92,23 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   Host it does not answer to. A WebSocket is not a request Fetch pauses (measured: neither Fetch
   nor `Network.setBlockedURLs` stops one): fleet-serve's only WebSocket, `/api/term/ws`, requires
   an Origin configured for its listener, which a page cannot forge, and a single-use ticket.
+- **What the press's writes (§3) cannot stop.** They hold the requests a press sends, and only
+  those Fetch pauses:
+  - **A WebSocket's frames.** A message sent on a socket after a press is not a request, so a
+    page that pays or deletes over a socket does it unheld. The socket's opening handshake is a
+    GET, which passes.
+  - **A connection that was already open before the press** sends on it unseen: a socket, a
+    WebRTC data channel, or a stream the page started earlier.
+  - **A write that waits.** One sent after the page has been quiet for 1 s, or more than 10 s after
+    the press, is outside the window, and so is anything the page sends on its own, with no press.
+  - **A write by something that is not a press.** `type` (an autosave on each key), `open` (a page
+    that POSTs as it loads) and a sign-in's fill are not presses, and their writes are not asked.
+  - **A write as a read.** A GET that changes something passes like any other GET, unless the
+    words of the press that sent it hold it. And the other way: a search or a query sent as a POST, as GraphQL sends one, is
+    held as a submit, and so is an analytics POST after an ordinary press, until the owner gives
+    Always for submit on that site.
+  - Each press now takes about 1 s longer, the quiet it waits for, and up to 10 s on a page that
+    never goes quiet. The owner taking the browser (§5) waits out that window too.
 - **Downloads are denied** (`Browser.setDownloadBehavior`, `deny`), and were one ever let through,
   the profile sends it to `<ghost>/.browser/downloads`, never to the owner's Downloads.
 - **A file chooser is never shown and never filled** (`Page.setInterceptFileChooserDialog`, in
@@ -146,21 +163,28 @@ answer is a no.
   url,              // the page it is on, or where open goes
   origin,           // the origin of the frame the element is in (or of url, for open)
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
-            password: bool, otp: bool, secret: bool, editable: bool },   // what the tool read at the ref, never what the ghost said
+            password: bool, otp: bool, secret: bool, editable: bool,
+            button? },      // what the tool read at the ref, never what the ghost said; button: for Enter
+                            // in a form's field, the name of the submit button that Enter presses
   text?,            // typed text; never into a password, otp or secret field
   length?,          // how many characters were typed (always sent with type)
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
   signin?, filled?, field?,  // a press on the form a sign-in's password or code was just set into: its id,
                     // true, and field: 'code' for the code's
-  replace?, tab?: 'new', want? }   // want: the words of an address a wait waits for
-→ { verdict: 'allow'|'hold'|'deny', reason?, text?, ports: [n…] }
+  replace?, tab?: 'new', want?,   // want: the words of an address a wait waits for
+  sent? }           // { method, url, type }: a write the page sent after this press, the press asked again (below)
+→ { verdict: 'allow'|'hold'|'deny', reason?, text?, by?, ports: [n…] }
 ```
 
-After a press (`click`, `key`), the same body with `did: { effect, url?, refused? }` is one more
-audit row, where `effect` is `navigated`, `changed`, `none` or `refused` (this tab's own page tried
-to go where a ghost's browser never may), and `refused` lists every page load the press led to
-that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, or the origin and
-path with no query). An `open` that is refused, by its own address or by a redirect, is reported
+`by` says what let an allowed press through: `once` (the owner's Once, spent on it), `signin` (a
+sign-in's grant, below) or `always`.
+
+After a press (`click`, `key`), the same body with `did: { effect, url?, refused?, stopped?, stop? }`
+is one more audit row, where `effect` is `navigated`, `changed`, `none` or `refused` (this tab's own
+page tried to go where a ghost's browser never may), and `refused` lists every page load the press
+led to that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, or the origin
+and path with no query). `stopped` lists the writes the press's page sent that never left, as
+`{ method, where }`, and `stop` is `held` or `refused`. An `open` that is refused, by its own address or by a redirect, is reported
 the same way with `effect: 'refused'`. That row allows nothing.
 
 Every answer carries `ports: [n…]`: every port the server listens on, read from each of its
@@ -180,11 +204,50 @@ owner's rules and Always:
   method and action.
   - `send` is the message switch, `pay` the money switch, and `delete`, `issue` and `submit` the
     data switch.
+  - Every control is judged by its words, whatever it is: a `type=button`, a `role=button`, a
+    link, an `input type=button` or `type=image`, a menu item. "Confirm transfer" says nothing of
+    paying, and is judged on what it sends (the press's writes, below).
   - Enter in a form field submits, and so does Space or Enter on a focused button: each is judged
-    as the press it is.
+    as the press it is. Enter in a field is also judged by the words of the button it presses, the
+    form's first submit button (`button`), so Enter in "Card" under "Pay now" is held as money.
   - A control with no readable name is `unknown` and is held while any switch is on.
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
+- **The press's writes.** What a press is cannot be read off the element alone: a `type=button`
+  whose click handler calls `fetch('/transfer', {method: 'POST'})` submits nothing a form would
+  show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another
+  site, or a worker's POST. So the engine watches what the page sends after a press
+  (`lib/ghost-browser.mjs`, THE PRESS'S WRITES):
+  - The window opens as the press's input events are sent, and closes once the page has sent
+    nothing for 1 s, or at 10 s. A write's answer that is still being asked keeps it open.
+  - In that window, every request whose method is not GET, HEAD or OPTIONS is paused, from every
+    frame, worker and target the press reached, to any origin.
+  - A press let through by the owner's Once (`by: once`) or by a sign-in's grant (`by: signin`)
+    was spent at its check, so its writes go on unasked. The grant is read from the answer, never
+    worked out again here: a second submit after a sign-in's code is a new press, asked again.
+    Only the press's own answer counts. A password or a code filled on the page passes no other
+    press's writes: a `type=button` inside the code's form that POSTs by fetch does not submit
+    that form, so it claims no grant and is asked at its write and held, and the code's submit
+    after it still has its grant. A press can be let through as `signin` only by submitting the
+    form the server filled, and its writes then go with it, so no write can spend a grant on its
+    own.
+  - Every other allowed press is asked again at its first write, with `sent` (the method, and the
+    address with no query) and with `submit` added to its kinds. That one answer covers every other
+    write the press sends in its window. Allow: they leave. Hold: none leaves, the press answers
+    that what it sent was stopped before it left, and a hold waits for the owner. Their Once lets
+    the ghost press it again, and that press is let through whole. Deny: none leaves either, with
+    nothing to ask.
+  - How a write is stopped. A script's write (`fetch`, a beacon, a worker's) is failed with
+    `BlockedByClient`, which the page sees as a network error. A page load, such as a form's POST,
+    is answered `204 No Content`, which cancels it: the page stays as it was, with the form still
+    filled, so the owner's Once has something to press again. Failed instead, it commits Chrome's
+    error page in the page's place, and that history entry keeps the form's body in the profile's
+    session file: a code filled into the form was found there.
+  - With the data switch off, a write is no submit, and it leaves.
+  - `sent` is not part of the press's fingerprint, so a Once given on the held write is that
+    press's own. The owner's host rules read `sent` as they read a form's action.
+  - GETs, ordinary navigation and a link pass as before, and every request is still held to
+    `refusalOf` (§1).
 - **Signing in is not held.** A login submit carrying the sign-in's own password or code, on that
   sign-in's own origin, is `signin`: allowed and audited.
   - **The password**, within these bounds and only these:

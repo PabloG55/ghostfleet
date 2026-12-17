@@ -1052,7 +1052,16 @@ const siteOf = (o) => String(o || '').replace(/^https?:\/\//, '');
 function browserWords(a) {
   const site = siteOf(a.origin);
   const what = a.name ? `“${a.name}”` : t('ghosts.hold.browser.noName');
-  const to = (w) => (a.to && a.to !== a.origin ? t('ghosts.hold.browser.to', { what: w, site: siteOf(a.to) }) : w);
+  // What the press does past its own words, as browserPlain tells the ghost: the other site its form
+  // goes to, the button Enter in a field presses (`button`: why Enter in "Card" spends money), and
+  // the other site a write the page sent after it was going to (`sent`), which the owner's answer
+  // lets go. A write to the page's own site is the reason line's "Sends a form", said once.
+  const to = (w) => {
+    let s = a.to && a.to !== a.origin ? t('ghosts.hold.browser.to', { what: w, site: siteOf(a.to) }) : w;
+    if (a.button) s = t('ghosts.hold.browser.button', { what: s, button: `“${a.button}”` });
+    if (a.sent?.host && a.sent.host !== site.toLowerCase()) s = t('ghosts.hold.browser.sends', { what: s, site: a.sent.host });
+    return s;
+  };
   if (a.action === 'open') return t('ghosts.hold.browser.open', { site: siteOf(a.to || a.origin) });
   if (a.action === 'type') return t('ghosts.hold.browser.type', { what, site });
   if (a.action === 'key') return a.name || a.role ? to(t('ghosts.hold.browser.press', { key: keyName(a.key), what, site })) : t('ghosts.hold.browser.pressPage', { key: keyName(a.key), site });

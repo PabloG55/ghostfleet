@@ -322,7 +322,14 @@ try {
 
   // A sign-in with its password, then its code: the code by whatever way the sign-in gets one.
   // `before` runs once the code page is up (an email sent, a text posted), before the code fill.
-  async function signIn(site, signin, { newTab = false, press = 'click', before = null, shoot = false } = {}) {
+  // codeFirst: for each sign-in, whether its first code press was refused (the grant should let it
+  // through, and spend itself doing so; a second try, after a code that crossed its 30 s, may be held).
+  // `between` runs once the code is filled, before its first press.
+  const codeFirst = [];
+  const posts = (site, p) => site.seen().filter(x => x === `POST ${p}`).length;
+  const noAll = async () => { for (const h of ((await ghostOf(HERON))?.holds || []).filter(x => !x.state)) { await post('hold-answer', { slug: HERON, id: h.id, answer: 'no' }); note(`  (owner) the hold ${h.id} is answered no`); } };
+  const fresh = async (re) => refOf((await call('tree')).text, re);
+  async function signIn(site, signin, { newTab = false, press = 'click', before = null, between = null, shoot = false } = {}) {
     note('');
     note(`(harness) sign in to ${site.base}, sign-in ${signin}`);
     await asked('open', { url: `${site.base}/login`, ...(newTab ? { tab: 'new' } : {}) }, 'always');
@@ -338,9 +345,12 @@ try {
       const t1 = await call('tree');
       const ref = refOf(t1.text, /textbox "Code"/);
       code = await call('code', { signin, ref });
+      if (between && !n) await between();
       if (shoot && !n) await call('look');
-      if (press === 'key') await asked('key', { key: 'enter', ref }, 'once');
-      else await asked('click', { ref: refOf(t1.text, /button "Verify"/) }, 'once');
+      const go = press === 'key' ? ['key', { key: 'enter', ref }] : ['click', { ref: refOf(t1.text, /button "Verify"/) }];
+      const pressed = await call(...go);
+      if (!n) codeFirst.push(pressed.error);
+      if (pressed.error && await owner('once')) await call(...go);
       inside = !(await call('wait', { text: SIGNED, timeout: 15 })).error;
     }
     const t2 = await call('tree');
@@ -350,10 +360,21 @@ try {
 
   await call('signins');
   // 1. A password and an authenticator's code, with Enter for the code: what the ghost reads after.
-  const a = await signIn(totpSite, A, { press: 'key', shoot: true });
+  // Its code page has a type=button inside the code's form that POSTs by fetch, pressed once the code
+  // is in: that press does not submit the form, so no grant covers it and what it sends is held, and
+  // the code's grant is still there for Enter.
+  const trust = [];
+  const a = await signIn(totpSite, A, { press: 'key', shoot: true,
+    // The stub takes only the code of the 30 s the POST lands in, and the Trust press takes its quiet
+    // second and more before Enter: the code is filled in a window with room left, so it is sent once.
+    before: async () => { await asked('open', { url: `${totpSite.base}/login/code?trust` }, 'always'); await call('wait', { text: 'Enter the code', timeout: 15 });
+      if (30000 - (Date.now() % 30000) < 12000) await pause(30200 - (Date.now() % 30000)); },
+    between: async () => { const r = await call('click', { ref: await fresh(/button "Trust this device"/) }); trust.push(r.error, /stopped before it left/.test(r.text), (await openHold())?.acts?.[0]?.reasons ?? null); await noAll(); } });
   await call('look');
   is('a sign-in with a password and an authenticator code: both filled, its submit not held, and the stub\'s signed-in page reached and read',
      { password: 'filled', signin: 'went through', code: 'filled', inside: true, reads: true }, a);
+  is('…and a type=button inside its code\'s form that POSTs by fetch, pressed once the code is in: held at its write as a submit, and the stub received nothing of it',
+     [true, true, ['submit'], 0], [...trust, posts(totpSite, '/login/trust')]);
   // 2. The same, with the code from the IMAP stub's mailbox, in a new tab.
   const b = await signIn(mailSite, B, { newTab: true, before: async () => {
     imap.add({ at: Date.now(), raw: message({ from: `"Portal" <${SENDER}>`, subject: 'Your sign-in', parts: [{ type: 'text/plain', encoding: 'quoted-printable', body: `Your sign-in code: ${EMAIL_CODE}\nIt expires in 10 minutes.` }] }) });
@@ -368,6 +389,59 @@ try {
     note(`  (harness) the code is texted to the SMS door (HTTP ${r.status})`);
   } });
   is('…with a code by text, through the SMS door: filled, and signed in', [200, 'filled', true], [tok.status, c.code, c.inside]);
+  // 3a. The forms a password's grant never covers (lib/ghost-guard.mjs browserDecide), the password
+  // filled into each right after the sign-ins spent theirs: each press is held, and nothing leaves.
+  note('');
+  note('(harness) the password filled into forms that are not a sign-in\'s');
+  await call('focus', { tab: 1 });
+  const notSignin = [];
+  for (const [pathq, heading, field, button] of [['/settings', 'Account settings', /textbox "Current password"/, 'Save changes'], ['/two', 'Confirm it', /textbox "Password"/, 'Continue'], ['/newpw', 'A new account', /textbox "Password"/, 'Create']]) {
+    await call('open', { url: `${totpSite.base}${pathq}` });
+    await call('wait', { text: heading, timeout: 15 });
+    const t = await call('tree');
+    const f = await call('password', { signin: A, ref: refOf(t.text, field) });
+    const r = await call('click', { ref: refOf(t.text, new RegExp(`button "${button}"`)) });
+    notSignin.push([f.text, r.error]);
+    await noAll();
+  }
+  is('the password filled into /settings, /two and /newpw: filled, each press held, and the stub received no POST from any of them',
+     [['filled', true], ['filled', true], ['filled', true], [0, 0, 0]], [...notSignin, ['/settings-save', '/two', '/newpw'].map(x => posts(totpSite, x))]);
+
+  // 3b. THE PRESS'S WRITES (docs/ghosts/browser.md §3): presses whose element says nothing of
+  // sending, each of which then POSTs to the stub, which counts what arrived (transfers()).
+  note('');
+  note('(harness) presses that send by script, on the first site');
+  await call('focus', { tab: 1 });
+  const got = () => totpSite.transfers().length;
+  const quiet = async (n0) => { for (let n = 0; n < 15 && got() === n0; n++) await pause(100); };
+  await call('open', { url: `${totpSite.base}/press` });
+  const w1 = await call('click', { ref: await fresh(/button "Confirm transfer"/) });
+  const wh = await openHold();
+  await quiet(0);
+  is('a type=button "Confirm transfer" that POSTs by fetch is held: the press says so, a hold waits for the owner as a submit, and the stub received nothing',
+     [true, true, ['submit'], 0], [w1.error, /stopped before it left/.test(w1.text), wh?.acts?.[0]?.reasons, got()]);
+  await noAll();
+  const w2 = await call('click', { ref: await fresh(/button "Confirm"/) });
+  const w3 = await call('key', { key: 'enter', ref: await fresh(/textbox "Quick amount"/) });
+  await quiet(0);
+  is('an onsubmit-driven "Confirm" that sends by fetch, and Enter in the one field of a form with no button: both held, and the stub received nothing',
+     [true, true, 0], [w2.error, w3.error, got()]);
+  await noAll();
+  const w4 = await call('click', { ref: await fresh(/link "Next"/) });
+  await call('open', { url: `${totpSite.base}/press` });
+  const w5 = await call('key', { key: 'enter', ref: await fresh(/textbox "Search"/) });
+  is('a "Next" link and a GET search both pass, and the stub received both', [false, false, true, true],
+     [w4.error, w5.error, totpSite.seen().includes('GET /press/next'), totpSite.seen().includes('GET /press/search')]);
+  is('each sign-in\'s submits, which its grant let through, passed at the first press: every stub received its password once and its code once',
+     [[false, false, false], [[1, 1], [1, 1], [1, 1]]], [codeFirst, sites.map(s => [posts(s, '/login'), posts(s, '/login/code')])]);
+  const dataOff = await post('guard', { slug: HERON, switches: { data: false } });
+  note(`  (owner) the data switch is turned off (HTTP ${dataOff.status})`);
+  await call('open', { url: `${totpSite.base}/press` });
+  const w6 = await call('click', { ref: await fresh(/button "Confirm transfer"/) });
+  await quiet(0);
+  const dataOn = await post('guard', { slug: HERON, switches: { data: true } });
+  note(`  (owner) the data switch is turned on again (HTTP ${dataOn.status})`);
+  is('with the owner\'s data switch off, that press passes, and the stub receives it', [200, false, ['button'], 200], [dataOff.status, w6.error, totpSite.transfers(), dataOn.status]);
 
   // 4. Back to the first tab: a note typed, and a submit that is not a sign-in's, held for the owner.
   note('');
