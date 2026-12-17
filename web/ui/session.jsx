@@ -23,6 +23,7 @@ import { markFor, numberOf, nextNumber, insertMark, removeMark, stripMarks, comp
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
 import { permissionOption } from './permission-labels.js';
+import { stepLabel, liveLine } from './steps.js';
 
 // Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
 // A recognised option shows only the plain sentence: Claude's own line carries key hints and
@@ -190,7 +191,13 @@ function mine(item, who, onRetry, onView, hold = true) {
 //   It is gone when its sailing is: the animation's own end, not a timer beside it, so the hand-off
 // is the same at any speed the page is drawn at. One that is not drawing (a hidden tab, no motion)
 // has no sailing to wait for and goes at once.
-function Thinking({ ship, onGone }) {
+//   BESIDE IT, WHAT IT IS DOING (steps.js liveLine): the step the turn is on and its number, or
+// "Thinking…" before its first. ONE LINE, clipped with an ellipsis, in a row whose height is set
+// (ui.css .thinking), so a long step and a short one, or the line coming and going, move nothing
+// above it. It is said only to the eye: read out at every step it would talk over everything
+// else, so a screen reader keeps the one "Working on it" and the steps are behind the answer's
+// link. It goes with the ship, faded, never ahead of it.
+function Thinking({ ship, onGone, line = null }) {
   const drawn = ship !== 'off', el = useRef(null);
   useEffect(() => {
     if (ship !== 'leaving') return;
@@ -204,8 +211,30 @@ function Thinking({ ship, onGone }) {
   return (
     <div class={`thinking${ship === 'on' || ship === 'wait' ? ' on' : ''}${ship === 'leaving' ? ' leaving' : ''}`} role="status">
       {drawn ? <span class="thinking-ship" ref={el} aria-hidden="true"><Ship state="working" size={40} /></span> : null}
+      {drawn && line ? <span class="thinking-step" aria-hidden="true">
+        <span class="thinking-what">{line.label}</span>
+        {line.n ? <span class="thinking-n">{` · ${t('step.n', { n: line.n })}`}</span> : null}
+      </span> : null}
       {ship === 'on' ? <span class="sr">{t('sess.thinking')}</span> : null}
     </div>
+  );
+}
+
+// THE STEPS OF ONE ANSWER, opened from its "8 steps" link: a sheet at a phone's width, a dialog at
+// a desk, like every other sheet here, and never a list opened in the chat, which would push the
+// conversation around under the reader. The list is the last ones the server kept (fleet-read
+// STEPS_MAX); the line above it says how many came before.
+function StepsSheet({ steps, plain, onClose }) {
+  const list = steps.list || [], n = steps.n || list.length, earlier = Math.max(0, n - list.length);
+  return (
+    <Modal sheet title={t('steps.count', { n })} onClose={onClose}>
+      <div class="modal-body steps-sheet">
+        {earlier ? <p class="muted small">{t('steps.earlier', { n: earlier })}</p> : null}
+        <ol class={`steps-list${plain ? '' : ' real'}`} start={earlier + 1}>
+          {list.map((s, i) => <li key={i}><span>{stepLabel(s, plain)}</span></li>)}
+        </ol>
+      </div>
+    </Modal>
   );
 }
 // THE SHIP HANDS OVER TO THE ANSWER. The card says a turn is over on one read and the transcript
@@ -260,8 +289,9 @@ function dropKeyboard(e) {
 // tool actions and no read-aloud button on a message. `cards` are drawn among the messages by
 // their time (`at`, seconds), each a whole row of its own (a ghost's question box, ghosts.jsx), and
 // `hideMsg` leaves out a message one of them already shows.
+// `onSteps(steps)` opens one answer's steps (StepsSheet), from the "N steps" link on it.
 function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView,
-               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null }) {
+               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -317,6 +347,23 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const enterOf = (k) => { const id = alias.get(k); return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? ' enter' : ''; };
   const who = author({ role: 'user' }) || (speaker ? t('sess.you') : t('sess.instruction'));
   const rows = all.filter(([k, m]) => !(simple && m.role === 'tools') && !quiet.has(k) && events.get(k) !== null && !(hideMsg && hideMsg(m)));
+  // EACH ANSWER'S STEPS, on the row that is drawn for it. The server puts a turn's steps on the
+  // last thing the agent said in it (fleet-read); when that line is not drawn (a ghost's words
+  // after its question box, above), they go on the line of the same turn that is, before it or
+  // after it, so a turn that did something never loses its link for being quiet about it.
+  const stepsAt = new Map();
+  {
+    const drawn = new Set(rows.map(([k]) => k));
+    let lastAi = null, carry = null;
+    for (const [k, m] of all) {
+      if (m.role === 'user') { lastAi = null; carry = null; continue; }
+      if (m.role !== 'assistant') continue;
+      const own = m.steps?.n > 0 ? m.steps : null;
+      if (drawn.has(k)) { lastAi = k; if (own || carry) stepsAt.set(k, own || carry); carry = null; }
+      else if (own && lastAi && !stepsAt.has(lastAi)) stepsAt.set(lastAi, own);
+      else if (own) carry = own;
+    }
+  }
   const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
   const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
@@ -379,6 +426,14 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     const id = setTimeout(() => setShip('leaving'), Math.max(0, endedAt.current + SHIP_WAIT_MS - Date.now()));
     return () => clearTimeout(id);
   }, [thinking, answerLast, answered.current, ship]);
+  // THE TURN UNDER WAY, while the ship is out for it: the line beside the ship says its steps, and
+  // its answer so far carries no link yet. A message of the owner's the transcript does not hold
+  // yet is a turn that has not started there, so the line says "Thinking…" rather than the step
+  // the turn before it ended on; one typed INTO the running turn is not (it is read at its next
+  // step). A ghost's step is an activity, said as one going on: "Reading a file…".
+  const liveTurn = ship === 'on' || ship === 'wait';
+  const live = liveLine(page.live, simple, waiting.some(it => !it.into));
+  const line = simple && live.n && !live.label.endsWith('…') ? { ...live, label: `${live.label}…` } : live;
   // ONE TYPED INTO A RUNNING TURN is read by the agent at its next step and may never come back as
   // a message of the owner's. It stays after what the chat held when the server took it, so the
   // answer that follows goes below it, as it would have for the server's own copy. Anchored to a
@@ -518,6 +573,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
             </details>
           );
         }
+        const steps = stepsAt.get(k);
         const row = (
           <div key={keyOf(k)} data-k={keyOf(k)} class={`msg ${m.role === 'user' ? 'me' : 'ai'}${enterOf(k) || (arrival(k) ? ' enter' : '')}`}
                style={arrival(k) ? { '--i': arrival(k).i } : undefined}>
@@ -526,6 +582,11 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
                 ? <>{author(m) || (speaker ? t('sess.you') : t('sess.instruction'))}{wasNote(keyOf(k)) ? noteMark() : null}</>
                 : speaker || 'Claude'}
               <span class="when">{sinceTs(m.ts)}</span>
+              {/* In the header row the answer already has, so it adds no row; not on a turn still
+                  being worked on, whose steps are the live line's until it is over. */}
+              {steps && onSteps && !(steps.open && liveTurn)
+                ? <button type="button" class="steps-link" aria-label={t('steps.see', { n: steps.n })}
+                          onClick={() => onSteps(steps)}>{t('steps.count', { n: steps.n })}</button> : null}
               {simple ? null : <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.role === 'user' ? shownText(m.text) : m.text)} />}
             </div>
             <div class="bubble">{m.role === 'user' ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? ' note-words' : ''}`, onView) : <Markdown text={m.text} />}</div>
@@ -544,7 +605,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
         );
       }),
       ...atEnd.map(it => mine(it, who, onRetry, onView, !simple))]}
-      <Thinking ship={ship} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
+      <Thinking ship={ship} line={line} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
     </div>
   );
 }
@@ -835,6 +896,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const attachFrom = useRef(null);
   const putCaret = useRef(null);
   const [viewing, setViewing] = useState(null);
+  const [stepsOpen, setStepsOpen] = useState(null);   // one answer's steps (StepsSheet)
   const noteSel = () => { const n = composer.current; if (n) sel.current = [n.selectionStart, n.selectionEnd]; };
   const caretNow = () => {
     const n = composer.current;
@@ -1278,7 +1340,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
                     onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing}
-                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} />)
+                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
@@ -1370,6 +1432,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         </div>
       </Modal> : null}
       {detailsOpen ? <DetailsModal project={project} name={name} status={st} onClose={() => setDetailsOpen(false)} /> : null}
+      {stepsOpen ? <StepsSheet steps={stepsOpen} plain={simple} onClose={() => setStepsOpen(null)} /> : null}
       {switchOpen ? <SwitchAgent project={project} name={name} onClose={() => setSwitchOpen(false)} onDone={refresh} /> : null}
       {wk.sheet}
       {schedOpen ? <ScheduleModal name={name} onClose={() => setSchedOpen(false)}

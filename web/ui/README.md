@@ -38,6 +38,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `keys.js` | the keyboard's rules, framework-free |
 | `keyboard.jsx` | the keyboard for the Preact screens: one listener, each screen's keys |
 | `transcript.js` | an open chat's reads: one at a time, the newest answer wins, and it converges without being reopened |
+| `steps.js` | what a turn did, in words, framework-free: a ghost's in plain words (never a command, a path or a tool's input), a worker's and a lead's as the pane heads the call |
 | `drafts.js` | a draft per session, kept through leaving it, a reload and a relaunch, until a send of it succeeds |
 | `agent.js`, `assistant.jsx`, `tasks.jsx`, `resolve.js` | the one assistant: the home card, the panel, what it was asked and where it stands, and Jarvis's calls waiting on a yes |
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |

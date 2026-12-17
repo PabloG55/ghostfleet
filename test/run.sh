@@ -5049,6 +5049,63 @@ else
   skip "the phone's chat shows only what the owner wrote" "jq missing"
 fi
 
+group "fleet-read says what each turn did: its steps on its answer, and the step it is on now"
+# The chat says what an agent is doing while it works ("Running a command · step 3") and, after,
+# "8 steps" on the answer, from the transcript fleet-read already reads. A STEP is one tool_use; a
+# turn runs from the prompt to the reply Claude ends it with (stop_reason end_turn), and its steps
+# go on the last thing it said, counted BEFORE the page is cut, so an older page keeps them. Each
+# call is headed as the pane heads it: a command's first line, a path inside the session's folder
+# relative to it, a subagent by its description; one line, at most 80 characters. `live` is the
+# turn under way. Watched red with the steps put on the turn's first answer (eight rows, the older
+# page's among them), the cwd left on the path, the whole command kept, and a closed turn live.
+if command -v jq >/dev/null 2>&1; then
+  SR="$TMUX_TMPDIR/stepsrec"; mkdir -p "$SR/fleet"
+  SRT="$SR/t.jsonl"; : > "$SRT"
+  sr() { printf '%s\n' "$1" >> "$SRT"; }
+  sr_long="$(printf 'retry%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)"
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":"run the acme-api suite"},"timestamp":"2026-10-01T10:00:00.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Running it."}]},"timestamp":"2026-10-01T10:00:01.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"pnpm test --filter acme-api\necho done","description":"Run the suite"}}]},"timestamp":"2026-10-01T10:00:02.000Z"}'
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"618 passed"}]},"timestamp":"2026-10-01T10:00:03.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"b","name":"Read","input":{"file_path":"/work/acme-api/src/routes.ts"}},{"type":"tool_use","id":"c","name":"Grep","input":{"pattern":"'"$sr_long"'"}}]},"timestamp":"2026-10-01T10:00:04.000Z"}'
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"x"}]},"timestamp":"2026-10-01T10:00:05.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"d","name":"Task","input":{"description":"Find the readers","prompt":"Look through every reader of the backoff column"}}]},"timestamp":"2026-10-01T10:00:06.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Suite green: 618 passed."}]},"timestamp":"2026-10-01T10:00:07.000Z"}'
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":"thanks"},"timestamp":"2026-10-01T10:01:00.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Any time."}]},"timestamp":"2026-10-01T10:01:01.000Z"}'
+  jq -n --arg t "$SRT" '{session_id:"sr-1", sock:"cf-scratch", slot:"toolbox", transcript:$t, ts:1}' > "$SR/fleet/sr-1.json"
+  srj() { env -u TMUX CLAUDE_FLEET_DIR="$SR/fleet" "$ROOT/bin/fleet-read" -s cf-scratch toolbox --json "$@" 2>/dev/null; }
+  fr="$(srj)"
+  is "a turn that has ended is not live"                   '{"open":false,"n":0,"step":null}' "$(jq -c '.live' <<< "$fr" 2>/dev/null)"
+  is "its calls are on its last answer, in order"          "Bash Read Grep Task" \
+     "$(jq -r '.messages[] | select(.text=="Suite green: 618 passed.") | [.steps.list[].tool] | join(" ")' <<< "$fr" 2>/dev/null)"
+  is "...counted"                                          "4" "$(jq -r '.messages[] | select(.text=="Suite green: 618 passed.") | .steps.n' <<< "$fr" 2>/dev/null)"
+  is "...and its earlier words, and a turn that called nothing, carry none" "[null,null]" \
+     "$(jq -c '[.messages[] | select(.text=="Running it." or .text=="Any time.") | .steps]' <<< "$fr" 2>/dev/null)"
+  sr_list() { jq -r --argjson i "$1" '.messages[] | select(.text=="Suite green: 618 passed.") | .steps.list[$i].arg' <<< "$fr" 2>/dev/null; }
+  is "a command is its first line, as the pane heads it"   "pnpm test --filter acme-api" "$(sr_list 0)"
+  is "a path in the session's folder is relative to it"    "src/routes.ts" "$(sr_list 1)"
+  is "an input is one line of at most 80 characters"       "80 …" "$(jq -r '.messages[] | select(.text=="Suite green: 618 passed.") | .steps.list[2].arg | "\(length) \(.[-1:])"' <<< "$fr" 2>/dev/null)"
+  is "a subagent is one step, said by its description"     "Find the readers" "$(sr_list 3)"
+  is "no message carries the turn-end mark"                "0" "$(jq '[.messages[] | select(has("end"))] | length' <<< "$fr" 2>/dev/null)"
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":"check the docs"},"timestamp":"2026-10-01T10:02:00.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"e","name":"WebSearch","input":{"query":"acme docs retry policy"}}]},"timestamp":"2026-10-01T10:02:01.000Z"}'
+  sr '{"type":"user","cwd":"/work/acme-api","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"e","content":"x"}]},"timestamp":"2026-10-01T10:02:02.000Z"}'
+  sr '{"type":"assistant","cwd":"/work/acme-api","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Found the page; reading it."},{"type":"tool_use","id":"f","name":"mcp__claude_ai_acme_docs__search","input":{"query":"retry"}}]},"timestamp":"2026-10-01T10:02:03.000Z"}'
+  fr="$(srj)"
+  is "the turn under way is live: its count and the step it is on" \
+     '{"open":true,"n":2,"step":{"tool":"mcp__claude_ai_acme_docs__search","arg":"retry"}}' "$(jq -c '.live' <<< "$fr" 2>/dev/null)"
+  is "...and its answer so far says its turn is open"      "2 true" \
+     "$(jq -r '.messages[] | select(.text=="Found the page; reading it.") | "\(.steps.n) \(.steps.open)"' <<< "$fr" 2>/dev/null)"
+  is "the newest page of two items is live too"            "2" "$(srj --limit 2 | jq -r '.live.n' 2>/dev/null)"
+  sr_nb="$(srj --limit 2 | jq -r '.next_before' 2>/dev/null)"
+  is "an older page keeps its answers' steps"              "4" \
+     "$(srj --limit 6 --before "$sr_nb" | jq -r '.messages[] | select(.text=="Suite green: 618 passed.") | .steps.n' 2>/dev/null)"
+  rm -rf "${SR:?}"
+else
+  skip "fleet-read says what each turn did" "jq missing"
+fi
+
 group "codex-here records only inside a fleet pane"
 # The watcher starts from the pane's own $TMUX, never from an exported CLAUDE_FLEET_SOCK,
 # which a long-running session can carry from another fleet — this suite's own environment
@@ -32983,6 +33040,34 @@ if command -v node >/dev/null 2>&1; then
 else
   skip "an open chat converges" "node missing"
 fi
+
+# ── what an agent is doing, step by step ─────────────────────────────────────────────────
+# "Lets add steps here to know that is doing smth": the chat said only that it was working, with
+# the ship. Now the ship's row says the step and its number while a turn runs, and each answer
+# that did something carries "N steps" in its header, opening the list as a sheet. A ghost's chat
+# says it in plain words, never a command, a path or a tool's input (a search's words, a page's
+# host and a connector's name are what it may say); a worker's and a lead's say the call itself.
+# test/helpers/chat-steps-check.mjs asks web/ui/steps.js for the words, the leak detector shown
+# to catch the worker's line for the same calls, then the real client over web/fixtures at 390
+# and 360 with touch and at 1280, in en and es: the live line's words, its row as tall with a long
+# step, a short one and none and the message above it unmoved, the link on each answer with steps
+# and on no other, and the sheet on top, in that chat's voice. Watched red with a ghost's line
+# given its input, a worker's line given only the tool, the row allowed to wrap, the link taken
+# away, and the link put on every answer.
+group "chat steps: the step it is on, and N steps on each answer, in a ghost's words and a worker's"
+CST="$(mktemp -d "$TEST_RUNS.$$.chatsteps.XXXXXX")"
+node "$ROOT/test/helpers/chat-steps-check.mjs" "$ROOT/web" > "$CST/rows" 2> "$CST/err"; rc=$?
+is "chat-steps-check ran" "0" "$rc"
+if grep -q '^#SKIP' "$CST/rows" 2>/dev/null; then
+  skip "chat steps drawn" "no chrome to render them in"     # the words' rows below still run
+else
+  cs_n="$(grep -c "$US" "$CST/rows" || true)"
+  is "...and produced its rows (exactly what it prints: 148)" "yes" "$([ "${cs_n:-0}" -ge 148 ] && echo yes || echo "no: ${cs_n:-0} rows; $(head -c 300 "$CST/err" | tr '\n' ' ')")"
+fi
+while IFS=$'\x1f' read -r label want got; do
+  [ -z "$label" ] || [ "$label" = '#SKIP' ] || is "$label" "$want" "$got"
+done < "$CST/rows"
+rm -rf "${CST:?}"
 
 group "a fleet runs under its own profile, whoever started its server"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \

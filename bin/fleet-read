@@ -213,6 +213,7 @@ else
              else (sub("\\.[0-9]+Z$";"Z") | fromdateiso8601? // 0) end) as $ts
         | ((.message.content // []) | if type == "string" then .
              else (map(select(.type == "text") | .text) | join("\n")) end) as $text
+        | ((.cwd // "") | tostring | sub("/+$"; "")) as $cwd
         | if (.isCompactSummary // false) then
             { ts: $ts, role: "compacted", text: "conversation compacted",
               detail: (($text // "") | tostring | sub("^\\s*This session is being continued[^\n]*\n*"; "") | .[0:1200]) }
@@ -225,13 +226,31 @@ else
               detail: (($text | (capture("<summary>(?<s>[^<]*)</summary>")? | .s))
                        // ($text | (capture("<status>(?<s>[^<]*)</status>")? | .s)) // "finished") }
           elif .type == "assistant" then
-            ({ ts: $ts, role: (.message.role // .type), text: $text }),
+            # `end`: the reply that closed its turn (the model stopped on its own, not to call a
+            # tool). Every record of one reply carries the stop_reason of that reply, so the text
+            # record of the answer has it. Read below for the steps of the chat, and taken off there.
+            ({ ts: $ts, role: (.message.role // .type), text: $text }
+             + (if (.message.stop_reason // "") == "end_turn" or (.message.stop_reason // "") == "stop_sequence"
+                then { end: true } else {} end)),
             ((.message.content // []) | if type == "array" then .[] else empty end
              | select(.type == "tool_use")
-             | { ts: $ts, role: "tool", text: (.name // "tool"),
+             # `use`: a call the agent made, which is a STEP; a finished task above is not one.
+             # `arg` is the call as Claude Code heads it, `Bash(<command>)`: the command before
+             # its description, the first line of it, at most 80 characters, and a path under
+             # the folder the session works in (`$cwd`, on every record) relative to it, as the
+             # pane shows it. `detail` stays as it was for the tools card, which prefers the
+             # description.
+             | { ts: $ts, role: "tool", text: (.name // "tool"), use: true,
                  detail: ((.input // {}) | (.description // .command // .file_path // .path // .pattern
                           // .url // .query // .skill // .prompt // .subject // "")
-                          | tostring | gsub("\\s+"; " ") | .[0:160]) })
+                          | tostring | gsub("\\s+"; " ") | .[0:160]),
+                 arg: ((.input // {}) | if type == "object" then
+                         (.command // .file_path // .notebook_path // .path // .pattern // .url // .query
+                          // .skill // .description // .prompt // .subject // ([.[] | strings] | first) // "")
+                       else "" end
+                       | tostring | sub("^\\s+"; "") | split("\n") | (.[0] // "") | gsub("\\s+"; " ")
+                       | if $cwd != "" and startswith($cwd + "/") then .[($cwd | length) + 1:] else . end
+                       | if length > 80 then .[0:79] + "…" else . end) })
           else { ts: $ts, role: (.message.role // .type), text: $text } end
         | select(.role == "tool" or ((.text | type) == "string" and (.text | test("[^[:space:]]"))))
         | select((.role == "user" and (.text | test("^\\s*(<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook|system-reminder)>|Caveat: The messages below were generated|\\[Request interrupted by user)"))) | not)'
@@ -269,12 +288,41 @@ if [ "$JSON" = 1 ]; then
   tail -n "$TAIL_LINES" "$tr" \
     | jq -c "$MSGS" 2>/dev/null \
     | jq -s --argjson limit "$LIMIT" --arg before "$BEFORE" --arg s "$SESSION" --argjson trunc "$trunc" --arg stamp "$stamp" '
+        # A TURN SAYS WHAT IT DID, STEP BY STEP: the chat draws "8 steps" on its answer and,
+        # while it works, the step it is on (web/ui/steps.js words them). A STEP is one call
+        # the agent made (`use`); a subagent is one call, and thinking is none. A TURN runs
+        # from a prompt (one the owner sent, or a background task finishing, which starts a turn
+        # of its own) to the reply that closed it (`end`), and its steps go on that reply, the
+        # last thing it said. Done here, BEFORE paging and before the calls are folded, because
+        # a page can start between the calls of a turn and its answer, and an answer counted
+        # from its own page alone would have lost its steps. The list keeps the last STEPS_MAX
+        # and `n` says how many there were.
+        #   `live` is the last turn as it stands: `open` until its closing reply is written,
+        # its count, and the call it is on. A turn that is not open has nothing live, so a
+        # session that has just been handed a prompt, not in the transcript yet, is never
+        # drawn on the turn before it. An open turn marks its answer so far `open` too: the
+        # chat shows that link once the turn is over, not on a reply still being added to.
+        def STEPS_MAX: 40;
+        def close($open):
+          if .ans != null and (.steps | length) > 0
+          then .out[.ans].steps = ({ n: (.steps | length), list: .steps[(0 - STEPS_MAX):] } + (if $open then { open: true } else {} end))
+          else . end
+          | .steps = [] | .ans = null;
+        (reduce .[] as $m ({ out: [], steps: [], ans: null, open: false };
+          if $m.role == "user" or ($m.role == "tool" and ($m.use | not)) then close(false) | .open = true | .out += [$m]
+          elif $m.role == "tool" then .steps += [{ tool: $m.text, arg: ($m.arg // "") }] | .open = true | .out += [$m]
+          elif $m.role == "assistant" then
+            .ans = (.out | length) | .out += [$m | del(.end)]
+            | if ($m.end // false) then close(false) | .open = false else .open = true end
+          else .out += [$m] end)) as $st
+        | { open: $st.open, n: ($st.steps | length), step: ($st.steps | last) } as $live
+        | ($st | close($st.open) | .out)
         # A RUN OF TOOL CALLS IS ONE ITEM. One assistant turn can make forty calls, and a page
         # is twenty items: unfolded, a busy turn would fill the phone with cards and push the
         # conversation out of the page. Folded here, before paging, so a page still counts
         # things a person reads. The item keeps the first call ts as its own, which is the
         # cursor a later page asks for.
-        reduce .[] as $m ([];
+        | reduce .[] as $m ([];
           if $m.role != "tool" then . + [$m]
           elif (length > 0 and .[-1].role == "tools") then .[-1].tools += [{ name: $m.text, detail: $m.detail, ts: $m.ts }]
           else . + [{ ts: $m.ts, role: "tools", tools: [{ name: $m.text, detail: $m.detail, ts: $m.ts }] }] end)
@@ -285,7 +333,7 @@ if [ "$JSON" = 1 ]; then
            else ([ $all | to_entries[] | select((.value.ts | tostring) == $before) | .key ] | first // $total)
            end) as $end
         | (if $end - $limit < 0 then 0 else $end - $limit end) as $start
-        | { session: $s, total: $total, window_truncated: $trunc, stamp: $stamp,
+        | { session: $s, total: $total, window_truncated: $trunc, stamp: $stamp, live: $live,
             messages: $all[$start:$end],
             next_before: (if $start > 0 then ($all[$start].ts | tostring) else null end) }'
   exit 0
