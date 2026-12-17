@@ -255,6 +255,8 @@ export default {
   'sess.bypass.ghost': '{name} trabajará sin que Claude te pregunte antes de cada paso. En qué se detiene para preguntarte lo deciden sus propias reglas de Pregúntame antes.',
   'sess.bypass.agent': 'Claude trabajará aquí sin preguntarte antes de cada paso: ejecuta programas y cambia archivos por su cuenta.',
   'sess.bypass.more': 'Leer más sobre esto',
+  'sess.bypass.no': 'No, salir',
+  'sess.bypass.yes': 'Sí, acepto',
   'sess.qOf': 'pregunta {i} de {n}',
   'sess.review': 'revisar y enviar',
   'sess.yourAnswer': 'Escribe tu respuesta',

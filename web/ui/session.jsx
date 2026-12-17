@@ -33,6 +33,16 @@ function optionText(label) {
 }
 
 const BYPASS_DOCS = 'https://code.claude.com/docs/en/security';
+// The consent's two answers in the page's language: English buttons under the explanation this
+// card gives in Spanish read as a half-finished app. Looked up by Claude's own label, never by
+// position, so a menu Claude reorders or rewords keeps Claude's words rather than putting
+// «Sí, acepto» on "No, exit". Shown only: the button still sends the option's number. Every other
+// menu keeps Claude's words, which the app cannot know the meaning of.
+const BYPASS_ANSWERS = { 'no, exit': 'sess.bypass.no', 'yes, i accept': 'sess.bypass.yes' };
+function answerLabel(prompt, label) {
+  const key = prompt.screen === 'bypass' ? BYPASS_ANSWERS[String(label || '').trim().toLowerCase()] : null;
+  return key ? t(key) : label;
+}
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
 function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
   // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
@@ -93,7 +103,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
         <div class="ask-opts">
           {(prompt.options || []).map(o => (
             <button key={o.n} disabled={busy} class={`opt${o.chosen ? ' chosen' : ''}`} onClick={() => onAnswer(String(o.n), true)}>
-              <span class="n">{o.n}</span><span><b>{o.label}</b>{o.description ? <small>{o.description}</small> : null}</span>
+              <span class="n">{o.n}</span><span><b>{answerLabel(prompt, o.label)}</b>{o.description ? <small>{o.description}</small> : null}</span>
             </button>
           ))}
         </div>

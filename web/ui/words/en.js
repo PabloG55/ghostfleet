@@ -255,6 +255,8 @@ export default {
   'sess.bypass.ghost': '{name} will work without Claude asking you before each step. What it stops and asks you about is decided by its own Ask me first rules.',
   'sess.bypass.agent': 'Claude will work here without asking you before each step: it runs programs and changes files on its own.',
   'sess.bypass.more': 'Read more about this',
+  'sess.bypass.no': 'No, exit',
+  'sess.bypass.yes': 'Yes, I accept',
   'sess.qOf': 'question {i} of {n}',
   'sess.review': 'review and send',
   'sess.yourAnswer': 'Type your answer',

@@ -9094,6 +9094,11 @@ fi
 # answers with one weight and neither lit. Watched red on staging's card (24 rows), with the second
 # answer made bolder (12), with the screen name taken out of the worker's fixture (14) and with the
 # sheet lifted off the bottom (12).
+# The two answers are in the page's language too, and tapping yes still sends the option's number.
+# A stub the helper switches on per pass checks the two ways a translated label could lie: a menu
+# that is not the consent keeps Claude's words, and a consent in the other order translates each
+# label where it is. Watched red with Claude's labels left as they were (18), looked up by position
+# (6), translated on any menu (3), and with the label sent instead of the number (15).
 group "Claude's bypass consent as the app draws it from the demo data: sheet or modal, its words, equal answers"
 BCC_D="$(mktemp -d "$TEST_RUNS.$$.bypasscard.XXXXXX")"
 node "$ROOT/test/helpers/bypass-card-check.mjs" "$ROOT/web" > "$BCC_D/rows" 2> "$BCC_D/err"; rc=$?
@@ -9102,7 +9107,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 80)" "yes" "$([ "${bcc_n:-0}" -ge 80 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 107)" "yes" "$([ "${bcc_n:-0}" -ge 107 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
