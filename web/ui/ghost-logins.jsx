@@ -32,6 +32,7 @@ import { Btn, Modal, Confirm, toast, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { Icon } from './icon.jsx';
 import { BrowserView } from './browser-view.jsx';
+import { usePasskeySetup } from './passkey-setup.jsx';
 import { t, locale } from './i18n.js';
 
 // The server's sentence, in Spanish where it has one (ghosts.jsx refusal).
@@ -94,6 +95,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
   const [signins, setSignins] = useState(false);
   const [modeNow, setModeNow] = useState(null);
   const [winBusy, setWinBusy] = useState(false);
+  const pks = usePasskeySetup();
   useEffect(() => { setWant(w => (w === !!guard.usesBrowser ? null : w)); }, [!!guard.usesBrowser]);
   const polled = (g.browser && g.browser.mode) || 'off';
   useEffect(() => { setModeNow(null); }, [polled]);
@@ -109,7 +111,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
       // Running, it restarts on its own chat to load the change, as Use the screen does.
       toast(t(r?.restart ? (v ? 'ghosts.browser.onRestart' : 'ghosts.browser.offRestart') : v ? 'ghosts.browser.onDone' : 'ghosts.browser.offDone', { name: g.name }), 'good');
       onChanged?.();
-    } catch (x) { setWant(null); toast(said(x), 'bad'); }
+    } catch (x) { setWant(null); if (!pks.take(x, () => turn(true))) toast(said(x), 'bad'); }
     finally { setBusy(false); }
   };
   // Show is a window where the ghost's machine has a display, and the live view where it has none;
@@ -189,6 +191,9 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
         <footer><Btn kind="primary" onClick={() => setNone(false)}>{t('common.close')}</Btn></footer>
       </Modal>
     );
+  } else if (pks.sheet) {
+    // This computer's own app with no passkey yet: the refusal of On opens the sheet that makes one.
+    ask = pks.sheet;
   } else if (view.sheet) {
     ask = view.sheet;
   } else if (signins) {
@@ -701,6 +706,7 @@ export function SmsSetup({ onClose }) {
   const [made, setMade] = useState(null);       // { id, url }: the key itself is in `key` and its sheet
   const [revoking, setRevoking] = useState(null);
   const [macBusy, setMacBusy] = useState(false);
+  const pks = usePasskeySetup();
   const key = useRef('');
   const load = async () => {
     try { const r = await fleet.ghostVerb('sms', {}); setRead({ tokens: r.tokens || [], mac: r.mac || { here: false }, url: r.url || '' }); }
@@ -727,11 +733,11 @@ export function SmsSetup({ onClose }) {
       const r = await fleet.ghostVerb('sms-mac', { on });
       setRead(x => ({ ...x, mac: r?.mac || x.mac }));
       toast(t(on ? 'ghosts.sms.macOn' : 'ghosts.sms.macOff'), 'good');
-    } catch (x) { setRead(y => ({ ...y, mac: { ...y.mac, on: !on } })); toast(said(x), 'bad'); }
+    } catch (x) { setRead(y => ({ ...y, mac: { ...y.mac, on: !on } })); if (!pks.take(x, () => mac(true))) toast(said(x), 'bad'); }
     finally { setMacBusy(false); }
   };
   const tokens = read?.tokens || [];
-  let over = null;
+  let over = pks.sheet;
   if (made) over = <TokenSheet key={made.id} made={made} secret={key} onClose={() => { key.current = ''; setMade(null); }} />;
   else if (revoking) {
     over = (

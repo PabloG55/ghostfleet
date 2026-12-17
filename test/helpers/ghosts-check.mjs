@@ -2026,26 +2026,30 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
           ['Cancel', 'Turn on'], false, p0.tops, false],
          [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
       // THIS BROWSER HAS NO PASSKEY YET, and local trust never stands in for one here (lib/ghosts.mjs
-      // PASSKEY_ON, web/src/adapter-extras.js switchPasskey): Turn on says so, and where it can be
-      // done, and the switch stays off.
-      const NONE = 'Turning this on takes your passkey, and this browser has none. Turn it on from your phone.';
-      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
-      await until(() => browser.evaluate((w) => (document.querySelector('.toasts')?.textContent || '').includes(w), NONE), 8000);
-      await until(async () => !(await sheet()) && (await pane()).on === false, 5000);
-      is('...with no passkey in this browser, Turn on says so and where to turn it on instead; the switch stays off, and so does the ghost',
-         [true, false, false], [await browser.evaluate((w) => (document.querySelector('.toasts')?.textContent || '').includes(w), NONE), (await pane()).on, await listedOn()]);
-      // A passkey for this browser at localhost: a virtual authenticator answers navigator.credentials,
-      // and the page's own web/passkey.js enrols it with the code `fleet-serve enroll` prints.
+      // PASSKEY_ON): Turn on opens the sheet that makes one (web/ui/passkey-setup.jsx) and the switch
+      // stays off. It used to say "turn it on from your phone", which left a person at their own
+      // computer with nowhere to turn it on. A virtual authenticator answers navigator.credentials,
+      // as this computer's fingerprint or password would; the page's own web/passkey.js enrols it.
+      // The sheet's gate and states have their own group (test/helpers/desk-enrol-check.mjs).
       await browser.call('WebAuthn.enable', { enableUI: false });
       await browser.call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
         hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
-      const deskCode = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'desk'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-        .match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
-      const deskKey = await browser.evaluate(async (c) => { const pk = await import('/passkey.js'); try { await pk.register(c); return pk.registered(); } catch (e) { return String(e?.message || e); } }, deskCode);
-      is('...a passkey enrolled in this browser at localhost, through the page\'s own passkey.js', true, deskKey);
-      await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
-      await until(async () => !!(await sheet()), 5000);
-      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
+      const setup = () => browser.evaluate(() => {
+        const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === 'Set up a passkey');
+        return d ? { state: d.querySelector('.passkey-now')?.dataset.state ?? null, buttons: [...d.querySelectorAll('footer button')].map(b => [b.textContent.trim(), b.disabled]) } : null;
+      });
+      const pressIn = (label) => browser.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === l)?.click(), label);
+      await pressIn('Turn on');
+      await until(async () => (await setup())?.state === 'ready', 10000);
+      const set0 = await setup();
+      is('...with no passkey in this browser, Turn on opens the sheet that sets one up on this computer; the switch stays off, and so does the ghost',
+         ['ready', [['Cancel', false], ['Set up passkey', false]], false, false], [set0?.state, set0?.buttons, (await pane()).on, await listedOn()]);
+      await pressIn('Set up passkey');
+      await until(async () => (await setup())?.state === 'done', 10000);
+      const deskKey = await browser.evaluate(async () => (await import('/passkey.js')).registered());
+      is('...Set up passkey makes one in this browser at localhost, through the page\'s own passkey.js, and offers Turn on',
+         ['done', true, [['Close', false], ['Turn on', false]]], [(await setup())?.state ?? null, deskKey, (await setup())?.buttons ?? null]);
+      await pressIn('Turn on');
       await until(async () => !(await sheet()) && (await pane()).on === true, 8000);
       await until(async () => (await head()).badge !== null, 10000);
       const p1 = await pane(), h1 = await head();

@@ -40379,6 +40379,12 @@ else
   done < "$GLS_D/rows"
 fi
 rm -rf "${GLS_D:?}"
+# The chat line after a restart names its reason in words (web/ui/ghosts.jsx, t(`ghosts.reload.<why>`)),
+# and a reason with no words shows the key. test/helpers/reload-words-check.mjs reads the reasons
+# from lib/ghosts.mjs RELOAD_WHY itself. Watched red with Use a browser's and Use this computer's
+# missing, in both languages.
+IFS=$'\x1f' read -r label want got < <(node "$ROOT/test/helpers/reload-words-check.mjs" 2>/dev/null)
+is "${label:-the reload words helper printed its row}" "${want:-[]}" "${got:-no row}"
 
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"
@@ -40424,6 +40430,29 @@ while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GST/rows"
 rm -rf "$GST"
+
+group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
+# bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a
+# real fleet-serve on a throwaway HOME with local trust on and nobody enrolled. The gate over HTTP:
+# this computer's own app on local trust opens the window, for a desk client of its own; a paired
+# machine is refused; with local trust off a session token alone, or a passkey made for something
+# else, is 428; registration with no window or a wrong code enrols nobody. Then in headless Chrome
+# with a virtual authenticator: Use this computer's refusal opens the sheet, a closed prompt and a
+# refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
+# on, and the devices list shows the desk; a browser that has one never sees the sheet. Watched red,
+# one break at a time: the route's own refusal of a paired machine (with the pairing's allowlist
+# opened too), the passkey gate on the window, register taking any code, the switch never going
+# bare, and a browser with a passkey going bare.
+GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
+node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
+is "desk enrolment helper exits cleanly" "0" "$?"
+# 16 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=16; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GDE/rows"
+rm -rf "$GDE"
 
 group "TOTP matches RFC 6238"
 GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"

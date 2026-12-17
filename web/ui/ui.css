@@ -909,6 +909,18 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .update-steps li.bad .px-ico { color: var(--red); }
 .update-steps li.bad { color: var(--fg); }
 .update-said { margin: 0; min-height: calc(2 * 1.45em); line-height: 1.45; max-width: 60ch; }
+/* A passkey for this computer (passkey-setup.jsx), the update sheet's column. Every sentence the line
+ * under the words can say is laid in one cell, unseen, so the line has the room of the longest in
+ * either language and the sheet keeps its height from one state to the next. */
+.modal-body.passkey-setup { display: flex; flex-direction: column; gap: 14px; }
+.passkey-setup > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.passkey-said { display: grid; }
+.passkey-said > p { grid-area: 1 / 1; margin: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; max-width: 60ch; }
+.passkey-said .px-ico { flex: none; margin-top: .15em; }
+.passkey-room { visibility: hidden; }
+.passkey-now[data-state="getting"] .px-ico, .passkey-now[data-state="waiting"] .px-ico { color: var(--cyan); }
+.passkey-now[data-state="done"] .px-ico { color: var(--green); }
+.passkey-now.err .px-ico { color: var(--red); }
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }

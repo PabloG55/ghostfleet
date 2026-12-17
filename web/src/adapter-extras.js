@@ -16,13 +16,26 @@ async function assertion(purpose) {
 // The owner's switches that hand a ghost more than a session: Use this computer, Use the screen,
 // Use a browser and this Mac's Messages, each turned ON. The server takes a passkey touched for it
 // now and never local trust (lib/ghosts.mjs PASSKEY_ON), so this asks this browser's passkey at
-// the desk too (adapter.js passkeyFor's shape). With none here, it says where it can be done rather
-// than sending a call the server can only refuse.
+// the desk too (adapter.js passkeyFor's shape). With none here, away from this computer, it says
+// where it can be done rather than sending a call the server can only refuse.
+//   THIS COMPUTER'S OWN APP WITH NO PASSKEY sends the call bare, and the server's 428 comes back as
+// `needs: 'passkey-setup'`: the screen opens the sheet that makes one (web/ui/passkey-setup.jsx),
+// and the switch is asked again after it, for its own passkey. The 428 is the server's word, not a
+// guess from here: a server that took local trust for these would simply turn the switch on.
 const SWITCHES = new Set(['computer', 'screen', 'browser', 'sms-mac']);
+const deskWithNone = () => api.localTrusted() && !passkey.registered() && !passkey.bypassAllowed();
 function switchPasskey(purpose) {
   if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
   if (passkey.bypassAllowed()) return Promise.resolve(null);
-  return Promise.reject(new Error(api.localTrusted() ? t('ghosts.switchNoPasskey') : t('lock.noPasskey', { why: passkey.unavailableReason() || t('lock.enrolHint') })));
+  return Promise.reject(new Error(t('lock.noPasskey', { why: passkey.unavailableReason() || t('lock.enrolHint') })));
+}
+async function switchBare(verb, body) {
+  try { return await api.ghostVerb(verb, body, null); }
+  catch (e) {
+    if (e && e.status === 428 && (e.json && e.json.needs) === 'passkey')
+      throw Object.assign(new Error(t('ghosts.switchNoPasskey')), { needs: 'passkey-setup', verb });
+    throw e;
+  }
 }
 const toPhone = value => JSON.parse(JSON.stringify(value).replace(/\{proyecto\}/g, '{project}').replace(/\{sesion\}/g, '{session}').replace(/\{fecha\}/g, '{date}').replace(/\{hora\}/g, '{time}'));
 const toShared = value => JSON.parse(JSON.stringify(value).replace(/\{project\}/g, '{proyecto}').replace(/\{session\}/g, '{sesion}').replace(/\{date\}/g, '{fecha}').replace(/\{time\}/g, '{hora}'));
@@ -79,7 +92,8 @@ export const adapterExtras = {
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
-    if (SWITCHES.has(verb) && body?.on === true) return api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
+    if (SWITCHES.has(verb) && body?.on === true)
+      return deskWithNone() ? switchBare(verb, body) : api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
     const fresh = verb === 'new' || verb === 'remove' || (verb === 'setup' && body?.answer?.step === 'role');
     return api.ghostVerb(verb, body, fresh ? await assertion(`${verb} ghost`) : null);
   },

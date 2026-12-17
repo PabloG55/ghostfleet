@@ -231,6 +231,16 @@ export function phoneAdapter({ lock, go, place }) {
       // token on a paired host is flipped through this one, which checks the passkey before it asks.
       approveSignin: async (id, on, host = '') => guard(api.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host)),
     },
+    // A passkey for this computer's own app (web/ui/passkey-setup.jsx), the sheet an owner's switch
+    // opens on local trust with none here (adapter-extras.js ghostVerb). prepare() is the round
+    // trips, asked when the sheet opens; make() is create() itself, called inside the tap with
+    // nothing awaited before it.
+    passkeySetup: {
+      able: () => pk.canMake(),
+      prepare: () => guard(pk.prepareEnrol(() => api.openDeskEnrol())),
+      ready: () => pk.enrolReady(),
+      make: () => pk.enrolNow(),
+    },
     // The queue, held items, screen reviews, sign-ins, stacks, search and automations: web/ui's
     // members over the same api.js and passkey.js (adapter-extras.js; hasPeople: false keeps the
     // people tabs away). Each call goes through the guard like every other here, so a token the
