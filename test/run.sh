@@ -9609,6 +9609,81 @@ else
   skip "dev-stack slots" "git missing"
 fi
 
+# ── sequence numbers: the project's "next migration", to exactly one worktree ──
+# bin/fleet-seq.mjs. Two workers each taking N+1 is the collision this exists to remove, so
+# the race is FORCED rather than hoped for: CLAUDE_FLEET_SEQ_RACE_MS holds every racer
+# between choosing a number and taking it, so all of them want the same one at once, and
+# only the exclusive create can tell them apart. A real origin with a real integration
+# branch, because the used numbers are read from it, and a stub gh so fleet-clean's
+# merged-PR question goes nowhere.
+group "sequence numbers: one per worktree, project-wide"
+if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  SQ="$(cd "$(mktemp -d)" && pwd -P)"
+  git init -q --bare -b staging "$SQ/origin.git" 2>/dev/null
+  git clone -q "$SQ/origin.git" "$SQ/acme-api" 2>/dev/null
+  git -C "$SQ/acme-api" config user.email t@t; git -C "$SQ/acme-api" config user.name t
+  git -C "$SQ/acme-api" checkout -q -b staging 2>/dev/null
+  mkdir -p "$SQ/acme-api/db/migrations" "$SQ/acme-api/.ghostfleet" "$SQ/acme-api/docs" "$SQ/stub"
+  : > "$SQ/acme-api/db/migrations/0041_users.sql"; : > "$SQ/acme-api/db/migrations/0042_teams.sql"
+  printf '# name  where its numbers live\nmigration  db/migrations/{n}_*.sql\nreq-row    docs/requirements.md:REQ-{n}\n' > "$SQ/acme-api/.ghostfleet/sequences"
+  printf '| REQ-7 | sign in |\n| REQ-12 | sign out |\n' > "$SQ/acme-api/docs/requirements.md"
+  git -C "$SQ/acme-api" add -A; git -C "$SQ/acme-api" commit -qm init 2>/dev/null
+  git -C "$SQ/acme-api" push -q origin staging 2>/dev/null
+  git -C "$SQ/acme-api" remote set-head origin staging 2>/dev/null
+  for w in api-fix api-retry api-docs w1 w2 w3 w4 w5 w6; do git -C "$SQ/acme-api" worktree add -q "$SQ/$w" -b "$w" 2>/dev/null; done
+  printf '#!/bin/sh\nexit 1\n' > "$SQ/stub/gh"; chmod +x "$SQ/stub/gh"
+  SEQ() { CLAUDE_FLEET_SEQS="$SQ/store" "$ROOT/bin/fleet-seq" "$@"; }
+
+  # THE RACE, two at once: both choose 43, exactly one may take it
+  ( CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-fix" > "$SQ/a.out" 2>&1 &
+    CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-retry" > "$SQ/b.out" 2>&1 &
+    wait )
+  A="$(cat "$SQ/a.out")"; B="$(cat "$SQ/b.out")"
+  is "two concurrent claims get distinct numbers"   "1" "$([ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] && echo 1 || echo 0)"
+  is "...the two next after the base's highest (42)" "0043 0044" "$(printf '%s\n%s\n' "$A" "$B" | sort | paste -sd' ' -)"
+  # and six more at once, so a lucky interleaving cannot pass it. In a subshell: a bare
+  # `wait` in the suite's own shell also waits for its long-lived watcher, and never returns.
+  ( for w in w1 w2 w3 w4 w5 w6; do CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/$w" & done; wait ) > "$SQ/race.out" 2>&1
+  is "six more at once: six numbers"                "6" "$(sort -u "$SQ/race.out" | grep -c '^00[0-9][0-9]$' || true)"
+  is "...none of them duplicated"                   "0" "$(sort "$SQ/race.out" | uniq -d | grep -c . || true)"
+  is "...and none one another worktree holds"       "0" "$(grep -cxF -e "$A" -e "$B" "$SQ/race.out" || true)"
+  is "claim is idempotent per worktree"             "$A" "$(SEQ claim migration --path "$SQ/api-fix")"
+  N2="$(SEQ next migration --path "$SQ/api-fix")"
+  is "next takes another, held by the same worktree" "2" "$(SEQ held migration --path "$SQ/api-fix" | grep -c . || true)"
+  is "...and it is a fresh number"                  "1" "$([ "$N2" != "$A" ] && [ "$N2" -gt 50 ] 2>/dev/null && echo 1 || echo 0)"
+  is "a row sequence reads the file's contents"     "13" "$(SEQ claim req-row --path "$SQ/api-docs")"
+  SEQ claim billing --path "$SQ/api-docs" > "$SQ/err" 2>&1; RC=$?
+  is "an undeclared sequence is refused"            "1" "$RC"
+  is "...naming the ones the project declares"      "1" "$(grep -c 'it has: migration, req-row' "$SQ/err" || true)"
+  SEQ release migration "$((10#$B))" --path "$SQ/api-fix" > "$SQ/err" 2>&1; RC=$?
+  is "one worktree cannot release another's number" "1" "$RC"
+
+  # RECLAIM: a removed checkout's numbers go back — through fleet-clean, the path every
+  # removal takes (fleet-stop --reclaim, the grid's x, fleet_worktree_remove)
+  RB="$((10#$B))"
+  git -C "$SQ/acme-api" worktree remove "$SQ/api-retry" 2>/dev/null
+  is "a removed worktree's number is still held before the sweep" "1" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$RB" '$2 == n' | grep -c . || true)"
+  ( cd "$SQ/acme-api" && env -u TMUX PATH="$SQ/stub:$PATH" HOME="$SQ/home" CLAUDE_FLEET_DIR="$SQ/fleet" \
+      CLAUDE_FLEET_SLOTS="$SQ/slots" CLAUDE_FLEET_SEQS="$SQ/store" "$ROOT/bin/fleet-clean" -s cfseq --only "$SQ/api-retry" --go ) > "$SQ/clean.out" 2>&1
+  [ -d "$SQ/api-fix" ] && [ -d "$SQ/w1" ] || echo "fleet-clean removed a worktree this test still uses" >> "$SQ/clean.out"
+  is "fleet-clean's sweep releases it"              "0" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$RB" '$2 == n' | grep -c . || true)"
+  is "...and says so"                               "1" "$([ "$(grep -c "reclaimed migration $RB" "$SQ/clean.out")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and --only removed nothing else"           "0" "$(grep -c "removed a worktree this test still uses" "$SQ/clean.out" || true)"
+  is "...leaving a live worktree's numbers alone"   "1" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$((10#$A))" '$2 == n' | grep -c . || true)"
+  git -C "$SQ/acme-api" worktree add -q "$SQ/api-new" -b api-new 2>/dev/null
+  is "the released number is handed out again"      "$B" "$(SEQ claim migration --path "$SQ/api-new")"
+  # ...but never below what the integration branch already uses: once 0045 has merged, a
+  # number under it is a gap, not a slot for an out-of-order migration
+  SEQ release --all "$SQ/api-new" >/dev/null
+  : > "$SQ/acme-api/db/migrations/0045_merged.sql"
+  git -C "$SQ/acme-api" add -A; git -C "$SQ/acme-api" commit -qm merged 2>/dev/null; git -C "$SQ/acme-api" push -q origin staging 2>/dev/null
+  NB="$(SEQ claim migration --path "$SQ/api-new")"
+  is "a merged number is fetched, and nothing at or below it is reissued" "1" "$([ "$((10#$NB))" -gt 45 ] && echo 1 || echo 0)"
+  rm -rf "${SQ:?}"
+else
+  skip "sequence numbers" "git or node missing"
+fi
+
 # ── 4a9. pinning the primary, and the repo's own setup hook ──────────────────
 # Deriving the primary checkout is a guess about someone's disk layout, and it is wrong
 # exactly where it costs most: a project registered at a plain CONTAINER directory
@@ -32393,7 +32468,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
