@@ -205,7 +205,14 @@ mark() { [ "$1" = 1 ] && printf '  ✓ %s\n' "$2" || printf '  · %s\n' "$2"; }
     # "the origin above" is only true once there IS one on screen. Before `init` has run
     # there is no origin anywhere, and pointing at a line that is not there is how an
     # instruction stops being followable.
-    if [ -n "$ORIGIN" ]; then
+    # A loopback origin is this machine's own localhost, which no phone can open (see
+    # fleet-serve's enroll): the code goes into a browser here.
+    if [ -n "$ORIGIN" ] && [ "$(cfg_get 'c.rp_id || ""')" = localhost ]; then
+      echo "  lock screen. \`fleet-serve enroll phone\` prints a one-time code — open"
+      echo "  $ORIGIN in a browser on this machine, type the code, approve the passkey."
+      echo "  It expires, and it is one use. A phone cannot open this machine's localhost:"
+      echo "  docs/mobile.md §5 sets up the tailnet a phone can reach."
+    elif [ -n "$ORIGIN" ]; then
       echo "  lock screen. \`fleet-serve enroll phone\` prints a one-time code — open"
       echo "  $ORIGIN on the phone, type the code, approve the passkey."
       echo "  It expires, and it is one use."

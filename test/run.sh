@@ -2611,6 +2611,13 @@ out2="$(fp 2>&1)"
 is "a configured fleet says so"         "yes" "$(grep -q 'configured — 127.0.0.1:1' <<<"$out2" && echo yes || echo no)"
 is "...and the next step is enrol"      "fleet-serve enroll phone" "$(fp --next 2>&1)"
 is "...naming the origin to open"       "yes" "$(grep -q 'http://localhost:1' <<<"$out2" && echo yes || echo no)"
+# A LOOPBACK ORIGIN IS NOT THE PHONE'S: that config binds 127.0.0.1, and a phone cannot open
+# this machine's localhost, so the code is typed into a browser here.
+is "...in a browser on this machine, not on the phone" "yes|no" \
+   "$(grep -q 'http://localhost:1 in a browser on this machine' <<<"$out2" && echo yes || echo no)|$(grep -q 'http://localhost:1 on the phone' <<<"$out2" && echo yes || echo no)"
+printf '{"bind":"127.0.0.1","port":1,"rp_id":"box.example","origins":["https://box.example"],"clients":[]}\n' \
+  > "$PT/.config/ghostfleet/serve.json"
+is "...while a phone's origin is still opened on the phone" "yes" "$(grep -q 'https://box.example on the phone' <<<"$(fp 2>&1)" && echo yes || echo no)"
 # A CLIENT WITH NO PASSKEYS IS NOT ENROLLED. That is somebody who opened an enrolment and
 # never finished it — exactly the state people get stuck in — so it has to count as not
 # done, or the step that finishes the job is the one it stops offering.
@@ -2693,6 +2700,31 @@ printf 'not json at all\n' > "$PT/.config/ghostfleet/serve.json"
 is "a corrupt config still reports"     "0"   "$(fp >/dev/null 2>&1; echo $?)"
 is "...as not configured"               "yes" "$(grep -q 'not configured yet' <<<"$(fp 2>&1)" && echo yes || echo no)"
 rm -rf "$PT"
+fi
+
+group "fleet-serve enroll: a server for this machine only is opened here, not on the phone"
+# A LOOPBACK SERVER IS NOT A PHONE'S. `init --bind 127.0.0.1` is "this machine only", and
+# enroll told the reader to open its http://localhost origin on the phone, which cannot.
+if ! command -v node >/dev/null 2>&1; then
+  skip "fleet-serve enroll wording" "node is not available"
+else
+  EL="$(mktemp -d)"; mkdir -p "$EL/h"
+  el() { env GHOSTFLEET_SERVE_CONFIG="$EL/serve.json" GHOSTFLEET_SERVE_AUDIT="$EL/audit.jsonl" HOME="$EL/h" TMUX= \
+           node "$ROOT/bin/fleet-serve.mjs" "$@" 2>&1; }
+  el init --bind 127.0.0.1 --port 18797 >/dev/null
+  out="$(el enroll phone)"
+  is "loopback: the code is typed in a browser on this machine" "yes" \
+     "$(grep -q 'Open http://localhost:18797 in a browser on this machine' <<<"$out" && echo yes || echo no)"
+  is "...never on the phone"                    "none" "$(grep -q 'on the phone' <<<"$out" && echo named || echo none)"
+  is "...and the way to a phone is named"       "yes"  "$(grep -q 'docs/mobile.md §5' <<<"$out" && echo yes || echo no)"
+  # A phone's origin keeps the phone wording, and this machine's own door beside it.
+  node -e 'const fs = require("fs"), f = process.argv[1], c = JSON.parse(fs.readFileSync(f, "utf8"));
+    c.rp_id = "box.example"; c.origins = ["https://box.example"]; c.enroll = null; fs.writeFileSync(f, JSON.stringify(c))' "$EL/serve.json"
+  out="$(el enroll phone2)"
+  is "a phone's origin is still opened on the phone" "yes" "$(grep -q 'Open https://box.example on the phone' <<<"$out" && echo yes || echo no)"
+  is "...with this machine's own door beside it, never the Mac's" "yes|none" \
+     "$(grep -q 'On this machine, open http://localhost:18797' <<<"$out" && echo yes || echo no)|$(grep -q 'Mac' <<<"$out" && echo named || echo none)"
+  rm -rf "$EL"
 fi
 
 # ── and the onboarding actually points at it ─────────────────────────────────

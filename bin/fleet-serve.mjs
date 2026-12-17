@@ -7082,12 +7082,21 @@ async function main() {
       else console.log(`\n${qr.text}\nScan it with the phone's camera, or type the code.`);
     }
     console.log(`\n    code:  ${code}\n`);
-    console.log(`Open ${(c.origins || ['(no origin configured)'])[0]} on the phone and enter it.`);
-    // The same window serves the Mac's own door; the passkey it makes is a localhost one.
-    if (c.rp_id && c.rp_id !== LOCAL_RP)
-      console.log(`On this Mac, open http://${LOCAL_RP}:${c.port || 8787} instead (or: ghostfleet web) — it enrols a localhost passkey.`);
+    // A LOOPBACK SERVER IS NOT A PHONE'S. With rp_id localhost (`init --bind 127.0.0.1`, this
+    // machine only) the origin is this machine's own localhost, which no phone can open, and
+    // the reader was told to open it on the phone anyway. There the code is typed into a
+    // browser on this machine, and the way to the phone is the tailnet (docs/mobile.md §5).
+    const origin = (c.origins || ['(no origin configured)'])[0], loopback = c.rp_id === LOCAL_RP;
+    if (loopback) {
+      console.log(`Open ${origin} in a browser on this machine (or: ghostfleet web) and enter it.`);
+      console.log("This server listens on this machine only, so a phone cannot open it: docs/mobile.md §5 sets up the tailnet a phone can reach.");
+    } else {
+      console.log(`Open ${origin} on the phone and enter it.`);
+      // The same window serves this machine's own door; the passkey it makes is a localhost one.
+      if (c.rp_id) console.log(`On this machine, open http://${LOCAL_RP}:${c.port || 8787} instead (or: ghostfleet web) — it enrols a localhost passkey.`);
+    }
     console.log(existing ? 'It adds a passkey to that client.'
-                         : 'It enrols the passkey; from then on the phone signs in with it.');
+                         : `It enrols the passkey; from then on ${loopback ? 'that browser' : 'the phone'} signs in with it.`);
     console.log('A running daemon picks this up on its next request; no restart needed.');
     return;
   }
