@@ -542,7 +542,11 @@ try {
        { missing: [401, null], garbage: [401, null], silent: [401, null], sleep: [401, null], then: [200, true] }, unknowns);
     is('a Mac: a request whose lsof is past its bound is answered within 2s, and that lsof was asked and is killed by its pid', [true, true], [waited < 2900, gone]);
   } else if (!dual) {
-    rows.push('#SKIP\x1fa different account on a Mac, through fleet-serve\x1fnot macOS; the library rows above ran');
+    // Not applicable, never a skip: a skip names something the MACHINE is missing (run.sh's
+    // SKIP_ENV), and a Linux box is missing nothing. Whether this is a Mac is process.platform,
+    // which nothing in the code under test can change, and the library rows above ran regardless.
+    const p = process.platform;
+    rows.push(`#NA\x1fa different account on a Mac, through fleet-serve\x1fthe lsof lookup is the darwin branch of localRequest; this platform is ${p}${p === 'linux' ? ', whose branch the Linux uid rows test' : ''}`);
   }
 
 
