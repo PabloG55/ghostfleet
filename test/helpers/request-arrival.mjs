@@ -53,9 +53,10 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
           return new Response(JSON.stringify(j), { status: r.status });
         }
         if (/pane.*(?:json|session=)/.test(u)) {
-          const j = await r.json();
+          // A ghost has no captured pane in fixture mode, so its file is missing: a prompt still arrives.
+          const j = r.ok ? await r.json() : {};
           window.__originalPrompt = j.prompt || window.__originalPrompt;
-          return new Response(JSON.stringify({ ...j, prompt: window.__arrive }), { status: r.status });
+          return new Response(JSON.stringify({ ...j, prompt: window.__arrive }), { status: r.ok || window.__arrive ? 200 : r.status });
         }
         return r;
       };
@@ -212,6 +213,48 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
     }));
     await b.evaluate(() => { window.__arrive = null; });
     await until(() => !document.querySelector('.request-return'));
+    // CLAUDE'S BYPASS CONSENT, as the server reads it: the question it scrapes is the docs link under
+    // the warning. The box said only that URL over "No, exit" and "Yes, I accept"; it says what the
+    // choice means instead, offers the link as a link, and still sends the option the person picked.
+    await b.evaluate(() => { window.__arrive = { kind: 'menu', screen: 'bypass', fingerprint: 'bypass-consent', question: 'https://code.claude.com/docs/en/security',
+      options: [{ n: '1', label: 'No, exit' }, { n: '2', label: 'Yes, I accept' }] }; });
+    is(`${w}: the bypass consent opens a dialog`, true, await until(() => !!document.querySelector('.modal .ask.question')));
+    is(`${w}: ...saying what it means, not the scraped link`, [true, false], await b.evaluate(() => {
+      const t = document.querySelector('.modal .ask').innerText;
+      return [/without asking you before each step/.test(t), /https?:\/\//.test(t)];
+    }));
+    is(`${w}: ...with the link to read more`, 'https://code.claude.com/docs/en/security',
+       await b.evaluate(() => document.querySelector('.modal .ask a[target=_blank]')?.getAttribute('href') || null));
+    // Three lines longer than a scraped question, so: both choices still on screen once it settles.
+    await b.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      .map(a => a.finished.catch(() => {}))).then(() => true));
+    is(`${w}: ...with both choices on screen`, true, await b.evaluate(() => {
+      const r = [...document.querySelectorAll('.modal .ask .opt')].map(e => e.getBoundingClientRect());
+      return r.length === 2 && r.every(x => x.top >= 0 && x.bottom <= innerHeight && x.right <= innerWidth) || r.map(x => x.toJSON());
+    }));
+    await shot(w, 'bypass');
+    await b.evaluate(() => { const o = [...document.querySelectorAll('.modal .ask .opt')].find(e => /Yes, I accept/.test(e.textContent)); o?.click(); });
+    await until(() => !document.querySelector('[role=dialog]'));
+    is(`${w}: ...and 'Yes, I accept' is what is sent`, ['2', true, 'bypass-consent'], await b.evaluate(async () => {
+      const a = (await import(location.origin + '/api.js')).auditLog().filter(r => r.tool === 'fleet_answer')[0]?.args;
+      return a && [a.text, a.no_enter, a.expect];
+    }));
+    await b.evaluate(() => { window.__arrive = null; });
+    await until(() => !document.querySelector('.request-return'));
+    // In a ghost's chat the words are about the ghost: it is its own Ask me first rules, not Claude,
+    // that decide what it stops for.
+    await b.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
+    await until(() => !!document.querySelector('.session'));
+    await b.evaluate(() => { window.__arrive = { kind: 'menu', screen: 'bypass', fingerprint: 'bypass-ghost', question: 'https://code.claude.com/docs/en/security',
+      options: [{ n: '1', label: 'No, exit' }, { n: '2', label: 'Yes, I accept' }] }; });
+    is(`${w}: in a ghost's chat the consent names the ghost and its rules`, [true, true, false], await until(() => !!document.querySelector('.modal .ask.question'))
+      && await b.evaluate(() => { const t = document.querySelector('.modal .ask').innerText;
+        return [/^Steady Heron will work without Claude asking you/m.test(t), /Ask me first/.test(t), /https?:\/\//.test(t)]; }));
+    await b.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      .map(a => a.finished.catch(() => {}))).then(() => true));
+    await shot(w, 'bypass-ghost');
+    await b.evaluate(() => { window.__arrive = null; });
+    await until(() => !document.querySelector('[role=dialog], .request-return'));
     await b.evaluate(() => { location.hash = '#/p/acme-api/s/rate-limit'; });
     await sleep(3300);
     const quotaBefore = await rects();

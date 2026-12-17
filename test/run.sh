@@ -8735,10 +8735,14 @@ SH
   is "...and it reaches the pane"             "1" "$(sleep 0.3; fa_answered d4 1)"
   # AND THE MENUS THAT ARE NOT PERMISSION DIALOGS ANSWER AS BEFORE — a trust prompt and a
   # limited worker are exactly what a lead is meant to unblock.
+  # Claude's trust prompt draws its options WITHOUT numbers, so its "1" is an option walked to
+  # (no arrow here: the selection is on it) and then Enter, and no digit reaches the pane. The
+  # digit it used to type was ignored by Claude, and its Enter chose whatever was highlighted.
   for f in claude-trust.txt codex-trust-folder.txt claude-limit-hit.txt claude-idle.txt; do
     fa_pane d5 "$f"
     fa d5 1 >/dev/null
-    is "$f: answered, no flag needed"         "1" "$(sleep 0.3; fa_answered d5 1)"
+    want=1; [ "$f" = claude-trust.txt ] && want=""
+    is "$f: answered, no flag needed"         "1" "$(sleep 0.3; fa_answered d5 "$want")"
   done
   # NO NODE, NO DETECTOR — and that is treated as a dialog, not as "no dialog".
   NN="$FA/nonode"; mkdir -p "$NN"
@@ -8967,6 +8971,119 @@ SH
   rm -rf "$QX"
 else
   skip "fleet-answer picker digit" "tmux or node missing"
+fi
+
+# CLAUDE'S CONSENT TO BYPASS PERMISSIONS, read as what it is. On a fresh machine the first ghost
+# opened a box that said only "https://code.claude.com/docs/en/security" over "No, exit" and "Yes,
+# I accept": the paragraph above a menu's options is its question, and on this screen that is the
+# docs link under four paragraphs of warning. Claude Code 2.1.350, captured at 56, 80, 120 and 200
+# columns (its heading wraps at 56) and once with colour: each is named `bypass` for the app to say
+# in its own words, and no other capture is. The menu is UNNUMBERED, so its numbers are arrows.
+group "Claude's bypass consent: named on real captures, and only on those"
+if command -v node >/dev/null 2>&1; then
+  PD="$ROOT/lib/permission-dialog.mjs"
+  bc_sum() { node --input-type=module -e "import { promptSummary } from '$PD'; import fs from 'node:fs';
+    const s = promptSummary(fs.readFileSync(0, 'utf8'));
+    process.stdout.write(s ? (s.screen || '-') + ' :: ' + s.options.map(o => o.n + ' ' + o.label).join(' | ') : 'null');" < "$ROOT/test/fixtures/$1" 2>/dev/null; }
+  bc_cli() { local f="$1"; shift; node "$PD" "$@" < "$ROOT/test/fixtures/$f" 2>/dev/null; }
+  is "the captures are the four measured widths" "120 200 56 80" \
+     "$(cd "$ROOT/test/fixtures" && ls claude-bypass-consent-*col.txt | sed -E 's/.*-([0-9]+)col\.txt/\1/' | sort | tr '\n' ' ' | sed 's/ $//')"
+  for f in claude-bypass-consent-56col.txt claude-bypass-consent-80col.txt claude-bypass-consent-120col.txt \
+           claude-bypass-consent-200col.txt claude-bypass-consent-80col-sgr.txt; do
+    is "the consent is named, $f"            "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum "$f")"
+  done
+  is "...and its one-line ask says what it asks, not the link" \
+     "menu: Claude Code asks to run with permissions bypassed (No, exit · Yes, I accept)" \
+     "$(node --input-type=module -e "import { askOf, promptOn } from '$PD'; import fs from 'node:fs';
+        process.stdout.write(askOf(promptOn(fs.readFileSync(0, 'utf8'))));" < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" 2>/dev/null)"
+  # BOTH DIRECTIONS: every other capture of every agent, trust prompts included, is not the consent.
+  is "no other capture is named the consent" "" "$(cd "$ROOT/test/fixtures" && node --input-type=module -e "
+    import { promptSummary } from '$PD'; import fs from 'node:fs';
+    process.stdout.write(fs.readdirSync('.').filter(f => /\.txt\$/.test(f) && !f.startsWith('claude-bypass-consent-'))
+      .filter(f => promptSummary(fs.readFileSync(f, 'utf8'))?.screen).join(' '));" 2>/dev/null)"
+  # Its numbers are where an option stands, so "2" is one Down from the "❯" on "No, exit".
+  is "2 on the consent is one Down"          "menu-arrows Down 1 2 Yes, I accept" "$(bc_cli claude-bypass-consent-56col.txt --text 2)"
+  is "...and 1 is no arrow at all"           "menu-arrows Down 0 1 No, exit" "$(bc_cli claude-bypass-consent-200col.txt --text 1)"
+  is "the trust prompt is the same shape"    "menu-arrows Down 1 2 Yes, I trust this folder" "$(bc_cli claude-trust.txt --text 2)"
+  is "...and the selection is read back"     "1" "$(bc_cli claude-bypass-consent-80col-sgr.txt --selected)"
+  # Moved to "Yes, I accept" (captured after one Down), it is the SAME prompt: the options above the
+  # "❯" have no glyph, and read from the "❯" down it was a menu of one that no answer matched.
+  is "with the selection on Yes: the same two options" "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum claude-bypass-consent-80col-yes.txt)"
+  is "...the selection read back as 2"       "2" "$(bc_cli claude-bypass-consent-80col-yes.txt --selected)"
+  is "...1 from there is one Up"             "menu-arrows Up 1 1 No, exit" "$(bc_cli claude-bypass-consent-80col-yes.txt --text 1)"
+  is "...and the same fingerprint as on No"  "$(bc_cli claude-bypass-consent-80col.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')" \
+     "$(bc_cli claude-bypass-consent-80col-yes.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')"
+  is "a NUMBERED menu takes its digit, no arrows" "" "$(bc_cli codex-update.txt --text 2)"
+  is "...and has no unnumbered selection"    "" "$(bc_cli codex-update.txt --selected)"
+else
+  skip "Claude's bypass consent" "node missing"
+fi
+
+# AN UNNUMBERED MENU IS ANSWERED WITH ARROWS, AND ONLY WHEN THEY LANDED. The owner pressed "Yes, I
+# accept" in that box and nothing happened: it sent "2", and Claude's consent ignores digits. An
+# agent's "2" + Enter was worse, since the Enter took the highlighted "No, exit". The pane here is a
+# stand-in that draws a real capture and behaves as Claude's menu does: the "❯" moves on Down and
+# Up, a digit is ignored, Enter chooses what the "❯" is on. A stuck one, whose arrows do nothing,
+# must get no Enter at all.
+group "fleet-answer chooses an unnumbered menu's option by arrows, then checks, then Enter"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  MX="$(mktemp -d)"
+  cat > "$MX/menu.mjs" <<'JS'
+import fs from 'node:fs';
+const [file, mode, log] = process.argv.slice(2);
+const lines = fs.readFileSync(file, 'utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split('\n');
+const at = lines.findIndex(l => /^\s*❯\s+\S/.test(l));
+const rows = []; for (let i = at; i < lines.length && lines[i].trim(); i++) rows.push(i);
+const indent = lines[at].indexOf('❯'), labels = rows.map(i => lines[i].replace(/^\s*❯?\s*/, ''));
+let sel = 0;
+const draw = () => { rows.forEach((i, k) => { lines[i] = ' '.repeat(indent) + (k === sel ? '❯ ' : '  ') + labels[k]; });
+  process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n')); };
+const note = (s) => fs.appendFileSync(log, s + '\n');
+process.stdin.setRawMode(true); draw();
+process.stdin.on('data', (b) => {
+  for (const k of String(b).match(/\x1b[[O][AB]|[\s\S]/g)) {
+    if (/^\x1b[[O]B$/.test(k)) { note('DOWN'); if (mode === 'move') sel = Math.min(sel + 1, rows.length - 1); }
+    else if (/^\x1b[[O]A$/.test(k)) { note('UP'); if (mode === 'move') sel = Math.max(sel - 1, 0); }
+    else if (k === '\r' || k === '\n') { note(`CHOSE [${labels[sel]}]`); process.stdout.write('\x1b[2J\x1b[H' + `CHOSE [${labels[sel]}]`); setTimeout(() => {}, 600000); return; }
+    else note(`IGNORED [${k}]`);
+    draw();
+  }
+});
+JS
+  tmux -L cfansm kill-server 2>/dev/null
+  mx_pane() { tmux -L cfansm kill-session -t "$1" 2>/dev/null; : > "$MX/$1.log"
+    tmux -L cfansm new-session -d -s "$1" -x 200 -y 40 "node $MX/menu.mjs $ROOT/test/fixtures/$2 ${3:-move} $MX/$1.log" 2>/dev/null
+    local i=0; while [ "$i" -lt 60 ] && ! grep -q '❯' <<< "$(tmux -L cfansm capture-pane -p -t "$1" 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done; sleep 0.2; }
+  mx_chose() { local i=0; while [ "$i" -lt 30 ] && ! grep -q '^CHOSE' "$MX/$1.log" 2>/dev/null; do i=$((i+1)); sleep 0.1; done
+               grep -m1 '^CHOSE' "$MX/$1.log" 2>/dev/null; }
+  mxa() { TMUX= "$ROOT/bin/fleet-answer" -s cfansm "$@" 2>&1; echo "rc=$?"; }
+  FP_BC="$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-80col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')"
+  # The app's own call: the option's number, no Enter, and the prompt's fingerprint.
+  mx_pane m1 claude-bypass-consent-80col.txt
+  out="$(mxa --no-enter --expect "$FP_BC" -- m1 2)"
+  is "the app's 'Yes, I accept' is chosen"   "CHOSE [Yes, I accept]" "$(mx_chose m1)"
+  is "...by one Down, and no digit typed"    "DOWN" "$(grep -v '^CHOSE' "$MX/m1.log" | tr '\n' ' ' | sed 's/ $//')"
+  is "...saying why"                         "1" "$(grep -c 'this menu takes no digits' <<< "$out" || true)"
+  mx_pane m2 claude-bypass-consent-56col.txt
+  mxa --no-enter --expect "$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')" -- m2 1 >/dev/null
+  is "'No, exit' is chosen with no arrow"    "CHOSE [No, exit]" "$(mx_chose m2)"
+  # An agent's call, with Enter: "2" + Enter used to choose the highlighted "No, exit".
+  mx_pane m3 claude-bypass-consent-120col.txt
+  mxa -- m3 2 >/dev/null
+  is "an agent's 2 is 'Yes, I accept', not the highlight" "CHOSE [Yes, I accept]" "$(mx_chose m3)"
+  mx_pane m4 claude-trust.txt
+  mxa -- m4 2 >/dev/null
+  is "the trust prompt's 2 trusts the folder" "CHOSE [Yes, I trust this folder]" "$(mx_chose m4)"
+  # THE OTHER DIRECTION: arrows that do not move the "❯" get no Enter, so nothing is chosen.
+  mx_pane m5 claude-bypass-consent-80col.txt stuck
+  out="$(mxa --no-enter --expect "$FP_BC" -- m5 2)"
+  is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
+  is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
+  is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
+  tmux -L cfansm kill-server 2>/dev/null
+  rm -rf "$MX"
+else
+  skip "fleet-answer unnumbered menu" "tmux or node missing"
 fi
 
 # THE MCP CANNOT SET THE FLAG. fleet_answer's arguments go after `--`, so no text or
