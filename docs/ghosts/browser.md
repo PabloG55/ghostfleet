@@ -166,7 +166,7 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 | `look`     |                                                | a screenshot, with secret fields masked              |
 | `click`    | `ref`                                          | click an element                                     |
 | `type`     | `ref`, `text`, `replace?`                      | type into a field                                    |
-| `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …)            |
+| `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …); never one that copies, cuts or pastes while a filled value is held |
 | `wait`     | `text?`, `url?`, `timeout?`                    | wait for text on the page or a URL, at most 60 s     |
 | `tabs`     |                                                | list the tabs                                        |
 | `focus`    | `tab`                                          | switch to a tab                                      |
@@ -456,7 +456,10 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
 - **`look` masks** every `input[type=password]`, every field with `autocomplete=one-time-code` or a
   name, id or label that reads as a code (`readsAsCode`), and every field a secret was typed
   into this session. Each is covered with a solid box before the capture, and the box comes off
-  after it. A page that takes a box away while the picture is taken gets no picture.
+  after it. A page that takes a box away while the picture is taken gets no picture. The picture is
+  of the page alone: no title, tab strip or address bar is drawn in it (measured headless, where
+  `look` is the only way it is taken), so a value a page puts in its title or address is `[secret]`
+  in every answer and is in no picture.
   - **The cover follows the value as well as the field.** Any input or textarea, in any frame and
     open shadow root, that holds a filled value is covered too: a "show password" that puts a text
     field in the password field's place, a clone of it, one turned into a text field. What each
@@ -465,19 +468,51 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
     whose fields cannot be read gets no picture. A field found holding one is a secret field from
     then on, so a key that then changes what it holds leaves it covered. `tree`, and every press and
     key, which read the field at its ref first, find such a field the same way.
+  - **…and into the page's text.** A page that writes a filled value into its own text (a "you
+    typed …" line, a summary, a copy in a frame) has it covered where it is drawn: in every frame
+    and open shadow root the field covers reach, every text node is read back to the tool, the value
+    is looked for there in every spelling `scrub` knows, and the page is handed only which node and
+    where in it, to measure as a range and cover line by line. The words around it stay readable.
+    Text inside a `select` is drawn by the select, so the select is covered. The text of a
+    `contenteditable` is text, and is covered the same way. A frame whose text cannot be read gets
+    no picture, as one whose fields cannot.
+  - **A code split into one-character boxes.** A page that draws a code as a row of boxes, one digit
+    each, gets the code in one of them and spreads it over the rest, or copies it there from a field
+    of its own. Once a code was set into a field of a page, every box of a group on that page is a
+    secret field in `tree` (`[secret]`, with no digit) and covered in `look`, and stays one, by
+    node, as a field found holding a value does, for as long as the code is remembered (until
+    `done`, or until the browser closes by itself). A group is two or more text fields with a
+    `maxlength` of 1 that come one after another among the page's text fields, with no other text
+    field between them, each beside the one before it under the same parent or in the same form; it
+    is the code's when the code went into one of its boxes, or one of them holds a part of it. Boxes
+    on a page no code was set into are ordinary fields.
   - "Reads as a code" goes by words, not letters: the name is split into its words
     (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
     `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
     match would cover `shipping` (pin) and `postcode` (code). `code` after a word that makes it an
     address or a price (`zip`, `postal`, `promo`, `coupon`, `country`…) is not one.
 - **`tree` drops the value** of those same fields, and says `[secret]` instead.
+- **`key` does not copy, cut or paste while a value is held.** While any field of this browser, in
+  any tab or frame, holds a filled value, or holds anything at all once it was found holding one, a
+  key that copies, cuts or pastes is not pressed and nothing is asked: Control or Meta with C, X or
+  V (either case, whatever else is held with it), Shift+Insert, Control+Insert and Shift+Delete. The
+  answer is fixed words, and says to use `type` to put text in a field. On Linux the browser maps
+  these keys itself (on a Mac, as the menu would, it does not): measured headless, Show password,
+  then Control+A and Control+C in the field and Control+V in a search box carried a filled password
+  into that box, and on to the next page's address and text. The ghost has no other way to move
+  text there: `click` is one press of the left button at one point, so it neither drags a selection
+  nor pastes one with the middle button. After `done` the values are gone, and so is the refusal.
 - **What none of this covers.** A page can always show a value somewhere none of these look:
-  - text the page draws with the value in it is `[secret]` in `tree` but is in `look`'s picture,
-    and so is a value in a `contenteditable`, a canvas or an image;
+  - text the page draws with the value in it is covered only where the value is whole inside one
+    text node: one split over several (a digit or a letter to an element), drawn by CSS (`::before`,
+    `::after`), in a `placeholder`, inside a closed shadow root, on a canvas or in an image is in
+    `look`'s picture, though `[secret]` in `tree` wherever `tree` reads it whole;
   - a value the page changes is not recognised: encoded some other way (base64, hex), reversed,
     hashed, or broken up by more than one character;
+  - one-character boxes that are not one group by the rule above (each in a wrapper of its own and
+    in no form, or drawn as something other than text fields) are not covered as a code's boxes;
   - a value matches wherever it is, so a code's six digits are `[secret]` in any other text of the
-    same session too;
+    same session too, and covered in a picture wherever they are drawn as text;
   - the browser keeps the addresses and titles of the pages it showed, so a site that puts a value
     in either puts it in the profile: one put in the next page's address and title was measured in
     `Default/History` (as it is and encoded), the HTTP cache and `ukm_db`.
