@@ -28250,6 +28250,33 @@ else
   skip "a project's lists" "web/ not present"
 fi
 
+group "chat: the whole pane takes a dropped file, and a picture that fails says why"
+if [ -d "$ROOT/web" ]; then
+  # A photo dropped on a chat's message list did nothing (only the composer listened), one dropped
+  # just outside it made the browser open the file, and a HEIC the server could not convert came
+  # back as a red broken tile with no reason. test/helpers/chat-drop-check.mjs drives web/ui's
+  # session and ghost chats in fixture mode and says what each row is for.
+  #   Watched red with each part broken in turn: the enter/leave count (2 rows), the Files-only
+  # test (2), the window-level guard (1), the status->sentence map (3), the img error handler (2),
+  # a drop target narrowed to the composer (6+), and the dialog's `sheet` at 390 (1).
+  CDC="$(mktemp -d "$TEST_RUNS.$$.chatdrop.XXXXXX")"
+  node "$ROOT/test/helpers/chat-drop-check.mjs" > "$CDC/out" 2> "$CDC/err"
+  cdcrc=$?
+  if grep -q 'no chrome' "$CDC/out" 2>/dev/null; then
+    skip "a chat's drop target in a browser" "no chrome to look in"
+  else
+    is "chat-drop-check ran"            "0" "$cdcrc"
+    is "...without complaining"         ""  "$(head -2 "$CDC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$CDC/out")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$CDC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$CDC/out"
+  fi
+  rm -rf "$CDC"
+else
+  skip "a chat's drop target" "web/ not present"
+fi
+
 group "phone client: the screen holds still on a touch screen, in a real browser"
 if [ -d "$ROOT/web" ]; then
   # ── no zoom on a tap into a field, a composer's buttons of one size, a page that cannot be dragged

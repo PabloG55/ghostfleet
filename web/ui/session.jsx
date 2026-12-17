@@ -24,6 +24,8 @@ import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
 import { permissionOption } from './permission-labels.js';
 import { stepLabel, liveLine } from './steps.js';
+import { useChatDrop } from './filedrop.js';
+import { prepare, whyKey } from './attach-prep.js';
 
 // Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
 // A recognised option shows only the plain sentence: Claude's own line carries key hints and
@@ -898,7 +900,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     keepDraft(dkey, draftText(dkey), next);
     if (mounted.current) setFilesState(next);
   };
-  const [drag, setDrag] = useState(false);
+  const root = useRef(null);
+  // Pictures this browser cannot draw (HEIC outside Safari) are the file tile, not a broken image.
+  const [undrawn, setUndrawn] = useState(() => new Set());
+  const [failed, setFailed] = useState(null);
+  const sources = useRef(new Map());
   const picker = useRef(null);
   const typing = useRef(!!draft);
   const composer = useRef(null);
@@ -1122,8 +1128,25 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const composerRow = useRef(null);
   const note = useVoiceNote({ row: composerRow, onSend: sendNote, voiceOn: speakMode.on, onVoiceOff: speakMode.toggle });
   useEffect(() => () => stopRead(scope), [scope]);
+  // One upload, and again for "Try again". A picture the server may refuse by type is converted
+  // here first when this browser can read it (attach-prep.js).
+  const upload = async (id, f) => {
+    const { file, converted } = await prepare(f);
+    if (converted) {
+      const again = URL.createObjectURL(file);
+      setFiles(x => x.map(y => { if (y.id === id && y.preview) URL.revokeObjectURL(y.preview); return y.id === id ? { ...y, name: file.name, preview: again } : y; }));
+      setUndrawn(u => { const n = new Set(u); n.delete(id); return n; });
+    }
+    fleet.attach(project, name, file)
+      .then(r => { const p = draftFiles(dkey).find(y => y.id === id)?.preview; if (p) keepPreview(r.path, p); setFiles(x => x.map(y => y.id === id ? { ...y, state: 'ok', path: r.path, why: '' } : y)); })
+      .catch(e => {
+        const why = t(whyKey(e), { n: Math.round(fleet.attachMaxMb || 6) });
+        setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why } : y));
+        toast(why, 'bad');
+      });
+  };
   // Each file goes up as soon as it is picked, so "Send" only sends the words that name them.
-  const addFiles = (list, from = caretNow()) => {
+  function addFiles(list, from = caretNow()) {
     const picked = [...(list || [])].slice(0, Math.max(0, fleet.attachPerMessage - files.length));
     if (list?.length > picked.length) toast(t('sess.maxFiles', { n: fleet.attachPerMessage }), '');
     if (!picked.length) return;
@@ -1139,20 +1162,22 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       const put = insertMark(text, start, end, mark);
       text = put.text; start = end = put.caret;
       setFiles(x => [...x, { id, name: f.name || t('sess.pasted'), size: f.size, state: 'up', preview, mark }]);
-      fleet.attach(project, name, f)
-        .then(r => { if (preview) keepPreview(r.path, preview); setFiles(x => x.map(y => y.id === id ? { ...y, state: 'ok', path: r.path } : y)); })
-        .catch(e => setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why: e.message } : y)));
+      sources.current.set(id, f);
+      upload(id, f);
     }
     sel.current = [start, end];
     putCaret.current = { at: start, focus: from.focused };
     typing.current = true;
     setDraft(text);
-  };
+  }
+  // The whole chat takes a drop, not only the composer (filedrop.js).
+  useChatDrop(root, { onFiles: addFiles, text: () => t('sess.dropOver'), enabled: () => !tool });
   // A picture that went up is the chat's to draw (marks.js), so only one that did not is let go.
   const dropFile = (id) => {
     const f = draftFiles(dkey).find(y => y.id === id);
     if (!f) return;
     if (f.preview && f.state !== 'ok') URL.revokeObjectURL(f.preview);
+    sources.current.delete(id);
     setFiles(x => x.filter(y => y.id !== id));
     const cut = removeMark(draftText(dkey), f.mark);
     if (cut.at < 0) return;
@@ -1208,7 +1233,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const thinking = !prompt && !['limit', 'asleep', 'lost', 'need-you'].includes(st)
     && (st === 'working' || st === 'starting' || pending.some(i => i.state === 'sending' || (i.state === 'sent' && Date.now() - i.at < 15000)));
   return (
-    <section class="session">
+    <section class="session" ref={root}>
       {/* `simple` (a ghost's chat): no header row at all. A ghost is not paused, has no More (its
           details are ports and processes, and removing one is in its Edit), and its state and its
           one control, Stop while it works, are in its own header (ghosts.jsx GhostChat), beside its
@@ -1340,6 +1365,15 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         </div>
       </Modal> : null}
 
+      {failed && files.find(f => f.id === failed) ? (() => { const f = files.find(y => y.id === failed); return (
+        <Modal sheet title={t('sess.up.title')} onClose={() => setFailed(null)}>
+          <div class="modal-body"><p class="att-why-text"><b>{f.name}</b></p><p>{f.why}</p></div>
+          <footer>
+            <Btn kind="danger" onClick={() => { setFailed(null); dropFile(f.id); }}>{t('sess.up.remove')}</Btn>
+            <Btn kind="primary" onClick={() => { setFailed(null); setFiles(x => x.map(y => y.id === f.id ? { ...y, state: 'up' } : y)); upload(f.id, sources.current.get(f.id) || f); }}>{t('sess.up.retry')}</Btn>
+          </footer>
+        </Modal>); })() : null}
+
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
         <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer}
                     ghost={simple ? speaker : null} />
@@ -1365,10 +1399,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
-      {!tool && <form class={`composer${drag ? ' drag' : ''}`} onSubmit={(e) => { e.preventDefault(); sendDraft(); }}
-            onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDrag(true); } }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); } }}>
+      {!tool && <form class="composer" onSubmit={(e) => { e.preventDefault(); sendDraft(); }}>
         {lost ? (
           <p class="att-lost" role="status">{t('sess.filesLost', { n: lost })}{' '}
             <button type="button" class="link-btn" onClick={() => { seenLost(dkey); setLost(0); }}>{t('common.ok')}</button></p>
@@ -1377,17 +1408,24 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           <div class="att-list">
             {files.map(f => (
               <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name}>
-                {f.preview
+                {f.state === 'err'
+                  ? <button type="button" class="att-view att-why" aria-haspopup="dialog" aria-label={`${f.name}: ${f.why}`} onClick={() => setFailed(f.id)}>
+                      {f.preview && !undrawn.has(f.id)
+                        ? <img src={f.preview} alt="" onError={() => setUndrawn(u => new Set(u).add(f.id))} />
+                        : <i class="att-ico"><Icon name="file" size={24} /></i>}
+                    </button>
+                  : f.preview && !undrawn.has(f.id)
                   ? <button type="button" class="att-view" aria-label={t('img.view', { num: numberOf(f.mark) })}
-                            onClick={() => setViewing({ src: f.preview, num: numberOf(f.mark) })}><img src={f.preview} alt="" /></button>
+                            onClick={() => setViewing({ src: f.preview, num: numberOf(f.mark) })}><img src={f.preview} alt="" onError={() => setUndrawn(u => new Set(u).add(f.id))} /></button>
                   : <i class="att-ico"><Icon name="file" size={24} /></i>}
                 {numberOf(f.mark) ? <span class="att-n" aria-hidden="true">{numberOf(f.mark)}</span> : null}
                 {/* A picture says what it is: its name and size are noise beside it. A file
-                    cannot, so it keeps a short name. Uploading and a failed upload are drawn on
-                    the tile (ui.css), and said to a screen reader. */}
-                {f.preview ? null : <span class="att-name">{f.name}</span>}
-                {f.state === 'ok' ? null : <small class={f.preview ? 'sr' : ''}>{f.state === 'up' ? t('sess.uploading') : t('sess.notUploaded')}</small>}
-                {f.preview && f.state === 'err' ? <i class="att-warn" aria-hidden="true"><Icon name="warning" /></i> : null}
+                    cannot (nor can a picture this browser cannot draw), so it keeps a short name.
+                    Uploading and a failed upload are drawn on the tile (ui.css), and said to a
+                    screen reader; a failed one opens its reason on a tap. */}
+                {f.preview && !undrawn.has(f.id) ? null : <span class="att-name">{f.name}</span>}
+                {f.state === 'ok' ? null : <small class={f.preview && !undrawn.has(f.id) ? 'sr' : ''}>{f.state === 'up' ? t('sess.uploading') : t('sess.notUploaded')}</small>}
+                {f.preview && !undrawn.has(f.id) && f.state === 'err' ? <i class="att-warn" aria-hidden="true"><Icon name="warning" /></i> : null}
                 <button type="button" class="att-x" aria-label={t('sess.remove', { name: f.name })} onClick={() => dropFile(f.id)}><Icon name="close" /></button>
               </span>
             ))}
@@ -1398,7 +1436,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                   onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files, attachFrom.current || caretNow()); attachFrom.current = null; e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
-          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : hint}
+          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={hint}
                     onFocus={() => setComposerFocused(true)} onBlur={() => { noteSel(); setComposerFocused(false); }} onSelect={noteSel}
                     onInput={(e) => { setDraft(e.currentTarget.value); typing.current = !!e.currentTarget.value;
                       if (document.activeElement === composer.current) composerKey(); }}
