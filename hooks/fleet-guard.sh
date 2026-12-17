@@ -83,8 +83,11 @@
 #
 # THE FOURTH: a merge with no review behind it (the REVIEW GATE, lib/review-gate.sh).
 #
-# Off by default, and with it off nothing below changes — the check costs one glob for a
-# marker and returns. On, it binds EVERY session, the lead in the main checkout included:
+# Off by default, and with it off a review is not REQUIRED — but a pass that IS on record is
+# still pinned to its head: a merge of a PR whose pass names an older commit is refused,
+# saying which head the pass saw and which is the head now (the PIN mode in
+# review_gate_check; lib/review-gate.sh says why). A PR with no pass on record costs a glob
+# and is asked nothing, as before. On, it binds EVERY session, the lead in the main checkout included:
 # a merge (any of the forms above, --match-head-commit too) is let through only when the
 # PR's CURRENT head commit, asked of GitHub, has a pass recorded by `fleet-review`. A push
 # after the review moves the head and voids it. Whose setting decides is the PR's AUTHOR's —
@@ -434,9 +437,27 @@ _gate_refuse() {                       # $1 = the reason line; the rest is the s
     echo "  terminal, or the grid's , page)."; } >&2
   exit 2
 }
+# _pin_refuse — the gate is OFF for this PR, and a pass on record names another head.
+_pin_refuse() {                        # $1 = the reason line, $2 = an optional second
+  { echo "ghostfleet: a review PASS covers one commit — $1"
+    [ -n "${2:-}" ] && echo "  $2"
+    echo
+    echo "  Every pass fleet-review records is pinned to the head it was taken at, whether or not the"
+    echo "  \"review gate\" setting is on: the setting decides whether a review is required, never"
+    echo "  whether an old one still counts. Merging now would land commits no reviewer saw."
+    echo
+    echo "  What to do instead: review the PR's current head — the owner${_gowner:+ ($_gowner)} runs a reviewer"
+    echo "  and fleet-review round ${_gnum:-<pr>} — then merge with --match-head-commit <that head>."
+    echo "      fleet-review status ${_gnum:-<pr>}        # every round, and which head each one saw"; } >&2
+  exit 2
+}
 # review_gate_check — returns when the merge may go on; exits 2 when it may not.
+# Two modes. GATE: the setting is on for this PR's author, and a pass at the current head is
+# required. PIN: it is off, and a pass is required only to be CURRENT — a PR with no pass on
+# record merges as it always did, and one whose pass names an older head is refused.
 review_gate_check() {
-  review_gate_anywhere "$_bdir" "$_bsock" || return 0
+  local gate_any=0
+  review_gate_anywhere "$_bdir" "$_bsock" && gate_any=1
   _gowner=""; _gnum=""
   local info num url head hbranch key rec lp
   if [ "$TOOL" != Bash ]; then
@@ -450,13 +471,24 @@ review_gate_check() {
       _repo="$(sed -nE 's#.*repos/([^/[:space:]]+/[^/[:space:]]+)/pulls/.*#\1#p' <<< "$_flat")"
       _mhc="$(sed -nE 's#.*[[:space:]]-[fF][[:space:]]+sha=([0-9a-fA-F]+).*#\1#p' <<< "$_flat")"; _auto=0
     elif grep -Eq 'mergePullRequest|enablePullRequestAutoMerge' <<< "$_flat"; then
+      # Off, a GraphQL merge is let through as before: its node id names no PR this record
+      # can be found by, and refusing every one to pin a pass that may not exist would be a
+      # new refusal on merges that never had a review in them.
+      [ "$gate_any" = 1 ] || return 0
       _gate_refuse "a GraphQL merge names its PR by node id, which cannot be checked against a review here." \
                    "Use gh pr merge <number> instead."
     else
       merge_target "$_cmd"
     fi
   fi
+  # Off, and no pass on record that this merge could be leaning on: nothing to pin, and
+  # nothing is asked of GitHub — the old gate-off merge, to the byte.
+  if [ "$gate_any" = 0 ]; then
+    review_pass_maybe "$_bdir" "$_bsock" "$_sel" || return 0
+  fi
   if [ "$_auto" = 1 ]; then
+    [ "$gate_any" = 1 ] || _pin_refuse "--auto lands whatever the head is when the checks finish, and this PR has a pass on" \
+                 "record that covers one head. Merge the reviewed head now instead, with --match-head-commit."
     _gate_refuse "--auto schedules a merge of whatever the head is when the checks finish, and a pass covers" \
                  "one head. Merge the reviewed head now instead, with --match-head-commit."
   fi
@@ -467,13 +499,31 @@ review_gate_check() {
   IFS=$'\t' read -r num url head hbranch <<< "$info"
   _gnum="$num"
   if [ -z "$head" ] || ! key="$(review_key "$url")"; then
+    [ "$gate_any" = 1 ] || _pin_refuse "could not learn the PR's head commit from GitHub (gh pr view${_sel:+ $_sel})," \
+                 "and a pass is on record here, so whether it still covers the head cannot be checked."
     _gate_refuse "could not learn the PR's head commit from GitHub (gh pr view${_sel:+ $_sel})," \
                  "and with the gate on a merge that cannot be checked is refused, not let through."
   fi
   # The author's setting, by head branch: the manifest (fleet-spawn), then the pane of a live
   # session on this socket whose checkout is on that branch is not asked — too slow for a hook.
   _gowner="$(awk -F'\t' -v b="$hbranch" '$3 == b { print $2; exit }' "$_bdir/$_bsock.manifest.tsv" 2>/dev/null)"
-  review_gate_on "$_bdir" "$_bsock" "${_gowner:-$_bsess}" || return 0
+  if [ "$gate_any" = 0 ] || ! review_gate_on "$_bdir" "$_bsock" "${_gowner:-$_bsess}"; then
+    # PIN mode. The SAME predicate the gate uses — the LAST row at the head decides — so a
+    # pass a later round at the same head withdrew is not current either.
+    rec="$(review_file "$_bdir" "$_bsock" "$key")"
+    lp="$(review_last_pass "$rec")"
+    [ -n "$lp" ] || return 0
+    if [ -n "$_mhc" ]; then
+      case "$head" in "$_mhc"*) ;; *)
+        _pin_refuse "--match-head-commit names ${_mhc}, but PR #$num's head is $head." ;; esac
+    fi
+    review_passed_at "$rec" "$head" && return 0
+    if [ "$lp" = "$head" ]; then
+      _pin_refuse "PR #$num's pass at $head was withdrawn by a later round at the same head."
+    fi
+    _pin_refuse "PR #$num's review PASS saw $lp, but the PR's head is now $head." \
+                "It has moved since the review; the pass covers none of the commits after ${lp:0:7}."
+  fi
   if [ -n "$_mhc" ]; then
     case "$head" in "$_mhc"*) ;; *)
       _gate_refuse "--match-head-commit names ${_mhc:0:7}, but PR #$num's head is ${head:0:7}." ;; esac

@@ -10934,17 +10934,19 @@ EOF
   rg "$RG/api-fix" 'gh pr merge 12' STUB_SHA="$A1" CLAUDE_FLEET_SLOT=api-fix
   is "...and merges the reviewed head"                    "0" "$RRC"
   rm -f "$RGF/cf-x.workers-merge"
-  # WHOSE SETTING: the PR author's, found by head branch in the manifest
+  # WHOSE SETTING: the PR author's, found by head branch in the manifest. PR 40 has no review
+  # on record, so what decides here is the setting alone — PR 12's pass at A1 would be
+  # pinned whatever the setting (the PIN block below), and would refuse a B2 merge for that.
   : > "$RGF/cf-x.api-fix.review-gate-off"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2"
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40
   is "the author's session is off: its PR is not gated"   "0" "$RRC"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_BRANCH=docs-pass
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40 STUB_BRANCH=docs-pass
   is "...a PR no session owns falls back to the project"  "2" "$RRC"
   rm -f "$RGF/cf-x.api-fix.review-gate-off" "$RGF/cf-x.review-gate"
   : > "$RGF/cf-x.api-fix.review-gate"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2"
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40
   is "on for one session only: its PR is gated"           "2" "$RRC"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_BRANCH=docs-pass
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40 STUB_BRANCH=docs-pass
   is "...and a sibling's is not"                          "0" "$RRC"
   rm -f "$RGF/cf-x.api-fix.review-gate"; : > "$RGF/cf-x.review-gate"
 
@@ -11007,6 +11009,48 @@ EOF
   is "the total-rounds cap: STUCK at round 3 of 3"        "3" "$FRC"
   is "...saying it was the round count"                   "1" "$([ "$(grep -c 'STUCK: 3 rounds (cap 3)' <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
   rm -f "$RGF/cf-x.review-rounds"
+
+  # ── PIN: with the gate OFF a pass on record is still pinned to its head ──
+  # The measured failure: a PASS at one head, a push, and a merge on the stale verdict with
+  # the setting off, where nothing was checked. PR 12's pass is at A1 (above); PR 21's at S3.
+  rm -f "$RGF/cf-x.review-gate" "$RGF"/cf-x.*.review-gate
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
+  is "pin, gate off: a pass at an older head is refused"  "2" "$RRC"
+  is "...naming the SHA the pass saw"                     "1" "$(has "PASS saw $A1")"
+  is "...against the head it is now"                      "1" "$(has "head is now $B2")"
+  is "...and not claiming the gate is on"                 "0" "$(has 'the review gate is on')"
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$A1"
+  is "pin: a pass at the CURRENT head merges"             "0" "$RRC"
+  rg "$RG/repo" 'gh pr merge --squash' STUB_SHA="$B2"
+  is "pin: the current branch's PR, found through GitHub" "2" "$RRC"
+  rgm "$B2"; is "pin: the MCP merge tool is refused the same"   "2" "$RRC"
+  rg "$RG/repo" 'gh pr merge 12 --auto' STUB_SHA="$A1"
+  is "pin: --auto would land a later head, refused"       "2" "$RRC"
+  : > "$STUB_LOG"
+  rg "$RG/repo" 'gh pr merge 30 --squash' STUB_SHA="$B2" STUB_NUM=30
+  is "pin: a PR with no pass on record merges as before"  "0" "$RRC"
+  is "...and GitHub is asked nothing for it"              "0" "$(grep -c . "$STUB_LOG" || true)"
+  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_FAIL=1
+  is "pin: GitHub unreachable with a pass on record: refused" "2" "$RRC"
+  printf 'FINDING lib/q.sh:2 a late find\n' > "$RG/late"
+  frv STUB_NUM=21 STUB_SHA="$S3" round 21 --findings "$RG/late"
+  rg "$RG/repo" 'gh pr merge 21' STUB_SHA="$S3" STUB_NUM=21
+  is "pin: a pass withdrawn at the same head is refused"  "2" "$RRC"
+  is "...saying it was withdrawn"                         "1" "$(has 'withdrawn by a later round')"
+  # THE REVIEWER'S OWN HEAD: a round says which commit it read, and another head is refused
+  n0="$(grep -c . "$RGF/cf-x.reviews/acme~acme-api~12.tsv")"
+  frv STUB_SHA="$B2" pass 12 --sha "$A1"
+  is "fleet-review: a pass for a head the PR has left is refused" "1" "$FRC"
+  is "...naming both"                                     "1" "$([ "$(grep -c "read $A1, but PR #12's head is now $B2" <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and recording nothing"                           "$n0" "$(grep -c . "$RGF/cf-x.reviews/acme~acme-api~12.tsv")"
+  printf 'HEAD %s\nNO FINDINGS\n' "${A1:0:12}" > "$RG/headed"
+  frv STUB_SHA="$B2" round 12 --findings "$RG/headed"
+  is "...the same from a HEAD line in the answer"         "1" "$FRC"
+  printf 'HEAD %s\nNO FINDINGS\n' "$B2" > "$RG/headed"
+  frv STUB_SHA="$B2" round 12 --findings "$RG/headed"
+  is "a HEAD line at the current head records the pass"   "0" "$FRC"
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
+  is "...and the merge at that head goes through"         "0" "$RRC"
   rm -rf "${RG:?}"
 else
   skip "the review gate" "git or jq missing"
