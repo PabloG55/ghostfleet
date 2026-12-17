@@ -159,7 +159,7 @@ function AccountsDialog({ u, onClose }) {
               </div>
             </> : !(p.accounts || []).length ? <p>{t('acct.noAccounts')}</p> : <>
               {p.accounts.length < 2 ? <p>{t('acct.one')}</p> : null}
-              {p.pin ? <p class="u-pin">{t('acct.pin', { account: p.pin.account })}</p> : null}
+              {p.pin ? <p class="u-pin">{t(p.pin.away ? 'acct.pinAway' : 'acct.pin', { account: p.pin.account })}</p> : null}
               {p.accounts.map((a) => (
                 <div key={a.name} class={`u-acct u-${hue(a)}`}>
                   <div class="u-head"><span class="u-name">{a.active ? '* ' : ''}{a.name}</span>

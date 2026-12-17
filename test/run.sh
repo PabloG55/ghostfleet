@@ -34207,12 +34207,45 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   is "planner: a by-hand 'use' holds past two hours, and the earlier week wins once 'auto' hands it back" "backup backup backup main" \
      "$r $(ptick $((T + 2*H + 120)))"
   is "planner: ...and list says it is held, and how to hand it back" "yes" \
-     "$(grep -q "on 'backup' by hand — held there until it reaches the threshold or runs out (fleet-accounts auto work hands it back to the planner)" <<< "$out" && echo yes || echo "no: $out")"
+     "$(grep -q "on 'backup' by hand — held there: left only while it is spent, and gone back to once it has room (fleet-accounts auto work hands it back to the planner)" <<< "$out" && echo yes || echo "no: $out")"
   # A guard rather than a change (the code before also left an account at its limit): the
   # pin is a preference, so the account it holds still gives way when it runs out.
   CLK=$((T + 3*H)) px "$ROOT/bin/fleet-accounts" use work backup >/dev/null
   prec 99 $((T + 4*H)) 30 $((T + 100*H)) $((T + 3*H + 60))
   is "planner: ...but a pinned account at its limit is still left" "main" "$(ptick $((T + 3*H + 120)))"
+
+  # ── A STICKY PIN: left only while it is spent, said in the inbox, and gone back to ──
+  # The owner pins an account — often for a model the others lack — and the first time it ran
+  # out the pin was dropped (swapIn: "a by-hand choice ends when it is left"), so the planner
+  # never came back and spent whatever expired first, onto an account the work could not run
+  # on. A live fleet socket here so the notices land in its inbox, which is what is read.
+  # WATCHED GOING RED on staging's code: the pin read `none` once left, no inbox line named it,
+  # and the profile stayed on main after backup's window reset. The hysteresis row went red with
+  # lineFor() returning the bare threshold: backup at 93 in the window that tripped was "room".
+  TMUX_TMPDIR="$PC_TMUX" tmux -L "$PSOCK" new-session -d -s master -x 120 -y 30 'sleep 600'
+  PINBOX="$PW/fleet/$PSOCK.inbox"
+  fresh main backup
+  CLK=$T px "$ROOT/bin/fleet-accounts" use work backup >/dev/null
+  prec 99 $((T + H)) 30 $((T + 100*H)) $((T + 60))
+  r="$(ptick $((T + 120)))"
+  is "pin: a pinned account at its limit is left — and the pin is kept" "main backup" "$r $(pst '.pin.account // "none"')"
+  is "pin: ...and the fleet's inbox says it stays pinned and will be gone back to" "1" \
+     "$(grep -c "switched from backup to main (5h at 99%) — 'backup' stays pinned: back on it once it has room" "$PINBOX" 2>/dev/null || true)"
+  out="$(CLK=$((T + 300)) px "$ROOT/bin/fleet-accounts" list work)"
+  is "pin: ...and list says where it is pinned while it is away" "yes" \
+     "$(grep -q "pinned to 'backup' by hand, which is spent — on 'main' until it has room, then back" <<< "$out" && echo yes || echo "no: $out")"
+  # The session ended (its record gone) and backup's figure fell to 93 in the SAME window: under
+  # the line, but not the resume gap under it, so the pin is not gone back to yet.
+  rm -f "$PW/fleet/eeeeeeee-0000-4000-8000-000000000001.json"
+  pset '.accounts.backup.usage.five_hour.pct = 93'
+  is "pin: 93 in the window that tripped is still spent (the resume gap), so it stays on main" "main" "$(ptick $((T + 600)))"
+  is "pin: once backup's window resets, the profile goes back to it, and says so" "backup 1" \
+     "$(ptick $((T + H + 60))) $(grep -c "switched from main to backup (back on backup, pinned by hand: it has room again)" "$PINBOX" 2>/dev/null || true)"
+  # Ended by the owner, and only by the owner: excluding the pinned account un-chooses it.
+  CLK=$((T + H + 120)) px "$ROOT/bin/fleet-accounts" exclude work backup >/dev/null
+  is "pin: excluding the pinned account ends the pin" "none" "$(pst '.pin.account // "none"')"
+  CLK=$((T + H + 130)) px "$ROOT/bin/fleet-accounts" include work backup >/dev/null
+  TMUX_TMPDIR="$PC_TMUX" tmux -L "$PSOCK" kill-server 2>/dev/null
 
   # ── an organization that has turned Claude Code off is BLOCKED, not NEEDS-LOGIN ──
   fresh main backup
