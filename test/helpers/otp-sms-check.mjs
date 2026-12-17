@@ -362,8 +362,11 @@ const apps = await A.api('GET', '/api/connect/apps');
 const row = (apps.json?.sms || []).find(r => r.id === DOOR);
 is('Settings → Connected apps lists the door as a row of kind sms, apart from the apps\' tokens', [200, 'sms', '', false],
    [apps.status, row?.kind, row?.host_key, (apps.json?.tokens || []).some(t => t.id === DOOR)]);
-const second = await A.post('sms-token', {});
-const third = await A.post('sms-token', {});
+// Two more doors to revoke two other ways, each made the way the first was: a passkey is set up
+// here by now, so local trust alone is 428 and makes nothing (fleet-serve gateWindow, 'sms-token').
+const madeWithPasskey = async () => A.api('POST', '/api/ghosts/sms-token', {}, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-token')) });
+const second = await madeWithPasskey();
+const third = await madeWithPasskey();
 const fromB = (await B.api('GET', '/api/connect/apps')).json?.sms || [];
 const crossRow = fromB.find(r => r.id === third.json?.id);
 const crossRevoke = await B.api('POST', '/api/connect/apps/revoke', { id: third.json?.id, host: aKey });

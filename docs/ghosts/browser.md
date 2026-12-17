@@ -717,7 +717,7 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - **A route that adds a device is held, once, while Use this computer is off** (`enrolActs`): a
     command or a fetch whose text names `/api/desk-enrol`, `/api/auth/register`, `/api/phone-pair`,
     `/api/relay/pair` or `/api/relay/join`, in any case. The card says "Reach the page that adds a
-    passkey or a device to Ghostfleet", because "A passkey made there could turn on what only your
+    passkey or a device to ghostfleet", because "A passkey made there could turn on what only your
     passkey turns on", and offers Allow once or Don't only: no Always, and an Always written into the
     ghost's settings by hand does not cover it. A path built as it runs is a script, held as a call
     the guard cannot read. With the switch on, both run: the ghost is the account then, and what

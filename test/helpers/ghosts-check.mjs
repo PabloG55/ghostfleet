@@ -1998,7 +1998,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // on the owner's switches, so its Always is refused too (lib/ghost-guard.mjs enrolActs). Watched
       // red with 'enrol' out of the card's ONCE_ONLY (three answers) and out of onceOnly ([..., 200]).
       is('…and a route that makes a device: held with its own words beside the call\'s, Allow once or Don\'t',
-         ['held', ['Send a POST to box.example.test/api/desk-enrol', 'Reach the page that adds a passkey or a device to Ghostfleet'],
+         ['held', ['Send a POST to box.example.test/api/desk-enrol', 'Reach the page that adds a passkey or a device to ghostfleet'],
           ['Changes data · A new web address', 'A passkey made there could turn on what only your passkey turns on'], ['Allow once', 'Don\'t'], two], cards[4]);
       is('…and the server refuses an Always for each of the five, as asked of it by hand', [409, 409, 409, 409, 409], always);
     }
