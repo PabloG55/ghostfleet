@@ -38,7 +38,36 @@
     {
       "ts": 1787339400,
       "role": "assistant",
-      "text": "Suite green: 618 passed."
+      "text": "Suite green: 618 passed.",
+      "steps": {
+        "n": 6,
+        "list": [
+          {
+            "tool": "Read",
+            "arg": "src/http/backoff.ts"
+          },
+          {
+            "tool": "Grep",
+            "arg": "Retry-After"
+          },
+          {
+            "tool": "Edit",
+            "arg": "src/http/backoff.ts"
+          },
+          {
+            "tool": "Write",
+            "arg": "src/http/backoff.test.ts"
+          },
+          {
+            "tool": "Bash",
+            "arg": "pnpm vitest run src/http/backoff.test.ts"
+          },
+          {
+            "tool": "Bash",
+            "arg": "pnpm test --filter acme-api"
+          }
+        ]
+      }
     },
     {
       "ts": 1787339640,
@@ -53,7 +82,28 @@
     {
       "ts": 1787340120,
       "role": "assistant",
-      "text": "Draft PR #211 is up with both screenshots."
+      "text": "Draft PR #211 is up with both screenshots.",
+      "steps": {
+        "n": 4,
+        "list": [
+          {
+            "tool": "Edit",
+            "arg": "docs/retry-panel.md"
+          },
+          {
+            "tool": "Edit",
+            "arg": "openapi/examples/retry.yaml"
+          },
+          {
+            "tool": "Bash",
+            "arg": "git push -u origin feat/retry-panel"
+          },
+          {
+            "tool": "Bash",
+            "arg": "gh pr create --draft --title \"Retry panel: honour Retry-After\""
+          }
+        ]
+      }
     },
     {
       "ts": 1787340360,
@@ -113,7 +163,20 @@
     {
       "ts": 1787343000,
       "role": "assistant",
-      "text": "CI green. Marked ready for review."
+      "text": "CI green. Marked ready for review.",
+      "steps": {
+        "n": 2,
+        "list": [
+          {
+            "tool": "Bash",
+            "arg": "gh pr checks 211 --watch"
+          },
+          {
+            "tool": "Bash",
+            "arg": "gh pr ready 211"
+          }
+        ]
+      }
     },
     {
       "ts": 1787343240,
@@ -123,7 +186,33 @@
     {
       "ts": 1787343480,
       "role": "assistant",
-      "text": "All three cases covered. Running the full suite before I touch the migration."
+      "text": "All three cases covered. Running the full suite before I touch the migration.",
+      "steps": {
+        "n": 3,
+        "list": [
+          {
+            "tool": "Read",
+            "arg": "db/migrations/0012_backoff_column.sql"
+          },
+          {
+            "tool": "Task",
+            "arg": "Find every reader of the old backoff column"
+          },
+          {
+            "tool": "Bash",
+            "arg": "pnpm test --filter acme-api"
+          }
+        ],
+        "open": true
+      }
     }
-  ]
+  ],
+  "live": {
+    "open": true,
+    "n": 3,
+    "step": {
+      "tool": "Bash",
+      "arg": "pnpm test --filter acme-api"
+    }
+  }
 }

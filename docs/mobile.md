@@ -965,6 +965,20 @@ muted card. Before that, the compaction summary and every background-task notifi
 `role: "user"` and drew as the owner's own bubble. Results are still not in the payload: the
 pane is the place for output.
 
+*Later still:* the chat says what the agent is doing while it works, and what it did after.
+A **step** is one `tool_use`; a **turn** runs from the prompt to the reply Claude ends it with
+(`stop_reason` `end_turn`), and a background task's notice starts a new one. `fleet-read`
+counts each turn's steps before the page is cut and puts them on the last thing the agent
+said in it — `steps: { n, list: [{tool, arg}], open? }`, the list capped at its last 40 — and
+serves `live: { open, n, step }` beside the newest page: whether a turn is under way, how many
+calls it has made, and the one it is on. `arg` is the call as the pane heads it (a command's
+first line, a path relative to the session's folder, a subagent's description, a search's
+words), one line, at most 80 characters. The ship's row then says `Running a command · step 3`
+in one line whose height never changes, and an answer that did something carries `8 steps` in
+its header row, opening the list as a sheet. A ghost's chat words each step in plain language
+from the kind of tool alone (web/ui/steps.js): the only input that reaches it is a web search's
+words, a page's host and a connector's name, which is in the tool's name, never in its input.
+
 And "exactly as the computer version" has a precise answer, because at the desk `⏎` on a
 card **attaches to the tmux pane**: you get the Claude Code TUI — `⏺` bullets,
 `⎿ Bash(…)` tool headers, the spinner, the elapsed counter, the permission dialog. That is

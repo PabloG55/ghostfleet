@@ -3,7 +3,7 @@
  "session": "steady-heron",
  "agent": "claude",
  "status": "working",
- "total": 6,
+ "total": 7,
  "messages": [
   {
    "ts": 1787354400,
@@ -13,7 +13,28 @@
   {
    "ts": 1787354430,
    "role": "assistant",
-   "text": "Two things, both small.\n\n1. **The venue** wants the final head count for Saturday by noon. Last week you said 40, so I drafted a reply with that number for you to send.\n2. **The supplier invoice** is due Friday. It matches the quote, so it only needs your yes.\n\nQuiet Tern went through the support inbox overnight: two messages need an answer from you, and the rest were thank-yous."
+   "text": "Two things, both small.\n\n1. **The venue** wants the final head count for Saturday by noon. Last week you said 40, so I drafted a reply with that number for you to send.\n2. **The supplier invoice** is due Friday. It matches the quote, so it only needs your yes.\n\nQuiet Tern went through the support inbox overnight: two messages need an answer from you, and the rest were thank-yous.",
+   "steps": {
+    "n": 4,
+    "list": [
+     {
+      "tool": "Read",
+      "arg": "/home/owner/ghosts/amber-otter/notes.md"
+     },
+     {
+      "tool": "mcp__claude_ai_acme_docs__search",
+      "arg": "head count Saturday"
+     },
+     {
+      "tool": "WebFetch",
+      "arg": "https://www.example.com/events/saturday?ref=mail"
+     },
+     {
+      "tool": "Bash",
+      "arg": "fleet-ghost ask steady-heron --about invoice"
+     }
+    ]
+   }
   },
   {
    "ts": 1787354700,
@@ -23,7 +44,24 @@
   {
    "ts": 1787354760,
    "role": "assistant",
-   "text": "Done. **Amber Otter** (yellow) writes it every Friday at 16:00 from the notes you leave in its folder, and puts it in SUMMARY.md. I ran it once now so you can see the format."
+   "text": "Done. **Amber Otter** (yellow) writes it every Friday at 16:00 from the notes you leave in its folder, and puts it in SUMMARY.md. I ran it once now so you can see the format.",
+   "steps": {
+    "n": 3,
+    "list": [
+     {
+      "tool": "Bash",
+      "arg": "fleet-ghost new amber-otter --color yellow"
+     },
+     {
+      "tool": "Write",
+      "arg": "/home/owner/ghosts/amber-otter/ROLE.md"
+     },
+     {
+      "tool": "Agent",
+      "arg": "Draft the weekly summary routine"
+     }
+    ]
+   }
   },
   {
    "ts": 1787355300,
@@ -34,6 +72,19 @@
    "ts": 1787355320,
    "role": "assistant",
    "text": "I will check at 14:00 and only write to you if the invoice is still waiting on you."
+  },
+  {
+   "ts": 1787356800,
+   "role": "user",
+   "text": "Will it rain on Saturday? The venue is outdoors."
   }
- ]
+ ],
+ "live": {
+  "open": true,
+  "n": 3,
+  "step": {
+   "tool": "WebSearch",
+   "arg": "weather this Saturday"
+  }
+ }
 }

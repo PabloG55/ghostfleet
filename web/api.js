@@ -9,7 +9,9 @@
 //   GET  /api/projects                          -> { home, projects: [ … ] }
 //   GET  /api/grid?project=<name>[&sub=<session>] -> docs/mobile.md §4, verbatim (sub = that sub-lead's grid)
 //   GET  /api/session?project=&session=&limit=20[&before=<ts>]
-//                                               -> { session, total, messages: [ {ts,role,text} ], note? }
+//                                               -> { session, total, messages: [ {ts,role,text,steps?} ], live, note? }
+//                                                  (steps: { n, list: [{tool,arg}], open? } on a turn's last answer;
+//                                                   live: { open, n, step } — what the turn under way is on)
 //   GET  /api/pane?project=&session=[&scrollback=N]
 //                                               -> { session, rows?, cols?, at, pane: "<SGR text>" }
 //   GET  /api/checkouts?project=<name>          -> { roots, checkouts }
