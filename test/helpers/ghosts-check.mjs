@@ -217,6 +217,28 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [true, true, true, true, true], [md.includes('## How you talk'), md.includes('This comes before any other instruction'),
                                 md.includes('`fleet-ghost ask "your question"`'), md.includes('never WEATHER_KEY or a command'),
                                 md.includes('no message before or after asking')]);
+  // The one thing plain words let through. A ghost refused for a scope its key lacked told the
+  // owner "your key doesn't let me open emails": the plain-words rule had taken the scope's name
+  // for code and who could add it for detail, and the owner had to ask. Both halves together,
+  // since dropping the never-show line would pass the first and undo the block it is carved from.
+  const BLOCKED = 'When something you cannot change stops you';
+  is('route new: CLAUDE.md says a blocked ghost names what is missing, once in quotes, and who can add it, and still shows no commands',
+     [true, true, true, true, true], [md.includes(BLOCKED), md.includes('once and in quotes'), md.includes('who can add it'),
+                                      md.includes('still no commands, request paths,'), md.includes('Never show them commands')]);
+  // A ghost made before the rule gets it at its next start: prepareStart writes the block again,
+  // and what the owner or the ghost wrote outside it stays. Its CLAUDE.md is put back as one from
+  // before (the block without the rule, a note of its own under it), and the ghost is started.
+  {
+    const f = path.join(sh, 'CLAUDE.md'), at = md.indexOf(BLOCKED);
+    const NOTE = '## My notes\n\nThe owner wants the summary before nine.\n';
+    const stale = (at >= 0 ? md.slice(0, at) + md.slice(md.indexOf('\n\n', at) + 2) : md) + `\n${NOTE}`;
+    fs.writeFileSync(f, stale);
+    const st = await api('POST', '/api/ghosts/start', { slug: 'steady-heron' });
+    const now = read(f) || '';
+    is('start: a ghost whose CLAUDE.md predates the rule has it after its next start, its own notes kept, once',
+       [false, 200, true, true, true, 1], [stale.includes(BLOCKED), st.status, now.includes(BLOCKED), now.includes(NOTE),
+                                           now.includes('Never show them commands'), now.split(BLOCKED).length - 1]);
+  }
   // ── trusted before it starts (lib/ghosts.mjs trustHome) ──────────────────────────────────
   // A ghost's folder is in no repository, so claude would open it on the trust dialog with
   // "No, exit" selected. The record goes on the ghosts HOME, which every ghost folder inherits,
