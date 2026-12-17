@@ -4162,6 +4162,226 @@ else
 fi
 rm -rf "$WS"
 
+group "photos from an iPhone on Linux: the installer offers libheif's converter, and heif-dec is found"
+# A LINUX SERVER INSTALLED FROM NPM ANSWERED A DROPPED IPHONE PHOTO WITH 501: a stock Ubuntu has
+# none of the converters lib/attach.mjs looked for, and libheif 1.18 on renamed the one it ships
+# to heif-dec. The installer now offers the distribution's libheif through `fleet-attach heic`.
+# Every row runs on a PATH that holds nothing but stand-ins and the few tools the block calls: a
+# package manager and a sudo that write down what they were asked and install nothing, and a sudo
+# that refuses to run anything that is not one of them. What is pinned is which command a yes
+# runs, and when nobody is asked at all.
+#   THE LINUX ROWS RUN ON BOTH LEGS. uname is a stand-in, and the plan is told the platform and
+# the uid (CLAUDE_FLEET_HEIC_PLATFORM, CLAUDE_FLEET_HEIC_UID), so a Mac runner asks the Linux
+# questions too — a row that only meant something on one leg would pass on the other by testing
+# nothing.
+HX="$(mktemp -d)"
+mkdir -p "$HX/tools" "$HX/apt" "$HX/sudo" "$HX/os" "$HX/got" "$HX/blind" "$HX/old" "$HX/fleet"
+for r in bash sh env head cat cp mkdir chmod dirname basename readlink sleep node; do
+  src="$(command -v "$r" 2>/dev/null)" && ln -sf "$src" "$HX/tools/$r"
+done
+NODE="$(command -v node)"
+printf '#!/bin/sh\necho "${FAKE_UNAME:-Linux}"\n' > "$HX/os/uname"
+cat > "$HX/sudo/sudo" <<EOF
+#!/bin/sh
+echo "sudo \$*" >> "$HX/calls"
+case "\$(command -v "\$1")" in "$HX"/*) exec "\$@" ;; esac
+echo "sudo stand-in: refusing to run \$1, which is not one of this group's stand-ins" >&2; exit 97
+EOF
+# A heif-dec with libde265 behind it, as `--list-decoders` prints one (examples/heif_dec.cc).
+cat > "$HX/heif-dec.ok" <<EOF
+#!/bin/sh
+case "\$1" in
+  --list-decoders) printf 'HEIC decoders:\n- libde265 = libde265 HEVC decoder, version 1.0.15\nAVIF decoders:\n- dav1d = dav1d v1.4.1\n' ;;
+  *) echo "\$(basename "\$0") \$*" >> "$HX/conv"; cp "\$1" "\$2" ;;
+esac
+EOF
+# ...and one without: what Ubuntu's libheif-examples is with libheif-plugin-libde265 left out.
+printf '#!/bin/sh\n[ "$1" = --list-decoders ] && printf "HEIC decoders:\\nAVIF decoders:\\n- dav1d = dav1d v1.4.1\\n"\nexit 0\n' > "$HX/blind/heif-dec"
+cp "$HX/heif-dec.ok" "$HX/old/heif-convert"
+cat > "$HX/apt/apt-get" <<EOF
+#!/bin/sh
+echo "apt-get \$*" >> "$HX/calls"
+[ "\$1" = install ] || exit 0
+[ -z "\${FAKE_APT_FAIL:-}" ] || { echo "E: Unable to locate package libheif-examples"; exit 100; }
+echo "apt-get stand-in: installing nothing"
+cp "$HX/heif-dec.ok" "$HX/got/heif-dec"; chmod +x "$HX/got/heif-dec"
+EOF
+printf '#!/bin/sh\n[ "$1 $2" = "show libheif-plugin-libde265" ] && [ -z "${FAKE_NO_PLUGIN:-}" ]\n' > "$HX/apt/apt-cache"
+chmod +x "$HX"/os/* "$HX"/sudo/* "$HX"/apt/* "$HX"/blind/* "$HX"/old/* "$HX/heif-dec.ok"
+FULL="$HX/got:$HX/os:$HX/apt:$HX/sudo:$HX/tools"
+{ sed -n '/^vsay() {/p' "$ROOT/install.sh"
+  sed -n '/^ask_optional() {/,/^}/p' "$ROOT/install.sh"
+  sed -n '/^# PHOTOS FROM AN IPHONE, ON LINUX/,/^fi$/p' "$ROOT/install.sh"; } > "$HX/block.sh"
+is "the HEIC offer came out of install.sh"                 "yes" "$(grep -q 'fleet-attach" heic --install' "$HX/block.sh" && echo yes || echo no)"
+cat > "$HX/t.sh" <<EOF
+set -uo pipefail
+REPO="$ROOT"; ASSUME_YES="\${AY:-0}"; VERBOSE="\${VB:-0}"
+. "$HX/block.sh"
+echo END
+EOF
+HARGS=(CLAUDE_FLEET_HEIC_PLATFORM=linux CLAUDE_FLEET_HEIC_UID=1000)
+calls() { [ -e "$HX/calls" ] && tr '\n' '|' < "$HX/calls" | sed 's/|$//'; }
+reset_heic() { rm -f "$HX/calls" "$HX/conv" "$HX/got/heif-dec"; }
+# Captured, so nobody is watching: <PATH> [VAR=val…]
+hpipe() { local p="$1"; shift; reset_heic
+  env -i HOME="$HX" PATH="$p" "${HARGS[@]}" "$@" bash "$HX/t.sh" 2>&1; }
+
+out="$(hpipe "$FULL")"
+is "nobody watching: not asked, nothing run, nothing said"  "END|" "$out|$(calls)"
+out="$(hpipe "$FULL" VB=1)"
+is "...and --verbose names the later command"               "· photos from an iPhone (HEIC), optional: fleet-attach heic --install|END|" "$(tr '\n' '|' <<<"$out")$(calls)"
+out="$(hpipe "$FULL" AY=1)"
+is "...and --yes runs nothing either"                       "END|" "$out|$(calls)"
+out="$(hpipe "$FULL" FAKE_UNAME=Darwin CLAUDE_FLEET_HEIC_PLATFORM=darwin VB=1)"
+is "macOS is never asked, not even under --verbose"         "END|" "$out|$(calls)"
+
+if ! command -v tmux >/dev/null 2>&1; then
+  skip "the HEIC question in a terminal" "tmux not installed"
+else
+  # IN A REAL TERMINAL, because that is the only place it asks: a pane whose stdout is a tty.
+  # What the person saw is read off the pane, what ran off the stand-ins.
+  hpane() {   # <PATH> <space-separated VAR=val, or ''> [keys…]
+    local p="$1" extra="$2"; shift 2; reset_heic
+    tmux -L cfheic kill-server 2>/dev/null
+    tmux -L cfheic new-session -d -x 230 -y 30 \
+      "env -i HOME='$HX' TERM=xterm PATH='$p' ${HARGS[*]} $extra bash '$HX/t.sh'; sleep 30"
+    if [ "$#" -gt 0 ]; then
+      wait_for 15 "the HEIC question" "pane_has cfheic 'Y/n'" || { echo TIMEOUT; tmux -L cfheic kill-server 2>/dev/null; return; }
+      tmux -L cfheic send-keys "$@"
+    fi
+    wait_for 20 "the HEIC block to finish" "pane_has cfheic '^END'"
+    tmux -L cfheic capture-pane -p -J | sed '/^$/d'; tmux -L cfheic kill-server 2>/dev/null; }
+  APTLINE="apt-get install -y libheif-examples libheif-plugin-libde265"
+
+  scr="$(hpane "$FULL" '' Enter)"
+  is "Linux, apt, no converter: it asks, naming apt-get and the password, [Y/n]" "yes" \
+     "$(grep -qF "· Photos from an iPhone (HEIC) can be opened here: install libheif's converter with apt-get (sudo may ask for your password)? [Y/n]" <<<"$scr" && echo yes || echo no)"
+  is "...and Enter is a yes that runs exactly sudo apt-get install -y, with the HEVC decoder" \
+     "sudo $APTLINE|$APTLINE" "$(calls)"
+  is "...saying the command before it runs it"               "yes" \
+     "$(awk -v a="fleet-attach: sudo $APTLINE" '$0 == a { s = NR } /^apt-get stand-in/ { r = NR } END { print (s && r && s < r) ? "yes" : "no" }' <<<"$scr")"
+  is "...and checks that what it installed reads HEIC"       "yes" \
+     "$(grep -qF "✓ photos from an iPhone (HEIC) are read here now, with $HX/got/heif-dec" <<<"$scr" && echo yes || echo no)"
+
+  scr="$(hpane "$FULL" 'CLAUDE_FLEET_HEIC_UID=0' Enter)"
+  is "already root: asked without the password, and run without sudo" "yes|$APTLINE" \
+     "$(grep -qF "install libheif's converter with apt-get? [Y/n]" <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'AY=1' n Enter)"
+  is "--yes at a terminal: still asked, and its no is kept"  "yes|" \
+     "$(grep -qF 'Photos from an iPhone (HEIC) can be opened here' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" '' n Enter)"
+  is "a no: one line with the later command, nothing run"    "yes|" \
+     "$(grep -qxF '  Skipped. Photos from an iPhone later: fleet-attach heic --install' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'FAKE_APT_FAIL=1' Enter)"
+  is "a failed install: one ! line naming the retry, and the install goes on" "yes|yes" \
+     "$(grep -qxF '! the HEIC converter was not set up — photos from an iPhone will be refused; retry with: fleet-attach heic --install' <<<"$scr" && echo yes || echo no)|$(grep -qx END <<<"$scr" && echo yes || echo no)"
+  is "...having refreshed apt's lists once, said out loud, and tried again" "sudo $APTLINE|$APTLINE|sudo apt-get update|apt-get update|sudo $APTLINE|$APTLINE" "$(calls)"
+
+  cp "$HX/heif-dec.ok" "$HX/pre-heif-dec"; chmod +x "$HX/pre-heif-dec"
+  mkdir -p "$HX/pre"; cp "$HX/pre-heif-dec" "$HX/pre/heif-dec"
+  scr="$(hpane "$HX/pre:$FULL" '')"
+  is "a converter already here: not asked, nothing said, nothing run" "END|" "$(tr '\n' '|' <<<"$scr")$(calls)"
+
+  scr="$(hpane "$HX/blind:$FULL" '' n Enter)"
+  is "a heif-dec with no HEIC decoder does not count: it is asked" "yes" \
+     "$(grep -qF 'Photos from an iPhone (HEIC) can be opened here' <<<"$scr" && echo yes || echo no)"
+
+  scr="$(hpane "$HX/os:$HX/sudo:$HX/tools" '')"
+  is "no package manager: not asked, one line saying what to do instead" \
+     "· photos from an iPhone (HEIC) cannot be opened here yet: there is no package manager here this knows (apt-get, dnf, pacman) — install libheif's heif-dec, with an HEVC decoder, with this system's own|END|" \
+     "$(tr '\n' '|' <<<"$scr")$(calls)"
+
+  scr="$(hpane "$HX/os:$HX/apt:$HX/tools" '')"
+  is "no sudo and not root: not asked, the line names the command to run as root" "yes|no|" \
+     "$(grep -qF "installing it needs root and there is no sudo here — as root, run: $APTLINE" <<<"$scr" && echo yes || echo no)|$(grep -q 'Y/n' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'FAKE_UNAME=Darwin CLAUDE_FLEET_HEIC_PLATFORM=darwin')"
+  is "macOS at a terminal: not asked, nothing said"          "END|" "$(tr '\n' '|' <<<"$scr")$(calls)"
+fi
+
+# ── the converter, and what the plan says on each distribution ──
+cat > "$HX/conv.mjs" <<'EOF'
+import fs from 'node:fs';
+import path from 'node:path';
+const [root, hx] = process.argv.slice(2);
+const A = await import(root + '/lib/attach.mjs');
+const H = await import(root + '/lib/heic.mjs');
+const out = {};
+const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(64, 7)]);
+const where = { sock: 'cf-acme-api', session: 'master', fleetDir: path.join(hx, 'fleet') };
+const at = (dirs) => { process.env.PATH = dirs.map((d) => path.join(hx, d)).join(':') + ':' + path.join(hx, 'tools'); };
+
+at(['blind', 'apt', 'sudo']);
+out.blind = String(A.imageConverter());
+const no = A.storePhoto({ ...where, buf: heic });
+out.blind_501 = `${no.status} ${no.text}`;
+at(['sudo']);
+out.nomgr_501 = A.storePhoto({ ...where, buf: heic }).text;
+// The same process, after the install: the "no" above was not remembered.
+fs.mkdirSync(path.join(hx, 'later'), { recursive: true });
+fs.copyFileSync(path.join(hx, 'heif-dec.ok'), path.join(hx, 'later', 'heif-dec'));
+fs.chmodSync(path.join(hx, 'later', 'heif-dec'), 0o755);
+at(['later', 'blind']);
+const c = A.imageConverter();
+out.found = c ? `${path.relative(hx, c.bin)} ${c.kind}` : 'null';
+const st = A.storePhoto({ ...where, buf: heic });
+out.stored = `${st.ok} ${st.ok && path.extname(st.path)} ${st.converted}`;
+const argv = fs.readFileSync(path.join(hx, 'conv'), 'utf8').trim().split(' ');
+out.argv = `${argv[0]} ${argv.length} ${path.extname(argv[2] || '')}`;
+
+const old = H.heicStatus({ PATH: path.join(hx, 'old') });
+out.old = `${old.ok} ${path.basename(old.bin || '')}`;
+
+const plan = (dirs, o = {}) => {
+  const p = H.heicPlan({ platform: 'linux', uid: 1000, PATH: dirs.map((d) => path.join(hx, d)).join(':'), ...o });
+  return p.ok ? p.line : `NO: ${p.why}`;
+};
+for (const m of ['dnf', 'pacman', 'zypper']) {
+  fs.mkdirSync(path.join(hx, m), { recursive: true });
+  fs.writeFileSync(path.join(hx, m, m), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+}
+const repos = path.join(hx, 'yum.repos.d'), off = path.join(hx, 'yum.off');
+fs.mkdirSync(repos, { recursive: true }); fs.mkdirSync(off, { recursive: true });
+fs.writeFileSync(path.join(repos, 'rpmfusion-free.repo'), '[rpmfusion-free]\nname=RPM Fusion for Fedora - Free\nenabled=1\n[rpmfusion-free-debuginfo]\nenabled=0\n');
+fs.writeFileSync(path.join(off, 'rpmfusion-free.repo'), '[rpmfusion-free]\nname=RPM Fusion for Fedora - Free\nenabled=0\n');
+out.debian12 = plan(['apt', 'sudo'], { knows: () => false });
+out.fedora = plan(['dnf', 'sudo'], { yumRepoDirs: [path.join(hx, 'nowhere')] });
+out.fedora_off = plan(['dnf', 'sudo'], { yumRepoDirs: [off] });
+out.fedora_rpmfusion = plan(['dnf', 'sudo'], { yumRepoDirs: [repos] });
+out.arch = plan(['pacman', 'sudo']);
+out.arch_root = plan(['pacman'], { uid: 0 });
+out.suse = plan(['zypper', 'sudo']);
+for (const [k, v] of Object.entries(out)) console.log(`${k}\t${String(v).replace(/\n/g, '\\n')}`);
+EOF
+HO="$(env -i HOME="$HX" CLAUDE_FLEET_HEIC_PLATFORM=linux CLAUDE_FLEET_HEIC_UID=1000 "$NODE" "$HX/conv.mjs" "$ROOT" "$HX" 2>&1)"
+ho() { awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print }' <<< "$HO"; }
+is "imageConverter finds heif-dec, libheif's name for it since 1.18" "later/heif-dec heif" "$(ho found)"
+is "...and converts a HEIC with it: input then output, a .jpg" "true .jpg true|heif-dec 3 .jpg" "$(ho stored)|$(ho argv)"
+is "heif-convert alone, as Ubuntu 24.04 and Debian 12 ship it, still counts" "true heif-convert" "$(ho old)"
+is "a heif-dec that lists no HEIC decoder is not a converter" "null" "$(ho blind)"
+is "...so the HEIC is refused, 501, naming the command for this machine" \
+   "501 that is a HEIC, and this machine has no converter that reads one — install a converter with: fleet-attach heic --install, or send a JPEG" "$(ho blind_501)"
+is "...and where that command has no way through, what stands in the way instead of a list of tools" "yes|no" \
+   "$(grep -qF 'there is no package manager here this knows (apt-get, dnf, pacman)' <<<"$(ho nomgr_501)" && echo yes || echo no)|$(grep -q 'looked for' <<<"$(ho nomgr_501)" && echo yes || echo no)"
+is "Debian 12: no plugin package (libde265 is linked in), so the tool alone" "sudo apt-get install -y libheif-examples" "$(ho debian12)"
+is "Fedora without RPM Fusion: refused, because its libheif has no HEVC decoder" "yes" \
+   "$(grep -qF 'NO: this distribution'"'"'s libheif has no HEVC decoder' <<<"$(ho fedora)" && grep -qF 'enable RPM Fusion (rpmfusion.org), then: sudo dnf install -y libheif-tools libheif-freeworld' <<<"$(ho fedora)" && echo yes || echo no)"
+is "...and with it switched off, the same"                "yes" "$(grep -q '^NO: ' <<<"$(ho fedora_off)" && echo yes || echo no)"
+is "...with it on, dnf installs the tools and the decoder" "sudo dnf install -y libheif-tools libheif-freeworld" "$(ho fedora_rpmfusion)"
+is "Arch: libheif, which depends on libde265"             "sudo pacman -S --needed --noconfirm libheif|pacman -S --needed --noconfirm libheif" "$(ho arch)|$(ho arch_root)"
+is "openSUSE: refused, naming Packman"                    "yes" "$(grep -qF 'NO: openSUSE' <<<"$(ho suse)" && grep -qF 'heif-examples and libheif-HEIF' <<<"$(ho suse)" && echo yes || echo no)"
+
+# The command itself, as install.sh calls it.
+fa() { env -i HOME="$HX" PATH="$1" "${HARGS[@]}" "${@:2}" "$HX/tools/bash" "$ROOT/bin/fleet-attach" heic --can-install 2>&1; }
+out="$(fa "$HX/apt:$HX/sudo:$HX/tools")"; rc=$?
+is "--can-install: 0, printing the command --install would run" "0|sudo apt-get install -y libheif-examples libheif-plugin-libde265" "$rc|$out"
+out="$(fa "$HX/apt:$HX/sudo:$HX/tools" CLAUDE_FLEET_HEIC_PLATFORM=darwin)"; rc=$?
+is "...on macOS, 3 and one line"                          "3|1" "$rc|$(wc -l <<<"$out" | tr -d ' ')"
+rm -rf "$HX"
+
 group "a long voice note: heard to its end, a looping phrase cut and marked, one transcriber for every path"
 # A LONG NOTE CAME BACK AS ITS FIRST HALF AND ONE PHRASE REPEATED THIRTEEN TIMES, and nothing said
 # the rest was gone. Measured on synthetic notes, the cause was whisper.cpp's own decoder:
@@ -32349,7 +32569,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac

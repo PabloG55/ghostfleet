@@ -609,6 +609,45 @@ else
     *) echo "! $(head -1 <<<"$_kk")" ;;
   esac
 fi
+# PHOTOS FROM AN IPHONE, ON LINUX: libheif's converter, so the HEIC an iPhone sends from the
+# phone or Telegram becomes a JPEG an agent can read. Measured on a Linux server installed from
+# npm: a dropped iPhone photo came back `501` — a stock Ubuntu has none of the converters
+# lib/attach.mjs looks for, and the browser cannot convert it (Chrome does not decode HEIC).
+# macOS is never asked: sips ships with it. Already working is silent.
+#   Enter means YES, the whisper rule and not Kokoro's: without it a photo in the phone's own
+# default format is refused, so something is missing rather than plainer, and what it costs is
+# a few hundred KB from the distribution's own repositories. sudo asking for the password is a
+# second yes of its own.
+#   NOT implied by --yes, also like whisper: --yes is consent to what its help lists, and a
+# privileged install of something else is not in that list. Only a person at a terminal saying
+# yes to THIS question gets it.
+#   A QUESTION WHOSE ONLY ANSWER IS A FAILURE IS NOT ASKED. `heic --can-install` refuses with one
+# line — no package manager it knows, no sudo, a distribution whose own libheif has no HEVC
+# decoder — and that line is printed where the question would have been. When it can, it prints
+# the command `heic --install` will run, and the question names that command's package manager
+# and its sudo: lib/heic.mjs heicPlan is the one place that decides, and a second guess at it
+# here, from `command -v` and `id -u`, is a question that can name a different command from
+# the one a yes runs.
+if [ "$(uname -s)" = Linux ] && ! "$REPO/bin/fleet-attach" heic >/dev/null 2>&1; then
+  _hcan=0; _hwhy="$("$REPO/bin/fleet-attach" heic --can-install 2>&1)" || _hcan=$?
+  _hwhy="$(head -1 <<<"$_hwhy")"
+  if [ "$_hcan" != 0 ]; then
+    if [ -t 1 ]; then echo "· $_hwhy"; else vsay "· $_hwhy"; fi
+  elif [ -t 1 ] && ( exec 3<>/dev/tty ) 2>/dev/null; then
+    _hpw=""
+    case "$_hwhy" in "sudo "*) _hpw=" (sudo may ask for your password)"; _hwhy="${_hwhy#sudo }" ;; esac
+    _save_yes="$ASSUME_YES"; ASSUME_YES=0
+    rc=0; ask_optional "· Photos from an iPhone (HEIC) can be opened here: install libheif's converter with ${_hwhy%% *}$_hpw?" || rc=$?
+    ASSUME_YES="$_save_yes"
+    case $rc in
+      0) "$REPO/bin/fleet-attach" heic --install \
+           || echo "! the HEIC converter was not set up — photos from an iPhone will be refused; retry with: fleet-attach heic --install" ;;
+      *) echo "  Skipped. Photos from an iPhone later: fleet-attach heic --install" ;;
+    esac
+  else
+    vsay "· photos from an iPhone (HEIC), optional: fleet-attach heic --install"
+  fi
+fi
 if [ "${#UNASKED[@]}" -gt 0 ]; then
   _u="$(printf '%s, ' "${UNASKED[@]}")"
   # "NOBODY TO ASK" IS THIS SCRIPT'S OWN VOCABULARY. It means "stdout is not a terminal, so
@@ -723,7 +762,7 @@ CF_BINS=(ghostfleet claude-here cf-sync fleet-schedule fleet-send fleet-list fle
          fleet-rename fleet-agent fleet-stack fleet-slot fleet-serve fleet-hibernate fleet-meter.mjs fleet-review
          fleet-digest fleet-jarvis fleet-experimental fleet-accounts fleet-update fleet-mod fleet-ledger fleet-web fleet-know fleet-know-event fleet-find fleet-ghost
          fleet-telegram fleet-voice fleet-transcribe fleet-model fleet-ports fleet-handoff fleet-mcp fleet-secret fleet-connect fleet-hold
-         agent-here opencode-here codex-here agy-here cursor-here)
+         fleet-attach agent-here opencode-here codex-here agy-here cursor-here)
 linked=()
 for b in "${CF_BINS[@]}"; do
   if [ -e "$FLEET_HOME/bin/$b" ]; then ln -sf "$FLEET_HOME/bin/$b" "$BIN_DIR/$b"; linked+=("$b")
