@@ -4015,6 +4015,64 @@ out="$(fj "$WS/tc:$WS/nodebin" FAKE_HEAD="$PIN_COMMIT" FAKE_HELP_RC=1)"; rc=$?
 is "a built whisper-cli that cannot start here is not installed" "1|no" "$rc|$(installed)"
 is "...and says so"                                         "yes" "$(grep -q 'does not run on this machine' <<<"$out" && echo yes || echo no)"
 is "...leaving no source tree and no .part behind"          ""    "$(leftovers)"
+
+# ── asked BEFORE the question, not after the yes ──
+# install.sh offered voice with Enter meaning yes, and on a machine with no Homebrew and no
+# cmake the yes ended in the refusal above. `voice --can-install` is what it asks first.
+fc() {   # <PATH> — fleet-jarvis voice --can-install under a fresh fake HOME
+  rm -rf "$WS/i"; : > "$WS/calls"
+  env HOME="$WS/i" PATH="$1" CLAUDE_FLEET_WHISPER_BIN="$WBIN" CLAUDE_FLEET_OS_RELEASE="$WS/os-release" \
+      node "$ROOT/bin/fleet-jarvis.mjs" voice --can-install 2>&1; }
+out="$(fc "$WS/nodebin")"; rc=$?
+is "no toolchain, no Homebrew: --can-install says no, with the build's code 3" "3" "$rc"
+is "...on one line, naming the tools, the line to run, and the retry" "1|yes|yes|yes" \
+   "$(wc -l <<<"$out" | tr -d ' ')|$(grep -q 'needs git, cmake, a C++ compiler, make or ninja' <<<"$out" && echo yes || echo no)|$(grep -qF "$WLINE" <<<"$out" && echo yes || echo no)|$(grep -q 'then: fleet-jarvis voice --install$' <<<"$out" && echo yes || echo no)"
+is "...having run nothing"                                   "0" "$(wc -l < "$WS/calls" | tr -d ' ')"
+is "with the toolchain, --can-install says yes, silently"    "0|" "$(o="$(fc "$WS/tc:$WS/nodebin")"; echo "$?|$o")"
+mkdir -p "$WS/brew"; printf '#!/bin/sh\necho "brew $*" >> "%s/calls"\n' "$WS" > "$WS/brew/brew"; chmod +x "$WS/brew/brew"
+is "...and with Homebrew and no toolchain"                   "0|" "$(o="$(fc "$WS/brew:$WS/nodebin")"; echo "$?|$o")"
+is "...without running brew to find out"                     "0" "$(wc -l < "$WS/calls" | tr -d ' ')"
+is "...and with a whisper-cli already here, only the model to fetch" "0|" \
+   "$(o="$(env HOME="$WS/i2" PATH="$WS/nodebin" CLAUDE_FLEET_WHISPER_BIN="$WS/argv-whisper" node "$ROOT/bin/fleet-jarvis.mjs" voice --can-install 2>&1)"; echo "$?|$o")"
+
+# The installer's half, lifted out of install.sh and run in a pane, because the question is
+# only asked on a terminal. A stand-in fleet-jarvis says voice is not set up, and whether it
+# could be; a stand-in ask_optional writes down that it was asked.
+if command -v tmux >/dev/null 2>&1; then
+  mkdir -p "$WS/vr/bin"
+  sed -n "/^# THE MAC'S EARS/,/^# THE MAC'S SPEAKING VOICE/p" "$ROOT/install.sh" > "$WS/vr/block.sh"
+  cat > "$WS/vr/bin/fleet-jarvis" <<'EOT'
+#!/bin/sh
+case "$*" in
+  voice) exit 1 ;;
+  "voice --can-install") [ -n "$CANNOT" ] || exit 0; echo "voice from the phone needs cmake to build whisper.cpp here"; exit 3 ;;
+  *) echo "RAN $*" ;;
+esac
+EOT
+  chmod +x "$WS/vr/bin/fleet-jarvis"
+  cat > "$WS/vr/t.sh" <<EOT
+set -euo pipefail
+REPO="$WS/vr"; ASSUME_YES=0; VERBOSE=0
+vsay() { [ "\${VERBOSE:-0}" = 1 ] && printf '%s\n' "\$*"; return 0; }
+ask_optional() { echo "ASKED: \$1"; return 0; }
+. "$WS/vr/block.sh"
+echo END
+EOT
+  vpane() {   # <CANNOT value> — what the pane showed
+    tmux -L cfvoiceask kill-server 2>/dev/null
+    tmux -L cfvoiceask new-session -d -x 220 -y 20 "env CANNOT='$1' bash '$WS/vr/t.sh'; sleep 30" 2>/dev/null
+    local o=""; for _ in $(seq 40); do o="$(tmux -L cfvoiceask capture-pane -p 2>/dev/null)"; grep -q '^END' <<<"$o" && break; sleep 0.25; done
+    tmux -L cfvoiceask kill-server 2>/dev/null
+    printf '%s\n' "$o"; }
+  out="$(vpane 1)"
+  is "install, at a terminal, where voice cannot be built: no question" "no" "$(grep -q '^ASKED' <<<"$out" && echo yes || echo no)"
+  is "...and the one line in its place"                        "yes" "$(grep -q '^· voice from the phone needs cmake' <<<"$out" && echo yes || echo no)"
+  is "...and nothing was installed"                            "no"  "$(grep -q '^RAN' <<<"$out" && echo yes || echo no)"
+  out="$(vpane '')"
+  is "where it can be built, the question is still asked"      "yes" "$(grep -q '^ASKED: · The phone can talk to your sessions' <<<"$out" && echo yes || echo no)"
+else
+  skip "the installer's voice question" "tmux not available"
+fi
 rm -rf "$WS"
 
 group "a long voice note: heard to its end, a looping phrase cut and marked, one transcriber for every path"

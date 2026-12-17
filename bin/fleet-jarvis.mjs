@@ -393,8 +393,23 @@ export const speakLine = (k) => k.ready ? `Kokoro, installed (${k.dir})`
   : k.state === 'off' ? k.why : `BROKEN — ${k.why}`;
 // The VAD model is part of hearing well, not of hearing at all, so it rides on the ready line.
 const vadLine = (v) => v.vad ? `, skipping silence with ${v.vad}` : ' — no VAD model, so a long note is heard without skipping its silences (fleet-jarvis voice --install fetches it)';
+const brewBin = () => spawnSync('/bin/sh', ['-c', 'command -v brew'], { encoding: 'utf8' }).stdout.trim();
+// CAN `voice --install` SUCCEED HERE, asked before anybody is asked to say yes to it.
+// install.sh offered the ~550 MB with Enter meaning yes, and on a machine with no Homebrew
+// and no cmake (a stock Linux image) the yes ended in "this machine has no such tool": a
+// question whose only answer was a failure. Exit 3, the build's own code for a missing
+// toolchain, with the one line that says what to install; silent 0 when the install has a
+// way through (a whisper-cli already here, Homebrew, or the toolchain to build it).
+function canInstall() {
+  if (J.whisperBin() || brewBin()) return;
+  const miss = W.missing();
+  if (!miss.length) return;
+  console.log(W.noToolsLine(miss));
+  process.exitCode = 3;
+}
 async function voice() {
   if (has('--kokoro')) return kokoro();
+  if (has('--can-install')) return canInstall();
   let v = J.voiceStatus();
   if (!has('--install')) {
     console.log(v.ready ? `voice ready — ${v.bin} with ${v.model}${vadLine(v)}` : `${v.why}\n  ${v.how}`);
@@ -408,7 +423,7 @@ async function voice() {
   // from a pinned tag (lib/whisper-setup.mjs), and a missing toolchain is a stop with code 3
   // that names the one sudo line to run, because that line is the owner's to run, not ours.
   if (!J.whisperBin()) {
-    const brew = spawnSync('/bin/sh', ['-c', 'command -v brew'], { encoding: 'utf8' }).stdout.trim();
+    const brew = brewBin();
     if (brew) {
       console.log('fleet-jarvis: brew install whisper-cpp');
       if (spawnSync(brew, ['install', 'whisper-cpp'], { stdio: 'inherit' }).status !== 0) die('brew install whisper-cpp failed');
