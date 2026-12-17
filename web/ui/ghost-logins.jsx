@@ -902,7 +902,7 @@ export function SmsSetup({ onClose }) {
       setMade({ id: r.id, url: r.url || read?.url || '' });
       toast(t('ghosts.sms.madeDone'), 'good');
       load();
-    } catch (x) { toast(said(x), 'bad'); }
+    } catch (x) { if (!pks.take(x, make)) toast(said(x), 'bad'); }    // no passkey here yet: the sheet that makes one
     finally { setMaking(false); }
   };
   const mac = async (on) => {

@@ -299,7 +299,9 @@ const codeOf = (r) => (r.json && 'code' in r.json ? r.json.code : 'missing');
 const takeAsB = (body) => P.peerRequest(bToA, { method: 'POST', pathq: '/api/sign-in-codes/take', body, onBehalf: 'sign-in-codes', timeout: 15000 });
 
 // ── the door ─────────────────────────────────────────────────────────────────────────────────
-const made = await A.post('sms-token', {});
+// A passkey is set up here (the phone's, above), so this computer's own app makes a key only with one
+// touched for it now (fleet-serve gateWindow, 'sms-token'); passkey-gate-check.mjs has the refusals.
+const made = await A.api('POST', '/api/ghosts/sms-token', {}, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-token')) });
 const TOKEN = made.json?.token || '', DOOR = made.json?.id || '';
 is('sms-token makes a door: a gfsms_ token shown once, its id, and the origin the phone reaches this machine at',
    [200, true, true, A.origin], [made.status, /^gfsms_[A-Za-z0-9_-]{43}$/.test(TOKEN), /^sm_[0-9a-f]{16}$/.test(DOOR), made.json?.url]);

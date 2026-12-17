@@ -1821,13 +1821,15 @@ async function connectFetch(path, { method = 'GET', body, assertion = null } = {
   // switch the machine and the command that allows it), so a screen can answer it with a sheet.
   if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status,
     ...(j && typeof j.needs === 'string' ? { needs: j.needs } : {}), ...(j && typeof j.cmd === 'string' ? { cmd: j.cmd } : {}),
-    ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
+    ...(j && typeof j.why === 'string' ? { why: j.why } : {}), ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
   return j;
 }
 // The page's first question takes no session: is this app, with this redirect, registered.
 export const connectCheck = (search) => connectFetch(`/api/connect/check${search}`);
 export const connectAuthorize = (search) => connectFetch(`/api/connect/authorize${search}`);
-export const connectGrant = (body) => connectFetch('/api/connect/authorize', { method: 'POST', body });
+// Allow, with the passkey touched for it when this computer's own page asks on local trust once one
+// is set up (fleet-serve gateWindow, 'connect-app'); a session's Allow sends none.
+export const connectGrant = (body, assertion = null) => connectFetch('/api/connect/authorize', { method: 'POST', body, assertion });
 // As fixtures, fleet-serve's answer: this machine's apps, and with a paired machine (gf.fixture.paired)
 // that one's tokens after them, each saying whether its sign-in switch can be turned on from here
 // (gf.fixture.pairAgents), or the machine listed as not answering. A switch flipped here stays flipped.

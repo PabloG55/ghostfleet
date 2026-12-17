@@ -4254,6 +4254,19 @@ async function connectVia(req, res, url, ip, key, pathname) {
 }
 
 // The owner's and the pairing's routes, behind the gate (a passkey session, or a signature).
+// What the picker says about Allow, so the page can be ready before the tap that needs it.
+// `passkey`: Allow takes a passkey touched for it (POST /api/connect/authorize, on local trust once one
+// is set up). `enrol`: and this listener can verify none of the passkeys there are, because they all
+// belong to another address (a phone's), so this computer has to make its own first, which only its
+// owner's terminal can do once a passkey exists (gateWindow): the command that does, to say in words.
+function connectPasskey(req, scope) {
+  if (!req.localTrust) return {};
+  const cfg = loadConfig();
+  if (!passkeyEnrolled(cfg)) return {};
+  const here = (cfg.clients || []).some(x => !x.revoked && (x.creds || []).some(y => rpOfRow(cfg, y) === scope.rp_id));
+  return { passkey: 'connect-app', ...(here ? {} : { enrol: `fleet-serve enroll ${nextDeskId(cfg)}` }) };
+}
+
 async function connectRoutes(req, res, p, url, body, ip, c) {
   const pair = !!req.client?.pair;
   const PEER_ONLY = ['/api/connect/registry', '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop', '/api/connect/signin-switch'];
@@ -4343,7 +4356,7 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (m.problem) return send(res, 400, { ok: false, text: m.problem });
     const all = m.hosts.flatMap(h => (h.reg.sessions || []).map(s => ({ host: h.key, host_label: h.label, sock: s.sock, session: s.session, project: s.project, lead: s.lead, state: s.state, color: s.color })));
     const leads = url.searchParams.get('all') === '1';
-    return send(res, 200, { ok: true, client: { id: m.id, name: m.name },
+    return send(res, 200, { ok: true, client: { id: m.id, name: m.name }, ...connectPasskey(req, c),
       hosts: m.hosts.map(h => ({ key: h.key, label: h.label, name: regClient(h, m.id, m.redirect).name, consent: regClient(h, m.id, m.redirect).consent })),
       sessions: leads ? all : all.filter(s => !s.lead), leads_hidden: leads ? 0 : all.filter(s => s.lead).length,
       offline: m.all.filter(h => h.offline).map(h => h.label) });
@@ -4357,10 +4370,22 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (!h) return send(res, 400, { ok: false, text: `'${m.id}' is not registered on that host with this redirect` });
     const s = (h.reg.sessions || []).find(x => x.sock === b.agent?.sock && x.session === b.agent?.session);
     if (!s) return send(res, 400, { ok: false, text: 'that session is not one an app can be connected to' });
+    // ON LOCAL TRUST THIS IS ONE OF THE FIVE (gateWindow): the code goes to the caller, is bound to
+    // the caller's own code_challenge, and redeems for a bearer that works off this machine until it
+    // is revoked and can reach a lead. So local trust alone answers only on an empty install; after
+    // that it takes a passkey touched now, with user verification, for 'connect-app', and no code is
+    // issued until it has. A session is a passkey sign-in already (the page's step 2) and is left
+    // as it was: an X-Fleet-Assertion here would change the phone's flow, which this is not about.
+    let confirmed = 'passkey';
+    if (req.localTrust) {
+      const g = gateWindow(req, res, loadConfig(), ip, 'connect-app', 'connect_authorize', 'connecting an app', '', '');
+      if (!g) return;
+      confirmed = g.confirmed;
+    }
     const code = connect.issueCode({ client: m.id, redirect: m.redirect, challenge: q.get('code_challenge'),
       agent: { host: h.key, sock: s.sock, session: s.session, profile: s.profile || '', project: s.project, color: s.color } });
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_authorize', project: h.key ? P.joinAddr(s.project, h.key) : s.project, subject: `${m.id}:${s.session}`,
-                  confirmed: req.localTrust ? 'local' : 'passkey', result: 'ran', output: `'${m.id}' may talk to ${s.session}${h.key ? ` on ${h.label}` : ''}` });
+                  confirmed, result: 'ran', output: `'${m.id}' may talk to ${s.session}${h.key ? ` on ${h.label}` : ''}` });
     return send(res, 200, { ok: true, redirect: connect.redirectWith(m.redirect, { code, state: q.get('state') }) });
   }
   if (p === '/api/connect/apps' && req.method === 'GET') {
@@ -4472,6 +4497,43 @@ function freshPasskey(req, c, want) {
   if (r.error) return { error: r.error };
   if (!req.localTrust && r.client.id !== req.client?.id) return { error: 'that assertion belongs to another enrolled client' };
   return assertionPurpose(r, want) || { client: r.client.id, purpose: purposeOf(want), uv: r.uv };
+}
+
+// ── ONE GATE FOR EVERY WINDOW THAT MAKES SOMETHING LASTING ────────────────
+// ALL SIX: Connect a phone's code, the relay's QR, joining a relay, this computer's own passkey
+// (api(), windowGate), a connected app's code (connectRoutes) and a key for the door texts come in
+// by (ghostRoutes, sms-token): the last two are bearers that work off this machine until revoked. LOCAL TRUST OPENS ONE ALONE ONLY WHILE NO PASSKEY IS
+// ENROLLED HERE (passkeyEnrolled). Local trust is any process of the owner's account that reaches
+// the loopback; with it alone, once a passkey existed, such a process could mint a passkey of its
+// own and then touch it for every switch local trust never stands in for (lib/ghosts.mjs
+// PASSKEY_ON), or keep an app's bearer that talks to any session, a lead included. The first
+// passkey has to come from somewhere, and a person at their own computer with none is who makes
+// it: that is the one bootstrap left open, and a window it opens is marked `first`, so register
+// refuses it if a passkey appears before it is used (enrolRefusal). After that, local trust takes
+// a passkey touched for THIS purpose, as a session does, from any device enrolled here (the
+// loopback has no client of its own to match it to). Which of the doors a process tries does not
+// matter: each makes something that outlives the request.
+//   ONE FUNCTION, NOT A COPY PER CALLER: api(), connectRoutes() and ghostRoutes() call this, so the six
+// refuse in the same shapes (428 enrolled / fresh / uv, 400 purpose) and audit the same way.
+// Returns { first, confirmed, client } to go on, or null once it has answered. `cmd` is the
+// terminal's way to the same thing, which a refused local app says in words (web/ui/phonepair.jsx):
+// the owner at their own terminal is who the rule leaves this to. `terminal` is what the 428's
+// text names; '' when there is no terminal way (an app's consent is the page's alone).
+function gateWindow(req, res, c, ip, purpose, verb, needs, cmd = '', terminal = cmd || 'fleet-serve enroll') {
+  const refuse = (status, why, text) => {
+    auditAppend({ ts: now(), client: req.client.id, ip, verb, subject: '-', result: 'refused', output: text });
+    send(res, status, { ok: false, needs: 'passkey', why, text, ...(why === 'enrolled' && cmd ? { cmd } : {}) });
+    return null;
+  };
+  if (req.localTrust && !passkeyEnrolled(c)) return { first: true, confirmed: 'local' };
+  const a = req.localTrust ? freshPasskey(req, c, purpose) : headerAssertion(req, c, purpose);
+  if (a?.why === 'purpose') return refuse(400, 'purpose', a.error);
+  if (!a) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', req.localTrust
+    ? `a passkey is already set up for this computer, so ${needs} here takes one of them, touched for it now${terminal ? ` — or the terminal: ${terminal}` : ''}`
+    : `${needs} needs a fresh passkey assertion in X-Fleet-Assertion`);
+  if (a.error) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', a.error);
+  if (!a.uv) return refuse(428, 'uv', 'the passkey did not verify who is holding it (user verification)');
+  return { first: false, confirmed: `passkey:${a.purpose}`, client: a.client || req.client.id };
 }
 
 // GET /api/connect/check: what the page asks first, before any sign-in. The same match GET
@@ -4756,38 +4818,8 @@ async function api(req, res, url, ip) {
     return send(res, 200, { ok: true });
   }
 
-  // ── ONE GATE FOR EVERY WINDOW THAT MAKES A LASTING DEVICE ─────────────────
-  // ALL FOUR (Connect a phone's code, the relay's QR, joining a relay, and this
-  // computer's own passkey below), defined before the first of them. LOCAL TRUST OPENS ONE ALONE
-  // ONLY WHILE NO PASSKEY IS ENROLLED HERE (passkeyEnrolled). Local trust is any process of the
-  // owner's account that reaches the loopback; with it alone, once a passkey existed, such a process
-  // could mint a passkey of its own and then touch it for every switch local trust never stands in
-  // for (lib/ghosts.mjs PASSKEY_ON) — the switches would then ask nothing of anyone. The first
-  // passkey has to come from somewhere, and a person at their own computer with none is who makes
-  // it: that is the one bootstrap left open, and a window it opens is marked `first`, so register
-  // refuses it if a passkey appears before it is used (enrolRefusal). After that, local trust takes
-  // a passkey touched for THIS purpose, as a session does, from any device enrolled here (the
-  // loopback has no client of its own to match it to). Which of the four doors a process tries
-  // does not matter: they all make a device that outlives the request.
-  // Returns { first, confirmed } to go on, or null once it has answered. `cmd` is the terminal's
-  // way to the same thing, which a refused local app says in words (web/ui/phonepair.jsx): the owner
-  // at their own terminal is who the rule leaves this to.
-  const windowGate = (purpose, verb, needs, cmd = '') => {
-    const refuse = (status, why, text) => {
-      auditAppend({ ts: now(), client: req.client.id, ip, verb, subject: '-', result: 'refused', output: text });
-      send(res, status, { ok: false, needs: 'passkey', why, text, ...(why === 'enrolled' && cmd ? { cmd } : {}) });
-      return null;
-    };
-    if (req.localTrust && !passkeyEnrolled(c)) return { first: true, confirmed: 'local' };
-    const a = req.localTrust ? freshPasskey(req, c, purpose) : headerAssertion(req, c, purpose);
-    if (a?.why === 'purpose') return refuse(400, 'purpose', a.error);
-    if (!a) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', req.localTrust
-      ? `a passkey is already set up for this computer, so ${needs} here takes one of them, touched for it now — or the terminal: ${cmd || 'fleet-serve enroll'}`
-      : `${needs} needs a fresh passkey assertion in X-Fleet-Assertion`);
-    if (a.error) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', a.error);
-    if (!a.uv) return refuse(428, 'uv', 'the passkey did not verify who is holding it (user verification)');
-    return { first: false, confirmed: `passkey:${a.purpose}`, client: a.client || req.client.id };
-  };
+  // ── ONE GATE FOR EVERY WINDOW THAT MAKES SOMETHING LASTING: gateWindow, above connectCheck. ──
+  const windowGate = (purpose, verb, needs, cmd = '') => gateWindow(req, res, c, ip, purpose, verb, needs, cmd);
 
   // ── "Connect a phone": a code for one more device, from inside the app ─────
   // The answer to a POST carries a live enrolment code, which makes a LASTING device. So it is
@@ -4841,7 +4873,7 @@ async function api(req, res, url, ip) {
   if (p === '/api/desk-enrol') {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
     if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot add a passkey to this one' });
-    const g = windowGate('desk-enrol', 'enroll_open', 'setting up a passkey for this computer');
+    const g = windowGate('desk-enrol', 'enroll_open', 'setting up a passkey for this computer', `fleet-serve enroll ${nextDeskId(c)}`);
     if (!g) return;
     // NEVER IN A PHONE'S PLACE. One window at a time, and opening one replaces what was open: a
     // desk sheet opened while a phone is being connected would take that phone's code away
@@ -5845,7 +5877,7 @@ const GHOST_SETTING = {
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
-function ghostDeps(req, c, ip, caller) {
+function ghostDeps(req, c, ip, caller, gated = null) {
   const pair = req.client.pair;
   return {
     auto: automations, client: req.client, caller, serialize,
@@ -5876,6 +5908,8 @@ function ghostDeps(req, c, ip, caller) {
       // other passkey-gated routes' rows; local trust is what this request also had, not what let it.
       ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf }
         : typeof row.confirmed === 'string' && row.confirmed.startsWith('passkey:') ? { confirmed: row.confirmed }
+        // What the shared gate let it through with (gateWindow, sms-token below): its own word.
+        : gated ? { confirmed: gated }
         : req.localTrust ? { confirmed: 'local' } : {}),
       result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
   };
@@ -5886,9 +5920,21 @@ async function ghostRoutes(p, req, res, body, c, ip) {
   if (req.method === 'POST' && body && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
   const by = req.localTrust && body && body.by && typeof body.by === 'object' ? body.by : null;
   const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
+  // A KEY FOR THE DOOR TEXTS COME IN BY (lib/otp-sms.mjs sms-token) IS ONE OF THE LASTING THINGS
+  // (gateWindow): a bearer that works off this machine until it is revoked, and posts a text into a
+  // sign-in. So on local trust it is made alone only on an empty install, and after the first passkey
+  // with one touched for 'sms-token' now, whose word its row writes. A ghost that names itself (`by`)
+  // is left to the verb's own refusal (ownerOnly), which says it is a ghost's to ask for, not a
+  // passkey's. A session's request is left as it was: its sign-in was a passkey.
+  let gated = null;
+  if (req.method === 'POST' && p === '/api/ghosts/sms-token' && req.localTrust && !caller) {
+    const g = gateWindow(req, res, c, ip, 'sms-token', 'ghost_sms_token', 'making a key for texts', '', '');
+    if (!g) return;
+    gated = g.first ? null : g.confirmed;
+  }
   // Asked of every paired machine at the moment this one reads its own, not after.
   const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut('/api/ghosts', req, GHOST_FAN_TIMEOUT) : null;
-  const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller) });
+  const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller, gated) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   if (fan && r.status === 200) return send(res, 200, mergeGhosts(r.json, await fan));
   return send(res, r.status, r.json);

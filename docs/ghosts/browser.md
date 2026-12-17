@@ -904,8 +904,12 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
 - **Where a passkey comes from, and who hears of a new one.** A switch that takes a passkey is only
   as strong as the way a passkey is made, and four routes open a window that makes something
   lasting: `/api/desk-enrol` (this computer's own app), `/api/phone-pair` (Connect a phone),
-  `/api/relay/pair` (the relay's QR) and `/api/relay/join` (this machine's place on a relay). All
-  four go through one gate in fleet-serve (`windowGate`):
+  `/api/relay/pair` (the relay's QR) and `/api/relay/join` (this machine's place on a relay). Two
+  more make a bearer that works off this machine until it is revoked: a connected app's code
+  (`/api/connect/authorize`, its consent's Allow) and a key for the door texts come in by
+  (`/api/ghosts/sms-token`), which also posts a text into a sign-in. All six go through one gate in
+  fleet-serve (`gateWindow`); a phone's session still makes the last two as before, since its
+  sign-in was a passkey:
   - **Local trust opens one alone only while no passkey is set up here.** On an install with none, a
     person at their own computer makes the first: this computer's app opens a sheet, **Set up a
     passkey**, and only a browser that cannot make a passkey says to use another browser or the
@@ -922,11 +926,10 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     the terminal is open, Set up a passkey answers 409 and says a phone is being connected, to finish
     or cancel that first. The phone's code, its window and its wait are left as they were.
   - **Every passkey is touched for one thing.** Each route that takes one names its purpose
-    (`desk-enrol`, `phone-pair`, `relay-pair`, `relay-join`, `<verb> ghost` for the owner's
-    switches, `enrolment notice`, …). An assertion touched for another is refused with a 400 that
-    says so and asks again, and the audit row writes the route's purpose, never the one the
-    assertion carried (the field is not signed: the challenge is fetched before the tap, so the
-    route's word is what decides).
+    (`desk-enrol`, `phone-pair`, `relay-pair`, `relay-join`, `connect-app`, `sms-token`, `<verb>
+    ghost` for the owner's switches, `enrolment notice`, …). An assertion touched for another is
+    refused with a 400 that says so and asks again, and the audit row writes the route's purpose,
+    never the one the assertion carried.
   - **A new passkey is told to every other device.** When one is added and another device already
     has one, each of those devices shows it the next time it opens, until someone answers: what kind
     of device, its name, when, and how it was added (this computer's app, a code from Connect a
@@ -941,6 +944,12 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     no other device to tell. A ghost's own use of that door is held by the guard (`enrolActs`, in §5's
     What this cannot promise) and refused by the commands' names, and while Use this computer is on
     it is the account.
+  - **The purpose is not signed.** `verifyAssertion` reads it from the request body, and neither the
+    signature nor the stored challenge covers it. A challenge is used once, so all a holder of an
+    assertion can still do is spend that one touch on another route by naming that route's
+    purpose; each route compares its own word, and the audit writes the route's word, not the
+    body's. The challenge cannot carry it today because WebKit needs the challenge fetched before
+    the tap (`prepareFresh`), when the page does not yet know which button will be pressed.
 - **SMS codes** is a panel of Settings, right after the keys, in full mode and in Simple mode alike.
   Codes by text are set up there once, for every ghost's sign-ins: a key for the iPhone's
   automation (shown once, in a sheet of its own over the setup), the keys made so far with Revoke,
@@ -976,7 +985,9 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   - `signin-save {slug, signin, values?}` (the owner's; `values` go straight into the store)
   - `signin-remove {slug, id}`
   - `signin-forget {slug, id}` (the owner's: the sign-in forgets its login page)
-  - `sms-token` / `sms-token-revoke`
+  - `sms-token` (the owner's: on this computer's own local trust, alone on an empty install and
+    after the first passkey with one touched for `sms-token`; a phone's session as before) /
+    `sms-token-revoke`
   - `sources` / `source-save`
 
 ## 9. What the screens call

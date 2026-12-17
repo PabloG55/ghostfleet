@@ -575,7 +575,7 @@ export function prepareFresh() {
   fprepping = (async () => {
     try {
       const c = await challenge();
-      fprep = { challenge: c.challenge, rpId: c.rpId, exp: Date.now() + c.ttl * 1000 };
+      fprep = { challenge: c.challenge, rpId: c.rpId, exp: Date.now() + c.ttl * 1000, allow: c.allow || [] };
       return true;
     } finally { fprepping = null; }
   })();
@@ -584,15 +584,20 @@ export function prepareFresh() {
 // Returns a promise of the assertion — or rejects with name 'NotReady' WITHOUT touching the
 // sensor when no challenge is ready, so the caller can say "tap again" instead of spending
 // the tap on a sheet WebKit will refuse to show.
-export function freshNow(purpose) {
+//   `anyKey`, as open() takes it: a browser that holds no credential id of its own (the page an app
+// opens, web/connect.js) is offered every credential the challenge names, so the browser's own sheet
+// can reach a passkey on another device (a phone, by a code to scan). Its own key when it has one.
+export function freshNow(purpose, { anyKey = false } = {}) {
   if (inFrame()) return api.bridgeAssert(purpose);           // posted inside the tap, as open() is
   if (!available()) return Promise.reject(new Error(unavailableReason()));
-  if (!registered()) return Promise.reject(new Error('no passkey on this device yet'));
+  if (!registered() && !anyKey) return Promise.reject(new Error('no passkey on this device yet'));
   if (!freshReady()) {
     prepareFresh().catch(() => {});
     return Promise.reject(Object.assign(new Error('getting the passkey ready — tap again in a moment'), { name: 'NotReady' }));
   }
   const p = fprep;
+  const ids = registered() ? [localStorage.getItem(credKey())] : p.allow || [];
+  if (!ids.length) return Promise.reject(new Error('no passkey is enrolled on this server yet'));
   fprep = null;                       // one tap, one challenge, whatever happens next
   let got;
   ceremonies++;
@@ -600,7 +605,7 @@ export function freshNow(purpose) {
     got = navigator.credentials.get({
       publicKey: {
         challenge: p.challenge, rpId: p.rpId, timeout: 60_000, userVerification: 'required',
-        allowCredentials: [{ type: 'public-key', id: b64u.dec(localStorage.getItem(credKey())) }],
+        allowCredentials: ids.map(id => ({ type: 'public-key', id: b64u.dec(id) })),
       },
     });
   } catch (e) { ceremonies--; return Promise.reject(e); }

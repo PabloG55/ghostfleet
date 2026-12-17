@@ -175,7 +175,10 @@ try {
       const now = d.querySelector('.passkey-now');
       return { body: [...d.querySelectorAll('.modal-body > p')].map(p => p.textContent.trim()), said: now ? now.textContent.trim() : null,
                state: now?.dataset.state ?? null, buttons: [...d.querySelectorAll('footer button')].map(x => [x.textContent.trim(), x.disabled]),
-               height: Math.round(d.getBoundingClientRect().height) };
+               height: Math.round(d.getBoundingClientRect().height),
+               // From the last sentence to the buttons: the column's gap and the footer's padding.
+               blank: d.querySelector('.modal-body > p:last-of-type') && d.querySelector('footer')
+                 ? Math.round(d.querySelector('footer').getBoundingClientRect().top - d.querySelector('.modal-body > p:last-of-type').getBoundingClientRect().bottom) : null };
     }, title);
     const sheet = () => dialog(word('passkeySetup.title'));
     const press = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l)?.click(), label);
@@ -309,10 +312,23 @@ try {
       await b.evaluate((l) => [...document.querySelectorAll('.panel button')].find(x => x.textContent.trim() === l).click(), label);
       return until(async () => (await pairSheet())?.said, 10000);
     };
+    // Joining a relay is refused `enrolled` in the race its words are for: the sheet was raised while
+    // no passkey was set up here, and one was set up before Join was pressed. (In the enrolled state
+    // itself the sheet offers no other way in, since each takes the same passkey.) The race is
+    // staged by setting the passkeys aside in the config while the sheet opens, and putting them back.
     const toJoin = async () => {
       const anywhere = word('pair.anywhere');
-      if (!await until(async () => (await pairSheet())?.links?.includes(anywhere), 8000)) return false;
-      await b.evaluate((l) => [...document.querySelectorAll('.modal .link-btn')].find(x => x.textContent.trim() === l).click(), anywhere);
+      const kept = conf();
+      fs.writeFileSync(CONFIG, JSON.stringify({ ...kept, clients: [] }));
+      const label = word('pair.title');
+      if (!await goTo('/settings', (l) => [...document.querySelectorAll('.panel button')].some(x => x.textContent.trim() === l), label)) return false;
+      await pause(300);
+      await b.evaluate((l) => [...document.querySelectorAll('.panel button')].find(x => x.textContent.trim() === l).click(), label);
+      const way = () => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] button')].find(x => x.textContent.trim() === l) || null, anywhere);
+      const offered = await until(async () => !!(await way()), 8000);
+      fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), clients: kept.clients, enroll: kept.enroll ?? null }));
+      if (!offered) return false;
+      await b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] button')].find(x => x.textContent.trim() === l).click(), anywhere);
       if (!await until(async () => (await pairSheet())?.join, 8000)) return false;
       await b.evaluate((code) => {
         const f = document.querySelector('.pair-join textarea');
@@ -324,6 +340,20 @@ try {
       return until(async () => (await pairSheet())?.err, 10000);
     };
     const closeTop = () => b.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] header .x')].pop()?.click());
+    // A key for texts, from Settings → SMS codes, in a browser with no passkey of its own once one is
+    // set up: the server's 428 (fleet-serve gateWindow, 'sms-token') opens the setup sheet, which
+    // cannot open a desk window either and says where the key is made instead.
+    const doors = async () => ((await local('POST', '/api/ghosts/sms', {})).json?.tokens || []).length;
+    const deskCredOf = () => (conf().clients || []).find(x => x.id === 'desk')?.creds?.[0]?.id;
+    const toKey = async () => {
+      const smsTitle = word('ghosts.sms.title');
+      if (!await goTo('/settings/sms', (tt) => !!document.querySelector(`.modal[role=dialog][aria-label="${tt}"] .ghost-sms-make`), smsTitle)) return false;
+      await pause(300);
+      await b.evaluate(() => document.querySelector('.ghost-sms-make').click());
+      return stateIs('elsewhere');
+    };
+    // The setup sheet is over SMS codes, whose own footer may say Close too: the top one is pressed.
+    const pressTop = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].filter(x => x.textContent.trim() === l).pop()?.click(), label);
     // The terminal's command is behind "Do it on this computer instead", never in the sentence: a
     // sheet of its own, drawn inside the one it was opened from.
     const behind = async (scope) => {
@@ -339,17 +369,43 @@ try {
     is('Connect a phone, in a browser with no passkey of its own once one is set up: it says to connect it from that device, no command in it, no QR, no window; the terminal\'s command is behind a button',
        [word('pair.enrolled'), null, false, windowBefore, ['desk'], true],
        [c0?.said, c0?.cmd, c0?.qr, conf().enroll || null, clientIds(), /^fleet-serve enroll phone/.test(c0cmd || '')]);
+    is('...and it offers no other way in under that sentence: the relay\'s QR and joining one take the same passkey', [], c0?.links);
+    await closeTop();
     await closeTop();
     const joined = await toJoin();
     const j0 = await pairSheet();
     const j0cmd = await behind('.pair-join');
-    is('...and joining a relay from it says the same in words, its command behind the same button; this computer joins nothing',
-       [true, word('pair.join.err.enrolled'), null, 'fleet-serve relay join <join-code>', false],
-       [!!joined, j0?.err, j0?.cmd, j0cmd, !!json(path.join(CFG, 'relay.json'))]);
+    is('...and joining a relay, from a sheet raised before a passkey was set up here, says the same in words, its command behind the same button; this computer joins nothing',
+       [true, word('pair.join.err.enrolled'), null, 'fleet-serve relay join <join-code>', false, []],
+       [!!joined, j0?.err, j0?.cmd, j0cmd, !!json(path.join(CFG, 'relay.json')), j0?.links]);
     await closeTop();
     await closeTop();
+    const doors0 = await doors(), opensK = ranOpens();
+    const keyed = await toKey();
+    const k0 = await sheet();
+    is('a key for texts, in a browser with no passkey of its own once one is set up: the setup sheet says to make it from that device, in the key\'s words; no key, no window',
+       [true, [word('passkeySetup.key.elsewhere')], [[word('common.close'), false]], doors0, opensK],
+       [!!keyed, k0?.body, k0?.buttons, await doors(), ranOpens()]);
+    // Elsewhere says it all in its sentence, so the line under it keeps no room above Close.
+    const tight = (x) => (!x ? 'no sheet' : x.blank != null && x.blank <= 20 ? 'at most 20px' : `${x.blank}px`);
+    is('...and nothing stands between that sentence and Close, here or in a switch\'s: no blank room for a line it will not say',
+       ['at most 20px', 'at most 20px'], [tight(e0), tight(k0)]);
+    await pressTop(word('common.close'));
     setMode('ghosts');
     await restore(ownKeys);
+    // With its own passkey back, this browser makes the key itself: touched for 'sms-token' inside
+    // the tap, the key shown once in its sheet, and the row says which passkey let it.
+    {
+      const smsTitle = word('ghosts.sms.title');
+      const doorsB = await doors(), signsB = (await held(deskCredOf()))?.signCount ?? -1;
+      await goTo('/settings/sms', (tt) => !!document.querySelector(`.modal[role=dialog][aria-label="${tt}"] .ghost-sms-make`), smsTitle);
+      await pause(300);
+      await b.evaluate(() => document.querySelector('.ghost-sms-make').click());
+      const shown = await until(() => b.evaluate(() => !!document.querySelector('.ghost-sms-token')), 10000);
+      const krow = audit().filter(r => r.verb === 'ghost_sms_token').pop() || {};
+      is('...and a browser with its own passkey makes the key itself: touched for sms-token in the tap, the key shown, audited passkey:sms-token',
+         [true, doorsB + 1, 'passkey:sms-token', true], [!!shown, await doors(), krow.confirmed ?? null, ((await held(deskCredOf()))?.signCount ?? -1) > signsB]);
+    }
 
     // ── A NEW PASSKEY, TOLD TO THIS COMPUTER (fleet-serve enrolNotice, web/ui/enrol-notice.jsx) ──
     const noticeSheet = () => b.evaluate((tt) => {
@@ -360,6 +416,9 @@ try {
       const box = (x) => x.getBoundingClientRect();
       return { facts: [...d.querySelectorAll('.notice-facts dd')].map(x => x.textContent.trim()), state: now?.dataset.state ?? null, said: now?.textContent.trim() ?? null,
                buttons: bs.map(x => [x.textContent.trim(), x.disabled]),
+               // The space from the last fact to the answers: the column's gap and the footer's padding.
+               blank: d.querySelector('.notice-facts') && d.querySelector('footer')
+                 ? Math.round(box(d.querySelector('footer')).top - box(d.querySelector('.notice-facts')).bottom) : null,
                same: bs.length === 2 && bs[0].className === bs[1].className
                  && Math.abs(box(bs[0]).width - box(bs[1]).width) <= 1 && Math.abs(box(bs[0]).height - box(bs[1]).height) <= 1 };
     }, word('notice.title'));
@@ -376,6 +435,10 @@ try {
     is('a passkey added at the terminal is told to this computer when it opens: the device, when, how, and two answers of equal weight',
        [[`phone-2 · ${word('notice.kind.phone')}`, true, word('notice.how.terminal')], [[word('notice.mine'), false], [word('notice.remove'), false]], true],
        [[n0?.facts?.[0], !!n0?.facts?.[1], n0?.facts?.[2]], n0?.buttons, n0?.same]);
+    // Before any answer the line under the facts says nothing, so it keeps no room: the column's
+    // 14px gap and the footer's 6px are all that is between the How row and the answers.
+    is('...and before any answer nothing stands between the facts and the answers: no blank room for a sentence not yet said',
+       'at most 20px', n0?.blank != null && n0.blank <= 20 ? 'at most 20px' : `${n0?.blank}px`);
     const noticeSigns = (await held(deskCred()))?.signCount ?? -1;
     await pressIn(word('notice.mine'));
     await until(async () => (await noticeSheet())?.state === 'mine', 10000);
@@ -413,11 +476,14 @@ try {
         await press(word('common.close'));
         await connect(); await three('connect-enrolled');
         await behind('.modal[role=dialog]'); await three('connect-enrolled-how');
-        await closeTop();
+        await closeTop(); await closeTop();
         await toJoin(); await three('join-enrolled');
         await behind('.pair-join'); await three('join-enrolled-how');
         await closeTop();
         await closeTop();
+        if (!await toKey()) throw new Error('the key for texts never said elsewhere');
+        await three('sms-elsewhere');
+        await pressTop(word('common.close'));
         setMode('ghosts');
         await restore(ownKeys);
       }
@@ -503,9 +569,9 @@ try {
       }
       lang = 'en';
     }
-    if (SHOTS) is('every state was shot at 390 and 360, in English and in Spanish, and the new ones at 1280 too', [24, 54],
+    if (SHOTS) is('every state was shot at 390 and 360, in English and in Spanish, and the new ones at 1280 too', [24, 60],
       [fs.readdirSync(SHOTS).filter(f => /^(ready|waiting|cancelled|failed|done|unsupported)-(390|360)-(en|es)\.png$/.test(f)).length,
-       fs.readdirSync(SHOTS).filter(f => /^(notice|notice-long|notice-computer|elsewhere|connect-enrolled|connect-enrolled-how|join-enrolled|join-enrolled-how|phone-open)-(390|360|1280)-(en|es)\.png$/.test(f)).length]);
+       fs.readdirSync(SHOTS).filter(f => /^(notice|notice-long|notice-computer|elsewhere|connect-enrolled|connect-enrolled-how|join-enrolled|join-enrolled-how|sms-elsewhere|phone-open)-(390|360|1280)-(en|es)\.png$/.test(f)).length]);
   }
 
   // ── AWAY FROM LOCAL TRUST: a session token alone is not enough ──────────────────────────

@@ -918,6 +918,9 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .passkey-said > p { grid-area: 1 / 1; margin: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; max-width: 60ch; }
 .passkey-said .px-ico { flex: none; margin-top: .15em; }
 .passkey-room { visibility: hidden; }
+/* Nothing to say (a notice not yet answered, a passkey sheet that ends elsewhere): the live line stays
+   mounted, out of the flow, so it takes no room and no gap. */
+.passkey-said.quiet { position: absolute; }
 .passkey-now[data-state="getting"] .px-ico, .passkey-now[data-state="waiting"] .px-ico { color: var(--cyan); }
 .passkey-now[data-state="done"] .px-ico { color: var(--green); }
 .passkey-now.err .px-ico { color: var(--red); }
@@ -932,6 +935,7 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .notice-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .notice-name { font-weight: 600; }
 .enrol-notice footer.notice-answers > .btn { flex: 1 1 0; justify-content: center; }
+
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }

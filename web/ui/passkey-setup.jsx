@@ -31,6 +31,11 @@ import { useFleet } from './adapter.jsx';
 
 // Each switch's own name, as its row says it.
 const WHAT = { computer: 'ghosts.computer', screen: 'ghosts.screen', browser: 'ghosts.browser', 'sms-mac': 'ghosts.sms.macSwitch' };
+// A key for texts is made, not turned on (fleet-serve gateWindow, 'sms-token'): its own sentences
+// where a switch's say "turn on {what}", and its own last button.
+const KEY = { body: 'passkeySetup.key.body', elsewhere: 'passkeySetup.key.elsewhere', unsupported: 'passkeySetup.key.unsupported',
+  done: 'passkeySetup.key.done', turnOn: 'passkeySetup.key.again' };
+const word = (verb, k, dflt) => (verb === 'sms-token' && KEY[k] ? KEY[k] : dflt);
 // What the line under the words says in each state, and its mark. `ready` says nothing.
 const SAID = { getting: 'passkeySetup.getting', waiting: 'passkeySetup.waiting', cancelled: 'passkeySetup.cancelled',
   failed: 'passkeySetup.failed', unsupported: 'passkeySetup.unsupported', done: 'passkeySetup.done', phoneOpen: 'passkeySetup.phoneOpen' };
@@ -99,17 +104,21 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
   // makes the passkey.
   const go = () => { if (armed) make(); else if (!arming && st !== 'waiting') { setSt('getting'); arm(); } };
   const what = t(WHAT[verb] || 'ghosts.computer');
-  const said = (k) => (k ? t(SAID[k], { what }) : '');
+  const said = (k) => (k ? t(word(verb, k, SAID[k]), { what }) : '');
   const bad = st === 'failed' || st === 'unsupported' || st === 'phoneOpen';
   const end = st === 'done' || st === 'unsupported' || st === 'elsewhere';
   const nothing = st === 'unsupported' || st === 'elsewhere';     // nothing to make here: Close leads
   const busy = st === 'getting' || st === 'waiting' || arming;
+  // Elsewhere is a dead end that says it all in the sentence above: the line under it says nothing
+  // more, so it keeps no room (the room for its longest sentence was a blank above Close), and it
+  // stays mounted, out of the flow, for a screen reader.
+  const quiet = st === 'elsewhere';
   return (
     <Modal title={t('passkeySetup.title')} onClose={onClose} sheet>
       <div class="modal-body passkey-setup">
-        <p>{t(st === 'elsewhere' ? 'passkeySetup.elsewhere' : 'passkeySetup.body', { what })}</p>
-        <div class="passkey-said">
-          {Object.keys(SAID).map(k => <p key={k} class="passkey-room" aria-hidden="true"><Icon name="check" /><span>{said(k)}</span></p>)}
+        <p>{t(st === 'elsewhere' ? word(verb, 'elsewhere', 'passkeySetup.elsewhere') : word(verb, 'body', 'passkeySetup.body'), { what })}</p>
+        <div class={`passkey-said${quiet ? ' quiet' : ''}`}>
+          {quiet ? null : Object.keys(SAID).map(k => <p key={k} class="passkey-room" aria-hidden="true"><Icon name="check" /><span>{said(k)}</span></p>)}
           <p class={`passkey-now${bad ? ' err' : ''}`} data-state={st} role={bad ? 'alert' : 'status'}>
             {MARK[st] ? <Icon name={MARK[st]} /> : null}<span>{said(SAID[st] ? st : '')}</span>
           </p>
@@ -118,7 +127,7 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
           {/* Nothing to make here: Close is all there is, so it is the primary. */}
           <Btn kind={nothing ? 'primary' : ''} onClick={onClose}>{t(end ? 'common.close' : 'common.cancel')}</Btn>
           {nothing ? null
-            : st === 'done' ? <Btn kind="primary" onClick={onTurnOn}>{t('passkeySetup.turnOn')}</Btn>
+            : st === 'done' ? <Btn kind="primary" onClick={onTurnOn}>{t(word(verb, 'turnOn', 'passkeySetup.turnOn'))}</Btn>
             : <Btn kind="primary" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={go}>
                 {t(st === 'failed' || st === 'phoneOpen' ? 'passkeySetup.retry' : 'passkeySetup.make')}</Btn>}
         </footer>

@@ -39430,7 +39430,10 @@ if command -v node >/dev/null 2>&1; then
   # about what a query reaches (names, accents, the hidden leads), what clearing gives back, that
   # nothing moves, and that Enter picks without authorizing. Watched red against staging's web/:
   # 25 of 43. The second-Enter row is green there for lack of a sheet to open, so it was watched
-  # red on a copy that left the focus on Allow: one grant, from a key pressed twice.
+  # red on a copy that left the focus on Allow: one grant, from a key pressed twice. The consent at
+  # localhost asks for this browser's passkey once one is set up (fleet-serve gateWindow,
+  # 'connect-app'), in a browser with a virtual authenticator: 9 of its 11 rows are red against the
+  # web/ before it; the 2 left are the empty install, which asks for none either way.
   CPS="$(mktemp -d "$TEST_RUNS.$$.picker.XXXXXX")"
   node "$ROOT/test/helpers/connect-picker-check.mjs" > "$CPS/rows" 2> "$CPS/err"
   is "connect picker: harness completed" "0" "$?"
@@ -40576,17 +40579,22 @@ group "Ghosts: a person at their own computer with no passkey makes one in a she
 # refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
 # on, and the devices list shows the desk; a browser that has one never sees the sheet. Once a
 # passkey is set up, a browser with none of its own is told where the switch, a phone and a relay
-# are set up instead (fleet-serve windowGate); a new passkey is put to this computer as a notice it
-# answers with its own passkey, "That was me" or "Remove it" (enrolNotice, web/ui/enrol-notice.jsx);
-# and a desk window is never opened in a phone's place (the 409). Watched red, one break at a time:
-# the route's own refusal of a paired machine (with the pairing's allowlist opened too), the passkey
-# gate on the window, register taking any code, the switch never going bare, and a browser with a
-# passkey going bare.
+# are set up instead (fleet-serve windowGate), with no link to another way in under it, since each
+# takes the same passkey, and so is a key for texts (gateWindow, 'sms-token'), in its own words,
+# with no blank room above Close, while a browser with its own passkey makes the key with it; a new
+# passkey is put to this computer as a notice it answers with its own passkey, "That was me" or
+# "Remove it" (enrolNotice, web/ui/enrol-notice.jsx), with no blank room between its facts and its
+# answers before it has said anything; and a desk window is never opened in a phone's place (the
+# 409). Watched red, one break at a time: the route's own refusal of a paired machine (with the
+# pairing's allowlist opened too), the passkey gate on the window, register taking any code, the
+# switch never going bare, and a browser with a passkey going bare. The two link rows, the two
+# key-for-texts rows and the two blank rooms are red against the revision before them (89px of
+# blank above Close there, 69px above the notice's answers).
 GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
 node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
 is "desk enrolment helper exits cleanly" "0" "$?"
-# 24 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
-gde_rows=24; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+# 29 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=29; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
 is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
@@ -40600,15 +40608,19 @@ group "Ghosts: local trust opens a window only while no passkey is set up, and e
 # and the localhost listener beside it. Local trust alone opens the four windows only on an empty
 # install, a desk window never takes a phone's or the terminal's place, a first window is refused at
 # register once a passkey appeared, and after the first passkey each window and every passkey route
-# takes one touched for its own purpose. A new passkey is told to every other device, never to
+# takes one touched for its own purpose. A connected app's consent and a key for texts are the same
+# gate's: alone on an empty install, then a passkey touched for 'connect-app' or 'sms-token', while a
+# phone's session is left as it was. A new passkey is told to every other device, never to
 # itself, and answered only with a passkey; a ghost's session is refused the terminal's verbs while a
 # person's is not, and the guard refuses them by name and holds the routes once. With the server,
-# guard and card from the revision before it (PGC_SOURCE), 23 of the 30 rows are red; the 7 left are
-# the controls and the residual, which hold both ways.
+# guard and card from the revision before the window rows (PGC_SOURCE), 23 of those 30 rows are red;
+# the 7 left are the controls and the residual, which hold both ways. Of the 15 rows for the consent
+# and the key, 10 are red against the revision before them; the 5 left are the empty install, the
+# phone's session and a ghost asking, which that revision already answered the same way.
 GPG="$(mktemp -d "$TEST_RUNS.$$.passkey-gate.XXXXXX")"
 node "$ROOT/test/helpers/passkey-gate-check.mjs" > "$GPG/rows" 2> "$GPG/err"
 is "passkey gate helper exits cleanly" "0" "$?"
-is "passkey gate helper emits every row" "30" "$(wc -l < "$GPG/rows" | tr -d ' ')"
+is "passkey gate helper emits every row" "45" "$(wc -l < "$GPG/rows" | tr -d ' ')"
 is "passkey gate helper ran with no errors" "" "$(cat "$GPG/err")"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"

@@ -19,7 +19,11 @@
 //
 // A SHEET at a phone's width and a centred dialog at a desk (Modal `sheet`), like the desk's
 // passkey sheet. Every sentence the line under the facts can say is laid in one cell, unseen, so
-// the sheet keeps its height from one state to the next.
+// the sheet keeps its height from one state to the next, but only once it has said something.
+// Before the first answer it says nothing, and the room for its longest sentence (four lines at a
+// phone's width) was a blank between the facts and the answers; the line is still there for a
+// screen reader to hear, just out of the flow (`quiet`), and the tap that makes it speak is what
+// brings the room in.
 import { useState, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { Btn, Modal } from './ui.jsx';
@@ -80,6 +84,7 @@ export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
   const said = (k) => (k ? t(SAID[k], { name: n.name }) : '');
   const kind = t(KIND[n.kind] || 'notice.kind.device');
   const bad = BAD.has(st);
+  const quiet = !st;
   return (
     <Modal title={t('notice.title')} onClose={onClose} sheet>
       <div class="modal-body enrol-notice">
@@ -89,8 +94,8 @@ export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
           <div><dt>{t('notice.when')}</dt><dd>{when(n.at)}</dd></div>
           <div><dt>{t('notice.how')}</dt><dd>{t(HOW[n.how] || 'notice.how.terminal')}</dd></div>
         </dl>
-        <div class="passkey-said">
-          {Object.keys(SAID).map((k) => <p key={k} class="passkey-room" aria-hidden="true"><Icon name="check" /><span>{said(k)}</span></p>)}
+        <div class={`passkey-said${quiet ? ' quiet' : ''}`}>
+          {quiet ? null : Object.keys(SAID).map((k) => <p key={k} class="passkey-room" aria-hidden="true"><Icon name="check" /><span>{said(k)}</span></p>)}
           <p class={`passkey-now${bad ? ' err' : ''}`} data-state={st} role={bad ? 'alert' : 'status'}>
             {MARK[st] ? <Icon name={MARK[st]} /> : null}<span>{said(st)}</span>
           </p>
