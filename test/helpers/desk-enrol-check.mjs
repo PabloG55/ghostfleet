@@ -27,6 +27,7 @@ import { request, Authenticator } from './serve-client.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import { signedHeaders } from '../../lib/peers.mjs';
 import { launch } from '../../lib/browser.mjs';
+import { joinCode } from '../../lib/relay/join-code.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -40,6 +41,7 @@ const pause = (ms) => new Promise(r => setTimeout(r, ms));
 const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const until = async (fn, ms = 8000) => { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch {} if (v) return v; if (Date.now() > end) return false; await pause(100); } };
 const SHOTS = process.env.DESK_ENROL_SHOTS || '';
+const JOIN = joinCode({ url: 'https://relay.example.net', invite: 'a'.repeat(32), client: 'https://app.example.net' });
 
 const HOME = path.join(tmp, 'home'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'ghosts');
 const AUDIT = path.join(tmp, 'audit.jsonl'), SLOG = path.join(tmp, 'server.log'), CONFIG = path.join(tmp, 'serve.json');
@@ -210,13 +212,14 @@ try {
        [s1?.said, (await until(async () => ((await sheet())?.buttons?.[1]?.[1] === false) && (await sheet()).buttons)) || s1?.buttons, clientIds(), (await creds()).length, s1?.height]);
     await b.call('WebAuthn.setUserVerified', { authenticatorId: auth, isUserVerified: true });
 
-    // Failed: the window the sheet holds is replaced, as another code opened at the terminal does,
-    // so the server refuses what the prompt made.
-    cli('enroll', 'other');
+    // Failed: the window the sheet holds runs out, so the server refuses what the prompt made. (Not
+    // replaced by a code from the terminal: the sheet's next window would then be refused in that
+    // code's place, which is a state of its own, below.)
+    fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), enroll: { ...conf().enroll, exp: Math.floor(Date.now() / 1000) - 1 } }));
     await press(word('passkeySetup.make'));
     await stateIs('failed');
     const s2 = await sheet();
-    is('a passkey the server refused (its window replaced): the sheet stays, says it failed, offers Try again; nothing new is enrolled',
+    is('a passkey the server refused (its window ran out): the sheet stays, says it failed, offers Try again; nothing new is enrolled',
        [word('passkeySetup.failed'), word('passkeySetup.retry'), [], s0?.height],
        [s2?.said, s2?.buttons?.[1]?.[0], clientIds(), s2?.height]);
 
@@ -253,12 +256,221 @@ try {
     is('a browser that already has its passkey: no setup sheet, no new window, the switch asks it and is on',
        [false, true, opens, ['desk']], [sawSheet, computerOn(), audit().filter(r => r.verb === 'enroll_open').length, clientIds()]);
 
+    // ── ONCE A PASSKEY IS SET UP, local trust alone opens no window (fleet-serve windowGate) ───
+    // This browser forgets its own passkey, as another browser on this computer has none: the desk's
+    // passkey sheet, Connect a phone and joining a relay each say where it can be done instead.
+    {
+    const LONG = 'Work phone from the upstairs office, kept for the night shifts';
+    const keys = () => b.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('gf.cred')).map(k => [k, localStorage.getItem(k)])));
+    const forget = () => b.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('gf.cred')) localStorage.removeItem(k); });
+    const restore = (kv) => b.evaluate((x) => { for (const [k, v] of Object.entries(x)) localStorage.setItem(k, v); }, kv);
+    const ownKeys = await keys();
+    const setMode = (m) => fs.writeFileSync(path.join(CFG, 'ui-mode'), `${m}\n`);
+    // The new states at a desk's width too: there the sheet is a centred dialog.
+    const atDesk = async (state) => {
+      await b.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await shot(state, 1280);
+      await b.viewport(390, 844);
+    };
+    const three = async (state) => { if (!SHOTS) return; await widths(state); await atDesk(state); };
+    const goTo = async (hash, ready, arg) => {
+      await b.evaluate(() => { window.__left = 1; });
+      await b.call('Page.navigate', { url: `${base}/?load=${++loads}#${hash}` });
+      return until(async () => (await b.evaluate(() => !window.__left)) && (await b.evaluate(ready, arg)), 30000);
+    };
+    const offNow = async () => { await local('POST', '/api/ghosts/computer', { slug: OTTER, on: false }); await until(() => !computerOn()); };
+    const ranOpens = () => audit().filter(r => r.verb === 'enroll_open' && r.result === 'ran').length;
+    const elsewhere = async () => {
+      await offNow(); await forget();
+      await toForm(); await tapOn();
+      return stateIs('elsewhere');
+    };
+    const opens0 = ranOpens();
+    await elsewhere();
+    const e0 = await sheet();
+    is('a passkey is set up and this browser holds none: the sheet says to turn the switch on from that device, Close is its one button; no window opens, the switch stays off',
+       [[word('passkeySetup.elsewhere').replace('{what}', word('ghosts.computer'))], [[word('common.close'), false]], opens0, ['desk'], false],
+       [e0?.body, e0?.buttons, ranOpens(), clientIds(), computerOn()]);
+    await press(word('common.close'));
+
+    // Connect a phone, from Settings (full mode), and joining a relay from the same sheet.
+    const pairSheet = () => b.evaluate((tt) => {
+      const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === tt);
+      if (!d) return null;
+      return { said: d.querySelector('.pair-missing')?.textContent.trim() ?? null, cmd: d.querySelector('.pair-cmd code')?.textContent.trim() ?? null,
+               err: d.querySelector('#pair-join-err')?.textContent.trim() ?? null, qr: !!d.querySelector('.pair-qr, svg[aria-label]'),
+               links: [...d.querySelectorAll('.link-btn')].map(x => x.textContent.trim()), join: !!d.querySelector('.pair-join') };
+    }, word('pair.title'));
+    const connect = async () => {
+      setMode('ghostfleet');
+      const label = word('pair.title');
+      if (!await goTo('/settings', (l) => [...document.querySelectorAll('.panel button')].some(x => x.textContent.trim() === l), label)) throw new Error('Settings never drew Connect a phone');
+      await pause(300);
+      await b.evaluate((l) => [...document.querySelectorAll('.panel button')].find(x => x.textContent.trim() === l).click(), label);
+      return until(async () => (await pairSheet())?.said, 10000);
+    };
+    const toJoin = async () => {
+      const anywhere = word('pair.anywhere');
+      if (!await until(async () => (await pairSheet())?.links?.includes(anywhere), 8000)) return false;
+      await b.evaluate((l) => [...document.querySelectorAll('.modal .link-btn')].find(x => x.textContent.trim() === l).click(), anywhere);
+      if (!await until(async () => (await pairSheet())?.join, 8000)) return false;
+      await b.evaluate((code) => {
+        const f = document.querySelector('.pair-join textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(f, code);
+        f.dispatchEvent(new Event('input', { bubbles: true }));
+      }, JOIN);
+      await pause(150);
+      await b.evaluate(() => document.querySelector('.pair-join').requestSubmit());
+      return until(async () => (await pairSheet())?.err, 10000);
+    };
+    const closeTop = () => b.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] header .x')].pop()?.click());
+    // The terminal's command is behind "Do it on this computer instead", never in the sentence: a
+    // sheet of its own, drawn inside the one it was opened from.
+    const behind = async (scope) => {
+      const label = word('pair.doHow');
+      await b.evaluate(([s, l]) => [...document.querySelectorAll(s)].find(x => x.textContent.trim() === l)?.click(), [`${scope} button`, label]);
+      return until(() => b.evaluate((tt) => [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === tt)
+        ?.querySelector('.pair-cmd code')?.textContent.trim() || null, label), 5000);
+    };
+    const windowBefore = conf().enroll || null;
+    await connect();
+    const c0 = await pairSheet();
+    const c0cmd = await behind('.modal[role=dialog]');
+    is('Connect a phone, in a browser with no passkey of its own once one is set up: it says to connect it from that device, no command in it, no QR, no window; the terminal\'s command is behind a button',
+       [word('pair.enrolled'), null, false, windowBefore, ['desk'], true],
+       [c0?.said, c0?.cmd, c0?.qr, conf().enroll || null, clientIds(), /^fleet-serve enroll phone/.test(c0cmd || '')]);
+    await closeTop();
+    const joined = await toJoin();
+    const j0 = await pairSheet();
+    const j0cmd = await behind('.pair-join');
+    is('...and joining a relay from it says the same in words, its command behind the same button; this computer joins nothing',
+       [true, word('pair.join.err.enrolled'), null, 'fleet-serve relay join <join-code>', false],
+       [!!joined, j0?.err, j0?.cmd, j0cmd, !!json(path.join(CFG, 'relay.json'))]);
+    await closeTop();
+    await closeTop();
+    setMode('ghosts');
+    await restore(ownKeys);
+
+    // ── A NEW PASSKEY, TOLD TO THIS COMPUTER (fleet-serve enrolNotice, web/ui/enrol-notice.jsx) ──
+    const noticeSheet = () => b.evaluate((tt) => {
+      const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === tt);
+      if (!d) return null;
+      const bs = [...d.querySelectorAll('footer button')];
+      const now = d.querySelector('.passkey-now');
+      const box = (x) => x.getBoundingClientRect();
+      return { facts: [...d.querySelectorAll('.notice-facts dd')].map(x => x.textContent.trim()), state: now?.dataset.state ?? null, said: now?.textContent.trim() ?? null,
+               buttons: bs.map(x => [x.textContent.trim(), x.disabled]),
+               same: bs.length === 2 && bs[0].className === bs[1].className
+                 && Math.abs(box(bs[0]).width - box(bs[1]).width) <= 1 && Math.abs(box(bs[0]).height - box(bs[1]).height) <= 1 };
+    }, word('notice.title'));
+    const noticeUp = async () => {
+      if (!await goTo(`/ghosts/${OTTER}`, () => !!document.querySelector('.ghost-chat'))) throw new Error('the ghost\'s page never drew');
+      return until(() => noticeSheet(), 10000);
+    };
+    const pressIn = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l)?.click(), label);
+    const deskCred = () => (conf().clients || []).find(x => x.id === 'desk')?.creds?.[0]?.id;
+    const phone2 = new Authenticator({ rpId: 'localhost', origin: base, host });
+    await phone2.enroll(at, codeIn(cli('enroll', 'phone-2')));
+    await noticeUp();
+    const n0 = await noticeSheet();
+    is('a passkey added at the terminal is told to this computer when it opens: the device, when, how, and two answers of equal weight',
+       [[`phone-2 · ${word('notice.kind.phone')}`, true, word('notice.how.terminal')], [[word('notice.mine'), false], [word('notice.remove'), false]], true],
+       [[n0?.facts?.[0], !!n0?.facts?.[1], n0?.facts?.[2]], n0?.buttons, n0?.same]);
+    const noticeSigns = (await held(deskCred()))?.signCount ?? -1;
+    await pressIn(word('notice.mine'));
+    await until(async () => (await noticeSheet())?.state === 'mine', 10000);
+    const n1 = await noticeSheet();
+    const nrow = audit().filter(r => r.verb === 'enroll_notice').pop() || {};
+    is('"That was me": this browser\'s passkey is touched for it, the notice is gone for every device, the phone stays, and Close is what is left',
+       [word('notice.said.mine'), 0, ['desk', 'phone-2'], 'passkey:enrolment notice', 'desk', true, [[word('common.close'), false]]],
+       [n1?.said, (conf().notices || []).length, clientIds(), nrow.confirmed ?? null, nrow.client ?? null,
+        ((await held(deskCred()))?.signCount ?? -1) > noticeSigns, n1?.buttons]);
+    await pressIn(word('common.close'));
+    const laptop = new Authenticator({ rpId: 'localhost', origin: base, host });
+    await laptop.enroll(at, codeIn(cli('enroll', 'laptop')));
+    await noticeUp();
+    await pressIn(word('notice.remove'));
+    await until(async () => (await noticeSheet())?.state === 'remove', 10000);
+    const n2 = await noticeSheet();
+    is('"Remove it": the laptop is revoked, as the terminal revokes it, and the sheet says it can\'t sign in any more',
+       [word('notice.said.remove').replace('{name}', 'laptop'), ['desk', 'phone-2'], 0], [n2?.said, clientIds(), (conf().notices || []).length]);
+    await pressIn(word('common.close'));
+
+    if (SHOTS) {
+      for (const l of ['en', 'es']) {
+        lang = l;
+        await b.evaluate((v) => localStorage.setItem('gfw.lang', v), l);
+        const at0 = Math.floor(Date.now() / 1000);
+        for (const [state, n] of [['notice', { name: 'phone-2', kind: 'phone', how: 'pair' }], ['notice-long', { name: LONG, kind: 'phone', how: 'relay' }],
+                                  ['notice-computer', { name: 'laptop', kind: 'computer', how: 'desk' }]]) {
+          fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), notices: [{ id: `shot-${state}`, client: 'phone-2', cred: 'zzzzzzzzzzzz', at: at0 - 240, ...n }] }));
+          if (!await noticeUp()) throw new Error(`the ${state} notice never showed`);
+          await three(state);
+        }
+        fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), notices: [] }));
+        if (!await elsewhere()) throw new Error('the sheet never said elsewhere');
+        await three('elsewhere');
+        await press(word('common.close'));
+        await connect(); await three('connect-enrolled');
+        await behind('.modal[role=dialog]'); await three('connect-enrolled-how');
+        await closeTop();
+        await toJoin(); await three('join-enrolled');
+        await behind('.pair-join'); await three('join-enrolled-how');
+        await closeTop();
+        await closeTop();
+        setMode('ghosts');
+        await restore(ownKeys);
+      }
+      lang = 'en';
+      await b.evaluate(() => localStorage.setItem('gfw.lang', 'en'));
+    }
+
+    // ── A DESK WINDOW NEVER TAKES A PHONE'S PLACE (fleet-serve /api/desk-enrol's 409) ──────────
+    // On an install with no passkey again, a code the terminal opened for a phone is open.
+    for (const id of clientIds()) cli('revoke', id);
+    fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), enroll: null }));
+    cli('enroll', 'phone-7');
+    const win0 = conf().enroll;
+    await offNow(); await forget();
+    await toForm(); await tapOn();
+    await stateIs('phoneOpen');
+    const o0 = await sheet();
+    const win1 = conf().enroll;
+    is('a code open for a phone, and Set up a passkey: 409 in words, Try again; the phone\'s window, code and time are as they were, and nobody is enrolled',
+       [word('passkeySetup.phoneOpen'), [[word('common.cancel'), false], [word('passkeySetup.retry'), false]], ['phone-7', true], []],
+       [o0?.said, (await until(async () => ((await sheet())?.buttons?.[1]?.[1] === false) && (await sheet()).buttons)) || o0?.buttons,
+        [win1?.id ?? null, !!win0 && !!win1 && win1.code_sha256 === win0.code_sha256 && win1.exp === win0.exp], clientIds()]);
+    if (SHOTS) {
+      await press(word('common.cancel'));
+      for (const l of ['en', 'es']) {
+        lang = l;
+        await b.evaluate((v) => localStorage.setItem('gfw.lang', v), l);
+        await toForm(); await tapOn();
+        if (!await stateIs('phoneOpen')) throw new Error('the sheet never said a phone is being connected');
+        await three('phone-open');
+        await press(word('common.cancel'));
+      }
+      lang = 'en';
+      await b.evaluate(() => localStorage.setItem('gfw.lang', 'en'));
+      await toForm(); await tapOn(); await stateIs('phoneOpen');
+    }
+    fs.writeFileSync(CONFIG, JSON.stringify({ ...conf(), enroll: null }));
+    await until(async () => (await sheet())?.buttons?.[1]?.[1] === false, 8000);
+    await press(word('passkeySetup.retry'));
+    // (The desk revoked above keeps its id, so this one is the next: desk-2.)
+    is('...once that is done, Try again opens the desk\'s own window and the sheet is ready', ['ready', 'desk', true],
+       [(await stateIs('ready')) ? 'ready' : (await sheet())?.state ?? null, conf().enroll?.kind ?? null, /^desk(-\d+)?$/.test(conf().enroll?.id || '')]);
+    await press(word('common.cancel'));
+    }
+
     // ── every state, at 390 and 360, in English and in Spanish ────────────────────────────
     // The page's own create() is held, refused and let through by a stand-in where a state is
     // only a moment long; the rows above went through the real authenticator.
     if (SHOTS) {
       for (const l of ['en', 'es']) {
         lang = l;
+        // Only the first passkey is made on local trust: each language starts from an install with none.
+        for (const id of clientIds()) cli('revoke', id);
         await local('POST', '/api/ghosts/computer', { slug: OTTER, on: false });
         await until(() => !computerOn());
         await b.evaluate((v) => { for (const k of Object.keys(localStorage)) if (k.startsWith('gf.cred')) localStorage.removeItem(k); localStorage.setItem('gfw.lang', v); }, l);
@@ -291,8 +503,9 @@ try {
       }
       lang = 'en';
     }
-    if (SHOTS) is('every state was shot at 390 and 360, in English and in Spanish', 24,
-      fs.readdirSync(SHOTS).filter(f => /^(ready|waiting|cancelled|failed|done|unsupported)-(390|360)-(en|es)\.png$/.test(f)).length);
+    if (SHOTS) is('every state was shot at 390 and 360, in English and in Spanish, and the new ones at 1280 too', [24, 54],
+      [fs.readdirSync(SHOTS).filter(f => /^(ready|waiting|cancelled|failed|done|unsupported)-(390|360)-(en|es)\.png$/.test(f)).length,
+       fs.readdirSync(SHOTS).filter(f => /^(notice|notice-long|notice-computer|elsewhere|connect-enrolled|connect-enrolled-how|join-enrolled|join-enrolled-how|phone-open)-(390|360|1280)-(en|es)\.png$/.test(f)).length]);
   }
 
   // ── AWAY FROM LOCAL TRUST: a session token alone is not enough ──────────────────────────
@@ -302,8 +515,8 @@ try {
   const before = conf().enroll?.code_sha256 ?? null;
   const tokenOnly = await local('POST', '/api/desk-enrol', {}, { authorization: `Bearer ${phone.token}` });
   const otherPurpose = await local('POST', '/api/desk-enrol', {}, { authorization: `Bearer ${phone.token}`, 'x-fleet-assertion': JSON.stringify(await phone.fresh(at, 'phone-pair')) });
-  is('local trust off: a session token alone is 428 needs passkey, and so is an assertion made for something else; no window opens',
-     [428, 'passkey', 428, before], [tokenOnly.status, tokenOnly.json?.needs, otherPurpose.status, conf().enroll?.code_sha256 ?? null]);
+  is('local trust off: a session token alone is 428 needs passkey, and an assertion made for something else is 400 purpose; no window opens',
+     [428, 'passkey', 400, 'purpose', before], [tokenOnly.status, tokenOnly.json?.needs, otherPurpose.status, otherPurpose.json?.why ?? null, conf().enroll?.code_sha256 ?? null]);
   const withKey = await local('POST', '/api/desk-enrol', {}, { authorization: `Bearer ${phone.token}`, 'x-fleet-assertion': JSON.stringify(await phone.fresh(at, 'desk-enrol')) });
   const keyed = audit().filter(r => r.verb === 'enroll_open' && r.result === 'ran').pop() || {};
   is('...an enrolled device that has just passed its passkey for this opens one, recorded as the opener', [200, true, 'phone', 'passkey:desk-enrol'],

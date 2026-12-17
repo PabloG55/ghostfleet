@@ -694,19 +694,35 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     and offers Allow once or Don't. The fleet's own port stays refused to every client the guard
     reads.
   - **The owner's own commands are refused by their name, and by nothing else.** The guard refuses
-    `fleet-secret keys` (and `work-profile`, its old name) and `fleet-ghost screen` by the command's
-    name: in any case, by a path to it, behind `env`, `sh -c` or `xargs`, with any option after the
-    verb, and with a verb built as it runs or globbed. Two spellings are not that name, and pass:
-    - A call through the runtime's own file, `node <runtime>/bin/fleet-secret.mjs keys …`, is `node`
-      running a script, a call the guard cannot read: held while Use this computer is off, and let
-      through while it is on, as `fleet-ghost screen` called through its file is.
-    - So is an option placed before the verb (`fleet-secret --profile … keys off`), though the
-      command refuses that form and changes nothing.
+    `fleet-secret keys` (and `work-profile`, its old name), `fleet-ghost screen`, and the four
+    `fleet-serve` verbs that make a device or a machine's place: `enroll`, `pair`, `relay join` and
+    `relay pair`. It refuses them by the command's name: in any case, by a path to it, behind `env`,
+    `sh -c` or `xargs`, with any option after the verb, and with a verb built as it runs or globbed.
+    Any other `fleet-serve` verb (`status`, `revoke`, the daemon itself) is judged as a call the guard
+    cannot read, as before. Three spellings are not that name, and pass while Use this computer is on:
+    - A call through the runtime's own file, `node <runtime>/bin/fleet-secret.mjs keys …` or
+      `node <runtime>/bin/fleet-serve.mjs enroll …`, is `node` running a script, a call the guard
+      cannot read: held while Use this computer is off, and let through while it is on, as
+      `fleet-ghost screen` called through its file is.
+    - So is an option placed before the verb (`fleet-secret --profile … keys off`, `fleet-serve
+      --port … enroll`), though neither command reads it as that verb: `fleet-secret` refuses the
+      form and `fleet-serve` starts the daemon instead, and neither changes anything.
+    - So is a variable naming the command (`$X enroll`), which the guard cannot read either.
 
-    The command's own refusal of a ghost's session (its slot, its folder) is still in the way, but a
+    Each command's own refusal of a ghost's session (its slot, its folder) is still in the way, but a
     ghost can clear it (`cd`, `env -u`), where the guard is the check it cannot. And while the switch
     is on, the ghost is the account (above): it could write `~/.config/ghostfleet/secret-profiles.json`
-    with a script of its own, whatever either check says.
+    with a script of its own, or open an enrolment on the loopback the way the app does, whatever
+    either check says — which is why the loopback alone opens no window once a passkey exists (§8).
+  - **A route that adds a device is held, once, while Use this computer is off** (`enrolActs`): a
+    command or a fetch whose text names `/api/desk-enrol`, `/api/auth/register`, `/api/phone-pair`,
+    `/api/relay/pair` or `/api/relay/join`, in any case. The card says "Reach the page that adds a
+    passkey or a device to Ghostfleet", because "A passkey made there could turn on what only your
+    passkey turns on", and offers Allow once or Don't only: no Always, and an Always written into the
+    ghost's settings by hand does not cover it. A path built as it runs is a script, held as a call
+    the guard cannot read. With the switch on, both run: the ghost is the account then, and what
+    stands is the server's own rule that the loopback alone opens no window once a passkey exists
+    (§8).
   - **Where these stop.** An interpreter that builds the service's name or a path from pieces
     (`python3 -c`, `node -e`) is a call the guard cannot read: held with Use this computer off, run
     with it on. So is a path that starts with a variable the guard does not know, when the rest does
@@ -882,11 +898,49 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   in for it. Local trust is any process of the owner's account that reaches the loopback, and a
   ghost's own shell is one, so with local trust answering for the passkey a ghost could turn its own
   browser on. `fleet-ghost browser <ghost> on` is refused for the same reason, with words that say
-  to turn it on in the ghost's Edit. On this computer's own app, a browser with no passkey of its
-  own opens a sheet, **Set up a passkey**, that makes one, and only a browser that cannot make a
-  passkey says to use another browser or the phone. Off needs none. On, the browser server is
-  written into the ghost's `.mcp.json` and `enabledMcpjsonServers`, and the ghost restarts on the
-  same chat to load it. Off, both come out and the profile is left alone.
+  to turn it on in the ghost's Edit. Off needs none. On, the browser server is written into the
+  ghost's `.mcp.json` and `enabledMcpjsonServers`, and the ghost restarts on the same chat to load
+  it. Off, both come out and the profile is left alone.
+- **Where a passkey comes from, and who hears of a new one.** A switch that takes a passkey is only
+  as strong as the way a passkey is made, and four routes open a window that makes something
+  lasting: `/api/desk-enrol` (this computer's own app), `/api/phone-pair` (Connect a phone),
+  `/api/relay/pair` (the relay's QR) and `/api/relay/join` (this machine's place on a relay). All
+  four go through one gate in fleet-serve (`windowGate`):
+  - **Local trust opens one alone only while no passkey is set up here.** On an install with none, a
+    person at their own computer makes the first: this computer's app opens a sheet, **Set up a
+    passkey**, and only a browser that cannot make a passkey says to use another browser or the
+    phone. That window is marked first, and `/api/auth/register` refuses it if a passkey appeared
+    before it was used.
+  - **After that, every window takes a passkey touched for it now**, with user verification, from any
+    device enrolled here, on local trust or not. On this computer's app with no passkey of its own,
+    the sheet says the passkey is on another device and to turn the switch on there; Connect a phone
+    says to connect it from Connect a phone on the first phone, or from this computer's terminal,
+    and shows the command (`fleet-serve enroll <name>`); joining a relay says the same, with `fleet-serve
+    relay join`. That is the cost: a second phone, from the computer, takes that browser's passkey,
+    the first phone, or the terminal.
+  - **A window from the computer never takes a phone's place.** While a code from Connect a phone or
+    the terminal is open, Set up a passkey answers 409 and says a phone is being connected, to finish
+    or cancel that first. The phone's code, its window and its wait are left as they were.
+  - **Every passkey is touched for one thing.** Each route that takes one names its purpose
+    (`desk-enrol`, `phone-pair`, `relay-pair`, `relay-join`, `<verb> ghost` for the owner's
+    switches, `enrolment notice`, …). An assertion touched for another is refused with a 400 that
+    says so and asks again, and the audit row writes the route's purpose, never the one the
+    assertion carried (the field is not signed: the challenge is fetched before the tap, so the
+    route's word is what decides).
+  - **A new passkey is told to every other device.** When one is added and another device already
+    has one, each of those devices shows it the next time it opens, until someone answers: what kind
+    of device, its name, when, and how it was added (this computer's app, a code from Connect a
+    phone, the relay's QR, the terminal). **That was me** and **Remove it** weigh the same; Remove
+    revokes it the way Settings → Devices does, and the answer is gone on every device. The new
+    device never sees its own notice and cannot answer it, and this computer's app answers only with
+    a passkey of its own, touched for it: local trust alone answers nothing. The first passkey on an
+    empty install makes no notice, and nothing added before this makes one.
+  - **What is left open.** On an install with no passkey, any process of this account can make the
+    first one, through the same door the person at the computer uses: the bootstrap has to be
+    somewhere, and a person with none is who it is for. The notice does not cover it, since there is
+    no other device to tell. A ghost's own use of that door is held by the guard (`enrolActs`, in §5's
+    What this cannot promise) and refused by the commands' names, and while Use this computer is on
+    it is the account.
 - **SMS codes** is a panel of Settings, right after the keys, in full mode and in Simple mode alike.
   Codes by text are set up there once, for every ghost's sign-ins: a key for the iPhone's
   automation (shown once, in a sheet of its own over the setup), the keys made so far with Revoke,

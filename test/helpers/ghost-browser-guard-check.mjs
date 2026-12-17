@@ -676,12 +676,13 @@ try {
     is('the server refuses the check while Use a browser is off for that ghost', 'deny',
        (await post('browser-check', { dir: otterDir, by: by(OTTER), action: 'tree', url: `${O}/`, origin: O, target: {} })).json?.verdict);
 
-    // ADDENDUM 4: reading this Mac's Messages takes a passkey to turn on, and none to turn off.
+    // ADDENDUM 4: reading this Mac's Messages takes a passkey to turn on, and none to turn off. Each
+    // assertion below is touched for its own route (`<verb> ghost`, lib/ghosts.mjs): another is a 400.
     const code = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'phone'], { env, encoding: 'utf8' }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
     const phone = new Authenticator({ rpId: 'localhost', origin: base });
     await phone.enroll(api127, code);
     const smsOn = (assertion) => phone.api(api127, 'POST', '/api/ghosts/sms-mac', { on: true }, assertion ? { headers: { 'x-fleet-assertion': JSON.stringify(assertion) } } : {});
-    const noKey = await smsOn(null), withKey = await smsOn(await phone.fresh(api127, 'open'));
+    const noKey = await smsOn(null), withKey = await smsOn(await phone.fresh(api127, 'sms-mac ghost'));
     const offNoKey = await phone.api(api127, 'POST', '/api/ghosts/sms-mac', { on: false });
     const MAC = process.platform === 'darwin';
     is('sms-mac on, from the phone with no passkey: refused for one (428), and Messages is not read', [428, 'passkey'], [noKey.status, noKey.json?.needs]);
@@ -1066,7 +1067,7 @@ try {
     const HST = ST.stateDir(HERON, HERON_AT);
     fs.mkdirSync(ST.PROFILE_OF(HST), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(ST.PROFILE_OF(HST), 'Kept'), 'signed in');
-    const on = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
+    const on = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'browser ghost'));
     const m1 = mcpOf();
     is('on, with a passkey: ghost-browser is in .mcp.json, run by node from this tree for this ghost, and enabled', [200, true, true, true, true],
        [on.status, on.json?.on, m1?.command === process.execPath,
@@ -1088,7 +1089,7 @@ try {
     // it on (lib/ghosts.mjs PASSKEY_ON): fleet-ghost says where it is done instead, and it stays off.
     is('…and fleet-ghost, from the owner\'s own terminal, cannot turn it on: it takes the passkey, on the Ghosts screen',
        [1, true, false], (() => { const r = cli(['browser', HERON, 'on']); return [r.code, /takes your passkey/.test(r.err) && /Ghosts screen/.test(r.err), !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]]; })());
-    const again = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'open'));
+    const again = await fromPhone({ slug: HERON, on: true }, await phone.fresh(api127, 'browser ghost'));
     is('…the owner\'s passkey turns it on again, for that ghost alone', [200, true, false],
        [again.status, (await ghostOf(HERON))?.guard?.usesBrowser, (await ghostOf(OTTER))?.guard?.usesBrowser]);
 
@@ -1240,7 +1241,7 @@ try {
     const OST = ST.stateDir(OTTER, OTTER_AT);
     fs.mkdirSync(ST.PROFILE_OF(OST), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(ST.PROFILE_OF(OST), 'Kept'), 'signed in');
-    const gone = await phone.api(api127, 'POST', '/api/ghosts/remove', { slug: OTTER }, { headers: { 'x-fleet-assertion': JSON.stringify(await phone.fresh(api127, 'open')) } });
+    const gone = await phone.api(api127, 'POST', '/api/ghosts/remove', { slug: OTTER }, { headers: { 'x-fleet-assertion': JSON.stringify(await phone.fresh(api127, 'remove ghost')) } });
     is('removing a ghost removes its browser\'s state folder, keeps its own folder, and leaves another ghost\'s state alone', [200, false, true, true],
        [gone.status, there(OST), fs.readdirSync(path.join(GH, '.removed')).some(n => n.startsWith(`${OTTER}-`)), there(path.join(ST.PROFILE_OF(HST), 'Kept'))]);
   }

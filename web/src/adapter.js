@@ -231,6 +231,23 @@ export function phoneAdapter({ lock, go, place }) {
       // token on a paired host is flipped through this one, which checks the passkey before it asks.
       approveSignin: async (id, on, host = '') => guard(api.connectApproveSignin(id, on, on ? await passkeyFor(`approve-signin ${id}`) : null, host)),
     },
+    // A NEW PASSKEY, TOLD TO THE OTHER DEVICES (web/ui/enrol-notice.jsx). A session is told only of
+    // other devices' (fleet-serve). This computer's own app on local trust is asked only when this
+    // browser holds a passkey of its own, and is not shown the notice about that one; it answers
+    // with that passkey, touched for it inside the tap, since this computer alone answers nothing.
+    notices: {
+      asks: api.localTrusted(),
+      list: async () => {
+        const local = api.localTrusted();
+        if (local && server() && !pk.registered()) return [];
+        const mine = local ? pk.credId().slice(0, 12) : '';
+        const j = await guard(api.getNotices());
+        return (j.notices || []).filter((n) => !(mine && n.cred === mine));
+      },
+      prepare: () => (api.localTrusted() && server() && pk.registered() ? pk.prepareFresh() : Promise.resolve()),
+      answer: (n, answer) => (api.localTrusted() && server() ? passkeyFor('enrolment notice') : Promise.resolve(null))
+        .then((a) => guard(api.answerNotice(n.id, answer, a))),
+    },
     // A passkey for this computer's own app (web/ui/passkey-setup.jsx), the sheet an owner's switch
     // opens on local trust with none here (adapter-extras.js ghostVerb). prepare() is the round
     // trips, asked when the sheet opens; make() is create() itself, called inside the tap with
@@ -334,8 +351,13 @@ export function phoneAdapter({ lock, go, place }) {
       },
       // "Connect a phone": for the app on this computer, or a device with a passkey here, which is
       // asked for it again every time (fleet-serve holds the rule). A getter: local trust is the
-      // probe's answer, and may not be in yet. assertFor is called with nothing awaited before
+      // probe's answer, and may not be in yet. passkeyFor is called with nothing awaited before
       // it, so the passkey sheet is still inside the tap that asked.
+      //   ON LOCAL TRUST the server opens a window alone only while no passkey is set up here
+      // (fleet-serve windowGate); after that it takes one, touched for this, as it takes a phone's.
+      // So this computer's app asks for its own passkey when this browser holds one, and with none
+      // sends the call bare: the refusal (`why: 'enrolled'`, with the terminal's command) is put
+      // into words by the sheet (web/ui/phonepair.jsx), never shown as a bare 428.
       // The Update button (web/ui/update.jsx): only a computer has one to press.
       get update() {
         if (!server()) return null;
@@ -351,20 +373,21 @@ export function phoneAdapter({ lock, go, place }) {
       },
       get phonePair() {
         const local = api.localTrusted();
-        if (!local && !(server() && pk.available() && pk.registered())) return null;
+        const mine = server() && pk.available() && pk.registered();
+        if (!local && !mine) return null;
         return {
-          passkey: !local,
-          prepare: () => (local ? Promise.resolve() : pk.prepareFresh()),
-          open: () => assertFor('phone-pair').then((a) => guard(api.openPhonePair(a))),
+          passkey: mine,
+          prepare: () => (mine ? pk.prepareFresh() : Promise.resolve()),
+          open: () => passkeyFor('phone-pair').then((a) => guard(api.openPhonePair(a))),
           status: () => guard(api.phonePairStatus()),
           // The same sheet through the relay (docs/relay.md §3, §6.2): read when the section is
           // drawn, so the tap already knows which code to ask for; each POST under its own
           // purpose, so an assertion made to show the QR cannot join and the other way round.
           relay: {
             state: () => guard(api.relayPairState()),
-            open: () => assertFor('relay-pair').then((a) => guard(api.openRelayPair(a))),
+            open: () => passkeyFor('relay-pair').then((a) => guard(api.openRelayPair(a))),
             status: () => guard(api.relayPairState()),
-            join: (code) => assertFor('relay-join').then((a) => guard(api.joinRelay(code, a))),
+            join: (code) => passkeyFor('relay-join').then((a) => guard(api.joinRelay(code, a))),
           },
         };
       },

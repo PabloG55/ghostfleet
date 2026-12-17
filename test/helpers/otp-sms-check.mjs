@@ -375,7 +375,7 @@ is('...and the list is empty after', [], left.json?.tokens);
 
 // ── this Mac's Messages, switched by the owner ───────────────────────────────────────────────
 // On takes a passkey touched now, local trust or not (lib/ghosts.mjs PASSKEY_ON): the one enrolled above.
-const macOn = async () => A.api('POST', '/api/ghosts/sms-mac', { on: true }, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'open')) });
+const macOn = async () => A.api('POST', '/api/ghosts/sms-mac', { on: true }, { 'x-fleet-assertion': JSON.stringify(await phone.fresh(A.b127, 'sms-mac ghost')) });
 if (MAC) {
   const on = await macOn();
   const offAgain = await A.post('sms-mac', { on: false });

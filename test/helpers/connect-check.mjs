@@ -231,7 +231,9 @@ try {
     const tfS = path.join(h.store, 'tokens.json'), SW = '/api/connect/apps/approve-signin';
     const idA = json(tfS).tokens.find(t => t.sha256 === sha(tokA))?.id;
     const switchOf = (id) => JSON.stringify(json(tfS)?.tokens.find(t => t.id === id)?.approve_signin ?? null);
-    const touch = async () => JSON.stringify(await phone.fresh(h.base, 'approve-signin'));
+    // Touched for this route and this token (fleet-serve approve-signin: `approve-signin <id>`, as the
+    // phone names it, web/src/adapter.js approveSignin): one touched for another is a 400.
+    const touch = async (id = idA) => JSON.stringify(await phone.fresh(h.base, `approve-signin ${id}`));
     const was = switchOf(idA);
     is('a new connection\'s switch is off: no switch is stored', 'null', was);
     is('the app\'s own token cannot turn its switch on: 401', 401, (await request(h.base, 'POST', SW, { body: { id: idA, on: true }, ...bearer(tokA) })).status);
@@ -253,12 +255,12 @@ try {
     is('...and Settings shows it on', true, (await phone.api(h.base, 'GET', '/api/connect/apps')).json?.tokens?.find(t => t.id === idA)?.approve_signin?.on);
     const tokE = (await connected(phone, h.base, { host: '', sock: 'cf-personal-acme-web', session: 'api-fix' })).access_token;
     const idE = json(tfS).tokens.find(t => t.sha256 === sha(tokE))?.id;
-    const second = await phone.api(h.base, 'POST', SW, { id: idE, on: true }, { headers: { 'x-fleet-assertion': await touch() } });
+    const second = await phone.api(h.base, 'POST', SW, { id: idE, on: true }, { headers: { 'x-fleet-assertion': await touch(idE) } });
     is('it is on for one connection: a second is 409, naming the first', [409, true, 'null'], [second.status, (second.json?.text || '').includes(idA), switchOf(idE)]);
     const off = await phone.api(h.base, 'POST', SW, { id: idA, on: false });
     is('off takes no passkey', [200, false], [off.status, json(tfS).tokens.find(t => t.id === idA)?.approve_signin?.on]);
     const sw = read(h.env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } }).filter(r => r.verb === 'connect_signin_switch');
-    is('the audit chain has each refusal and each change', [true, true, true], [sw.some(r => r.result === 'refused'), sw.some(r => r.result === 'ran' && r.confirmed === 'passkey'), sw.some(r => r.result === 'ran' && !r.confirmed)]);
+    is('the audit chain has each refusal and each change', [true, true, true], [sw.some(r => r.result === 'refused'), sw.some(r => r.result === 'ran' && r.confirmed === `passkey:approve-signin ${idA}`), sw.some(r => r.result === 'ran' && !r.confirmed)]);
     // At the desk: fleet-connect asks at the terminal it runs in. Without one (an agent's tool
     // call, a pipe) it refuses; a person types the app's id. Detached, so it has no terminal to
     // find even when this suite is run from one.
@@ -421,7 +423,7 @@ try {
     const switchThere = () => JSON.stringify(json(tfAh)?.tokens.find(t => t.id === idS)?.approve_signin?.on ?? null);
     const rowsOf = (h) => read(h.env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } })
       .filter(r => r.verb === 'connect_signin_switch' && r.subject === idS);
-    const touch = async () => JSON.stringify(await phone.fresh(box.base, 'approve-signin'));
+    const touch = async () => JSON.stringify(await phone.fresh(box.base, `approve-signin ${idS}`));
     const flipThere = async (on, assertion = null) => phone.api(box.base, 'POST', SW, { id: idS, on, host: 'billing-svc' }, assertion ? { headers: { 'x-fleet-assertion': assertion } } : {});
     const listed = async () => ((await phone.api(box.base, 'GET', '/api/connect/apps')).json?.tokens || []).find(t => t.host_key === 'billing-svc' && t.id === idS);
     const agentsThere = (v) => cli('fleet-serve', ['pair', '--agents', v, 'scratch'], ah.env);
@@ -440,7 +442,7 @@ try {
     is('...audited there: via the proxy, from the box, with the passkey checked on the box', [1, 'proxy', 'scratch', 'passkey@scratch'],
        [ahRefused.length, ahRefused[0]?.via, ahRefused[0]?.origin_host, ahRefused[0]?.confirmed]);
     const boxRefused = rowsOf(box).filter(r => r.result === 'refused');
-    is('...and on the box, with its own row', [1, 'proxy', 'billing-svc', 'passkey'], [boxRefused.length, boxRefused[0]?.via, boxRefused[0]?.host, boxRefused[0]?.confirmed]);
+    is('...and on the box, with its own row', [1, 'proxy', 'billing-svc', `passkey:approve-signin ${idS}`], [boxRefused.length, boxRefused[0]?.via, boxRefused[0]?.host, boxRefused[0]?.confirmed]);
 
     // The owner allows it, on the agent's host.
     agentsThere('on');
@@ -479,7 +481,7 @@ try {
     const ahRan = rowsOf(ah).filter(r => r.result === 'ran'), boxRan = rowsOf(box).filter(r => r.result === 'ran');
     is('...audited there via the proxy, from the box, with the passkey checked on the box', [1, 'proxy', 'scratch', 'passkey@scratch'],
        [ahRan.length, ahRan[0]?.via, ahRan[0]?.origin_host, ahRan[0]?.confirmed]);
-    is('...and on the box', [1, 'proxy', 'billing-svc', 'passkey'], [boxRan.length, boxRan[0]?.via, boxRan[0]?.host, boxRan[0]?.confirmed]);
+    is('...and on the box', [1, 'proxy', 'billing-svc', `passkey:approve-signin ${idS}`], [boxRan.length, boxRan[0]?.via, boxRan[0]?.host, boxRan[0]?.confirmed]);
     is('...and Settings on the box shows it on', true, (await listed())?.approve_signin?.on);
 
     // OFF takes no passkey, and not the permission either.

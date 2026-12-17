@@ -118,6 +118,12 @@ export function registered() {
   if (!k) return false;
   try { return !!localStorage.getItem(k); } catch { return false; }
 }
+// The id of the passkey this browser holds here ('' for none): the desk tells a notice about its own
+// passkey from one about another device by it (web/src/adapter.js notices).
+export function credId() {
+  const k = credKey();
+  try { return k ? localStorage.getItem(k) || '' : ''; } catch { return ''; }
+}
 export function forget() {
   const k = credKey();
   try { if (k) localStorage.removeItem(k); localStorage.removeItem(LS_CRED); } catch {}

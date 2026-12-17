@@ -16,6 +16,13 @@
 // A SHEET, like the update's and Connect a phone's, and it keeps one size in every state: every
 // sentence it can say is laid in the same cell, invisible, so the one it says takes the room of the
 // longest and nothing moves as the state changes.
+//
+// ONLY THE FIRST PASSKEY IS MADE HERE ON LOCAL TRUST (fleet-serve windowGate). Once one is set up
+// on any device, this computer's app alone opens no window (`elsewhere`): any program on it could
+// make one the same way, and then touch it for every switch. The sheet says so and where the switch
+// can be turned on instead, as its whole answer, since nothing here can change it. And a window is
+// never opened in a phone's place (`phoneOpen`, the server's 409): one being connected keeps its
+// code, and the sheet asks for the other to be finished first.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Btn, Modal } from './ui.jsx';
 import { Icon } from './icon.jsx';
@@ -26,8 +33,10 @@ import { useFleet } from './adapter.jsx';
 const WHAT = { computer: 'ghosts.computer', screen: 'ghosts.screen', browser: 'ghosts.browser', 'sms-mac': 'ghosts.sms.macSwitch' };
 // What the line under the words says in each state, and its mark. `ready` says nothing.
 const SAID = { getting: 'passkeySetup.getting', waiting: 'passkeySetup.waiting', cancelled: 'passkeySetup.cancelled',
-  failed: 'passkeySetup.failed', unsupported: 'passkeySetup.unsupported', done: 'passkeySetup.done' };
-const MARK = { getting: 'hourglass', waiting: 'hourglass', failed: 'warning', unsupported: 'warning', done: 'check' };
+  failed: 'passkeySetup.failed', unsupported: 'passkeySetup.unsupported', done: 'passkeySetup.done', phoneOpen: 'passkeySetup.phoneOpen' };
+const MARK = { getting: 'hourglass', waiting: 'hourglass', failed: 'warning', unsupported: 'warning', done: 'check', phoneOpen: 'warning' };
+// The server's refusal to open a window, as a state of the sheet.
+const refusal = (e) => (e && e.why === 'phone-open' ? 'phoneOpen' : e && e.why === 'enrolled' ? 'elsewhere' : '');
 
 // The screen's half: `take(error, retry)` opens the sheet for a switch's refusal and says whether it
 // did, so the caller toasts only what it did not take; `sheet` goes in the screen's `over` slot.
@@ -58,7 +67,7 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
     setArming(true);
     return part.prepare().then(
       () => { if (!live.current) return; setArmed(true); setArming(false); if (now.current === 'getting') setSt('ready'); },
-      () => { if (!live.current) return; setArmed(false); setArming(false); if (now.current !== 'done') setSt('failed'); });
+      (e) => { if (!live.current) return; setArmed(false); setArming(false); if (now.current !== 'done') setSt(refusal(e) || 'failed'); });
   };
   useEffect(() => {
     live.current = true;
@@ -91,13 +100,14 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
   const go = () => { if (armed) make(); else if (!arming && st !== 'waiting') { setSt('getting'); arm(); } };
   const what = t(WHAT[verb] || 'ghosts.computer');
   const said = (k) => (k ? t(SAID[k], { what }) : '');
-  const bad = st === 'failed' || st === 'unsupported';
-  const end = st === 'done' || st === 'unsupported';
+  const bad = st === 'failed' || st === 'unsupported' || st === 'phoneOpen';
+  const end = st === 'done' || st === 'unsupported' || st === 'elsewhere';
+  const nothing = st === 'unsupported' || st === 'elsewhere';     // nothing to make here: Close leads
   const busy = st === 'getting' || st === 'waiting' || arming;
   return (
     <Modal title={t('passkeySetup.title')} onClose={onClose} sheet>
       <div class="modal-body passkey-setup">
-        <p>{t('passkeySetup.body', { what })}</p>
+        <p>{t(st === 'elsewhere' ? 'passkeySetup.elsewhere' : 'passkeySetup.body', { what })}</p>
         <div class="passkey-said">
           {Object.keys(SAID).map(k => <p key={k} class="passkey-room" aria-hidden="true"><Icon name="check" /><span>{said(k)}</span></p>)}
           <p class={`passkey-now${bad ? ' err' : ''}`} data-state={st} role={bad ? 'alert' : 'status'}>
@@ -106,11 +116,11 @@ export function PasskeySetup({ part, verb, onTurnOn, onClose }) {
         </div>
         <footer>
           {/* Nothing to make here: Close is all there is, so it is the primary. */}
-          <Btn kind={st === 'unsupported' ? 'primary' : ''} onClick={onClose}>{t(end ? 'common.close' : 'common.cancel')}</Btn>
-          {st === 'unsupported' ? null
+          <Btn kind={nothing ? 'primary' : ''} onClick={onClose}>{t(end ? 'common.close' : 'common.cancel')}</Btn>
+          {nothing ? null
             : st === 'done' ? <Btn kind="primary" onClick={onTurnOn}>{t('passkeySetup.turnOn')}</Btn>
             : <Btn kind="primary" disabled={busy} aria-busy={busy ? 'true' : undefined} onClick={go}>
-                {t(st === 'failed' ? 'passkeySetup.retry' : 'passkeySetup.make')}</Btn>}
+                {t(st === 'failed' || st === 'phoneOpen' ? 'passkeySetup.retry' : 'passkeySetup.make')}</Btn>}
         </footer>
       </div>
     </Modal>

@@ -354,11 +354,19 @@ test('a tunnel refuses headers that claim a network path or another identity, an
   t.close();
 });
 
-test('the QR gate: local trust, or a fresh passkey with UV for that purpose — nothing less', async () => {
+test('the QR gate: local trust while no passkey is set up, or a fresh passkey with UV for that purpose — nothing less', async () => {
   const off = { ...browser(), 'x-not-a-browser': '1' };
   const pair = (headers) => request(LBASE, 'POST', '/api/relay/pair', { headers, body: {} });
-  const r0 = await pair(browser());
-  assert.equal(r0.status, 200, 'this computer\'s own client, on local trust');
+  mac._base = LBASE;
+  // A passkey is set up here (the desk's), so this computer's own client on local trust alone opens
+  // no window (fleet-serve windowGate): it names the terminal's way. With one of this computer's
+  // passkeys touched for 'relay-pair', it opens, as a device's does.
+  const bare = await pair(browser());
+  assert.equal(bare.status, 428, 'local trust alone, with a passkey set up here');
+  assert.equal(bare.json.why, 'enrolled');
+  assert.equal(bare.json.cmd, 'fleet-serve relay pair');
+  const r0 = await pair({ ...browser(), 'x-fleet-assertion': JSON.stringify(await mac.signChallenge({ purpose: 'relay-pair' })) });
+  assert.equal(r0.status, 200, 'this computer\'s own client, its passkey touched for it');
   assert.match(r0.json.link, new RegExp(`^${CLIENT}/#pair=[A-Z2-7]{26}&v=1&`));
   // The QR as /api/phone-pair gives it, rows of 1 and 0, and it reads back as the link.
   assert.ok(Array.isArray(r0.json.qr) && r0.json.qr.every((row) => /^[01]+$/.test(row) && row.length === r0.json.qr.length), 'a square of 1 and 0');
@@ -374,7 +382,8 @@ test('the QR gate: local trust, or a fresh passkey with UV for that purpose — 
   assert.match(r2.json.text, /user verification/);
   const other = await mac.signChallenge({ purpose: 'open' });
   const r3 = await pair({ ...tok, 'x-fleet-assertion': JSON.stringify(other) });
-  assert.equal(r3.status, 428);
+  assert.equal(r3.status, 400, 'touched for something else: a 400 that asks again');
+  assert.equal(r3.json.why, 'purpose');
   assert.match(r3.json.text, /something else/);
   const good = await mac.signChallenge({ purpose: 'relay-pair' });
   const r4 = await pair({ ...tok, 'x-fleet-assertion': JSON.stringify(good) });
@@ -389,9 +398,10 @@ test('the QR gate: local trust, or a fresh passkey with UV for that purpose — 
   fs.rmSync(PEERS.peersFile(env.GHOSTFLEET_SERVE_CONFIG), { force: true });
   // Each refusal and each opening is audited.
   const rows = fs.readFileSync(env.GHOSTFLEET_SERVE_AUDIT, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.verb === 'relay_pair_open');
-  assert.ok(rows.filter((x) => x.result === 'refused').length >= 3);
-  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'passkey:relay-pair'));
-  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'local'));
+  assert.ok(rows.filter((x) => x.result === 'refused').length >= 4);
+  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'passkey:relay-pair' && x.client === mac.clientId));
+  assert.ok(rows.some((x) => x.result === 'ran' && x.confirmed === 'passkey:relay-pair' && x.client === '@localhost'));
+  assert.ok(!rows.some((x) => x.result === 'ran' && x.confirmed === 'local'), 'none opened on local trust alone');
 });
 
 test('a tunnel token outlives a daemon restart as a tunnel token', async () => {

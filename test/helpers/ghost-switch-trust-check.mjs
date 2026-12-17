@@ -91,7 +91,9 @@ try {
   if (!up) throw new Error('the throwaway fleet-serve never answered');
   const mac = new Authenticator({ rpId: 'localhost', origin: base, host: `localhost:${port}` });
   const enrolled = await mac.enroll(at, code);
-  const fresh = () => mac.fresh(at, 'open');
+  // Each touched for the switch it turns on (`<verb> ghost`, lib/ghosts.mjs): one touched for another
+  // switch is a 400 that asks again, and the audit names the purpose it was touched for.
+  const fresh = (verb = 'browser') => mac.fresh(at, `${verb} ghost`);
 
   // ── the control: these requests ARE local trust ──────────────────────────────────────────
   const health = await local('GET', '/api/health');
@@ -127,10 +129,10 @@ try {
 
   // ── LOCAL TRUST ON, AN INVALID OR A STALE ASSERTION: 428 ─────────────────────────────────
   const forged = { ...(await fresh()), signature: Buffer.from(crypto.randomBytes(64)).toString('base64url') };
-  const unknown = await mac.signChallenge({ tamper: { challenge: crypto.randomBytes(32).toString('base64url') } });
+  const unknown = await mac.signChallenge({ purpose: 'browser ghost', tamper: { challenge: crypto.randomBytes(32).toString('base64url') } });
   const strange = new Authenticator({ rpId: 'localhost', origin: base, host: `localhost:${port}` });
   strange._base = at;
-  const notEnrolled = await strange.signChallenge();
+  const notEnrolled = await strange.signChallenge({ purpose: 'browser ghost' });
   const bad = [];
   for (const [what, a] of [['a forged signature', forged], ['a challenge this server never gave', unknown], ['a passkey that is not enrolled', notEnrolled], ['a header that is not JSON', '{not json']])
     bad.push([what, await local('POST', '/api/ghosts/browser', bodyOf('browser', true), a)]);
@@ -139,7 +141,7 @@ try {
 
   // ── A VALID FRESH ASSERTION: each goes through ──────────────────────────────────────────
   const good = {};
-  for (const v of SWITCHES) { const a = await fresh(); good[v] = { a, r: await local('POST', `/api/ghosts/${v}`, bodyOf(v, true), a) }; }
+  for (const v of SWITCHES) { const a = await fresh(v); good[v] = { a, r: await local('POST', `/api/ghosts/${v}`, bodyOf(v, true), a) }; }
   is('local trust and a fresh passkey: browser and computer on are 200, and turned on', [[200, true], [200, true]],
      [[good.browser.r.status, onFor.browser()], [good.computer.r.status, onFor.computer()]]);
   is(`…sms-mac on with a fresh passkey ${MAC ? 'is 200 and read' : 'reaches the machine\'s own answer: not a Mac (409), never the passkey\'s'}`,
@@ -154,7 +156,7 @@ try {
   const replay = await local('POST', '/api/ghosts/browser', bodyOf('browser', true), good.browser.a);
   is('local trust, a stale assertion (the one that just turned it on, sent again): 428, and it stays off', [200, 428, 'passkey', false],
      [offAgain.status, replay.status, replay.json?.needs, onFor.browser()]);
-  const nodeGood = viaNode('computer', true, await fresh());
+  const nodeGood = viaNode('computer', true, await fresh('computer'));
   is('…and node -e fetch with a fresh passkey goes through: the passkey is what decides, not who sent it', [200, true], [nodeGood.status, onFor.computer()]);
 
   // ── TURNING OFF: needs none ─────────────────────────────────────────────────────────────
@@ -173,8 +175,8 @@ try {
   // route's does; local trust, which this request also had, turned nothing on.
   const stamps = (re) => [...new Set(audit.filter(r => ['ghost_browser', 'ghost_computer'].includes(r.verb) && r.result === 'ran' && re.test(r.output || ''))
     .map(r => r.confirmed ?? null))];
-  is('…each on is stamped with the passkey that let it (passkey:open), never local; each off, which took none, says local',
-     [['passkey:open'], ['local']], [stamps(/: on/), stamps(/: off/)]);
+  is('…each on is stamped with the passkey that let it, touched for that switch, never local; each off, which took none, says local',
+     [['passkey:browser ghost', 'passkey:computer ghost'], ['local']], [stamps(/: on/).sort(), stamps(/: off/)]);
 } catch (e) {
   is('the switch-trust check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {

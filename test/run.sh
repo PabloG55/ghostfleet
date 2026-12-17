@@ -22126,7 +22126,7 @@ if sv_start verbs; then
      "$(CLAUDE_FLEET_DIR="$SV/home/.claude/fleet" TMUX= "$ROOT/bin/fleet-inbox" -s cf-demo --all 2>/dev/null | grep -c 'MOBILE' || true)"
   is "a read wrote no inbox row"             "0"   "$(grep -c 'mobile.*read ' "$INB" || true)"
   # §7: the log says what the fingerprint was FOR, not merely that one happened
-  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:spawn' || true)"
+  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:fleet_spawn api-9' || true)"
   is "the audit chain is intact"             "0"   "$(sv_cli audit --verify >/dev/null 2>&1; echo $?)"
   # tamper with it and the chain must notice — a hash chain that never fires is a filename
   cp "$SV/audit.jsonl" "$SV/audit.keep"
@@ -23267,7 +23267,9 @@ fi
 # ── the pairing QR: what it holds, who is shown it, what a scan does ──────────
 # A phone used to join by typing a code. The QR carries the address and the same one-use code
 # in the URL's fragment (pair-qr-check.mjs says what is decoded and what is synthetic). A code
-# opened from the app takes local trust or a fresh passkey assertion. `tailscale` is a stand-in:
+# opened from the app takes local trust only while no passkey is set up here (fleet-serve
+# windowGate); after that, a passkey assertion made fresh for 'phone-pair', from a device or from
+# this computer's own app alike, and one touched for anything else is a 400. `tailscale` is a stand-in:
 # Serve is serving the test's name.
 group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
 # needs: free_port answers in digits
@@ -24481,7 +24483,7 @@ if CLAUDE_FLEET_WHISPER_BIN="$JW/whisper-cli" CLAUDE_FLEET_WHISPER_MODEL="$JW/gg
   is "Jarvis heard the tapped yes"              "1"   "$(grep -c 'tapped YES' "$SV/ran" || true)"
   is "...and the tapped no"                     "1"   "$(grep -c 'tapped NO' "$SV/ran" || true)"
   is "both are audited"                         "2"   "$(grep -c '"verb":"jarvis_confirm"' "$SV/audit.jsonl" || true)"
-  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis-yes' || true)"
+  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis yes ' || true)"
   # THE GRANT IS WHAT THE GATE READS: Jarvis's retry of that exact call goes through.
   # The spec lives in a single-quoted variable: written inline inside "$(…)", the braces of
   # the object literal did not survive and node was handed `J.gate(key:'a')`.
@@ -24605,7 +24607,7 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj save.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf save.spawnForged auton)"
   is "...a real one is taken"                   "200"   "$(apf save.spawnKey auton)"
-  is "...and the approval is kept on it"        "automation nightly check" "$(aj save.spawnKey auton automation.approved.purpose)"
+  is "...and the approval is kept on it"        "save automation" "$(aj save.spawnKey auton automation.approved.purpose)"
   is "...switched off it needs none"            "200"   "$(apf save.spawnOff auton)"
   is "...and carries no approval"               "null"  "$(aj save.spawnOff auton automation.approved)"
   # §7 ON THE TAP AS WELL AS THE SAVE. A live token could otherwise run a saved stop at any moment.
@@ -24613,10 +24615,10 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj run.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf run.spawnForged auton)"
   is "...and neither reached fleet-spawn"       "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run nightly check' || true)"
+  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run automation' || true)"
   is "the approved one runs"                    "true"  "$(aj run.spawn auton ok)"
   is "...and fleet-spawn was called for it"     "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:automation nightly check' || true)"
+  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:save automation' || true)"
   is "asking for it in a sentence gives a draft" "200"  "$(apf draft auton)"
   is "...the model is told about a project not kept private" "yes" "$(grep -q -- '^- demo: ' "$AW/said" && echo yes || echo no)"
   is "...and not about the one that is"         "no"    "$(grep -q -- '^- other: ' "$AW/said" && echo yes || echo no)"
@@ -40572,20 +40574,46 @@ group "Ghosts: a person at their own computer with no passkey makes one in a she
 # else, is 428; registration with no window or a wrong code enrols nobody. Then in headless Chrome
 # with a virtual authenticator: Use this computer's refusal opens the sheet, a closed prompt and a
 # refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
-# on, and the devices list shows the desk; a browser that has one never sees the sheet. Watched red,
-# one break at a time: the route's own refusal of a paired machine (with the pairing's allowlist
-# opened too), the passkey gate on the window, register taking any code, the switch never going
-# bare, and a browser with a passkey going bare.
+# on, and the devices list shows the desk; a browser that has one never sees the sheet. Once a
+# passkey is set up, a browser with none of its own is told where the switch, a phone and a relay
+# are set up instead (fleet-serve windowGate); a new passkey is put to this computer as a notice it
+# answers with its own passkey, "That was me" or "Remove it" (enrolNotice, web/ui/enrol-notice.jsx);
+# and a desk window is never opened in a phone's place (the 409). Watched red, one break at a time:
+# the route's own refusal of a paired machine (with the pairing's allowlist opened too), the passkey
+# gate on the window, register taking any code, the switch never going bare, and a browser with a
+# passkey going bare.
 GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
 node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
 is "desk enrolment helper exits cleanly" "0" "$?"
-# 16 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
-gde_rows=16; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+# 24 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=24; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
 is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
 done < "$GDE/rows"
 rm -rf "$GDE"
+
+group "Ghosts: local trust opens a window only while no passkey is set up, and every passkey is touched for one thing"
+# bin/fleet-serve.mjs windowGate, enrolRefusal, assertionPurpose, enrolNotice and ghostSession;
+# lib/ghost-guard.mjs's fleet-serve verbs and ENROL_ROUTE; docs/ghosts/browser.md §5 and §8. Against
+# a real fleet-serve on a throwaway HOME, its configured listener on ::1 under a name a phone can open
+# and the localhost listener beside it. Local trust alone opens the four windows only on an empty
+# install, a desk window never takes a phone's or the terminal's place, a first window is refused at
+# register once a passkey appeared, and after the first passkey each window and every passkey route
+# takes one touched for its own purpose. A new passkey is told to every other device, never to
+# itself, and answered only with a passkey; a ghost's session is refused the terminal's verbs while a
+# person's is not, and the guard refuses them by name and holds the routes once. With the server,
+# guard and card from the revision before it (PGC_SOURCE), 23 of the 30 rows are red; the 7 left are
+# the controls and the residual, which hold both ways.
+GPG="$(mktemp -d "$TEST_RUNS.$$.passkey-gate.XXXXXX")"
+node "$ROOT/test/helpers/passkey-gate-check.mjs" > "$GPG/rows" 2> "$GPG/err"
+is "passkey gate helper exits cleanly" "0" "$?"
+is "passkey gate helper emits every row" "30" "$(wc -l < "$GPG/rows" | tr -d ' ')"
+is "passkey gate helper ran with no errors" "" "$(cat "$GPG/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GPG/rows"
+rm -rf "$GPG"
 
 group "TOTP matches RFC 6238"
 GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"

@@ -187,7 +187,7 @@ try {
   }
   const auditRows = h => fs.readFileSync(path.join(h.dir, 'audit'), 'utf8').trim().split('\n').map(JSON.parse);
   is('home audits its fresh passkey and proxy destination', true,
-    auditRows(home).some(x => x.verb === 'fleet_login_finish' && x.via === 'proxy' && x.host === 'laptop' && x.confirmed === 'passkey'));
+    auditRows(home).some(x => x.verb === 'fleet_login_finish' && x.via === 'proxy' && x.host === 'laptop' && x.confirmed === 'passkey:finish login'));
   is('remote audits the signed origin and its own login', true,
     auditRows(remote).some(x => x.verb === 'fleet_login_finish' && x.via === 'pair' && x.origin_host === 'vm' && x.origin_client === 'phone' && x.subject === r.id));
   const consumed = read(path.join(remote.fleet, 'logins', `${r.id}.json`));
