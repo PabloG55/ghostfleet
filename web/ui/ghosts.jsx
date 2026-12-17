@@ -38,7 +38,7 @@ import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
-import { useBrowserSetting, useBrowserView, withSites } from './ghost-logins.jsx';
+import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
 import './ghosts.css';
 
@@ -400,13 +400,35 @@ function useWide() {
   return w;
 }
 
-export function Ghosts({ id }) {
+export function Ghosts({ id, signin = null }) {
   const fleet = useFleet();
   const wide = useWide();
   const only = useUiMode(fleet).mode === 'ghosts';
   const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
-  const [form, setForm] = useState(null);               // null | { ghost } (Edit)
+  const [form, setForm] = useState(null);               // null | { ghost, signin?, kept? } (Edit)
   const ghosts = data?.ghosts || [];
+  // BACK FROM SETTINGS → SMS CODES to the sign-in that went there (ghost-logins.jsx toSmsCodes): the
+  // address names this ghost and that sign-in, and nothing else. Its list is read first, and the
+  // form, Sign-ins and the sign-in open together on the record as it is saved now, or nothing opens:
+  // a ghost or sign-in gone since, or a read that fails, leaves the page as it is, never half-open.
+  // Either way the address goes back to the ghost's own, so nothing opens twice. What the form had
+  // not saved when the line left is this ghost's to take back, once, and the reopened form starts
+  // from it (ghost-logins.jsx takeHeld): taken here whether or not the sign-in is still there.
+  useEffect(() => {
+    if (!signin || !data) return undefined;
+    let live = true;
+    const g = ghosts.find(x => !x.host_key && x.slug === id);
+    const done = () => fleet.go(route(id), { replace: true });
+    if (!g || !smsReturn(id, signin)) { done(); return undefined; }
+    const kept = takeHeld(g.slug);
+    fleet.ghostVerb('signins', { slug: g.slug }).then((r) => {
+      if (!live) return;
+      const rec = (r?.signins || []).find(s => s.id === signin);
+      if (rec) setForm({ ghost: g, signin: { rec, read: { signins: r.signins, sources: r.sources || [] } }, kept });
+      done();
+    }, () => { if (live) done(); });
+    return () => { live = false; };
+  }, [signin, id, !!data]);
   const hosts = machines(data);
   // The principal is this machine's: each machine keeps its own up, and the one the owner talks to
   // on a desk is the one on the desk's own machine.
@@ -549,7 +571,7 @@ export function Ghosts({ id }) {
       {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
-                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false}
+                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
@@ -1507,15 +1529,18 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   );
 }
 
-function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, onClose, onDone, onChanged }) {
+// `signin` is a sign-in to come back to (Ghosts, back from SMS codes): the form opens on Ask me
+// first, with Sign-ins and that sign-in open over it. `kept` is what this form had not saved when
+// the sign-in's SMS line left it (unsaved, below): it starts from those, still unsaved.
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
-  const [name, setName] = useState(ghost.name);
-  const [color, setColor] = useState(ghost.color);
+  const [name, setName] = useState(kept?.name ?? ghost.name);
+  const [color, setColor] = useState(kept?.color ?? ghost.color);
   // The plain line, never the role: the role is the ghost's instructions, with its commands and
   // key names, and a change to the line is told to the ghost by a note (lib/ghosts.mjs edit).
-  const [about, setAbout] = useState(ghost.about || '');
-  const [tab, setTab] = useState('basics');
+  const [about, setAbout] = useState(kept?.about ?? (ghost.about || ''));
+  const [tab, setTab] = useState(signin ? 'guard' : 'basics');
   const [drop, setDrop] = useState(null);
   const [gone, setGone] = useState([]);
   // undefined while it is read, null when it cannot be: the control is drawn either way, disabled
@@ -1528,7 +1553,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     fleet.models(project, ghost.slug).then((d) => {
       if (!on) return;
       const now = tierOf(d?.switching?.model || d?.now || d?.model);
-      setLive(now); setTier(now);
+      setLive(now); setTier(kept?.tier || now);
     }, () => { if (on) setLive(null); });
     return () => { on = false; };
   }, [project, ghost.slug]);
@@ -1619,7 +1644,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     } catch (x) { setScr(null); if (!pks.take(x, () => setScreen(true))) toast(x.message || String(x), 'bad'); }
     finally { setScrBusy(false); }
   };
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(kept?.words ?? '');
   const [added, setAdded] = useState([]);
   const [ruleOn, setRuleOn] = useState([]);
   const [ruleBusy, setRuleBusy] = useState('');
@@ -1686,7 +1711,18 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   //   EACH ASKS OVER THE FORM, never in its place (Modal `over`): the form drawn in place of a
   // confirm left the screen and came back, sliding down and up again, for a question about one
   // line of it. Now it stays where it is under the question, on the tab it was on.
-  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, onChanged });
+  // What Save would send and has not, and a rule half typed: what the SMS line holds while it is in
+  // Settings, for this form to start from on the way back (`kept`).
+  const unsaved = () => {
+    const e = {};
+    if (name !== ghost.name) e.name = name;
+    if (color !== ghost.color) e.color = color;
+    if (about !== (ghost.about || '')) e.about = about;
+    if (tier && live && tier !== live) e.tier = tier;
+    if (words) e.words = words;
+    return e;
+  };
+  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, open: signin, hold: unsaved, onChanged });
   let ask = null;
   if (drop) {
     const k = drop.kind;

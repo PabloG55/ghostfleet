@@ -40424,7 +40424,7 @@ rm -rf "$GM"
 # instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
 # reason appended under the field instead of said in its line; the values written into the
 # fixture's call log; the off words stacked under the window row instead of in its place; one es
-# key deleted; every scrim drawing its own dark again (the page 1% at five deep, which reads as
+# key deleted; every scrim drawing its own dark again (the page 3% at four deep, which reads as
 # black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
 # the row that guards it red. The hold card for a press says what the press does past its words: with
 # the button Enter presses and the other site a write was going to left out, both languages' rows.
@@ -40434,6 +40434,27 @@ rm -rf "$GM"
 # Forget takes it away and says so. Watched red: the card's usual question (4), login out of its
 # ONCE_ONLY (4), its line naming no page (4), the sheet showing no line (5), and Forget not handing
 # the list the record, which then showed the forgotten page when opened again (1).
+#   Codes by text are set up in Settings → SMS codes, not over a sign-in: the panel right after the
+# keys in full and Simple mode, its setup the one sheet and its key over it at two; under a texted
+# code's sender one line, the link with no key and the Mac off and the set-up words with a key or the
+# Mac's switch alone, both wordings in one cell; its tap saving through Save, staying on a bad sender
+# and saving once when right, with nothing past three sheets on the way; the address holding the two
+# ids and nothing typed; and the way back opening the form, Sign-ins and the sign-in together, after a
+# reload and from a bare address too, while a setup Settings opened closes onto Settings. Watched red:
+# the panel left out of Simple mode (2), the line always set up (1), a key not counted (3), the Mac's
+# switch not counted (1), the two wordings stacked (1), the setup opened over the sign-in again (5),
+# the tap going on after a field error (3) or skipping the save (3), the way back opening the form
+# alone (6, two of them the rows below of what the form had held), a setup Settings opened closing
+# onto the ghosts (2, and the helper stopped), the typed sender kept in session storage (1), the
+# sender added to the address (2), the ghosts route dropping the sign-in (5), a sign-in that is not
+# there still opening the form (1), a sign-in id matched by its start (1), and the Settings row on
+# the line's long sentences, two lines at 360 in es (3).
+#   What the ghost's form had not saved goes with the line in the page's memory only, keyed to its
+# ghost: back once on the return, still unsaved; gone from the form opened by hand and from the way
+# back taken again; never another ghost's; and in no storage, address or history entry. Off a Mac the
+# setup has no part for Messages. Watched red: the line holding nothing (2), what is held not dropped
+# once taken (1), held for whichever ghost comes back first (1), held in session storage too (1), and
+# the Mac's part drawn off a Mac (1).
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?

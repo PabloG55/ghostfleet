@@ -829,9 +829,9 @@ textarea { resize: vertical; }
 .scrim, .side-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50; display: grid; place-items: center; padding: 16px; }
 /* A SHEET OVER A SHEET OVER A SHEET DIMS WHAT IS UNDER IT ONCE, NOT ONCE PER SHEET. A sheet's
    `over` is drawn inside its own scrim (ui.jsx Modal), so every scrim darkened everything below
-   it again: two deep left 16% of the page, which reads as dimmed, and five deep (a ghost's form,
-   its sign-ins, a sign-in, the setup of texts, the key for the iPhone) left 1%, which reads as a
-   black hole behind the sheet. From the third sheet on, the scrim draws nothing and the sheet just
+   it again: two deep left 16% of the page, which reads as dimmed, and four deep (a ghost's form,
+   its sign-ins, a sign-in, and a question or a setup over that) left 3%, which reads as a black
+   hole behind the sheet. From the third sheet on, the scrim draws nothing and the sheet just
    under it is darkened by the same 0.4 instead: every sheet under the top one is dimmed once, and
    the page stays as two deep leaves it. One and two deep draw exactly as before. */
 .scrim .scrim .scrim { background: none; }
@@ -1527,6 +1527,15 @@ button.nav:hover { background: var(--panel2); }
 .set-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .set-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .set-row small { font-size: 12.5px; }
+/* ...and a row that opens a sheet (Settings → SMS codes, ghost-logins.jsx SmsSettings): the same
+   row as a button, a chevron where the switch is. Its state's two wordings share one cell, and
+   while it is read neither shows, so the row is its height before the answer comes. */
+button.set-row { width: 100%; min-height: var(--form-target); padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+button.set-row > .px-ico { flex: none; color: var(--dim); }
+button.set-row:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; border-radius: 4px; }
+.set-state { display: grid; }
+.set-state > * { grid-area: 1 / 1; min-width: 0; }
+.set-state > [aria-hidden] { visibility: hidden; }
 
 /* ══ the gate (gate.jsx): the team's sign-in and the phone's lock are one card ══════════ */
 /* Its own scroller: the shell (#app) is the screen and clips, so a card taller than a short phone

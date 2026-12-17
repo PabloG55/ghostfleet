@@ -11,8 +11,13 @@
 //   - Sign-ins (SigninsSheet): one row per site, each opening its sheet (SigninEdit), where the
 //     password comes from this machine's own store, 1Password or Bitwarden, and the one-time code
 //     from an authenticator key, a mailbox or a text.
-//   - A password manager not set up yet opens its setup (SourceSetup); a texted code opens the
-//     setup of texts (SmsSetup), whose key for the iPhone is shown once (TokenSheet).
+//   - A password manager not set up yet opens its setup (SourceSetup) over the sign-in.
+//   - Codes by text are set up once, for every sign-in, in Settings → SMS codes (SmsSettings): the
+//     setup of texts (SmsSetup) is the page's own sheet there, and a key for the iPhone is shown
+//     once over it (TokenSheet). A sign-in with a texted code has one line under its sender
+//     (SmsLine) saying whether they are; while they are not, its tap saves the sign-in and goes
+//     there, and closing the setup comes back to the sign-in (toSmsCodes), with what the ghost's form
+//     had not saved put back in it once (takeHeld). Nothing stacks past the sign-in's own sheet for it.
 //   - With no display to open a window on, Show opens the live view (web/ui/browser-view.jsx) through
 //     useBrowserView: the one opener, which the ghost's ask for its browser uses too.
 //
@@ -33,6 +38,7 @@ import { Skeleton } from './skeleton.jsx';
 import { Icon } from './icon.jsx';
 import { BrowserView } from './browser-view.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
+import { go, back, backTo, readdress } from './history.js';
 import { t, locale } from './i18n.js';
 
 // The server's sentence, in Spanish where it has one (ghosts.jsx refusal).
@@ -120,7 +126,10 @@ export function withSites(text, sites) {
 //   THE WINDOW ROW IS DRAWN ONLY WHILE THE SWITCH IS ON, in a cell it shares with the line that
 // says what off means: on or off, the cell is the taller's height, so the switch moving moves no
 // row under it.
-export function useBrowserSetting({ g, here = 'ok', install = '', display = true, onChanged }) {
+//   `open` is a sign-in to come back to ({ rec, read }: the record and the list it was read in,
+// ghosts.jsx's return from SMS codes): Sign-ins starts open, on that sign-in's sheet.
+//   `hold` answers what the ghost's form has not saved, for the line that leaves it (toSmsCodes).
+export function useBrowserSetting({ g, here = 'ok', install = '', display = true, open = null, hold = null, onChanged }) {
   const fleet = useFleet();
   const guard = g.guard || {};
   const [want, setWant] = useState(null);
@@ -128,7 +137,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
   const [asking, setAsking] = useState(false);
   const [none, setNone] = useState(false);
   const view = useBrowserView(g);
-  const [signins, setSignins] = useState(false);
+  const [signins, setSignins] = useState(!!open);
   const [modeNow, setModeNow] = useState(null);
   const [winBusy, setWinBusy] = useState(false);
   const pks = usePasskeySetup();
@@ -233,7 +242,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
   } else if (view.sheet) {
     ask = view.sheet;
   } else if (signins) {
-    ask = <SigninsSheet key="signins" g={g} onClose={() => setSignins(false)} />;
+    ask = <SigninsSheet key="signins" g={g} open={open} hold={hold} onClose={() => setSignins(false)} />;
   }
   return { rows, ask };
 }
@@ -255,10 +264,12 @@ export function useBrowserView(g) {
 // One row per site: its name, the site and who it signs in as, and how its code comes as a small
 // tag. A row opens its sheet; Add opens an empty one. The list is read when the sheet opens and
 // again after each save or removal, and a read that fails says so where the list would be.
-function SigninsSheet({ g, onClose }) {
+//   Opened to come back to a sign-in (`open`), it starts on the list that sign-in was read in and
+// on its sheet, so the three sheets are drawn together, whole, and the list is read again under them.
+function SigninsSheet({ g, open = null, hold = null, onClose }) {
   const fleet = useFleet();
-  const [read, setRead] = useState(null);        // { signins, sources } | { failed }
-  const [editing, setEditing] = useState(null);  // a record, or {} for a new one
+  const [read, setRead] = useState(open?.read || null);        // { signins, sources } | { failed }
+  const [editing, setEditing] = useState(open?.rec || null);   // a record, or {} for a new one
   const load = async () => {
     try { const r = await fleet.ghostVerb('signins', { slug: g.slug }); setRead({ signins: r.signins || [], sources: r.sources || [] }); }
     catch { setRead(x => (x && x.signins ? x : { failed: true })); }
@@ -268,7 +279,7 @@ function SigninsSheet({ g, onClose }) {
   const over = editing ? (
     <SigninEdit key={editing.id || 'new'} g={g} rec={editing.id ? editing : null} sources={read?.sources || []}
                 onSaved={(s) => { setEditing(s); load(); }} onRemoved={() => { setEditing(null); load(); }}
-                onSources={(sources) => setRead(x => ({ ...x, sources }))} onClose={() => setEditing(null)} />
+                onSources={(sources) => setRead(x => ({ ...x, sources }))} onSms={(id) => toSmsCodes(g.slug, id, hold?.())} onClose={() => setEditing(null)} />
   ) : null;
   return (
     <Modal sheet wide title={t('ghosts.signins.title', { name: g.name })} onClose={onClose} over={over}>
@@ -414,7 +425,7 @@ const pickOf = (ref) => ({ source: ref?.source || 'ghostfleet', refs: { '1passwo
 // the field marked and the reason said beside Save, so nothing above the footer moves.
 //   SAVED IN PLACE: the sheet stays open on the record it saved, each box it filled now saying
 // Saved, so the owner sees the password was kept without ever seeing it again.
-function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onClose }) {
+function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onSms, onClose }) {
   const fleet = useFleet();
   const rec = first;
   const o = rec?.otp || { method: 'none' };
@@ -433,7 +444,7 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
   const [landed, setLanded] = useState(0);
   const [bad, setBad] = useState(null);      // { field, text }
   const [why, setWhy] = useState('');
-  const [sheet, setSheet] = useState(null);  // 'advanced' | 'sms' | 'remove' | { source }
+  const [sheet, setSheet] = useState(null);  // 'advanced' | 'remove' | { source }
   // THE LOGIN PAGE the owner named at its first sign-in (lib/ghost-signins.mjs learnLogin): one line
   // under the site, while the site is the one it was learned on (a new site forgets it on save), and
   // Forget, after which its next first sign-in asks again. A question more is all Forget costs, so it
@@ -471,6 +482,8 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
     if (!REFS[p.source] || !REFS[p.source](item)) return { bad: t(`ghosts.signin.ref.${p.source}.bad`) };
     return { ref: { source: p.source, item } };
   };
+  // The record as saved, given back to the line under a texted code's sender (toSms); nothing when
+  // a field is wrong or the server refused it, each said where Save says it.
   const save = async (e) => {
     e?.preventDefault();
     if (busy) return;
@@ -514,7 +527,9 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
       setLanded(n => n + 1);
       setDirty(false);
       toast(t('ghosts.signin.savedDone', { label: r?.signin?.label || signin.label }), 'good');
-      onSaved(r?.signin || { ...signin, id: rec?.id });
+      const kept = r?.signin || { ...signin, id: rec?.id };
+      onSaved(kept);
+      return kept;
     } catch (x) {
       // The boxes keep what was typed, so a refused save is fixed and sent again, not typed again.
       setWhy(said(x));
@@ -531,11 +546,17 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
   const fromLine = bad?.field === 'from' ? 'bad' : 'hint';
   const fromInput = (e) => { setFrom(e.currentTarget.value); if (bad?.field === 'from') setBad(null); touched(); };
   const advancedSet = !!(more.pattern || more.timeout);
+  // SET UP SMS CODES SAVES FIRST, through Save itself: a field that is wrong is said and marked as
+  // Save says it, and the sheet stays. Saved, or saved already with nothing changed, the ghost's
+  // sheets close and Settings opens on SMS codes. What was typed goes nowhere but into that save.
+  const toSms = async () => {
+    if (busy) return;
+    const kept = rec && !dirty ? rec : await save();
+    if (kept?.id) onSms(kept.id);
+  };
   let over = null;
   if (sheet === 'advanced') {
     over = <AdvancedSheet key="advanced" more={more} onDone={(m) => { setMore(m); touched(); setSheet(null); }} onClose={() => setSheet(null)} />;
-  } else if (sheet === 'sms') {
-    over = <SmsSetup key="sms" onClose={() => setSheet(null)} />;
   } else if (sheet === 'remove') {
     over = (
       <Confirm key="remove" title={t('ghosts.signin.removeTitle', { label: rec.label })} action={t('ghosts.signin.removeYes')} danger sheet
@@ -616,10 +637,7 @@ function SigninEdit({ g, rec: first, sources, onSaved, onRemoved, onSources, onC
               <input id="gs-from" value={from} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={200}
                      aria-invalid={invalid('from')} aria-describedby="gs-from-line" disabled={busy} onInput={fromInput} />,
               <FieldLine id="gs-from-line" show={fromLine} hint={t('ghosts.signin.smsFromHint')} bad={bad?.field === 'from' ? bad.text : ''} />)}
-            <div class="ghost-sms-open">
-              <span class="muted small grow">{t('ghosts.signin.smsSetupHint')}</span>
-              <Btn onClick={() => setSheet('sms')} disabled={busy}>{t('ghosts.signin.smsSetup')}</Btn>
-            </div>
+            <SmsLine disabled={busy} onSetup={toSms} />
           </>) : null}
           {method === 'email' || method === 'sms' ? (
             <div class="ghost-advanced-open">
@@ -756,6 +774,107 @@ function SourceSetup({ id, onSaved, onClose }) {
 }
 
 // ── codes by text ────────────────────────────────────────────────────────────────────────────────
+// SET UP ONCE, IN SETTINGS, FOR EVERY SIGN-IN. The setup was a sheet over a sign-in's sheet, and
+// its key for the iPhone one more over that: five sheets deep, under a ghost's form, for something
+// that is not a ghost's at all, since the keys and the Mac's Messages are this machine's. It is
+// Settings → SMS codes now. A sign-in keeps its sender, the one thing about texts that is its own
+// (a texted code goes only to the sign-in it is for), and one line under it.
+
+// Whether codes by text are set up: a key for an iPhone exists, or this Mac's Messages switch is
+// on, read with the verb the setup itself reads. null while it is read; a read that fails is false,
+// so the way to set them up is what shows, and tapping it is harmless. `again` reads it again
+// (the setup closed), keeping the last answer up meanwhile.
+export function useSmsReady(again = 0) {
+  const fleet = useFleet();
+  const [ready, setReady] = useState(null);
+  useEffect(() => {
+    let live = true;
+    fleet.ghostVerb('sms', {}).then((r) => { if (live) setReady(!!((r?.tokens || []).length || r?.mac?.on)); }, () => { if (live) setReady(false); });
+    return () => { live = false; };
+  }, [again]);
+  return ready;
+}
+
+// THE ONE LINE UNDER A TEXTED CODE'S SENDER: the way to Settings while texts are not set up, and
+// plain words, with nothing to tap, once they are. Both wordings share one cell and neither shows
+// while the read is out, so the line is its height from the start and the answer moves nothing.
+function SmsLine({ disabled, onSetup }) {
+  const ready = useSmsReady();
+  const show = ready === null ? 'wait' : ready ? 'set' : 'unset';
+  const off = (k) => ({ 'aria-hidden': show !== k || undefined, inert: show !== k || undefined });
+  return (
+    <div class="ghost-sms-line" data-show={show}>
+      <button type="button" class="link ghost-sms-go" disabled={disabled} onClick={onSetup} {...off('unset')}>{t('ghosts.signin.smsGo')}</button>
+      <span class="muted ghost-sms-ready" {...off('set')}>{t('ghosts.signin.smsReady')}</span>
+    </div>
+  );
+}
+
+// THE WAY THERE AND BACK IS AN ADDRESS: the ghost's id and the sign-in's, and nothing else, so
+// nothing typed and nothing secret is carried, and a reload either still comes back or plainly
+// does not. Settings is #/settings/sms/<ghost>/<sign-in>, and the page left behind is readdressed
+// first as the sign-in's way back, #/ghosts/<ghost>/signin/<sign-in> (ghosts.jsx opens its three
+// sheets from that), so closing the setup is one step back, the browser's own included.
+const SMS_GHOST = /^[a-z0-9][a-z0-9-]{0,62}$/, SMS_SIGNIN = /^[0-9a-f]{8}$/;
+export const smsReturn = (slug, id) => (SMS_GHOST.test(String(slug)) && SMS_SIGNIN.test(String(id)) ? `/ghosts/${slug}/signin/${id}` : null);
+//   WHAT THE GHOST'S FORM HAD NOT SAVED goes too, but in this module's memory and nowhere else: not
+// storage, not the address, not the history entry, not the server. Settings takes the ghost's page's
+// place, so the form under the sign-in is gone with it, and its own fields (a new name, the line about
+// it, a rule half typed) would be dropped without a word. They are held here, keyed to their ghost,
+// and the return to that ghost's sign-in takes them back once (takeHeld, from ghosts.jsx); any other
+// opening of a form, that ghost's by hand or another ghost's return, never sees them. A reload
+// empties this module, so they are lost then, and the sign-in itself was saved before it left.
+// Settings opened directly holds nothing. The sign-in's own typed values are never here: the line
+// leaves only once its sheet is saved.
+let held = null;                                     // { slug, edits } | null
+export function takeHeld(slug) {
+  if (!held || held.slug !== slug) return null;
+  const { edits } = held;
+  held = null;
+  return edits;
+}
+function toSmsCodes(slug, id, edits = null) {
+  const ret = smsReturn(slug, id);
+  held = ret && edits && Object.keys(edits).length ? { slug, edits } : null;
+  if (!ret) { go('/settings/sms'); return; }
+  readdress(ret);
+  go(`/settings/sms/${slug}/${id}`);
+}
+
+// SETTINGS → SMS CODES (views.jsx Settings, in Simple mode and full, where this machine has ghosts):
+// one row, saying whether texts are set up, that opens their setup as the page's own sheet. The
+// sheet is the address, #/settings/sms, so a sign-in can send the owner straight to it. Closed, it
+// goes back where it was opened from: Settings itself, or the sign-in named in the address.
+export function SmsSettings({ rest = [] }) {
+  const open = rest[0] === 'sms';
+  const ret = open ? smsReturn(rest[1], rest[2]) : null;
+  // Read again each time the sheet opens or closes, however it closed: a back swipe closes it too.
+  const ready = useSmsReady(open);
+  const show = ready === null ? 'wait' : ready ? 'set' : 'unset';
+  const off = (k) => ({ 'aria-hidden': show !== k || undefined });
+  // The entry before is where it goes back to when it is the one this sheet came from; with none
+  // (a reload in a new tab, a link) that place replaces this entry, so back never lands here again.
+  const close = () => {
+    const to = ret || '/settings';
+    if (backTo(null) === to) back(to); else go(to, { replace: true });
+  };
+  return (
+    <Fragment>
+      <section class="panel settings-sms">
+        <h2>{t('settings.sms')}</h2>
+        <button type="button" class="set-row set-open" data-show={show} onClick={() => go('/settings/sms')}>
+          <span class="grow">
+            <span class="set-state"><b {...off('unset')}>{t('settings.smsUnset')}</b><b {...off('set')}>{t('settings.smsSet')}</b></span>
+            <small class="muted">{t('settings.smsHint')}</small>
+          </span>
+          <Icon name="chevron" />
+        </button>
+      </section>
+      {open ? <SmsSetup onClose={close} /> : null}
+    </Fragment>
+  );
+}
+
 // iPhone first: a Shortcuts automation posts each text with a code to this machine, through a key
 // made here. Making one opens it, once, with the steps to follow and the address and key in them
 // (TokenSheet); after that it is a row with when it was made and last used, and Revoke. On a Mac,
