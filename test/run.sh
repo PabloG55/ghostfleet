@@ -39851,7 +39851,9 @@ fi
 # address read inside a v6 one (6), the shared range left out (1), its own names not consulted (3),
 # a lookup not kept between check and connect (2), a refusal judged on the first address only (4),
 # a stub port that ignores the fleet's (1), any SOCKS command connecting (1), no WebRTC preference
-# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport).
+# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport); and, for the
+# address forms below the v6 words, the local-use NAT64 prefix read at one length only, Teredo
+# and 198.18.0.0/15 left out (see the break table in the PR that added them).
 group "Ghosts: a ghost's browser reaches only the internet: never this computer or its network, by any name, address, port or protocol"
 if command -v node >/dev/null 2>&1; then
   GN="$(mktemp -d "$TEST_RUNS.$$.gn.XXXXXX")"
@@ -39859,7 +39861,7 @@ if command -v node >/dev/null 2>&1; then
   is "net helper exits cleanly" "0" "$?"
   is "net helper: no errors" "" "$(cat "$GN/err")"
   # With no browser here the browser's rows are one #SKIP row, and the rest still run.
-  gnmin=18; grep -q '^#SKIP' "$GN/rows" && gnmin=14
+  gnmin=22; grep -q '^#SKIP' "$GN/rows" && gnmin=18
   is "net helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GN/rows")" -ge "$gnmin" ] && echo yes || echo "no: $(wc -l < "$GN/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
