@@ -85,6 +85,17 @@ try {
                 form: { method: 'POST', host: 'portal.example.com', path: '/pay' }, button: 'Pay now' })] },
               { id: 'w3', at: now - 30, tool: 'mcp__ghost-browser__click', state: null, acts: [act({ reasons: ['submit'], name: 'Finish', sent: { method: 'POST', host: 'collect.example.net', path: '/beacon' } })] }];
           }
+          if (q.get('holds') === '2') {
+            // A sign-in's first submit, as lib/ghost-guard.mjs actOf hands it over: a form posted to the
+            // page it is on, and a script's sign-in, held at the write it sent to another path.
+            const g = j.ghosts.find(x => x.slug === 'steady-heron'), now = Math.floor(Date.now() / 1000);
+            const act = (origin, more) => ({ kind: 'browser', origin, role: 'button', via: 'click', action: 'click', reasons: ['login'], ...more });
+            g.holds = [
+              { id: 'l1', at: now - 60, tool: 'mcp__ghost-browser__click', state: null, acts: [act('https://portal.example.com', { name: 'Sign in',
+                form: { method: 'POST', host: 'portal.example.com', path: '/login' }, signin: '3a7f19c2', login: '/login', page: '/login' })] },
+              { id: 'l2', at: now - 30, tool: 'mcp__ghost-browser__click', state: null, acts: [act('https://billing-svc.example.com', { name: 'Continue',
+                sent: { method: 'POST', host: 'billing-svc.example.com', path: '/api/session' }, signin: 'b41d0e88', login: '/api/session', page: '/signin' })] }];
+          }
           return new Response(JSON.stringify(j), { status: 200 });
         });
       return real(url, opts);
@@ -449,6 +460,89 @@ try {
     await shot(`hold-writes-${l}`);
     await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   }
+
+  // ── RULING 2 (ii): a sign-in's first submit asks which page is its login ──
+  // The card asks that question in place of its own, names the page and the button (and, for a
+  // script's sign-in, where it sends), and offers Once and No only. Then the sheet: the page a sign-in
+  // learned is one line under its site, with Forget, after which it is gone and asked again.
+  const shotW = async (name, w) => {
+    if (!shots) return;
+    await ev(() => { const t = document.querySelector('.toasts'); if (t) t.style.visibility = 'hidden'; });
+    for (const scheme of ['dark', 'light']) {
+      await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: scheme }] });
+      await sleep(120);
+      const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(shots, `${w}-${scheme}-${name}.png`), Buffer.from(data, 'base64'));
+    }
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await ev(() => { const t = document.querySelector('.toasts'); if (t) t.style.visibility = ''; });
+  };
+  const width = async (w) => { await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 844, deviceScaleFactor: 1, mobile: true }); await sleep(300); };
+  for (const [l, W] of [['en', en], ['es', es]]) {
+    await open(`holds=2&lang=${l}`, '/ghosts/steady-heron');
+    await until(() => document.querySelectorAll('.ghost-chat .ghost-hold').length >= 2, 80);
+    const want = [
+      [fill(W['ghosts.hold.login.q'], { site: 'portal.example.com' }), fill(W['ghosts.hold.browser.login'], { what: '“Sign in”', page: '/login' }), W['ghosts.why.login'], [W['ghosts.hold.once'], W['ghosts.hold.no']], true],
+      [fill(W['ghosts.hold.login.q'], { site: 'billing-svc.example.com' }), fill(W['ghosts.hold.browser.loginTo'], { what: '“Continue”', page: '/signin', path: '/api/session' }), W['ghosts.why.login'], [W['ghosts.hold.once'], W['ghosts.hold.no']], true]];
+    for (const w of [390, 360]) {
+      await width(w);
+      is(`${l} at ${w}: a sign-in's first submit asks whether this is its login page, names the page and the button (and where a script's sends), offers Allow once and No only, and fits its box`,
+         want, await ev(() => [...document.querySelectorAll('.ghost-chat .ghost-hold')].slice(-2).map((c) => {
+           const msg = c.closest('.msg'), box = c.closest('.bubble')?.getBoundingClientRect();
+           return [msg.querySelector('p.plain')?.textContent.trim(), c.querySelector('.ghost-hold-what')?.textContent.trim(), c.querySelector('.ghost-hold-why')?.textContent.trim(),
+             [...msg.querySelectorAll('.ghost-hold-answers button')].map(b => b.textContent.trim()),
+             [...msg.querySelectorAll('p.plain, .ghost-hold-what, .ghost-hold-why, .ghost-hold-answers button')].every(x => !!box && x.getBoundingClientRect().right <= box.right + 0.5)];
+         })));
+      await ev(() => [...document.querySelectorAll('.ghost-chat .ghost-hold')].at(-1)?.closest('.msg')?.scrollIntoView({ block: 'end' }));
+      await shotW(`login-card-${l}`, w);
+    }
+    await width(390);
+  }
+  const loginLine = () => ev(() => {
+    const m = [...document.querySelectorAll('.modal[role=dialog]')].at(-1), row = m?.querySelector('.ghost-signin-login'), r = row?.getBoundingClientRect(), mr = m?.getBoundingClientRect();
+    const b = row?.querySelector('button');
+    return row ? [row.querySelector('span')?.textContent.trim(), b?.textContent.trim(), b?.getAttribute('aria-label'),
+                  row.previousElementSibling?.querySelector('#gs-site') ? 'under the site' : 'elsewhere', !!r && !!mr && r.right <= mr.right + 0.5 && r.left >= mr.left - 0.5] : null;
+  });
+  const openSignin = async (n) => {
+    await until(() => !!document.querySelector('.btn.ghost-edit'), 60);
+    await click('.btn.ghost-edit');
+    await until(() => !!document.getElementById('ghost-tab-guard'));
+    await ev(() => document.getElementById('ghost-tab-guard').click());
+    await until(() => !!document.querySelector('.ghost-signins-open'));
+    await click('.ghost-signins-open');
+    await until(() => document.querySelectorAll('.ghost-signin-row').length > 0);
+    await ev((i) => document.querySelectorAll('.ghost-signin-row')[i]?.click(), n);
+    return until(() => !!document.getElementById('gs-site'));
+  };
+  for (const [l, W] of [['en', en], ['es', es]]) {
+    await open(`lang=${l}`, '/ghosts/steady-heron');
+    await openSignin(0);
+    for (const w of [390, 360]) {
+      await width(w);
+      is(`${l} at ${w}: the sign-in's sheet shows the login page it learned as one line under its site, with Forget, inside the sheet`,
+         [fill(W['ghosts.signin.loginAt'], { page: 'portal.example.com/login' }), W['ghosts.signin.forget'], W['ghosts.signin.forgetLabel'], 'under the site', true], await loginLine());
+      await shotW(`login-line-${l}`, w);
+    }
+    await width(390);
+  }
+  // Forget: the line goes at once, with a toast, and a sign-in with none learned shows none.
+  await open('', '/ghosts/steady-heron');
+  await openSignin(0);
+  await click('.ghost-signin-login .btn', en['ghosts.signin.forget']);
+  const forgot = await until(() => !document.querySelector('.ghost-signin-login'), 40);
+  const toastSaid = await ev(() => document.querySelector('.toasts')?.textContent || '');
+  await click('.modal > header .x');
+  await sleep(200);
+  await ev(() => document.querySelectorAll('.ghost-signin-row')[0]?.click());
+  await until(() => !!document.getElementById('gs-site'));
+  const again = await loginLine();
+  await click('.modal > header .x');
+  await sleep(200);
+  await ev(() => document.querySelectorAll('.ghost-signin-row')[1]?.click());
+  await until(() => !!document.getElementById('gs-site'));
+  is('Forget takes the line away at once and says it will ask again; the sheet opened again shows none, and a sign-in with none learned shows none',
+     [true, true, null, null], [forgot, toastSaid.includes(en['ghosts.signin.forgotten']), again, await loginLine()]);
 
   // ── in Spanish ──
   await open('lang=es', '/ghosts/steady-heron');

@@ -463,6 +463,10 @@
 .ghost-form .ghost-imap-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em; gap: var(--form-gap); }
 .ghost-form :is(.ghost-sms-open, .ghost-advanced-open) { display: flex; align-items: center; gap: 12px; }
 .ghost-form .ghost-sms-open .btn { flex: none; }
+/* The login page a sign-in learned: one line under its site, its Forget beside it. */
+.ghost-form .ghost-signin-login { display: flex; align-items: center; gap: 12px; margin-top: -4px; }
+.ghost-form .ghost-signin-login > span { min-width: 0; overflow-wrap: anywhere; }
+.ghost-form .ghost-signin-login .btn { flex: none; }
 .ghost-form .btn.ghost-more { gap: 6px; padding-left: 0; padding-right: 0; background: transparent; border-color: transparent; color: var(--cyan); }
 .ghost-form .ghost-signin-edit .btn.ghost-rm { align-self: flex-start; margin-top: 6px; }
 .ghost-form > footer .ghost-signin-why { min-width: 0; margin: 0; font-size: 13px; line-height: 1.3; color: var(--dim); }

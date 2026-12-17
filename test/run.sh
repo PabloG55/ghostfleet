@@ -40047,14 +40047,25 @@ fi
 # no POST. Watched red with a press's writes passed whenever a fill is held for its site, whatever
 # the press's own answer (1: that type=button's write left). The code is filled with 12 s of its
 # 30 left, since the stub takes only the current one and the press between takes a second or two.
-# 94 rows with no browser here (the engine's are one skip), 115 with.
+#   Ruling 2. (i) A form the ghost typed into, any field of it, is no sign-in: on the server, at the
+# press and at the fill; on the engine, an email change beside the current password, and the real
+# login with its username typed, each held saying it typed. (ii) A sign-in's first submit asks which
+# page is its login, Once or No (Always a 409); Once keeps the form's action path, or a script's
+# write path; the next goes unheld, another path is held, Forget asks again. Watched red one break at
+# a time: the page not reading typedAny (2) or the server not keeping it from the fill (1), the guard
+# not reading it (4) or not saying `typed` (3), any learned page granting (5), no first-sign-in hold
+# (32), login out of ONCE_ONLY (10), a Once kept behind the learned page (4), learnLogin keeping
+# nothing (18), the check not given the learned pages (14), the held act losing its page (17), a
+# click that submits nothing claiming nothing (2: the script's sign-in) or claiming the code too (2:
+# the seam's type=button inside the code's form, and the code after it).
+# 97 rows with no browser here (the engine's are one skip), 126 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 94 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 97 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
@@ -40417,6 +40428,12 @@ rm -rf "$GM"
 # black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
 # the row that guards it red. The hold card for a press says what the press does past its words: with
 # the button Enter presses and the other site a write was going to left out, both languages' rows.
+#   A sign-in's first submit (ruling 2 (ii)): its card asks whether this is the login page, names
+# the page and the button (and where a script's sends) and offers Allow once and No, at 390 and 360
+# in both languages; the sheet shows the page learned as one line under the site with Forget, and
+# Forget takes it away and says so. Watched red: the card's usual question (4), login out of its
+# ONCE_ONLY (4), its line naming no page (4), the sheet showing no line (5), and Forget not handing
+# the list the record, which then showed the forgotten page when opened again (1).
 group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
 GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
 node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
@@ -40458,9 +40475,14 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # (4), the second gone (1), the off moment ignored (2), ctime read in place of birthtime (1), and
 # refused for good once off (7). The socket sits under the home the helper is given
 # here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
+#   A sign-in's login page (ruling 2 (ii)) is four rows of it: an edit keeps it on the same site and
+# never sets it, a new site forgets it; Forget is the owner's; one that is not a bare path makes the
+# record none; and the sign-ins file that holds it refuses a ghost's sed, script and Edit. Watched
+# red one break at a time: the save taking `login` from its body (1), the save keeping it across a
+# new site (1), signin-forget open to a ghost (1), signinOf taking a login with a query (1).
 GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "76" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "80" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
