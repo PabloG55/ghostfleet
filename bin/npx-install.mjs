@@ -36,8 +36,18 @@ if (argv[0] === 'install' || argv[0] === 'uninstall') {
 // own path, and the one thing it reads the cwd for is the closing re-run line: with
 // cwd = the package dir it decided the reader was standing next to an install.sh, and told
 // them to run `./install.sh --verbose` from a directory that has none.
+// NPM'S GUESS IS NOT THE READER'S EDITOR. npm puts EDITOR into every child it runs: the
+// reader's EDITOR, else their VISUAL, else `vi` (measured, npm 11: `npm exec -c env` with
+// neither set prints EDITOR=vi). install.sh offers Neovim only to somebody who named no
+// editor, so under npx nobody was ever offered it, and a fresh Linux image (which has no vi)
+// was told "vi (your editor, which ^N opens) is not installed". `vi` with no VISUAL is what
+// npm writes when the reader set nothing, so it is dropped here; a reader who did choose vi
+// is asked about Neovim once and can say no.
+const env = { ...process.env };
+if (env.npm_command && env.EDITOR === 'vi' && !env.VISUAL) delete env.EDITOR;
 const res = spawnSync('bash', [installSh, ...argv], {
   stdio: 'inherit',
+  env,
 });
 
 if (res.error) {
