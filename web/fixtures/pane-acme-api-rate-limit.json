@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "project": "acme-api",
+  "session": "rate-limit",
+  "scrollback": 0,
+  "at": 1755795600,
+  "pane": "\n\u001b[38;5;211m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[1m\u001b[38;5;211mWARNING:\u001b[0m \u001b[1m\u001b[38;5;211mClaude\u001b[0m \u001b[1m\u001b[38;5;211mCode\u001b[0m \u001b[1m\u001b[38;5;211mrunning\u001b[0m \u001b[1m\u001b[38;5;211min\u001b[0m \u001b[1m\u001b[38;5;211mBypass\u001b[0m \u001b[1m\u001b[38;5;211mPermissions\u001b[0m \u001b[1m\u001b[38;5;211mmode\u001b[0m\n\n  In Bypass Permissions mode, Claude Code will not ask for your approval\n  before running potentially dangerous commands.\n  This mode should only be used in a sandboxed container/VM that has\n  restricted internet access and can easily be restored if damaged.\n\n  By proceeding, you accept all responsibility for actions taken while running\n  in Bypass Permissions mode.\n\n  \u001b]8;id=zaxmda;https://code.claude.com/docs/en/security\u001b\\https://code.claude.com/docs/en/security\u001b]8;;\u001b\\\n\n  \u001b[38;5;153m❯\u001b[39m \u001b[38;5;153mNo,\u001b[39m \u001b[38;5;153mexit\u001b[39m\n    Yes, I accept\n\n  \u001b[38;5;248menter\u001b[39m \u001b[38;5;248mto\u001b[39m \u001b[38;5;248mconfirm\u001b[39m \u001b[38;5;248m·\u001b[39m \u001b[38;5;248mesc\u001b[39m \u001b[38;5;248mto\u001b[39m \u001b[38;5;248mcancel\u001b[39m\n\n\n\n\n\n\n\n\n\n\n\n\n",
+  "prompt": {
+    "kind": "menu",
+    "agent": "",
+    "tool": "",
+    "command": "",
+    "question": "https://code.claude.com/docs/en/security",
+    "options": [
+      {
+        "n": "1",
+        "label": "No, exit"
+      },
+      {
+        "n": "2",
+        "label": "Yes, I accept"
+      }
+    ],
+    "fingerprint": "9ba1acff95357e10",
+    "screen": "bypass"
+  }
+}
