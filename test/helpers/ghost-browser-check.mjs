@@ -571,6 +571,36 @@ if (!found.ok) {
     is('… and text that is not there is waited for, then said', [true, true], [r.error, /waited 1 s/.test(r.text)]);
     r = await m.call('wait', { url: '/inside' });
     is('… and an address', false, r.error);
+    // The same Sign in, from a form that sends itself late, as a page that checks something first
+    // does: where it went is the code page, however late it started going there. A press waits up to
+    // 600 ms for its page to start loading and reads its answer about 760 ms after it; a form sent
+    // at 680 ms, between the two, is caught by neither of those, and with the server holding its
+    // answer for a second the new page lands long after the answer was read. 750 ms with no hold is
+    // the shape a slow runner showed, where the new page lands while the old one is being read.
+    const clickDid = () => asked.filter(a => a.action === 'click' && a.did).at(-1);
+    for (const [late, hold, how] of [[680, 1000, 'sends itself 680 ms after the press and its answer is held a second'], [750, 0, 'sends itself 750 ms after the press']]) {
+      await m.call('open', { url: `${site.base}/login?late=${late}${hold ? `&hold=${hold}` : ''}` });
+      t = await m.call('tree');
+      await m.call('password', { signin: 'portal', ref: refOf(t.text, /textbox "Password"/), username_ref: refOf(t.text, /textbox "Username"/) });
+      t = await m.call('tree');
+      r = await m.call('click', { ref: refOf(t.text, /button "Sign in"/) });
+      is(`a sign-in form that ${how}: the press went to the code page, which the answer and the server are told`,
+         [true, 'navigated', `${site.base}/login/code`], [r.text.includes(`went to ${site.base}/login/code`), clickDid()?.did?.effect, clickDid()?.did?.url]);
+    }
+    // And the other way: a press that changes the page and goes nowhere says so, and one that changes
+    // nothing while a frame of the page starts loading late (an ad reloading itself, 700 ms after the
+    // press, its answer held 4 s) is answered without waiting for that frame.
+    await m.call('open', { url: `${site.base}/ad-frame?late=700&hold=4000` });
+    t = await m.call('tree');
+    r = await m.call('click', { ref: refOf(t.text, /button "Show more"/) });
+    is('a press that changes the page and goes nowhere: changed, and so said', [true, 'changed', `${site.base}/ad-frame?late=700&hold=4000`],
+       [/Something on the page changed/.test(r.text), clickDid()?.did?.effect, clickDid()?.did?.url]);
+    t = await m.call('tree');
+    const ad0 = site.slow();
+    r = await m.call('click', { ref: refOf(t.text, /button "Refresh the ad"/) });
+    const ad1 = site.slow();
+    is('a press that changes nothing while a frame of the page starts loading late: none, answered while that frame still waits on its answer',
+       [true, 'none', 1, 0], [/Nothing readable on the page changed/.test(r.text), clickDid()?.did?.effect, ad1.asked - ad0.asked, ad1.answered - ad0.answered]);
     // A code goes only into a field that reads as one: the engine refuses any other itself, though the
     // check here let it (SET_FN), and a field marked only by its autocomplete takes one, and takes
     // another once that autocomplete has been turned off.

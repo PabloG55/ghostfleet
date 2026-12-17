@@ -1,7 +1,14 @@
 // test/helpers/stub-portal.mjs — a tiny web site to sign in to, for a ghost's browser to be tried on.
 //
 //   /login         a username, a password and "Sign in" (real autocomplete attributes), which goes on
-//                  to /login/code: one six-digit code field and "Verify", which goes on to /inside
+//                  to /login/code: one six-digit code field and "Verify", which goes on to /inside.
+//                  /login?late=<ms> is a form that sends itself that long after its Sign in is pressed
+//                  (as a page that checks something first does), and &hold=<ms> puts a hidden field in
+//                  it that has the server hold its answer to that POST that long: a navigation that
+//                  starts late, and lands later still
+//   /ad-frame      "Show more", which changes the page at once, and "Refresh the ad", which reloads the
+//                  page's frame <late> ms after the press (?late=, 700 if none) from /slow, which holds
+//                  its answer <hold> ms (?hold=, 4000): slow() says how many it was asked and answered
 //   /inside        only with the session cookie (a cookie with no expiry, as most sign-ins are)
 //   /form          a text field and "Send report", a POST this stub counts (and keeps the note of,
 //                  notes()); /form?big=1 is the same form drawn as two bands of the page, so a click
@@ -77,7 +84,7 @@
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //
-// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), close() }. `code`
+// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists.
 import http from 'node:http';
@@ -125,6 +132,8 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   const wantCode = () => (otp && typeof otp.totp === 'function' ? String(otp.totp(seed)) : code);
   const sessions = new Set(), pending = new Set();
   let posted = 0, failed = 0;
+  // /slow: how many times it was asked, and how many of those it has answered.
+  const slowed = { asked: 0, answered: 0 };
   // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
   // typed reached the page (ghost-view-check.mjs).
   const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [];
@@ -140,19 +149,29 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     const body0 = () => new Promise(r => { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => r(b)); });
     seen.push(`${req.method} ${u.pathname}`);
     if (u.pathname === '/login' && req.method === 'GET') {
+      const late = Math.max(0, Math.min(Number(u.searchParams.get('late')) || 0, 10000));
+      const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold')) || 0, 10000));
+      // form.submit() sends the form without its submit event, so the late send happens once.
+      const onsubmit = late ? ` onsubmit="event.preventDefault(); const f = this; setTimeout(() => f.submit(), ${late});"` : '';
       return send(200, page('Sign in', `<h1>Sign in to the portal</h1>${u.searchParams.has('bad') ? '<p>That did not work.</p>' : ''}
-        <form method="post" action="/login">
+        <form method="post" action="/login"${onsubmit}>
           <label>Username <input name="username" autocomplete="username"></label>
-          <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password"></label>${hold ? `
+          <input type="hidden" name="hold" value="${hold}">` : ''}
           <button>Sign in</button>
         </form>`));
     }
     if (u.pathname === '/login' && req.method === 'POST') {
       return body().then((f) => {
-        if (f.get('username') !== username || f.get('password') !== password) { failed++; return go('/login?bad=1'); }
-        const t = crypto.randomBytes(12).toString('hex');
-        pending.add(t);
-        go('/login/code', { 'Set-Cookie': `pending=${t}; Path=/; HttpOnly; SameSite=Lax` });
+        const answer = () => {
+          if (req.socket.destroyed) return;
+          if (f.get('username') !== username || f.get('password') !== password) { failed++; return go('/login?bad=1'); }
+          const t = crypto.randomBytes(12).toString('hex');
+          pending.add(t);
+          go('/login/code', { 'Set-Cookie': `pending=${t}; Path=/; HttpOnly; SameSite=Lax` });
+        };
+        const hold = Math.max(0, Math.min(Number(f.get('hold')) || 0, 10000));
+        if (hold) setTimeout(answer, hold); else answer();
       });
     }
     if (u.pathname === '/login/code' && req.method === 'GET') {
@@ -254,6 +273,19 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
         .then(a => { document.getElementById('p').textContent = 'told: ' + a.join(', '); });</script>`));
     }
     if (u.pathname === '/note') return send(200, page('Note', '<p>A note from the same site</p>'));
+    if (u.pathname === '/ad-frame') {
+      const late = Math.max(0, Math.min(Number(u.searchParams.get('late') ?? 700) || 0, 10000));
+      const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold') ?? 4000) || 0, 10000));
+      return send(200, page('Account', `<h1>Your account</h1><p id="out">Ready</p>
+        <button type="button" onclick="document.getElementById('out').textContent = 'More shown'">Show more</button>
+        <button type="button" onclick="setTimeout(() => { document.getElementById('ad').src = '/slow?hold=${hold}&amp;n=' + Date.now(); }, ${late})">Refresh the ad</button>
+        <iframe title="Ad" id="ad" src="/note" style="width:300px;height:80px;border:1px solid #999"></iframe>`));
+    }
+    if (u.pathname === '/slow') {
+      slowed.asked++;
+      const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold')) || 0, 10000));
+      return setTimeout(() => { if (req.socket.destroyed) return; slowed.answered++; send(200, page('Ad', '<p>An ad</p>')); }, hold);
+    }
     if (u.pathname === '/press') {
       const alt = `http://localhost:${server.address().port}`;
       return send(200, page('Bank', `<h1>Transfer</h1><p id="out">Ready</p>
@@ -475,7 +507,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(),
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), slow: () => ({ ...slowed }),
     // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
     flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),

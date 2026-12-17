@@ -222,6 +222,10 @@ and path with no query). `stopped` lists the writes the press's page sent that n
 `{ method, where }`, and `stop` is `held` or `refused`. An `open` that is refused, by its own address or by a redirect, is reported
 the same way with `effect: 'refused'`. That row allows nothing.
 
+A navigation of the tab's own page that has started by the time the answer is read is `navigated`,
+waited out to the address it lands on, however late the page started it. One the page starts after
+the answer cannot be in it; the press after it finds its refs gone and is told to read the page again.
+
 Every answer carries `ports: [n…]`: every port the server listens on, read from each of its
 listeners (the configured one and the localhost one), with the default 8787 beside them. Each one
 is one of the fleet's from then on, which no page of this browser may reach (§1). While the owner has the
