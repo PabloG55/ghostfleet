@@ -117,7 +117,22 @@ if [ "$EVENT" = "SessionEnd" ]; then
   # its end is not a fleet session ending.
   [ -f "$FLEET_DIR/$SESSION.json" ] && ! jq -e '.nested_under' "$FLEET_DIR/$SESSION.json" >/dev/null 2>&1 \
     && _know SessionEnd "sock=${CLAUDE_FLEET_SOCK:-}" "slot=${CLAUDE_FLEET_SLOT:-}"
-  [ -f "$FLEET_DIR/$SESSION.json" ] && _dbg "SessionEnd $SESSION reason=$(printf '%s' "$input" | jq -r '.reason // "?"' 2>/dev/null) job=${CLAUDE_JOB_DIR##*/} tmux=${TMUX_PANE:-} — record removed"
+  _se_reason="$(printf '%s' "$input" | jq -r '.reason // "?"' 2>/dev/null)"
+  [ -f "$FLEET_DIR/$SESSION.json" ] && _dbg "SessionEnd $SESSION reason=$_se_reason job=${CLAUDE_JOB_DIR##*/} tmux=${TMUX_PANE:-} — record removed"
+  # THE ONE FACT THAT OUTLIVES THE RECORD: which conversation this slot ended on, so the
+  # relaunch after an /exit resumes it (lib/slot-claim.mjs lastOf has why). From the record,
+  # whose sock and slot are the pane's own. Not on `clear`: /clear is the owner moving the slot
+  # on to a new conversation in the same process, whose own record is written a moment later.
+  # Not for a nested agent, whose end is not the slot's. Written whole and renamed into place.
+  if [ -f "$FLEET_DIR/$SESSION.json" ] && [ "$_se_reason" != clear ]; then
+    jq -c --arg ts "$(date +%s)" 'select((.nested_under // null) == null and (.sock // "") != "" and (.slot // "") != "")
+      | {id: .session_id, ts: ($ts | tonumber), agent: (.agent // "claude"), sock, slot, cwd: (.cwd // ""), transcript: (.transcript // "")}' \
+      "$FLEET_DIR/$SESSION.json" 2>/dev/null > "$FLEET_DIR/.last.$$" \
+    && _se_k="$(jq -r '"\(.sock).\(.slot)"' "$FLEET_DIR/.last.$$" 2>/dev/null)" \
+    && case "$_se_k" in ''|*/*|.*) false ;; *[!A-Za-z0-9._~+-]*) false ;; *) true ;; esac \
+    && mv -f "$FLEET_DIR/.last.$$" "$FLEET_DIR/$_se_k.last"
+    rm -f "$FLEET_DIR/.last.$$" 2>/dev/null
+  fi
   # .wait too: a watcher waiting on this session's background job (see _wait_watch) reads
   # the file going as "the session moved on", which an ended session has.
   rm -f "$FLEET_DIR/$SESSION.json" "$FLEET_DIR/$SESSION.task" "$FLEET_DIR/$SESSION.resume" \

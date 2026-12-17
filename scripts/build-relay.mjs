@@ -20,7 +20,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { CLIENT_HOST } from '../lib/relay/join-code.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -164,7 +164,10 @@ export async function buildRelay({ out, origins: input, loopback = false, host =
   return { out, version, files: shell, policy: csp };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+// Both sides realpath'd: node resolves the main module through symlinks, and argv[1] keeps
+// the caller's spelling (see lib/slot-claim.mjs's own guard for what that cost).
+const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && isMain()) {
   const args = process.argv.slice(2);
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
   try {
