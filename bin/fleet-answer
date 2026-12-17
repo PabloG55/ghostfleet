@@ -8,7 +8,10 @@
 # Claude's input box and submits a turn, but a worker sitting on a dialog needs a
 # literal key, not a prompt. fleet-answer just presses keys.
 #
-#   <text>       a literal string (e.g. "2" or "yes"); sent then Enter
+#   <text>       a literal string (e.g. "2" or "yes"); sent then Enter. On a menu drawn
+#                WITHOUT numbers ("❯ No, exit / Yes, I accept") an option's number is not
+#                typed: it is walked to with arrows, read back, and then chosen with Enter
+#                (--no-enter or not); exit 5 when the selection did not get there.
 #   --no-enter   don't press Enter after the text
 #   --key <Name> a tmux key name (Enter, Escape, Up, Down, Left, Right, Space,
 #                Tab, BSpace, …); repeat to send a sequence. Overrides <text>.
@@ -147,6 +150,17 @@ if [ "$drc" = 0 ] && [ "$NOENTER" != 1 ] && [ "$dialog" = question-option ]; the
   NOENTER=1
   echo "fleet-answer: '$SESSION' is showing a question picker — sending '$TEXT' without Enter (a digit there selects and moves on)." >&2
 fi
+# AN UNNUMBERED MENU IS CHOSEN BY ARROWS, THEN ENTER. Claude's consent to bypass permissions and its
+# folder-trust prompt draw "❯ No, exit / Yes, I accept" with no numbers, and a digit there does
+# nothing: the app's "Yes, I accept" sent "2", the screen stayed on "No, exit", and the person saw
+# nothing happen. With an Enter after the digit it is worse, since Enter takes the highlighted
+# "No, exit". The detector names the arrows from the selection to the option this number is; they
+# go, the pane is read again, and Enter is pressed only if the "❯" is on that option, so a screen
+# that did not move is left unanswered rather than answered with something else.
+ARROW=""; ARROWS=0; TARGET=""; TLABEL=""
+if [ "$drc" = 0 ] && [ "${dialog%% *}" = menu-arrows ]; then
+  read -r _ ARROW ARROWS TARGET TLABEL <<< "$dialog"
+fi
 what="${KEYS[*]:-$TEXT}"
 if [ "${#KEYS[@]}" -gt 0 ]; then again="$(printf ' --key %q' "${KEYS[@]}")"; else again=" $(printf '%q' "$TEXT")"; fi
 [ "$NOENTER" = 1 ] && again="$again --no-enter"
@@ -211,6 +225,22 @@ fi
 if [ "${#KEYS[@]}" -gt 0 ]; then
   for k in "${KEYS[@]}"; do tmux -L "$SOCK" send-keys -t "$SESSION" "$k"; done
   desc="keys: ${KEYS[*]}"
+elif [ -n "$ARROW" ]; then
+  i=0; while [ "$i" -lt "$ARROWS" ]; do tmux -L "$SOCK" send-keys -t "$SESSION" "$ARROW"; i=$((i + 1)); done
+  sargs=(--selected); [ "$EXPECT_SET" = 1 ] && sargs=(--expect "$EXPECT" --selected)
+  now=""; i=0
+  while [ "$i" -lt 30 ]; do
+    now="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$DETECT" "${sargs[@]}" 2>/dev/null)"
+    [ "$now" = "$TARGET" ] && break
+    i=$((i + 1)); sleep 0.1
+  done
+  if [ "$now" != "$TARGET" ]; then
+    { echo "fleet-answer: '$TLABEL' is not selected on '$SESSION' after $ARROWS × $ARROW — Enter was NOT pressed, so nothing was chosen."
+      echo "  The menu's selection is on: ${now:-no option it can read}."; } >&2
+    exit 5
+  fi
+  tmux -L "$SOCK" send-keys -t "$SESSION" Enter
+  desc="'$TLABEL' ($ARROWS × $ARROW, then Enter: this menu takes no digits)"
 else
   tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"
   desc="'$TEXT'"

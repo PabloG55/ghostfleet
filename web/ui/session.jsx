@@ -33,7 +33,19 @@ function optionText(label) {
   return o.key ? { text: t(o.key), kind: o.kind } : { text: String(label || ''), kind: '' };
 }
 
-function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
+const BYPASS_DOCS = 'https://code.claude.com/docs/en/security';
+// The consent's two answers in the page's language: English buttons under the explanation this
+// card gives in Spanish read as a half-finished app. Looked up by Claude's own label, never by
+// position, so a menu Claude reorders or rewords keeps Claude's words rather than putting
+// «Sí, acepto» on "No, exit". Shown only: the button still sends the option's number. Every other
+// menu keeps Claude's words, which the app cannot know the meaning of.
+const BYPASS_ANSWERS = { 'no, exit': 'sess.bypass.no', 'yes, i accept': 'sess.bypass.yes' };
+function answerLabel(prompt, label) {
+  const key = prompt.screen === 'bypass' ? BYPASS_ANSWERS[String(label || '').trim().toLowerCase()] : null;
+  return key ? t(key) : label;
+}
+// `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
+function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
   // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
   // number key was what this card drew: two buttons that sent "1" and "2" into a prompt that
   // ignores digits. No key is offered instead of the right one, because none may be sent from
@@ -74,7 +86,15 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
       <div class="ask-head">
         {tabs.length > 1 ? <span>{t('sess.qOf', { i: prompt.tab != null ? prompt.tab + 1 : '?', n: tabs.length })}</span> : null}
         {prompt.submit ? <span>{t('sess.review')}</span> : null}</div>
-      <p class="ask-q">{prompt.question}</p>
+      {/* CLAUDE'S CONSENT TO BYPASS PERMISSIONS, in the app's words. The line the server reads as
+          this menu's question is the docs link under Claude's warning (lib/permission-dialog.mjs
+          knownScreen), so the box said only "https://code.claude.com/docs/en/security" over "No,
+          exit" and "Yes, I accept". What it means is said here instead, and the link is offered as
+          a link. Nothing is chosen for the person: the choice stays theirs. */}
+      {prompt.screen === 'bypass' ? <>
+        <p class="ask-q">{ghost ? t('sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent')}</p>
+        <p class="muted small"><a href={BYPASS_DOCS} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('sess.bypass.more')}</a></p>
+      </> : <p class="ask-q">{prompt.question}</p>}
       {prompt.typing ? (
         <form class="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onAnswer(typed.trim(), false); }}>
           <input class="grow" disabled={busy} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} placeholder={t('sess.yourAnswer')} autoFocus />
@@ -84,7 +104,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped }) {
         <div class="ask-opts">
           {(prompt.options || []).map(o => (
             <button key={o.n} disabled={busy} class={`opt${o.chosen ? ' chosen' : ''}`} onClick={() => onAnswer(String(o.n), true)}>
-              <span class="n">{o.n}</span><span><b>{o.label}</b>{o.description ? <small>{o.description}</small> : null}</span>
+              <span class="n">{o.n}</span><span><b>{answerLabel(prompt, o.label)}</b>{o.description ? <small>{o.description}</small> : null}</span>
             </button>
           ))}
         </div>
@@ -1321,7 +1341,8 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       </Modal> : null}
 
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
-        <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer} />
+        <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer}
+                    ghost={simple ? speaker : null} />
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 

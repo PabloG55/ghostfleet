@@ -728,7 +728,7 @@ const SHELL = [
   './fixtures/session-acme-api-api-fix.json', './fixtures/session-acme-api-docs-pass.json',
   './fixtures/session-acme-api-master.json',
   './fixtures/pane-acme-api-api-fix.json', './fixtures/pane-acme-api-docs-pass.json',
-  './fixtures/pane-acme-api-master.json',
+  './fixtures/pane-acme-api-master.json', './fixtures/pane-acme-api-rate-limit.json', './fixtures/pane-ghosts-amber-otter.json',
   './fixtures/ports-acme-api-docs-pass.json',
   './fixtures/grid-scratch-leftovers.json', './fixtures/ports-scratch-playground.json', './fixtures/session-scratch-playground.json',
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
