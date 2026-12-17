@@ -261,10 +261,14 @@ done
 # Slots outlive the checkouts they name if a worktree is removed by any path that
 # isn't fleet-stop — `git worktree remove` by hand, the grid's x, this very command.
 # Sweeping here is what stops the pool silently filling with holes.
+# Sequence numbers (fleet-seq: migration numbers and the like) are held per checkout the same
+# way, and freed the same way: only once the checkout is gone from disk. A stop that keeps the
+# tree keeps its numbers, because its branch still carries the files that use them.
 if [ "$GO" = 1 ]; then
   "$(dirname "$0")/fleet-slot" reclaim 2>/dev/null | sed 's/^/  /'
+  "$(dirname "$0")/fleet-seq" reclaim 2>/dev/null | sed 's/^/  /'
 else
-  echo "  (dry run) would release dev-stack slots whose checkout is gone"
+  echo "  (dry run) would release dev-stack slots and sequence numbers whose checkout is gone"
 fi
 
 echo

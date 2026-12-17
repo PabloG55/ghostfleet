@@ -29,9 +29,10 @@ BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── THE REVIEW GATE'S RECORD: round | pass | stuck | status ──────────────────────
 #
-#     fleet-review round  <pr> [--findings FILE]   one review round, the reviewer's answer
+#     fleet-review round  <pr> [--findings FILE] [--sha SHA]
+#                                                  one review round, the reviewer's answer
 #                                                  on stdin or in FILE
-#     fleet-review pass   <pr>                     a clean round (the same as NO FINDINGS)
+#     fleet-review pass   <pr> [--sha SHA]         a clean round (the same as NO FINDINGS)
 #     fleet-review stuck  <pr> "<why>"             give up on purpose, and file a need-you
 #     fleet-review status <pr>                     the rounds, and whether the PR's CURRENT
 #                                                  head has a pass (exit 0) or not (exit 1)
@@ -44,17 +45,25 @@ BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # EVERY ROUND IS TAKEN AT THE PR'S HEAD AS GITHUB HAS IT, asked of `gh pr view`, never at
 # the local HEAD: the merge guard compares against GitHub's head, and a round recorded
 # against an unpushed commit would be a pass for code no reviewer of the PR ever saw.
+#   AND THE HEAD THE REVIEWER READ IS ASKED FOR, not assumed. GitHub's head at the moment
+# this runs is not necessarily the head the reviewer saw: a push between the review and the
+# record pins a pass to commits nobody read — the "PASS names the old head" failure, from
+# the other side. So `--sha <sha>`, or a line `HEAD <sha>` in the reviewer's answer, says
+# which commit it read, and a round whose SHA is not the PR's head is refused with both
+# named and nothing recorded. Without one, the round is recorded at GitHub's head as before.
 # The verdict is decided HERE, not by the worker — the caps are arithmetic over the rows,
 # so "one more round" is not a judgment a session in the loop gets to make.
 _rg_main() {
   local sub="$1"; shift
   . "$BIN_DIR/../lib/boundary.sh"; . "$BIN_DIR/../lib/review-gate.sh"
-  local pr="${1:-}" findings_file="" why=""
+  local pr="${1:-}" findings_file="" why="" seen=""
   [ -n "$pr" ] && shift
   case "$pr" in ''|-*) echo "fleet-review: usage: fleet-review $sub <pr-number>" >&2; return 1 ;; esac
   while [ $# -gt 0 ]; do
     case "$1" in
       --findings) findings_file="${2:?--findings needs a file}"; shift 2 ;;
+      --sha) seen="${2:?--sha needs the commit the reviewer read}"; shift 2 ;;
+      --sha=*) seen="${1#--sha=}"; shift ;;
       *) if [ "$sub" = stuck ] && [ -z "$why" ]; then why="$1"; shift
          else echo "fleet-review: unexpected argument '$1'" >&2; return 1; fi ;;
     esac
@@ -118,6 +127,16 @@ _rg_main() {
     round) if [ -n "$findings_file" ]; then text="$(cat "$findings_file" 2>/dev/null)" || { echo "fleet-review: cannot read $findings_file" >&2; return 1; }
            else text="$(cat)"; fi ;;
   esac
+  # The reviewer's own word on which commit it read: --sha, else a HEAD line in its answer.
+  [ -n "$seen" ] || seen="$(printf '%s\n' "$text" | sed -nE 's/^[[:space:]]*HEAD[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]*$/\1/p' | head -1)"
+  if [ -n "$seen" ] && [ "$sub" != stuck ]; then
+    case "$seen" in *[!0-9a-fA-F]*) echo "fleet-review: --sha '$seen' is not a commit SHA — nothing recorded" >&2; return 1 ;; esac
+    case "$head" in "$seen"*) ;; *)
+      echo "fleet-review: the reviewer read $seen, but PR #$num's head is now $head." >&2
+      echo "fleet-review: the PR moved after the review, so this round covers commits it never saw. Nothing" >&2
+      echo "fleet-review: recorded; review the current head with a fresh subagent and record that." >&2
+      return 1 ;; esac
+  fi
   mkdir -p "${rec%/*}" 2>/dev/null || { echo "fleet-review: cannot write ${rec%/*}" >&2; return 1; }
   if [ "$sub" = stuck ]; then
     [ -n "$why" ] || { echo "fleet-review: usage: fleet-review stuck <pr> \"<why>\"" >&2; return 1; }
