@@ -35648,8 +35648,11 @@ rm -rf "${EM:?}"
 # live hooks saw and never on top of it, and never reads a profile that does not record; an answer
 # of the owner's becomes the owner's decision with its question, while a lead's reply or a worker's
 # ack does not; history reads back in order and bounded; and a briefing cuts what waits before it
-# cuts a rule. Watched red: every section against a copy of this tree broken on purpose, one
-# break per copy (listed in the PR).
+# cuts a rule. And the graph is no session record: it is written in a folder of its own, one left
+# at the old path is moved there, and every fleet dir those writers used holds nothing directly
+# that globs as `*.json` but session records (the readers on the status path parse each one).
+# Watched red: every section against a copy of this tree broken on purpose, one break per copy
+# (listed in the PR).
 group "the fleet's memory (fleet-know): every writer, the graph, --at, find, privacy, MCP, the Stop's cost, rules, facts that close, the lead's briefing, compaction, reads, backfill, history"
 if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   KCD="$(mktemp -d "$TEST_RUNS.$$.know.XXXXXX")"

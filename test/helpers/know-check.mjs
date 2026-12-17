@@ -1901,7 +1901,7 @@ await section('the briefing survives a broken log', () => {
   fs.appendFileSync(T.log, '{"id":"ktorn2","kind":"rule","t":17');
   const torn = T.ctxOf(T.start());
   row('a torn tail on a good log still briefs what is whole', 'yes', yes(torn.includes('Healthy line before the tear') && !!tornRule));
-  fs.writeFileSync(T.snap, '{ this is not json');
+  fs.mkdirSync(path.dirname(T.snap), { recursive: true }); fs.writeFileSync(T.snap, '{ this is not json');
   row('...and a broken snapshot is rebuilt from it', 'yes', yes(/Healthy line/.test(T.ctxOf(T.start()))));
   fs.rmSync(B.log); fs.mkdirSync(B.log);
   const asDir = B.start();
@@ -3746,6 +3746,94 @@ await section('ended work', () => {
   const merged = lines(path.join(FL, K.LOG)).filter(e => e.kind === 'pr.merge' && [8, 9].includes(e.f.number));
   row('fleet-merged: a PR the memory holds open ends, filed under its repo\'s project; history it never saw is not news',
     '8:acme-api:cf-acme-api', merged.map(e => `${e.f.number}:${e.project}:${e.src.sock}`).join(' '));
+});
+
+// ══ the graph is no session record: where it lives, and where it used to ═══════════════════
+// Every `*.json` directly in a fleet dir is read as a session record, by some forty readers on
+// the status path. The graph sat there as know.graph.json and grew with the log, so at 54 MB
+// each status read spent 1.38 s parsing it where the records alone took 0.036 s. It lives in a
+// folder now, and a read moves one it finds at the old path: as the same file, so the graph a
+// fleet already had is kept rather than folded again from the log.
+await section('the graph lives outside the records', () => {
+  const X = newHome('graph-home');
+  const t0 = Date.now() - 60_000;
+  for (let i = 0; i < 5; i++) K.append(X.fl, K.makeEvent({ ...onApi(X, t0 + i), kind: 'pr.open', machine: 'laptop', profile: 'work', project: 'acme-api', f: { repo: 'acme/acme-api', number: 40 + i, branch: `fix/g${i}` } }));
+  const legacy = path.join(X.fl, 'know.graph.json'); // the old path, spelled out: it is history, not a setting
+  const first = K.snapshot(X.fl, { now: t0 + 30_000 });
+  row('a read writes the graph into a folder of its own, not at the top of the fleet dir',
+    'know/graph.json no', `${path.relative(X.fl, X.snap)} ${yes(fs.existsSync(legacy))}`);
+  row('...where it is the graph', 'yes', yes(fs.existsSync(X.snap) && Object.keys(first.graph.edges).length > 0));
+
+  // A fleet dir as the code before the move left it: the same graph at the old path, nothing at the new.
+  fs.renameSync(X.snap, legacy);
+  fs.rmSync(path.dirname(X.snap), { recursive: true, force: true });
+  const ino = fs.statSync(legacy).ino, built = first.built;
+  const moved = K.snapshot(X.fl, { now: t0 + 40_000 });
+  row('a graph at the old path is moved out of the records on the next read', 'no yes', `${yes(fs.existsSync(legacy))} ${yes(fs.existsSync(X.snap))}`);
+  row('...as the same file, not one folded again from the log', `${ino} ${built}`, `${fs.statSync(X.snap).ino} ${moved.built}`);
+  row('...and it answers as it did', 'yes', yes(K.sameGraph(first.graph, moved.graph)));
+
+  // Code that still runs the old module (a server started before the deploy) writes the old path
+  // again. The new path already has the graph, so the next read takes the copy out.
+  fs.writeFileSync(legacy, JSON.stringify({ ...first, built: 1 }));
+  const before = fs.readFileSync(X.snap, 'utf8');
+  K.snapshot(X.fl, { now: t0 + 50_000 });
+  row('a copy an old writer leaves at the old path is removed, and the graph in the folder kept', 'no yes',
+    `${yes(fs.existsSync(legacy))} ${yes(fs.readFileSync(X.snap, 'utf8') === before)}`);
+  fs.writeFileSync(legacy, '{}');
+  K.loadSnapshot(X.fl);
+  row('...by a bare load as well', 'no', yes(fs.existsSync(legacy)));
+  fs.writeFileSync(legacy, '{}');
+  K.snapshot(X.fl, { save: false, now: t0 + 50_000 });
+  row('...and by a read that saves nothing, since leaving it there costs every record reader its parse', 'no', yes(fs.existsSync(legacy)));
+
+  // A purge is for text that must not stay on the disk, and a copy at the old path holds it too.
+  // The rebuild after the purge would move that copy into place and overwrite it; the purge also
+  // deletes it first, so a rebuild that fails part way does not leave the text behind.
+  const leak = 'leaked-token-shape-for-the-purge';
+  const ev = K.makeEvent({ ...onApi(X, t0 + 10), kind: 'prompt', machine: 'laptop', profile: 'work', project: 'acme-api', f: { text: leak } });
+  K.append(X.fl, ev);
+  K.snapshot(X.fl, { now: t0 + 50_000 });
+  fs.copyFileSync(X.snap, legacy);
+  row('...a copy that holds the text the purge is for', 'yes', yes(fs.readFileSync(legacy, 'utf8').includes(leak)));
+  const p = probe(X, `return K.forget(${JSON.stringify(ev.id)}, { purge: true }).ok;`);
+  row('forget --purge removes the copy at the old path too', 'true no no',
+    `${p} ${yes(fs.existsSync(legacy))} ${yes(fs.readFileSync(X.snap, 'utf8').includes(leak))}`);
+});
+
+// ══ nothing but a session record lands where the records are read ═══════════════════════════
+// The same mistake, caught the next time rather than measured: every fleet dir this file's
+// writers used (the hook, fleet-spawn/ack/stop, the ledger, fleet-merged, the reads), each
+// `*.json` directly in it must be a session record — `<session_id>.json` holding that
+// session_id. Three small files from before this rule are named rather than moved (each
+// a handful of bytes, read by live account and model/agent switching, so moving them is its own
+// change): accounts.json, and a slot's settings-backup, settings-before and convs. Anything else
+// belongs in a folder of its own, as know/, ports/ and know-peers/ already do.
+await section('the fleet dir holds records', () => {
+  const LEGACY = /^(accounts|[^/]+\.(settings-backup|settings-before|convs))\.json$/;
+  const dirs = [];
+  const walk = (d, depth) => {
+    let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (!e.isDirectory() || e.name === 'node_modules' || e.name === '.git') continue;
+      const p = path.join(d, e.name);
+      if (e.name === 'fleet' && /^\.claude/.test(path.basename(d))) dirs.push(p);
+      else if (depth < 6) walk(p, depth + 1);
+    }
+  };
+  walk(DIR, 0);
+  let records = 0, graphs = 0; const bad = [];
+  for (const d of dirs) {
+    if (fs.existsSync(path.join(d, K.SNAP))) graphs++;
+    for (const n of fs.readdirSync(d)) {
+      if (!n.endsWith('.json') || n.startsWith('.')) continue;
+      let j = null; try { j = JSON.parse(fs.readFileSync(path.join(d, n), 'utf8')); } catch {}
+      if (j && typeof j === 'object' && typeof j.session_id === 'string' && `${j.session_id}.json` === n) records++;
+      else if (!LEGACY.test(n)) bad.push(`${path.relative(DIR, d)}/${n}`);
+    }
+  }
+  row('the sweep reached fleet dirs that hold session records and a graph', 'yes yes', `${yes(records > 0)} ${yes(graphs > 0)}`);
+  row('every *.json directly in a fleet dir is a session record', 'none', bad.join(' ') || 'none');
 });
 
 for (const r of rows) process.stdout.write(r.join('\x1f') + '\n');

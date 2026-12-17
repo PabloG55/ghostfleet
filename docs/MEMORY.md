@@ -113,8 +113,11 @@ property rather than the number — a writer that sleeps for seconds does not ho
 
 ### 2. The graph — derived, rebuildable
 
-A snapshot JSON beside the log (`<fleet-dir>/know.graph.json`), derived from the events by
-code alone — there is nothing in it that is not in the log. Each read folds only the lines
+A snapshot JSON in a folder beside the log (`<fleet-dir>/know/graph.json`), derived from the
+events by code alone — there is nothing in it that is not in the log. Not `know.graph.json`
+beside it, where it used to be: every `*.json` directly in the fleet dir is read as a session
+record, so a graph there was parsed whole by every status read. A read moves one it finds at the
+old path, and the suite fails on a non-record `.json` that lands there. Each read folds only the lines
 added since the snapshot was written; `fleet-know rebuild` throws it away and folds the whole
 log again, and `fleet-know rebuild --check` only compares the two and exits 1 if they differ.
 
