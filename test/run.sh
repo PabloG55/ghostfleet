@@ -35609,7 +35609,7 @@ STUB
   is "held: ...saying which conversation it did not resume" "yes" \
      "$(grep -q "NOT resuming — $M is this slot's conversation" "$EX/stderr" && echo yes || echo "no: $(cat "$EX/stderr")")"
   is "held: ...and filing it where it can be read after the TUI draws" "yes" \
-     "$(awk -F'\t' -v id="$M" '$2=="master" && $3=="need-you" && index($4, id)' "$EXF/$EXS.inbox" 2>/dev/null | grep -q . && echo yes || echo no)"
+     "$(grep -q . <<< "$(awk -F'\t' -v id="$M" '$2=="master" && $3=="need-you" && index($4, id)' "$EXF/$EXS.inbox" 2>/dev/null)" && echo yes || echo no)"
   reap "$EXH"
   rm -f "${EXP:?}/$Z.jsonl" "${EXF:?}/$EXS.inbox"
 
@@ -35635,7 +35635,7 @@ STUB
     "exec /bin/bash $ROOT/bin/agent-here toolbox" 2>/dev/null
   ei=0; while ! grep -q "press Enter" <<< "$(tmux -L "$EXS" capture-pane -p -t toolbox 2>/dev/null)" && [ "$ei" -lt 150 ]; do sleep 0.1; ei=$((ei+1)); done
   is "X3: a spawned worker's first start is fresh, as asked" "fresh" \
-     "$(head -1 "$EX/argv.log" 2>/dev/null | grep -q -- --resume && echo resumed || echo fresh)"
+     "$(grep -q -- --resume <<< "$(head -1 "$EX/argv.log" 2>/dev/null)" && echo resumed || echo fresh)"
   tmux -L "$EXS" send-keys -t toolbox Enter 2>/dev/null
   ei=0; while [ "$(wc -l < "$EX/argv.log" 2>/dev/null | tr -d ' ')" -lt 2 ] && [ "$ei" -lt 100 ]; do sleep 0.1; ei=$((ei+1)); done
   is "X3: \"press Enter to resume it here\" resumes the conversation that pane just ended" "$W" \
