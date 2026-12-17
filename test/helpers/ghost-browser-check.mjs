@@ -862,9 +862,12 @@ if (!found.ok) {
     is('focus: back in the first', true, r.text.startsWith('Now in tab 1'));
 
     // A value filled in this tab, and a key that would paste pressed in the other one: refused there too.
+    // Show password puts the value in a field nothing has read yet (the filled one is gone), so it is
+    // the other tab's page that is read for it, not a field already marked secret.
     await m.call('open', { url: `${site.base}/swap` });
     t = await m.call('tree');
     await m.call('password', { signin: 'swap', ref: refOf(t.text, /textbox "Password"/) });
+    await m.call('click', { ref: refOf(t.text, /button "Show password"/) });
     await m.call('focus', { tab: 2 });
     r = await m.call('key', { key: 'ctrl+v' });
     is('a key that pastes, in a tab whose page holds nothing, while a field in another tab holds a filled value: refused', [true, MOVES], [r.error, r.text]);

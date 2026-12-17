@@ -478,14 +478,14 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
     no picture, as one whose fields cannot.
   - **A code split into one-character boxes.** A page that draws a code as a row of boxes, one digit
     each, gets the code in one of them and spreads it over the rest, or copies it there from a field
-    of its own. Once a code was set into a field of a page, every box of a group on that page is a
-    secret field in `tree` (`[secret]`, with no digit) and covered in `look`, and stays one, by
-    node, as a field found holding a value does, for as long as the code is remembered (until
-    `done`, or until the browser closes by itself). A group is two or more text fields with a
-    `maxlength` of 1 that come one after another among the page's text fields, with no other text
-    field between them, each beside the one before it under the same parent or in the same form; it
-    is the code's when the code went into one of its boxes, or one of them holds a part of it. Boxes
-    on a page no code was set into are ordinary fields.
+    of its own. A group of such boxes is two or more text fields with a `maxlength` of 1 that come
+    one after another among the page's text fields, with no other text field between them, each
+    beside the one before it under the same parent or in the same form. On a page a code was set
+    into, a group is the code's when the code went into one of its boxes, or one of them holds a
+    part of it, and every box of it is then a secret field in `tree` (`[secret]`, with no digit) and
+    covered in `look`. It stays one, by node, as a field found holding a value does, for as long as
+    the code is remembered: until `done`, or until the browser closes by itself. Boxes on a page no
+    code was set into are ordinary fields.
   - "Reads as a code" goes by words, not letters: the name is split into its words
     (`verificationCode` is verification and code) and one of them is `otp`, `totp`, `hotp`, `2fa`,
     `mfa`, `code`, `pin`, `passcode`, `verification` or `verify`, or it says one-time. A substring
@@ -497,11 +497,12 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
   key that copies, cuts or pastes is not pressed and nothing is asked: Control or Meta with C, X or
   V (either case, whatever else is held with it), Shift+Insert, Control+Insert and Shift+Delete. The
   answer is fixed words, and says to use `type` to put text in a field. On Linux the browser maps
-  these keys itself (on a Mac, as the menu would, it does not): measured headless, Show password,
-  then Control+A and Control+C in the field and Control+V in a search box carried a filled password
-  into that box, and on to the next page's address and text. The ghost has no other way to move
-  text there: `click` is one press of the left button at one point, so it neither drags a selection
-  nor pastes one with the middle button. After `done` the values are gone, and so is the refusal.
+  these keys itself, headless included: Show password, then Control+A and Control+C in the field
+  and Control+V in a search box, carried a filled password into that box, and on to the next page's
+  address and text. On a Mac, headless, the same keys moved nothing. Nor can the ghost's pointer
+  move a selection: `click` is one press and release of the left button at one point, so it
+  neither drags one nor pastes Linux's primary selection with the middle button. After `done` the
+  values are gone, and so is the refusal.
 - **What none of this covers.** A page can always show a value somewhere none of these look:
   - text the page draws with the value in it is covered only where the value is whole inside one
     text node: one split over several (a digit or a letter to an element), drawn by CSS (`::before`,
