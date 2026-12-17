@@ -72,7 +72,7 @@ import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
 import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
-import { connectingUid } from '../lib/local-trust.mjs';
+import { connectingUid, peerUidLookup, peerUidKnown, peerUidAccepted } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
 import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
@@ -507,7 +507,8 @@ function verifySig(jwk, alg, data, sig) {
 // the challenge, the credential and the session token each belong to one listener, so an
 // assertion made at localhost is refused on the tailnet and the reverse, and a token minted
 // on one is dead on the other. Any process on the Mac can reach 127.0.0.1, which is why
-// direct localhost trust is decided separately below, including the caller's uid on Linux.
+// direct localhost trust is decided separately below, including the caller's uid on Linux and
+// on a Mac.
 //
 // `ls` absent means the configured listener, which is what every caller was before there
 // were two.
@@ -1630,6 +1631,20 @@ const DIRECT_HEADERS = new Set(('host origin connection upgrade user-agent accep
   'sec-ch-ua-full-version-list sec-ch-ua-arch sec-ch-ua-bitness sec-ch-ua-model sec-ch-ua-full-version ' +
   'sec-ch-ua-platform-version sec-ch-ua-wow64 sec-websocket-key sec-websocket-version sec-websocket-protocol sec-websocket-extensions').split(' '));
 function localRequest(req, c) {
+  if (!localCandidate(req, c)) return false;
+  // WHOSE THE CLIENT IS (lib/local-trust.mjs): this account's, and no other account's on the
+  // machine. On a Mac that takes a child process, so it was asked before this ran (localUid), and
+  // an answer that is not in yet is not this account's.
+  if (process.platform === 'linux' && connectingUid(req.socket) !== process.getuid()) return false;
+  if (process.platform === 'darwin' && peerUidKnown(req.socket) !== process.getuid()) return false;
+  return true;
+}
+// What a Mac's lookup is awaited on before localRequest reads it: once per socket, and only for
+// a request local trust could otherwise apply to. The tailnet listener, a proxied request and
+// another site's page never start one. A promise, or null when there is nothing to wait for.
+const localUid = (req, c) => process.platform === 'darwin' && localCandidate(req, c) ? peerUidLookup(req.socket) : null;
+// Everything localRequest asks except whose the client is.
+function localCandidate(req, c) {
   // Verified in serve(): tailnet traffic has its own https.Server and bind. Only
   // listenLocal(), or a configured loopback listener with rp_id localhost, stamps
   // this flag. Host, proxy headers and socket address can never select a listener.
@@ -1637,7 +1652,6 @@ function localRequest(req, c) {
   if (!localTrustOn()) return false;
   const addr = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   if (addr !== '::1' && !/^127\./.test(addr)) return false;
-  if (process.platform === 'linux' && connectingUid(req.socket) !== process.getuid()) return false;
   const scope = scopeOf(c, req.ls);
   if (scope.rp_id !== LOCAL_RP) return false;
   const port = req.ls?.port ?? listening?.port ?? c.port;
@@ -4441,6 +4455,7 @@ async function api(req, res, url, ip) {
   const p = url.pathname;
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   const scope = scopeOf(c, req.ls);
+  { const asked = localUid(req, c); if (asked) await asked; }
   req.localTrust = localRequest(req, c);
 
   // Every POST is checked against this listener's origins as well. A browser sends Origin
@@ -6105,7 +6120,7 @@ async function termRoutes(p, req, res, body, c, ip) {
 // The upgrade. Every refusal is a plain HTTP answer on the raw socket, before any 101: a
 // browser reports a refused WebSocket as nothing more than a close, so the status is for
 // the log and for the suite, which reads it.
-function termUpgrade(req, sock) {
+async function termUpgrade(req, sock) {
   const ip = req.ls?.relay ? `relay:${req.ls.device || 'pairing'}` : (sock.remoteAddress || '').replace(/^::ffff:/, '');
   let pathname = '';
   const refuse = (status, why) => {
@@ -6134,6 +6149,9 @@ function termUpgrade(req, sock) {
   if (!rateOk('write', ip, { setHeader() {} })) return refuse(429, 'rate limited');
   if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' || !req.headers['sec-websocket-key'])
     return refuse(400, 'not a WebSocket upgrade');
+  // Asked before the ticket is read, so reading, judging and spending it stay one step that no
+  // other upgrade carrying the same ticket can land inside.
+  { const asked = localUid(req, c); if (asked) await asked; }
   const raw = url.searchParams.get('ticket') || '';
   const k = sha256(raw), t = raw && tickets.get(k);
   if (t?.local && !localRequest(req, c)) return refuse(403, 'a local ticket requires a direct localhost connection with local trust enabled');
@@ -6559,6 +6577,8 @@ async function serve(argv) {
     srv.maxConnections = 64;
     srv.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {} });
     srv.on('upgrade', (req, sock) => { req.ls = ls; termUpgrade(req, sock); });
+    // The order a Mac's uid lookup needs, to let a burst share one child (lib/local-trust.mjs).
+    if (ls.localhost && process.platform === 'darwin') srv.on('connection', peerUidAccepted);
     return srv;
   };
   const configuredLs = Object.freeze({ local: false, localhost: kind === 'loopback' && c.rp_id === LOCAL_RP, bind, port });
