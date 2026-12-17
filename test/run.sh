@@ -2621,6 +2621,19 @@ is "an empty client is not enrolled"    "fleet-serve enroll phone" "$(fp --next 
 printf '{"bind":"127.0.0.1","port":1,"rp_id":"localhost","origins":["http://localhost:1"],"clients":[{"id":"phone","revoked":true,"creds":[{"id":"a"}]}]}\n' \
   > "$PT/.config/ghostfleet/serve.json"
 is "a revoked client is not enrolled"   "fleet-serve enroll phone" "$(fp --next 2>&1)"
+# AN OPEN ENROLMENT IS FINISHED THROUGH THE DAEMON. `fleet-serve enroll` writes only `enroll`
+# into this file, and the code is redeemed against the running server, so with one open and
+# nothing listening the next step is the daemon. Naming `enroll` again sent the reader round
+# in a loop, and each lap replaced the code they had been given.
+printf '{"bind":"127.0.0.1","port":1,"rp_id":"localhost","origins":["http://localhost:1"],"clients":[],"enroll":{"id":"phone","exp":%s}}\n' \
+  "$(( $(date +%s) + 600 ))" > "$PT/.config/ghostfleet/serve.json"
+nx="$(fp --next 2>&1)"
+is "an open enrolment, daemon down: the next step is the daemon" "fleet-serve" "$(sed 's/ *#.*//' <<<"$nx")"
+is "...saying the code waits for it"     "yes" "$(grep -q 'the code for phone is waiting; it is redeemed through the running server' <<<"$nx" && echo yes || echo no)"
+is "...and the report says one is open"  "yes" "$(grep -q "an enrolment is open for 'phone'" <<<"$(fp 2>&1)" && echo yes || echo no)"
+printf '{"bind":"127.0.0.1","port":1,"rp_id":"localhost","origins":["http://localhost:1"],"clients":[],"enroll":{"id":"phone","exp":%s}}\n' \
+  "$(( $(date +%s) - 10 ))" > "$PT/.config/ghostfleet/serve.json"
+is "an expired one is nothing: enrol again" "fleet-serve enroll phone" "$(fp --next 2>&1)"
 
 # ── enrolled, daemon down ───────────────────────────────────────────────────
 printf '{"bind":"127.0.0.1","port":1,"rp_id":"localhost","origins":["http://localhost:1"],"clients":[{"id":"phone","creds":[{"id":"a"}]}]}\n' \
@@ -2643,6 +2656,10 @@ else
   # sleeping a guess, or this reads as "not running" on a slow runner and the row goes red
   # for a reason that is not the code.
   i=0; while [ "$i" -lt 40 ] && ! node -e 'const n=require("net");const s=n.connect(Number(process.argv[1]),"127.0.0.1");s.on("connect",()=>{s.end();process.exit(0)});s.on("error",()=>process.exit(1))' "$PP" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+  # An open enrolment with the daemon up: what is left is typing the code.
+  printf '{"bind":"127.0.0.1","port":%s,"rp_id":"localhost","origins":["http://localhost:%s"],"clients":[],"enroll":{"id":"phone","exp":%s}}\n' \
+    "$PP" "$PP" "$(( $(date +%s) + 600 ))" > "$PT/.config/ghostfleet/serve.json"
+  is "an open enrolment, daemon up: type the code at the origin" "open http://localhost:$PP and type the code fleet-serve enroll printed, before it expires" "$(fp --next 2>&1)"
   # SET UP NOW INCLUDES A SUBSCRIPTION. The same config without one is one tap short, and
   # the next step says which tap — a phone that is enrolled and serving but can never be
   # notified is exactly the state this command used to call finished.

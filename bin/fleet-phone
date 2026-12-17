@@ -66,6 +66,12 @@ CONFIGURED=0; ENROLLED=0; RUNNING=0; TAILNET=""
 # step it prints is the one that finishes the job.
 [ "$(cfg_get '(c.clients||[]).filter(x => !x.revoked && (x.creds||[]).length).length')" != "0" ] \
   && [ -n "$(cfg_get '(c.clients||[]).filter(x => !x.revoked && (x.creds||[]).length).length')" ] && ENROLLED=1
+# AN OPEN ENROLMENT IS FINISHED THROUGH THE DAEMON. `fleet-serve enroll` only writes a
+# one-time code into this file (`enroll`, with its expiry), and the code is redeemed against
+# the RUNNING server. Read from the client list alone, an open one looked like nothing at all,
+# so with the daemon down the next step stayed `fleet-serve enroll phone`: the reader ran it,
+# was told to run it again, and every lap replaced the code they had just been given.
+PENDING="$(cfg_get 'c.enroll && c.enroll.exp > Date.now() / 1000 ? c.enroll.id : ""')"
 # NOTIFICATIONS ARE A STEP, and the one nobody could see was missing. Push was built and
 # the daemon scanned every fleet for it, but for weeks of use the log held no
 # /api/push/key request at all: nothing on the phone asked for it — the switch lived in a
@@ -137,6 +143,10 @@ next_cmd() {
     if [ -n "$TAILNET" ]; then printf 'fleet-serve init --bind %s --rp-id <your-machine>.ts.net\n' "$TAILNET"
     elif command -v tailscale >/dev/null 2>&1; then printf 'tailscale up          # then: fleet-serve init --bind $(tailscale ip -4) --rp-id <your-machine>.ts.net\n'
     else printf 'fleet-serve init --bind 127.0.0.1    # this machine only; see docs/mobile.md §5 for the tailnet\n'; fi
+  elif [ "$ENROLLED" = 0 ] && [ -n "$PENDING" ] && [ "$RUNNING" = 0 ]; then
+    printf 'fleet-serve      # the code for %s is waiting; it is redeemed through the running server\n' "$PENDING"
+  elif [ "$ENROLLED" = 0 ] && [ -n "$PENDING" ]; then
+    printf 'open %s and type the code fleet-serve enroll printed, before it expires\n' "${ORIGIN:-the origin it named}"
   elif [ "$ENROLLED" = 0 ]; then printf 'fleet-serve enroll phone\n'
   elif [ "$RUNNING" = 0 ];  then printf 'fleet-serve\n'
   # Not a command: it is a tap, and it has to be — iOS only shows the permission prompt in
@@ -163,7 +173,7 @@ mark() { [ "$1" = 1 ] && printf '  ✓ %s\n' "$2" || printf '  · %s\n' "$2"; }
   echo "  permission prompt gets answered from your pocket instead of waiting for you."
   echo
   mark "$CONFIGURED" "$([ "$CONFIGURED" = 1 ] && echo "configured — ${BINDPORT}${ORIGIN:+ · $ORIGIN}" || echo "not configured yet")"
-  mark "$ENROLLED"   "$([ "$ENROLLED" = 1 ] && echo "a phone is enrolled" || echo "no passkey enrolled yet")"
+  mark "$ENROLLED"   "$([ "$ENROLLED" = 1 ] && echo "a phone is enrolled" || { [ -n "$PENDING" ] && echo "an enrolment is open for '$PENDING', waiting for its code" || echo "no passkey enrolled yet"; })"
   mark "$RUNNING"    "$([ "$RUNNING" = 1 ] && echo "the daemon is listening" || echo "the daemon is not running")"
   mark "$NOTIFY"     "$([ "$NOTIFY" = 1 ] && echo "notifications: on ($SUBS device$([ "$SUBS" = 1 ] || echo s))" || echo "notifications: not set up")"
   # THE MAC'S VOICE, BOTH HALVES, and not a step: neither is needed for the phone to work,
