@@ -169,6 +169,12 @@ try {
   is('the audit has the two ons the passkey allowed, and none of the refused ones', [1, 2],
      [audit.filter(r => r.verb === 'ghost_browser' && r.result === 'ran' && /on/.test(r.output || '') && !/off/.test(r.output || '')).length,
       audit.filter(r => r.verb === 'ghost_computer' && r.result === 'ran' && /: on/.test(r.output || '')).length]);
+  // Each on was let by the passkey touched for it, and its row says so as every passkey-gated
+  // route's does; local trust, which this request also had, turned nothing on.
+  const stamps = (re) => [...new Set(audit.filter(r => ['ghost_browser', 'ghost_computer'].includes(r.verb) && r.result === 'ran' && re.test(r.output || ''))
+    .map(r => r.confirmed ?? null))];
+  is('…each on is stamped with the passkey that let it (passkey:open), never local; each off, which took none, says local',
+     [['passkey:open'], ['local']], [stamps(/: on/), stamps(/: off/)]);
 } catch (e) {
   is('the switch-trust check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {
