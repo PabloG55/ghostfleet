@@ -821,8 +821,9 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   or for 10 minutes, whichever comes first, and is never written to disk or to a log. It comes in
   two ways:
   - **The iPhone.** A Shortcuts personal automation POSTs the message text to
-    `POST /api/sms` with `Authorization: Bearer gfsms_…`, an owner-scoped token minted in the SMS
-    setup sheet. The token is listed and revocable in Settings → Connected apps.
+    `POST /api/sms` with `Authorization: Bearer gfsms_…`, an owner-scoped token minted in
+    Settings → SMS codes (§8). The token is listed and revocable there and in Settings → Connected
+    apps.
   - **The Mac.** When the owner turns it on, the Mac reads the newest messages from
     `~/Library/Messages/chat.db` with `/usr/bin/sqlite3 -readonly`. It needs Full Disk Access.
   - **Across the pairing.** The machine the ghost runs on asks its own inbox and each paired
@@ -851,6 +852,21 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
   passkey says to use another browser or the phone. Off needs none. On, the browser server is
   written into the ghost's `.mcp.json` and `enabledMcpjsonServers`, and the ghost restarts on the
   same chat to load it. Off, both come out and the profile is left alone.
+- **SMS codes** is a panel of Settings, right after the keys, in full mode and in Simple mode alike.
+  Codes by text are set up there once, for every ghost's sign-ins: a key for the iPhone's
+  automation (shown once, in a sheet of its own over the setup), the keys made so far with Revoke,
+  and on a Mac the switch that reads its Messages. Its row says whether codes are set up: a key
+  exists, or the Mac's Messages are on.
+  - A sign-in whose code comes by text has one line under its sender. Set up, it says so. Not set
+    up, or when that cannot be read, it is a link, **Set up SMS codes**. The tap saves the sign-in
+    first, through Save and its checks: a field that is wrong is said in its place and the sheet
+    stays. Saved, or saved already with nothing changed, the ghost's sheets close and Settings opens
+    on SMS codes. Nothing opens over the sign-in's own sheet for it.
+  - Closing SMS codes reached from that line opens the ghost's form, its Sign-ins and that sign-in
+    again, showing what was saved. Opened from Settings itself, closing stays on Settings.
+  - The way back is in the address and is two ids, nothing more: `#/settings/sms/<ghost>/<sign-in>`.
+    What was typed is never carried; it went into the save or nowhere. A reload keeps the way back,
+    and an address whose ids are not a ghost's sign-in opens nothing over the ghost's page.
 - **Routes**, all under `/api/ghosts/<verb>`:
   - `browser {slug, on}`
   - `browser-check` (the tool's)

@@ -8,9 +8,12 @@
 //   - a password typed into a sign-in is read by Save and nowhere else: after the save the box is
 //     empty, and the value is in no storage, no fixture call log, no toast and nowhere on the page;
 //   - a key for the iPhone is shown once: in its sheet, and gone with the sheet;
+//   - codes by text are set up in Settings → SMS codes, in either mode; a sign-in has one line under
+//     its sender saying whether they are, which saves it and goes there, and closing comes back to
+//     it, with nothing but the ghost's id and the sign-in's in the address;
 //   - the ghost's ask for its browser is two answers in the owner's language, with no box;
 //   - however deep the sheets go, the page is dimmed as two sheets dim it and each sheet under the
-//     top one is dimmed once (ui.css, the modal), so five deep is not a black hole;
+//     top one is dimmed once (ui.css, the modal), so four deep is not a black hole;
 //   - every hint in the sign-in sheet fits its box at a phone's width, in en and in es.
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots, if anywhere (each taken dark and light).
@@ -61,9 +64,19 @@ try {
     localStorage.setItem('gf.base','fixtures');
     const q = new URLSearchParams(location.search);
     if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
+    // Simple mode (ghosts only) is the demo's own choice, kept where api.js setUiMode keeps it.
+    if (q.get('mode')) localStorage.setItem('gf.fixture.uimode', q.get('mode'));
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => {
       const u = String(url);
+      // Codes by text as this machine has them: the fixture has a key for an iPhone (set up);
+      // sms=none has no key and the Mac's Messages off (not set up), sms=mac no key and Messages on.
+      if (u.includes('/fixtures/ghost-logins.json') && q.get('sms'))
+        return real(url, opts).then(r => r.json()).then(j => {
+          if (q.get('sms') === 'none') j.sms = { ...j.sms, tokens: [], mac: { ...j.sms.mac, on: false } };
+          if (q.get('sms') === 'mac') j.sms = { ...j.sms, tokens: [], mac: { ...j.sms.mac, on: true } };
+          return new Response(JSON.stringify(j), { status: 200 });
+        });
       if (u.includes('/fixtures/ghosts.json') && (q.get('display') || q.get('here') || q.get('ask') || q.get('holds')))
         return real(url, opts).then(r => r.json()).then(j => {
           if (q.get('display') === '0') j.browser_display = false;
@@ -310,6 +323,7 @@ try {
   await click('.ghost-advanced-open .btn');
   await reached(en['ghosts.signin.advancedTitle'], 4);
   is('...and Advanced opens over the sign-in', true, await ev(() => !!document.getElementById('gs-pattern')));
+  const dim4 = await dimming();
   await click('.modal > header .x');
   await sleep(150);
   // Who the code comes from is compared whole (lib/otp-code.mjs): a sender that could only match as
@@ -333,7 +347,7 @@ try {
   await sleep(100);
   is('...and typing in it puts the hint back', [null, 'hint', en['ghosts.signin.fromHint']], await fromLine());
   await click('.ghost-code-pick button', en['ghosts.code.sms']);
-  await until(() => !!document.querySelector('.ghost-sms-open .btn'));
+  await until(() => !!document.querySelector('.ghost-sms-line'));
   await click('.modal footer .btn', en['common.save']);
   await sleep(200);
   is('a texted code\'s sender with * or ? in it is said in its own line, and nothing is saved', [['true', 'bad', en['ghosts.signin.smsFromBad']], savesBefore],
@@ -342,47 +356,60 @@ try {
   await click('.ghost-code-pick button', en['ghosts.code.email']);
   await until(() => !!document.getElementById('gs-imap-host'));
   await click('.ghost-code-pick button', en['ghosts.code.sms']);
-  await until(() => !!document.querySelector('.ghost-sms-open .btn'));
+  await until(() => document.querySelector('.ghost-sms-line')?.dataset.show === 'set');
   await scrollTo('.ghost-code'); await shot('add-sms');
-  await click('.ghost-sms-open .btn');
-  await reached(en['ghosts.sms.title'], 4);
+  // Four deep is as deep as a sign-in goes now (Advanced, a password manager's setup, Remove): the
+  // setup of texts and its key are Settings' (below), not sheets over a sign-in.
+  is('a sheet over a sheet dims the page once as two do, and each sheet under the top one once, 2, 3 and 4 deep',
+     [{ depth: 2, nested: true, page: 16, sheets: [40, 100] }, { depth: 3, nested: true, page: 16, sheets: [40, 40, 100] }, { depth: 4, nested: true, page: 16, sheets: [40, 40, 40, 100] }],
+     [dim2, dim3, dim4]);
+  await click('.modal > header .x');
+  await sleep(150);
+
+  // ── Settings → SMS codes: codes by text, set up once for every sign-in ──
+  // The setup of texts is Settings' own sheet (web/ui/ghost-logins.jsx SmsSettings) and its key opens
+  // over it: two deep at most, where over a sign-in it was four and five.
+  const dialogs = () => ev(() => document.querySelectorAll('.modal[role=dialog]').length);
+  await ev(() => { location.hash = '#/settings'; });
+  await until(() => document.querySelector('.settings-sms .set-row')?.dataset.show === 'set', 60);
+  await click('.settings-sms .set-row');
+  const smsSheet = await reached(en['ghosts.sms.title'], 1);
   await until(() => !!document.querySelector('.ghost-sms-make'));
-  is('a texted code opens the setup of texts: the iPhone first, its keys, and on a Mac its own Messages',
-     [[en['ghosts.sms.iphone'], en['ghosts.sms.keys'], en['ghosts.sms.mac']], 1, true],
-     [await ev(() => [...document.querySelectorAll('.ghost-sms .ghost-sub')].map(h => h.textContent)), await ev(() => document.querySelectorAll('.ghost-sms-keys li').length),
-      await ev(() => !!document.getElementById('gs-sw-sms-mac'))]);
+  is('SMS codes in Settings opens the setup of texts as the one sheet: the iPhone first, its keys, and on a Mac its own Messages',
+     [1, '#/settings/sms', [en['ghosts.sms.iphone'], en['ghosts.sms.keys'], en['ghosts.sms.mac']], 1, true],
+     [smsSheet?.n, await ev(() => location.hash), await ev(() => [...document.querySelectorAll('.ghost-sms .ghost-sub')].map(h => h.textContent)),
+      await ev(() => document.querySelectorAll('.ghost-sms-keys li').length), await ev(() => !!document.getElementById('gs-sw-sms-mac'))]);
   await shot('sms-setup');
   await click('.ghost-sms-make');
-  await reached(en['ghosts.sms.tokenTitle'], 5);
+  const tokenSheet = await reached(en['ghosts.sms.tokenTitle'], 2);
   await until(() => /^gfsms_/.test(document.querySelector('[data-value=key] .ghost-sms-code')?.textContent || ''));
   const token = await ev(() => document.querySelector('[data-value=key] .ghost-sms-code')?.textContent || '');
-  is('a key for the iPhone is shown once, in a sheet of its own, with its address and the steps', [true, 'https://fleet.example.com/api/sms', 9],
+  is('a key for the iPhone is shown once, in a sheet of its own over the setup, with its address and the steps', [true, 'https://fleet.example.com/api/sms', 9, 2],
      [/^gfsms_[A-Za-z0-9_-]{20,}$/.test(token), await ev(() => document.querySelector('[data-value=address] .ghost-sms-code')?.textContent),
-      await ev(() => document.querySelectorAll('.ghost-sms-steps li').length)]);
+      await ev(() => document.querySelectorAll('.ghost-sms-steps li').length), tokenSheet?.n]);
   await shot('sms-token');
-  is('a sheet over a sheet dims the page once as two do, and each sheet under the top one once, 2, 3 and 5 deep',
-     [{ depth: 2, nested: true, page: 16, sheets: [40, 100] }, { depth: 3, nested: true, page: 16, sheets: [40, 40, 100] }, { depth: 5, nested: true, page: 16, sheets: [40, 40, 40, 40, 100] }],
-     [dim2, dim3, await dimming()]);
   is('...while it is open, the key is in no storage, no fixture call log and no toast', { storage: false, log: false, toast: false, page: true }, await nowhere(token));
   await click('.modal footer .btn', en['ghosts.sms.tokenDone']);
   await until(() => !document.querySelector('.ghost-sms-token'));
   is('...closed, it is nowhere, and the list has one key more', [NOWHERE, 2], [await nowhere(token), await ev(() => document.querySelectorAll('.ghost-sms-keys li').length)]);
   await click('.modal > header .x');
-  await sleep(150);
-  await click('.ghost-sms-open .btn');
-  await reached(en['ghosts.sms.title'], 4);
+  await until(() => !document.querySelector('.modal[role=dialog]'), 40);
+  is('closing the setup that Settings opened stays on Settings', ['#/settings', 0, true],
+     [await ev(() => location.hash), await dialogs(), await ev(() => !!document.querySelector('.settings-sms .set-row'))]);
+  await click('.settings-sms .set-row');
+  await reached(en['ghosts.sms.title'], 1);
   await until(() => document.querySelectorAll('.ghost-sms-keys li').length === 2);
-  is('...and opened again, it is never shown again', [NOWHERE, 0], [await nowhere(token), await ev(() => document.querySelectorAll('.ghost-sms-code').length)]);
+  is('...and opened again, the key is never shown again', [NOWHERE, 0], [await nowhere(token), await ev(() => document.querySelectorAll('.ghost-sms-code').length)]);
   await click('.ghost-sms-keys li .btn');
-  await reached(en['ghosts.sms.revokeTitle'], 5);
+  await reached(en['ghosts.sms.revokeTitle'], 2);
   await click('.modal footer .btn', en['connect.revoke']);
-  is('Revoke asks first, and the key goes', true, await until(() => document.querySelectorAll('.ghost-sms-keys li').length === 1 && document.querySelectorAll('.modal[role=dialog]').length === 4));
+  is('Revoke asks first, and the key goes', true, await until(() => document.querySelectorAll('.ghost-sms-keys li').length === 1 && document.querySelectorAll('.modal[role=dialog]').length === 1));
   await ev(() => document.getElementById('gs-sw-sms-mac').click());
   is('the Mac\'s switch reads codes from its Messages, with the Full Disk Access note under it', [true, true],
      [await until(() => document.getElementById('gs-sw-sms-mac').checked), await ev((w) => (document.querySelector('.ghost-sms-fda')?.textContent || '').includes(w), en['ghosts.sms.fda'])]);
-  // Escape closes the top one only, back down to the form.
-  for (let i = 0; i < 3; i++) { await ev(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); await sleep(150); }
-  is('Escape closes one sheet at a time, back to the form', 1, await ev(() => document.querySelectorAll('.modal[role=dialog]').length));
+  await ev(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await until(() => !document.querySelector('.modal[role=dialog]'), 40);
+  is('Escape closes the setup, and Settings stays', [0, '#/settings'], [await dialogs(), await ev(() => location.hash)]);
 
   // ── Settings → Connected apps: the same keys, with Revoke ──
   await ev(() => { location.hash = '#/settings'; });
@@ -596,6 +623,192 @@ try {
   is('Forget takes the line away at once and says it will ask again; the sheet opened again shows none, and a sign-in with none learned shows none',
      [true, true, null, null], [forgot, toastSaid.includes(en['ghosts.signin.forgotten']), again, await loginLine()]);
 
+  // ── CODES BY TEXT: in Settings in either mode, and one line under a sign-in ──
+  // SMS codes is a panel of Settings right after the keys, in full mode and in Simple mode (ghosts
+  // only), wherever ghosts are. A sign-in whose code comes by text says under its sender whether codes
+  // are set up (a key for an iPhone, or the Mac's Messages on); while they are not, the line saves the
+  // sign-in through Save and goes to Settings with SMS codes open, and closing comes back to it.
+  for (const [mode, keys] of [['', en['secrets.title']], ['ghosts', en['secrets.keys']]]) {
+    await open(mode ? `mode=${mode}` : '', '/ghosts/steady-heron');
+    await ev(() => { location.hash = '#/settings'; });
+    await until(() => document.querySelector('.settings-sms .set-row')?.dataset.show === 'set', 60);
+    const panel = await ev(() => { const p = document.querySelector('.settings-sms'); return [p?.previousElementSibling?.querySelector('h2')?.textContent, p?.querySelector('h2')?.textContent,
+      p?.querySelector('.set-state > :not([aria-hidden])')?.textContent]; });
+    await click('.settings-sms .set-row');
+    const t = await reached(en['ghosts.sms.title'], 1);
+    is(`${mode ? 'Simple' : 'full'} mode: Settings has SMS codes right after ${keys}, saying they are set up, and its row opens their setup as the one sheet`,
+       [[keys, en['settings.sms'], en['settings.smsSet']], [en['ghosts.sms.title'], 1, '#/settings/sms']],
+       [panel, [t?.title, t?.n, await ev(() => location.hash)]]);
+  }
+  // What the line says, as it is drawn: a word under aria-hidden is not drawn, and a link under it
+  // cannot be pressed.
+  const smsLine = () => ev(() => {
+    const m = [...document.querySelectorAll('.modal[role=dialog]')].at(-1), line = m?.querySelector('.ghost-sms-line');
+    if (!line) return null;
+    const seen = (e) => !!e && getComputedStyle(e).visibility === 'visible' && !e.closest('[aria-hidden], [inert]');
+    const go = line.querySelector('.ghost-sms-go'), ready = line.querySelector('.ghost-sms-ready');
+    return [line.previousElementSibling?.querySelector('#gs-from') ? 'under the sender' : 'elsewhere', seen(go) ? go.textContent.trim() : null, seen(ready) ? ready.textContent.trim() : null,
+            !!m.querySelector('#gs-from-line .ghost-field-hint')];
+  });
+  // The line is the link's own height, a tap's target, whichever wording shows: the two share one
+  // place, so neither pushes Advanced down when the other is drawn.
+  const lineHeight = () => ev(() => {
+    const line = [...document.querySelectorAll('.modal[role=dialog]')].at(-1)?.querySelector('.ghost-sms-line'), go = line?.querySelector('.ghost-sms-go');
+    return [Math.round(line?.getBoundingClientRect().height || 0), Math.round(go?.getBoundingClientRect().height || -1)];
+  });
+  const heights = [];
+  for (const [sms, said, want] of [
+    ['none', 'with no key for an iPhone and the Mac\'s Messages off, shows its sender and under it the link that sets codes up', ['under the sender', en['ghosts.signin.smsGo'], null, true]],
+    ['', 'with a key for an iPhone, says under its sender that codes are set up, with no link', ['under the sender', null, en['ghosts.signin.smsReady'], true]],
+    ['mac', 'with no key but the Mac\'s Messages on, says the same, with no link', ['under the sender', null, en['ghosts.signin.smsReady'], true]]]) {
+    await open(sms ? `sms=${sms}` : '', '/ghosts/steady-heron');
+    await openSignin(2);
+    await until(() => ['set', 'unset'].includes(document.querySelector('.ghost-sms-line')?.dataset.show), 40);
+    is(`a sign-in whose code comes by text, ${said}`, want, await smsLine());
+    heights.push(await lineHeight());
+  }
+  is('...and the line is one height whichever it says: the link\'s, a tap\'s target', [true, true], [heights.every(([l, g]) => l === g && l >= 40), new Set(heights.map(([l]) => l)).size === 1]);
+
+  // The tap, from a sign-in with codes not set up. Every dialog drawn from here to Settings is counted.
+  const SENDER = 'ACME Alerts 7c41';
+  const signinTitles = [fill(en['ghosts.form.editTitle'], { name: 'Steady Heron' }), fill(en['ghosts.signins.title'], { name: 'Steady Heron' }), fill(en['ghosts.signin.editTitle'], { label: 'API console' })];
+  const stack = () => ev(() => [...document.querySelectorAll('.modal[role=dialog]')].map(m => m.querySelector(':scope > header h2')?.textContent));
+  const watch = () => ev(() => {
+    window.__seen = { most: 0, over: false, half: false };
+    const look = () => {
+      const n = document.querySelectorAll('.modal[role=dialog]').length, sms = !!document.querySelector('.ghost-sms');
+      window.__seen.most = Math.max(window.__seen.most, n);
+      if (sms && document.getElementById('gs-site')) window.__seen.over = true;
+      if (!sms && (n === 1 || n === 2)) window.__seen.half = true;
+    };
+    look();
+    window.__watch?.disconnect();
+    window.__watch = new MutationObserver(look);
+    window.__watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  await open('sms=none', '/ghosts/steady-heron');
+  await openSignin(2);
+  await until(() => document.querySelector('.ghost-sms-line')?.dataset.show === 'unset', 40);
+  await watch();
+  const at0 = await ev(() => location.hash), s0 = await saves();
+  await type('#gs-from', 'ACME*');
+  await click('.ghost-sms-go');
+  await sleep(250);
+  is('the line\'s tap saves first, through Save: with a sender that has * in it, the field\'s line says so, the sign-in stays and nothing is saved',
+     [['true', 'bad', en['ghosts.signin.smsFromBad']], 0, signinTitles, at0], [await fromLine(), (await saves()) - s0, await stack(), await ev(() => location.hash)]);
+  await type('#gs-from', SENDER);
+  await click('.ghost-sms-go');
+  const landed = await until(() => location.hash.startsWith('#/settings/sms') && !!document.querySelector('.ghost-sms-make'), 60);
+  is('...with the form right, it makes one save, closes the ghost\'s sheets and lands on Settings with SMS codes open',
+     [true, 1, [en['ghosts.sms.title']], true], [landed, (await saves()) - s0, await stack(), await ev(() => !!document.querySelector('.settings-sms'))]);
+  is('no sheet for texts opens over a sign-in\'s sheet: three deep at most, and the setup never with a sign-in open',
+     [3, false], await ev(() => [window.__seen.most, window.__seen.over]));
+  is('the address back to the sign-in is its ghost\'s id and its own, and nothing typed is in it or kept anywhere',
+     ['#/settings/sms/steady-heron/c9e25a10', '?sms=none', false, NOWHERE],
+     [await ev(() => location.hash), await ev(() => location.search), await ev(() => (location.href + JSON.stringify(history.state)).includes('7c41')), await nowhere('7c41')]);
+  await watch();
+  await click('.modal > header .x');
+  const backTo3 = await until(() => document.querySelectorAll('.modal[role=dialog]').length === 3 && !!document.getElementById('gs-from'), 60);
+  await until(() => location.hash === '#/ghosts/steady-heron', 40);
+  is('closing SMS codes reached from the line opens the ghost\'s form, its Sign-ins and that sign-in again, at once, showing what was saved',
+     [true, signinTitles, SENDER, '#/ghosts/steady-heron', false],
+     [backTo3, await stack(), await ev(() => document.getElementById('gs-from')?.value), await ev(() => location.hash), await ev(() => window.__seen.half)]);
+  await scrollTo('.ghost-code'); await shot('sms-back');
+  const s1 = await saves();
+  await click('.ghost-sms-go');
+  const went = await until(() => location.hash === '#/settings/sms/steady-heron/c9e25a10' && !!document.querySelector('.ghost-sms-make'), 60);
+  is('...and from a sign-in saved already, with nothing changed, the line goes without saving again', [true, 0], [went, (await saves()) - s1]);
+  // A reload keeps the way back (the entry behind it is the sign-in's), or plainly has none.
+  // The app's door is passed as open() passes it, then the sheet is waited for.
+  const smsOpen = () => until(() => {
+    const b = [...document.querySelectorAll('button')].find(b => /continue without|continuar sin/i.test(b.textContent)); if (b) b.click();
+    return !!document.querySelector('.ghost-sms-make');
+  }, 80);
+  await browser.call('Page.reload');
+  await sleep(300);
+  await smsOpen();
+  await click('.modal > header .x');
+  const reloaded = await until(() => document.querySelectorAll('.modal[role=dialog]').length === 3 && !!document.getElementById('gs-from'), 60);
+  is('reloaded on SMS codes, closing still comes back to the sign-in', [true, signinTitles], [reloaded, await stack()]);
+  const fresh = async (hash) => {
+    await browser.call('Page.navigate', { url: `${srv.base}/blank?sms=none` });
+    await until(() => document.readyState === 'complete');
+    await ev(() => { for (const key of Object.keys(localStorage)) if (key !== 'gf.base') localStorage.removeItem(key); sessionStorage.clear(); });
+    await browser.call('Page.navigate', { url: `${srv.base}/?sms=none#${hash}` });
+    await sleep(300);
+    await smsOpen();
+    await click('.modal > header .x');
+    await sleep(600);
+    await until(() => !document.querySelector('.ghost-sms'), 40);
+    await sleep(400);
+    return [await ev(() => location.hash), await stack()];
+  };
+  is('opened at its address with nothing behind it, closing still comes back to the sign-in', ['#/ghosts/steady-heron', signinTitles], await fresh('/settings/sms/steady-heron/c9e25a10'));
+  is('...a sign-in the ghost does not have opens nothing over the ghost\'s page', ['#/ghosts/steady-heron', []], await fresh('/settings/sms/steady-heron/0badf00d'));
+  is('...and an address with more than the two ids in it goes back to Settings', ['#/settings', []], await fresh('/settings/sms/steady-heron/c9e25a10%3Fx%3D1'));
+
+  // The shots: the entry in Settings, its sheet, the line in Add sign-in not set up and set up, and
+  // the sign-in it comes back to; at 390 and 360. Each wording of the line is one line in its sheet.
+  const lineFits = () => ev(() => {
+    const m = [...document.querySelectorAll('.modal[role=dialog]')].at(-1), line = m?.querySelector('.ghost-sms-line'), box = m?.getBoundingClientRect();
+    const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter(x => x.width).map(x => Math.round(x.top))).size; };
+    return line ? [...line.children].map(c => [lines(c), c.getBoundingClientRect().right <= box.right + 0.5]) : null;
+  });
+  const entryFits = () => ev(() => {
+    const row = document.querySelector('.settings-sms .set-row'), box = document.querySelector('.settings-sms')?.getBoundingClientRect();
+    const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter(x => x.width).map(x => Math.round(x.top))).size; };
+    return row ? [[...row.querySelectorAll('.set-state > *, small')].every(c => c.getBoundingClientRect().right <= box.right + 0.5), [...row.querySelectorAll('.set-state > *')].map(lines)] : null;
+  });
+  for (const [l, W] of [['en', en], ['es', es]]) {
+    await open(`lang=${l}&sms=none`, '/ghosts/steady-heron');
+    await ev(() => { location.hash = '#/settings'; });
+    await until(() => document.querySelector('.settings-sms .set-row')?.dataset.show === 'unset', 60);
+    const fits = [];
+    for (const w of [390, 360]) {
+      await width(w);
+      await ev(() => document.querySelector('.settings-sms')?.scrollIntoView({ block: 'center' }));
+      fits.push(await entryFits());
+      await shotW(`sms-entry-${l}`, w);
+    }
+    await click('.settings-sms .set-row');
+    await until(() => !!document.querySelector('.ghost-sms-make'));
+    for (const w of [390, 360]) { await width(w); await shotW(`sms-sheet-${l}`, w); }
+    await width(390);
+    for (const sms of ['none', '']) {
+      await open(`lang=${l}${sms ? `&sms=${sms}` : ''}`, '/ghosts/steady-heron');
+      await until(() => !!document.querySelector('.btn.ghost-edit'), 60);
+      await click('.btn.ghost-edit');
+      await until(() => !!document.getElementById('ghost-tab-guard'));
+      await ev(() => document.getElementById('ghost-tab-guard').click());
+      await until(() => !!document.querySelector('.ghost-signins-open'));
+      await click('.ghost-signins-open');
+      await until(() => document.querySelectorAll('.ghost-signin-row').length > 0);
+      await click('.modal footer .btn', W['ghosts.signins.add']);
+      await until(() => !!document.getElementById('gs-site'));
+      await click('.ghost-code-pick button', W['ghosts.code.sms']);
+      await until((k) => document.querySelector('.ghost-sms-line')?.dataset.show === k, 40, sms ? 'unset' : 'set');
+      for (const w of [390, 360]) {
+        await width(w);
+        await scrollTo('.ghost-code');
+        fits.push(await lineFits());
+        await shotW(`sms-line-${sms ? 'unset' : 'set'}-${l}`, w);
+      }
+      await width(390);
+    }
+    await open(`lang=${l}&sms=none`, '/ghosts/steady-heron');
+    await openSignin(2);
+    await until(() => document.querySelector('.ghost-sms-line')?.dataset.show === 'unset', 40);
+    await click('.ghost-sms-go');
+    await until(() => !!document.querySelector('.ghost-sms-make'), 60);
+    await click('.modal > header .x');
+    await until(() => document.querySelectorAll('.modal[role=dialog]').length === 3 && !!document.getElementById('gs-from'), 60);
+    for (const w of [390, 360]) { await width(w); await scrollTo('.ghost-code'); await shotW(`sms-back-${l}`, w); }
+    await width(390);
+    const one = [[1, true], [1, true]];
+    is(`${l}: at 390 and 360 the SMS codes entry stays inside its panel with either wording on one line, and so does either wording of the line in its sheet`,
+       [[true, [1, 1]], [true, [1, 1]], one, one, one, one], fits);
+  }
+
   // ── in Spanish ──
   await open('lang=es', '/ghosts/steady-heron');
   await until(() => !!document.querySelector('.btn.ghost-edit'), 60);
@@ -620,16 +833,19 @@ try {
   await until(() => !!document.getElementById('gs-imap-host'));
   await hints('es');
   await scrollTo('.ghost-code'); await shot('add-email-es');
+  const strays = () => ev(() => (document.body.innerText.match(/\b(ghosts|connect|common|secrets|settings)\.[a-zA-Z.]+/g) || []));
   await click('.ghost-code-pick button', es['ghosts.code.sms']);
-  await until(() => !!document.querySelector('.ghost-sms-open .btn'));
-  await click('.ghost-sms-open .btn');
-  await until(() => !!document.querySelector('.ghost-sms-make'));
+  await until(() => document.querySelector('.ghost-sms-line')?.dataset.show === 'set');
+  const stray = await strays();
+  // The setup of texts and its key, in Settings now, and Settings itself: in Spanish too.
+  await ev(() => { location.hash = '#/settings/sms'; });
+  await until(() => !!document.querySelector('.ghost-sms-make'), 60);
   await shot('sms-setup-es');
   await click('.ghost-sms-make');
   await until(() => !!document.querySelector('.ghost-sms-steps li'));
   await shot('sms-token-es');
-  const stray = await ev(() => (document.body.innerText.match(/\b(ghosts|connect|common|secrets)\.[a-zA-Z.]+/g) || []));
-  is('es: the switch, the tags and every sheet read in Spanish, with no key showing',
+  stray.push(...await strays());
+  is('es: the switch, the tags, every sheet and Settings read in Spanish, with no key showing',
      [es['ghosts.browser'], [es['ghosts.code.totp'], es['ghosts.code.email'], es['ghosts.code.sms'], es['ghosts.code.none']], []], [esRow, esTags, stray]);
 
   is('every hint in the sign-in sheet fits its box at a phone\'s width, in en and in es', [[], []], [[...cut.en], [...cut.es]]);

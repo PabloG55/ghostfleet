@@ -465,8 +465,14 @@
 .ghost-form .ghost-field-setup > span { flex: 1 1 auto; min-width: 0; }
 .ghost-form .ghost-field-setup .btn { flex: none; }
 .ghost-form .ghost-imap-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em; gap: var(--form-gap); }
-.ghost-form :is(.ghost-sms-open, .ghost-advanced-open) { display: flex; align-items: center; gap: 12px; }
-.ghost-form .ghost-sms-open .btn { flex: none; }
+.ghost-form .ghost-advanced-open { display: flex; align-items: center; gap: 12px; }
+/* The one line under a texted code's sender (ghost-logins.jsx SmsLine): the way to Settings → SMS
+   codes, or the words that they are set up. One cell, a finger's height whichever shows, and the
+   same height while neither does, so the answer to the read moves nothing under it. */
+.ghost-form .ghost-sms-line { display: grid; align-items: center; min-height: var(--form-target); margin-top: -6px; font-size: 13px; line-height: 1.35; }
+.ghost-form .ghost-sms-line > * { grid-area: 1 / 1; min-width: 0; }
+.ghost-form .ghost-sms-line > [aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-sms-line > .link { justify-self: start; min-height: var(--form-target); font: inherit; text-align: left; }
 /* The login page a sign-in learned: one line under its site, its Forget beside it. */
 .ghost-form .ghost-signin-login { display: flex; align-items: center; gap: 12px; margin-top: -4px; }
 .ghost-form .ghost-signin-login > span { min-width: 0; overflow-wrap: anywhere; }

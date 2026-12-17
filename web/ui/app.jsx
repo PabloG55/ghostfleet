@@ -109,7 +109,8 @@ export function stackMembers(id) {
 export const SCREENS = {
   map: (r, p) => <FleetMap projects={p.projects} />,
   project: (r) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} />,
-  ghosts: (r) => <Ghosts id={r.id} />,
+  // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
+  ghosts: (r) => <Ghosts id={r.id} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3
@@ -122,7 +123,8 @@ export const SCREENS = {
   'sign-ins': () => <SignIns />,
   search: (r) => <Search query={r.q} />,
   activity: () => <Activity />,
-  settings: () => <Settings />,
+  // #/settings/sms opens SMS codes, and #/settings/sms/<ghost>/<sign-in> comes back to that sign-in.
+  settings: (r) => <Settings rest={r.rest} />,
 };
 
 // GHOSTS-ONLY (mode.jsx): the person chose Ghosts at sign-in, so the app is that page and Settings.
