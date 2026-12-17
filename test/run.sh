@@ -9599,8 +9599,16 @@ if command -v git >/dev/null 2>&1; then
   is "reclaim frees a vanished checkout" "" "$(SLOT of "$SL/root/wt-a" 2>/dev/null)"
   # THE RACE
   rm -rf "$SL/slots"; for i in $(seq 1 20); do mkdir -p "$SL/race/w$i"; done
-  for i in $(seq 1 20); do SLOT claim "$SL/race/w$i" & done > "$SL/race.out" 2>&1
-  wait
+  # WAIT ON THE RACERS BY PID, NEVER ON EVERYTHING. A bare `wait` waits for every background
+  # job of this shell, and on a machine with claude installed one of them is the preamble's
+  # real-claude watcher, which ends only when the run does: the run waited on itself, and a
+  # full local run sat silent here for 13 hours after 2027 passing rows. CI has no claude, so
+  # no watcher, so it never saw it. The bare-wait sweep (test/helpers/bare-wait-sweep.mjs)
+  # keeps the next one out.
+  SLP=""
+  for i in $(seq 1 20); do SLOT claim "$SL/race/w$i" & SLP="$SLP $!"; done > "$SL/race.out" 2>&1
+  # shellcheck disable=SC2086  # one word per racer's pid
+  wait $SLP
   is "20 concurrent claims -> 20 slots"  "20" "$(sort -n "$SL/race.out" | uniq | grep -c . || true)"
   is "...none of them duplicated"        "0"  "$(sort -n "$SL/race.out" | uniq -d | grep -c . || true)"
   is "...and 20 checkouts are recorded"  "20" "$(SLOT list | cut -f2 | sort -u | grep -c . || true)"
@@ -12494,6 +12502,90 @@ is "...and the sweep would see one"     "1" \
 # made it red: a sweep that cannot tell code from prose forbids explaining itself.
 is "...and not one in a comment"        "0" \
    "$(grep -cE '^[^#]*[|] *grep -q' <<< "$(printf '# a bad line: printf x %s grep -q y\n' "$BAR")" || true)"
+# ── 4a10b7b. no wait waits on a job it did not start ─────────────────────────
+# A FULL LOCAL RUN SAT SILENT FOR 13 HOURS after 2027 passing rows, and CI never saw it. The
+# dev-stack slots group starts 20 racers and then said `wait` with no pid, which waits for EVERY
+# background job of this shell. Where a real claude is installed, one of those jobs is the
+# preamble's real-claude watcher (test/helpers/real-claude-watch.mjs), which by design ends only
+# when the run does, so the run waited on itself. CI runners have no claude, so no watcher, so
+# the bare wait returned there the moment the racers did. Every developer machine hangs; the
+# machine that gates merges cannot.
+#
+# Its cousin: a `while`/`until` loop on `pgrep -f` or `ps | grep` matches by command line, and
+# the shell running the loop carries the pattern on its own command line whenever it was started
+# as `bash -c` with the loop in its text, which is how an agent's tool runs one. Two such loops
+# found themselves and never ended. Ask the pid you started instead.
+#
+# Swept as a SHAPE, because the hang depends on what else happens to be running, and the
+# machines that would show it are not the ones that run CI. The helper masks quoted text and
+# drops comments, so a nested `sh -c '...; wait'` (whose only jobs are its own) and prose about
+# the shape are not counted, and these rows can spell the bad shape out inside quotes.
+#   WATCHED GOING RED: against the run.sh before this group, the first row names the line of
+# the slot race's bare wait and the line of the pgrep loop in "a run leaves no fleet-serve".
+group "no wait in the suite waits on a job it did not start"
+if command -v node >/dev/null 2>&1; then
+  bws() { node "$ROOT/test/helpers/bare-wait-sweep.mjs" "$@"; }
+  is "the suite has no bare wait and no loop on pgrep -f" "" "$(bws "$ROOT/test/run.sh")"
+  BWS="$(mktemp -d)"
+  # ...and it can SEE one, in every spelling it has been written in, or it is green by blindness
+  printf '%s\n' '  wait' 'sleep 1 & wait' 'for i in 1 2; do f & done; wait' 'wait 2>/dev/null' \
+    'wait -n' 'if a; then wait; fi' 'wait || true' > "$BWS/bad.sh"
+  is "...and it sees a bare wait, in each spelling"  "7" "$(bws "$BWS/bad.sh" | grep -c 'bare wait' || true)"
+  printf '%s\n' 'while pgrep -f acme-api >/dev/null; do sleep 1; done' \
+    'until ! pgrep -lf toolbox; do :; done' 'while ps ax | grep billing-svc >/dev/null; do :; done' > "$BWS/loop.sh"
+  is "...and a loop on a command-line match"         "3" "$(bws "$BWS/loop.sh" | grep -c 'own command line' || true)"
+  # ...and it does NOT see a wait that names its jobs, a nested shell's, a word that only
+  # contains "wait", prose, or a pgrep that is not what a loop waits on
+  printf '%s\n' 'wait "$p"' 'wait $a $b 2>/dev/null' 'kill $p; wait $p || true' 'wait %1' \
+    "sh -c 'sleep 1 & wait'" 'tmux new -d "sleep 9 & wait"' 'swwait acme-api' 'echo wait' \
+    '# a bare wait here would hang' 'wait_for x' 'n=$(pgrep -f acme-api | wc -l)' \
+    'while kill -0 "$p"; do sleep 1; done' 'while [ -s f ]; do pgrep -f x; done' > "$BWS/good.sh"
+  is "...and passes what names its jobs, and prose"  "" "$(bws "$BWS/good.sh")"
+  rm -rf "${BWS:?}"
+else
+  skip "no wait waits on a job it did not start" "node missing"
+fi
+
+# ── 4a10b7c. the slot race finishes beside a watcher that outlives it ───────
+# The sweep above holds the shape; this holds the case. It lifts the dev-stack slots group out
+# of this file AS IT STANDS and runs it in a shell that has the real watcher running in the
+# background, started the way the preamble starts it: a job of that shell that ends only when
+# the shell does. With the bare wait back, that shell never finishes and the bound fails the
+# row as 124 instead of hanging this run; the bound's kill takes the shell, and the watcher sees
+# its suite go and leaves within a sample.
+#   WATCHED GOING RED: with `wait $SLP` put back to `wait`, "finishes" reads 124 at the bound.
+group "the slot race finishes beside a watcher that outlives it"
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v perl >/dev/null 2>&1; then
+  RW="$(cd "$(mktemp -d)" && pwd -P)"
+  sed -n '/^group "dev-stack slots"$/,/^# ── 4a9\./p' "$ROOT/test/run.sh" | sed '$d' > "$RW/group.sh"
+  is "the slot race is in the lifted group"             "yes" "$(grep -q 'SLOT claim "$SL/race' "$RW/group.sh" && echo yes || echo no)"
+  cat > "$RW/suite.sh" <<RWEOF
+    ROOT="$ROOT"
+    group() { :; }; skip() { :; }
+    is() { printf '%s\x1f%s\x1f%s\n' "\$1" "\$2" "\$3" >> "$RW/rows"; }
+    node "$ROOT/test/helpers/real-claude-watch.mjs" watch "$RW" "\$\$" "$RW/no-claude" "$RW/seen" >/dev/null 2>&1 &
+    RWW=\$!; echo "\$RWW" > "$RW/watch.pid"
+    . "$RW/group.sh"
+    kill -0 "\$RWW" 2>/dev/null && echo up > "$RW/watch.up"
+RWEOF
+  # GNU timeout on the Linux leg, perl's alarm on a stock Mac; the alarm's 142 is timeout's 124
+  rwrc=0
+  if command -v timeout >/dev/null 2>&1; then timeout 60 bash "$RW/suite.sh" >/dev/null 2>&1 || rwrc=$?
+  else perl -e 'alarm shift; exec @ARGV or exit 127' 60 bash "$RW/suite.sh" >/dev/null 2>&1 || rwrc=$?; [ "$rwrc" = 142 ] && rwrc=124; fi
+  is "the slot race finishes with the watcher running"  "0"    "$rwrc"
+  # ...and the watcher WAS running when it finished, or this passes for want of the thing it is about
+  is "...which was still up when the group was done"    "up"   "$(cat "$RW/watch.up" 2>/dev/null)"
+  is "...and the group's rows all ran, and passed"      "10 0" \
+     "$(grep -c . "$RW/rows" 2>/dev/null || echo 0) $(awk -F $'\x1f' '$2 != $3' "$RW/rows" 2>/dev/null | wc -l | tr -d ' ')"
+  # the watcher leaves with its suite (a run killed at the bound leaves nothing behind either)
+  rwp="$(cat "$RW/watch.pid" 2>/dev/null)"
+  n=0; while [ "$n" -lt 30 ] && kill -0 "${rwp:-0}" 2>/dev/null; do n=$((n+1)); sleep 0.1; done
+  is "...and the watcher left with it"                  "gone" "$(kill -0 "${rwp:-0}" 2>/dev/null && echo alive || echo gone)"
+  rm -rf "${RW:?}"
+else
+  skip "the slot race finishes beside a watcher" "node, git or perl missing"
+fi
+
 # ── 4a10b8. a command stub logs its call in ONE append ───────────────────────
 # A STUB THAT LOGS ONE ARGUMENT AT A TIME CAN SHRED. `printf name >> log; for a in "$@"; do
 # printf ' [%s]' "$a" >> log; done; printf '\n' >> log` is a dozen appends per call, and a
@@ -35966,7 +36058,11 @@ if command -v node >/dev/null 2>&1; then
   ( node "$LK/checkout/bin/fleet-serve.mjs" & echo $! > "$LK/bare.pid" )
   li=0; while [ "$li" -lt 50 ] && ! { [ -s "$LK/tagged.pid" ] && [ -s "$LK/bare.pid" ]; }; do li=$((li+1)); sleep 0.1; done
   LKT="$(cat "$LK/tagged.pid" 2>/dev/null)"; LKB="$(cat "$LK/bare.pid" 2>/dev/null)"
-  li=0; while [ "$li" -lt 50 ] && ! pgrep -f "$LKD/.*fleet-serve.mjs" >/dev/null 2>&1; do li=$((li+1)); sleep 0.1; done
+  # Until the tagged one carries its title. Asked of THE pid it started, not of the process
+  # table: a `pgrep -f` loop matches any command line holding the pattern, its own shell's
+  # included when that shell was started with the loop in its text (bare-wait-sweep.mjs).
+  lktitled() { case "$(ps -o command= -p "${LKT:-0}" 2>/dev/null)" in *"$LKD/"*fleet-serve.mjs*) return 0 ;; esac; return 1; }
+  li=0; while [ "$li" -lt 50 ] && ! lktitled; do li=$((li+1)); sleep 0.1; done
   lkalive() { kill -0 "${1:-0}" 2>/dev/null && echo 1 || echo 0; }
   is "leak: a killed run's daemon is up to begin with"     "1 1" "$(lkalive "$LKT") $(lkalive "$LKB")"
   sweep_dead_runs "$LK/run"
