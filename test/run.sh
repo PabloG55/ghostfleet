@@ -12537,6 +12537,11 @@ fi
 # alive, no row anywhere saying which call. The helper stops ITS OWN Chrome (by the pid
 # launch() returns) and asks it something. WATCHED GOING RED with the deadline taken out of
 # lib/browser.mjs's send(): the call never returned and the helper's own 45s bound reported it.
+# A LAUNCH WHOSE FIRST TAB NEVER OPENS: launch() threw with its Chrome still running and handed
+# its caller nothing to close it with, so the caller printed its rows, ran its finally and never
+# exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
+# GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
+# Chrome processes on its profile, and the profile still there.
 group "a browser that stops answering is a red row, not a hung job"
 if command -v node >/dev/null 2>&1; then
   BST="$(mktemp -d "$TEST_RUNS.$$.bst.XXXXXX")"
@@ -39569,6 +39574,15 @@ else
 fi
 
 
+# A HANG IN THIS HELPER IS A RED ROW NAMING ITS STEP, not a silent shard: a macOS job sat 17
+# minutes here until its timeout, the helper's rows printed and its finally run, held alive by a
+# Chrome a failed launch() had left running. Every step has a deadline; past it the helper stops
+# what it started, prints its rows and one naming the step, and exits. WATCHED GOING RED: the
+# other site's page never finishing (stuck in that step, exit 1 after 94s, nothing left running);
+# the browser's launch failing after Chrome started (the committed helper and lib/browser.mjs
+# still running at a 60s cap with Chrome alive and the servers gone, which is what the job left;
+# now a row naming the launch, in 5s); and the finally waiting on a server never told to stop
+# (stuck in the stopping, after 67s).
 group "fleet-serve: local trust and chat authorize terminals and editors"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   LT="$(mktemp -d)"
@@ -39817,6 +39831,43 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GB"
 else
   skip "Ghosts: a browser of its own" "node missing"
+fi
+
+# ── Ghosts: a ghost's browser reaches only the internet ──
+# test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
+# connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
+# global IPv6 and a public IPv4 address of "this machine") and a stub resolver, with every connection
+# it makes recorded; this machine's real interfaces, by kind and count; and a real browser launched
+# with the engine's own arguments and preferences, whose WebRTC and WebTransport UDP is counted at
+# loopback against a control browser that has neither. Nothing binds anywhere but loopback, and this
+# machine's private LAN address for one row when it has one.
+#   Watched red, one break at a time: this machine's own addresses not consulted (5 rows), no v4
+# address read inside a v6 one (6), the shared range left out (1), its own names not consulted (3),
+# a lookup not kept between check and connect (2), a refusal judged on the first address only (4),
+# a stub port that ignores the fleet's (1), any SOCKS command connecting (1), no WebRTC preference
+# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport).
+group "Ghosts: a ghost's browser reaches only the internet: never this computer or its network, by any name, address, port or protocol"
+if command -v node >/dev/null 2>&1; then
+  GN="$(mktemp -d "$TEST_RUNS.$$.gn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-net-check.mjs" "$GN" > "$GN/rows" 2> "$GN/err"
+  is "net helper exits cleanly" "0" "$?"
+  is "net helper: no errors" "" "$(cat "$GN/err")"
+  # With no browser here the browser's rows are one #SKIP row, and the rest still run.
+  gnmin=18; grep -q '^#SKIP' "$GN/rows" && gnmin=14
+  is "net helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GN/rows")" -ge "$gnmin" ] && echo yes || echo "no: $(wc -l < "$GN/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GN/rows"
+  rm -rf "$GN"
+  # The suite's way through is the suite's: outside test/ the stub ports' name is in the one file that
+  # reads it (lib/ghost-net.mjs STUB_ENV), and nothing else names, sets or writes it.
+  is "only the suite names a ghost's browser's stub ports: outside test/, lib/ghost-net.mjs alone" "lib/ghost-net.mjs" \
+     "$(git -C "$ROOT" grep -l 'GHOSTFLEET_BROWSER_STUB_PORTS' -- . ':!test' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+else
+  skip "Ghosts: a ghost's browser reaches only the internet" "node missing"
 fi
 
 # ── Ghosts: the live view of a ghost's browser ──

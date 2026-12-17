@@ -31,7 +31,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { request, Authenticator } from './serve-client.mjs';
-import { start as portal } from './stub-portal.mjs';
+import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 import * as GB from '../../lib/ghost-browser.mjs';
 import * as GS from '../../lib/ghost-state.mjs';
 import * as CA from '../../lib/connect-auth.mjs';
@@ -63,6 +63,7 @@ const until = async (fn, ms = 10000, step = 50) => { const end = Date.now() + ms
 const HOME = path.join(under === os.tmpdir() ? made : under, 'h'), CFG = path.join(HOME, '.config/ghostfleet'), GH = path.join(tmp, 'g');
 fs.mkdirSync(HOME, { recursive: true });
 process.env.HOME = HOME;
+await reserveStubPorts();
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
   const pw = [path.join(REAL_HOME, '.cache', 'ms-playwright'), path.join(REAL_HOME, 'Library', 'Caches', 'ms-playwright')].find(c => fs.existsSync(c));
   if (pw) process.env.PLAYWRIGHT_BROWSERS_PATH = pw;

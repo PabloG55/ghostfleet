@@ -1647,6 +1647,12 @@ function localRequest(req, c) {
   if ((!['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers.upgrade) && req.headers.origin !== origin) return false;
   // A foreign Origin must never obtain even a read using the owner's loopback authority.
   if (req.headers.origin !== undefined && req.headers.origin !== origin) return false;
+  // NOR A PAGE OF ANOTHER SITE that sends none: an image or a no-cors fetch is a GET with no Origin,
+  // and its answer is opaque but what it asked for is done. The browser names where a request came
+  // from; every client of ours sends same-origin, none (a typed address) or nothing (curl, the hooks,
+  // the MCP tools, a WebSocket from Chrome), measured. Anything else, same-site included, fails closed.
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
   return true;
 }
 
@@ -1675,6 +1681,13 @@ function allowedHosts(c, ls) {
   }
   if (c.rp_id) { h.add(c.rp_id); h.add(`${c.rp_id}:${port}`); }
   return h;
+}
+// THE HOST GATE, for a request and an upgrade alike: null, or why not, for the log only. No Host is
+// refused, and so is every Host at a listener that answers to none (a relay that is off): a skip
+// for either is where a name of a page's own got in (DNS rebinding).
+function hostRefused(req, c) {
+  const hosts = allowedHosts(c, req.ls);
+  return req.headers.host && hosts.has(req.headers.host) ? null : `Host '${req.headers.host || '(none)'}' is not one of: ${[...hosts].join(', ') || '(none)'}`;
 }
 
 // web/api.js sends `Authorization: Bearer <token>` on everything and nothing else, so
@@ -6112,8 +6125,8 @@ function termUpgrade(req, sock) {
   // THIS LISTENER'S Host and origins (scopeOf): the socket the upgrade arrived on stamped
   // req.ls before this ran, and nothing the client sends can move it.
   const scope = scopeOf(c, req.ls);
-  const hosts = allowedHosts(c, req.ls);
-  if (req.headers.host && hosts.size && !hosts.has(req.headers.host)) return refuse(403, `unexpected Host '${req.headers.host}'`);
+  const badHost = hostRefused(req, c);
+  if (badHost) { log(`${ip} WS ${badHost}`); return refuse(403, 'unexpected Host'); }
   // REQUIRED, not merely checked when present (POSTs check it only when present): every
   // browser sends Origin on a WebSocket, so a missing one is not a browser of ours.
   const origin = req.headers.origin || '';
@@ -6362,9 +6375,9 @@ function requestHandler(req, res) {
 
   let c;
   try { c = loadConfig(); } catch (e) { log('config:', e.message); return send(res, 500, { ok: false, error: `config unreadable: ${e.message}` }); }
-  const hosts = allowedHosts(c, req.ls);
-  if (req.headers.host && hosts.size && !hosts.has(req.headers.host))
-    return send(res, 403, { ok: false, error: `unexpected Host '${req.headers.host}' — this server answers to ${[...hosts].join(', ')}` });
+  // The names this server answers to are for the log, not for a page that asked by another.
+  const badHost = hostRefused(req, c);
+  if (badHost) { log(`${ip} ${req.method} ${badHost}`); return send(res, 403, { ok: false, error: 'unexpected Host' }); }
 
   // A connected app's sign-in page, and its requests to a session on a paired machine (the
   // base_url the token exchange gave it ends in /host/<key>). Both before the static files:

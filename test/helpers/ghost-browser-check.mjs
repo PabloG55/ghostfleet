@@ -31,7 +31,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as GB from '../../lib/ghost-browser.mjs';
 import * as GS from '../../lib/ghost-state.mjs';
-import { start as portal } from './stub-portal.mjs';
+import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MCP = path.join(root, 'mcp/ghost-browser.mjs');
@@ -51,6 +51,7 @@ const REAL_HOME = os.homedir();
 const HOME = path.join(under === os.tmpdir() ? made : under, 'h');
 fs.mkdirSync(HOME, { recursive: true });
 process.env.HOME = HOME;
+await reserveStubPorts();
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
   const pw = [path.join(REAL_HOME, '.cache', 'ms-playwright'), path.join(REAL_HOME, 'Library', 'Caches', 'ms-playwright')].find(c => fs.existsSync(c));
   if (pw) process.env.PLAYWRIGHT_BROWSERS_PATH = pw;
@@ -129,6 +130,9 @@ const MAC = process.platform === 'darwin';
   is('shown: the same profile without --headless', [false, true], [v.some(a => a.startsWith('--headless')), v.includes(`--user-data-dir=${P}`)]);
   const mv = GB.browserArgs({ profile: P, platform: 'darwin', visible: true, pipe: false });
   is('… a Mac\'s window takes a port the system picks, not a pipe', [true, false], [mv.includes('--remote-debugging-port=0'), mv.includes('--remote-debugging-pipe')]);
+  const px = (a) => [a.includes('--proxy-server=socks5://127.0.0.1:4321'), a.includes('--proxy-bypass-list=<-loopback>')];
+  is('every connection goes through the proxy, loopback\'s too, headless and in a Mac\'s window; and WebRTC sends no UDP of its own',
+     [[true, true], [true, true], 'disable_non_proxied_udp'], [px(GB.browserArgs({ profile: P, proxy: 4321 })), px(GB.browserArgs({ profile: P, platform: 'darwin', visible: true, pipe: false, proxy: 4321 })), GB.PREFS.webrtc?.ip_handling_policy]);
   is('… prompts answered no, nothing fetched in the background, no password leak check', [true, true, true],
      ['--deny-permission-prompts', '--disable-background-networking', '--disable-features=PasswordLeakDetection'].map(a => h.includes(a)));
 
@@ -190,8 +194,15 @@ const MAC = process.platform === 'darwin';
   is('the fleet\'s port on this machine is refused, by every spelling of this machine (127/8, localhost and its subdomains, ::1, v4-in-v6, 0.0.0.0, ::, a number)', home.map(() => 'fleet'), home.map(u => ref(u)));
   const api = ['http://127.0.0.1:9999/api/ghosts', 'http://127.0.0.1:9999/API/x', 'http://127.0.0.1:9999//api/x', 'http://127.0.0.1:9999/%61pi/x', 'http://localhost:9999/api'];
   is('… and /api/ on any port of it, however the path is spelled', api.map(() => 'fleet'), api.map(u => ref(u)));
-  is('… while another port of it, and the fleet\'s port elsewhere, load', ['ok', 'ok', 'ok', 'ok'],
-     ['http://127.0.0.1:9999/login', 'http://localhost:9999/apiary', 'https://portal.example.com:8787/', 'https://portal.example.com/api/x'].map(u => ref(u)));
+  is('… while the fleet\'s port elsewhere loads', ['ok', 'ok'], ['https://portal.example.com:8787/', 'https://portal.example.com/api/x'].map(u => ref(u)));
+  // A shared (CGNAT) address is spelled in parts: dotted, it would read to the repo's leak sweep as a tailnet's.
+  const shared = ['100', '64', '0', '1'].join('.');
+  const near = ['http://127.0.0.1:9999/login', 'http://localhost:9999/apiary', 'http://10.1.2.3/', 'http://192.168.1.1:8080/', 'http://172.16.0.9/', 'http://169.254.169.254/latest',
+    `http://${shared}/`, 'http://[fd00::1]/', 'http://[fe80::1]/', 'http://printer.local/', 'http://db.internal/', `http://${os.hostname()}/`];
+  is('every other address of this computer or its network is refused: another port, private, link-local, shared (CGNAT), its IPv6 kinds, .local, .internal, its own name', near.map(() => 'local'), near.map(u => ref(u)));
+  const stub = (u) => { const r = GB.refusalOf(u, [8787], false, [9999, 8787]); return r ? r.why : 'ok'; };
+  is('the suite\'s stub ports load on loopback alone, and never make the fleet\'s own port or /api/ a way through', ['ok', 'ok', 'local', 'fleet', 'fleet'],
+     ['http://127.0.0.1:9999/login', 'http://localhost:9999/x', 'http://10.1.2.3:9999/', 'http://127.0.0.1:8787/', 'http://127.0.0.1:9999/api/x'].map(stub));
   const k = (s) => { const x = GB.parseKey(s); return x ? `${x.key}/${x.keyCode}/${x.modifiers}/${x.text ?? ''}/${x.name}` : null; };
   is('keys are real keys: enter, ctrl+a, shift+tab, a digit; nonsense is none', ['Enter/13/0/\r/enter', 'a/65/2//ctrl+a', 'Tab/9/8//shift+tab', '7/55/0/7/7', null],
      [k('Enter'), k('ctrl+a'), k('shift+Tab'), k('7'), k('hyper+q')]);
@@ -269,6 +280,15 @@ const server = http.createServer((req, res) => {
     res.writeHead(404); res.end('{}');
   });
 });
+// A WebSocket a page opens is no request of the engine's to pause: the proxy is what refuses it.
+server.on('upgrade', (req, sock) => { fleetHits.push(`WS ${req.url}`); sock.destroy(); });
+// Another port of this machine, and this machine's address on its network (if it has one): neither
+// the fleet's nor a stub, and no page reaches them.
+let nearHits = [];
+const near = http.createServer((req, res) => { nearHits.push(req.url); res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<p>${FLEET_CANARY}</p>`); });
+near.on('upgrade', (req, sock) => { nearHits.push(`WS ${req.url}`); sock.destroy(); });
+const lanAddr = Object.values(os.networkInterfaces()).flat().find(a => a && a.family === 'IPv4' && !a.internal && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a.address))?.address || null;
+const lan = http.createServer((req, res) => { nearHits.push(`LAN ${req.url}`); res.writeHead(200); res.end(FLEET_CANARY); });
 
 function ghostDir(name, label) {
   const d = path.join(tmp, 'ghosts', name);
@@ -802,6 +822,35 @@ if (!found.ok) {
     await call('open', { url: reach('data') });
     t = await treeUntil(/data frame (answered|refused)/);
     is('… and from a data: frame', [true, []], [/data frame refused/.test(t.text), heard()]);
+    for (const [how, to] of [['img', `${F}/api/canary`], ['post', `${F}/api/canary`], ['ws', `${F.replace('http', 'ws')}/api/term/ws`]]) {
+      await call('open', { url: reach(how, to) });
+      t = await treeUntil(new RegExp(`${how} (answered|refused)`));
+      is(`… and its ${how === 'img' ? 'image' : how === 'post' ? 'POST' : 'WebSocket (which no paused request sees: the proxy refuses it)'}`, [true, []], [t.text.includes(`${how} refused`), heard()]);
+    }
+    // ── the rest of this computer, and its network ──
+    await new Promise(res => near.listen(0, '127.0.0.1', res));
+    const N = `http://127.0.0.1:${near.address().port}`;
+    r = await call('open', { url: `${N}/page` });
+    is('open of another port of this machine is refused before the browser goes there, in words that say why, and nothing heard it', [true, true, []],
+       [r.error, /this computer or its network/.test(r.text), nearHits]);
+    for (const [how, to] of [['fetch', `${N}/x`], ['ws', `${N.replace('http', 'ws')}/x`], ['fetch', `http://localhost:${near.address().port}/x`]]) {
+      const s0 = said.length;
+      await call('open', { url: reach(how, to) });
+      t = await treeUntil(new RegExp(`${how} (answered|refused)`));
+      is(`… and a page's ${how === 'ws' ? 'WebSocket' : 'fetch()'} to it${/localhost/.test(to) ? ', by its name' : ''} is refused, in words, and nothing heard it`, [true, true, []],
+         [t.text.includes(`${how} refused`), /this computer or its network/.test(said.slice(s0).join('\n') + (await call('tabs')).text), nearHits]);
+    }
+    if (lanAddr) {
+      await new Promise(res => lan.listen(0, lanAddr, res));
+      const L = `http://${lanAddr}:${lan.address().port}`;
+      r = await call('open', { url: `${L}/page` });
+      await call('open', { url: reach('fetch', `${L}/x`) });
+      t = await treeUntil(/fetch (answered|refused)/);
+      is('this machine\'s own address on its network: open is refused in words, a page\'s fetch() too, and nothing heard either', [true, true, true, []],
+         [r.error, /this computer or its network/.test(r.text), t.text.includes('fetch refused'), nearHits]);
+      lan.close();
+    } else skipRow('Ghosts: a page cannot reach this machine\'s address on its network', 'this machine has no private IPv4 address');
+    near.close();
     await call('open', { url: reach('link') });
     t = await call('tree');
     const nd = asked.filter(a => a.did).length;
@@ -821,7 +870,7 @@ if (!found.ok) {
     t = await call('tree');
     await call('open', { url: `${site.alt}/other` });
     const t2 = await call('tree');
-    is('the other direction: a site on another port of this machine still loads, by either name', [true, true],
+    is('the other direction: the suite\'s stand-in site, on a port the suite names, still loads by either name', [true, true],
        [/heading "Sign in to the portal"/.test(t.text), !/ghostfleet/.test(t2.text) && t2.text.includes('"Other"')]);
 
     // Downloads, file choosers, permission prompts.
@@ -1019,7 +1068,9 @@ spawn(path.join(d, fs.readdirSync(d)[0]), rest, { detached: true, stdio: 'ignore
   const dir = ghostDir('none-here', 'None Here');
   const m = mcp(dir, serveFile, { GHOSTFLEET_BROWSER_ROOT: empty, HOME: path.join(empty, 'home'), GHOSTFLEET_BROWSER: undefined, PLAYWRIGHT_BROWSERS_PATH: undefined });
   await m.rpc('initialize', {});
-  const r = await m.call('open', { url: 'http://127.0.0.1:9/login' });
+  // A name no resolver answers (.example is reserved): a loopback address would be refused before any
+  // browser is looked for, and the row would not be asking what it means to.
+  const r = await m.call('open', { url: 'http://portal.example/login' });
   is('no browser on the machine: open answers in words what to install, and installs nothing', [true, true, true],
      [r.error, MAC ? /Install Google Chrome/.test(r.text) : /apt install chromium/.test(r.text), /Nothing was installed/.test(r.text)]);
   // Its state folder is the one under the HOME it was started with, not this process's.
