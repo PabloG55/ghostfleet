@@ -20,6 +20,9 @@
 # Re-run any time; it's idempotent. `--yes` (or CLAUDE_FLEET_YES=1) lets it install
 # missing dependencies with no prompt, for installs with no terminal to ask at.
 set -euo pipefail
+# THE CALLER'S PATH, before this script changes its own: the PATH hint at the end is about the
+# terminal the reader goes back to, not about this process (see "PATH hint" below).
+CALLER_PATH="$PATH"
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${CLAUDE_FLEET_BIN:-$HOME/.local/bin}"
@@ -1211,7 +1214,12 @@ register_agy
 register_cursor
 
 # --- PATH hint ---------------------------------------------------------------
-case ":$PATH:" in
+# ASKED OF THE CALLER'S PATH, NOT THIS SCRIPT'S. Installing claude puts ~/.local/bin on this
+# process's own PATH so it can check what it installed (and the Neovim install does the same
+# for $BIN_DIR), so on a fresh machine this found the directory there and said nothing. The
+# install ended "Done. Next: ghostfleet demo", and the reader's terminal answered
+# `ghostfleet: command not found`.
+case ":$CALLER_PATH:" in
   *":$BIN_DIR:"*) : ;;
   *) # NAME THE READER'S OWN RC FILE. This said ~/.zshrc unconditionally, so on Linux —
      # where the login shell is bash far more often than not — the one copy-pasteable line

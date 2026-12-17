@@ -3118,6 +3118,24 @@ fishrun="$(im /opt/homebrew/bin/fish)"
 # shape and not just filename.
 is "...and fish_add_path under fish"             "yes" "$(grep -q 'fish_add_path' <<<"$fishrun" && echo yes || echo no)"
 is "...with no rc file named there"               "no" "$(grep -q 'export PATH' <<<"$fishrun" && echo yes || echo no)"
+# THE HINT IS ABOUT THE CALLER'S PATH, NOT THE INSTALLER'S. Installing claude puts ~/.local/bin
+# on the installer's own PATH so it can check what it installed, and the hint read that PATH:
+# on a fresh machine it found the directory there and said nothing, and "Done. Next: ghostfleet
+# demo" was answered `ghostfleet: command not found` in the reader's terminal. The block is run
+# as the install runs it: the PATH it started with recorded, then BIN_DIR added the way that
+# install adds it.
+sed -n '/^# --- PATH hint/,/^esac$/p' "$ROOT/install.sh" > "$IM/pathhint.sh"
+is "the PATH hint came out"                       "yes" "$(grep -q 'is not on your PATH' "$IM/pathhint.sh" && echo yes || echo no)"
+ph() { env PATH="$1" HOME="$IM/h" SHELL=/bin/bash bash -c '
+  set -uo pipefail; BIN_DIR="$HOME/.local/bin"; TILDE="~"; short() { printf "%s" "${1/#$HOME/$TILDE}"; }
+  eval "$(grep -m1 "^CALLER_PATH=" "$1")"
+  export PATH="$BIN_DIR:$PATH"
+  . "$2"' _ "$ROOT/install.sh" "$IM/pathhint.sh" 2>&1; }
+is "a bin dir the install itself put on its PATH: still hinted" "yes" "$(grep -q 'is not on your PATH' <<<"$(ph "$PATH")" && echo yes || echo no)"
+is "...with the line to paste"                    "yes" "$(grep -qF "export PATH=\"$IM/h/.local/bin:" <<<"$(ph "$PATH")" && echo yes || echo no)"
+is "...and not when the caller already had it"    "no"  "$(grep -q 'is not on your PATH' <<<"$(ph "$IM/h/.local/bin:$PATH")" && echo yes || echo no)"
+# The record has to come before the first change: a CALLER_PATH taken after it is the same lie.
+is "...recorded before the install changes PATH"  "yes" "$(awk '/^CALLER_PATH="\$PATH"$/ { c = NR } /export PATH=/ && !e { e = NR } END { print (c && c < e) ? "yes" : "no" }' "$ROOT/install.sh")"
 
 # THE RE-RUN LINE HAS TO BE ONE THE READER CAN TYPE. $IM/src is not a git repo and is not the
 # cwd, which is exactly the npx shape: the installer ran out of a cache directory the reader
