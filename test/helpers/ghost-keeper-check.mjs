@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import net from 'node:net';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -642,13 +643,31 @@ try {
   const con = await G.route({ method: 'POST', p: '/api/ghosts/computer', body: { slug: 'sage-crane', on: true }, deps });
   is('Use this computer on restarts nothing', [200, false, null, [1, true]],
      [con.status, con.json.restarting, meta('sage-crane')?.reload ?? null, [toolsOf('sage-crane').length, alive(tool1)]]);
+  // ANOTHER GHOST'S BROWSER TOO. While the crane's switch was on it could listen at any ghost's
+  // control socket, not only its own: a listener planted where a running teammate's would be. The
+  // crane's switch off asks that ghost for the same restart, so its browser binds anew (the fill
+  // refuses it a password until then: lib/ghosts.mjs computerHeld).
+  const peer = sessions().find(x => x !== 'sage-crane' && fs.existsSync(path.join(GH, x, '.ghost.json')));
+  const PST = ST.stateDir(peer, meta(peer)?.created, { HOME });
+  fs.mkdirSync(PST, { recursive: true, mode: 0o700 });
+  const planted = net.createServer(c => c.destroy());
+  await new Promise((res, rej) => { planted.once('error', rej); planted.listen(ST.SOCK_OF(PST), res); });
+  const peerWhy0 = meta(peer)?.reload?.why || [];
   const coff = await G.route({ method: 'POST', p: '/api/ghosts/computer', body: { slug: 'sage-crane', on: false }, deps });
+  await new Promise(r => planted.close(r));
+  is(`...and asks the same of ${peer}, whose socket it could have listened at: restarted with why computer, and named in the words`,
+     [false, [peer], true, true], [peerWhy0.includes('computer'), coff.json.others, (meta(peer)?.reload?.why || []).includes('computer'),
+      new RegExp(`${meta(peer)?.name} restarts too, to start its browser anew`).test(coff.json.text || '')]);
   let cmap = {};
   try { cmap = JSON.parse(fs.readFileSync(path.join(GH, GG.COMPUTER_FILE), 'utf8')); } catch {}
   const offAt = GG.computerOffAt(cmap, 'sage-crane', meta('sage-crane')?.created);
   is('Use this computer off restarts it on the same chat, with why computer, and keeps when it went off',
      [200, true, ['computer'], true, true], [coff.status, coff.json.restarting, meta('sage-crane')?.reload?.why, /restarts on the same chat/.test(coff.json.text || ''), offAt > 0]);
-  is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['computer'], drain: true }], [...ofCrane(await keep3(5)), ...ofCrane(await keep3(5))]);
+  // The keeper restarts one ghost a look, so with the teammate waiting too it takes a look more.
+  const offTicks = [];
+  for (let i = 0; i < 4; i++) offTicks.push(...await keep3(5));
+  is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['computer'], drain: true }], ofCrane(offTicks));
+  is(`...and ${peer} restarts too, with why computer`, true, offTicks.some(d => d.slug === peer && d.reloaded === true && (d.why || []).includes('computer')));
   await until(() => toolsOf('sage-crane').length === 2 && born() > offAt && !alive(tool1));
   is('...and its browser\'s tool is a new one: the old one is gone, and the new one bound its socket after the switch went off, with a new token',
      [2, false, true, true], [toolsOf('sage-crane').length, alive(tool1), born() > offAt, tokNow() !== tok1 && tokNow().length > 0]);

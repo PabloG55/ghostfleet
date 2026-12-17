@@ -395,9 +395,11 @@ try {
   // planted while it was on is still there. The stand-in above has listened since before the switch
   // went on, which is what such a listener is. The switch goes on as the owner's route writes it
   // (that route takes a passkey: the switches group), and off through the route, which keeps when.
-  const WORDS = 'Turn off Use this computer to sign in';
+  // The words name whose switch it is, and whether it is still on (lib/ghost-signins.mjs computerRefusal).
+  const WORDS = 'Turn off Use this computer for Steady Heron to sign in';
+  const WAS = (name) => `Use this computer was on for ${name} after this browser started: nothing is filled until it starts again`;
   const CFILE = path.join(GH, G.COMPUTER_FILE);
-  const switchOn = () => { let j = {}; try { j = JSON.parse(read(CFILE)) || {}; } catch {} fs.writeFileSync(CFILE, JSON.stringify({ ...j, [HERON]: { created: HERON_AT, at: 1, by: 'local' } })); };
+  const switchOn = (slug = HERON, created = HERON_AT) => { let j = {}; try { j = JSON.parse(read(CFILE)) || {}; } catch {} fs.writeFileSync(CFILE, JSON.stringify({ ...j, [slug]: { created, at: 1, by: 'local' } })); };
   const S6 = s6.json?.signin?.id, PORTAL = 'https://portal.example.com', TEXTED = 'https://texted.example.com';
   // Turned on between the browser's answer to the fill's ask and the set: the second look holds it.
   ctl.onAsked = () => { ctl.onAsked = null; switchOn(); };
@@ -430,8 +432,8 @@ try {
   const SOCK = ST.SOCK_OF(ST.stateDir(HERON, HERON_AT, { HOME })), stamp = boundAt(SOCK)?.by;
   const b3 = ctl.bytes;
   const pwStale = await fill({ signin: S1, what: 'password', origin: PORTAL });
-  is(`Use this computer off: kept with when, and the socket bound while it was on (read by its ${stamp}) gets no password: refused in the same words, not a byte`,
-     [200, true, false, 409, WORDS, 0], [offR.status, offAt > 0, !!JSON.parse(read(CFILE) || '{}')[HERON], pwStale.status, pwStale.json?.text, ctl.bytes - b3]);
+  is(`Use this computer off: kept with when, and the socket bound while it was on (read by its ${stamp}) gets no password: refused in words that say the switch is off and why, not a byte`,
+     [200, true, false, 409, WAS('Steady Heron'), 0], [offR.status, offAt > 0, !!JSON.parse(read(CFILE) || '{}')[HERON], pwStale.status, pwStale.json?.text, ctl.bytes - b3]);
   const userStale = await fill({ signin: S1, what: 'username', origin: PORTAL });
   is('…its username still fills there', [200, 'heron@example.com'], [userStale.status, userStale.got]);
   // A chmod and a touch move a file's ctime and never its birthtime: where the platform keeps one,
@@ -450,6 +452,32 @@ try {
   const textFresh = await fill({ signin: S6, what: 'code', origin: TEXTED, since: smsSince });
   is('…a browser whose socket was bound after the switch went off fills again: the password, and the texted code that waited',
      [[200, V.pw], [200, V.smsCode2]], [[pwFresh.status, pwFresh.got], [textFresh.status, textFresh.got]]);
+  // ANY GHOST'S SWITCH, NOT ONLY ITS OWN. The otter with Use this computer on is the account too, and
+  // the heron's socket is a file of the account it can unlink and listen at as easily as its own: the
+  // heron gets no password or code while the otter's switch is on, in words that name the otter.
+  switchOn(OTTER, OTTER_AT);
+  fs.rmSync(LOG, { force: true });
+  const o4 = ctl.ops.length, b4 = ctl.bytes;
+  const OTTER_ON = 'Turn off Use this computer for Amber Otter to sign in';
+  const pwOther = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  const codeOther = await fill({ signin: S3, what: 'code', origin: 'https://acme-api.example.com' });
+  is('another ghost with Use this computer on: the heron gets no password and no code, refused naming that ghost (409), no source read, the browser not even asked',
+     [[409, OTTER_ON], [409, OTTER_ON], [], [], 0], [[pwOther.status, pwOther.json?.text], [codeOther.status, codeOther.json?.text], standinLog(), ctl.ops.slice(o4), ctl.bytes - b4]);
+  const userOther = await fill({ signin: S1, what: 'username', origin: PORTAL });
+  is('…its username still fills', [200, 'heron@example.com'], [userOther.status, userOther.got]);
+  // Off: what the otter may have left at the heron's socket is still there, so the heron's browser
+  // from before the off is refused, naming the otter; one started after it fills.
+  const offOther = await post('computer', { slug: OTTER, on: false });
+  const b5 = ctl.bytes;
+  const pwOtherOff = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is('…the otter\'s switch turned off: the heron\'s browser from before that still gets no password, in words naming the otter and why, not a byte',
+     [200, 409, WAS('Amber Otter'), 0], [offOther.status, pwOtherOff.status, pwOtherOff.json?.text, ctl.bytes - b5]);
+  await ctl.close();
+  await pause(50);
+  ctl = stubControl(ST, ST.stateDir(HERON, HERON_AT, { HOME }));
+  await ctl.up;
+  const pwOtherFresh = await fill({ signin: S1, what: 'password', origin: PORTAL });
+  is('…and the heron\'s browser started after it fills again', [200, V.pw], [pwOtherFresh.status, pwOtherFresh.got]);
 
   // ── the refusals: each one 4xx, and none carries a value ─────────────────────────────────
   const refusals = [];
@@ -557,6 +585,24 @@ try {
      [200, false, false, true, 404],
      [gone.status, after.includes(PW_NAME), after.includes(`SIGNIN_${S1.toUpperCase()}_SEED`), after.includes(`SIGNIN_${S5.toUpperCase()}_PASSWORD`),
       (await fill({ signin: S1, what: 'password', origin: 'https://portal.example.com' })).status]);
+
+  // ── a ghost removed with Use this computer on counts as turned off ───────────────────────
+  // Removing it ends neither a listener it left at the heron's socket nor the heron's browser, so the
+  // heron's browser from before the removal is refused as after an off; one started after it fills.
+  switchOn(OTTER, OTTER_AT);
+  const ownerOn = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  const rmOtter = await post('remove', { slug: OTTER });
+  const b6 = ctl.bytes;
+  const pwRemoved = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  is('a ghost removed with Use this computer on: the heron\'s browser from before it gets no password, in words naming the removed ghost, not a byte',
+     [[409, OTTER_ON], 200, false, 409, WAS('Amber Otter'), 0],
+     [[ownerOn.status, ownerOn.json?.text], rmOtter.status, !!(JSON.parse(read(CFILE) || '{}')[OTTER]), pwRemoved.status, pwRemoved.json?.text, ctl.bytes - b6]);
+  await ctl.close();
+  await pause(50);
+  ctl = stubControl(ST, ST.stateDir(HERON, HERON_AT, { HOME }));
+  await ctl.up;
+  const pwRemovedFresh = await fill({ signin: S2, what: 'password', origin: 'https://billing.example.com:8443' });
+  is('…and one started after the removal fills again', [200, V.opPw], [pwRemovedFresh.status, pwRemovedFresh.got]);
 
   // ── where every value is not ─────────────────────────────────────────────────────────────
   await pause(300);

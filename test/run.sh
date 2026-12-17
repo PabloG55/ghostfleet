@@ -40403,7 +40403,7 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
 GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "70" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "76" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
