@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
@@ -144,6 +145,38 @@ try {
   const tail = await open({ host: 'box.example.ts.net', origin: 'https://box.example.ts.net' });
   is('tailnet Host: only localhost gets a ticket', [true, dual ? 403 : 401, dual ? null : 'passkey'], [accepted, tail.status, tail.json?.needs ?? null]);
   is('foreign Host is refused before auth', [true, 403], [accepted, (await open({ host: 'evil.example' })).status]);
+  // THE HOST GATE (DNS rebinding: a page's own name, pointed at this address). Refused before
+  // anything, over HTTP and on a WebSocket's upgrade, and so is a request that names no Host at all;
+  // the answer says only that, and the names this server does answer to are in its log alone.
+  const raw = (lines) => new Promise((resolve) => {
+    const sk = net.connect(port, address); let out = '';
+    sk.setTimeout(5000, () => { sk.destroy(); resolve(out); });
+    sk.on('error', () => resolve(out)); sk.on('data', d => { out += d; }); sk.on('end', () => resolve(out));
+    sk.on('connect', () => sk.write(lines.join('\r\n') + '\r\n\r\n'));
+  });
+  const head = (out) => Number(String(out).split(' ')[1]) || null, bodyOf = (out) => String(out).split('\r\n\r\n').slice(1).join('');
+  const upgradeTo = (hostLine) => raw(['GET /api/term/ws?ticket=x HTTP/1.1', ...(hostLine ? [hostLine] : []), 'upgrade: websocket', 'connection: Upgrade',
+    'sec-websocket-version: 13', 'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==', `origin: ${origin}`]);
+  const rebound = await call('GET', '/api/usage', { host: `rebind.example:${port}` });
+  const reboundWs = await upgradeTo(`host: rebind.example:${port}`);
+  is('a name of another site\'s that resolves here (DNS rebinding) is refused over HTTP and on a WebSocket upgrade, and neither answer names what this server does answer to',
+     [403, { ok: false, error: 'unexpected Host' }, 403, 'unexpected Host\n'], [rebound.status, rebound.json, head(reboundWs), bodyOf(reboundWs)]);
+  const noHost = await raw(['GET /api/usage HTTP/1.0']);
+  const noHostWs = await upgradeTo('');
+  is('…and a request with no Host at all is refused, not let past the gate: HTTP/1.0 to the API, and an upgrade that names none',
+     [403, true], [head(noHost), head(noHostWs) !== null && head(noHostWs) !== 101]);
+  // Every name this listener is configured with is still served: a 401 is the auth gate, past the Host one.
+  const bindLit = address.includes(':') ? `[${address}]` : address;
+  const NAMES = [`localhost:${port}`, new URL(c.origins.find(o => o.startsWith('https:'))).host, `${bindLit}:${port}`, bindLit, 'localhost'];
+  is(`every name this listener is configured with is still served: ${dual ? 'the localhost listener answers to localhost:<port> alone' : 'its origins, its bind address with and without the port, its rp_id with and without'}`,
+     dual ? [200, 403, 403, 403, 403] : [200, 401, 401, 401, 401], await Promise.all(NAMES.map(h => call('GET', '/api/usage', { host: h, origin: undefined }).then(r => r.status))));
+  // A PAGE OF ANOTHER SITE gets nothing in the owner's name, though it sends no Origin (an image, a
+  // no-cors fetch): the browser says where it came from. What each of our own clients sends, measured:
+  // same-origin (the desk page's fetches and its WebSocket in WebKit), none (an address typed in), and
+  // nothing at all (curl, the hooks, the MCP tools, a WebSocket from Chrome). All three still read.
+  const SITES = [undefined, 'same-origin', 'none', 'same-site', 'cross-site', 'some-other-word'];
+  is('the browser\'s own word for where a GET came from: same-origin, none and no word at all read in the owner\'s name; same-site, cross-site and a word it does not know do not',
+     [200, 200, 200, 401, 401, 401], await Promise.all(SITES.map(st => call('GET', '/api/usage', { origin: undefined, 'sec-fetch-site': st }).then(r => r.status))));
   for (const route of ['/api/term/open', '/api/term/enable', '/api/auth/end', '/api/verb']) {
     is(`${route}: foreign Origin refused, direct accepted`, [true, 403], [accepted, (await call('POST', route, { origin: 'https://evil.example' }, {})).status]);
   }
@@ -173,6 +206,7 @@ try {
   });
   const upgrade = await ws(good.json?.ticket);
   is('local WebSocket accepts its ticket', 101, upgrade);
+  is('a WebSocket upgrade by the browser\'s word too: same-origin opens, cross-site does not', [101, 403], [await ws((await open()).json?.ticket, { 'sec-fetch-site': 'same-origin' }), await ws((await open()).json?.ticket, { 'sec-fetch-site': 'cross-site' })]);
   const fresh = await open();
   for (const extra of [{ origin: 'https://evil.example' }, { origin: undefined }, { 'x-forwarded-for': '' }])
     is(`WebSocket ${JSON.stringify(extra)} refused beside direct acceptance`, [101, 403], [upgrade, await ws(fresh.json?.ticket, extra)]);
@@ -277,6 +311,20 @@ try {
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
   await browser.call('Network.enable');
   await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  // A PAGE OF ANOTHER SITE, in a real browser, before the app has run: its image and its no-cors
+  // fetch of a GET that makes something (the push key, made on the first ask) are sent with no
+  // Origin, and made nothing.
+  const pushKey = () => !!JSON.parse(fs.readFileSync(env.GHOSTFLEET_SERVE_CONFIG, 'utf8')).push?.vapid;
+  const keyBefore = pushKey();
+  const elsewhere = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' });
+    r.end(`<img src="${origin}/api/push/key?img"><script>fetch('${origin}/api/push/key?fetch', { mode: 'no-cors' }).then(() => { document.title = 'sent'; }, () => { document.title = 'sent'; })</script>`); });
+  await new Promise(r => elsewhere.listen(0, '127.0.0.1', r));
+  await browser.call('Page.navigate', { url: `http://127.0.0.1:${elsewhere.address().port}/` });
+  const sent = await until(() => browser.evaluate(() => document.title === 'sent'));
+  await sleep(500);
+  elsewhere.close();
+  is('a page of another site that asks this server for something by an image and a no-cors fetch, with no Origin: neither is done in the owner\'s name',
+     [false, true, false], [keyBefore, !!sent, pushKey()]);
   await browser.call('Page.navigate', { url: origin });
   const app = await until(() => browser.evaluate(() => !!document.querySelector('.app')));
   is('1280 localhost opens straight into the app', true, !!app);

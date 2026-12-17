@@ -39819,6 +39819,43 @@ else
   skip "Ghosts: a browser of its own" "node missing"
 fi
 
+# ── Ghosts: a ghost's browser reaches only the internet ──
+# test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
+# connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
+# global IPv6 and a public IPv4 address of "this machine") and a stub resolver, with every connection
+# it makes recorded; this machine's real interfaces, by kind and count; and a real browser launched
+# with the engine's own arguments and preferences, whose WebRTC and WebTransport UDP is counted at
+# loopback against a control browser that has neither. Nothing binds anywhere but loopback, and this
+# machine's private LAN address for one row when it has one.
+#   Watched red, one break at a time: this machine's own addresses not consulted (5 rows), no v4
+# address read inside a v6 one (6), the shared range left out (1), its own names not consulted (3),
+# a lookup not kept between check and connect (2), a refusal judged on the first address only (4),
+# a stub port that ignores the fleet's (1), any SOCKS command connecting (1), no WebRTC preference
+# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport).
+group "Ghosts: a ghost's browser reaches only the internet: never this computer or its network, by any name, address, port or protocol"
+if command -v node >/dev/null 2>&1; then
+  GN="$(mktemp -d "$TEST_RUNS.$$.gn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-net-check.mjs" "$GN" > "$GN/rows" 2> "$GN/err"
+  is "net helper exits cleanly" "0" "$?"
+  is "net helper: no errors" "" "$(cat "$GN/err")"
+  # With no browser here the browser's rows are one #SKIP row, and the rest still run.
+  gnmin=18; grep -q '^#SKIP' "$GN/rows" && gnmin=14
+  is "net helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GN/rows")" -ge "$gnmin" ] && echo yes || echo "no: $(wc -l < "$GN/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GN/rows"
+  rm -rf "$GN"
+  # The suite's way through is the suite's: outside test/ the stub ports' name is in the one file that
+  # reads it (lib/ghost-net.mjs STUB_ENV), and nothing else names, sets or writes it.
+  is "only the suite names a ghost's browser's stub ports: outside test/, lib/ghost-net.mjs alone" "lib/ghost-net.mjs" \
+     "$(git -C "$ROOT" grep -l 'GHOSTFLEET_BROWSER_STUB_PORTS' -- . ':!test' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+else
+  skip "Ghosts: a ghost's browser reaches only the internet" "node missing"
+fi
+
 # ── Ghosts: the live view of a ghost's browser ──
 # test/helpers/ghost-view-check.mjs: lib/ghost-view.mjs and its routes in bin/fleet-serve.mjs, on a
 # throwaway fleet-serve with a phone enrolled by a synthetic passkey, the ghost's real browser tool

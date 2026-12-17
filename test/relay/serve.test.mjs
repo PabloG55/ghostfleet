@@ -234,6 +234,26 @@ test('a tunnel request shaped like a local browser gets no local trust; the real
   t.close();
 });
 
+test('a relay whose client origin stops parsing answers to no Host: a tunnel request is refused at the Host gate, not let past it', async () => {
+  // The machine writes each tunnel request's Host from the relay's client origin; a relay that is off
+  // or unreadable writes none, and a listener that answers to no name used to skip the check.
+  const file = path.join(RELAY, 'relay.json');
+  const put = (text) => { fs.writeFileSync(`${file}.swap`, text, { mode: 0o600 }); fs.renameSync(`${file}.swap`, file); };
+  const keep = fs.readFileSync(file, 'utf8');
+  const t = await connect(phone);
+  assert.equal((await t.request('GET', '/api/pairs', { headers: browser() })).status, 401, 'the relay\'s own Host is past the gate: this is the passkey');
+  try {
+    put(JSON.stringify({ ...JSON.parse(keep), client_origin: 'http://relay-client.example/not-an-origin' }));
+    const r = await t.request('GET', '/api/pairs', { headers: browser() });
+    assert.equal(r.status, 403, JSON.stringify(r.json));
+    assert.deepEqual(r.json, { ok: false, error: 'unexpected Host' });
+  } finally { put(keep); }
+  t.close();
+  const again = await connect(phone);
+  assert.equal((await again.request('GET', '/api/pairs', { headers: browser() })).status, 401, 'and with the relay put back, its Host is let past the gate again');
+  again.close();
+});
+
 test('the tunnel signs in: a stored token first, then a passkey on this session\'s challenge', async () => {
   const t = await connect(phone);
   const a = await t.unlock({ token: phoneToken });

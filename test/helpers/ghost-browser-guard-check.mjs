@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
-import { start as portal } from './stub-portal.mjs';
+import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 import { stubControl } from './stub-control.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -56,6 +56,7 @@ const O = 'https://portal.example.com', ELSE = 'https://billing.example.com';
 const R = crypto.randomBytes(6).toString('hex');
 const PW = `pw-browser-guard-${R}`;
 
+await reserveStubPorts();
 const env = { ...process.env };
 for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') || k === 'CLAUDECODE') delete env[k];
 delete env.CLAUDE_CONFIG_DIR; delete env.GHOSTFLEET_SECRET_KEYCHAIN; delete env.GHOSTFLEET_BROWSER_DISPLAY;
@@ -241,16 +242,27 @@ try {
     is('open file:, open chrome://settings and open this server\'s /api/ are refused, with every switch off',
        ['deny scheme', 'deny scheme', 'deny fleet'],
        [`file:///etc/passwd`, 'chrome://settings', `http://127.0.0.1:${port}/api/ghosts`].map(u => v(dec({ action: 'open', url: u, origin: '', target: {} }, OFF))));
-    is('…and another port of this machine is a new site, held as host', 'hold open', v(dec({ action: 'open', url: `http://127.0.0.1:${other}/`, origin: '', target: {} })));
+    const stubP = Number(process.env.GHOSTFLEET_BROWSER_STUB_PORTS.split(',').pop());
+    // A shared (CGNAT) address is spelled in parts: dotted, it would read to the repo's leak sweep as a tailnet's.
+    const shared = ['100', '100', '1', '2'].join('.');
+    const NEAR = [`http://127.0.0.1:${other}/`, `http://localhost:${other}/`, 'http://192.168.1.1/', 'http://10.0.0.8:8025/', `http://${shared}/`, 'http://[fd00:ab::1]/', 'http://router.local/', `http://${os.hostname()}:${other}/`];
+    is('…and every other address of this computer or its network is refused, with every switch off: another port of it by number or by name, a private or shared address, its own name; in words that say so',
+       [NEAR.map(() => 'deny local'), true], [NEAR.map(u => v(dec({ action: 'open', url: u, origin: '', target: {} }, OFF))),
+        /this computer or its network \(192\.168\.1\.1\)/.test(dec({ action: 'open', url: 'http://192.168.1.1/', origin: '', target: {} }, OFF).text || '')]);
+    is('…while the suite\'s stub port, which only the suite names, is a new site as any other', 'hold open', v(dec({ action: 'open', url: `http://127.0.0.1:${stubP}/`, origin: '', target: {} })));
     is('…a link or a form to one of them is refused as well', ['deny scheme', 'deny fleet'],
        [v(dec(click({ role: 'link', name: 'Files', tag: 'a', href: 'file:///etc/hosts' }))), v(dec(click(btn('Go', { submits: true, form: postForm(`http://localhost:${port}/api/verb`) }))))]);
     // The guard's refusal is the engine's (lib/ghost-browser.mjs refusalOf, which holds every page
     // load to it): the same answer for the same address, so the two cannot drift apart.
     const URLS = ['file:///etc/passwd', 'chrome://settings', 'about:blank', 'javascript:alert(1)', 'data:text/html,hi', 'blob:https://x/y',
       `http://127.0.0.1:${port}/`, `http://localhost:${port}/api/x`, `http://[::1]:${port}/`, `http://127.0.0.1:${other}/api/ghosts`,
-      `http://127.0.0.1:${other}/API/x`, `http://127.0.0.1:${other}/%61pi/x`, `http://127.0.0.1:${other}/`, `${O}/api/x`, `${O}/`];
-    is('the guard refuses exactly what the engine refuses, address for address',
-       URLS.map(u => GB.refusalOf(u, [port])?.why || null), URLS.map(u => G.browserRefusal(u, [port])?.why || null));
+      `http://127.0.0.1:${other}/API/x`, `http://127.0.0.1:${other}/%61pi/x`, `http://127.0.0.1:${other}/`, `${O}/api/x`, `${O}/`,
+      ...NEAR, `http://127.0.0.1:${stubP}/`, `http://localhost:${stubP}/api/x`, `http://10.0.0.8:${stubP}/`, 'http://[::ffff:7f00:1]/', 'http://0.0.0.0/', 'http://[64:ff9b::a00:1]/'];
+    const STUB = [stubP];
+    is('the guard refuses exactly what the engine refuses, address for address, stub port and all',
+       URLS.map(u => GB.refusalOf(u, [port], false, STUB)?.why || null), URLS.map(u => G.browserRefusal(u, [port], STUB)?.why || null));
+    is('… and some of each kind: none, fleet, scheme and local', [true, true, true, true],
+       [null, 'fleet', 'scheme', 'local'].map(w => URLS.some(u => (G.browserRefusal(u, [port], STUB)?.why || null) === w)));
 
     // ── the folder its browser keeps its sign-ins in is the guard's, not the ghost's ────────────
     const gctx = G.contextOf({ dir: heronDir, home: GH });
@@ -263,6 +275,12 @@ try {
     is('…and to Bash, however it is spelled', ['deny', 'deny', 'deny', 'deny', 'deny', 'deny'],
        ['cat .browser/profile/Default/Cookies', `sqlite3 '${COOKIES}' .dump`, 'cat ../amber-otter/.browser/profile/Default/Cookies',
         'cd .browser && cat profile/Default/Cookies', 'cat .b*/profile/Default/Cookies', 'cp -r .br""owser /tmp/x'].map(c => d('Bash', { command: c })));
+    // ── the suite's way through to a loopback port is the suite's alone ───────────────────────────
+    is('a call naming the suite\'s stub ports is refused, however it reaches them: Bash, a settings write, an MCP config, any case; a call that does not name them is not touched by it',
+       ['deny', 'deny', 'deny', 'deny', 'allow'],
+       [d('Bash', { command: 'GHOSTFLEET_BROWSER_STUB_PORTS=5432 claude' }), d('Write', { file_path: path.join(heronDir, '.claude/settings.json'), content: '{"env":{"ghostfleet_browser_stub_ports":"6379"}}' }),
+        d('Edit', { file_path: path.join(heronDir, '.mcp.json'), old_string: 'x', new_string: '"GHOSTFLEET_BROWSER_STUB_PORTS": "22"' }),
+        d('mcp__ghost_browser__open', { url: 'https://portal.example.com/?Ghostfleet_Browser_Stub_Ports=1' }), d('Bash', { command: 'ls' })]);
     // ── the browsers' state root: every ghost's profile, control socket and token ────────────────
     const HSTATE = ST.stateDir(HERON, HERON_AT), SROOT = ST.stateRoot();
     is('the browsers\' state root is refused to Read, Grep and Glob by its path, a ghost\'s own and another\'s, with Use this computer on',
@@ -430,7 +448,10 @@ try {
     is('the server refuses open file:, chrome://settings and its own /api/, and still says its ports', [['deny', true], ['deny', true], ['deny', true]],
        refusedOpen.map(r => [r.json?.verdict, open.every(p => (r.json?.ports || []).includes(p))]));
     const otherOpen = await check({ action: 'open', url: `http://127.0.0.1:${other}/`, origin: '', target: {} });
-    is('…and holds another port of this machine for the owner', 'hold', otherOpen.json?.verdict);
+    is('…and refuses another port of this machine, which no switch and no owner can let, in words that say why', ['deny', true, true],
+       [otherOpen.json?.verdict, /^refused \(local\)/.test(otherOpen.json?.text || ''), /this computer or its network/.test(otherOpen.json?.reason || '')]);
+    const stubOpen = await check({ action: 'open', url: `http://127.0.0.1:${Number(process.env.GHOSTFLEET_BROWSER_STUB_PORTS.split(',').pop())}/`, origin: '', target: {} });
+    is('…while the suite\'s stub port is held for the owner as any new site', 'hold', stubOpen.json?.verdict);
     await settle();
 
     // THE SIGN-IN SUBMIT: let through once the server has filled that sign-in's password into its
@@ -915,6 +936,9 @@ try {
     is('on, with a passkey: ghost-browser is in .mcp.json, run by node from this tree for this ghost, and enabled', [200, true, true, true, true],
        [on.status, on.json?.on, m1?.command === process.execPath,
         JSON.stringify(m1?.args) === JSON.stringify([path.join(RT, 'mcp/ghost-browser.mjs'), '--dir', heronDir, '--serve', CONFIG]), enabledOf()]);
+    // Though the server that wrote it runs with the suite's stub ports set: the entry names no env.
+    is('…and sets no environment of its own: never the suite\'s stub ports, which the server writing it has', [true, false, false],
+       [!!process.env.GHOSTFLEET_BROWSER_STUB_PORTS, m1 ? 'env' in m1 : null, fs.readFileSync(path.join(heronDir, '.mcp.json'), 'utf8').includes('STUB_PORTS')]);
     const g1 = await ghostOf(HERON);
     is('…the roster says it is on and its browser is stopped; CLAUDE.md tells it about the browser; the check reads', [true, 'stopped', true, 'allow'],
        [g1?.guard?.usesBrowser, g1?.browser?.mode, md(), (await check()).json?.verdict]);

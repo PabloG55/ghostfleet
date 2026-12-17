@@ -11,7 +11,7 @@
 //                  which a browser takes as another site)
 //   /framed        /login of that other site in a frame, and /note of this one in another
 //   /covered       a button with a see-through layer over the whole page
-//   /reach/<how>?to=<url>   a page that tries to load <url> without the ghost asking: by an
+//   /reach/<how>?to=<url>   a page that tries to load <url> without the ghost asking (an image, a POST, a WebSocket too): by an
 //                  iframe, a redirect (302), location=, fetch(), a worker's fetch(), fetch() from a
 //                  frame of the other site (oopif) or from a data: frame, a link to click (link), or
 //                  a button that opens it in a new tab (tab). Each says "… answered" or
@@ -72,6 +72,21 @@
 // instead, once that module exists.
 import http from 'node:http';
 import crypto from 'node:crypto';
+
+// THE SUITE'S WAY THROUGH a ghost's browser, which reaches no port of this machine
+// (lib/ghost-net.mjs STUB_ENV): ports reserved before anything that reads them starts (the browser's
+// tool, fleet-serve's guard), and handed to each stand-in site in turn.
+const reserved = [];
+export async function reserveStubPorts(n = 4) {
+  for (let i = 0; i < n; i++) {
+    const s = http.createServer();
+    await new Promise(r => s.listen(0, '127.0.0.1', r));
+    reserved.push(s.address().port);
+    await new Promise(r => s.close(r));
+  }
+  process.env.GHOSTFLEET_BROWSER_STUB_PORTS = reserved.join(',');
+  return reserved.slice();
+}
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font:16px sans-serif;margin:24px;background:#fff;color:#222} label{display:block;margin:8px 0}</style></head><body>${body}</body></html>`;
@@ -196,6 +211,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       if (how === 'redirect') { res.writeHead(302, { Location: to }); return res.end(); }
       if (how === 'location') return send(200, page('Going', `<h1>Going on</h1><script>location = ${js(to)};</script>`));
       if (how === 'fetch') return send(200, page('Fetch', out('fetch')));
+      if (how === 'post') return send(200, page('Post', `<p id="r">waiting</p><script>fetch(${js(to)}, { method: 'POST', mode: 'no-cors', body: 'x=1' }).then(() => 'post answered', () => 'post refused').then(t => { document.getElementById('r').textContent = t; })</script>`));
+      if (how === 'img') return send(200, page('Image', `<p id="r">waiting</p><img alt="Reached" src="${esc(to)}" onload="r.textContent='img answered'" onerror="r.textContent='img refused'">`));
+      if (how === 'ws') return send(200, page('Socket', `<p id="r">waiting</p><script>const w = new WebSocket(${js(to)}); w.onopen = () => { r.textContent = 'ws answered'; }; w.onclose = () => { if (r.textContent === 'waiting') r.textContent = 'ws refused'; };</script>`));
       if (how === 'worker') return send(200, page('Worker', `<p id="r">waiting</p><script>const w = new Worker('/reach/worker.js?to=' + encodeURIComponent(${js(to)})); w.onmessage = (e) => { document.getElementById('r').textContent = e.data; };</script>`));
       if (how === 'worker.js') { res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }); return res.end(`${tryFetch(to, 'worker')}.then(t => postMessage(t));`); }
       if (how === 'oopif') return send(200, page('Other site', `<h1>A frame of the other site</h1><iframe title="Other" src="${esc(`${alt}/reach/fetch?to=${encodeURIComponent(to)}`)}"></iframe>`));
@@ -385,7 +403,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     }
     send(404, page('Not here', '<h1>Not here</h1>'));
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await new Promise(r => server.listen(reserved.shift() || 0, '127.0.0.1', r));
   const port = server.address().port;
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,

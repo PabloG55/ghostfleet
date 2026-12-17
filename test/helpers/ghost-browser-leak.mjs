@@ -46,7 +46,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
-import { start as portal } from './stub-portal.mjs';
+import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 import { makeCa, startImap, message } from './imap-stub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -145,6 +145,7 @@ Object.assign(process.env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAK
   GHOSTFLEET_AT_MAC_FILE: path.join(tmp, 'absent'),
   // Never the owner's Messages: a Mac's take reads this file, which is not there.
   GHOSTFLEET_MESSAGES_DB: path.join(tmp, 'no-messages.db') });
+await reserveStubPorts();
 const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const GB = await mod('lib/ghost-browser.mjs');
 const GST = await mod('lib/ghost-state.mjs');
