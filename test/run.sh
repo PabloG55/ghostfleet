@@ -18788,9 +18788,12 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   QW="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$QW/bin"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/sent.log"\n' "$QW" > "$QW/bin/fleet-send"
   chmod +x "$QW/bin/fleet-send"
-  for f in _dbg _wake _wake_failed _wake_follow _defer_nudge _notify_quiet _done_news _gather_done; do
+  for f in _dbg _wake _wake_failed _wake_follow _defer_nudge _notify_quiet _notify_away _owner_away _done_news _gather_done; do
     eval "$(sed -n '/^'"$f"'() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
   done
+  # the real reading is asked below; the sleepers ask a file the test can change under them
+  eval "$(declare -f _owner_away | sed '1s/^_owner_away/_owner_away_real/')"
+  _owner_away() { [ "$(cat "$QW/away" 2>/dev/null)" = 1 ]; }
   export QW
   _pane_text() { :; }
   _input_state() { return "$(cat "$QW/state" 2>/dev/null || echo 2)"; }
@@ -18897,6 +18900,64 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...a window that is not a number is ignored"     "3"  "$(_notify_quiet cfquiet "$QW")"
   rm -f "$QW/cfquiet.notify-quiet"
   is "...and with nothing set it is ten minutes"       "600" "$(unset CLAUDE_FLEET_NOTIFY_QUIET; _notify_quiet cfquiet "$QW")"
+
+  # ── WHILE THE OWNER IS AWAY, master's DONEs fold into one line per away window ──
+  # The quiet window is 3s; the fold is 8s from the first DONE. Away, the batch must still be
+  # held at 5s (past the quiet window, which alone would have fired it) and go as ONE line after.
+  export CLAUDE_FLEET_NOTIFY_AWAY=8
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"; qw_done toolbox "$t"
+  sleep 5
+  is "away: past the quiet window, master is not woken yet" "0" "$(qw_sent)"
+  qw_done billing-svc "$(date +%s)"
+  wait_for 10 "the fold to end" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "...and the three DONEs go as ONE line at the fold"  "1" "$(qw_sent)"
+  is "...naming all three"                                 "1" "$(grep -cF '[fleet] 3 workers finished (acme-api, toolbox, billing-svc)' "$QW/sent.log" || true)"
+  # the owner coming back lets a held batch go at once, not at the end of the fold
+  export CLAUDE_FLEET_NOTIFY_AWAY=60
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"
+  sleep 5
+  is "away with a long fold: still held"                   "0" "$(qw_sent)"
+  echo 0 > "$QW/away"
+  wait_for 5 "the return to release it" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "...and the owner's return sends it within a tick"    "1" "$(qw_sent)"
+  # a sub-lead's children are its own pipeline: never folded, owner or not
+  tmux -L cfquiet new-session -d -s lead-api 'sleep 120' 2>/dev/null
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  printf '%s\t%s\tdone\tx\n' "$t" scratch >> "$IB"; qw_rec scratch ready "$t"
+  now="$t" PATH="$QW/bin:$PATH" _gather_done cfquiet "$QW" lead-api.notify lead-api scratch "$IB"
+  wait_for 10 "the sub-lead's window" '[ "$(qw_sent)" -ge 1 ]' || true
+  wait_for 15 "its sleeper to finish" '[ ! -e "$QW/cfquiet.lead-api.notify.gather.pid" ]' || true
+  is "a sub-lead is woken at its quiet window while the owner is away" "1" "$(grep -c '^--nudge -s cfquiet lead-api ' "$QW/sent.log" || true)"
+  # and 0 turns the fold off
+  export CLAUDE_FLEET_NOTIFY_AWAY=0
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"
+  wait_for 8 "the quiet window" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "a fold of 0 is the plain quiet window, owner away or not" "1" "$(qw_sent)"
+  rm -f "$QW/away"; unset CLAUDE_FLEET_NOTIFY_AWAY
+  printf '90\n' > "$QW/cfquiet.notify-away"
+  is "a fleet's own fold beats the env"                    "90"   "$(CLAUDE_FLEET_NOTIFY_AWAY=5 _notify_away cfquiet "$QW")"
+  is "...and with nothing set it is an hour"               "3600" "$(_notify_away cfother "$QW")"
+  rm -f "$QW/cfquiet.notify-away"
+  # the reading itself: a stand-in in both directions, then the module's own answer from a
+  # presence file, and "never seen" (-1) is not away
+  is "an owner idle past the threshold is away"            "0" "$(CLAUDE_FLEET_OWNER_IDLE=2000 _owner_away_real; echo $?)"
+  is "...one idle under it is not"                         "1" "$(CLAUDE_FLEET_OWNER_IDLE=60 _owner_away_real; echo $?)"
+  is "...and one never seen is not"                        "1" "$(CLAUDE_FLEET_OWNER_IDLE=-1 _owner_away_real; echo $?)"
+  if command -v node >/dev/null 2>&1; then
+    mkdir -p "$QW/home"
+    printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - 7200 ))" > "$QW/presence.json"
+    is "the module reads a grid typed two hours ago as away" "0" \
+       "$(HOME="$QW/home" FLEET_PRESENCE_FILE="$QW/presence.json" CF_SYL="$ROOT/lib/since-you-left.mjs" _owner_away_real; echo $?)"
+    printf '{"web":{"typed":%s}}\n' "$(( $(date +%s) - 30 ))" > "$QW/presence.json"
+    is "...and a web client typed in just now as here"     "1" \
+       "$(HOME="$QW/home" FLEET_PRESENCE_FILE="$QW/presence.json" CF_SYL="$ROOT/lib/since-you-left.mjs" _owner_away_real; echo $?)"
+  fi
 
   tmux -L cfquiet kill-server 2>/dev/null
   unset CLAUDE_FLEET_NOTIFY_TICK CLAUDE_FLEET_NOTIFY_QUIET CLAUDE_FLEET_NOTIFY_QUIET_MAX
@@ -27309,6 +27370,140 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${PW:?}"
 else
   skip "push workers switch" "node missing"
+fi
+
+# ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
+# THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
+# absence and per surface, the card's order, window and links, and the daemon's push decision —
+# each with its other side. THE LIVE HALF below is a real daemon pushing to the fake push service
+# that decrypts (push-probe.mjs): an owner away with a held PR gets ONE push over several scans, a
+# return and a second absence get a second, and /api/since answers a card once and then nothing.
+# Watched red with the "told" rule taken out of sinceStep (a push every scan), with the look not
+# recorded by checkReturn (a card on every ask), and with the window dropped from buildCard.
+group "since you left: one card per absence, and one push for it"
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  SY="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/since-check.mjs" > "$SY/out" 2> "$SY/err"
+  is "since-check ran"                "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SY/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$SY/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$SY/out"
+
+  mkdir -p "$SY/home/.config/ghostfleet" "$SY/home/.claude/fleet"
+  printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$SY/home/.config/ghostfleet/holds.json"
+  sy_left() { printf '{"web":{"typed":%s},"grid":{"typed":%s}}\n' "$(( $(date +%s) - $1 ))" "$(( $(date +%s) - $1 ))" > "$SY/home/.config/ghostfleet/presence.json"; }
+  sy_left 7200
+  printf '{"idle":9999,"locked":false}' > "$SY/atmac.json"
+  SYPORT="$(free_port)"; SYPORT="${SYPORT:-18911}"; SYOK="$(free_port)"; SYOK="${SYOK:-18912}"
+  sy() { GHOSTFLEET_SERVE_CONFIG="$SY/serve.json" GHOSTFLEET_SERVE_AUDIT="$SY/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 HOME="$SY/home" TMUX= CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_AWAY=20 \
+         FLEET_HOLDS_FILE="$SY/home/.config/ghostfleet/holds.json" \
+         GHOSTFLEET_AT_MAC_FILE="$SY/atmac.json" node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" "$@"; }
+  sy init --bind 127.0.0.1 --port "$SYPORT" >/dev/null 2>&1
+  : > "$SY/ok.jsonl"
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$SYOK" --status 201 --sub "$SY/sub.json" --out "$SY/ok.jsonl" > "$SY/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$SY/sub.json" ]' || true
+  # The subscription written as the subscribe route writes one (that route is "push tells a
+  # phone"'s to prove), and the scan at a second so several pass inside the group.
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"phone",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$SY/serve.json" "$SY/sub.json"
+  sy > "$SY/serve.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "http://localhost:$SYPORT/healthz" >/dev/null 2>&1'; then
+    bad "the since daemon comes up" "listening on $SYPORT" "$(tr '\n' ' ' < "$SY/serve.log" | cut -c1-160)"
+  else
+    sy_n() { grep -c '"kind":"since"' "$SY/ok.jsonl" 2>/dev/null || true; }
+    wait_for 15 "the absence's push" '[ "$(sy_n)" -ge 1 ]' || true
+    sleep 4                                     # four more scans, each free to push again
+    is "away two hours with a held PR: ONE push over several scans" "1" "$(sy_n)"
+    sy_p="$(grep '"kind":"since"' "$SY/ok.jsonl" | head -1)"
+    is "...decrypted, it says how many things wait, and no more"    '{"v":1,"kind":"since","n":1}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify({v:p.v,kind:p.kind,n:p.n}))' "$sy_p")"
+    is "...and nothing of what they are reaches the lock screen"     "0" "$(grep -c 'billing-svc\|invoices' <<< "$sy_p" || true)"
+    is "...said in the daemon's log"                                 "yes" "$([ "$(grep -c 'kind=since n=1' "$SY/serve.log" || true)" -ge 1 ] && echo yes || echo no)"
+    # the other direction: the owner back (typing now) is told nothing, however long it waits
+    sy_left 0; sleep 4
+    is "present again: no push"                                      "1" "$(sy_n)"
+    # ...and a SECOND absence is news of its own
+    sy_left 30
+    wait_for 15 "the second absence's push" '[ "$(sy_n)" -ge 2 ]' || true
+    sleep 3
+    is "a second absence gets a second push, and only one"           "2" "$(sy_n)"
+    # with nothing waiting, an absence is no reason to buzz
+    rm -f "$SY/home/.config/ghostfleet/holds.json"; sy_left 60; sleep 5
+    is "an absence with nothing waiting: no push"                     "2" "$(sy_n)"
+
+    # ── /api/since: the web card, once per absence ──
+    sy_left 7200
+    sy_c1="$(curl -s -m10 "http://localhost:$SYPORT/api/since")"
+    sy_c2="$(curl -s -m10 "http://localhost:$SYPORT/api/since")"
+    is "the web after an absence gets the card"    "Since you left (2h ago)" "$(node -e 'try{console.log(JSON.parse(process.argv[1]).card.head.split(":")[0])}catch{console.log(process.argv[1].slice(0,120))}' "$sy_c1")"
+    is "...asked again, nothing: one card per absence" '{"ok":true,"card":null}' "$sy_c2"
+  fi
+  rm -rf "${SY:?}"
+else
+  skip "since you left" "node or curl missing"
+fi
+
+# THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
+# two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
+# same absence it shows none; and the first key after a NEW absence wakes the card and is not
+# acted on — `q` there would otherwise have closed the grid. The other direction for each: an
+# owner who typed a minute ago opens on the plain grid. Watched red with the card's lines left out
+# of renderGrid, and with the waking key passed on (the grid quit).
+group "since you left: the grid opens on the card after an absence, once, and the waking key is not acted on"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  SG="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$SG/home/.config/ghostfleet" "$SG/home/.claude/fleet"
+  : > "$SG/projects"
+  printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$SG/holds.json"
+  sg_left() { printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - $1 ))" > "$SG/home/.config/ghostfleet/presence.json"; }
+  # A new-session issued while the killed server is still going joins it and dies with it
+  # ("server exited unexpectedly"), and no grid opens: wait for the old one to be gone, and
+  # retry a start that did not take.
+  sg_open() {
+    tmux -L cfsincegrid kill-server 2>/dev/null
+    wait_for 10 "the old server to go" '! tmux -L cfsincegrid has-session 2>/dev/null' || true
+    for _ in 1 2 3; do
+      tmux -L cfsincegrid new-session -d -x 140 -y 40 -e HOME="$SG/home" -e CLAUDE_FLEET_PROJECTS="$SG/projects" \
+        -e CLAUDE_FLEET_DIR="$SG/home/.claude/fleet" -e FLEET_HOLDS_FILE="$SG/holds.json" \
+        "node '$ROOT/bin/fleet-grid.mjs' cfsincegrid; sleep 30" 2>/dev/null && break
+      sleep 0.5
+    done
+  }
+  sg_scr() { tmux -L cfsincegrid capture-pane -p 2>/dev/null; }
+  sg_has() { grep -qF "$1" <<< "$(sg_scr)" && echo yes || echo no; }
+  # drawn, not slept for: under load a grid can take longer to start than any fixed sleep, and an
+  # absent card read before the grid is up proves nothing
+  sg_up() { wait_for 30 "the grid to draw" '[ "$(sg_has " working")" = yes ]' || true; }
+
+  sg_left 60; sg_open; sg_up; sleep 1
+  is "typed a minute ago: the grid opens with no card"  "no"  "$(sg_has 'Since you left')"
+  sg_left 7200; sg_open; sg_up
+  wait_for 30 "the card" '[ "$(sg_has "Since you left (2h ago)")" = yes ]' || true
+  is "two hours away: the grid opens on the card"        "yes" "$(sg_has 'Since you left (2h ago)')"
+  wait_for 30 "its lines" '[ "$(sg_has "PR #31 (acme/billing-svc) is held")" = yes ]' || true
+  is "...with what waits on the owner in it"             "yes" "$(sg_has 'PR #31 (acme/billing-svc) is held until you release it')"
+  tmux -L cfsincegrid send-keys Escape; sleep 1.5
+  is "Esc puts it away"                                  "no"  "$(sg_scr | grep -c 'Since you left' | sed 's/^0$/no/;s/^[1-9].*/yes/')"
+  sg_open; sg_up; sleep 1
+  is "opened again in the same absence: no second card"  "no"  "$(sg_has 'Since you left')"
+  # a NEW absence while the grid is open: the next key wakes the card and does nothing else
+  printf '{"grid":{"typed":%s,"looked":%s}}\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 7200 ))" > "$SG/home/.config/ghostfleet/presence.json"
+  tmux -L cfsincegrid send-keys q
+  wait_for 30 "the card" '[ "$(sg_has "Since you left (2h ago)")" = yes ]' || true
+  is "the first key after an absence wakes the card"     "yes" "$(sg_has 'Since you left (2h ago)')"
+  sleep 1
+  sg_pid="$(tmux -L cfsincegrid list-panes -F '#{pane_pid}' 2>/dev/null | head -1)"
+  is "...and is not acted on: q did not close the grid"  "yes" "$(pgrep -P "${sg_pid:-0}" -f fleet-grid.mjs >/dev/null 2>&1 && echo yes || echo no)"
+  tmux -L cfsincegrid kill-server 2>/dev/null
+  rm -rf "${SG:?}"
+else
+  skip "since you left in the grid" "tmux or node missing"
 fi
 
 # ── an expired wake reaches the phone ────────────────────────────────────────

@@ -732,7 +732,7 @@ const SHELL = [
   './fixtures/ports-acme-api-docs-pass.json',
   './fixtures/grid-scratch-leftovers.json', './fixtures/ports-scratch-playground.json', './fixtures/session-scratch-playground.json',
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
-  './fixtures/waiting.json',
+  './fixtures/waiting.json', './fixtures/since.json',
   './fixtures/usage.json',
   './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
@@ -804,6 +804,12 @@ function pushText(d) {
     return n === 1
       ? { title: named.length === 1 ? `${named[0].project} is waiting on you` : 'a master is waiting on you', body: 'open to answer it' }
       : { title: `${n} projects are waiting on you`, body: named.length ? named.map(x => x.project).join(' · ') : 'open to answer them' };
+  }
+  // SINCE YOU LEFT (fleet-serve sincePush): the one push of an absence, sent when something now
+  // waits on the owner. `n` is how many things wait; what happened is the card the app opens on.
+  if (d.kind === 'since') {
+    return { title: n === 1 ? '1 thing waits on you' : `${n} things wait on you`,
+             body: 'while you were away — open ghostfleet to see what happened' };
   }
   const kind = d.kind === 'needs-you' ? 'needs-you' : d.kind === 'mixed' ? 'mixed' : 'answer';
   const verb = kind === 'needs-you' ? 'needs you' : kind === 'mixed' ? 'needs you' : 'has an answer';

@@ -670,6 +670,20 @@ async function rollup(project) {
 // sent in fixture mode turns its item `replied`, as the daemon's would once the master's
 // ledger read the message (ledger.js wakeWaiting); nothing closes it, since only a master can.
 const FIXTURE_EXPLAIN_MS = 2500;
+// SINCE YOU LEFT (fleet-serve /api/since, lib/since-you-left.mjs): the card for the time the
+// owner was away, answered once per absence, else null. In fixtures the card is the fixture's,
+// its window ending now, so the screen can be looked at without a fleet behind it.
+export async function getSince() {
+  if ((await ready()).mode === 'server') {
+    try { const j = await get('/api/since'); return j && j.card ? j.card : null; }
+    catch (e) { if (e && e.status === 404) return null; throw e; }
+  }
+  let j;
+  try { j = await fixture('since.json'); } catch { return null; }
+  const at = Math.floor(Date.now() / 1000);
+  return j && j.card ? { ...j.card, at, since: at - (Number(j.card.away) || 7200) } : null;
+}
+
 export async function getWaiting() {
   if ((await ready()).mode === 'server') {
     try { return await get('/api/waiting'); }

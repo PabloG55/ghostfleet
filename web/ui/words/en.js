@@ -1922,4 +1922,14 @@ export default {
   "mode.later": "You can change this later in Settings.",
   "settings.appMode": "App",
   'settings.appModeHint': 'Simple shows just your helpers and Settings. Full shows everything, for developers.',
+  // SINCE YOU LEFT (since.jsx): the card the first page opens on after an absence
+  'since.title': 'Since you left',
+  'since.ago': '{span} ago',
+  'since.dismiss': 'Dismiss',
+  'since.more': 'and {n} more',
+  'since.waiting': '{n} waiting on you',
+  'since.blocked': '{n} blocked',
+  'since.merged': '{n} merged',
+  'since.finished': '{n} finished',
+  'since.nothing': 'Nothing happened.',
 };

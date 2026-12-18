@@ -85,6 +85,8 @@ export const STORES = [
   { env: 'GFW_PIPER_CACHE', rel: '.cache/ghostfleet-web/speech' },
   // The suite's own choice since before this list: no holds, and nowhere a write could make one.
   { env: 'FLEET_HOLDS_FILE', rel: '.config/ghostfleet/holds.json', ask: ['lib/hold.mjs', 'holdsFile'] },
+  // When the owner last typed, on the web and in the grid (since you left).
+  { env: 'FLEET_PRESENCE_FILE', rel: '.config/ghostfleet/presence.json', ask: ['lib/since-you-left.mjs', 'presenceFile'] },
 ];
 // AN AGENT'S OWN PROFILE: not ghostfleet's, written by it all the same. Moved by HOME like the
 // rest; NOT pointed into the run for eng(), which needs the caller's own to be logged in.
