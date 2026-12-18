@@ -686,7 +686,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
     || (sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || '').trim() === sd.role.trim()));
   const scope = `${project}/${g.slug}`;
   return (
-    <div class="ghost-chat" style={{ '--hull': `var(--gf-${color})` }}>
+    <div class="ghost-chat" data-drop-root style={{ '--hull': `var(--gf-${color})` }}>
       <header class="ghost-head">
         {only ? <MenuBtn /> : <BackLink parent="/ghosts" />}
         <Ship state={shipState(status)} size={36} hull={color} />

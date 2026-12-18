@@ -266,6 +266,7 @@ export function phoneAdapter({ lock, go, place }) {
     act,
     attach: (project, session, file) => guard(api.attach(project, session, file)),
     attachPerMessage: api.ATTACH_PER_MESSAGE,
+    attachMaxMb: api.ATTACH_MAX_BYTES / 1048576,
     lead,
     // The same authorization as chat, including paired projects. Fixtures have no shell.
     canTerm: () => server(),

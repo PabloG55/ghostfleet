@@ -659,7 +659,6 @@ textarea { resize: vertical; }
 .pane .c { display: inline-block; width: 1ch; text-align: center; font-style: normal; }
 .pane .c.w { width: 2ch; }
 .composer { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--hair); background: var(--bg); }
-.composer.drag { background: rgba(95,215,215,.06); box-shadow: inset 0 0 0 2px rgba(95,215,215,.45); }
 /* The composer stays in sight when the session is taller than the screen. A permission prompt at
    phone width is ~375px tall, and with the keyboard up head + prompt + tabs + composer measured 649px
    against 386 visible: .main scrolled, and the box being typed into sat below the fold. Sticky, not
@@ -1706,3 +1705,20 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
   .settings-index button.on { color: var(--white); border-left-color: var(--cyan); }
   .settings-index button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 }
+
+/* THE WHOLE CHAT TAKES A DROP (filedrop.js). While files are dragged over the pane, a veil covers it
+   and says so. It is a pseudo-element drawn OVER the pane, out of the flow and deaf to the pointer,
+   so nothing moves and the drag does not flicker as it crosses children. A ghost's chat marks its
+   wider box (data-drop-root), whose header is outside the session. */
+.session, [data-drop-root] { position: relative; }
+[data-dropping]::before { content: ""; position: absolute; inset: 0; z-index: 30; pointer-events: none;
+  background: rgba(12, 16, 21, .94); box-shadow: inset 0 0 0 2px rgba(95, 215, 215, .55); }
+[data-dropping]::after { content: attr(data-drop-text); position: absolute; z-index: 31; pointer-events: none; left: 50%; top: 50%;
+  transform: translate(-50%, -50%); max-width: calc(100% - 48px); padding: 14px 24px; border-radius: var(--r); text-align: center;
+  font-size: 17px; font-weight: 600; color: var(--white); background: var(--bg); border: 1px solid rgba(95, 215, 215, .55); }
+/* The reason is open in a dialog: its toast said the same words, and sat over the dialog's buttons. */
+body:has(.att-why-text) .toasts { visibility: hidden; }
+/* A failed upload's tile is a button: its reason opens in a dialog (a sheet on a phone). */
+.att-why { cursor: pointer; border-radius: var(--r); }
+.att-why .att-ico { width: 34px; height: 34px; }
+.att-err:has(> .att-why) { gap: 8px; }
