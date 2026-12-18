@@ -69,6 +69,11 @@ try {
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => {
       const u = String(url);
+      // Amber Otter's pane is Claude's consent to bypass permissions in the demo data, which raises
+      // "Claude asks you" over its chat on every load: the Edit these rows tap was under it, and the
+      // empty list and the shut switch were never reached. That box is bypass-card-check's; here the
+      // ghost's chat is the idle one these rows were written against, a pane with no file.
+      if (u.includes('/fixtures/pane-ghosts-amber-otter.json')) return Promise.resolve(new Response('', { status: 404 }));
       // Codes by text as this machine has them: the fixture has a key for an iPhone (set up);
       // sms=none has no key and the Mac's Messages off (not set up), sms=mac no key and Messages on,
       // and sms=linux is a machine that is no Mac, as lib/otp-sms.mjs macState answers off one.
