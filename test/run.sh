@@ -27943,6 +27943,147 @@ else
   skip "fleet-send --why" "tmux, git or node missing"
 fi
 
+# ── a worker's message to its lead is an agent message, not a typed prompt ─────
+# Every send was a paste into the target's box, so a worker's question arrived in its lead's
+# pane as a `❯` prompt the owner seemed to have typed. A send from a fleet session to its own
+# lead is now a MESSAGE: left as <id>.say in the SENDER's spool, sent by the sender's own mod
+# with $.session.send, and receipted in <id>.said (bin/fleet-send, "a message, not a
+# dispatch"; mods/ghostfleet/hooks/register.js, MESSAGES). The sender's mod is played here by a
+# process of its own, speaking that protocol in bash; what the engine does with the send is
+# the harness's (register.test.ts) and the live proof's. Each row asks two things: did the mod
+# send it, and did the lead's pane get typed into. The second is read off the pane, so a path
+# that both sends and pastes fails here.
+group "a worker's message to its lead goes as an agent message, and the paste stands in only when it cannot"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && AM="$(mktemp -d "$TEST_RUNS.$$.amsg.XXXXXX")" && [ -d "$AM" ]; then
+  mkdir -p "$AM/fleet" "$AM/home"
+  # The pane READS what it is given (and drops it), so the tty echoes every paste: one that
+  # never reads fills the tty's input queue (about 1KB) a few pastes in, and the echo of the
+  # rest stops mid-word, which reads as "not typed".
+  printf '#!/bin/sh
+printf "────────────\n❯ \n────────────\n"
+exec cat >/dev/null
+' > "$AM/composer"
+  chmod +x "$AM/composer"
+  cat > "$AM/smod" <<'MOD'
+#!/usr/bin/env bash
+# A sender's mod: $1 = fleet dir, $2 = log, $3 = its slot. Answers each <id>.say by rename, as
+# register.js does.
+dir="$1"; log="$2"; slot="$3"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
+rec() { jq -n --arg sid "$sid" --arg slot "$slot" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
+          '{session_id:$sid, sock:"cf-amsg", slot:$slot, status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+          > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
+rec; printf '%s\n' $$ > "$sp/.says"
+while :; do
+  rec
+  for f in "$sp"/*.say; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.say}"
+    mv "$f" "$sp/$id.saying" 2>/dev/null || continue
+    to="$(jq -r .to "$sp/$id.saying")"; text="$(jq -r .text "$sp/$id.saying")"
+    printf 'SAY %s %s\n' "$to" "$text" >> "$log"
+    case "$text" in
+      *NOPEER*) jq -nc --arg id "$id" --arg to "$to" '{id:$id, isDelivered:false, reason:("No agent named " + $to + " is reachable")}' ;;
+      *)        jq -nc --arg id "$id" '{id:$id, isDelivered:true}' ;;
+    esac > "$sp/.$id.t" && mv -f "$sp/.$id.t" "$sp/$id.said"
+    rm -f "$sp/$id.saying"
+  done
+  sleep 0.1
+done
+MOD
+  tmux -L cf-amsg kill-server 2>/dev/null
+  for s in master w1 w2 sub oc; do tmux -u -L cf-amsg new-session -d -s "$s" -c "$AM" "$AM/composer" 2>/dev/null; done
+  printf 'opencode\n' > "$AM/fleet/cf-amsg.oc.agent"
+  : > "$AM/said"
+  # master has one too, so a lead's brief stays typed by the RULE, not for want of a mod.
+  bash "$AM/smod" "$AM/fleet" "$AM/said" w1 & AMP=$!
+  bash "$AM/smod" "$AM/fleet" "$AM/said" master & AMPM=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-w1.handoff/.says" ] && [ -s "$AM/fleet/am-master.handoff/.says" ] && break; sleep 0.1; done
+  sleep 0.3
+  # fleet-send run AS a session: $TMUX names its server and session, as inside its pane.
+  amtmux() { printf '%s,%s,%s' "$(tmux -L cf-amsg display-message -p -t "$1" '#{socket_path}')" \
+               "$(tmux -L cf-amsg display-message -p -t "$1" '#{pid}')" \
+               "$(tmux -L cf-amsg display-message -p -t "$1" '#{session_id}' | tr -d '$')"; }
+  AS() { local who="$1"; shift
+         env -u TMUX_PANE TMUX="$(amtmux "$who")" HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" \
+             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 PATH="$ROOT/bin:$PATH" \
+             "$ROOT/bin/fleet-send" "$@" 2>&1; }
+  ampane() { tmux -L cf-amsg capture-pane -p -J -t "$1" 2>/dev/null; }
+  amtyped() { grep -qF -- "$2" <<< "$(ampane "$1")" && echo typed || echo untyped; }
+  amsaid()  { grep -qxF -- "SAY $1 $2" "$AM/said" && echo sent || echo unsent; }
+  amlast()  { tail -n 1 "$AM/fleet/cf-amsg.w1.said" 2>/dev/null | cut -f2,3 | tr '\t' ' '; }
+
+  out="$(AS w1 master 'item 4 conflicts with the acme-api spec, 1 or 2')"
+  is "a worker's send to master is sent by its own mod, to the lead's peer name" "sent untyped" \
+     "$(amsaid amsg/master 'item 4 conflicts with the acme-api spec, 1 or 2') $(amtyped master 'item 4 conflicts')"
+  is "...the sender is told it went as an agent message"       "yes" \
+     "$(grep -qF 'sent to amsg/master as an agent message from amsg/w1' <<< "$out" && echo yes || echo no)"
+  is "...and the path is kept"                                  "cf-amsg/master agent-message" "$(amlast)"
+  is "...and nothing is left in the spool"                      "0" \
+     "$(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|said|unsaid)$' || true)"
+
+  # A sub-lead's worker: its lead is the session its .parent names, and master is not.
+  printf 'sub\n' > "$AM/fleet/cf-amsg.w1.parent"
+  AS w1 sub 'the toolbox flags are ready for review' >/dev/null
+  AS w1 master 'billing-svc needs a migration first' >/dev/null
+  is "a worker's lead is the session its parent tag names"      "sent untyped" \
+     "$(amsaid amsg/sub 'the toolbox flags are ready for review') $(amtyped sub 'toolbox flags are ready')"
+  is "...and a send past it to master is a dispatch, typed"     "unsent typed" \
+     "$(amsaid amsg/master 'billing-svc needs a migration first') $(amtyped master 'billing-svc needs a migration')"
+  rm -f "$AM/fleet/cf-amsg.w1.parent"
+
+  # Dispatches stay dispatches, whoever sends them.
+  AS master w1 'Brief: fix the acme-web header' >/dev/null
+  is "a lead's brief to its worker is typed, never sent as a message" "unsent typed" \
+     "$(amsaid amsg/w1 'Brief: fix the acme-web header') $(amtyped w1 'fix the acme-web header')"
+  AS w1 --dispatch master 'a dispatch on purpose to scratch' >/dev/null
+  is "--dispatch types a send to the lead"                      "unsent typed" \
+     "$(amsaid amsg/master 'a dispatch on purpose to scratch') $(amtyped master 'a dispatch on purpose to scratch')"
+  AS w1 master '/compact keep the acme-api notes' >/dev/null
+  is "a slash command is typed: it only runs typed"             "unsent" \
+     "$(grep -q 'compact keep the acme-api notes' "$AM/said" && echo sent || echo unsent)"
+  AS w1 --reply-to me master 'which acme-api branch is live' >/dev/null
+  is "a --reply-to question keeps its own path"                 "unsent" \
+     "$(grep -q 'which acme-api branch is live' "$AM/said" && echo sent || echo unsent)"
+  AS w1 --message w2 'w2: the billing-svc fixture moved' >/dev/null
+  is "--message sends any session a message"                    "sent untyped" \
+     "$(amsaid amsg/w2 'w2: the billing-svc fixture moved') $(amtyped w2 'the billing-svc fixture moved')"
+
+  # The paste stands in, and says why, when a message cannot go.
+  out="$(AS w1 master 'NOPEER lead gone from the registry')"
+  is "a send Claude Code refuses is typed instead"              "sent typed" \
+     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone')"
+  is "...saying why, and keeping the path"                      "yes cf-amsg/master paste" \
+     "$(grep -qF 'not an agent message (Claude Code did not deliver it: No agent named amsg/master is reachable)' <<< "$out" && echo yes || echo no) $(amlast)"
+  is "...typed under a line that says whose it is, with no --why nag for a brief" "typed 0" \
+     "$(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:') $(grep -c 'no --why' <<< "$out" || true)"
+  out="$(AS w1 --message oc 'oc: acme-web is green')"
+  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
+     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -t master CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
+  out="$(AS w1 master 'scratch is on the other profile')"
+  is "...and so is a lead on another profile"                   "unsent typed yes" \
+     "$(amsaid amsg/master 'scratch is on the other profile') $(amtyped master 'scratch is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+
+  # A mod that does not answer in the window: the message is taken back, typed, and never sent
+  # after. Stopped, not killed, so its record still names a live process.
+  kill -STOP "$AMP" 2>/dev/null
+  out="$(AS w1 master 'the acme-api deploy is waiting')"
+  kill -CONT "$AMP" 2>/dev/null; sleep 0.6
+  is "a mod that does not pick it up in time: taken back and typed, never also sent" "unsent typed yes 0" \
+     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
+  kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
+  out="$(AS w1 master 'no mod in toolbox now')"
+  is "a sender with no mod running types it, and says so"       "typed yes" \
+     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no)"
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+  tmux -L cf-amsg kill-server 2>/dev/null
+  rm -rf "${AM:?}"
+else
+  skip "a worker's message to its lead" "tmux, jq or node missing"
+fi
+
 group "fleet-send: one ghost's request to another says which ghost sent it, whatever its flags"
 # Live, a principal made a helper and asked it for a test with `fleet-send <helper> --why … "…"`:
 # no --reply-to, so no preamble, and the helper's chat drew the request, the flags in it and all,

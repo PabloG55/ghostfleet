@@ -28,6 +28,16 @@
 //   <id>.filled   the answer: { isFilled, text, cursor, refusal?, why? }, the box read back after
 //   .drafts       the pid of a mod process that answers those, as .ready is for prompts: an
 //                 older mod delivers and never answers, and a request to it would only time out
+// A MESSAGE THIS SESSION SENDS, the other way round from a prompt: bin/fleet-send, run by this
+// session's own agent, leaves it here for THIS session's mod to send to another session with
+// `$.session.send`, so it lands there framed as a message from this session, not typed by its
+// owner (register.js, MESSAGES).
+//   <id>.say      { id, to, text }: `to` a peer name as ListAgents spells it (<project>/<slot>)
+//   <id>.saying   claimed by the mod; the sender can no longer take it back
+//   <id>.said     the receipt: { id, isDelivered, reason? }, which the sender reads and removes
+//   <id>.unsaid   the sender took it back unclaimed and pasted it instead
+//   .says         the pid of a mod process that sends these, as .ready is for prompts: an older
+//                 mod never reads a .say, and a sender would only wait out its window
 // <id> starts with the epoch milliseconds it was written at, so names sort in send order.
 
 export const spoolOf = (dir, sessionId) => `${dir}/${sessionId}.handoff`
@@ -40,6 +50,20 @@ export const entryId = (name, ext) =>
 // The prompts waiting, oldest first.
 export const waiting = entries => entries
   .filter(e => e && e.kind === 'file').map(e => entryId(e.name, '.json')).filter(Boolean).sort()
+
+// The messages waiting to be sent, oldest first.
+export const sayings = entries => entries
+  .filter(e => e && e.kind === 'file').map(e => entryId(e.name, '.say')).filter(Boolean).sort()
+
+// A message's recipient as fleet-send writes it: a peer name, `<project>/<slot>`, in the
+// charset fleet-send's own names keep. Read back through a file, so it is checked again: a
+// name outside it is refused rather than handed to the host to resolve.
+const PEER = /^[A-Za-z0-9._~-]+\/[A-Za-z0-9._~-]+$/
+export function sayOf(entry) {
+  if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) return null
+  const to = String(entry.to || '')
+  return PEER.test(to) ? { to, text: entry.text } : null
+}
 
 // A receipt is kept for an hour, then cleared by the next claim.
 export const KEEP_DONE_MS = 3_600_000

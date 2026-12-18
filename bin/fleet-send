@@ -50,6 +50,17 @@
 # Socket defaults to $CLAUDE_FLEET_SOCK (exported into every fleet session).
 # Uses a bracketed paste so multi-line prompts go in as ONE message, then Enter.
 #
+# A MESSAGE IS NOT A DISPATCH. A send from one fleet session to its own lead (the session its
+# <sock>.<session>.parent names, or master) is a message, and so is any session-to-session send
+# with --message: it goes as an AGENT MESSAGE, through the sender's own ghostfleet mod and
+# Claude Code's cross-session messaging, so it lands framed as FROM the sender instead of in the
+# lead's box as if its owner had typed it. Everything else is a dispatch and is typed or handed
+# over exactly as before: a lead's brief to a worker, the owner's words, the fleet's nudges, a
+# --reply-to question, a slash command. --dispatch makes a send to a lead one anyway. See "a
+# message, not a dispatch" below for the rule, and for when the paste still stands in.
+#   --sender <socket>/<session> [--sender-dir DIR] names the sender for a caller that $TMUX
+# does not (the MCP server clears it); --reply-dir is the same idea for --reply-to.
+#
 # --reply-to makes it a CONVERSATION instead of a one-way dispatch. It asks the target to
 # answer the asker DIRECTLY, by name, with Claude Code's cross-session messaging
 # (SendMessage) — which lands even when the asker is mid-turn — and it records who asked,
@@ -88,6 +99,8 @@ case "${_t##*/}" in cf-*)
 ;; esac
 
 REPLY_TO=""; REPLY_DIR=""; ANYWAY=0; WHY=""
+# 1: --message, -1: --dispatch, 0: decided by who is sending to whom ("a message, not a dispatch").
+SAY=0; SENDER_DIR=""
 # Set for real beside the asker's fleet dir; declared here so `set -u` cannot trip on a
 # send that has no --reply-to at all.
 XPROF=0
@@ -109,6 +122,16 @@ while [ $# -gt 0 ]; do
     --reply-to)  REPLY_TO="${2:-}";  shift 2 || shift ;;
     --reply-dir) REPLY_DIR="${2:-}"; shift 2 || shift ;;
     --anyway)    ANYWAY=1;           shift ;;
+    --message)   SAY=1;              shift ;;
+    --dispatch)  SAY=-1;             shift ;;
+    # The sender, for a caller with no $TMUX of its own. Checked in the charset of a reply
+    # address: it names a spool the message is left in, so it must not walk out of the dir.
+    --sender)    case "${2:-}" in
+                   cf-*/*) _sv="${2%%/*}"; _ss="${2#*/}"
+                           case "$_sv$_ss" in *[!A-Za-z0-9._~-]*) ;; *) SELF_SOCK="$_sv"; SELF_SESS="$_ss" ;; esac ;;
+                 esac
+                 shift 2 || shift ;;
+    --sender-dir) SENDER_DIR="${2:-}"; shift 2 || shift ;;
     # One line, whatever arrives: a pasted paragraph is folded onto one.
     --why)       WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 || shift ;;
     --now)       MODE=now;           shift ;;
@@ -156,7 +179,7 @@ Why: $WHY"
 # over a dead one's lock can tell a delivery that is still running from one that died.
 [ "$MODE" = queued ] && [ -n "${CLAUDE_FLEET_QUEUE_JOURNAL:-}" ] \
   && printf 'child %s\n' $$ >> "$CLAUDE_FLEET_QUEUE_JOURNAL" 2>/dev/null
-[ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] [--why \"<reason>\"] <session> <prompt>
+[ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] [--message | --dispatch] [--why \"<reason>\"] <session> <prompt>
   (to a working session the prompt goes into the running turn, labelled as queued work;
    --after-turn holds it until that turn ends; --now interrupts with no label)" >&2; exit 1; }
 [ "$AFTER" = 1 ] && [ "$MODE" = now ] && { echo "fleet-send: --after-turn and --now ask for opposite things; pass one" >&2; exit 1; }
@@ -603,6 +626,131 @@ while [ -L "$_src" ]; do
   _lnk="$(readlink "$_src")"; case "$_lnk" in /*) _src="$_lnk" ;; *) _src="$(dirname "$_src")/$_lnk" ;; esac
 done
 MOD_TARGET="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/mod-target.mjs"
+
+# --- a message, not a dispatch ----------------------------------------------------
+# A WORKER'S QUESTION ARRIVED IN ITS LEAD'S PANE AS A `❯` PROMPT. Every send was a paste into
+# the target's box plus Enter (or the mod's submit, which runs as a prompt too), so what a
+# worker told its lead looked typed by the owner: the owner could not tell their own words
+# from a worker's, and a paste into a lead that was mid-turn queued behind that turn. Claude
+# Code has a channel for "another session is telling you something": its cross-session
+# messaging, which lands framed as FROM that session, into a running turn at its next step or
+# as a turn of its own when the session is idle. So a message goes that way, and only a
+# dispatch is typed.
+#   THE RULE. A dispatch is work for the target to take up as its task, and a message is one
+# session telling another something. Decided by who sends to whom, because the words cannot
+# say: a send from a fleet session to ITS OWN LEAD (the session <sock>.<self>.parent names,
+# or master when none does) is a message; so is any session-to-session send with --message.
+# Everything else is a dispatch, as it was: a lead's brief to a worker must START a turn as a
+# task, which is what a prompt is for. A send with no fleet session behind it (the owner's
+# shell, the phone, Telegram), --owner, --nudge, --explain, --now, --after-turn, a --reply-to
+# question (its answer rides the reply marker the dispatch path arms), and a slash command
+# (which only runs typed) are dispatches whatever their direction. --dispatch makes a send to
+# the lead one anyway.
+#   HOW. A shell cannot call SendMessage, but the sender's own ghostfleet mod can, with
+# `$.session.send` (mods/ghostfleet/hooks/register.js, MESSAGES): the message is left as
+# <id>.say in the SENDER's spool, the mod sends it as this session's and answers in
+# <id>.said whether Claude Code queued it at the target. It is claimed by rename, so it is
+# never both sent and pasted.
+#   THE PASTE STANDS IN, and says why, when the message cannot go: a target that is not a
+# Claude session (codex, opencode: no such channel), one on another profile (a separate peer
+# registry, so the name cannot resolve), no mod in the sender, a mod from before this, or a
+# send Claude Code refused (nobody by that name, the session gone). Which path a message took
+# is printed, and kept as one line in <sender fleet dir>/<sock>.<sender>.said.
+SAY_PEER=""
+if [ "$SAY" != -1 ] && [ "$MODE" = send ] && [ -z "$KIND" ] && [ -z "$REPLY_TO" ] && [ "$AFTER" = 0 ] \
+   && [ -n "$SELF_SOCK" ] && [ -n "$SELF_SESS" ] && ! { [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" = "$SESSION" ]; }; then
+  _m="${MSG#"${MSG%%[![:space:]]*}"}"
+  case "$_m" in /*) ;; *)
+    _lead=""
+    # The test before the read: a `< missing` redirect fails, and says so on stderr, before
+    # the read's own `2>/dev/null` is in place. A worker with no parent tag is the usual case.
+    _ptag="${SENDER_DIR:-$FLEET_DIR}/$SELF_SOCK.$SELF_SESS.parent"
+    [ -f "$_ptag" ] && { IFS= read -r _lead < "$_ptag" || true; }
+    if [ "$SAY" = 1 ]; then SAY_PEER="${SOCK#cf-}/$SESSION"
+    elif [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" != master ] && [ "$SESSION" = "${_lead:-master}" ]; then
+      SAY_PEER="${SOCK#cf-}/$SESSION"
+    fi ;;
+  esac
+fi
+_said_log() {                                  # $1 = agent-message | paste, $2 = why (paste)
+  local f="${SENDER_DIR:-$FLEET_DIR}/$SELF_SOCK.$SELF_SESS.said"
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$SOCK/$SESSION" "$1" "$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | cut -c1-200)" >> "$f" 2>/dev/null || return 0
+  # Bounded: one line a message, kept for the last few hundred.
+  [ "$(wc -l < "$f" 2>/dev/null || echo 0)" -gt 400 ] && { tail -n 200 "$f" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"; }
+  return 0
+}
+if [ -n "$SAY_PEER" ]; then
+  SAY_WHY=""
+  _sdir="${SENDER_DIR:-$FLEET_DIR}"
+  if [ -n "$_a" ] && [ "$_a" != claude ]; then
+    SAY_WHY="'$SESSION' runs $_a, which takes no agent messages"
+  else
+    # Positive evidence only, as for --reply-to: both config dirs known, and different.
+    _tcfg="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_CONFIG_DIR 2>/dev/null)"; _tcfg="${_tcfg#CLAUDE_CONFIG_DIR=}"
+    _scfg="$(tmux -u -L "$SELF_SOCK" show-environment -t "$SELF_SESS" CLAUDE_CONFIG_DIR 2>/dev/null)"; _scfg="${_scfg#CLAUDE_CONFIG_DIR=}"
+    case "$_scfg" in /*) ;; *) _scfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; esac
+    case "$_tcfg" in /*) [ "$_tcfg" = "$_scfg" ] || SAY_WHY="'$SESSION' is on another profile, whose sessions this one cannot message" ;; esac
+  fi
+  if [ -z "$SAY_WHY" ]; then
+    _ssrv="$(tmux -u -L "$SELF_SOCK" display-message -p -t "$SELF_SESS" '#{pid}' 2>/dev/null)"
+    _ssid=""
+    if ! command -v node >/dev/null 2>&1 || [ ! -f "$MOD_TARGET" ]; then
+      SAY_WHY="node or the fleet's lib is missing here"
+    elif ! _ssid="$(node "$MOD_TARGET" --sender "$_sdir" "$SELF_SOCK" "$SELF_SESS" "$_ssrv" 2>/dev/null)" || [ -z "$_ssid" ]; then
+      SAY_WHY="this session's ghostfleet mod is not running, or is older than agent messages"
+    fi
+  fi
+  if [ -z "$SAY_WHY" ]; then
+    _sp="$_sdir/$_ssid.handoff"
+    _sid="$(($(date +%s) * 1000))-$$-$RANDOM"
+    if ! printf '%s' "$MSG" | node "$MOD_TARGET" --say "$_sp" "$_sid" "$SAY_PEER" 2>/dev/null; then
+      SAY_WHY="the message could not be left for this session's mod"
+    else
+      # The mod's poll is half a second and its send is bounded at three: a receipt within
+      # the window is the answer, and one claimed but not yet answered gets the rest of it.
+      _said=""; _sw="${CLAUDE_FLEET_SAY_WAIT:-5}"; _i=0
+      while [ "$_i" -lt $((_sw * 10)) ]; do
+        [ -f "$_sp/$_sid.said" ] && { _said="$(cat "$_sp/$_sid.said" 2>/dev/null)"; break; }
+        sleep 0.1; _i=$((_i + 1))
+      done
+      if [ -z "$_said" ] && mv "$_sp/$_sid.say" "$_sp/$_sid.unsaid" 2>/dev/null; then
+        rm -f "$_sp/$_sid.unsaid"
+        SAY_WHY="this session's mod did not pick it up within ${_sw}s"
+      elif [ -z "$_said" ]; then
+        for _i in $(seq 1 50); do
+          [ -f "$_sp/$_sid.said" ] && { _said="$(cat "$_sp/$_sid.said" 2>/dev/null)"; break; }
+          sleep 0.1
+        done
+        if [ -z "$_said" ]; then
+          # Claimed and never answered: it may have gone. Pasting could say it twice, and the
+          # handoff's rule (never both) holds here too. The sender decides, knowing.
+          _said_log unknown "claimed by the mod, no receipt"
+          echo "fleet-send: the message to $SAY_PEER was taken by this session's mod and never confirmed — it may or may not have arrived. Check ListAgents, or send it yourself with SendMessage to \"$SAY_PEER\"" >&2
+          exit 1
+        fi
+      fi
+      if [ -n "$_said" ]; then
+        rm -f "$_sp/$_sid.said"
+        # node, not jq: the mod's half of this needs node already, and jq is not a dependency here.
+        _sr="$(node -e 'let r={};try{r=JSON.parse(process.argv[1])}catch{};process.stdout.write(r.isDelivered===true?"yes":String(r.reason||"refused").replace(/\s+/g," "))' "$_said" 2>/dev/null)"
+        if [ "$_sr" = yes ]; then
+          _said_log agent-message
+          echo "fleet-send: sent to $SAY_PEER as an agent message from ${SELF_SOCK#cf-}/$SELF_SESS — it arrives as a message from you, not as a typed prompt$(busy 2>/dev/null && echo ', read at the next step of its running turn')"
+          exit 0
+        fi
+        SAY_WHY="Claude Code did not deliver it: ${_sr:-refused}"
+      fi
+    fi
+  fi
+  _said_log paste "$SAY_WHY"
+  echo "fleet-send: not an agent message ($SAY_WHY) — typing it into $SESSION's box instead" >&2
+  # Typed, it still says whose it is: without this the paste is exactly the `❯` prompt the
+  # owner could not tell from their own. The `[fleet]` head is also what keeps a message out
+  # of the --why nag below, which is for briefs.
+  MSG="[fleet] A message from another agent (${SELF_SOCK#cf-}/$SELF_SESS), not typed by the owner:
+
+$MSG"
+fi
 
 # A SPENT ACCOUNT TAKES NO PROMPT. A session at its usage limit leaves its input box up, so a
 # paste lands, is rejected by the agent, and the sender hears nothing: the lead went on sending
