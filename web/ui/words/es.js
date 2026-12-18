@@ -1283,6 +1283,8 @@ export default {
   "phone.answerOwnWords": "O responde con tus palabras",
   "phone.answerWords": "Responde con tus palabras",
   "phone.answered": "Respondido",
+  "phone.recommended": "Recomendado",
+  "phone.answerFailed": "No se pudo enviar la respuesta: {why}",
   "phone.answerNotMarked": "Se envió, pero la lista no pudo marcarlo como respondido: {why}",
   "phone.replyHintYours": "Se envía a la sesión citando esto, y cuenta como tu respuesta.",
   "phone.cardHeld": "Retenido",

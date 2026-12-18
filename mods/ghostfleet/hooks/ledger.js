@@ -1549,8 +1549,12 @@ function addAsk(ledger, a, { at, turnId }, ids) {
   ids.push(it.id)
   return next
 }
-// Listed again: the newest words, this turn's number and options, the same id.
+// Listed again: the newest words, this turn's number and options, the same id. A decision card
+// (via `ask`) keeps its own: its options are what its recommendation and explanation name, and a
+// chat line that repeats the question loosely would leave the recommendation pointing at an
+// option that is no longer there.
 function relisted(i, a, { at, turnId }) {
+  if (i.via === 'ask') return { ...i, askedAgain: at }
   const { n: _n, options: _o, ...rest } = i
   return {
     ...rest, text: a.text, ...(turnId ? { turnId } : {}), ...(a.n ? { n: a.n } : {}), ...(a.options ? { options: a.options } : {}),
@@ -1770,21 +1774,48 @@ export function settleQuestions(ledger, text, { at, choiceTurn }) {
 // `fleet-ledger answer <id> "<words>"`. A question is answered (done, the person's); a request
 // held waiting on them is the agent's move again, with their words as a reply. Either way the
 // session is told in a message of its own (the caller sends it), and this is the ledger's half.
+//   ANSWERED ALREADY IS ANSWERED, not a failure. The phone tells the session first and marks the
+// item after, and the telling is the owner's own words, which settle the question as they land
+// (settleQuestions reads `Re your ledger item <id>`): by the time the mark arrives the item is
+// done, and reading that as "not waiting on the person" put a red "could not mark it answered"
+// under an answer that had worked. `already` says so, so a caller that would also tell the session
+// (/ledger answer, fleet-ledger answer) tells it nothing a second time.
+//   `words` is the answer as it is said to the session: an option alone ("b", or --option b with
+// no words) is said as the option's line, "b) hold it for the next release", the line the phone's
+// option button sends, so the record and the message are the same words.
 export function answerItem(ledger, id, text, { nowMs, option = '' }) {
   const it = ledger.items.find(i => i.id === String(id ?? '').trim())
   if (!it) return { ledger: null, said: `ledger: no item ${id}` }
+  if (it.source === QUESTION && it.state === 'done' && it.closedBy === 'person' && it.answer) {
+    return { ledger, item: it, already: true, words: it.answer.text, said: `ledger: ${it.id} was already answered: ${excerpt(it.answer.text, 80)}` }
+  }
   // A request held on the person is the agent's, but answering it by hand still hands it back.
   if (!forYou(it) && !(it.state === 'waiting' && owes(it))) return { ledger: null, said: `ledger: item ${it.id} is not waiting on the person (${it.state})` }
-  const words = oneLine(text)
+  const given = String(option || '').trim().toLowerCase()
+  if (given && it.options && !optionText(it, given)) return { ledger: null, said: `ledger: ${it.id} has no option "${given}" (${it.options.map(o => o.key).join(', ')})` }
+  const typed = oneLine(text)
+  // A bare key typed as the answer ("b", "(b)", "b)") is that option, as a reply in the chat is;
+  // one the item does not have is a slip of the key, never the words "z" recorded as a decision.
+  const key = given || (it.options && typed ? optionPicked(it, typed) : '')
+  const lone = /^\(?([a-z0-9])\)?[.):]?$/i.exec(typed)
+  if (!key && lone && it.options) return { ledger: null, said: `ledger: ${it.id} has no option "${lone[1].toLowerCase()}" (${it.options.map(o => o.key).join(', ')})` }
+  const bare = key && typed.replace(/[().:\s]/g, '').toLowerCase() === key
+  const words = key && optionText(it, key) && (!typed || bare) ? `${key}) ${optionText(it, key)}` : typed
   if (!words) return { ledger: null, said: `ledger: ${it.id} not answered: the answer is empty` }
-  const key = String(option || '').trim().toLowerCase()
   const o = key ? optionText(it, key) : ''
   const next = it.source === QUESTION
     ? answered(it, { text: excerpt(o && !words.includes(o) ? `${words} (${o})` : words, 200), ...(o ? { option: key } : {}) }, nowMs)
     : { ...reopened(it), woke: nowMs, replies: [...(it.replies || []), { at: nowMs, text: excerpt(words, 200), source: 'user', asked: excerpt(it.text, 400) }].slice(-3) }
   const out = { ...ledger, items: ledger.items.map(i => (i === it ? next : i)) }
-  return { ledger: it.source === QUESTION ? wakeAwaiting(out, [it.id], o && !words.includes(o) ? `${words} (${o})` : words, nowMs) : out, said: `ledger: ${it.id} answered` }
+  return { ledger: it.source === QUESTION ? wakeAwaiting(out, [it.id], o && !words.includes(o) ? `${words} (${o})` : words, nowMs) : out, item: it, words, said: `ledger: ${it.id} answered` }
 }
+
+// What the session is told when the person answers one of its items outside the chat: the
+// phone's reply box and option buttons (web/ui/queue.jsx replyText is this shape, and must stay
+// it), /ledger answer in the pane and fleet-ledger answer. replyOf reads it back on arrival, so
+// the answer is bound to the item by its id and never read as "1 a" against whatever the latest
+// numbered list was.
+export const replyFor = (item, words) => `Re your ledger item ${item.id}: "${oneLine(item.text)}"\n\n${String(words || '').trim()}`
 
 // What the person sees as theirs, one row per for-you item, oldest first and a turn's questions
 // in their order: the phone's list (fleet-serve /api/waiting, the team app's), the band's count
@@ -1804,6 +1835,7 @@ export function forYouItems(ledger, nowMs) {
       reason: i.via === 'step' ? excerpt(`unblocks: ${oneLine(h.text)}`, 160) : '',
       since: Number(i.askedAgain) || Number(i.at) || 0,
       ...(i.n ? { n: Number(i.n) } : {}), ...(i.options ? { options: i.options } : {}), ...(i.explain ? { explain: i.explain } : {}),
+      ...(i.plain ? { plain: i.plain } : {}), ...(i.recommended ? { recommended: i.recommended } : {}),
     })
   }
   return rows.sort((a, b) => a.since - b.since || (a.n || 0) - (b.n || 0) || Number(a.id) - Number(b.id))
@@ -1863,6 +1895,89 @@ export function setExplanation(ledger, id, text, nowMs) {
   if (!it || !t) return null
   const explain = { ...(it.explain || {}), at: nowMs, text: t.length > EXPLAIN_MAX ? `${t.slice(0, EXPLAIN_MAX - 1)}…` : t }
   return { ...ledger, items: ledger.items.map(i => (i === it ? { ...i, explain } : i)) }
+}
+
+// ── DECISION CARDS: questions put to the person already explained ────────────────
+// A question in a chat paragraph cost three or four round trips: the session wrote a numbered list
+// dense with PR numbers and commits, the person answered "1 yes 2 explain", the session explained,
+// and the answer was typed again where it belonged. And `explain` was a prompt, so it queued
+// behind whatever turn was running: tapped twelve times in five minutes and still waiting.
+//   So the session that asks writes the explanation AS IT ASKS (`fleet-ledger ask`): each question
+// its own item, with its options, the one it recommends, and `plain`, what is being decided and
+// what each option causes, in the person's language, in at most PLAIN_WORDS words. The asker
+// writes it, not a second model off the turn, because the asker is the one that knows: a model
+// handed the question alone would be decoding the same dense list the person could not. Checked
+// here and refused back to the asker, who is still in its turn and can say it again: no words,
+// too many, a commit hash, a recommendation that is not one of the options, or written in another
+// language than the person writes in. `explain` stays, for more depth; it is kept beside `plain`.
+//   The phone draws each as a card and answers it with one tap (web/ui/queue.jsx), the pane with
+// /ledger answer <id> <key> (register.js); both say it to the session as a reply bound to the
+// item (replyOf), so nobody parses "1 yes 2 a". Only new items carry it: nothing open is rewritten.
+export const PLAIN_WORDS = 120
+export const ASK_MAX = 9
+const OPTIONS_MAX = 8
+// A commit as git prints one: 7 to 40 hex digits with at least one digit and one letter in it,
+// so "deadline" and "2026" are words and "87319518" (all digits) is a number.
+const HASH = /\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i
+const wordsIn = t => (oneLine(t).match(/\S+/g) || []).length
+function optionsOf(raw) {
+  const list = Array.isArray(raw) ? raw.map((o, k) => (o && typeof o === 'object' ? { key: o.key, text: o.text } : { key: String.fromCharCode(97 + k), text: o }))
+    : raw && typeof raw === 'object' ? Object.entries(raw).map(([key, text]) => ({ key, text })) : []
+  return list.map((o, k) => ({ key: String(o.key ?? String.fromCharCode(97 + k)).trim().toLowerCase(), text: oneLine(o.text) }))
+}
+// `questions`: [{ question, options: { a: "…", b: "…" } | ["…", "…"], recommend: "a", why: "…" }].
+// All or nothing: one question refused refuses the call, so the person never sees half a set.
+export function askOwner(ledger, questions, { nowMs, turnId = '' }) {
+  const qs = Array.isArray(questions) ? questions : questions && typeof questions === 'object' ? [questions] : []
+  const no = said => ({ ledger: null, said: `ledger: nothing asked: ${said}` })
+  if (!qs.length) return no('give at least one question')
+  if (qs.length > ASK_MAX) return no(`at most ${ASK_MAX} questions at once; ask the ones that block you now`)
+  const lang = ledger.items.some(i => i.source === 'user') ? personLang(ledger) : ''
+  const cards = []
+  for (const [k, q] of qs.entries()) {
+    const at = `question ${k + 1}`
+    const text = oneLine(q && (q.question ?? q.text))
+    const plain = String((q && (q.why ?? q.plain ?? q.explain)) || '').trim()
+    const options = optionsOf(q && q.options)
+    const rec = String((q && (q.recommend ?? q.recommended)) ?? '').trim().toLowerCase()
+    if (!text) return no(`${at} has no question`)
+    if (!plain) return no(`${at} has no "why": say in plain words what is being decided and what each option causes`)
+    if (wordsIn(plain) > PLAIN_WORDS) return no(`${at}'s "why" is ${wordsIn(plain)} words; keep it to ${PLAIN_WORDS}`)
+    const hash = HASH.exec(`${text} ${plain}`)
+    if (hash) return no(`${at} names a commit (${hash[0]}); say what it is in plain words instead`)
+    if (lang && langOf(plain) !== lang) return no(`${at}'s "why" is not in the language the person writes in (${lang === 'es' ? 'Spanish' : 'English'})`)
+    if (options.length < 2) return no(`${at} needs at least two options to tap (yes and no count)`)
+    if (options.length > OPTIONS_MAX) return no(`${at} has ${options.length} options; at most ${OPTIONS_MAX}`)
+    if (options.some(o => !/^[a-z0-9]{1,3}$/.test(o.key) || !o.text)) return no(`${at}: each option needs a short key (a, b, 1…) and its words`)
+    if (new Set(options.map(o => o.key)).size !== options.length) return no(`${at} uses an option key twice`)
+    if (!options.some(o => o.key === rec)) return no(`${at} recommends "${rec}", which is not one of its options (${options.map(o => o.key).join(', ')})`)
+    cards.push({ text: excerpt(text), plain: { text: plain, at: nowMs }, options: options.map(o => ({ key: o.key, text: excerpt(o.text, 120) })), recommended: rec })
+  }
+  let next = ledger
+  const ids = []
+  cards.forEach((c, k) => {
+    const fields = { via: 'ask', n: k + 1, options: c.options, recommended: c.recommended, plain: c.plain, ...(turnId ? { turnId } : {}) }
+    const again = next.items.find(i => i.source === QUESTION && i.state === 'open' && normAsk(i.text) === normAsk(c.text))
+    if (again) {
+      next = { ...next, items: next.items.map(i => (i === again ? { ...i, ...fields, askedAgain: nowMs } : i)) }
+      ids.push(again.id)
+      return
+    }
+    next = addItem(next, { text: c.text, at: nowMs, turnId, source: QUESTION, asIs: true })
+    const it = next.items[next.items.length - 1]
+    next = { ...next, items: next.items.map(i => (i === it ? { ...i, ...fields } : i)) }
+    ids.push(it.id)
+  })
+  return { ledger: next, ids, said: `ledger: asked the person ${ids.length === 1 ? `item ${ids[0]}` : `items ${ids.join(', ')}`}; each is a card on their list with its options and your recommendation, and their answer arrives as "Re your ledger item <id>: …"` }
+}
+// The cards a turn asked through fleet-ledger ask, which runs outside the turn and cannot know its
+// id: stamped with it when the turn ends (register.js), so the turn is known to have asked by
+// cards. Its chat is then not read for questions as well (the same questions twice, once as a
+// card and once as a bare line), and a "1 a" typed next answers the cards, by their numbers.
+export function claimCards(ledger, turnId, sinceMs = 0) {
+  const ids = ledger.items.filter(i => i.via === 'ask' && forYou(i) && !i.turnId && (Number(i.at) || 0) >= sinceMs).map(i => i.id)
+  if (!ids.length || !turnId) return null
+  return { ledger: { ...ledger, items: ledger.items.map(i => (ids.includes(i.id) ? { ...i, turnId } : i)) }, ids }
 }
 
 // The items the gate may re-prompt about: open, fresh, never gated before, from the latest
@@ -2028,6 +2143,7 @@ export const TOOL = { close: 'mcp__ghostfleet__ledger_close', drop: 'mcp__ghostf
 export const CLI = { close: 'fleet-ledger close <id> "<proof>"', drop: 'fleet-ledger drop <id> "<reason>"', add: 'fleet-ledger add "<ask>"' }
 const CLI_ANSWER = 'fleet-ledger answer <id> "<answer>"'
 const CLI_EXPLAIN = 'fleet-ledger explain <id>'
+const PANE_ANSWER = '/ledger answer <id> <option>'
 export const PROOF = 240
 
 // Open, and the dormant and retired states too: a stale promise whose work did land is
@@ -2430,6 +2546,21 @@ const ago = ms => {
 
 // The listing both the CLI and /ledger print. The plain list is what the band counts (owed);
 // an item still inside its turn is a count under it, and `all` lists it, marked.
+// A card's plain words as lines of at most `width` characters, broken between words. The pane
+// cannot tell a slash command its width, and Claude Code wraps a long line back to its own gutter,
+// so one long line came out with its first row indented under the card and every other row
+// flush left of it: the paragraph read as loose text. 64 under the card's indent and the gutter
+// fits an 80-column pane; a narrower one wraps it again, as it wraps the item line above it.
+export function paragraph(text, width) {
+  const lines = []
+  let line = ''
+  for (const word of String(text || '').split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = '' }
+    line = line ? `${line} ${word}` : word
+  }
+  return line ? [...lines, line] : lines
+}
+
 export function listing(ledger, nowMs, { all = false } = {}) {
   // A request held on the person is still the agent's (FOR YOU): listed here as waiting, with the
   // for-you items it waits on, and never among them.
@@ -2437,11 +2568,15 @@ export function listing(ledger, nowMs, { all = false } = {}) {
   const rows = all ? ledger.items : [...owedNow, ...ledger.items.filter(i => i.state === 'waiting' && i.source !== QUESTION && owed(i, nowMs) && fresh(i, nowMs))]
   const yours = all ? [] : forYouItems(ledger, nowMs)
   const inTurn = all ? 0 : openItems(ledger, nowMs).length - owedNow.length
-  const opts = r => (r.options ? `  [${r.options.map(o => `${o.key}) ${excerpt(o.text, 30)}`).join(' ')}]` : '')
+  const opts = r => (r.options ? `  [${r.options.map(o => `${o.key}) ${excerpt(o.text, 30)}${o.key === r.recommended ? ' ★' : ''}`).join(' ')}]` : '')
+  // A decision card (askOwner) is the row and, under it, what is being decided in the asker's
+  // plain words, then each option on its own line with the recommended one starred: the card the
+  // phone draws, in the same rows. An item without them (asked in chat) is the one row it was.
+  const card = r => (r.plain ? [...paragraph(excerpt(r.plain.text, 900), 64).map(l => `       ${l}`), ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
   const waits = [
     ...(inTurn ? [`+${inTurn} in the turn answering ${inTurn === 1 ? 'it' : 'them'}, owed only if not done there (all lists them)`] : []),
-    ...(yours.length ? [`for you (${yours.length}): answer by number in the chat, or ${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
-      ...yours.map(r => `${r.id.padStart(3)}  ${r.state.padEnd(8)} ${(r.n ? `#${r.n}` : '').padEnd(7)} ${ago(nowMs - r.since).padStart(4)}  ${excerpt(r.text, 100)}${opts(r)}${r.reason ? `  (${excerpt(r.reason, 60)})` : ''}${r.explain && r.explain.text ? '  [explained]' : r.explain && r.explain.failed ? '  [explain failed]' : r.explain ? '  [explain asked]' : ''}`)] : []),
+    ...(yours.length ? [`for you (${yours.length}): answer by number in the chat, or ${yours.some(r => r.options) ? `${PANE_ANSWER} (it tells the session too), or ` : ''}${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
+      ...yours.flatMap(r => [`${r.id.padStart(3)}  ${r.state.padEnd(8)} ${(r.n ? `#${r.n}` : '').padEnd(7)} ${ago(nowMs - r.since).padStart(4)}  ${excerpt(r.text, 100)}${r.plain ? '' : opts(r)}${r.reason ? `  (${excerpt(r.reason, 60)})` : ''}${r.explain && r.explain.text ? '  [explained]' : r.explain && r.explain.failed ? '  [explain failed]' : r.explain ? '  [explain asked]' : ''}`, ...card(r)])] : []),
   ]
   const j = ledger.judge
   const judged = !j ? [] : [j.ok

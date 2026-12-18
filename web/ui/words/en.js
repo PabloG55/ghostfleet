@@ -1286,6 +1286,8 @@ export default {
   "phone.answerOwnWords": "Or answer in your own words",
   "phone.answerWords": "Answer in your own words",
   "phone.answered": "Answered",
+  "phone.recommended": "Recommended",
+  "phone.answerFailed": "Could not send the answer: {why}",
   "phone.answerNotMarked": "Sent, but the list could not mark it answered: {why}",
   "phone.replyHintYours": "Sent to the session quoting this item, and it counts as your answer.",
   "phone.cardHeld": "Held",

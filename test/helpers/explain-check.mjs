@@ -18,6 +18,10 @@
 //   - the item's options sit in the sheet, and choosing one answers the item: the reply goes to
 //     the session quoting the item, the ledger marks it answered with that option, and it leaves
 //     the list.
+//   - a DECISION CARD (an item asked with fleet-ledger ask) carries its plain-words explanation on
+//     the card itself, with no Explain to wait for; its options are buttons, the recommended one
+//     the card's one primary and labelled; and ONE tap on an option answers it the same way:
+//     the session told first, quoting the item, then the ledger, and the card leaves the list.
 // Each was watched red, rebuilt from the mutated source: the sheet class taken off Modal (the
 // phone row fails on its anchor and nothing else), the options dropped from the sheet (14 rows),
 // the ledger's answer call removed from queue.jsx (4), and Explain sending nothing (10).
@@ -94,6 +98,10 @@ try {
     text: c.textContent,
     explain: [...c.querySelectorAll('.foryou-actions button')].some(x => x.textContent.trim() === 'Explain'),
     options: [...c.querySelectorAll('.foryou-options li')].map(x => x.textContent.trim()),
+    plain: ((c.querySelector('.foryou-plain') || {}).textContent || '').trim(),
+    // each option button: its line, and whether it is a primary carrying the Recommended label
+    choices: [...c.querySelectorAll('.foryou-choices button')].map(x => `${(x.querySelector('.foryou-choice') || {}).textContent || ''}${x.classList.contains('primary') ? ' [primary]' : ''}${x.querySelector('.foryou-rec') ? ` [${x.querySelector('.foryou-rec').textContent}]` : ''}`),
+    primaries: c.querySelectorAll('.btn.primary').length,
   })));
   const sheet = () => b.evaluate(() => {
     const m = document.querySelector('.scrim > .modal');
@@ -131,6 +139,7 @@ try {
     try { await fn(); } catch (e) { is(`${name}: ran to the end`, 'yes', String((e && e.message) || e).slice(0, 160)); }
   }
 
+  const CARD = 'Turn off the old v1 API routes';
   const Q1 = 'Should the cache fix ship before the release';
   const Q3 = 'Which store should billing-svc use';
   const sizes = [['phone', { w: 390, h: 844, touch: true }], ['desk', { w: 1280, h: 800, touch: false }]];
@@ -138,12 +147,30 @@ try {
     await step(`${at} · the list`, async () => {
       await fresh(size);
       const c = await cards();
-      is(`${at} · every item for the person is a card: three questions and a request held for them`, 4, c.length);
-      is(`${at} · ...each with an Explain button`, 4, c.filter(x => x.explain).length);
+      is(`${at} · every item for the person is a card: four questions and a request held for them`, 5, c.length);
+      is(`${at} · ...each with an Explain button`, 5, c.filter(x => x.explain).length);
       const q1 = c.find(x => x.text.includes(Q1)) || {};
       is(`${at} · a numbered question says which it is`, true, /question 1/.test(q1.head || ''));
       is(`${at} · ...and carries its options`, ['a) ship it now, in this release', 'b) hold it for the next release'], q1.options || []);
+      is(`${at} · a question asked in the chat is drawn as it always was: no plain words, no option buttons`, '|', `${q1.plain || ''}|${(q1.choices || []).join(',')}`);
       await shot(`${at}-for-you`);
+    });
+    await step(`${at} · a decision card`, async () => {
+      const k = (await cards()).find(x => x.text.includes(CARD)) || {};
+      is(`${at} · a decision card carries its plain-words explanation on the card`, true, /^acme-api still answers on its old v1 routes\. .*made twice\.$/.test(k.plain || ''));
+      is(`${at} · ...its options are buttons, the recommended one primary and labelled`, ['a) turn them off this Friday [primary] [Recommended]', 'b) wait a month'], k.choices || []);
+      is(`${at} · ...which is the card's one primary: Explain is there, and plain`, '1 true', `${k.primaries} ${!!k.explain}`);
+      await shot(`${at}-decision-card`);
+      const before = (await audit()).length;
+      is(`${at} · one tap on an option`, true, await tap('.foryou-choices button', 'b)', CARD));
+      const left = await until(async () => { const c = await cards(); return c.length === 4 ? c : null; }, 7000);
+      is(`${at} · ...and the card leaves the list, the others staying`, '4 false', left ? `${left.length} ${left.some(x => x.text.includes(CARD))}` : 'still 5');
+      const all = await audit();
+      const made = all.slice(0, all.length - before).reverse().map(r => r.tool === 'fleet_send'
+        ? `send ${r.args.project}/${r.args.session}: ${r.args.prompt}` : `${r.tool} ${r.args.verb} ${r.args.id} ${r.args.option || ''}`.trim());
+      is(`${at} · ...having told the session first, quoting the item, then marked the ledger with that option`,
+         ['send acme-api/master: Re your ledger item 21: "Turn off the old v1 API routes this Friday, or wait a month?"\n\nb) wait a month',
+          'fleet_ledger answer 21 b'], made);
     });
     await step(`${at} · explain`, async () => {
       const before = (await audit()).length;

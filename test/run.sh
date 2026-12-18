@@ -8314,6 +8314,107 @@ else
   skip "the mod's ledger" "node or jq missing"
 fi
 
+# ── decision cards: a question for the owner arrives explained, and its answer is told ─────
+# ledger.js askOwner, through `fleet-ledger ask`: each question its own item, with its options, the
+# one recommended and `plain`, the asker's own explanation, checked here and refused back to the
+# asker while it is still in its turn. Then the answer: `fleet-ledger answer` tells the session
+# (sent first, so a send that fails records nothing), --no-send is the ledger's half alone (the
+# phone's server has told it already), and an item answered twice is told once.
+group "decision cards: asked explained and refused when not, answered once and told to the session"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  dc="$(node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    const now = 1760000000000
+    const why = 'acme-api still answers on v1. Off on Friday, two toolbox scripts stop until moved; waiting a month means every change is made twice.'
+    const q = (o = {}) => ({ question: 'Turn off the acme-api v1 routes this Friday?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why, ...o })
+    const refused = qs => { const r = L.askOwner(L.emptyLedger(), qs, { nowMs: now }); return r.ledger ? 'ASKED' : r.said.replace(/^ledger: nothing asked: /, '') }
+    const es = L.addItem(L.emptyLedger(), { text: 'dime qué falta en acme-api, por favor', at: now - 1000, source: 'user' })
+    console.log([
+      refused([q({ why: '' })]), refused([q({ why: 'word '.repeat(121) })]), refused([q({ why: why + ' See 3e3e2cec.' })]),
+      refused([q({ recommend: 'c' })]), refused([q({ options: { a: 'yes' } })]), refused([q(), q({ question: '' })]),
+      L.askOwner(es, [q()], { nowMs: now }).said.replace(/^ledger: nothing asked: /, ''),
+    ].join('\n'))
+    let l = L.askOwner(L.emptyLedger(), [q(), q({ question: 'Which store for the billing-svc webhook log?', options: ['sqlite', 'postgres'], recommend: 'b' })], { nowMs: now }).ledger
+    console.log(l.items.map(i => [i.id, i.source, i.via, i.n, i.recommended, i.options.map(o => o.key).join(''), i.plain.text === (i.n === 1 ? why : why)].join(':')).join(' '))
+    // the same open question asked again is that item, not a second card
+    const again = L.askOwner(l, [q({ options: { a: 'this Friday', b: 'next month' } })], { nowMs: now + 5000 })
+    console.log(again.ids.join(',') + ' ' + again.ledger.items.length + ' ' + again.ledger.items[0].options[1].text)
+    // the phone's rows carry the card; the pane's listing draws it
+    const rows = L.forYouItems(l, now + 1000)
+    console.log(rows.map(r => r.id + ':' + !!(r.plain && r.plain.text) + ':' + r.recommended).join(' '))
+    const ls = L.listing(l, now + 1000)
+    // the plain words wrapped under the card, each row its own line, so the pane cannot break the indent
+    const rows7 = L.paragraph(why, 64)
+    console.log([rows7.length > 1 && rows7.every(r => ls.includes('\n       ' + r + '\n')), /★ a\) this Friday {2}\(recommended\)/.test(ls), /\/ledger answer <id> <option> \(it tells the session too\)/.test(ls)].join(' '))
+    // a turn's cards are stamped by it, only the unstamped ones made since it started
+    const c = L.claimCards(l, 't1', now - 10)
+    console.log(c.ids.join(',') + ' ' + c.ledger.items.map(i => i.turnId).join(',') + ' ' + (L.claimCards(c.ledger, 't2', 0) === null) + ' ' + (L.claimCards(l, 't1', now + 1) === null))
+    // a chat line repeating the card keeps the card's own options, so its recommendation stands
+    const re = L.captureForYou(c.ledger, L.turnForYou('1. Turn off the acme-api v1 routes this Friday? yes or no'), { at: now + 2000, turnId: 't1' })
+    const kept = (re ? re.ledger : c.ledger).items.find(i => i.id === '1')
+    console.log(kept.options.map(o => o.key + ')' + o.text).join(' ') + ' ' + kept.recommended + ' ' + (re ? re.ledger : c.ledger).items.length)
+    // answering: a bare key says the option's line; a key it lacks answers nothing; twice is once
+    const a1 = L.answerItem(l, '1', 'B', { nowMs: now + 3000 })
+    const a2 = L.answerItem(a1.ledger, '1', 'a', { nowMs: now + 4000 })
+    const az = L.answerItem(l, '2', 'z', { nowMs: now + 3000 })
+    const ao = L.answerItem(l, '2', '', { nowMs: now + 3000, option: 'a' })
+    console.log([a1.words, a1.ledger.items[0].answer.option, a2.already === true && a2.ledger === a1.ledger, az.ledger === null && az.said, ao.words].join(' | '))
+    // what the session is told reads back as that item's answer
+    const told = L.replyFor(l.items[0], a1.words)
+    console.log(JSON.stringify(L.replyOf(told)))
+  " 2>&1)"
+  # The expected text sits on its own `is "` line: it quotes a refusal that reads "…; say what it is",
+  # and on a continuation line the no-sound sweep takes that for a `say` command.
+  is "decision cards: refused back to the asker: no why, over 120 words, a commit, a recommendation that is no option, one option, any question bad, another language" "question 1 has no \"why\": say in plain words what is being decided and what each option causes|question 1's \"why\" is 121 words; keep it to 120|question 1 names a commit (3e3e2cec); say what it is in plain words instead|question 1 recommends \"c\", which is not one of its options (a, b)|question 1 needs at least two options to tap (yes and no count)|question 2 has no question|question 1's \"why\" is not in the language the person writes in (Spanish)" \
+     "$(sed -n 1,7p <<< "$dc" | paste -sd'|' -)"
+  is "decision cards: each question its own item, with its number, options, recommendation and plain words" \
+     "1:question:ask:1:a:ab:true 2:question:ask:2:b:ab:true" "$(sed -n 8p <<< "$dc")"
+  is "...the same open question asked again is that item, updated" "1 2 next month" "$(sed -n 9p <<< "$dc")"
+  is "...the phone's rows carry the plain words and the recommendation" "1:true:a 2:true:b" "$(sed -n 10p <<< "$dc")"
+  is "...and the pane's /ledger draws the card, its plain words wrapped under it, recommended starred, and says how to answer it" "true true true" "$(sed -n 11p <<< "$dc")"
+  is "...a turn stamps its own unstamped cards, once, and none made before it started" "1,2 t1,t1 true true" "$(sed -n 12p <<< "$dc")"
+  is "...a chat line repeating a card leaves its options and recommendation, and makes no second item" "a)this Friday b)wait a month a 2" "$(sed -n 13p <<< "$dc")"
+  is "...answered by a bare key, the option's line; twice is once; a key it lacks answers nothing" \
+     "b) wait a month | b | true | ledger: 2 has no option \"z\" (a, b) | a) sqlite" "$(sed -n 14p <<< "$dc")"
+  is "...and what the session is told is that item's answer when it reads it back" '{"id":"1","said":"b) wait a month"}' "$(sed -n 15p <<< "$dc")"
+
+  # The CLI, against a stub fleet-send beside a copy of it (fleet-ledger sends through its own
+  # directory's fleet-send): the stub logs each send, and fails while $DCT/fail exists.
+  DCT="$(mktemp -d)" && DCT="$(cd "${DCT:?}" && pwd -P)"
+  mkdir -p "$DCT/rt/bin" "$DCT/fleet"
+  cp "$ROOT/bin/fleet-ledger" "$DCT/rt/bin/fleet-ledger"
+  ln -s "$ROOT/mods" "$DCT/rt/mods"; ln -s "$ROOT/lib" "$DCT/rt/lib"
+  printf '#!/usr/bin/env bash\n[ -f "%s/fail" ] && { echo "fleet-send: master did not take it"; exit 1; }\nprintf "%%s\\037" "$@" >> "%s/sent"; echo >> "%s/sent"\n' "$DCT" "$DCT" "$DCT" > "$DCT/rt/bin/fleet-send"
+  chmod +x "$DCT/rt/bin/fleet-send"
+  printf '{"session_id":"dc-m","sock":"cf-dctest","slot":"master","ts":5}' > "$DCT/fleet/dc-m.json"
+  printf '{"session_id":"dc-w","sock":"cf-dctest","slot":"api-fix","ts":5}' > "$DCT/fleet/dc-w.json"
+  dcl() { env -u TMUX CLAUDE_FLEET_DIR="$DCT/fleet" CLAUDE_FLEET_KNOW=off "$DCT/rt/bin/fleet-ledger" -s cf-dctest "$@" 2>&1; }
+  DCQ='[{"question":"Turn off the acme-api v1 routes this Friday?","options":{"a":"this Friday","b":"wait a month"},"recommend":"a","why":"Two toolbox scripts stop on Friday until moved to v2; waiting a month means every change is made twice."},{"question":"Which store for the billing-svc webhook log?","options":["sqlite","postgres"],"recommend":"b","why":"sqlite is one more file to back up; postgres is backed up already and the log is one more table."}]'
+  dco="$(dcl master ask <<< "$DCQ")"
+  dcw="$(dcl api-fix ask <<< "$DCQ"; echo "rc=$?")"
+  is "fleet-ledger ask: a lead's questions are cards on its ledger (made when it had none); a worker is sent to its lead" \
+     "ledger: asked the person items 1, 2|1:ask:a 2:ask:b|1|rc=1" \
+     "$(head -1 <<< "$dco" | sed 's/; each is a card.*//')|$(jq -r '[.items[]|"\(.id):\(.via):\(.recommended)"]|join(" ")' "$DCT/fleet/dc-m.ledger")|$(grep -c 'only a lead asks the person' <<< "$dcw" || true)|$(tail -1 <<< "$dcw")"
+  dca="$(dcl master answer 1 --option b)"
+  is "fleet-ledger answer: the session is told, quoting the item, then it is answered with that option" \
+     "-s|cf-dctest|--|master|Re your ledger item 1: \"Turn off the acme-api v1 routes this Friday?\"%%b) wait a month|ledger: 1 answered; told master|done:b" \
+     "$(tr '\n' '%' < "$DCT/sent" | sed 's/%%*$//; s/%\x1f*$//' | tr '\037' '|' | sed 's/|$//')|$dca|$(jq -r '.items[0]|"\(.state):\(.answer.option)"' "$DCT/fleet/dc-m.ledger")"
+  dcb="$(dcl master answer 1 a; echo "rc=$?")"
+  is "...answered again, nothing is sent twice and the first answer stands" "1|rc=0|b" \
+     "$(grep -c 'Re your ledger item' "$DCT/sent" || true)|$(tail -1 <<< "$dcb")|$(jq -r '.items[0].answer.option' "$DCT/fleet/dc-m.ledger")"
+  : > "$DCT/fail"
+  dcf="$(dcl master answer 2 --option a; echo "rc=$?")"
+  rm -f "${DCT:?}/fail"
+  is "...a send that fails records nothing, and says why" "1|rc=1|open" \
+     "$(grep -c 'not answered: could not tell master: fleet-send: master did not take it' <<< "$dcf" || true)|$(tail -1 <<< "$dcf")|$(jq -r '.items[1].state' "$DCT/fleet/dc-m.ledger")"
+  dcn="$(dcl master answer 2 --option a --no-send)"
+  is "...--no-send is the ledger's half alone: answered, nobody told" "ledger: 2 answered|1|done:a" \
+     "$dcn|$(grep -c 'Re your ledger item' "$DCT/sent" || true)|$(jq -r '.items[1]|"\(.state):\(.answer.option)"' "$DCT/fleet/dc-m.ledger")"
+  rm -rf "${DCT:?}"
+else
+  skip "decision cards" "node or jq missing"
+fi
+
 # ── 4a6b. a codex worker has history, and the grid has to find it ────────────
 # codex has no hooks, so no status file is ever pushed for it, and its history is in
 # its own layout ($CODEX_HOME/sessions/YYYY/MM/DD/rollout-<iso>-<uuid>.jsonl) that the
@@ -22904,7 +23005,9 @@ node -e '
   w("svw-master", [{ id: "7", text: "merge #12 or wait for the review", at: now - 3 * 3600e3, state: "waiting", source: "user", awaits: ["9"],
                      progress: { at: now - 2 * 3600e3, turnId: "t1", reason: "waits on the person: pick merge now or wait" } },
                    { id: "8", text: "the done ask", at: now - 5 * 3600e3, state: "done", source: "user" },
-                   { ...asked("9", "Pick merge now or wait"), via: "step", at: now - 2 * 3600e3 }])
+                   { ...asked("9", "Pick merge now or wait"), via: "step", at: now - 2 * 3600e3,
+                     options: [{ key: "a", text: "merge now" }, { key: "b", text: "wait for the review" }], recommended: "b",
+                     plain: { text: "Merging now ships the fix today; waiting lets the reviewer read it first.", at: now - 2 * 3600e3 } }])
   w("svw-old", [asked("1", "the old master ask")])
   w("svw-worker", [asked("1", "the worker ask")])
   w("svw-other", [{ id: "1", text: "the fresh other ask", at: now - 60e3, state: "open", source: "user" }])
@@ -22916,6 +23019,10 @@ if sv_start json; then
   is "...and is served with one"              "200" "$(pf waiting reads)"
   is "a master's request held on the owner is on it as what the master said it needs, naming what it unblocks" "1" \
      "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items;console.log(i.length===1&&i[0].project==="demo"&&i[0].session==="master"&&i[0].id==="9"&&i[0].state==="question"&&i[0].text==="Pick merge now or wait"&&i[0].reason==="unblocks: merge #12 or wait for the review"?1:0)}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
+  # A decision card's own explanation and its recommended option: this list copies each field it
+  # serves by name, so a field the ledger carries reaches the phone only if it is named there too.
+  is "...a decision card keeps its options, its plain words and the option recommended" "ab|b|Merging now ships the fix today; waiting lets the reviewer read it first." \
+     "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items[0]||{};console.log((i.options||[]).map(o=>o.key).join("")+"|"+(i.recommended||"")+"|"+((i.plain||{}).text||""))}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   is "...and a worker's, a closed one, a restarted master's and a fresh ask are not" "0" \
      "$(pb waiting reads | grep -c 'worker ask\|done ask\|old master ask\|fresh other ask' || true)"
   # The accounts line's source: behind the same token as everything else, and with this HOME's

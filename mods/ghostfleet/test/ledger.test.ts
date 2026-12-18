@@ -2,7 +2,7 @@
 // request becomes an item, one judge call per answered turn closes what the final text
 // addressed, and what is left gets ONE re-prompt, never a second, never after an Esc.
 import { test, expect, mock } from 'claude-code/testing'
-import { upgradeForYou, parseLedger } from '../hooks/ledger.js'
+import { upgradeForYou, parseLedger, askOwner, emptyLedger } from '../hooks/ledger.js'
 
 const DIR = '/fleet'
 const ID = 'sess-1'
@@ -24,6 +24,9 @@ type World = {
   real: Record<string, string>
   // the whole transcript, both sides, when a test needs the agent's own messages (else `heard`)
   transcript?: any[]
+  // every argv the mod ran, and a fleet-send that fails (its exit code) when set
+  ran: string[][]
+  sendFails?: number
 }
 
 // What the judge model would answer: every item it is shown, with the status `status(id)`.
@@ -33,7 +36,7 @@ const verdict = (status: (id: string) => string, promises: string[] = []) => (pr
 }
 
 function world(on: any, env: Record<string, string> = {}): World {
-  const w: World = { files: new Map(), submitted: [], judged: [], judge: verdict(() => 'open'), surfaces: ['terminal'], registered: [], heard: [], unreadable: new Set(), tools: [], refuse: false, lists: {}, real: {} }
+  const w: World = { files: new Map(), submitted: [], judged: [], judge: verdict(() => 'open'), surfaces: ['terminal'], registered: [], heard: [], unreadable: new Set(), tools: [], refuse: false, lists: {}, real: {}, ran: [] }
   w.files.set(FILE, JSON.stringify(BASE))
   mock.env(on, { CLAUDE_FLEET_DIR: DIR, HOME: '/home/u', ...env })
   on('session.id', () => ({ value: ID }))
@@ -64,7 +67,9 @@ function world(on: any, env: Record<string, string> = {}): World {
   })
   on('process.run', (_$: any, e: any) => {
     const argv = [...e.argv]
+    w.ran.push(argv)
     let exitCode = 0
+    if (String(argv[0]).endsWith('/fleet-send') && w.sendFails) exitCode = w.sendFails
     if (argv[0] === 'mv') {
       const [src, dst] = argv.slice(-2)
       if (w.files.has(src)) { w.files.set(dst, w.files.get(src) ?? ''); w.files.delete(src) } else exitCode = 1
@@ -2162,6 +2167,87 @@ test('an explain request is no item and is not judged; its answer is kept on the
   expect(after).toEqual(expect.objectContaining({ state: 'open', explain: expect.objectContaining({ text: expect.stringContaining('I recommend yes') }) }))
   // its turn's numbered lines, if any, ask the person nothing new
   expect(book(w).items.filter((i: any) => i.source === 'question').length).toBe(2)
+})
+
+// ── DECISION CARDS: asked explained, answered from the pane, told to the session ─────────
+// What fleet-ledger ask writes (ledger.js askOwner), as the file holds it.
+const CARDS = [
+  { question: 'Turn off the old acme-api v1 routes this Friday, or wait a month?', options: { a: 'turn them off this Friday', b: 'wait a month' }, recommend: 'a',
+    why: 'Two toolbox scripts still call v1 and stop working on Friday until they move to v2, about an hour of work. Waiting keeps them working, but every API change is made twice until then.' },
+  { question: 'Which store should billing-svc use for the webhook log?', options: ['sqlite, a file beside the service', 'postgres, the database it already has'], recommend: 'b',
+    why: 'sqlite needs nothing new but is one more file to back up. postgres is already backed up, and the log becomes one more table there.' },
+]
+const sends = (w: World) => w.ran.filter(a => String(a[0]).endsWith('/fleet-send'))
+
+test('/ledger answer records the choice and tells this session, bound to the item; once, and never for an option it does not have', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  w.files.set(LEDGER, JSON.stringify(askOwner(emptyLedger(), CARDS, { nowMs: 900_000 }).ledger))
+  await start($)
+  const listed: any = await $.command.run({ command: 'ledger', args: '' } as any)
+  // the card in the pane: its plain words, then each option on its own line, the recommended starred
+  expect(listed.text).toContain('Two toolbox scripts still call v1')
+  expect(listed.text).toMatch(/★ a\) turn them off this Friday {2}\(recommended\)/)
+  expect(listed.text).toContain('/ledger answer <id> <option>')
+  const said: any = await $.command.run({ command: 'ledger', args: 'answer 1 b' } as any)
+  expect(said.text).toContain('1 answered: b) wait a month; this session is told')
+  await settle(clock)
+  expect(book(w).items[0]).toEqual(expect.objectContaining({ state: 'done', closedBy: 'person', answer: expect.objectContaining({ option: 'b' }) }))
+  // told through fleet-send to this session's own slot, as the owner's words, quoting the item by id
+  expect(sends(w).map(a => a.slice(1))).toEqual([['-s', 'cf-acme-api', '--owner', '--', 'w1',
+    'Re your ledger item 1: "Turn off the old acme-api v1 routes this Friday, or wait a month?"\n\nb) wait a month']])
+  // the message lands as the owner's words: the item stays answered once, with no second answer on it
+  const reply = sends(w)[0][6]
+  w.files.set(MARKS, mark(reply, 1_000_000, 'owner'))
+  await type($, reply)
+  expect(book(w).items[0].answer).toEqual(expect.objectContaining({ option: 'b' }))
+  // answered again: nothing is sent twice
+  const again: any = await $.command.run({ command: 'ledger', args: 'answer 1 a' } as any)
+  expect(again.text).toContain('was already answered')
+  expect(sends(w).length).toBe(1)
+  // an option the card does not have answers nothing and tells nobody
+  const wrong: any = await $.command.run({ command: 'ledger', args: '2 z' } as any)
+  expect(wrong.text).toContain('has no option "z"')
+  expect(book(w).items[1].state).toBe('open')
+  // the short form, a bare key: the option's own line is what the session hears
+  const short: any = await $.command.run({ command: 'ledger', args: '2 B' } as any)
+  expect(short.text).toContain('2 answered: b) postgres, the database it already has')
+  await settle(clock)
+  expect(sends(w)[1][6]).toBe('Re your ledger item 2: "Which store should billing-svc use for the webhook log?"\n\nb) postgres, the database it already has')
+})
+
+test('an answer from the pane whose message never reached the session waits on the person again', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  w.files.set(LEDGER, JSON.stringify(askOwner(emptyLedger(), CARDS, { nowMs: 900_000 }).ledger))
+  w.sendFails = 1
+  await start($)
+  await $.command.run({ command: 'ledger', args: 'answer 1 a' } as any)
+  await settle(clock)
+  expect(sends(w).length).toBe(1)
+  const it = book(w).items[0]
+  expect([it.state, it.answer ?? null]).toEqual(['open', null])
+})
+
+test('a turn that asked by cards: its cards are its questions, its words make none, and "1 b" typed next answers card 1', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  await type($, 'what do you need from me on acme-api?')
+  await $.turn.start({ text: 'what do you need from me on acme-api?', turnId: 't1' })
+  // fleet-ledger ask runs inside the turn, from Bash, and cannot know the turn's id
+  await clock.advance(1000)
+  w.files.set(LEDGER, JSON.stringify(askOwner(book(w), CARDS, { nowMs: 1_001_000 }).ledger))
+  w.heard = ['what do you need from me on acme-api?']
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await $.turn.complete(done('t1', 'Two calls for you, on your list as cards:\n\n1. Turn off the old acme-api v1 routes this Friday, or wait a month?\n2. Which store should billing-svc use for the webhook log?'))
+  await settle(clock)
+  const qs = book(w).items.filter((i: any) => i.source === 'question')
+  expect(qs.map((i: any) => [i.n, i.via, i.turnId])).toEqual([[1, 'ask', 't1'], [2, 'ask', 't1']])
+  await clock.advance(COOLDOWN)
+  await type($, '1 b')
+  const after = book(w).items.filter((i: any) => i.source === 'question')
+  expect(after.map((i: any) => [i.state, i.answer?.option ?? ''])).toEqual([['done', 'b'], ['open', '']])
 })
 
 // A file from before the split: an open request whose last report said it waits on the person
