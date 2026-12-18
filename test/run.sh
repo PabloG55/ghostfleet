@@ -1180,6 +1180,15 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   # workflow decides what runs, so it is the whole suite even where the map can place it.
   is "a workflow runs everything, even one a group reads"  "1 2 3 4 5 6 7|whole" \
      "$(afs sh -c 'echo "# more" >> .github/workflows/ci.yml')"
+  # The suite is the map, so no size cap may skip it: past 3 MiB it once read as "not in this
+  # tree" and CI's plan job died before any shard ran. Both readers, the working tree and a
+  # commit's, take the padded suite here; the pad is comment lines after the epilogue.
+  afpad() { head -c 3300000 /dev/zero | tr '\0' '#' | fold -w 100 >> "$AF/test/run.sh"; }
+  is "the selector reads a working-tree suite past its text cap" "1 2 3 4 5 6 7|whole" \
+     "$(afs sh -c 'head -c 3300000 /dev/zero | tr "\0" "#" | fold -w 100 >> test/run.sh')"
+  afpad && git -C "$AF" -c user.name=t -c user.email=t@t commit -qam pad
+  is "the selector reads a committed suite past its text cap" "1 2|part" "$(afs true)"
+  git -C "$AF" reset -q --hard HEAD~1
   # The tables that hold it to the real suite: every smoke name one group, every FULL path in
   # the tree, the smoke set inside its budget, and no group the map reads as reaching nothing.
   is "the selector covers this suite"        "0" "$(env -u CF_PLAN node "$ROOT/test/helpers/affected.mjs" check >/dev/null 2>&1; echo $?)"

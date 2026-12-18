@@ -127,7 +127,12 @@ const git = (args, opts = {}) => {
   return r.status === 0 ? r.stdout : null;
 };
 const BINARY = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wav|mp3|mp4|webm|pdf|zip|gz|tgz)$/i;
+// The cap is for the tree's other files, which only need reading when they are the kind a group
+// can reach. The suite is never one of those: it IS the map, and every plan starts by reading it.
+// Capped like the rest, the commit that took test/run.sh past 3 MiB made analyse() die "not in
+// this tree", so CI's plan job exited 2 before any shard ran and every PR and staging went red.
 const TEXT_MAX = 3 << 20;
+const capped = (f, size) => f !== SUITE && !(size <= TEXT_MAX);
 
 // The files of a tree and their text: the working tree (tracked, plus new files git does not
 // ignore, so an uncommitted helper counts), or a commit, read through one cat-file.
@@ -140,7 +145,7 @@ export function readTree(rev = null) {
       try {
         const st = fs.statSync(path.join(ROOT, f));
         if (!st.isFile()) continue;
-        if (!BINARY.test(f) && st.size <= TEXT_MAX) text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+        if (!BINARY.test(f) && !capped(f, st.size)) text = fs.readFileSync(path.join(ROOT, f), 'utf8');
       } catch { continue; }                     // deleted in the working tree, not yet staged
       files.set(f, text && text.includes('\0') ? null : text);
     }
@@ -157,7 +162,7 @@ export function readTree(rev = null) {
     const size = Number(head.split(' ')[2]);
     const body = out.slice(nl + 1, nl + 1 + size);
     at = nl + 1 + size + 1;
-    if (/ missing$/.test(head) || !(size <= TEXT_MAX) || body.includes(0)) continue;
+    if (/ missing$/.test(head) || capped(f, size) || body.includes(0)) continue;
     files.set(f, body.toString('utf8'));
   }
   return files;
