@@ -732,7 +732,7 @@ const SHELL = [
   './fixtures/ports-acme-api-docs-pass.json',
   './fixtures/grid-scratch-leftovers.json', './fixtures/ports-scratch-playground.json', './fixtures/session-scratch-playground.json',
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
-  './fixtures/waiting.json',
+  './fixtures/waiting.json', './fixtures/since.json',
   './fixtures/usage.json',
   './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',

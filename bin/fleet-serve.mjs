@@ -1956,22 +1956,27 @@ export function sinceStep({ idle, away, waits, pushed = 0, now: t, readAt = 0, q
   if (readAt >= left && t - readAt < quiet) return { send: false, mark: true, why: 'looking' };
   return { send: true, left };
 }
-let sinceLook = 0;                // when the card was last gathered for the push (at most once a minute)
+let sinceLook = 0;                // when sincePush last asked the keyboards (at most once a minute)
 async function sincePush(subs, c) {
   const p = SYL.readPresence();
   const away = SYL.awaySecs();
   // The file first: typing on the web or in the grid within the threshold settles it, and the
   // keyboards (a Mac's HID, tmux, a paired host) are asked only when it does not.
-  if (SYL.ownerIdle({ p, now: now() }) < away) return;
-  const readings = await presenceReadings();
-  const kb = readings.filter(r => Number.isFinite(r.idle) && !r.locked).map(r => r.idle);
+  //   At most once a minute, and the keyboards are read WITHOUT filling the hold's 5s caches.
+  // This runs on every tick, and the hold reads a cached value as current: a reading taken here
+  // a second before a keystroke was what the next tick's hold decided on, so an event raised
+  // while the owner typed went to the phone. An absence is 30 minutes; a minute's lag is nothing.
   const fileIdle = SYL.ownerIdle({ p, now: now() });
+  // A return re-arms it, so the next absence is asked about on its first tick, not a minute in.
+  if (fileIdle < away) { sinceLook = 0; return; }
+  if (now() - sinceLook < 60) return;
+  sinceLook = now();
+  const readings = await presenceReadings({ keep: false });
+  const kb = readings.filter(r => Number.isFinite(r.idle) && !r.locked).map(r => r.idle);
   const idle = Math.min(fileIdle, ...kb);
   const readAt = Math.max(0, ...subs.map(s => lastRead.get(s.client) || 0));
   const pre = sinceStep({ idle, away, waits: 1, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
   if (!pre.send && !pre.mark) return;
-  if (now() - sinceLook < 60) return;
-  sinceLook = now();
   const shown = shownToPhone();
   const card = await SYL.gatherCard(now() - idle, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
   const step = sinceStep({ idle, away, waits: card.waits, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
@@ -2349,7 +2354,7 @@ export function parseConsoleLocked(out) {
 const ioreg = (args) => new Promise((resolve) => {
   execFile('ioreg', args, { encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024 }, (e, out) => resolve(e ? '' : out));
 });
-async function readAtMac() {
+async function readAtMac({ keep = true } = {}) {
   const inj = process.env.GHOSTFLEET_AT_MAC_FILE;
   if (inj) {
     try { const j = JSON.parse(fs.readFileSync(inj, 'utf8')); return { idle: Number(j.idle), locked: !!j.locked }; }
@@ -2359,8 +2364,9 @@ async function readAtMac() {
   if (now() - macCache.at < AT_MAC_CACHE) return macCache.v;
   const [hid, root] = await Promise.all([ioreg(['-c', 'IOHIDSystem', '-r', '-k', 'HIDIdleTime', '-d', '1']), ioreg(['-n', 'Root', '-d', '1'])]);
   const idle = parseHidIdle(hid), locked = parseConsoleLocked(root);
-  macCache = { at: now(), v: idle == null ? null : { idle, locked: !!locked } };
-  return macCache.v;
+  const v = idle == null ? null : { idle, locked: !!locked };
+  if (keep) macCache = { at: now(), v };
+  return v;
 }
 // A reading that could not be taken is "not at the Mac": an unreadable sensor must fail
 // toward the old behaviour (a push), never toward silence.
@@ -2411,18 +2417,19 @@ const tmuxOut = (args) => new Promise((resolve) => {
 });
 // The fleet sockets, plus the stack's: a stack's panes attach to the fleets, so a key typed
 // there reaches the fleet's own client as well — but the stack's client is the one he holds.
-async function readTmuxPresence() {
+async function readTmuxPresence({ keep = true } = {}) {
   if (now() - tmuxCache.at < AT_MAC_CACHE) return tmuxCache.v;
   const socks = [...new Set([...sockProjects().keys(), STACK_SOCK])];
   const mine = new Set([...terms].map(b => b.pid).filter(Boolean));
   const outs = await Promise.all(socks.map(s => tmuxOut(['-u', '-L', s, 'list-clients', '-F', '#{client_pid}\t#{client_activity}'])));
   let newest = null;
   for (const o of outs) { const n = parseClientActivity(o, mine); if (n != null) newest = Math.max(newest ?? 0, n); }
-  tmuxCache = { at: now(), v: newest == null ? null : { idle: Math.max(0, now() - newest), locked: false } };
-  return tmuxCache.v;
+  const v = newest == null ? null : { idle: Math.max(0, now() - newest), locked: false };
+  if (keep) tmuxCache = { at: now(), v };
+  return v;
 }
-async function localPresence() {
-  const [mac, tmux] = await Promise.all([readAtMac(), readTmuxPresence()]);
+async function localPresence(o) {
+  const [mac, tmux] = await Promise.all([readAtMac(o), readTmuxPresence(o)]);
   return [mac && { source: 'mac', ...mac }, tmux && { source: 'tmux', ...tmux }].filter(Boolean);
 }
 // What /api/presence answers: the freshest unlocked reading; a locked screen only when that
@@ -2434,19 +2441,22 @@ export function presenceAnswer(readings) {
   if (ok.length) return { idle: Math.min(...ok.map(r => r.idle)), locked: true };
   return { idle: null, locked: null };
 }
-async function peerPresenceReadings(v = peers()) {
+async function peerPresenceReadings(v = peers(), { keep = true } = {}) {
   return (await Promise.all(v.peers.map(async (peer) => {
     const hit = peerPresence.get(peer.key);
     if (hit && now() - hit.at < AT_MAC_CACHE) return hit.v;
     const r = await callPeer(peer, { pathq: '/api/presence', timeout: PEER_PRESENCE_TIMEOUT }, { fan: true });
     const j = r.status === 200 && r.json ? r.json : null;
     const val = j && Number.isFinite(j.idle) ? { source: 'peer', label: peer.label, idle: j.idle, locked: !!j.locked } : null;
-    peerPresence.set(peer.key, { at: now(), v: val });
+    if (keep) peerPresence.set(peer.key, { at: now(), v: val });
     return val;
   }))).filter(Boolean);
 }
-async function presenceReadings() {
-  const [local, remote] = await Promise.all([localPresence(), peerPresenceReadings()]);
+// `keep: false` reads WITHOUT filling the caches — a fresh value is still served from them.
+// The caches exist for the hold, and a reading the hold did not ask for must not stand in for
+// one it will: see sincePush.
+async function presenceReadings({ keep = true } = {}) {
+  const [local, remote] = await Promise.all([localPresence({ keep }), peerPresenceReadings(undefined, { keep })]);
   return [...local, ...remote];
 }
 // One reading in the words serve.log uses. The HID one keeps its old wording exactly —
