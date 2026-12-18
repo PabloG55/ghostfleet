@@ -39849,6 +39849,18 @@ fi
 # every group of one-character boxes taken as a code's (2: the five ordinary boxes), the refusal off
 # (4), only the current tab read (1), the fields already marked secret not asked (1), and the
 # refusal always on (1: after done).
+#
+# And where a press went when its page goes there late (lib/ghost-browser.mjs settle): a sign-in
+# form that sends itself 680 ms after the press, after the press's first 600 ms and before its answer
+# is read at about 760, with the server holding its answer a second, is navigated to the code page;
+# so is one sent at 750 ms with no hold, the shape a slow runner showed, which lands while the old
+# page is being read. The other way, a press that changes the page says changed, and one that changes
+# nothing while a frame of it starts loading late is answered while that frame still waits. Watched
+# red, one break at a time: settle() as it was (1: the 680 ms row; the 750 ms one is a race, red 2
+# times in 20 here), and a late check that also waits on a loading frame (1: the frame row, which then
+# sat out the frame's 4 s and read its new page as changed). A late check on a navigation that has
+# landed rather than one that has started turns nothing red: a call into a page whose navigation is
+# pending does not return until it lands, so signature() waits for it either way.
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
