@@ -854,6 +854,15 @@ textarea { resize: vertical; }
 
 /* ── modal, toast ────────────────────────────────────── */
 .scrim, .side-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50; display: grid; place-items: center; padding: 16px; }
+/* A SHEET OVER A SHEET OVER A SHEET DIMS WHAT IS UNDER IT ONCE, NOT ONCE PER SHEET. A sheet's
+   `over` is drawn inside its own scrim (ui.jsx Modal), so every scrim darkened everything below
+   it again: two deep left 16% of the page, which reads as dimmed, and four deep (a ghost's form,
+   its sign-ins, a sign-in, and a question or a setup over that) left 3%, which reads as a black
+   hole behind the sheet. From the third sheet on, the scrim draws nothing and the sheet just
+   under it is darkened by the same 0.4 instead: every sheet under the top one is dimmed once, and
+   the page stays as two deep leaves it. One and two deep draw exactly as before. */
+.scrim .scrim .scrim { background: none; }
+.scrim .scrim:has(> .scrim) > .modal { filter: brightness(.4); }
 /* The drawer's dark is only a phone's (ui.css, the drawer): a desk has the sidebar in the page. */
 @media (min-width: 901px) { .side-scrim { display: none; } }
 @media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
@@ -927,9 +936,38 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .update-steps li.bad .px-ico { color: var(--red); }
 .update-steps li.bad { color: var(--fg); }
 .update-said { margin: 0; min-height: calc(2 * 1.45em); line-height: 1.45; max-width: 60ch; }
+/* A passkey for this computer (passkey-setup.jsx), the update sheet's column. Every sentence the line
+ * under the words can say is laid in one cell, unseen, so the line has the room of the longest in
+ * either language and the sheet keeps its height from one state to the next. */
+.modal-body.passkey-setup { display: flex; flex-direction: column; gap: 14px; }
+.passkey-setup > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.passkey-said { display: grid; }
+.passkey-said > p { grid-area: 1 / 1; margin: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; max-width: 60ch; }
+.passkey-said .px-ico { flex: none; margin-top: .15em; }
+.passkey-room { visibility: hidden; }
+/* Nothing to say (a notice not yet answered, a passkey sheet that ends elsewhere): the live line stays
+   mounted, out of the flow, so it takes no room and no gap. */
+.passkey-said.quiet { position: absolute; }
+.passkey-now[data-state="getting"] .px-ico, .passkey-now[data-state="waiting"] .px-ico { color: var(--cyan); }
+.passkey-now[data-state="done"] .px-ico { color: var(--green); }
+.passkey-now.err .px-ico { color: var(--red); }
+/* A new passkey, told to the other devices (enrol-notice.jsx): the passkey sheet's column, its facts
+ * as label and value in two columns that line up, a long device name broken anywhere rather than
+ * pushing the sheet wide, and its two answers side by side at one width, neither of them primary. */
+.modal-body.enrol-notice { display: flex; flex-direction: column; gap: 14px; }
+.enrol-notice > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.notice-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.notice-facts > div { display: contents; }
+.notice-facts dt { color: var(--dim); }
+.notice-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.notice-name { font-weight: 600; }
+.enrol-notice footer.notice-answers > .btn { flex: 1 1 0; justify-content: center; }
+
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* ...and in Connect a phone, when the code has to come from elsewhere: as wide as the words above it. */
+.pair-body .pair-cmd, .pair-join .pair-cmd { align-self: stretch; text-align: left; margin: 0; }
 /* A SHEET (Modal `sheet`): the dialog docked to the bottom edge at a phone's width, where the
  * thumb is, full width, over the home indicator's inset. At a desk it stays the centred dialog. */
 @media (max-width: 900px) {
@@ -946,6 +984,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
    entrance is the only thing that touches its opacity. */
 @media (prefers-reduced-motion: no-preference) {
   .scrim { animation: dim-in var(--t-in) var(--ease-out) both; }
+  /* ...and three deep, where the scrim draws nothing, the sheet under it darkens as a scrim fades */
+  .scrim .scrim > .modal { transition: filter var(--t-in) var(--ease-out); }
   .viewer { animation: fade-in var(--t-in) var(--ease-out) both; }
   .modal { animation: modal-in var(--t-in) var(--ease-out) both; }
   .viewer img { animation: img-in var(--t-in) var(--ease-out) both; }
@@ -1531,6 +1571,15 @@ button.nav:hover { background: var(--panel2); }
 .set-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .set-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .set-row small { font-size: 12.5px; }
+/* ...and a row that opens a sheet (Settings → SMS codes, ghost-logins.jsx SmsSettings): the same
+   row as a button, a chevron where the switch is. Its state's two wordings share one cell, and
+   while it is read neither shows, so the row is its height before the answer comes. */
+button.set-row { width: 100%; min-height: var(--form-target); padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+button.set-row > .px-ico { flex: none; color: var(--dim); }
+button.set-row:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; border-radius: 4px; }
+.set-state { display: grid; }
+.set-state > * { grid-area: 1 / 1; min-width: 0; }
+.set-state > [aria-hidden] { visibility: hidden; }
 
 /* ══ the gate (gate.jsx): the team's sign-in and the phone's lock are one card ══════════ */
 /* Its own scroller: the shell (#app) is the screen and clips, so a card taller than a short phone

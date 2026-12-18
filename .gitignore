@@ -20,3 +20,6 @@ mods/*/tsconfig.json
 /.client-build-*/
 # The Mac screen helper, made by a check or a hand run in a worktree (GHOSTFLEET_SCREEN_APP).
 /.screen-build/
+# Screenshots a worker takes to look at its own UI (390pt, light and dark) before the lead reviews
+# them: evidence for a review, not part of the product, so never committed.
+/.shots/

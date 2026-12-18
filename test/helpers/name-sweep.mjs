@@ -735,6 +735,7 @@ const BINARY_REVIEWED = new Set([
   '3100e775e8616cd2',   // web/fonts/inter-latin-wght-normal.woff2
   '18be452724bfdc23',   // web/fonts/jetbrains-mono-latin-wght-normal.woff2
   'e6c72ea470224920',   // web/fonts/silkscreen-latin-400-normal.woff2
+  '9dffad32d8d73ef5',   // web/fixtures/browser-view.png — the stand-in portal's /form, no browser chrome, looked at
 ]);
 {
   const unreviewed = skipped.filter(f => {
@@ -793,6 +794,8 @@ const BINARY_EXPECTED = [
   'docs/ghosts/phone-393-ask-first.png', 'docs/ghosts/phone-393-skills.png',
   'docs/ghosts/phone-393-learned.png',
   'web/fixtures/shots/api-health.png', 'web/fixtures/shots/api-keys.png', 'web/fixtures/shots/api-search.png', 'web/fixtures/shots/docs-config.png', 'web/fixtures/shots/docs-install.png', 'web/fixtures/shots/flow.mp4', 'web/fixtures/shots/web-invoices.png',
+  // The live view's canned frame in fixture mode: the stand-in portal's /form, 1280×900.
+  'web/fixtures/browser-view.png',
 ].sort().join(' ');
 is('...skipping binaries by content, and naming them', BINARY_EXPECTED, skipped.sort().join(' '));
 // ...and none of them is source. A .mjs or a .sh in that list is a file nobody is sweeping.

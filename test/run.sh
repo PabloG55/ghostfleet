@@ -13160,6 +13160,11 @@ fi
 # alive, no row anywhere saying which call. The helper stops ITS OWN Chrome (by the pid
 # launch() returns) and asks it something. WATCHED GOING RED with the deadline taken out of
 # lib/browser.mjs's send(): the call never returned and the helper's own 45s bound reported it.
+# A LAUNCH WHOSE FIRST TAB NEVER OPENS: launch() threw with its Chrome still running and handed
+# its caller nothing to close it with, so the caller printed its rows, ran its finally and never
+# exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
+# GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
+# Chrome processes on its profile, and the profile still there.
 group "a browser that stops answering is a red row, not a hung job"
 if command -v node >/dev/null 2>&1; then
   BST="$(mktemp -d "$TEST_RUNS.$$.bst.XXXXXX")"
@@ -22770,7 +22775,7 @@ if sv_start verbs; then
      "$(CLAUDE_FLEET_DIR="$SV/home/.claude/fleet" TMUX= "$ROOT/bin/fleet-inbox" -s cf-demo --all 2>/dev/null | grep -c 'MOBILE' || true)"
   is "a read wrote no inbox row"             "0"   "$(grep -c 'mobile.*read ' "$INB" || true)"
   # §7: the log says what the fingerprint was FOR, not merely that one happened
-  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:spawn' || true)"
+  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:fleet_spawn api-9' || true)"
   is "the audit chain is intact"             "0"   "$(sv_cli audit --verify >/dev/null 2>&1; echo $?)"
   # tamper with it and the chain must notice — a hash chain that never fires is a filename
   cp "$SV/audit.jsonl" "$SV/audit.keep"
@@ -23911,7 +23916,9 @@ fi
 # ── the pairing QR: what it holds, who is shown it, what a scan does ──────────
 # A phone used to join by typing a code. The QR carries the address and the same one-use code
 # in the URL's fragment (pair-qr-check.mjs says what is decoded and what is synthetic). A code
-# opened from the app takes local trust or a fresh passkey assertion. `tailscale` is a stand-in:
+# opened from the app takes local trust only while no passkey is set up here (fleet-serve
+# windowGate); after that, a passkey assertion made fresh for 'phone-pair', from a device or from
+# this computer's own app alike, and one touched for anything else is a 400. `tailscale` is a stand-in:
 # Serve is serving the test's name.
 group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
 # needs: free_port answers in digits
@@ -25125,7 +25132,7 @@ if CLAUDE_FLEET_WHISPER_BIN="$JW/whisper-cli" CLAUDE_FLEET_WHISPER_MODEL="$JW/gg
   is "Jarvis heard the tapped yes"              "1"   "$(grep -c 'tapped YES' "$SV/ran" || true)"
   is "...and the tapped no"                     "1"   "$(grep -c 'tapped NO' "$SV/ran" || true)"
   is "both are audited"                         "2"   "$(grep -c '"verb":"jarvis_confirm"' "$SV/audit.jsonl" || true)"
-  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis-yes' || true)"
+  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis yes ' || true)"
   # THE GRANT IS WHAT THE GATE READS: Jarvis's retry of that exact call goes through.
   # The spec lives in a single-quoted variable: written inline inside "$(…)", the braces of
   # the object literal did not survive and node was handed `J.gate(key:'a')`.
@@ -25249,7 +25256,7 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj save.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf save.spawnForged auton)"
   is "...a real one is taken"                   "200"   "$(apf save.spawnKey auton)"
-  is "...and the approval is kept on it"        "automation nightly check" "$(aj save.spawnKey auton automation.approved.purpose)"
+  is "...and the approval is kept on it"        "save automation" "$(aj save.spawnKey auton automation.approved.purpose)"
   is "...switched off it needs none"            "200"   "$(apf save.spawnOff auton)"
   is "...and carries no approval"               "null"  "$(aj save.spawnOff auton automation.approved)"
   # §7 ON THE TAP AS WELL AS THE SAVE. A live token could otherwise run a saved stop at any moment.
@@ -25257,10 +25264,10 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj run.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf run.spawnForged auton)"
   is "...and neither reached fleet-spawn"       "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run nightly check' || true)"
+  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run automation' || true)"
   is "the approved one runs"                    "true"  "$(aj run.spawn auton ok)"
   is "...and fleet-spawn was called for it"     "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:automation nightly check' || true)"
+  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:save automation' || true)"
   is "asking for it in a sentence gives a draft" "200"  "$(apf draft auton)"
   is "...the model is told about a project not kept private" "yes" "$(grep -q -- '^- demo: ' "$AW/said" && echo yes || echo no)"
   is "...and not about the one that is"         "no"    "$(grep -q -- '^- other: ' "$AW/said" && echo yes || echo no)"
@@ -40150,7 +40157,10 @@ if command -v node >/dev/null 2>&1; then
   # about what a query reaches (names, accents, the hidden leads), what clearing gives back, that
   # nothing moves, and that Enter picks without authorizing. Watched red against staging's web/:
   # 25 of 43. The second-Enter row is green there for lack of a sheet to open, so it was watched
-  # red on a copy that left the focus on Allow: one grant, from a key pressed twice.
+  # red on a copy that left the focus on Allow: one grant, from a key pressed twice. The consent at
+  # localhost asks for this browser's passkey once one is set up (fleet-serve gateWindow,
+  # 'connect-app'), in a browser with a virtual authenticator: 9 of its 11 rows are red against the
+  # web/ before it; the 2 left are the empty install, which asks for none either way.
   CPS="$(mktemp -d "$TEST_RUNS.$$.picker.XXXXXX")"
   node "$ROOT/test/helpers/connect-picker-check.mjs" > "$CPS/rows" 2> "$CPS/err"
   is "connect picker: harness completed" "0" "$?"
@@ -40296,6 +40306,15 @@ else
 fi
 
 
+# A HANG IN THIS HELPER IS A RED ROW NAMING ITS STEP, not a silent shard: a macOS job sat 17
+# minutes here until its timeout, the helper's rows printed and its finally run, held alive by a
+# Chrome a failed launch() had left running. Every step has a deadline; past it the helper stops
+# what it started, prints its rows and one naming the step, and exits. WATCHED GOING RED: the
+# other site's page never finishing (stuck in that step, exit 1 after 94s, nothing left running);
+# the browser's launch failing after Chrome started (the committed helper and lib/browser.mjs
+# still running at a 60s cap with Chrome alive and the servers gone, which is what the job left;
+# now a row naming the launch, in 5s); and the finally waiting on a server never told to stop
+# (stuck in the stopping, after 67s).
 group "fleet-serve: local trust and chat authorize terminals and editors"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   LT="$(mktemp -d)"
@@ -40306,7 +40325,11 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "local-trust helper produces its rows" "yes" "$([ "$(grep -c "$US" "$LT/rows")" -ge 40 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
-    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+    # #NA: the Mac's server rows off a Mac, where the question does not arise. #SKIP stays for
+    # what the machine lacks, such as uid 0 for the Linux different-uid row.
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    elif [ "$name" = '#NA' ]; then na "$want" "$got"
+    else is "$name" "$want" "$got"; fi
   done < "$LT/rows"
   rm -rf "$LT"
 else
@@ -40358,6 +40381,12 @@ fi
 #   that crashed three times says so with the last lines its pane showed;
 #   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
 #   is Ghosts and Settings with every fleet address landing on Ghosts;
+#   a key under ~/.claude with no keys setting is a box, saved into that profile's store, and the
+#   same ghost's fleet-secret runs a command with it with no second ask; with keys turned off for
+#   it from the owner's terminal, a key question is refused when asked and one answered after is
+#   refused at the answer, in English and Spanish. Watched red one break at a time: no entry read
+#   as off (2), off ignored (5), the words changed (3), the refusal when asked gone (5), the
+#   answer's Spanish dropped (1);
 #   Ask me first: the hook a ghost's settings name holds a call for each switch and lets it run
 #   with that switch off, holds what it cannot read, holds a rule of the owner's only once they
 #   confirmed its exact form, and refuses what keeps it safe; Allow once runs one call, Always
@@ -40469,6 +40498,234 @@ else
   skip "Ghosts: Use the screen on a Mac" "node missing"
 fi
 
+# ── Ghosts: a browser of its own ──
+# test/helpers/ghost-browser-check.mjs: lib/ghost-browser.mjs and mcp/ghost-browser.mjs driven over
+# stdio the way a session drives them, asking a stand-in server, on a stand-in site
+# (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium. What it holds: the browser
+# is found (a system one before Playwright's, a full one before a headless shell) and named in words
+# when it is not, and nothing is installed; it runs headless over --remote-debugging-pipe and no
+# process of it listens on a TCP port; its profile is in the ghost's 0700 state folder, outside its own, told
+# no password manager, no autofill, no session restore; every call is asked first, with what is
+# really at the ref and its frame's own origin, and a held press sends nothing; a password, a
+# username and a code are typed and never seen, not in an answer, the tree, a picture, a check, stderr
+# or the profile left behind; a picture covers every secret field and takes the covers off again;
+# shown to the owner (through a stand-in launcher, so no window ever opens) it is the same profile,
+# still signed in, and the ghost's tools do nothing until it is given back; and the session's end
+# leaves no process of it and no Singleton* lock. And it is no way around the guard: every request
+# of every target (a page, a frame of another site, a worker, a tab a page opens, a redirect,
+# location=) is checked before it runs, against a stand-in fleet that counts what reached it. A
+# file: address, the fleet's port and /api/ on any port of this machine are refused, and nothing
+# reaches the stand-in, while another port of this machine still loads; a download saves nothing,
+# a file chooser closes empty, permission prompts are denied, and a PDF is still drawn. Watched
+# red, one break at a time: a debugging port
+# added (3 rows), no covers (4), covers left on (1), cookies not carried over a relaunch (2), no
+# teardown (8), a hold read as allow (4), a password's text sent to the check (2), a value in an
+# answer (4) and on stderr (3), the tree showing values (3), tools working while shown (5), the
+# page's origin for a frame's field (4), a Mac's window started without open -g (2), a filled field
+# not kept out of the saved session (2: Default/Sessions held the username and the code), the
+# socket left at the umask (1), the password manager on (4: the profile kept the password), the
+# code field unflagged (1), frames outside the live view (2), a silent server read as yes (1),
+# `since` taken as now (1), a covered button clicked anyway (1), and a closed window left as shown
+# (2). Closing the pipe ends the browser by itself, which is why no teardown turns only the
+# shown window's rows red: that one is reached over a port. Then the network rule: no Fetch on any
+# target (10), the fleet rule off (14), the ports a check answer names ignored (1), the scheme rule
+# off along with open's own check (4), targets let run before they are armed (2: a frame of
+# another site fetched the fleet, a tab a page opened was not held), no `refused` in a press's
+# did (1), downloads allowed (1), file choosers not intercepted (1), permissions not denied (1),
+# the PDF viewer's own files refused (2), the v4-in-v6 spelling of this machine missed (1), and
+# /api/ read without decoding (1). open's own check off alone turns nothing red, and that is the
+# point of it: the network layer holds both open rows by itself. The profile is searched twice,
+# once right after the sign-in: Chrome saves a tab's last few pages, and the pages the network
+# rows visit would push the filled sign-in out of Default/Sessions before the end.
+# And the value, wherever the page takes it (docs/ghosts/browser.md §4). A password is not filled
+# into a GET form (method=get, no method, a submit button or an image button outside the form with
+# formmethod=get, and a form that turns into one while the value is on its way), and is not even
+# asked of the server for one, and the owner hears of it; a field in no form is filled as before. A
+# sign-in whose next page puts the password in its address, title, text and a link has [secret] in
+# its place in click's answer, tree, tabs, wait, the did the server is told and the owner's state, in
+# each spelling (as it is, as a script and as a form encode it), and wait cannot be asked a piece of
+# it. A field the page replaces, clones or turns into a text one is [secret] in the tree and a solid
+# box in a picture, in a frame too, whichever of tree, look or a key reads it first, and stays so
+# after a key; the ordinary field beside it is not. Watched red, one break at a time: the GET test
+# off (13: the GET rows, the flip, and both profile searches, since the GET form then put the
+# password in the address and the browser's history kept it), the test before the value is fetched
+# off alone (4: the server was asked), the test in the set off alone (1: the flip), a field in no
+# form read as a GET form's (4), results not scrubbed (3), the checks not scrubbed (1), the owner's
+# state not scrubbed (1), wait matched against the page's own text (1), the tree not covering by
+# value (4), look not covering by value (4: the swap rows read it before the tree does, because a
+# field found either way is a secret field to both after), no field kept as secret once found (2),
+# and a key not reading its field first (1).
+#
+# The cover follows the value further, and the keys that would carry it are not pressed. A page
+# that writes a filled value into its own text has it covered there in a picture (a line, a line in
+# an open shadow root, a line in a frame of the same site), and the line beside them that holds
+# nothing is not. A frame whose text cannot be read gets no picture: shown in this process, with the
+# browser's answer to that read made an exception, since no page can make it fail by itself. A code
+# a page spreads over one-character boxes leaves every box [secret] in the tree with no digit, and
+# covered in a picture, whether the code went into the first box or into a field of its own; five
+# ordinary boxes on a page no code went into are as they were. While a field anywhere holds a
+# filled value, key refuses every key that copies, cuts or pastes, in fixed words, in another tab
+# too and on what is left of a value, and after done presses them again. The Control+V row is the
+# Linux run that carried a password into another field. With the refusal off, in a Linux container,
+# it went red on the words and on that field's value both: the paste landed. On a Mac those keys
+# moved nothing, so there the words alone go red. Watched red on a Mac, one break at a time:
+# the engine at the commit before this (11: every one of these rows but the controls), no text
+# covered (3, the unreadable frame's too, as nothing is read), an unreadable frame's text taken as
+# nothing to cover (1), shadow roots not walked for text (1), only the top frame's text read (2),
+# the boxes not found by tree (1) or by look (1), a box holding part of the code not counted (2),
+# every group of one-character boxes taken as a code's (2: the five ordinary boxes), the refusal off
+# (4), only the current tab read (1), the fields already marked secret not asked (1), and the
+# refusal always on (1: after done).
+#
+# And where a press went when its page goes there late (lib/ghost-browser.mjs settle): a sign-in
+# form that sends itself 680 ms after the press, after the press's first 600 ms and before its answer
+# is read at about 760, with the server holding its answer a second, is navigated to the code page;
+# so is one sent at 750 ms with no hold, the shape a slow runner showed, which lands while the old
+# page is being read. The other way, a press that changes the page says changed, and one that changes
+# nothing while a frame of it starts loading late is answered while that frame still waits. Watched
+# red, one break at a time: settle() as it was (1: the 680 ms row; the 750 ms one is a race, red 2
+# times in 20 here), and a late check that also waits on a loading frame (1: the frame row, which then
+# sat out the frame's 4 s and read its new page as changed). A late check on a navigation that has
+# landed rather than one that has started turns nothing red: a call into a page whose navigation is
+# pending does not return until it lands, so signature() waits for it either way.
+group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
+if command -v node >/dev/null 2>&1; then
+  GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-check.mjs" "$GB" > "$GB/rows" 2> "$GB/err"
+  is "browser helper exits cleanly" "0" "$?"
+  is "browser helper: no errors" "" "$(cat "$GB/err")"
+  # With no browser here the real runs are one #SKIP row, and the rest still run.
+  gbmin=100; grep -q '^#SKIP' "$GB/rows" && gbmin=25
+  is "browser helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GB/rows")" -ge "$gbmin" ] && echo yes || echo "no: $(wc -l < "$GB/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GB/rows"
+  rm -rf "$GB"
+else
+  skip "Ghosts: a browser of its own" "node missing"
+fi
+
+# ── Ghosts: a ghost's browser reaches only the internet ──
+# test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
+# connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
+# global IPv6 and a public IPv4 address of "this machine") and a stub resolver, with every connection
+# it makes recorded; this machine's real interfaces, by kind and count; and a real browser launched
+# with the engine's own arguments and preferences, whose WebRTC and WebTransport UDP is counted at
+# loopback against a control browser that has neither. Nothing binds anywhere but loopback, and this
+# machine's private LAN address for one row when it has one.
+#   Watched red, one break at a time: this machine's own addresses not consulted (5 rows), no v4
+# address read inside a v6 one (6), the shared range left out (1), its own names not consulted (3),
+# a lookup not kept between check and connect (2), a refusal judged on the first address only (4),
+# a stub port that ignores the fleet's (1), any SOCKS command connecting (1), no WebRTC preference
+# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport); and, for the
+# address forms below the v6 words, the local-use NAT64 prefix read at one length only, Teredo
+# and 198.18.0.0/15 left out (see the break table in the PR that added them).
+group "Ghosts: a ghost's browser reaches only the internet: never this computer or its network, by any name, address, port or protocol"
+if command -v node >/dev/null 2>&1; then
+  GN="$(mktemp -d "$TEST_RUNS.$$.gn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-net-check.mjs" "$GN" > "$GN/rows" 2> "$GN/err"
+  is "net helper exits cleanly" "0" "$?"
+  is "net helper: no errors" "" "$(cat "$GN/err")"
+  # With no browser here the browser's rows are one #SKIP row, and the rest still run.
+  gnmin=22; grep -q '^#SKIP' "$GN/rows" && gnmin=18
+  is "net helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GN/rows")" -ge "$gnmin" ] && echo yes || echo "no: $(wc -l < "$GN/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GN/rows"
+  rm -rf "$GN"
+  # The suite's way through is the suite's: outside test/ the stub ports' name is in the one file that
+  # reads it (lib/ghost-net.mjs STUB_ENV), and nothing else names, sets or writes it.
+  is "only the suite names a ghost's browser's stub ports: outside test/, lib/ghost-net.mjs alone" "lib/ghost-net.mjs" \
+     "$(git -C "$ROOT" grep -l 'GHOSTFLEET_BROWSER_STUB_PORTS' -- . ':!test' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+else
+  skip "Ghosts: a ghost's browser reaches only the internet" "node missing"
+fi
+
+# ── Ghosts: the live view of a ghost's browser ──
+# test/helpers/ghost-view-check.mjs: lib/ghost-view.mjs and its routes in bin/fleet-serve.mjs, on a
+# throwaway fleet-serve with a phone enrolled by a synthetic passkey, the ghost's real browser tool
+# on the stand-in site, and a stand-in check that counts what it is asked; then the sheet
+# (web/ui/browser-view.jsx) in a browser of its own, once the ghost's has closed.
+# What it holds: frames only while the browser is shown as the view; the owner's click and text
+# reach the page with nothing asked of the check; the terminal's gates, and the owner's alone; a
+# slow reader is dropped frames, and what waits for it stays small; a second view of one ghost takes
+# its one stream and the first is told; no frame or typed word in the log or the audit; and the
+# sheet shows the browser only from a press, maps a tap, a drag and the keys, says so when it was
+# taken and comes back only from Open here, moves nothing between its states, and keeps nothing
+# typed once closed.
+# Each row was watched go red on its own break:
+#   - the server:
+#       - the not-view check out of the open (a ticket while headless);
+#       - the bounds out of the input check (a press off the page let through);
+#       - Origin checked only when present (a socket without one opened);
+#       - a view's ticket left unspent (opened twice);
+#       - the `by` refusal out (a ghost's caller got a ticket);
+#       - an app's bearer read as a session (it got one);
+#       - the slug not checked against the roster (409 for a ghost that is not there);
+#       - frames sent as text (the binary row);
+#       - text refused at the bridge (/form got an empty note);
+#       - an ack that lets nothing more go (the reader that keeps up);
+#       - a pump that never drops (the never-answering and the stalled reader, the second with no
+#         bound on its queue);
+#       - the bridge logging its inputs (the canary row);
+#       - no closed audit row;
+#       - the take left out (the older of two views kept its last picture and said live);
+#       - the engine starting a cast that is already running (refused by Chrome, which left neither
+#         view with a frame);
+#       - a start Chrome refused left marked as running, and a reset that kept the cast (each told
+#         the next view yes and gave it nothing).
+#   - the sheet:
+#       - a mount that may show;
+#       - a reconnect that may show;
+#       - Hide offered when nothing is shown;
+#       - the foot drawn only once live;
+#       - the desk's width cap left on the phone (the sheet 32 short of the right edge);
+#       - the [hidden] rule gone (the empty picture drawn);
+#       - x left unscaled (640 read as 159);
+#       - a slop no drag passes (a press);
+#       - Enter out of the key map;
+#       - a draft kept in sessionStorage;
+#       - the canned frame's path wrong;
+#       - a Spanish word removed (Open here's);
+#       - the taken word unread, the line then dropping with no code (it came back on its own);
+#       - a 4010 read as a dropped line (the same);
+#       - an Open here that shows the browser.
+# A draft written in flush() did NOT turn the storage row red: insertText arrives through
+# beforeinput, which goes to type() and never reaches flush. The break that counts is in type(),
+# which every typed path goes through.
+# Rows no break was run for, because each is the control of others:
+#   - the socket with no ticket (the terminal's own gate, which the reused ticket also holds);
+#   - "asked nothing for the owner's submit", whose control is the ghost's own press being asked
+#     and held;
+#   - the two pressed paths, which are the press-less rows' controls;
+#   - the tool ending cleanly.
+group "Ghosts: the live view shows the owner the ghost's browser and takes only the owner's input"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-view-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "live view helper exits cleanly" "0" "$?"
+  is "live view helper: no errors" "" "$(cat "$GV/err")"
+  # With no browser here the real runs are #SKIP rows, and the words and engine rows still run.
+  # It gives 38 with one; a floor near that is what notices the helper stopping partway.
+  gvmin=35; grep -q '^#SKIP' "$GV/rows" && gvmin=1
+  is "live view helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge "$gvmin" ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: the live view" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
@@ -40493,6 +40750,247 @@ else
   skip "Ghosts memory" "node missing"
 fi
 
+# ── Ghosts: the browser's guard ──
+# test/helpers/ghost-browser-guard-check.mjs guard: lib/ghost-guard.mjs browserDecide, and the
+# server's browser-check (lib/ghosts.mjs browserCheck) on a throwaway fleet-serve with two ghosts
+# as files and stand-ins for every session command. What it holds: a press is read per kind and per
+# site, both ways (a POST form's submit, Send, Pay, Delete and Issue, each with its switch on and
+# off, in English and Spanish); a control with no name is held while any switch is on; a new site
+# (opening one, a link or a GET form to one, another port of this machine) is held as host, and the
+# same site is not; a submit held, Always for that site lets it through there and nowhere else; a
+# sign-in's submit is let through only after the server gave that sign-in's password, and only to
+# its own site; a password into another site is refused, not held, with every switch off; file:,
+# chrome:// and this server's /api/ are refused whatever the switches say, address for address as
+# the engine refuses them, and every port the server listens on (read from the process) is in every
+# answer; .browser and the switch's file are refused to Read, Grep, Glob and Bash however spelled,
+# and fleet-ghost browser to a ghost; the audit says what was typed, except into a secret field,
+# and where a press went without its query; sms-mac on needs a passkey and off does not. And the
+# fill, in ONE headless browser against the stub portal's /steal page, which moves the focus to a
+# frame of another site the moment its password field is selected or gets a key: the value is set
+# in the field itself, so the frame hears no key and no secret, and the form's submit says it
+# carries a sign-in just filled while the page's other form does not. And what a press SENDS
+# (docs/ghosts/browser.md §3), through the real engine against the stub's /press, asking this
+# server as the tool does: a type=button that POSTs by fetch, an onsubmit that sends by fetch and
+# stays, Enter in the one field of a form with no button, a beacon, a POST to another site, a
+# worker's POST, and a type=button that submits a POST form by script are each held, and the stub
+# counts that none arrived; the held page load leaves the page as it was, and the owner's Once lets
+# the same press go again; a Next link and a GET search pass; a sign-in's password and code submits
+# pass at the first press, and so does a press the owner's Once let through; Enter in a field is
+# judged by its form's button ("Pay now" is money); with the data switch off the press passes; an
+# owner's host rule reads what a press sent. Watched red, one break at a
+# time: reads held (1 row), the switches swapped between kinds (3), no submit kind for a POST form
+# (8: every row that presses one), no host kind for a new site (3), a nameless control read as
+# named (2), every press read as nameless (11), Enter in a form's field not its submit (1), a form
+# to its own site read as a new site (5), a password let into another site (3), a password into a
+# field that is not one (1), the address refusals off along with open's own scheme check (3),
+# every port of this machine refused as the fleet's (3: and the guard no longer agrees with the
+# engine), the path rule for .browser renamed (1: Read, Grep and Glob), the word rule off (the same
+# 1), both (2: Bash too, which either rule holds alone in every spelling here), a refusal that
+# reached the ghost's whole folder (2), the switch's file left unprotected (1), fleet-ghost browser
+# let through (1), no ports in the answer (2), the hold's id dropped (4), an Always for any site (1),
+# an Always kept for the wrong site (2), no Always for one nameless press (1), a sign-in's submit
+# let through with no password given (1), or to a form posting to another site (1), the server not
+# noting the password it gave (2), the typed text left out of its row (1), a password field's text
+# written in its row (1), a press's query kept (1), the check answered with Use a browser off (1),
+# sms-mac on with no passkey (1) and off needing one (1), the fill before this one, which focused
+# the field and sent keys (2: it said "filled", the sign-in's field stayed empty and the other
+# site's frame got the password), no sign-in claim on the submit (1), and a sign-in that cannot be
+# saved (3: the row that saves one, and the two that need it). And the audit words a fill the
+# engine refused for a GET form (lib/ghost-browser.mjs unfilled): without its words (1).
+# A password's grant is the form it went into (browserDecide, the server's noteFilled and
+# spendPassword, the engine's signinForm): its server rows record the form key and facts a browser
+# answers a fill with, and the real engine fills through the real browser-fill, which sets each
+# value through that browser's control socket, on the stub's /settings, /two, /newpw and /pair.
+# Watched red, one break at a time through GB_GUARD_SOURCE: the press's form not matched to the
+# fill's (1: another form on the site let through; on a real page the engine's own claim still
+# holds it), the first submit not spending it (2: a second submit let through, and the stub got
+# two), two password fields read as a sign-in (2), a new-password field read as one (2), the
+# new-password mark read after the fill turned the field's autocomplete off (1), a typed-into
+# password field ignored (1), an hour for five minutes (3), a spent password step taken as gone
+# (4: the code after it held, and the real sign-in stops at its code), and a press that says
+# nothing of its form (6: every engine row, the real sign-in included, since no press is one).
+# For what a press sends (docs/ghosts/browser.md §3, the stub's /press), each break against the
+# final tree: all of it at the branch point (12), the press's writes never asked (8), a write not
+# read as a submit (9), a Once or a sign-in's grant asked again (5: the real sign-in stops at its
+# password's submit, in the grant's own row above and in both of the seam's below; the other form's
+# row on /pair; and the press after a Once), no `by: once` from the server (1), the engine not
+# reading Enter's button (1) or the guard not judging it (2), a host rule not reading `sent` (1), a
+# held page load failed rather than answered 204 (2: an error page took
+# its place, and the Once had no form to press), and `sent` in the press's fingerprint (1). The seam
+# with the sign-in's grant, on the real sign-in: its two submits go as sign-ins with their page
+# loads unasked and the stub gets one POST of each; a type=button inside the code's form that POSTs
+# by fetch, between them, claims nothing and is held at its write, and the code still goes once;
+# and right after, the password filled into /settings, /two and /newpw is held at each press, with
+# no POST. Watched red with a press's writes passed whenever a fill is held for its site, whatever
+# the press's own answer (1: that type=button's write left). The code is filled with 12 s of its
+# 30 left, since the stub takes only the current one and the press between takes a second or two.
+#   Ruling 2. (i) A form the ghost typed into, any field of it, is no sign-in: on the server, at the
+# press and at the fill; on the engine, an email change beside the current password, and the real
+# login with its username typed, each held saying it typed. (ii) A sign-in's first submit asks which
+# page is its login, Once or No (Always a 409); Once keeps the form's action path, or a script's
+# write path; the next goes unheld, another path is held, Forget asks again. Watched red one break at
+# a time: the page not reading typedAny (2) or the server not keeping it from the fill (1), the guard
+# not reading it (4) or not saying `typed` (3), any learned page granting (5), no first-sign-in hold
+# (32), login out of ONCE_ONLY (10), a Once kept behind the learned page (4), learnLogin keeping
+# nothing (18), the check not given the learned pages (14), the held act losing its page (17), a
+# click that submits nothing claiming nothing (2: the script's sign-in) or claiming the code too (2:
+# the seam's type=button inside the code's form, and the code after it).
+# 97 rows with no browser here (the engine's are one skip), 126 with.
+group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
+if command -v node >/dev/null 2>&1; then
+  GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
+  is "browser guard helper exits cleanly" "0" "$?"
+  is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 97 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBG/rows"
+  rm -rf "$GBG"
+else
+  skip "Ghosts: the browser's guard" "node missing"
+fi
+
+# ── Ghosts: Use a browser, and who shows it ──
+# test/helpers/ghost-browser-guard-check.mjs switch: the same throwaway machine, with a stand-in for
+# the browser's control socket that counts every show and hide it is asked. What it holds: off, a
+# ghost's .mcp.json and enabledMcpjsonServers have no ghost-browser and the check refuses; a ghost
+# cannot turn it on (its own, another's, through fleet-ghost), and the owner's phone needs a passkey
+# to; on, ghost-browser is wired for that ghost alone and CLAUDE.md tells it of the browser; off
+# again takes all of that out and leaves its signed-in profile alone. Only the owner shows the
+# browser: a ghost cannot, a plain ask's choice of the same words does not, Not now does not, and an
+# ask that is not there does not; the owner's own press does, and so does Show the browser in the
+# ghost's own `fleet-ghost ask --browser`, a window where there is a display and the live view where
+# there is none (a window there is a 409 that says to show the view). Each takeover and give-back
+# is an audit row with the time. Watched red, one break at a time: the check answered with the
+# switch off (2), the owner's check dropped from the switch (2), on with no passkey (1), ghost-browser
+# never wired (1) and always wired (1), CLAUDE.md not told (1), no browser_display in the roster (2),
+# off deleting the signed-in profile (1), fleet-ghost browser gone (13: every row after it runs with
+# the switch off), one ghost's switch read as every ghost's (2), a ghost that shows its browser (6),
+# a plain ask's "Show the browser" that shows it (5), an ask that forgets it is a browser ask (7),
+# Not now that shows it (4), Show the browser that shows nothing (5), the ghost not told (1), the
+# roster's mode not read from the browser (1), the owner's press refused without an ask (5), no time
+# in the audit (1), ask --browser with the switch off (1), the not-running words (1), a dead socket
+# read as headless (2), a window with no display (2), an ask's show always a window (1),
+# WAYLAND_DISPLAY ignored (1), and the switch crossing a pairing (1).
+#   Its control socket is taken at every launch: a listener planted at the path with a token of its
+# own, then a launch, and fleet-serve reaches the engine, the listener gets no byte and its token is
+# refused; a newer launch beside an older one, and fleet-serve reaches the newer, a fill the older
+# asked for is refused and set nowhere, and the older one's end leaves the newer's socket and token.
+# Red with the old rule back, a live socket left to whoever answers (4); with the end removing
+# whatever is at the path (1); and bound at the path itself, unlinked first, with no rename (1).
+group "Ghosts: Use a browser is the owner's switch, and only the owner shows the browser"
+if command -v node >/dev/null 2>&1; then
+  GBS="$(mktemp -d "$TEST_RUNS.$$.gbs.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBS" switch > "$GBS/rows" 2> "$GBS/err"
+  is "browser switch helper exits cleanly" "0" "$?"
+  is "browser switch helper: no errors" "" "$(cat "$GBS/err")"
+  is "browser switch helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBS/rows")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$GBS/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GBS/rows"
+  rm -rf "$GBS"
+else
+  skip "Ghosts: Use a browser" "node missing"
+fi
+
+# ── Ghosts: case, links, the store's key and a browser's debugging port ──
+# test/helpers/ghost-guard-case-check.mjs: lib/ghost-guard.mjs on a throwaway HOME and ghosts home,
+# with a browsers' state root holding a cookie file and a token, and the secret store's key as a
+# file in a profile's fleet folder; asked of decide() and of the real hook. What it holds, both ways:
+# a Mac's disk folds case (and ſ, the Kelvin sign, ß, ligatures) and a Linux runner's does not, and
+# the guard measures the volume rather than the platform; where it folds, every case variant of the
+# guard's settings files, the browsers' state and the fleet commands is judged exactly as its
+# lowercase twin, through decide() off and on and the hook, and so is each of #360's review cases
+# (test/fixtures/ghost-guard-review-cases.json); the ghost's own files stay its own in any case,
+# and where the volume does not fold another case is another file. GF_GUARD_ALSO_FOLD=1 folds on
+# any volume, and no value of it turns folding off. A link to what the guard protects is refused in
+# every form, and one to the ghost's own file is not; a walk that follows links is held once with no
+# Always, in the ghost's own folder too, and plain grep -r, rg, find and cp -R stay free. security
+# naming the store's service is refused in any spelling, on and off, and another service is judged
+# as before; so is the key file, by path and by name. A loopback port with /json, /devtools or a
+# websocket, and DevToolsActivePort, are held once with no Always, on and off. The measure writes
+# nothing into a folder that has a name with a case: the hook is a new process per tool call. Watched
+# red, one break at a time: folding off (9), the volume measured as not folding (3), that and the
+# switch ignored, which is the ubuntu leg without it (10), a probe file on every measure (1), no link
+# rule (3), following walks free in the ghost's own folder (3), security not read (2), the store's
+# name not refused by word (2), no key files (3), no debugging-port hold (3), that hold not once-only
+# (3), a Mac's cp -r read as GNU's (1); and the tree before any of it, 23 of 37.
+group "Ghosts: the guard reads names in any case the volume folds, refuses links to what it protects and the store's key, and holds a browser's debugging port once"
+if command -v node >/dev/null 2>&1; then
+  GGC="$(mktemp -d "$TEST_RUNS.$$.ggc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-guard-case-check.mjs" > "$GGC/rows" 2> "$GGC/err"
+  is "guard case helper exits cleanly" "0" "$?"
+  is "guard case helper: no errors" "" "$(cat "$GGC/err")"
+  is "guard case helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GGC/rows")" -ge 36 ] && echo yes || echo "no: $(wc -l < "$GGC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GGC/rows"
+  rm -rf "$GGC"
+else
+  skip "Ghosts: case, links, the store's key and a debugging port" "node missing"
+fi
+
+# ── Ghosts: the leak test ──
+# test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
+# HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned
+# and driven over stdio as a session drives it, with ONE headless browser; three stub portals, one
+# for each way a code comes (an authenticator, the IMAP stub's mailbox, the fleet's SMS door); and a
+# push service stand-in that decrypts what it is sent. A password, a TOTP seed, an emailed code, a
+# texted code and the mailbox's password are made at run time (24+ random characters, never in the
+# source) and planted where the owner puts them. The tool asks fleet-serve to fill each value, and
+# fleet-serve sets it through the browser's control socket, whose path is the run's HOME plus 63
+# bytes: so that HOME is the short folder's own. Every tool is driven: three sign-ins reach the
+# stub's signed-in page and read it, a submit that is not a sign-in's is held with its id, and with
+# Use a browser off the same press is refused. Then each value is searched for as its bytes, its
+# first 16 characters, UTF-16, base64 and base64url at each alignment, URL- and form-encoded and hex
+# (the seed as its key bytes too) in every MCP result, the tool's stderr, the serve log, the audit,
+# the push and Telegram outboxes, .ghost.json, the ghost's folder, the browser's profile (by
+# PROFILE_DIR), the run's own run.txt and pictures, and the whole run folder; a control row first
+# proves the search finds each value in each of those forms. A row names the sink and the form on a
+# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: browser-fill's audit
+# row writing the value it set (2: the audit and the run folder), autocomplete=off left out of the
+# fill (3: the profile, the ghost's folder and the run folder; the emailed and texted codes land in
+# Default/Sessions as UTF-16 only, so a search for the raw bytes passes), the email reader logging
+# the message it fetched (2: the serve log and the run folder), fleet-serve logging the line it
+# sends the browser's socket (2: the same), and the tool writing the fill it was sent to its stderr
+# (1). An answer of browser-fill that carries the value is the sign-ins group's row: the tool keeps
+# only `ok` and the words of an answer, so no sink here would see it.
+# Between the sign-ins and the held submit, presses on the stub's /press that send by script
+# (docs/ghosts/browser.md §3): held, a Next link and a GET search pass, each sign-in's submits passed
+# at the first press with each stub getting one POST of each, and with the data switch off the
+# press passes. The first sign-in's code page has a type=button inside the code's form that POSTs
+# by fetch, pressed once the code is in: held at its write, and Enter still signs in. After the
+# sign-ins, the password filled into /settings, /two and /newpw: each press held, no POST. Watched
+# red: all of it at the branch point (4), the press's writes never asked (4), a sign-in's grant
+# asked again (5: the three sign-ins, the type=button's row, which never reached its code page,
+# and the row that says their first press passed), and a press's writes passed whenever a fill is
+# held for its site (4: the type=button and the three /press rows, after the fills into /settings).
+# A held page load failed rather than answered 204 is not caught here (0) but in the guard's group.
+group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
+if command -v node >/dev/null 2>&1; then
+  GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-leak.mjs" "$GBL" > "$GBL/rows" 2> "$GBL/err"
+  is "leak test helper exits cleanly" "0" "$?"
+  is "leak test helper: no errors" "" "$(cat "$GBL/err")"
+  # 36 rows with a browser; with none, the rows before the browser and its skip.
+  GBL_WANT=38
+  if grep -q '^#SKIP' "$GBL/rows"; then GBL_WANT=3; fi
+  is "leak test helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBL/rows")" -ge "$GBL_WANT" ] && echo yes || echo "no: $(wc -l < "$GBL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBL/rows"
+  rm -rf "$GBL"
+else
+  skip "Ghosts: the leak test" "node missing"
+fi
+
 # ── Ghosts: one that dies comes back ──
 # lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
 # and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
@@ -40500,11 +40998,14 @@ fi
 # owner stopped stays stopped; three crashes in ten minutes leave it stopped with the last lines its
 # pane showed, and the owner is told once; with memory full it waits and says so once instead of
 # looping, and a Start is refused; after the machine restarts, every ghost that was running comes
-# back and the stopped one does not.
+# back and the stopped one does not. Use this computer on restarts nothing; off restarts it on the
+# same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
+# loaded) is a new process whose socket was bound after the switch went off. Red with the off's
+# restart removed from setComputer (4).
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"
-  node "$ROOT/test/helpers/ghost-keeper-check.mjs" > "$GKP/rows" 2> "$GKP/err"
+  node "$ROOT/test/helpers/ghost-keeper-check.mjs" "$GKP" > "$GKP/rows" 2> "$GKP/err"
   is "keeper helper exits cleanly" "0" "$?"
   is "keeper helper: no errors" "" "$(cat "$GKP/err")"
   is "keeper helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GKP/rows")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$GKP/rows") rows")"
@@ -40546,6 +41047,64 @@ fi
 #   the vm going offline as one row under its heading with nothing above it moving.
 # Watched red against origin/feat/agents-mode's runtime, which refused every ghost route from a
 # pair, and against copies broken one row at a time (listed in the PR).
+group "Sign-in codes by email: an IMAP stub's newest code from the right sender, read only"
+# lib/otp-imap.mjs against test/helpers/imap-stub.mjs: a TLS IMAP server on 127.0.0.1 that writes
+# down every command it is sent and answers a write as if it had done it, so a reader that writes
+# is caught by what it SENT, not by what changed. The rows: the newest code from the sign-in's
+# sender after the moment it asked, never an older one or another sender's; EXAMINE and never
+# SELECT, no STORE, COPY, MOVE, EXPUNGE or DELETE, every body as BODY.PEEK[]; a password with a
+# quote, a backslash and non-ASCII goes as a literal; quoted-printable latin-1, base64 HTML and an
+# encoded From all read; a code that arrives during the wait is found by the next round; a wait
+# that runs out and a refused password say so in plain words with no code in them; and a
+# certificate from a CA nobody added, or for another name, is refused before a single command
+# goes out (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off).
+if command -v node >/dev/null 2>&1; then
+  GIM="$(mktemp -d "$TEST_RUNS.$$.otpimap.XXXXXX")"
+  node "$ROOT/test/helpers/otp-imap-check.mjs" > "$GIM/rows" 2> "$GIM/err"
+  is "email-code helper exits cleanly" "0" "$?"
+  is "...without complaining"            ""  "$(head -2 "$GIM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 17 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GIM/rows")" -ge 17 ] && echo yes || echo "no: $(grep -c "$US" "$GIM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIM/rows"
+  rm -rf "$GIM"
+else
+  skip "Sign-in codes by email" "node missing"
+fi
+
+group "Sign-in codes by SMS: the token is the door, a code lives ten minutes, and it crosses the pairing to the machine that asked"
+# lib/otp-sms.mjs, the /api/sms door and the signed /api/sign-in-codes/take, on two real
+# fleet-serves paired with each other (laptop and vm). The phone posts to the laptop; a ghost on
+# the vm is signing in. The rows: no token, a wrong one, an app's, a cut one and a revoked one
+# are each a bare 401; a text lives ten minutes (an injected clock, nobody waits), in memory, cut
+# at 2 KB; the vm's fill takes the laptop's code across the pairing and the take removes it, so
+# it is used once, while another sender's stays; only a paired machine may take one, not the
+# desk and not a phone; a door is made, listed and revoked on its own machine, and from the
+# paired machine's Connected apps; and no text, sender, code or token lands in either machine's
+# log, audit or home. The Mac's Messages is read off a chat.db made here with sqlite3 (a code
+# kept only in attributedBody, older and outgoing messages left), and a database it cannot open
+# says Full Disk Access; those rows are #NA off a Mac. The owner's own chat.db is never opened:
+# every reader is pointed at a throwaway path first.
+if command -v node >/dev/null 2>&1; then
+  # Each machine's home goes in $GSM, whose name is short: b's ghost's browser is stood in for by a
+  # control socket under its home, and a Mac holds a socket path of 103 bytes.
+  GSM="$(mktemp -d "$TEST_RUNS.$$.sms.XXXXXX")"
+  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" "$GSM" > "$GSM/rows" 2> "$GSM/err"
+  is "SMS-code helper exits cleanly" "0" "$?"
+  is "...without complaining"          ""  "$(head -2 "$GSM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 31 rows on a Mac and off one (four of them #NA there) when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GSM/rows")" -ge 31 ] && echo yes || echo "no: $(grep -c "$US" "$GSM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GSM/rows"
+  rm -rf "$GSM"
+else
+  skip "Sign-in codes by SMS" "node missing"
+fi
+
 group "Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home"
 if command -v node >/dev/null 2>&1; then
   GPK="$(mktemp -d "$TEST_RUNS.$$.gpair.XXXXXX")"
@@ -40626,6 +41185,73 @@ for gm_mode in host gnu; do
 done
 rm -rf "$GM"
 
+# USE A BROWSER AND SIGN-INS, as the owner sets them (web/ui/ghost-logins.jsx, docs/ghosts/browser.md
+# §8–9): the demo backend in a headless Chrome at a phone's width, every verb answered by the
+# fixture (web/api.js `logins`), so nothing reaches a ghost, a password manager or a phone. Every
+# sheet is a sheet over the one it came from and the switch moves no row; en and es carry the same
+# keys and every word the sheets use is in both; a password and an authenticator key typed into a
+# sign-in are read by Save alone, after which the boxes are empty and neither value is in storage,
+# the fixture's call log, a toast or the page; a key for the iPhone is in its sheet once and nowhere
+# after; the ghost's ask for its browser is two answers in the owner's language and no box; a sheet
+# over a sheet over a sheet leaves the page as dimmed as two do, not darker with each; and every hint
+# in a sign-in sheet fits its box at a phone's width, in both languages.
+#   Watched red, one break at a time, each on a client the preamble rebuilt: the boxes' clear after
+# a save, and a replaced box's return to Saved (both on a sign-in saved twice from one sheet, the
+# case no remount covers); the key for the iPhone put in its toast; the switch turning on at once
+# instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
+# reason appended under the field instead of said in its line; the values written into the
+# fixture's call log; the off words stacked under the window row instead of in its place; one es
+# key deleted; every scrim drawing its own dark again (the page 3% at four deep, which reads as
+# black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
+# the row that guards it red. The hold card for a press says what the press does past its words: with
+# the button Enter presses and the other site a write was going to left out, both languages' rows.
+#   A sign-in's first submit (ruling 2 (ii)): its card asks whether this is the login page, names
+# the page and the button (and where a script's sends) and offers Allow once and No, at 390 and 360
+# in both languages; the sheet shows the page learned as one line under the site with Forget, and
+# Forget takes it away and says so. Watched red: the card's usual question (4), login out of its
+# ONCE_ONLY (4), its line naming no page (4), the sheet showing no line (5), and Forget not handing
+# the list the record, which then showed the forgotten page when opened again (1).
+#   Codes by text are set up in Settings → SMS codes, not over a sign-in: the panel right after the
+# keys in full and Simple mode, its setup the one sheet and its key over it at two; under a texted
+# code's sender one line, the link with no key and the Mac off and the set-up words with a key or the
+# Mac's switch alone, both wordings in one cell; its tap saving through Save, staying on a bad sender
+# and saving once when right, with nothing past three sheets on the way; the address holding the two
+# ids and nothing typed; and the way back opening the form, Sign-ins and the sign-in together, after a
+# reload and from a bare address too, while a setup Settings opened closes onto Settings. Watched red:
+# the panel left out of Simple mode (2), the line always set up (1), a key not counted (3), the Mac's
+# switch not counted (1), the two wordings stacked (1), the setup opened over the sign-in again (5),
+# the tap going on after a field error (3) or skipping the save (3), the way back opening the form
+# alone (6, two of them the rows below of what the form had held), a setup Settings opened closing
+# onto the ghosts (2, and the helper stopped), the typed sender kept in session storage (1), the
+# sender added to the address (2), the ghosts route dropping the sign-in (5), a sign-in that is not
+# there still opening the form (1), a sign-in id matched by its start (1), and the Settings row on
+# the line's long sentences, two lines at 360 in es (3).
+#   What the ghost's form had not saved goes with the line in the page's memory only, keyed to its
+# ghost: back once on the return, still unsaved; gone from the form opened by hand and from the way
+# back taken again; never another ghost's; and in no storage, address or history entry. Off a Mac the
+# setup has no part for Messages. Watched red: the line holding nothing (2), what is held not dropped
+# once taken (1), held for whichever ghost comes back first (1), held in session storage too (1), and
+# the Mac's part drawn off a Mac (1).
+group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
+GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
+node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLS_D/err"; then
+  skip "Use a browser and Sign-ins" "no chrome to render it in"
+else
+  is "browser and sign-in helper ran headlessly" "0" "$rc"
+  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$GLS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$GLS_D/rows"
+fi
+rm -rf "${GLS_D:?}"
+# The chat line after a restart names its reason in words (web/ui/ghosts.jsx, t(`ghosts.reload.<why>`)),
+# and a reason with no words shows the key. test/helpers/reload-words-check.mjs reads the reasons
+# from lib/ghosts.mjs RELOAD_WHY itself. Watched red with Use a browser's and Use this computer's
+# missing, in both languages.
+IFS=$'\x1f' read -r label want got < <(node "$ROOT/test/helpers/reload-words-check.mjs" 2>/dev/null)
+is "${label:-the reload words helper printed its row}" "${want:-[]}" "${got:-no row}"
+
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"
 node "$ROOT/test/helpers/secrets.mjs" > "$SC/rows" 2> "$SC/err"
@@ -40634,6 +41260,153 @@ while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$SC/rows"
 rm -rf "$SC"
+
+group "fleet-secret keys: every profile keeps keys unless its owner turned them off, from their own terminal"
+# lib/secrets.mjs (KEYS, PER PROFILE) and bin/fleet-secret.mjs `keys`, on throwaway HOMEs only, the
+# lib in the helper's own process with HOME pointed at one and the CLI handed it. A HOME with only
+# ~/.claude and no setting keeps keys; `keys off` writes { on: false } for the canonical path and
+# says so by the path, and usableDir and a session's own request refuse in exactly the words a
+# person reads (English and Spanish); `keys on` opens it again and prints the threat model;
+# `work-profile` is the same verb. The profile is --profile, else CLAUDE_CONFIG_DIR, else the ghosts'
+# (~/.claude-personal when it exists, else ~/.claude); a link is the same entry, and so is an off
+# written before its folder became a link; an older { on: true } reads as on. A ghost's session is
+# refused by the verb, and by the guard in every spelling with Use this computer off and on, and
+# cannot write the setting. The rows where a ghost meets it (a key asked and answered, a sign-in
+# saved and filled) are ghosts-check's and the sign-ins helper's.
+#   Watched red one break at a time: no entry read as off (4), on:false ignored (11), any entry
+# read as off (3), the entry's path not canonical (1), the stored path not canonical on read (1),
+# the words (7) and the Spanish (1) changed, --profile and CLAUDE_CONFIG_DIR swapped (3), the
+# work-profile spelling gone (3), the verb's own refusal of a ghost gone (1), no threat model on
+# `on` (2), the keys-off refusal hidden behind "request failed" (1), the guard's `keys` (1) or
+# `work-profile` (1) dropped, and the settings folder out of protectedRoots (1).
+SK="$(mktemp -d "$TEST_RUNS.$$.keys.XXXXXX")"
+node "$ROOT/test/helpers/secret-keys-check.mjs" > "$SK/rows" 2> "$SK/err"
+is "keys helper emits every row" "22" "$(wc -l < "$SK/rows" | tr -d ' ')"
+is "keys helper ran with no errors" "" "$(cat "$SK/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$SK/rows"
+rm -rf "$SK"
+
+group "Ghosts: sign-ins keep their secrets in the owner's sources and only the owner's commands run"
+# lib/ghost-signins.mjs, lib/secret-sources/ and keys turned off and on for the ghosts' profile, against a real
+# fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env. A
+# value goes into the ghost's browser and nowhere else: the server sets it through a stand-in for
+# the browser's control socket (test/helpers/stub-control.mjs), which keeps what it got, and every
+# verb's answer is searched for every value. With Use this computer on, a password or a code is
+# refused in its words before any source is read and again just before the set, and a username still
+# fills; off, the browser whose socket was bound while it was on still gets none (read by birthtime
+# where there is one, and the row says which), and a fresh one fills. Red with the first check gone
+# (4), the second gone (1), the off moment ignored (2), ctime read in place of birthtime (1), and
+# refused for good once off (7). The socket sits under the home the helper is given
+# here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
+#   A sign-in's login page (ruling 2 (ii)) is four rows of it: an edit keeps it on the same site and
+# never sets it, a new site forgets it; Forget is the owner's; one that is not a bare path makes the
+# record none; and the sign-ins file that holds it refuses a ghost's sed, script and Edit. Watched
+# red one break at a time: the save taking `login` from its body (1), the save keeping it across a
+# new site (1), signin-forget open to a ghost (1), signinOf taking a login with a query (1).
+#   Keys, per profile: ~/.claude keeps them with no setting, and turned off a sign-in's save and a
+# fill are refused (409) in the words a person reads, the save in Spanish too. Watched red one
+# break at a time: no entry read as off (1), on:false ignored (7), the words (4) and the Spanish
+# (1) changed, the verb's refusal of a ghost gone (1), no threat model on `on` (1), the guard's
+# `keys` (1) or `work-profile` (1) dropped, the save's refusal (1) and the fill's (1) put in other
+# words, and the sign-ins route dropping text_es (1).
+GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
+node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
+is "sign-ins helper emits every row" "84" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GSI/rows"
+rm -rf "$GSI"
+
+group "Ghosts: the owner's switches take a passkey touched now, never local trust"
+# lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
+# throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
+# Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+# Each on's audit row names the passkey that let it, never local; red with the stamp dropped in
+# lib/ghosts.mjs (1) or in fleet-serve (1).
+GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
+node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
+is "switch-trust helper emits every row" "17" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GST/rows"
+rm -rf "$GST"
+
+group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
+# bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a
+# real fleet-serve on a throwaway HOME with local trust on and nobody enrolled. The gate over HTTP:
+# this computer's own app on local trust opens the window, for a desk client of its own; a paired
+# machine is refused; with local trust off a session token alone, or a passkey made for something
+# else, is 428; registration with no window or a wrong code enrols nobody. Then in headless Chrome
+# with a virtual authenticator: Use this computer's refusal opens the sheet, a closed prompt and a
+# refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
+# on, and the devices list shows the desk; a browser that has one never sees the sheet. Once a
+# passkey is set up, a browser with none of its own is told where the switch, a phone and a relay
+# are set up instead (fleet-serve windowGate), with no link to another way in under it, since each
+# takes the same passkey, and so is a key for texts (gateWindow, 'sms-token'), in its own words,
+# with no blank room above Close, while a browser with its own passkey makes the key with it; a new
+# passkey is put to this computer as a notice it answers with its own passkey, "That was me" or
+# "Remove it" (enrolNotice, web/ui/enrol-notice.jsx), with no blank room between its facts and its
+# answers before it has said anything; and a desk window is never opened in a phone's place (the
+# 409). Watched red, one break at a time: the route's own refusal of a paired machine (with the
+# pairing's allowlist opened too), the passkey gate on the window, register taking any code, the
+# switch never going bare, and a browser with a passkey going bare. The two link rows, the two
+# key-for-texts rows and the two blank rooms are red against the revision before them (89px of
+# blank above Close there, 69px above the notice's answers).
+GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
+node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
+is "desk enrolment helper exits cleanly" "0" "$?"
+# 29 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=29; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GDE/rows"
+rm -rf "$GDE"
+
+group "Ghosts: local trust opens a window only while no passkey is set up, and every passkey is touched for one thing"
+# bin/fleet-serve.mjs windowGate, enrolRefusal, assertionPurpose, enrolNotice and ghostSession;
+# lib/ghost-guard.mjs's fleet-serve verbs and ENROL_ROUTE; docs/ghosts/browser.md §5 and §8. Against
+# a real fleet-serve on a throwaway HOME, its configured listener on ::1 under a name a phone can open
+# and the localhost listener beside it. Local trust alone opens the four windows only on an empty
+# install, a desk window never takes a phone's or the terminal's place, a first window is refused at
+# register once a passkey appeared, and after the first passkey each window and every passkey route
+# takes one touched for its own purpose. A connected app's consent and a key for texts are the same
+# gate's: alone on an empty install, then a passkey touched for 'connect-app' or 'sms-token', while a
+# phone's session is left as it was. A new passkey is told to every other device, never to
+# itself, and answered only with a passkey; a ghost's session is refused the terminal's verbs while a
+# person's is not, and the guard refuses them by name and holds the routes once. The command's own
+# name in another case follows the volume, as every name the guard compares does: refused where the
+# volume folds case, and another program where it does not (held while Use this computer is off, run
+# while it is on), which two rows ask of the guard both ways on every platform and then as this run's
+# volume measures. With the server, guard and card from the revision before the window rows
+# (PGC_SOURCE), 25 of those 32 rows are red on a volume that folds case and 24 on one that does not,
+# where that revision's answer for an unknown program is already the right one; the 7 left are the
+# controls and the residual, which hold both ways. Of the 15 rows for the consent and the key, 10
+# are red against the revision before them; the 5 left are the empty install, the phone's session
+# and a ghost asking, which that revision already answered the same way.
+GPG="$(mktemp -d "$TEST_RUNS.$$.passkey-gate.XXXXXX")"
+node "$ROOT/test/helpers/passkey-gate-check.mjs" > "$GPG/rows" 2> "$GPG/err"
+is "passkey gate helper exits cleanly" "0" "$?"
+is "passkey gate helper emits every row" "47" "$(wc -l < "$GPG/rows" | tr -d ' ')"
+is "passkey gate helper ran with no errors" "" "$(cat "$GPG/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GPG/rows"
+rm -rf "$GPG"
+
+group "TOTP matches RFC 6238"
+GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"
+node "$ROOT/test/helpers/otp-check.mjs" > "$GOT/rows" 2> "$GOT/err"
+is "TOTP helper emits every row" "17" "$(wc -l < "$GOT/rows" | tr -d ' ')"
+is "TOTP helper ran with no errors" "" "$(cat "$GOT/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GOT/rows"
+rm -rf "$GOT"
 
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"

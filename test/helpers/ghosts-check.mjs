@@ -19,7 +19,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { request } from './serve-client.mjs';
+import { request, Authenticator } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -181,6 +181,21 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   if (!await until(() => request(base, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000)) throw new Error('scratch server never answered');
   const H = { host: `localhost:${port}`, origin };
   const api = (method, route, body) => request(base, method, route, { headers: H, body });
+  // The owner at this machine, with a passkey enrolled for its localhost: turning Use this computer
+  // on takes one touched now, local trust or not (lib/ghosts.mjs PASSKEY_ON). Enrolled when first
+  // needed, so every row before it sees the server with no client.
+  let ownerKey = null;
+  const withPasskey = async (method, route, body) => {
+    if (!ownerKey) {
+      const code = execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'enroll', 'mac'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).match(/[A-Z0-9]{5}-[A-Z0-9]{5}/)[0];
+      ownerKey = new Authenticator({ rpId: 'localhost', origin, host: `localhost:${port}` });
+      await ownerKey.enroll(base, code);
+    }
+    // Touched for this switch, as the screen names it (`<verb> ghost`, lib/ghosts.mjs): one touched
+    // for anything else is a 400.
+    const purpose = `${route.split('/').pop()} ghost`;
+    return request(base, method, route, { headers: { ...H, 'x-fleet-assertion': JSON.stringify(await ownerKey.fresh(base, purpose)) }, body });
+  };
 
   // ── nothing chosen yet ───────────────────────────────────────────────────────────────────
   const m0 = (await api('GET', '/api/ui-mode')).json || {};
@@ -508,26 +523,32 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [plain.status, sentTo('quiet-tern'), asksOf('quiet-tern')[0]?.answered?.kind, asksOf('quiet-tern')[0]?.answered?.text]);
   const skip = await api('POST', '/api/ghosts/ask-answer', { slug: 'amber-otter', id: asksOf('amber-otter')[0].id, skip: true });
   is('Skip: the ghost is told "Skipped."', [200, ['Skipped.'], 'skip'], [skip.status, sentTo('amber-otter'), asksOf('amber-otter')[0]?.answered?.kind]);
-  // A key, under the work profile first: it keeps no secrets, so the question is refused as it is
-  // asked, and the ghost is told not to ask for the key in the chat instead.
+  // The key the rows below ask for and save, here and in Settings further on.
   const VALUE = 'wk_live_0xGHOSTSCHECK_4f1d9b';
   const KEYQ = { slug: 'quiet-tern', question: 'What is the key for the weather service?', key: 'Weather key' };
-  const kq0 = await api('POST', '/api/ghosts/ask', KEYQ);
-  is('a key question under the work profile: refused when asked, saying not to ask in the chat; no box',
-     [409, true, 1], [kq0.status, /never ask for the key in the chat/.test(kq0.json?.text || ''), asksOf('quiet-tern').length]);
-  // ...and under another profile, which keeps a store.
-  await withGhostsProfile('acme', async () => {
+  {
+    // A key. The ghosts' profile here is ~/.claude, with no keys setting: it keeps keys by default
+    // like every profile (lib/secrets.mjs, KEYS, PER PROFILE), so the question is a box, its answer
+    // goes into that profile's store, and the ghost's next need is met from there, not asked again.
+    // Written out, not imported: a row that took the words from the module it tests would pass on any.
+    const KEYS_OFF = 'keys are turned off for this profile on this computer; the owner can turn them on from their own terminal: fleet-secret keys on';
+    const KEYS_OFF_ES = 'las claves están desactivadas para este perfil en esta computadora; el dueño de esta computadora puede activarlas desde su propia terminal: fleet-secret keys on';
+    const SETTING = path.join(CFG, 'secret-profiles.json'), CLAUDE = fs.realpathSync(path.join(HOME, '.claude'));
     const kq = await api('POST', '/api/ghosts/ask', KEYQ);
-    const kid = kq.json?.ask?.id;
-    is('...under a profile with a store: a box for it, named', [200, { label: 'Weather key', name: 'WEATHER_KEY' }], [kq.status, asksOf('quiet-tern')[1]?.key]);
-    const saved = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kid, value: VALUE });
-    is('a key: saved under its name, and the ghost is told only the name',
-       [200, 'saved', 'WEATHER_KEY', ['https://status.acme-api.example/v1/today', 'Saved as WEATHER_KEY.']],
-       [saved.status, asksOf('quiet-tern')[1]?.answered?.kind, asksOf('quiet-tern')[1]?.answered?.name, sentTo('quiet-tern')]);
-    const store = path.join(HOME, '.claude-acme/fleet');
-    const run = spawnSync(path.join(RT, 'bin/fleet-secret'), ['run', 'WEATHER_KEY', '--', 'sh', '-c', 'printf %s "$WEATHER_KEY" | wc -c'],
-      { env: { ...env, CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-acme'), CLAUDE_FLEET_DIR: store }, encoding: 'utf8', timeout: 30000 });
-    is('...which the ghost\'s own fleet-secret runs a command with', [0, String(VALUE.length)], [run.status, (run.stdout || '').trim()]);
+    is('a key question under ~/.claude with no keys setting: a box for it, named', [false, 200, { label: 'Weather key', name: 'WEATHER_KEY' }],
+       [fs.existsSync(SETTING), kq.status, asksOf('quiet-tern')[1]?.key]);
+    const saved = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kq.json?.ask?.id, value: VALUE });
+    is('a key: saved under its name in ~/.claude\'s own store, and the ghost is told only the name',
+       [200, 'saved', 'WEATHER_KEY', ['https://status.acme-api.example/v1/today', 'Saved as WEATHER_KEY.'], true],
+       [saved.status, asksOf('quiet-tern')[1]?.answered?.kind, asksOf('quiet-tern')[1]?.answered?.name, sentTo('quiet-tern'), fs.existsSync(path.join(FLEET, 'secrets.enc'))]);
+    // The ghost's own session, as fleetEnv gives it one: its profile and that profile's fleet folder.
+    const asGhost = { ...env, CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: 'quiet-tern', CLAUDE_CONFIG_DIR: path.join(HOME, '.claude'), CLAUDE_FLEET_DIR: FLEET };
+    // The box's answer leaves its own request behind, answered; the run must add none.
+    const requests = () => fs.readdirSync(path.join(FLEET, 'secret-requests')).filter(f => f.endsWith('.json')).sort();
+    const before = requests();
+    const run = spawnSync(path.join(RT, 'bin/fleet-secret'), ['run', 'WEATHER_KEY', '--', 'sh', '-c', 'printf %s "$WEATHER_KEY" | wc -c'], { env: asGhost, encoding: 'utf8', timeout: 30000 });
+    is('...which the same ghost\'s next need is met from: its own fleet-secret runs a command with it, and nothing is asked again',
+       [0, String(VALUE.length), 1, before], [run.status, (run.stdout || '').trim(), asksOf('quiet-tern').filter(x => x.key).length, requests()]);
     // Every file this machine wrote, the store's own excepted only by being sealed.
     const holding = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -536,12 +557,33 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     } };
     walk(tmp);
     is('...and the value is in no file: not the ghost\'s, the audit, the sends, the log or the store', [], holding);
+    // Keys turned off for ~/.claude, from the owner's terminal: a key question is refused as it is
+    // asked, before anyone types, in the new words with the ghost's instruction around them; and one
+    // asked while keys were on and answered after is refused at the answer, in both languages.
+    const keysCli = (w) => spawnSync(path.join(RT, 'bin/fleet-secret'), ['keys', w], { env, encoding: 'utf8', timeout: 30000 });
+    const turnedOff = keysCli('off'), asked = asksOf('quiet-tern').length;
+    const kOff = await api('POST', '/api/ghosts/ask', KEYQ);
+    is('keys off for ~/.claude: a key question is refused when asked (409), in the new words and the ghost\'s instruction; no box',
+       [0, `keys are off for ${CLAUDE} since`, 409, `${KEYS_OFF}. Never ask for the key in the chat; tell the owner you cannot use one here`, asked],
+       [turnedOff.status, (turnedOff.stdout || '').split('\n')[0].replace(/ since .*/, ' since'), kOff.status, kOff.json?.text, asksOf('quiet-tern').length]);
+    keysCli('on');
+    const kOpen = await api('POST', '/api/ghosts/ask', KEYQ);
+    keysCli('off');
+    const late = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kOpen.json?.ask?.id, value: VALUE });
+    is('...one asked while on and answered after they were turned off: refused (409) in English and Spanish, and the box stays open',
+       [200, 409, KEYS_OFF, KEYS_OFF_ES, null], [kOpen.status, late.status, late.json?.text, late.json?.text_es, asksOf('quiet-tern').at(-1)?.answered]);
+    const turnedOn = keysCli('on');
+    const again = await api('POST', '/api/ghosts/ask-answer', { slug: 'quiet-tern', id: kOpen.json?.ask?.id, value: VALUE });
+    is('...and turned on again (the threat model printed), the same box saves it',
+       [0, true, 200, 'saved'], [turnedOn.status, (turnedOn.stdout || '').includes('fleet-secret keys off'), again.status, asksOf('quiet-tern').at(-1)?.answered?.kind]);
+    is('nothing a person reads about keys in these rows says "work profile"', [],
+       [turnedOff.stdout, turnedOff.stderr, turnedOn.stdout, kOff.text, late.text].filter(t => /work[ -]?profile/i.test(t || '')));
     const listed = (await api('GET', '/api/secrets')).json?.secrets || [];
     is('Keys lists it, from the ghosts\' store and marked so', [{ name: 'WEATHER_KEY', store: 'ghosts' }],
        listed.filter(r => r.name === 'WEATHER_KEY').map(r => ({ name: r.name, store: r.store })));
     const gone = await api('POST', '/api/secrets/forget', { name: 'WEATHER_KEY', store: 'ghosts' });
     is('...and forgets it there', [200, false], [gone.status, ((await api('GET', '/api/secrets')).json?.secrets || []).some(r => r.name === 'WEATHER_KEY')]);
-  });
+  }
   // Choices: a few short labels the owner taps. A question that numbers its own options is the
   // shape they replace, so it is refused with the way to say it; so is one choice, and a key.
   const asked0 = asksOf('quiet-tern').length;
@@ -851,9 +893,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await switchesTo(['message', 'money']);
     const was = meta(AM).guard.switches;
     const c0 = rowsOf('ghost_computer').length, r0 = rowsOf('ghost_computer_ran').length;
-    const on = await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
+    const on = await withPasskey('POST', '/api/ghosts/computer', { slug: AM, on: true });
     const onRow = rowsOf('ghost_computer').slice(c0).at(-1) || {};
-    is('the owner turns it on: kept beside the ghosts with when, not in .ghost.json, listed, and audited with who and when',
+    is('the owner turns it on, with a passkey touched now: kept beside the ghosts with when, not in .ghost.json, listed, and audited with who and when',
        [200, true, true, true, false, ['ran', 'Use this computer: on', AM, true, true], was],
        [on.status, await listed(AM), Number(json(COMP)?.[AM]?.at) > 0, json(COMP)?.[AM]?.created === meta(AM).created, 'computer' in (meta(AM).guard || {}),
         [onRow.result, onRow.output, onRow.subject, typeof onRow.client === 'string' && onRow.client.length > 0, Number.isFinite(Date.parse(onRow.ts)) || Number(onRow.ts) > 0],
@@ -981,7 +1023,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const words = async (c) => { call(AM, ...c); const h = openHolds(AM).at(-1); const w = h ? M.holdPlain(h, []) : null; await sayNo(AM); return w; };
     await switchesTo([]);
     const off = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN) };
-    await api('POST', '/api/ghosts/computer', { slug: AM, on: true });
+    await withPasskey('POST', '/api/ghosts/computer', { slug: AM, on: true });
     const on = { win: await each(WIN), mac: await each(MAC), lin: await each(LIN), held: await each(HELD), plain: await each(PLAIN), card: await words(HELD[0]),
       data: await each(DATA), docs: await each(DOCS), still: await each(STILL) };
     await api('POST', '/api/ghosts/computer', { slug: AM, on: false });
@@ -1423,6 +1465,37 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await open('amber-otter', 5);
       await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-hold-what')), 8000);
     }
+    {
+      // A path built while the command runs, inside a command that reads, copies or sends files
+      // (lib/ghost-guard.mjs reachActs), is held under a reason of its own, through the real hook, so
+      // the card says WHY in words the owner can judge, and not "can't be checked first", which gives
+      // them nothing to judge by. Put back after, as the hands above are.
+      const amberWas = read(path.join(GH, 'amber-otter', '.ghost.json'));
+      const heldNow = call('amber-otter', 'Bash', { command: 'cat "$REPORT"' });
+      const builtWords = async () => {
+        await browser.evaluate(() => location.reload());
+        await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+        await open('amber-otter', 5);
+        await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-what').length === 1), 8000);
+        const box = await browser.evaluate(() => [[...document.querySelectorAll('.ghost-chat .ghost-hold-what')].map(x => x.textContent.trim()),
+                                                  [...document.querySelectorAll('.ghost-chat .ghost-hold-why')].map(x => x.textContent.trim())]);
+        await closeAll();
+        return box;
+      };
+      const builtEn = await builtWords();
+      await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); });
+      const builtEs = await builtWords();
+      await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); });
+      is('a path built as it runs, for a command that reads, copies or sends files: held, and the card says why, in both languages',
+         ['held', [['Read, copy or send a file it names only when the command runs'], ['That file could be one of the browsers\' sign-ins']],
+          [['Leer, copiar o enviar un archivo que solo nombra al ejecutar el comando'], ['Ese archivo podría ser una de las sesiones de los navegadores']]],
+         [heldNow, builtEn, builtEs]);
+      fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), amberWas);
+      await browser.evaluate(() => location.reload());
+      await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
+      await open('amber-otter', 5);
+      await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-hold-what')), 8000);
+    }
     await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
     await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
     fs.writeFileSync(path.join(GH, 'amber-otter', '.ghost.json'), JSON.stringify(amberMeta));
@@ -1705,7 +1778,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const old = await api('POST', '/api/ghosts/routine-add', { slug: 'steady-heron', routine: { mode: 'days', days: [5], at: '17:30', prompt: 'Weekly summary: follow the summary skill (if it does not load by name, read .claude/skills/summary/SKILL.md in your folder).' } });
     // One question at a time: what earlier rows left open on it is skipped first.
     for (const x of (meta('steady-heron')?.asks || []).filter(x => !x.answered)) await api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: x.id, skip: true });
-    // A key is kept only off a work profile, as the key rows above have it.
+    // A key, kept in another profile's store, so the one the key rows above used is as they left it.
     const ka = await withGhostsProfile('acme', async () => {
       const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the key for the Today service?', key: 'Today service key' });
       return api('POST', '/api/ghosts/ask-answer', { slug: 'steady-heron', id: kq.json?.ask?.id, value: 'not-a-real-key' });
@@ -1917,6 +1990,71 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ ...JSON.parse(was), stamp: 'h2' }));
       await until(async () => !(await drawn()), 6000);
     }
+    {
+      // A hold that could reach the browsers' sign-ins (lib/ghost-guard.mjs onceOnly) is Allow once or
+      // Don't, never Always: one tap would let every later run of the same words through. Its card says
+      // the folder as a person would, never as a `~`; each answer on one line, the two of one height and
+      // inside their box, at 360 and 390. So is a browser's debugging port, and a walk that follows
+      // links, held in the ghost's own folder for where a link could lead (lib/ghost-guard.mjs cdpActs,
+      // walkAct): their own words, which the walk's would have been false for ("holds the sign-ins").
+      // Watched red with 'cdp' out of the card's ONCE_ONLY (three answers), and with no line of
+      // their own (the walk said its folder "holds the browsers' sign-ins"); and with 'cdp' out of
+      // lib/ghost-guard.mjs onceOnly, the server took the port's Always ([409, 409, 200, 409]).
+      const cards = [], always = [];
+      for (const [i, command] of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'curl -s http://127.0.0.1:9222/json/list', 'grep -R notes .',
+                                  'curl -s -X POST https://box.example.test/api/desk-enrol'].entries()) {
+        // The newest card is the last one in the chat; an older one still open would come first.
+        const rows = () => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-answers').length);
+        const n = (meta(SH)?.holds || []).length, r0 = await rows();
+        const held = call(SH, 'Bash', { command });
+        await until(() => (meta(SH)?.holds || []).length > n, 5000);
+        const id = (meta(SH)?.holds || []).at(-1)?.id;
+        await until(async () => (await rows()) > r0, 10000);
+        const card = await browser.evaluate(() => {
+          const m = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1)?.closest('.msg');
+          return [[...m.querySelectorAll('.ghost-hold-what')].map(x => x.textContent.trim()), [...m.querySelectorAll('.ghost-hold-why')].map(x => x.textContent.trim()),
+                  [...m.querySelectorAll('.ghost-hold-answers button')].map(x => x.textContent.trim())];
+        });
+        const fit = [];
+        for (const w of [360, 390]) {
+          await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: 852, deviceScaleFactor: 1, mobile: true });
+          await sleep(400);
+          await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1)?.closest('.msg')?.scrollIntoView({ block: 'center' }));
+          await shot(`hold-once-${i}-${w}`);
+          fit.push(await browser.evaluate(() => {
+            const row = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers')].at(-1), b = [...row.querySelectorAll('button')], box = row.closest('.bubble').getBoundingClientRect();
+            const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+            const h = b.map(x => Math.round(x.getBoundingClientRect().height));
+            const inBox = [...row.closest('.msg').querySelectorAll('.ghost-hold-what, .ghost-hold-why, button')].every(x => x.getBoundingClientRect().right <= box.right + 0.5);
+            return [b.map(lines), Math.max(...h) - Math.min(...h) <= 1, inBox];
+          }));
+        }
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        // An Always asked of the server anyway (an old card, a hand-made call) is refused, and the hold waits on.
+        always.push((await api('POST', '/api/ghosts/hold-answer', { slug: SH, id, answer: 'always' })).status);
+        await api('POST', '/api/ghosts/hold-answer', { slug: SH, id, answer: 'no' });
+        await until(async () => (await rows()) === r0, 8000);
+        cards.push([held, ...card, fit]);
+      }
+      const two = [[[1, 1], true, true], [[1, 1], true, true]];
+      is('a walk over the home folder is held with two answers, no Always, and says so in words: "your home folder", never ~',
+         ['held', ['Read every file in your home folder'], ['It would read the browsers\' sign-ins too'], ['Allow once', 'Don\'t'], two], cards[0]);
+      is('…and so is a path built as the command runs', ['held', ['Read, copy or send a file it names only when the command runs'],
+         ['That file could be one of the browsers\' sign-ins'], ['Allow once', 'Don\'t'], two], cards[1]);
+      is('…and a browser\'s debugging port on this machine', ['held', ['Use a browser\'s debugging port'],
+         ['That port can read and work every tab of that browser, signed in'], ['Allow once', 'Don\'t'], two], cards[2]);
+      is('…and a walk that follows links, in the ghost\'s own folder: for where a link could lead, not for a folder it says holds them',
+         ['held', ['Read every file in a folder, and the files its links lead to'], [`A link in “${path.join(GH, SH)}” could lead to the browsers' sign-ins`],
+          ['Allow once', 'Don\'t'], two], cards[3]);
+      // A route that makes a device, named on a host the guard cannot tell is fleet-serve's (on the
+      // port it knows, the call is refused as protected, before this): a passkey made there could turn
+      // on the owner's switches, so its Always is refused too (lib/ghost-guard.mjs enrolActs). Watched
+      // red with 'enrol' out of the card's ONCE_ONLY (three answers) and out of onceOnly ([..., 200]).
+      is('…and a route that makes a device: held with its own words beside the call\'s, Allow once or Don\'t',
+         ['held', ['Send a POST to box.example.test/api/desk-enrol', 'Reach the page that adds a passkey or a device to ghostfleet'],
+          ['Changes data · A new web address', 'A passkey made there could turn on what only your passkey turns on'], ['Allow once', 'Don\'t'], two], cards[4]);
+      is('…and the server refuses an Always for each of the five, as asked of it by hand', [409, 409, 409, 409, 409], always);
+    }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
@@ -1978,7 +2116,37 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine. It is not asked first.', true,
           ['Cancel', 'Turn on'], false, p0.tops, false],
          [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
-      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Turn on')?.click());
+      // THIS BROWSER HAS NO PASSKEY YET, and local trust never stands in for one here (lib/ghosts.mjs
+      // PASSKEY_ON): Turn on opens the sheet that makes one (web/ui/passkey-setup.jsx) and the switch
+      // stays off. It used to say "turn it on from your phone", which left a person at their own
+      // computer with nowhere to turn it on. A virtual authenticator answers navigator.credentials,
+      // as this computer's fingerprint or password would; the page's own web/passkey.js enrols it.
+      // The sheet's gate and states have their own group (test/helpers/desk-enrol-check.mjs).
+      // ON AN INSTALL WITH NO PASSKEY, which is the only place this sheet makes one (fleet-serve
+      // windowGate): the owner's key the rows above enrolled is revoked first, as the terminal revokes
+      // it. With one set up, the sheet says where to turn it on instead (desk-enrol-check has that).
+      if (ownerKey) execFileSync(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs'), 'revoke', 'mac'], { env, stdio: 'ignore' });
+      const liveKeys = (JSON.parse(fs.readFileSync(env.GHOSTFLEET_SERVE_CONFIG)).clients || []).filter(x => !x.revoked && (x.creds || []).length).length;
+      is('...on an install with no passkey left (the owner\'s, revoked at the terminal)', 0, liveKeys);
+      await browser.call('WebAuthn.enable', { enableUI: false });
+      await browser.call('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+      const setup = () => browser.evaluate(() => {
+        const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => m.getAttribute('aria-label') === 'Set up a passkey');
+        return d ? { state: d.querySelector('.passkey-now')?.dataset.state ?? null, buttons: [...d.querySelectorAll('footer button')].map(b => [b.textContent.trim(), b.disabled]) } : null;
+      });
+      const pressIn = (label) => browser.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === l)?.click(), label);
+      await pressIn('Turn on');
+      await until(async () => (await setup())?.state === 'ready', 10000);
+      const set0 = await setup();
+      is('...with no passkey in this browser, Turn on opens the sheet that sets one up on this computer; the switch stays off, and so does the ghost',
+         ['ready', [['Cancel', false], ['Set up passkey', false]], false, false], [set0?.state, set0?.buttons, (await pane()).on, await listedOn()]);
+      await pressIn('Set up passkey');
+      await until(async () => (await setup())?.state === 'done', 10000);
+      const deskKey = await browser.evaluate(async () => (await import('/passkey.js')).registered());
+      is('...Set up passkey makes one in this browser at localhost, through the page\'s own passkey.js, and offers Turn on',
+         ['done', true, [['Close', false], ['Turn on', false]]], [(await setup())?.state ?? null, deskKey, (await setup())?.buttons ?? null]);
+      await pressIn('Turn on');
       await until(async () => !(await sheet()) && (await pane()).on === true, 8000);
       await until(async () => (await head()).badge !== null, 10000);
       const p1 = await pane(), h1 = await head();
@@ -2778,7 +2946,9 @@ try {
   delete process.env.CLAUDE_FLEET_GHOSTS_MAX;
   const starts = [];
   let passkey = null;
-  const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey };
+  // The switches take `passkey`, a passkey touched now that local trust never stands in for; here
+  // the same one this row hands out or withholds.
+  const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey, passkey: () => passkey };
   const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps });
   const st = (slug) => G.list().find(a => a.slug === slug) || {};
   const o1 = await say({}), o2 = await say({});

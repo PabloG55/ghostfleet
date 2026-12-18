@@ -48,6 +48,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `phone-screen.jsx`, `phone-places.js` | the frame those screens share, and their names for the back link |
 | `views.jsx` | Activity and Settings |
 | `phonepair.jsx` | Settings' Connect a phone: the sheet with the QR, the code and the time left, over the tailnet or the relay, and the join-code field that puts the computer on a relay (an adapter with `phonePair`, its `relay` half included) |
+| `passkey-setup.jsx` | the sheet that makes a passkey for this computer's own app, opened when an owner's switch (Use this computer, Use the screen, Use a browser, this Mac's Messages) is refused there for want of one; its last button turns the switch on again (an adapter with `passkeySetup`: `able`, `prepare`, `ready`, `make`) |
 | `gate.jsx` | the card in front of the app: the team's sign-in and the phone's passkey lock look like one product |
 | `select.jsx` | the app's own select and popover. No screen draws a native `<select>`: phone-check counts them on every page at both widths, and the team's `select.test.mjs` reads the source and the built bundle |
 | `i18n.js`, `lang.js`, `words/` | the words in English and Spanish, `t()`, and which one the page shows |
@@ -339,6 +340,7 @@ same names the apps show.
 | `setUiMode(mode)` | → `{ ok }` | The chooser's and Settings' choice, kept by the server | `POST /api/ui-mode` |
 | `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card }] }` | The Ghosts roster; an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
 | `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`, `computer` (Use this computer, `{slug, on}`); the phone asks for the passkey for `new`, `remove` and turning `computer` on | `POST /api/ghosts/<verb>` |
+| `passkeySetup` | optional, `{ able(), prepare(), ready(), make() }` | A passkey for this computer's own app: `prepare` opens the one-use window and fetches its challenge before the tap, `make` creates and registers the passkey inside it. A switch turned on there with none rejects with `needs: 'passkey-setup'`, which opens the sheet | `POST /api/desk-enrol`, then `/api/auth/register` |
 
 The team server exposes `/api/waiting`, `/api/shots`, `/api/shots/run`,
 `/api/shots/media`, `/api/shots/verdict`, and `/api/logins` plus POST

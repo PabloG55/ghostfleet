@@ -152,7 +152,7 @@ export async function checkAccountLogin({ home, remote, rt, T, pushed, is, read,
     for (const h of [home, remote]) {
       const audits = fs.readFileSync(path.join(h.dir, 'audit'), 'utf8').trim().split('\n').map(JSON.parse);
       is(`${h.id} audit records account finish and authority`, true, audits.some(x => x.verb === 'fleet_account_login_finish'
-        && (h === home ? x.confirmed === 'passkey' && x.via === 'proxy' : x.via === 'pair' && x.origin_host === 'vm')));
+        && (h === home ? x.confirmed === 'passkey:finish login' && x.via === 'proxy' : x.via === 'pair' && x.origin_host === 'vm')));
     }
     is('paired pane history contains no sentinel', false, tm(remote, 'capture-pane', '-p', '-S', '-', '-t', 'api-1').includes('phone-sentinel-'));
     // A CLAUDE WITH NO ACCOUNT IS A SIGN-IN, whichever of its screens it is on. Never run, it opens

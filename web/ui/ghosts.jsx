@@ -38,6 +38,8 @@ import { t, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
+import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
+import { usePasskeySetup } from './passkey-setup.jsx';
 import './ghosts.css';
 
 // A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
@@ -398,13 +400,35 @@ function useWide() {
   return w;
 }
 
-export function Ghosts({ id }) {
+export function Ghosts({ id, signin = null }) {
   const fleet = useFleet();
   const wide = useWide();
   const only = useUiMode(fleet).mode === 'ghosts';
   const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
-  const [form, setForm] = useState(null);               // null | { ghost } (Edit)
+  const [form, setForm] = useState(null);               // null | { ghost, signin?, kept? } (Edit)
   const ghosts = data?.ghosts || [];
+  // BACK FROM SETTINGS → SMS CODES to the sign-in that went there (ghost-logins.jsx toSmsCodes): the
+  // address names this ghost and that sign-in, and nothing else. Its list is read first, and the
+  // form, Sign-ins and the sign-in open together on the record as it is saved now, or nothing opens:
+  // a ghost or sign-in gone since, or a read that fails, leaves the page as it is, never half-open.
+  // Either way the address goes back to the ghost's own, so nothing opens twice. What the form had
+  // not saved when the line left is this ghost's to take back, once, and the reopened form starts
+  // from it (ghost-logins.jsx takeHeld): taken here whether or not the sign-in is still there.
+  useEffect(() => {
+    if (!signin || !data) return undefined;
+    let live = true;
+    const g = ghosts.find(x => !x.host_key && x.slug === id);
+    const done = () => fleet.go(route(id), { replace: true });
+    if (!g || !smsReturn(id, signin)) { done(); return undefined; }
+    const kept = takeHeld(g.slug);
+    fleet.ghostVerb('signins', { slug: g.slug }).then((r) => {
+      if (!live) return;
+      const rec = (r?.signins || []).find(s => s.id === signin);
+      if (rec) setForm({ ghost: g, signin: { rec, read: { signins: r.signins, sources: r.sources || [] } }, kept });
+      done();
+    }, () => { if (live) done(); });
+    return () => { live = false; };
+  }, [signin, id, !!data]);
   const hosts = machines(data);
   // The principal is this machine's: each machine keeps its own up, and the one the owner talks to
   // on a desk is the one on the desk's own machine.
@@ -539,7 +563,7 @@ export function Ghosts({ id }) {
         </aside>
         <section class="ghost-pane">
           {sel ? <GhostChat key={idOf(sel)} g={sel} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
-                            project={sel.host_key ? sel.project : data.project} only={only} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
+                            project={sel.host_key ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
             : away ? <GhostAway h={away} id={id} /> : null}
         </section>
       </div>
@@ -547,6 +571,7 @@ export function Ghosts({ id }) {
       {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
+                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
@@ -558,7 +583,7 @@ export function Ghosts({ id }) {
 // so its chat is its introduction (GhostIntro); once that is answered its session starts, and the
 // session's chat opens with the introduction still at its top, as the first thing that was said. A
 // ghost that is not running (stopped, or a start that failed) has the one thing that brings it back.
-function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChanged }) {
+function GhostChat({ g: polled, team = [], project, only = false, display = true, onEdit, onChanged }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   // AN ANSWER IS SHOWN WHEN THE SERVER HAS IT, not a poll later: the ghost the answer returned is
@@ -647,7 +672,7 @@ function GhostChat({ g: polled, team = [], project, only = false, onEdit, onChan
   const [answers, setAnswers] = useState({});
   const asks = (g.asks || []).map(x => (!x.answered && answers[x.id] ? answers[x.id] : x));
   const cards = asks.map(x => ({ key: x.id, at: x.at, rev: x.answered ? x.answered.kind : '',
-    node: <AskCard key={x.id} g={g} x={x} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
+    node: <AskCard key={x.id} g={g} x={x} display={display} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
   // ITS HELD CALLS, the same way: answered here at once, the roster catching up after.
   const [held, setHeld] = useState({});
   for (const h of g.holds || []) {
@@ -911,14 +936,27 @@ function useSettle(state) {
 //   A KEY'S BOX HIDES WHAT IS TYPED, and what is typed lives in the input and the one request that
 // saves it, as in secrets.jsx: never in state, storage, a toast or the chat. The ghost is told the
 // name it was saved under and uses it by that name.
-function AskCard({ g, x, onAnswered, enter = null }) {
+//   AN ASK FOR THE BROWSER (fleet-ghost ask --browser, docs/ghosts/browser.md §9) has two answers
+// and no box: Show the browser sends its first choice, and the server shows it; where the ghost's
+// machine has no display that is the live view, which opens here. Not now is a skip. Both are drawn
+// in the owner's language, before and after: the choices on the wire are the server's English.
+function AskCard({ g, x, display = true, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
   // A TAPPED CHOICE IS THE ANSWER AT ONCE: the card settles on it before the server has it, and goes
   // back to its buttons with the reason if the server refuses.
   const [picked, setPicked] = useState(null);
+  const view = useBrowserView(g);
   const a = x.answered || (picked ? { kind: 'text', text: picked } : null);
-  const choices = x.key ? [] : x.choices || [];
+  const browser = !!x.browser && !x.key;
+  const choices = x.key || browser ? [] : x.choices || [];
+  const showIt = async () => {
+    if (busy || a) return;
+    const c = (x.choices || [])[0] || 'Show the browser';
+    setPicked(c);
+    if (!await answer(false, c, 'pick')) { setPicked(null); return; }
+    if (!display) view.open();
+  };
   const pick = async (c) => { if (busy || a) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
   const answer = async (skip, v = '', why = skip ? 'skip' : 'send') => {
     if (busy || x.answered) return false;
@@ -940,13 +978,21 @@ function AskCard({ g, x, onAnswered, enter = null }) {
           {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} onClick={() => pick(c)}>{c}</button>)}
         </div>
       ) : null}
-      {!a ? (
+      {!a && browser ? (
+        <div class="ghost-choices ghost-picks ghost-browser-ask" role="group" aria-label={x.q}>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'pick' ? 'true' : undefined} onClick={showIt}>{t('ghosts.ask.browser.show')}</button>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'skip' ? 'true' : undefined} onClick={() => answer(true)}>{t('ghosts.ask.browser.later')}</button>
+        </div>
+      ) : null}
+      {browser ? (a ? <Answered text={t(a.kind === 'skip' ? 'ghosts.ask.browser.later' : 'ghosts.ask.browser.show')} /> : null)
+      : !a ? (
         <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
                    max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
                    out={choices.length ? null : t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
       ) : a.kind === 'saved' ? (
         <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
       ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
+      {view.sheet}
     </Said>
   );
 }
@@ -1023,27 +1069,72 @@ function screenWords(a, ghost = '') {
   if (a.action === 'type') return t('ghosts.hold.screen.type', { what });
   return where ? t('ghosts.hold.screen.click', { what, where }) : t('ghosts.hold.screen.clickHere', { what });
 }
+// A press in the ghost's own browser (lib/ghost-guard.mjs browserAct), on the site it is on: an
+// address without its scheme, as lib/ghosts-model.mjs browserPlain says it to the ghost.
+const siteOf = (o) => String(o || '').replace(/^https?:\/\//, '');
+// Every site a held act names (its page, where its form or write goes, a request's host): drawn by
+// the card as one name each (ghost-logins.jsx Site).
+const sitesOf = (a) => [siteOf(a.origin), siteOf(a.to), a.form?.host, a.sent?.host, a.host];
+function browserWords(a) {
+  const site = siteOf(a.origin);
+  const what = a.name ? `“${a.name}”` : t('ghosts.hold.browser.noName');
+  // What the press does past its own words, as browserPlain tells the ghost: the other site its form
+  // goes to, the button Enter in a field presses (`button`: why Enter in "Card" spends money), and
+  // the other site a write the page sent after it was going to (`sent`), which the owner's answer
+  // lets go. A write to the page's own site is the reason line's "Sends a form", said once.
+  const to = (w) => {
+    let s = a.to && a.to !== a.origin ? t('ghosts.hold.browser.to', { what: w, site: siteOf(a.to) }) : w;
+    if (a.button) s = t('ghosts.hold.browser.button', { what: s, button: `“${a.button}”` });
+    if (a.sent?.host && a.sent.host !== site.toLowerCase()) s = t('ghosts.hold.browser.sends', { what: s, site: a.sent.host });
+    return s;
+  };
+  if (a.action === 'open') return t('ghosts.hold.browser.open', { site: siteOf(a.to || a.origin) });
+  // A sign-in's first submit (lib/ghost-guard.mjs browserDecide, login): the page and the button, and
+  // where it sends, when that is not the page itself (the path the owner's Once keeps).
+  if (typeof a.login === 'string') return t(a.login === a.page ? 'ghosts.hold.browser.login' : 'ghosts.hold.browser.loginTo',
+    { what: a.action === 'key' && a.button ? `“${a.button}”` : what, page: a.page || '/', path: a.login });
+  if (a.action === 'type') return t('ghosts.hold.browser.type', { what, site });
+  if (a.action === 'key') return a.name || a.role ? to(t('ghosts.hold.browser.press', { key: keyName(a.key), what, site })) : t('ghosts.hold.browser.pressPage', { key: keyName(a.key), site });
+  if (a.action === 'click') return to(t('ghosts.hold.browser.click', { what, site }));
+  return t('ghosts.hold.browser.other', { site });
+}
 function actWords(a, ghost = '') {
   if (!a) return '';
   if (a.kind === 'screen') return screenWords(a, ghost);
+  if (a.kind === 'browser') return browserWords(a);
   if (a.kind === 'http') return READS.has(a.method) ? t('ghosts.hold.open', { where: where(a) }) : t('ghosts.hold.send', { method: a.method, where: where(a) });
   if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
   if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
   if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
+  if (a.kind === 'sweep' && a.follows) return t('ghosts.hold.sweep.links');
+  if (a.kind === 'sweep') return t(`ghosts.hold.sweep.${sweepAt(a.what)}`);
+  if (a.kind === 'unknown' && a.cdp) return t('ghosts.hold.cdp');
+  if (a.kind === 'unknown' && a.enrol) return t('ghosts.hold.enrol');
+  if (a.kind === 'unknown' && a.built) return t('ghosts.hold.built');
   return t('ghosts.hold.unknown', { what: a.what || t('ghosts.hold.aCommand') });
 }
-function reasonWords(r, rules = []) {
+// A walk over a folder that holds the browsers' sign-ins (lib/ghost-guard.mjs reachActs sends it as
+// `~`, `~/…`, `/` or a folder above the home folder): said as the folder a person knows, never as a
+// `~`. The home folder and the whole computer need no name; any other folder is named in the small
+// line, where it tells two of them apart. One that follows links (`follows`) is held wherever it is,
+// its own folder too, for where a link could lead: said so, since that folder holds nothing of theirs.
+const sweepAt = (w = '') => (w === '/' ? 'computer' : !w || w === '~' ? 'home' : w.startsWith('~/') ? 'inHome' : 'aboveHome');
+const sweepFolder = (w = '') => (w.startsWith('~/') ? w.slice(2) : w);
+function reasonWords(r, rules = [], a = null) {
   if (String(r).startsWith('rule:')) {
     const x = rules.find(k => `rule:${k.id}` === r);
     return x ? t('ghosts.why.rule', { words: x.words }) : t('ghosts.why.aRule');
   }
+  if (r === 'sweep' && a?.follows) return t('ghosts.why.sweepLinks', { folder: sweepFolder(a.what) });
+  if (r === 'sweep' && a && ['inHome', 'aboveHome'].includes(sweepAt(a.what))) return t('ghosts.why.sweepIn', { folder: sweepFolder(a.what) });
   return t(`ghosts.why.${r}`);
 }
 // An Always, as the Edit sheet lists it: what it lets the ghost do without asking.
 function allowWords(x) {
   if (x.kind === 'screen' && x.hands) return t('ghosts.allow.screenHands', { app: x.process });
   if (x.kind === 'screen') return t('ghosts.allow.screen', { what: `“${x.name}”`, app: x.process });
+  if (x.kind === 'browser') return t(`ghosts.allow.browser.${x.action}`, { site: siteOf(x.origin) });
   if (x.kind === 'http') return actWords(x);
   if (x.kind === 'host') return t('ghosts.allow.host', { host: x.host });
   if (x.kind === 'call') return t('ghosts.allow.call', { what: x.label || t('ghosts.hold.aCommand') });
@@ -1059,13 +1150,23 @@ function allowWords(x) {
 // the ghost no. A tapped answer is the card's at once, where the buttons were, and goes back to
 // the buttons with the reason if the server refuses it. The hold is kept by the server
 // (lib/ghosts.mjs guardCheck), so a reload, another device or the next day finds it asking.
+//   TWO, with no Always, when what it holds could reach the browsers' sign-ins (lib/ghost-guard.mjs
+// onceOnly: a walk over the folder that holds them or one that follows links, a path built as the
+// command runs, a browser's debugging port). One Always would let every later run of the same words
+// through; the server refuses to keep one either way. And a sign-in's first submit (login), whose
+// Once names its login page: the card asks that question instead of its own.
 const ANSWERS = ['once', 'always', 'no'];
+const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login', 'enrol']);
+const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState(null);
   const state = h.state || picked;
   const rules = g.guard?.rules || [];
+  const answers = answersOf(h);
+  const login = h.acts.find(a => typeof a.login === 'string');
+  const q = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : t('ghosts.hold.q');
   const answer = async (k) => {
     if (busy || state) return;
     setBusy(true); setPicked(k);
@@ -1081,18 +1182,18 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   const box = useSettle(state || '');
   return (
     <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
-      <p class="plain">{t('ghosts.hold.q')}</p>
+      <p class="plain">{login ? withSites(q, sitesOf(login)) : q}</p>
       <ul class="ghost-hold">
         {h.acts.map((a, i) => (
           <li key={i}>
-            <span class="ghost-hold-what">{actWords(a, g.name)}</span>
-            {a.reasons?.length ? <span class="ghost-hold-why">{a.reasons.map(r => reasonWords(r, rules)).join(' · ')}</span> : null}
+            <span class="ghost-hold-what">{withSites(actWords(a, g.name), sitesOf(a))}</span>
+            {a.reasons?.length ? <span class="ghost-hold-why">{withSites(a.reasons.map(r => reasonWords(r, rules, a)).join(' · '), sitesOf(a))}</span> : null}
           </li>
         ))}
       </ul>
       {!state ? (
-        <div class="ghost-choices ghost-hold-answers" role="group" aria-label={t('ghosts.hold.q')} data-hick="equal">
-          {ANSWERS.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
+        <div class={`ghost-choices ghost-hold-answers${answers.length === 2 ? ' two' : ''}`} role="group" aria-label={q} data-hick="equal">
+          {answers.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
         </div>
       ) : (
         <p class={`ghost-ask-done ghost-hold-done${state === 'no' ? ' muted' : ''}`}>
@@ -1429,15 +1530,18 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   );
 }
 
-function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, onClose, onDone, onChanged }) {
+// `signin` is a sign-in to come back to (Ghosts, back from SMS codes): the form opens on Ask me
+// first, with Sign-ins and that sign-in open over it. `kept` is what this form had not saved when
+// the sign-in's SMS line left it (unsaved, below): it starts from those, still unsaved.
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
-  const [name, setName] = useState(ghost.name);
-  const [color, setColor] = useState(ghost.color);
+  const [name, setName] = useState(kept?.name ?? ghost.name);
+  const [color, setColor] = useState(kept?.color ?? ghost.color);
   // The plain line, never the role: the role is the ghost's instructions, with its commands and
   // key names, and a change to the line is told to the ghost by a note (lib/ghosts.mjs edit).
-  const [about, setAbout] = useState(ghost.about || '');
-  const [tab, setTab] = useState('basics');
+  const [about, setAbout] = useState(kept?.about ?? (ghost.about || ''));
+  const [tab, setTab] = useState(signin ? 'guard' : 'basics');
   const [drop, setDrop] = useState(null);
   const [gone, setGone] = useState([]);
   // undefined while it is read, null when it cannot be: the control is drawn either way, disabled
@@ -1450,7 +1554,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     fleet.models(project, ghost.slug).then((d) => {
       if (!on) return;
       const now = tierOf(d?.switching?.model || d?.now || d?.model);
-      setLive(now); setTier(now);
+      setLive(now); setTier(kept?.tier || now);
     }, () => { if (on) setLive(null); });
     return () => { on = false; };
   }, [project, ghost.slug]);
@@ -1486,6 +1590,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   // anyone. The four switches keep their own values under it, so off puts them back as they were.
   const [comp, setComp] = useState(null);
   const [compAsk, setCompAsk] = useState(false);
+  // ...and on this computer's own app with no passkey yet, its refusal opens the sheet that makes one
+  // (passkey-setup.jsx), whose last button turns the switch on again, for its own passkey.
+  const pks = usePasskeySetup();
   const [compBusy, setCompBusy] = useState(false);
   useEffect(() => { setComp(c => (c === !!guard.computer ? null : c)); }, [!!guard.computer]);
   const computer = comp === null ? !!guard.computer : comp;
@@ -1496,7 +1603,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       await fleet.ghostVerb('computer', { slug: ghost.slug, on });
       toast(t(on ? 'ghosts.computer.onDone' : 'ghosts.computer.offDone', { name: g.name }), 'good');
       onChanged?.();
-    } catch (x) { setComp(null); toast(x.message || String(x), 'bad'); }
+    } catch (x) { setComp(null); if (!pks.take(x, () => setComputer(true))) toast(x.message || String(x), 'bad'); }
     finally { setCompBusy(false); }
   };
   // USE THE SCREEN (lib/ghost-screen.mjs, lib/ghosts.mjs setScreen): the ghost's hands on a Windows
@@ -1535,10 +1642,10 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       // or where nothing keeps it, it has it when it next starts.
       toast(t(r?.restarting ? (on ? 'ghosts.screen.onRestart' : 'ghosts.screen.offRestart') : on ? 'ghosts.screen.onDone' : 'ghosts.screen.offDone', { name: g.name }), 'good');
       onChanged?.();
-    } catch (x) { setScr(null); toast(x.message || String(x), 'bad'); }
+    } catch (x) { setScr(null); if (!pks.take(x, () => setScreen(true))) toast(x.message || String(x), 'bad'); }
     finally { setScrBusy(false); }
   };
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(kept?.words ?? '');
   const [added, setAdded] = useState([]);
   const [ruleOn, setRuleOn] = useState([]);
   const [ruleBusy, setRuleBusy] = useState('');
@@ -1605,6 +1712,18 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   //   EACH ASKS OVER THE FORM, never in its place (Modal `over`): the form drawn in place of a
   // confirm left the screen and came back, sliding down and up again, for a question about one
   // line of it. Now it stays where it is under the question, on the tab it was on.
+  // What Save would send and has not, and a rule half typed: what the SMS line holds while it is in
+  // Settings, for this form to start from on the way back (`kept`).
+  const unsaved = () => {
+    const e = {};
+    if (name !== ghost.name) e.name = name;
+    if (color !== ghost.color) e.color = color;
+    if (about !== (ghost.about || '')) e.about = about;
+    if (tier && live && tier !== live) e.tier = tier;
+    if (words) e.words = words;
+    return e;
+  };
+  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, open: signin, hold: unsaved, onChanged });
   let ask = null;
   if (drop) {
     const k = drop.kind;
@@ -1676,6 +1795,11 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
       </Modal>
     );
   }
+  // USE A BROWSER asks, says what to install, opens its view and its sign-ins the same way, over
+  // the form (ghost-logins.jsx).
+  if (br.ask) ask = br.ask;
+  // A passkey for this computer, opened by one of those switches' refusal.
+  if (pks.sheet) ask = pks.sheet;
   // Share a copy opens over the form as Remove does, and the form is where it was when it closes.
   if (sharing) ask = <ShareSheet g={g} onClose={() => setSharing(false)} />;
 
@@ -1782,6 +1906,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                                             if (!on) setScreen(false); else screenNext();
                                           }} /><i /></span>
             </label>
+            {/* USE A BROWSER, its window while it is on, and the sign-ins it uses there: the ghost's
+                own browser, so it does not need Use this computer (docs/ghosts/browser.md §8). */}
+            {br.rows}
             {/* Both lines are drawn in one cell and only one is seen, so the cell is as tall as the
                 longer at every width and the switches under it never move. */}
             <p class="muted ghost-guard-lead">

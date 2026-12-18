@@ -120,6 +120,9 @@ Expected:
 1. Restart the PC (Start, the power button, **Restart**). Sign in again.
 2. Wait one minute, then double-click the **ghostfleet** shortcut on the desktop. Then open it
    from Start as well.
+3. Open a **private window** in the browser: in Edge, the three dots at the top right, then **New
+   InPrivate window**; in Chrome, **New Incognito window**. Type **localhost:8787** in its address
+   bar and press Enter.
 
 Expected:
 
@@ -128,6 +131,15 @@ Expected:
 - Start a ghost from the app. If it asks you to sign in to **Claude**, follow what it shows and
   write down every step it asked of you: that first sign-in is one of the things only a real PC can
   show.
+- In the private window, write down which of these happened, and photograph it:
+  - ghostfleet opened straight away, with no Windows Hello box and no code: the PC treated the
+    browser as its own app.
+  - Or it asked for **Windows Hello** (the passkey from step 3) or for a code.
+
+  Either is allowed; nobody knows yet which one a real PC does, and this step is how we find out.
+  The browser reaches ghostfleet through a connection Windows makes into Ubuntu on its behalf, so
+  ghostfleet may not be able to tell that it is your browser asking. Close the private window
+  afterwards.
 
 ## 5. Run the installer again: it only adds the phone
 

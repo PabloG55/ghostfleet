@@ -738,10 +738,12 @@ const SHELL = [
   './fixtures/paired.json',
   './fixtures/shots.json',
   './fixtures/connect-apps.json',
+  './fixtures/ghost-logins.json',
   './fixtures/shots-run-2026-03-05_14-02-11.json', './fixtures/shots-run-2026-03-04_10-15-40.json',
   './fixtures/shots-run-sign-in-flow.json', './fixtures/shots-run-2026-03-05_09-30-00.json',
   './fixtures/shots-run-2026-03-03_16-45-12.json',
   './fixtures/shots-run-vm-2026-03-05_13-20-00.json', './fixtures/shots-run-vm-2026-03-02_08-10-00.json',
+  './fixtures/browser-view.png',
 ];
 
 self.addEventListener('install', e => {
