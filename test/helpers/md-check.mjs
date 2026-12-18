@@ -216,5 +216,33 @@ const MARKDOWN = (UI_SRC.match(/export function Markdown\([\s\S]*?\n\}/) || ['']
 is('web/ui renders a message through md.js', true, /import \{ render as renderMd \} from '\.\.\/md\.js'/.test(UI_SRC) && /renderMd\(/.test(MARKDOWN));
 is('...appending its nodes, never markup', '', (MARKDOWN.match(/innerHTML|dangerouslySetInnerHTML/g) || []).join(','));
 is('...and the session screen draws its bubbles with it', true, /<Markdown text=\{m\.text\} \/>/.test(SESSION_SRC));
+const GHOSTS_SRC = code(read('web/ui/ghosts.jsx'));
+is('...and so does the ghosts screen', true,
+   /import \{[^}]*\bMarkdown\b[^}]*\} from '\.\/ui\.jsx'/.test(GHOSTS_SRC) && /<Markdown text=\{text\} \/>/.test(GHOSTS_SRC));
+
+// ── 8. the link a ghost hands its owner, as the node it becomes ───────────
+// A ghost links the record or the conversation it found (lib/ghosts-model.mjs, How you talk), so
+// the anchor md.js builds is now something the owner is MEANT to tap: it has to open beside the
+// app, a new tab on a desk and the browser on an installed phone, and never navigate the app away
+// from itself, and the page it opens gets neither the app as its opener nor its address. The
+// scheme rows above test safeHref alone; these test the node, which is what a tap reaches.
+{
+  const el = (tag) => ({ tag, attrs: {}, kids: [], className: '',
+    setAttribute(k, v) { this.attrs[k] = String(v); }, appendChild(n) { this.kids.push(n); return n; } });
+  const doc = { createElement: el, createDocumentFragment: () => el('#frag'), createTextNode: (text) => ({ tag: '#text', text }) };
+  const all = (n, out = []) => { out.push(n); for (const k of n.kids || []) all(k, out); return out; };
+  const words = (n) => n.tag === '#text' ? n.text : (n.kids || []).map(words).join('');
+  const anchors = (src) => all(md.toDom(md.parse(src), doc)).filter(n => n.tag === 'a');
+  const [a] = anchors('Two messages need you: [the email from the venue](https://mail.example.com/thread/42).');
+  is('a ghost\'s link to what it found is one anchor', 1, anchors('see [the email from the venue](https://mail.example.com/thread/42)').length);
+  is('...to the address it was given, under its plain words', ['https://mail.example.com/thread/42', 'the email from the venue'],
+     [a?.attrs.href, a ? words(a) : null]);
+  is('...opening outside the app, in a new tab or the browser', '_blank', a?.attrs.target);
+  is('...with no opener and no referrer for the page it opens', 'noopener noreferrer', a?.attrs.rel);
+  const bad = anchors('[x](javascript:alert(1)) [y](data:text/html,hi) [z](file:///etc/hosts)');
+  is('[x](javascript:…), data: and file: are not anchors', 0, bad.length);
+  const kept = words(md.toDom(md.parse('[x](javascript:alert(1)) here'), doc));
+  is('...and stay as the words somebody wrote', true, kept.includes('[x](javascript:alert(1))'));
+}
 
 console.log(rows.join('\n'));

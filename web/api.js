@@ -1405,6 +1405,9 @@ export const ATTACH_MAX_BYTES = 6 * 1024 * 1024;
 // Photos in one message. fleet-serve sizes its per-session quota to hold this many at the
 // limit above, so a message can never push its own first photos off the disk.
 export const ATTACH_PER_MESSAGE = 10;
+// An upload the server (or the size check) refused, with the HTTP status the words key off
+// (ui/attach-prep.js whyKey). The message stays technical: it is for the log, never the person.
+export class AttachError extends Error { constructor(m, status) { super(m); this.status = status; } }
 let attachN = 0;
 export async function attach(project, session, file) {
   if ((await ready()).mode !== 'server') {
@@ -1413,6 +1416,10 @@ export async function attach(project, session, file) {
     let stand = '';
     try { stand = localStorage.getItem(LS.attach) || ''; } catch {}
     if (stand) {
+      // A refusal on demand, for the screenshots and the browser rows: the status the server would answer.
+      let fail = 0;
+      try { fail = Number(localStorage.getItem('gf.fixture.attachFail')) || 0; } catch {}
+      if (fail) throw new AttachError(`refused (HTTP ${fail})`, fail);
       attachN += 1;
       const path = `${stand}/${attachN}.${/png/.test(file.type) ? 'png' : /^image/.test(file.type) ? 'jpg' : 'txt'}`;
       record('attach', { project, session, bytes: file.size }, `ok: ${path}`);
@@ -1428,7 +1435,7 @@ export async function attach(project, session, file) {
   // megabytes. Same limit, said the same way, before the cost is paid.
   if (file.size > ATTACH_MAX_BYTES) {
     const mb = (n) => Math.round(n / 1048576 * 10) / 10;
-    throw new Error(`that photo is ${mb(file.size)} MB and the limit is ${mb(ATTACH_MAX_BYTES)} MB`);
+    throw new AttachError(`that photo is ${mb(file.size)} MB and the limit is ${mb(ATTACH_MAX_BYTES)} MB`, 413);
   }
   const data = await new Promise((res, rej) => {
     const fr = new FileReader();
@@ -1452,7 +1459,7 @@ export async function attach(project, session, file) {
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   record('attach', { project, session, bytes: file.size }, j.ok ? `ok: ${j.path}` : `refused: ${j.text || r.status}`);
-  if (!j.ok) throw new Error(j.text || `attach failed (HTTP ${r.status})`);
+  if (!j.ok) throw new AttachError(j.text || `attach failed (HTTP ${r.status})`, r.status);
   return j;
 }
 
