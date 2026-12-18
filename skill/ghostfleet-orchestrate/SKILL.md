@@ -199,6 +199,28 @@ passively into an inbox you drain in one call:
   command: …"*. Act on it: `fleet-answer <worker>` for what you may answer, and tell the
   owner what it wants in one line when it is an approval, which is theirs to give.
 
+## Messaging your lead (you are the worker)
+
+To ask your lead something or tell it something, **`fleet-send master "<message>"`** (or the
+session that spawned you, if a sub-lead did; MCP: `fleet_send` with that session). A send
+to **your own lead** is a *message*, not a dispatch. It arrives in the lead's conversation
+**as a message from `<project>/<you>`**, not as a `❯` prompt its owner seems to have typed.
+It reaches a lead that is mid-turn at its next step, and starts a turn in a lead that is
+idle. The result line says which way it went:
+
+- `sent to <project>/master as an agent message from <project>/<you>`: it arrived as yours.
+  The lead can answer you the same way, with SendMessage to that name.
+- `not an agent message (<why>) — typing it into master's box instead`: the paste stood in,
+  for one of these reasons: a lead that is not a Claude session, a lead on another profile,
+  your own session's mod not running, or Claude Code refusing the name. It still arrives,
+  but as typed text.
+
+Calling SendMessage yourself with `to: "<project>/master"` works too, and reaches the same
+place. `fleet-send` is the one to reach for, because it knows when the message cannot go
+that way and types it in instead. `--message` (MCP `message: true`) sends any session a
+message this way. `--dispatch` (MCP `message: false`) types it in as a task even to your
+lead. A brief from a lead to a worker is always a dispatch: it has to start a task.
+
 ## Asking a session a question (not dispatching work)
 
 A plain `fleet-send` is **one-way**. The target works and its turn ends, but that `done`
@@ -322,6 +344,7 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | a follow-up on the SAME PR (red CI, a review note) | `fleet-send <session> "<follow-up>"` — refused for a worker whose task already shipped; `--anyway` only for same-work follow-ups |
 | **record what you heard** (you are the worker) | `fleet-ack "<one line of what you understood>" --from "<the decisions you are working from>"` |
 | **ask** a session something (answer comes back) | `fleet-send --reply-to me <session> "<question>"` |
+| **message your lead** (you are the worker) | `fleet-send master "<message>"` — arrives as a message FROM you, not a typed prompt |
 | read a worker's output | `fleet-read <session> [n]` |
 | **look at what was built** | `fleet-look.mjs <url \| file.html \| file.pdf>` — renders it and prints a PNG path; `Read` that path to actually see it. `--tree` for the accessibility tree |
 | **have another model read your diff** | `fleet-review` — runs the reviewing CLI's own non-interactive review. Defaults to uncommitted changes, else this branch against the integration branch, and to an agent OTHER than yours. Exactly one of the three ships a review; the rest say so rather than faking one |
