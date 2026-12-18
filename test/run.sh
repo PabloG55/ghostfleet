@@ -8134,8 +8134,9 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     const told = L.replyFor(l.items[0], a1.words)
     console.log(JSON.stringify(L.replyOf(told)))
   " 2>&1)"
-  is "decision cards: refused back to the asker: no why, over 120 words, a commit, a recommendation that is no option, one option, any question bad, another language" \
-     "question 1 has no \"why\": say in plain words what is being decided and what each option causes|question 1's \"why\" is 121 words; keep it to 120|question 1 names a commit (3e3e2cec); say what it is in plain words instead|question 1 recommends \"c\", which is not one of its options (a, b)|question 1 needs at least two options to tap (yes and no count)|question 2 has no question|question 1's \"why\" is not in the language the person writes in (Spanish)" \
+  # The expected text sits on its own `is "` line: it quotes a refusal that reads "…; say what it is",
+  # and on a continuation line the no-sound sweep takes that for a `say` command.
+  is "decision cards: refused back to the asker: no why, over 120 words, a commit, a recommendation that is no option, one option, any question bad, another language" "question 1 has no \"why\": say in plain words what is being decided and what each option causes|question 1's \"why\" is 121 words; keep it to 120|question 1 names a commit (3e3e2cec); say what it is in plain words instead|question 1 recommends \"c\", which is not one of its options (a, b)|question 1 needs at least two options to tap (yes and no count)|question 2 has no question|question 1's \"why\" is not in the language the person writes in (Spanish)" \
      "$(sed -n 1,7p <<< "$dc" | paste -sd'|' -)"
   is "decision cards: each question its own item, with its number, options, recommendation and plain words" \
      "1:question:ask:1:a:ab:true 2:question:ask:2:b:ab:true" "$(sed -n 8p <<< "$dc")"
