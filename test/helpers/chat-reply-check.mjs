@@ -12,7 +12,8 @@
 //      drag over a message and a swipe from the screen's left edge start nothing; a swipe to the
 //      right drags the message and brings the reply arrow up behind it, and let go past the mark
 //      it starts the reply; with no hover there, no message shows its Reply button; and a swipe
-//      that comes down while the chat still coasts from a flick starts all the same. A desk, in a
+//      that comes down while the chat still coasts from a flick starts all the same (n/a, saying
+//      why, on a machine where no touch of six lands on a coast). A desk, in a
 //      Chrome of its own with a mouse: the Reply button shows on the hovered message and on no other,
 //      and focus plus Enter starts the reply, Esc lets it go. Then the strip over the box says
 //      whose message and its start; what is sent is exactly the format of half 1; the strip goes;
@@ -37,6 +38,8 @@ const shots = process.argv[3];
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+// Not applicable, and why: never a pass, and the run names it at its end (test/run.sh, na).
+const na = (n, why) => rows.push(['#NA', n, String(why).replace(/[\x1f\n]/g, ' ')].join('\x1f'));
 const W = { en, es };
 
 // ── 1. the format ─────────────────────────────────────────────────────────────────────────────
@@ -199,7 +202,8 @@ try {
     await sleep(80);
   };
   const send = () => browser.evaluate(() => document.querySelector('.composer button[type=submit]').click());
-  const touch = (type, x, y) => browser.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }] });
+  // A touch event, at the moment it is sent unless it says when it happened (seconds since the epoch).
+  const touch = (type, x, y, when) => browser.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(x), y: Math.round(y) }], ...(when ? { timestamp: when } : {}) });
   // A finger from (x, y) along (dx, dy), in steps; let go unless `hold`.
   const drag = async (x, y, dx, dy, { hold = false, steps = 8 } = {}) => {
     await touch('touchStart', x, y); await sleep(30);
@@ -370,12 +374,25 @@ try {
           // The finger comes down the moment the flick is let go, on the middle of a message as it
           // will be by then: where it is at rest, less how far the coast has carried the chat when
           // a finger lands, which the browser reports on each try (about 58px, measured, so that is
-          // the first guess). An attempt counts only if that touchstart was uncancelable and on a
-          // message, so a coast that ended first is tried again, never passed. Short of the mark:
-          // it starts no reply.
+          // the first guess). Short of the mark: it starts no reply.
+          //
+          // The flick's events say when they happened. Chrome reads a flick's speed from its events'
+          // times, and an unstamped event's time is when it arrived: a runner that delivered the
+          // lift 80ms late read as a finger held still and then let go, which flings nothing, and
+          // every try then landed on a chat at rest (measured: [false,true] in all eight variants,
+          // the macOS runner's answer, from that one delay). Stamped, the same delay still coasts.
+          //
+          // The row is about a touch that lands on a coast, so a try counts only if its touchstart
+          // came uncancelable and on a message, and one that did not is tried again. If none does,
+          // the machine could not make the coast, and that is said as n/a with what each touchstart
+          // reported: a pass would claim a swipe that never happened, and a failure would blame the
+          // chat for the browser. Which of the two a touchstart is, the browser decides, not the
+          // chat, and the swipe on a chat at rest is proved by the rows above either way.
+          const coast = `${tag}: a swipe that comes down while the chat still coasts from a flick starts all the same`;
           await browser.evaluate(() => { if (!window.__starts) { window.__starts = []; addEventListener('touchstart', (e) => window.__starts.push({ held: e.cancelable, on: !!e.target.closest?.('.msg[data-k]'), top: document.querySelector('.chat')?.scrollTop }), { capture: true, passive: true }); } });
-          let caught = false, started = false, shift = 58;
-          for (let i = 0; i < 4 && !caught; i++) {
+          const tries = [];
+          let started = false, shift = 58;
+          for (let i = 0; i < 6 && !tries.some((t) => t && !t.held && t.on); i++) {
             await browser.evaluate(() => { const c = document.querySelector('.chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); });
             await settled();
             const at = await browser.evaluate((shift) => {
@@ -386,18 +403,20 @@ try {
               return { x: aims[0]?.x ?? box.left + box.width / 2, y: aims[0]?.y ?? box.top + box.height / 2, fx: box.left + box.width / 2, fy: box.bottom - 40 };
             }, shift);
             await swipedRows();
-            await touch('touchStart', at.fx, at.fy);
-            for (let j = 1; j <= 4; j++) { await touch('touchMove', at.fx, at.fy - 15 * j); await sleep(10); }
-            await touch('touchEnd', 0, 0);
+            const t0 = Date.now() / 1000;
+            await touch('touchStart', at.fx, at.fy, t0);
+            for (let j = 1; j <= 4; j++) { await touch('touchMove', at.fx, at.fy - 15 * j, t0 + 0.01 * j); await sleep(10); }
+            await touch('touchEnd', 0, 0, t0 + 0.045);
             await touch('touchStart', at.x, at.y);
             for (let j = 1; j <= 5; j++) { await touch('touchMove', at.x + 8 * j, at.y + 1); await sleep(16); }
-            const first = await browser.evaluate(() => window.__starts.at(-1));
+            const first = await browser.evaluate(() => window.__starts.at(-1) ?? null);
             started = (await swipedRows()) > 0;
             await touch('touchEnd', 0, 0); await settled();
-            caught = !!first && !first.held && first.on;
+            tries.push(first);
             if (first && Number.isFinite(first.top)) shift = first.top;
           }
-          is(`${tag}: a swipe that comes down while the chat still coasts from a flick starts all the same`, [true, true], [caught, started]);
+          if (tries.some((t) => t && !t.held && t.on)) is(coast, true, started);
+          else na(coast, `no try of ${tries.length} landed on a coast: touchstart came ${tries.map((t) => t ? `${t.held ? 'cancelable' : 'uncancelable'} on ${t.on ? 'a message' : 'the chat'}` : 'not at all').join(', ')}`);
         }
         if (!phone && lang === 'en') {
           // The owner's own reply, answered: it is quoted by its words, as "my message".

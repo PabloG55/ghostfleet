@@ -33378,6 +33378,9 @@ rm -rf "${CST:?}"
 # first event, and the chat had read that as the browser's scroll and dropped a real swipe: red one
 # run in eight on a macOS runner, where the row's fixed pauses ended before the coast did. The
 # product now decides such a touch by its direction, and the row waits for the chat at rest.
+# The row for that swipe is n/a, never a pass, where the machine cannot make the coast: no touch of
+# six landed uncancelable on a message. It says what each touchstart reported. A runner that sent
+# the flick's lift 80ms late flung nothing, which is why the flick now says when its events happened.
 group "chat reply: a swipe or a Reply button answers one message, sent with its quote"
 CRP="$(mktemp -d "$TEST_RUNS.$$.chatreply.XXXXXX")"
 node "$ROOT/test/helpers/chat-reply-check.mjs" "$ROOT/web" > "$CRP/rows" 2> "$CRP/err"; rc=$?
@@ -33389,7 +33392,8 @@ else
   is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
 fi
 while IFS=$'\x1f' read -r label want got; do
-  [ -z "$label" ] || [ "$label" = '#SKIP' ] || is "$label" "$want" "$got"
+  [ -z "$label" ] || [ "$label" = '#SKIP' ] && continue
+  if [ "$label" = '#NA' ]; then na "$want" "$got"; else is "$label" "$want" "$got"; fi
 done < "$CRP/rows"
 rm -rf "${CRP:?}"
 
