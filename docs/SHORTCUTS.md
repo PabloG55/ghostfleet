@@ -367,6 +367,14 @@ alone**. A dirty tree makes git refuse; the refusal is shown and forcing past it
 `f`, not a second `y` — a second `y` on a prompt that just failed is a reflex, and this
 one discards real work.
 
+Before git runs, `x` and `f` both ask whether **anyone** is standing in the tree: a pane on
+any tmux server of yours (another fleet's included), or any process whose cwd is inside it.
+If someone is, the tree is kept and the line says who and where (`keep billing-svc — live:
+session 'docs-pass' on fleet cf-personal-scratch`, or `— a process (pid 4242, node) has its cwd
+here`). There is nothing to force past here. `fleet-clean`, `fleet-stop --reclaim`,
+`fleet-worktrees` and `fleet-spawn --reuse` ask the same question, and a tree somebody is in
+is never drawn as `· FREE`.
+
 ### Live sessions vs. free worktrees — cards look different
 
 A worktree of the current project with **no live session** on it shows up as its own

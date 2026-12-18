@@ -10,8 +10,9 @@
 # git (clean/dirty + ahead/behind) · ASKED, the task it was spun up for (from the
 # manifest, led by its [kind] when it was spawned with --kind) · and UNDERSTOOD,
 # what its worker said it heard (fleet-ack, same manifest). A worktree is FREE = it exists, has NO live session on this fleet,
-# and its working tree is clean (a dirty, sessionless worktree has unfinished
-# work, so it's left alone, not offered for reuse).
+# NOBODY ELSE is standing in it either (a pane of any fleet, or any process — lib/occupants.mjs;
+# such a tree is "in use"), and its working tree is clean (a dirty, sessionless worktree has
+# unfinished work, so it's left alone, not offered for reuse).
 #
 # THE TWO COLUMNS SIT SIDE BY SIDE BECAUSE THE GAP BETWEEN THEM IS THE SIGNAL.
 # MEASURED: of 79 corrections that are about the agent rather than the code, 23 are
@@ -202,6 +203,32 @@ while IFS= read -r r; do [ -n "$r" ] && ROOTS="$ROOTS$r|"; done <<EOF
 $repos
 EOF
 
+# ANOTHER FLEET'S SESSION IS NOT VISIBLE ON THIS SOCKET, and neither is a process outside
+# tmux, so "no session here + clean" listed a tree another fleet was working in as FREE —
+# and a --reuse with --branch resets that tree --hard. Ask lib/occupants.mjs, once, about
+# every worktree that is not a clone's own root: a pane on ANY of this user's tmux servers,
+# or any process with its cwd inside. --free leaves tabs out, as sess_for above does. A
+# check that could not run marks every tree in use rather than guessing nobody is there.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
+HERE="$(cd "$(dirname "$_src")" && pwd)"
+cands=()
+while IFS=$'\t' read -r _w _; do
+  [ -n "$_w" ] && [ -d "$_w" ] || continue
+  is_root "$_w" && continue
+  case "$_w" in */.claude/worktrees/*) continue ;; esac
+  cands+=("$_w")
+done <<EOF
+$wts
+EOF
+OCC=""; OCC_RC=0
+[ "${#cands[@]}" -gt 0 ] && { OCC="$(node "$HERE/fleet-occupants.mjs" --free -- "${cands[@]}" 2>/dev/null)"; OCC_RC=$?; }
+occ_field() {                      # $1 = worktree, $2 = 3 (who) or 4 (reason)
+  case "$OCC_RC" in 0|1) ;; *) [ "$2" = 3 ] && echo "?" || echo "could not run the occupancy check (exit $OCC_RC)"; return ;; esac
+  awk -F'\t' -v w="$1" -v f="$2" '$1==w{print $f; exit}' <<< "$OCC"
+}
+inuse_list=""
+
 free=""; done_list=""
 while IFS=$'\t' read -r wt br; do
   [ -n "$wt" ] || continue
@@ -230,6 +257,11 @@ while IFS=$'\t' read -r wt br; do
     if is_parked "$sess"; then state=parked
     elif busy "$sess"; then state=busy
     else state=idle; fi
+  elif occ="$(occ_field "$wt" 4)" && [ -n "$occ" ]; then
+    # Somebody this fleet cannot see is in it. Not free, not stale: in use, and by whom.
+    state="in use"; sess="$(occ_field "$wt" 3)"; asked="-"; und="-"
+    inuse_list="$inuse_list
+  $base — $occ"
   else
     # no live session -> both manifest columns refer to a session that is gone; don't show
     # either one stale. They blank TOGETHER on purpose: an ASKED with no UNDERSTOOD beside
@@ -258,6 +290,10 @@ EOF
 
 { [ "$FREE_ONLY" = 1 ] || [ "$DONE_ONLY" = 1 ]; } && exit 0
 echo
+if [ -n "$inuse_list" ]; then
+  echo "In use outside this fleet — not offered, and not removed:$inuse_list"
+  echo
+fi
 if [ -n "$done_list" ]; then
   n="$(printf '%s' "$done_list" | wc -w | tr -d ' ')"
   echo "Finished ($n) — PR merged, nothing to lose:"

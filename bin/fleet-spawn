@@ -457,6 +457,23 @@ $panes
 EOF
 }
 FLEET_DIR_NOW="${CLAUDE_FLEET_DIR:-$CFG_DIR/fleet}"
+# ...AND WHO IS IN IT FROM ANYWHERE ELSE. sess_for sees this fleet's panes only, so a folder
+# another fleet's session was working in, or a process outside tmux, read as not busy — and a
+# --reuse with --branch runs `reset --hard` + `clean -fd` in it. lib/occupants.mjs asks the
+# whole machine; --free is fleet-worktrees' own rule (a tab is not an occupant), so what that
+# list offers is what this accepts. Prints the reason, or nothing when nobody is there; a
+# check that could not run is a reason too.
+occupied_by() {
+  local _s _o _rc
+  _s="${BASH_SOURCE[0]}"
+  while [ -L "$_s" ]; do _o="$(readlink "$_s")"; case "$_o" in /*) _s="$_o" ;; *) _s="$(dirname "$_s")/$_o" ;; esac; done
+  _o="$(node "$(cd "$(dirname "$_s")" && pwd)/fleet-occupants.mjs" --free -- "$1" 2>/dev/null)"; _rc=$?
+  case "$_rc" in
+    0) ;;
+    1) printf '%s\n' "$_o" | awk -F'\t' 'NR==1{print $4}' ;;
+    *) echo "could not run the occupancy check (exit $_rc)" ;;
+  esac
+}
 
 # ── THE MODEL FOR THIS KIND (lib/model-kind.sh) ──────────────────────────────
 # Resolved only now, for the reason the parent is: the map belongs to the project the worker
@@ -768,6 +785,8 @@ if [ -n "$REUSE" ]; then
     || { echo "fleet-spawn: '$REUSE' is not a git worktree — see: fleet-worktrees" >&2; exit 1; }
   s="$(sess_for "$WT")"
   [ -z "$s" ] || { echo "fleet-spawn: worktree '$REUSE' is busy (session '$s'); pick a FREE one (fleet-worktrees)" >&2; exit 1; }
+  s="$(occupied_by "$WT")"
+  [ -z "$s" ] || { echo "fleet-spawn: worktree '$REUSE' is in use — $s; pick a FREE one (fleet-worktrees)" >&2; exit 1; }
   if [ "$BRANCH_SET" = 1 ] || [ -n "$FROM" ]; then       # recycle: clean + rebranch in one step
     [ -n "$BRANCH" ] || BRANCH="$NAME"
     # BEFORE the reset --hard: a recycle throws the tree away, and doing that only to
@@ -794,6 +813,8 @@ elif [ -e "$WT" ]; then
   # was not actually given a clean place to happen.
   s="$(sess_for "$WT")"
   [ -z "$s" ] || { echo "fleet-spawn: worktree '$NAME' is busy (session '$s') — a new task is a new session: fleet-stop --reclaim $s first, or pick another name" >&2; exit 1; }
+  s="$(occupied_by "$WT")"
+  [ -z "$s" ] || { echo "fleet-spawn: worktree '$NAME' is in use — $s; pick another name" >&2; exit 1; }
   echo "fleet-spawn: $WT already exists — reusing it" >&2
   BRANCH="$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "${BRANCH:-$NAME}")"
 else

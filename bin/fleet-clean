@@ -25,6 +25,12 @@
 # about: the main checkout, a live session standing in the tree, and Claude's own
 # worktrees. Refused without --only, because "force" and "sweep the whole fleet" must
 # never be the same command.
+#
+# "A LIVE SESSION STANDING IN THE TREE" IS ASKED OF THE WHOLE MACHINE, not of this fleet
+# (lib/occupants.mjs): a pane on ANY tmux server of this user, or any process whose cwd is
+# inside. It used to be this socket's panes only, so a sweep from one fleet saw another
+# fleet's eight live worktrees as session-less and removed all eight in the same second,
+# mid-turn. A check that cannot run keeps the tree and says so.
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
@@ -107,11 +113,54 @@ pre_remove() {                     # $1 = worktree path; non-zero means DO NOT r
 echo "fleet-clean · $SOCK · repo $GITROOT · main=$MAIN · $([ "$GO" = 1 ] && echo 'EXECUTING' || echo 'DRY RUN (add --go to apply)')"
 git -C "$GITROOT" fetch --prune --quiet origin 2>/dev/null || true   # refresh 'gone' upstream tracking
 
-panes="$(tmux -u -L "$SOCK" list-panes -a -F '#{pane_current_path}	#{session_name}' 2>/dev/null || true)"
-sess_for() { local wt="$1" p s; while IFS=$'\t' read -r p s; do [ -n "$p" ] || continue
-  case "$p" in "$wt"|"$wt"/*) echo "$s"; return ;; esac; done <<EOF
-$panes
+# Where this file really lives: it is run through a ~/.local/bin symlink, and the check is
+# a sibling .mjs that install.sh does not link.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
+HERE="$(cd "$(dirname "$_src")" && pwd)"
+
+# Every worktree, once: the loop below walks it, and the occupancy check is asked about all
+# of them in ONE call (one process listing, not one per tree).
+WTLIST="$(git -C "$GITROOT" worktree list --porcelain 2>/dev/null | awk '
+  /^worktree /{ if(wt!=""&&!skip)print wt"\t"br; wt=substr($0,10); br="(detached)"; skip=0 }
+  /^branch / { b=$2; sub("refs/heads/","",b); br=b }
+  /^bare$/   { skip=1 }
+  /^$/       { if(wt!=""&&!skip){print wt"\t"br; wt=""} }
+  END        { if(wt!=""&&!skip)print wt"\t"br }
+')"
+cands=()
+while IFS=$'\t' read -r _w _; do
+  [ -n "$_w" ] && [ -d "$_w" ] || continue
+  if [ -n "$ONLY" ]; then case "$_w" in "$ONLY"|"$ONLY"/) ;; *) continue ;; esac; fi
+  cands+=("$_w")
+done <<EOF
+$(printf '%s\n' "$WTLIST" | tail -n +2)
 EOF
+# --settle under --only: that is fleet-stop --reclaim, which asks right after killing the
+# session, and a killed session's processes leave on their own schedule. Only processes
+# settle; a pane is a live session and a failed check is a failed check.
+OCC=""; OCC_RC=0
+if [ "${#cands[@]}" -gt 0 ]; then
+  OCC="$(node "$HERE/fleet-occupants.mjs" ${ONLY:+--settle 5} -- "${cands[@]}" 2>/dev/null)"; OCC_RC=$?
+fi
+case "$OCC_RC" in 0|1) ;; *) OCC="" ;; esac
+occupant() {                       # the reason someone is standing in $1, or nothing
+  case "$OCC_RC" in 0|1) ;; *) echo "could not run the occupancy check (exit $OCC_RC), so nobody is assumed absent"; return ;; esac
+  awk -F'\t' -v w="$1" '$1==w{print $4; exit}' <<< "$OCC"
+}
+# ANOTHER FLEET'S WORKTREE, even with nobody in it right now (an asleep session has no pane
+# and no process). The only record of which fleet a worktree is for is fleet-spawn's
+# manifest, <fleet dir>/<socket>.manifest.tsv, and it is a partial one: a row lives only
+# until fleet-stop, and only in THIS profile's fleet dir — another profile's fleets keep
+# theirs elsewhere and are not read. The sweep only: --only is somebody naming this tree.
+owner_fleet() {
+  local f k
+  for f in "$FLEET_DIR"/*.manifest.tsv; do
+    [ -f "$f" ] || continue
+    k="${f##*/}"; k="${k%.manifest.tsv}"
+    [ "$k" = "$SOCK" ] && continue
+    awk -F'\t' -v w="$1" '$1==w{f=1; exit} END{exit !f}' "$f" 2>/dev/null && { echo "$k"; return; }
+  done
 }
 
 # "yes" when git holds a lock on this worktree. Read from porcelain rather than by
@@ -151,11 +200,16 @@ while IFS=$'\t' read -r wt br; do
       [ -z "$(locked_wt "$wt")" ] || rmflags=" --force --force" ;;
   esac
   if [ ! -d "$wt" ]; then echo "  prune $base (dir gone)"; run "git -C '$GITROOT' worktree prune"; continue; fi
-  s="$(sess_for "$wt")"
+  s="$(occupant "$wt")"
   # Kept even under --force: this one is not about whether the work is finished. Another
   # session standing here would have its cwd pulled out from under it and start reporting
   # "working directory no longer exists" — a break in something nobody asked us to touch.
-  [ -z "$s" ] || { echo "  keep $base — live session '$s'"; kept=$((kept+1)); continue; }
+  # Whichever fleet it belongs to, and whether or not it is in tmux at all.
+  [ -z "$s" ] || { echo "  keep $base — $s"; kept=$((kept+1)); continue; }
+  if [ -z "$ONLY" ]; then
+    o="$(owner_fleet "$wt")"
+    [ -z "$o" ] || { echo "  keep $base — belongs to fleet $o (its manifest lists this worktree)"; kept=$((kept+1)); continue; }
+  fi
   if [ "$FORCE" = 1 ]; then
     echo "  remove $base ($br) — FORCED past the gates, on request (uncommitted or unpushed work is being deleted)"
     # --force skips the WORK gates, not the teardown: a leaked stack is not work in
@@ -212,13 +266,7 @@ while IFS=$'\t' read -r wt br; do
   [ "$del" = 1 ] && { echo "      delete branch $br — $dwhy"; run "git -C '$GITROOT' branch -D '$br'"; }
   removed=$((removed+1))
 done <<EOF
-$(git -C "$GITROOT" worktree list --porcelain 2>/dev/null | awk '
-  /^worktree /{ if(wt!=""&&!skip)print wt"\t"br; wt=substr($0,10); br="(detached)"; skip=0 }
-  /^branch / { b=$2; sub("refs/heads/","",b); br=b }
-  /^bare$/   { skip=1 }
-  /^$/       { if(wt!=""&&!skip){print wt"\t"br; wt=""} }
-  END        { if(wt!=""&&!skip)print wt"\t"br }
-')
+$WTLIST
 EOF
 run "git -C '$GITROOT' worktree prune"
 
