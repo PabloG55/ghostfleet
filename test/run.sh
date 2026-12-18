@@ -36200,6 +36200,168 @@ else
   skip "one conversation, one slot" "node, jq or tmux missing"
 fi
 
+# ── AN EXITED SESSION COMES BACK ON ITS OWN CONVERSATION ─────────────────────
+# A lead typed /exit, pressed Enter on "press Enter to resume it here", and got a brand-new
+# conversation, with its own sitting in the folder; the start before that had done the same.
+# Two causes, each reproduced here against the real launchers and the real hook:
+#   X1  the install was reached through a symlinked directory (a home folder renamed, the old
+#       name left as a link, ~/.local/bin's links still spelled the old way). Node resolves the
+#       main module through symlinks and argv[1] does not, so lib/slot-claim.mjs's "am I the
+#       program" never matched: pick, fallback and held all did nothing and exited 0. The
+#       launcher read that as "this slot has nothing" and started fresh — and read `held`'s
+#       empty exit 0 as a holder, refusing every explicit id;
+#   X2  SessionEnd deletes a session's record, so after a plain /exit nothing named the slot's
+#       conversation: it came back only if it was the folder's newest unclaimed one, a one-shot
+#       run in the same folder a second later beat it, and another card could take it;
+#   X3  agent-here's relaunch carried the FIRST start's environment, so a spawned worker
+#       (CLAUDE_FLEET_FRESH=1) started fresh on every "resume it here";
+# and when a slot's conversation exists but cannot be resumed, the fresh start says so, with
+# the id, where it can still be read once the TUI has drawn over it.
+#   WATCHED GOING RED: with slot-claim's guard back on pathToFileURL(argv[1]) X1's three rows
+# fail (fresh, fresh, refused); without the hook's .last block X2's first two fail (the
+# one-shot, then the lead's own taken by another card); without relaunch_env X3 starts fresh.
+group "an exited session comes back on its own conversation"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  EX="$(cd "$(mktemp -d "$TEST_RUNS.$$.exit.XXXXXX")" && pwd -P)"
+  EXW="$EX/acme-api"; EXC="$EX/home/.claude"; EXF="$EXC/fleet"
+  mkdir -p "$EXW" "$EXF" "$EX/bin" "$EX/home"
+  EXP="$EXC/projects/$(printf '%s' "$EXW" | sed 's#[/.]#-#g')"; mkdir -p "$EXP"
+  EXS=cf-acme-api
+  cat > "$EX/bin/claude" <<STUB
+#!/bin/sh
+[ "\$1" = agents ] && exit 0
+[ "\$1" = --help ] && exit 0
+printf '%s\n' "\$*" > "$EX/argv.claude"
+STUB
+  chmod +x "$EX/bin/claude"
+  # The install, reached the way the machine above reached it: through a link to a directory.
+  ln -s "$ROOT" "$EX/install"
+  M=11111111-1111-4111-8111-111111111111   # the lead's, born as acme-api/master
+  Z=77777777-7777-4777-8777-777777777777   # a one-shot run in the same folder, nobody's
+  U=44444444-4444-4444-8444-444444444444   # nobody's, and old
+  W=88888888-8888-4888-8888-888888888888   # a worker's, born as acme-api/toolbox
+  exconvo() {   # id title-or-empty touch-stamp
+    local f="$EXP/$1.jsonl"
+    [ -n "$2" ] && printf '{"type":"custom-title","customTitle":"%s","sessionId":"%s"}\n' "$2" "$1" > "$f" || : > "$f"
+    printf '{"type":"user","cwd":"%s","message":{"role":"user","content":"which fields are duplicated?"}}\n' "$EXW" >> "$f"
+    touch -t "$3" "$f"
+  }
+  exrecord() {  # id slot ts
+    printf '{"session_id":"%s","sock":"%s","slot":"%s","pane":"%%0@1","cwd":"%s","transcript":"%s/%s.jsonl","status":"ready","ts":%s}\n' \
+      "$1" "$EXS" "$2" "$EXW" "$EXP" "$1" "$3" > "$EXF/$1.json"
+  }
+  exend() {     # id slot reason — the real hook's SessionEnd, from the pane of that slot
+    printf '{"hook_event_name":"SessionEnd","session_id":"%s","cwd":"%s","transcript_path":"%s/%s.jsonl","reason":"%s"}' "$1" "$EXW" "$EXP" "$1" "$3" \
+    | env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SLOT="$2" CLAUDE_FLEET_SOCK="$EXS" CLAUDE_FLEET_DIR="$EXF" \
+          CLAUDE_CONFIG_DIR="$EXC" CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  exlaunch() {  # launcher-path slot [env...] — prints the --resume id, or "fresh"
+    rm -f "${EX:?}/argv.claude"
+    ( cd "$EXW" && env -u ZELLIJ_SESSION_NAME -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH -u TMUX \
+        HOME="$EX/home" PATH="$EX/bin:$PATH" CLAUDE_CONFIG_DIR="$EXC" CLAUDE_FLEET_DIR="$EXF" \
+        CLAUDE_FLEET_SOCK="$EXS" CLAUDE_FLEET_NO_OBSERVE_CONTRACT=1 "${@:3}" \
+        /bin/bash "$1" "$2" 2>"$EX/stderr" )
+    if [ ! -f "$EX/argv.claude" ]; then echo "refused"
+    else r="$(sed -n 's/.*--resume \([^ ]*\).*/\1/p' "$EX/argv.claude")"; echo "${r:-fresh}"; fi
+  }
+  exconvo "$U" "" 202601010000
+  exconvo "$M" acme-api/master 202601020000
+
+  # X1: no record (SessionEnd took it), one conversation in the folder, the install via a link.
+  is "X1: through a symlinked install, slot-claim still answers as a program" "$M" \
+     "$(cd "$EXW" && node "$EX/install/lib/slot-claim.mjs" fallback --dir "$EXF" --sock "$EXS" --slot master \
+          --cwd "$EXW" --projects-dir "$EXP" 2>/dev/null | cut -d $'\x1f' -f1)"
+  is "X1: a lead relaunched through a symlinked install resumes its conversation" "$M" \
+     "$(exlaunch "$EX/install/bin/claude-here" master)"
+  is "X1: ...and an explicit id through it is resumed, not refused for a holder with no pid" "$M" \
+     "$(exlaunch "$EX/install/bin/claude-here" master CLAUDE_FLEET_RESUME="$M")"
+  # ...and the next one written that way. Everything the fleet runs from its install, asked
+  # of the line that decides "am I the program": argv[1] must be realpath'd before it is
+  # compared, because import.meta.url already is.
+  exbad="$(cd "$ROOT" && git ls-files -- 'bin/*.mjs' 'lib/*.mjs' 'mcp/*.mjs' 'hooks/*.mjs' 'mods/*.mjs' 'scripts/*.mjs' \
+     | xargs grep -n 'process\.argv\[1\]' 2>/dev/null | grep 'import\.meta' \
+     | grep -vE 'realpathSync\(process\.argv\[1\]\)|real\(process\.argv\[1\]\)')"
+  is "X1: every installed .mjs compares a realpath'd argv[1] with import.meta.url" "" "$exbad"
+  for f in lib/pane-limit.mjs lib/accounts.mjs; do
+    # The same guard elsewhere: run through the link, the CLI must do something rather than exit 0
+    # in silence. pane-limit answers 1 ("not limited") on an empty pane; accounts prints a usage.
+    exo="$(cd "$EX" && node "$EX/install/$f" </dev/null 2>&1; echo "rc=$?")"
+    is "X1: $f runs as a program through a symlinked install" "yes" \
+       "$([ "$exo" != "rc=0" ] && echo yes || echo "no: $exo")"
+  done
+
+  # X2: the lead exits through the real hook. Its record goes; what it ended on stays.
+  exrecord "$M" master 1000
+  exend "$M" master prompt_input_exit
+  is "X2: SessionEnd still removes the record" "gone" "$([ -e "$EXF/$M.json" ] && echo there || echo gone)"
+  is "X2: ...and leaves which conversation the slot ended on" "$M" "$(jq -r .id "$EXF/$EXS.master.last" 2>/dev/null)"
+  # A one-shot in the same folder a moment later is the folder's newest, and nobody's.
+  exconvo "$Z" "" 202601030000
+  is "X2: the relaunch resumes the conversation the slot ended on, not the folder's newest" "$M" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  rm -f "${EXP:?}/$Z.jsonl"
+  is "X2: another card's fallback does not take the conversation a lead exited" "$U" \
+     "$(exlaunch "$ROOT/bin/claude-here" notes)"
+  # A later session in the slot outranks what it ended on before: the newest of the slot's own.
+  exconvo "$W" acme-api/master 202601040000; exrecord "$W" master "$(( $(date +%s) + 60 ))"
+  is "X2: a later session in the slot (its record newer) wins over an older exit" "$W" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  rm -f "${EXF:?}/$W.json"
+  # /clear moves the slot on: the session it ended is not the one to come back to.
+  rm -f "${EXF:?}/$EXS.master.last"; exrecord "$M" master 1000
+  exend "$M" master clear
+  is "X2: a /clear does not leave the cleared conversation as the slot's last" "none" \
+     "$([ -e "$EXF/$EXS.master.last" ] && jq -r .id "$EXF/$EXS.master.last" || echo none)"
+  exrecord "$M" master 1000; exend "$M" master prompt_input_exit
+
+  # Held elsewhere: not resumed into a second pane, NOT swapped for the folder's newest, and said.
+  exconvo "$Z" "" 202601030000
+  ( exec -a "claude --resume $M" sleep 60 ) & EXH=$!; disown "$EXH"
+  sleep 0.3
+  rm -f "${EXF:?}/$EXS.inbox"
+  is "held: a slot whose conversation another process has open starts fresh, not on the folder's newest" "fresh" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  is "held: ...saying which conversation it did not resume" "yes" \
+     "$(grep -q "NOT resuming — $M is this slot's conversation" "$EX/stderr" && echo yes || echo "no: $(cat "$EX/stderr")")"
+  is "held: ...and filing it where it can be read after the TUI draws" "yes" \
+     "$(grep -q . <<< "$(awk -F'\t' -v id="$M" '$2=="master" && $3=="need-you" && index($4, id)' "$EXF/$EXS.inbox" 2>/dev/null)" && echo yes || echo no)"
+  reap "$EXH"
+  rm -f "${EXP:?}/$Z.jsonl" "${EXF:?}/$EXS.inbox"
+
+  # X3: "press Enter to resume it here", in a real pane, under agent-here. The worker was spawned
+  # with CLAUDE_FLEET_FRESH=1; its first start is fresh, and the stub then plays a session that
+  # ends: the hook's SessionEnd for the conversation it was on, then exit.
+  cat > "$EX/bin/claude" <<STUB
+#!/bin/sh
+[ "\$1" = agents ] && exit 0
+[ "\$1" = --help ] && exit 0
+printf '%s\n' "\$*" >> "$EX/argv.log"
+sleep 2
+printf '{"hook_event_name":"SessionEnd","session_id":"%s","cwd":"%s","reason":"prompt_input_exit"}' "$W" "$EXW" \
+  | CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_NOTIFIER=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+STUB
+  chmod +x "$EX/bin/claude"
+  exconvo "$W" acme-api/toolbox 202601050000; exrecord "$W" toolbox 2000
+  rm -f "${EX:?}/argv.log"
+  env -u TMUX HOME="$EX/home" PATH="$EX/bin:$ROOT/bin:$PATH" tmux -L "$EXS" new-session -d -s toolbox -c "$EXW" -x 120 -y 30 \
+    -e CLAUDE_CONFIG_DIR="$EXC" -e CLAUDE_FLEET_DIR="$EXF" -e CLAUDE_FLEET_SOCK="$EXS" -e CLAUDE_FLEET_FRESH=1 \
+    -e CLAUDE_FLEET_AGENT=claude -e CLAUDE_FLEET_MIN_RUN=1 \
+    -e CLAUDE_FLEET_NO_OBSERVE_CONTRACT=1 -e CLAUDE_FLEET_KNOW=off -e CLAUDE_FLEET_NOTIFIER=off \
+    "exec /bin/bash $ROOT/bin/agent-here toolbox" 2>/dev/null
+  ei=0; while ! grep -q "press Enter" <<< "$(tmux -L "$EXS" capture-pane -p -t toolbox 2>/dev/null)" && [ "$ei" -lt 150 ]; do sleep 0.1; ei=$((ei+1)); done
+  is "X3: a spawned worker's first start is fresh, as asked" "fresh" \
+     "$(grep -q -- --resume <<< "$(head -1 "$EX/argv.log" 2>/dev/null)" && echo resumed || echo fresh)"
+  tmux -L "$EXS" send-keys -t toolbox Enter 2>/dev/null
+  ei=0; while [ "$(wc -l < "$EX/argv.log" 2>/dev/null | tr -d ' ')" -lt 2 ] && [ "$ei" -lt 100 ]; do sleep 0.1; ei=$((ei+1)); done
+  is "X3: \"press Enter to resume it here\" resumes the conversation that pane just ended" "$W" \
+     "$(sed -n '2s/.*--resume \([^ ]*\).*/\1/p' "$EX/argv.log" 2>/dev/null)"
+  tmux -L "$EXS" kill-server 2>/dev/null
+  rm -rf "${EX:?}"
+else
+  skip "an exited session comes back on its own conversation" "node, jq or tmux missing"
+fi
+
 # ── a run leaves no fleet-serve it did not find ──────────────────────────────
 # Eight leaked daemons were found on loopback ports, from suite runs in worktrees that had
 # since been removed. Two halves: a run that was KILLED must be reapable by the next one
