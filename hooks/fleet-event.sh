@@ -2343,6 +2343,10 @@ fi
 case "${CLAUDE_FLEET_NOTIFIER:-}" in off|none|false) EVENT_QUIET=1 ;; *) EVENT_QUIET=0 ;; esac
 # A quiet heartbeat is not a finished turn anybody is waiting for (HEARTBEAT_PROMPT, above).
 [ "$TURN" = heartbeat-ok ] && EVENT_QUIET=1
+# A ghost speaks in the Ghosts app (its sheets, the phone push), not in a terminal: to a person
+# who only uses Ghosts this popup is a shell's name and a keyboard chord for a grid they never
+# opened. bin/fleet-companion --as leaves <sock>.<slot>.ghost beside the session's markers.
+[ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -f "$FLEET_DIR/$SOCK.$SLOT.ghost" ] && EVENT_QUIET=1
 if [ "$EVENT_QUIET" = 0 ] \
    && { [ "$EVENT" = "Stop" ] || { [ "$EVENT" = "Notification" ] && [ "$status" = "need-you" ]; }; }; then
   # A bridge for another agent (hooks/agy-fleet-event.sh, hooks/cursor-fleet-event.sh) names it, so its popup does not
@@ -2419,7 +2423,7 @@ if [ "$EVENT_QUIET" = 0 ] \
       ( osascript -e "display notification \"$msg\" with title \"$ttl\" sound name \"$sound\"" >/dev/null 2>&1 & )
     elif command -v notify-send >/dev/null 2>&1; then
       ( notify-send "$ttl" "$msg" >/dev/null 2>&1 & )
-    elif grep -qi microsoft /proc/version 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
+    elif grep -qi microsoft "${CLAUDE_FLEET_PROC_VERSION:-/proc/version}" 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
       # WSL: notify-send usually has no DBus/X, so raise a Windows toast instead
       ( powershell.exe -NoProfile -Command "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(5000, '$ttl', '$msg', 'Info')" >/dev/null 2>&1 & )
     fi
