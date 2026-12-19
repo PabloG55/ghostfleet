@@ -103,11 +103,39 @@ const server = http.createServer((req, res) => {
     res.on('close', () => { if (waiter === mine) { clearTimeout(t); waiter = null; } });
   } else { res.writeHead(404); res.end(); }
 });
-const order = (what) => { if (waiter) waiter({ do: what }); else queue.push({ do: what }); };
+const order = (what) => { const c = typeof what === 'string' ? { do: what } : what; if (waiter) waiter(c); else queue.push(c); };
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const URL_ = `http://127.0.0.1:${server.address().port}/screen-chat.html?report`;
 
-let real = null, app = null, cover = null;
+let real = null, app = null, cover = null, activator = null;
+// FOR THE MEASUREMENT ONLY: tells a window it is active, or that it is not, the way the helper does
+// around its keys, so how a hidden page's tree answers to that can be measured without a key.
+const ACTIVATOR = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Act {
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+'@
+[Console]::Out.WriteLine('ready'); [Console]::Out.Flush()
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $p = $line.Split(' '); $top = [IntPtr][long]$p[1]; $fg = [Act]::GetForegroundWindow(); $r = [IntPtr]::Zero
+  if ($p[0] -eq 'on') { [void][Act]::SendMessageTimeoutW($top, 6, [IntPtr]1, $fg, 2, 2000, [ref]$r) } else { [void][Act]::PostMessageW($top, 6, [IntPtr]0, $fg) }
+  [Console]::Out.WriteLine('done'); [Console]::Out.Flush()
+}
+`;
+function startActivator() {
+  const f = path.join(tmp, 'activate.ps1');
+  fs.writeFileSync(f, ACTIVATOR);
+  const p = spawn('powershell.exe', [...PS, f], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  const waiting = [];
+  p.stdout.on('data', d => { out += d; let i; while ((i = out.indexOf('\n')) >= 0) { const l = out.slice(0, i).trim(); out = out.slice(i + 1); const w = waiting.shift(); if (w) w(l); } });
+  const next = () => new Promise(r => { waiting.push(r); });
+  const ready = Promise.race([next(), wait(60000).then(() => 'timeout')]);
+  return { ready, say: async (line) => { const r = next(); p.stdin.write(`${line}\n`); return Promise.race([r, wait(5000).then(() => 'timeout')]); }, proc: p };
+}
 const hardStop = setTimeout(() => { report('it did not finish in 12 minutes'); }, 12 * 60000);
 
 async function main() {
@@ -218,6 +246,53 @@ async function one(T, helper, ops) {
   is(R.open, [true, still], [!!cw.handle, c0], JSON.stringify({ foreground: st0.foreground, cover: cw.handle, chat: chat.handle, page }));
   if (!c0.front) return 'the person\'s window does not have the foreground';
 
+  // ── HOW STALE A HIDDEN PAGE'S TREE IS: measured, not asserted ──
+  // A change the page makes while covered (its focus moving, its box's text) is timed until UI
+  // Automation says it: on its own, after a look at the window, and while the window is told it is
+  // active. The helper's keys go only where the tree says the focus is, and its Enter is judged by
+  // the box's text, so a tree that lags is a key sent somewhere the guard never saw.
+  const focusSays = async () => { const f = await helper.request('focused', { window: TITLE }); return f.ok ? `${f.target.type} "${f.target.name}"` : `nothing (${f.text})`; };
+  const valueSays = async () => { const t = await helper.request('tree', { window: TITLE, depth: 16, max: 120 }); const e = (t.elements || []).find(x => x.name === 'Message'); return e ? e.value : '(no box)'; };
+  {
+    const caught = async (say, want, ms) => { const t0 = Date.now(); let last = ''; for (;;) { last = await say(); if (want(last)) return { ms: Date.now() - t0, last }; if (Date.now() - t0 > ms) return { ms: null, last }; await wait(150); } };
+    const act = startActivator();
+    activator = act.proc;
+    const actOk = (await act.ready) === 'ready';
+    const sayOf = (r) => (r.ms === null ? `not yet (it said ${JSON.stringify(r.last)})` : `after ${r.ms} ms`);
+    async function lag(what, change, say, want) {
+      const parts = [];
+      await change();
+      let r = await caught(say, want, 6000);
+      parts.push(`on its own ${sayOf(r)}`);
+      if (r.ms === null) {
+        await helper.request('look', { window: TITLE, max: 400 });
+        r = await caught(say, want, 3000);
+        parts.push(`after a look ${sayOf(r)}`);
+      }
+      if (r.ms === null && actOk) {
+        await act.say(`on ${chat.handle}`);
+        r = await caught(say, want, 3000);
+        await act.say(`off ${chat.handle}`);
+        parts.push(`told it is active ${sayOf(r)}`);
+        if (r.ms === null) { r = await caught(say, want, 3000); parts.push(`then told it is not ${sayOf(r)}`); }
+      }
+      const k = await covered();
+      measured.push(`${T.label}, covered: ${what}: ${parts.join('; ')}${k.front && k.over && k.cursor ? '' : ` (the person's window: ${JSON.stringify(k)})`}`);
+    }
+    if (!actOk) measured.push(`${T.label}: the activator did not start, so nothing was told it is active`);
+    await lag('the page moved its focus to Send; the tree said Send', async () => { order('focus-send'); await until(() => page.focus === 'send', 5000); },
+      focusSays, (x) => x.includes('"Send"'));
+    await lag('the page put its focus back in the box; the tree said Message', async () => { order('reset'); await until(() => page.focus === 'box' && page.box === 'hola', 5000); },
+      focusSays, (x) => x.includes('"Message"'));
+    await lag('the page set the box to "hola mundo"; the tree said so', async () => { order({ do: 'text', text: 'hola mundo' }); await until(() => page.box === 'hola mundo', 5000); },
+      valueSays, (x) => /^hola mundo\s*$/.test(x || ''));
+    await lag('the page set the box back to "hola"; the tree said so', async () => { order('reset'); await until(() => page.box === 'hola' && page.focus === 'box', 5000); },
+      valueSays, (x) => /^hola\s*$/.test(x || ''));
+    try { act.proc.stdin.end(); } catch {}
+    kill(act.proc);
+    await wait(500);
+  }
+
   // ── held, as before ──
   const enter = { name: 'Message', window: TITLE, keys: ['enter'] };
   let n = ops.length, a = asked.length;
@@ -236,6 +311,7 @@ async function one(T, helper, ops) {
      [!!s1.isError, text(s1).startsWith(`Pressed enter in "Message" in "${chat.title}" in the background, by message WM_ACTIVATE`), page.sent, page.via, page.box,
       page.kd.filter(k => k.startsWith('Enter/Enter/b')).length, text(s1).includes(S.STAYED)], `${text(s1)} / ${JSON.stringify(page)}`);
   is(R.kept, [still, [], 0], [k1, opsSince(n, 'click', 'type'), handsAsked(a)], JSON.stringify(opsSince(n, 'bg')));
+  measured.push(`${T.label}, covered: the helper judged the Enter that sent ${/nothing in the window changed that could be read/.test(text(s1)) ? 'UNCLEAR (the box\'s text did not change in the tree in time)' : 'done'}`);
 
   // ── by window: the field that has the focus, as the guard is shown it ──
   if (!await setUp(true)) return 'the page did not reset';
@@ -257,6 +333,8 @@ async function one(T, helper, ops) {
   const p1 = await call('type', enter);
   await until(() => page.nl >= 1, 5000);
   is(R.plain, [false, 1, 2, true, still], [!!p1.isError, page.nl, page.sent.length, text(p1).endsWith(S.STAYED), await covered()], `${text(p1)} / ${JSON.stringify(page)}`);
+  await wait(2000);
+  measured.push(`${T.label}, covered: after the line break, the page's box held ${JSON.stringify(page.box)} and two seconds on the tree said ${JSON.stringify(await valueSays())}`);
 
   // ── the focus elsewhere in the page: not there, and the owner is asked ──
   if (!await setUp(true, true)) return `the page did not move its focus: ${JSON.stringify(page)}`;
@@ -316,7 +394,7 @@ function report(stopped) {
     try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Enter in a chat app built on Chromium, behind the person's window\n\n${stopped ? `Stopped early: ${stopped}\n\n` : ''}${md.join('\n')}\n${notes}`); } catch {}
   }
   try { real?.close(); } catch {}
-  kill(cover); kill(app);
+  kill(cover); kill(app); kill(activator);
   server.close();
   process.exitCode = bad ? 1 : 0;
   setTimeout(() => process.exit(bad ? 1 : 0), 4000).unref();

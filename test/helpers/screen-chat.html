@@ -29,7 +29,8 @@
   title stays "Stand-in chat" and the same state is POSTed to /state, numbered, with the run it is for. The helper judges a press by
   whether the window changed, its title included, so a page whose title counted keydowns would make
   every key look like it worked. /cmd is long-polled for what to do next (reset, plain, focus the
-  Send button), so nothing outside the page has to press anything in it to set a row up.
+  Send button, set the box's text and leave the focus where it is), so nothing outside the page
+  has to press anything in it to set a row up.
 -->
 <html><head><meta charset="utf-8"><title>Stand-in chat</title>
 <style>
@@ -111,6 +112,7 @@ async function orders() {
       if (c.do === 'reset') reset(true);
       else if (c.do === 'plain') reset(false);
       else if (c.do === 'focus-send') { document.getElementById('send').focus(); show(); }
+      else if (c.do === 'text') { box.textContent = String(c.text || ''); S.model = box.textContent; show(); }
       else if (c.do === 'show') show();
     } catch { await new Promise(r => setTimeout(r, 500)); }
   }
