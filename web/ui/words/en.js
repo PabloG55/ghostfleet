@@ -1765,6 +1765,7 @@ export default {
   "ghosts.reload.name": "new name",
   "ghosts.reload.role": "what it does",
   "ghosts.reload.principal": "its place in the team",
+  "ghosts.reload.language": "the language of the app",
   "ghosts.hold.q": "Can I do this?",
   "ghosts.hold.open": "Open {where}",
   "ghosts.hold.send": "Send a {method} to {where}",

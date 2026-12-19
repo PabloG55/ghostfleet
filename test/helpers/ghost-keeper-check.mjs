@@ -640,6 +640,46 @@ try {
   // A colour is on the screen only: nothing to restart for.
   await G.route({ method: 'POST', p: '/api/ghosts/edit', body: { slug: 'sage-crane', patch: { color: 'amber' } }, deps });
   is('a new colour restarts nothing', null, meta('sage-crane')?.reload ?? null);
+  // THE OWNER'S LANGUAGE. A turn resumed by a screen card's answer, a tool result or a note has
+  // English as its latest input, so "the language they write in" alone sent a Spanish conversation
+  // into English. The app's language is told to the ghosts (route `lang`) and named in every
+  // CLAUDE.md; a ghost that is up loads it by the same restart as a new role.
+  const MD = path.join(GH, 'sage-crane', 'CLAUDE.md');
+  const talk = () => (fs.readFileSync(MD, 'utf8').match(/Answer in plain, short words, (.*)/) || [])[1] || '';
+  is('the language is unknown to begin with: "the language they write in"', 'in the language they write in.', talk());
+  const sp = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
+  is('telling the ghosts the app is in Spanish is accepted', [200, 'es'], [sp.status, sp.json.lang]);
+  is('...CLAUDE.md says to answer in Spanish whatever a tool, a note or a card is in', [true, true, false],
+     [/^always in Spanish: /.test(talk()), /whatever language a tool result, a note or a card is in/.test(talk()), /they write in/.test(talk())]);
+  is('...and a ghost that is up is asked to restart for it, as for a new role', ['language'], meta('sage-crane')?.reload?.why);
+  // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
+  { const ticks = []; for (let i = 0; i < 24 && !ofCrane(ticks).length; i++) ticks.push(...await keep3(5));
+    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['language'], drain: true }], ofCrane(ticks)); }
+  const ar2 = audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'sage-crane').at(-1);
+  is('...and the restart is audited as the language', true, /the language of the owner's app/.test(ar2?.output || ''));
+  const again = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
+  is('the same language said again restarts nothing', [200, null], [again.status, meta('sage-crane')?.reload ?? null]);
+  const bad = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'fr' }, deps });
+  is('a language the app does not speak is refused, and changes nothing', [400, true], [bad.status, /^always in Spanish/.test(talk())]);
+  const byGhost = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en', by: { sock: SOCK, slot: 'sage-crane' } }, deps: { ...deps, caller: { sock: SOCK, slot: 'sage-crane' } } });
+  is('a ghost cannot choose the language it is held to', [403, true], [byGhost.status, /^always in Spanish/.test(talk())]);
+  const en2 = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en' }, deps });
+  is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
+  { const ticks = []; for (let i = 0; i < 24 && !ofCrane(ticks).length; i++) ticks.push(...await keep3(5));
+    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['language'], drain: true }], ofCrane(ticks)); }
+  const MD2 = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
+  const blockOf = (lang) => MD2.ghostBlock({ name: 'Sage Crane', slug: 'sage-crane', role: 'x', about: 'y', lang });
+  is('the instructions for es, en and unknown say Spanish, English and the old rule', [true, true, true],
+     [/always in Spanish/.test(blockOf('es')), /always in English/.test(blockOf('en')), /in the language they write in\./.test(blockOf(undefined)) && !/always in/.test(blockOf(null))]);
+  // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
+  // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
+  // After a screen hold resumes its turn, the latest input is the note below, in English. The
+  // block it resumes under says Spanish whatever a note is in, and no note names a language of its own.
+  const heldAct = { acts: [{ kind: 'screen', action: 'click' }] };
+  is('a screen hold\'s three notes (once, always, no) name no language of their own', [false, false, false],
+     ['once', 'always', 'no'].map(k => /Spanish|English|Español/.test(MD2.holdNote(heldAct, k, []))));
+  is('the no-note has the ghost say it in the owner\'s language', true, /in the owner's language/.test(MD2.holdNote({ acts: [{ kind: 'program', program: 'mail' }] }, 'no', [])));
   // ── USE THIS COMPUTER OFF RESTARTS IT, AND ITS BROWSER'S TOOL BINDS ITS SOCKET ANEW ──
   // While Use this computer was on, the ghost could have put a listener of its own where its
   // browser's control socket is; the fill refuses a password or a code until that socket was bound

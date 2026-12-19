@@ -150,6 +150,8 @@ is('a ghost cannot write who may use the screen', 'deny',
    G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.SCREEN_FILE), content: '{}' }, {}, ctx).verdict);
 is('… nor who may use this computer', 'deny',
    G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.COMPUTER_FILE), content: '{}' }, {}, ctx).verdict);
+is('… nor the language it is held to answer in', 'deny',
+   G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.LANG_FILE), content: 'en' }, {}, ctx).verdict);
 // …nor turn it on through fleet-ghost: with its session cleared from its environment the server
 // would take it for the owner, so the command is refused before it runs, with every switch off too.
 const allOff = { switches: { message: false, data: false, money: false, host: false } };
@@ -181,7 +183,7 @@ is('… and for a shortcut a field takes as editing, which holds nothing on its 
    'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to press Ctrl+A in "Cliente"',
    M.actPlain(firstAct(G.screenDecide(hands({ action: 'type', target: field('Cliente'), window: W, keys: ['ctrl+a'], length: 0 }), {}))));
 is('told no, the ghost says in one line what it could not do and does not try another way', true,
-   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
+   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line, in the owner's language, what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
 const md = M.claudeMd({ name: 'Steady Heron', screen: true });
 is('the ghost\'s CLAUDE.md says the screen works in the background, how to retry, and what an Esc means', [true, true, true, true, false],
    [/Everything is done in the background first/.test(md), /nothingHappened: true/.test(md), /"paused: the person pressed Esc"/.test(md), /asks? the owner for their mouse and keyboard/.test(md),
