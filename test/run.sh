@@ -12461,8 +12461,12 @@ if command -v node >/dev/null 2>&1; then
   sfp() { sx "$SYM/home/.local/bin/fleet-project" "$@"; }
   is "lib/accounts.mjs project-get, run through the linked directory, answers" "default" \
      "$(sx node "$SG/lib/accounts.mjs" project-get cf-acme-api | cut -f1)"
-  is "ee/install/cli.mjs --help, through the link, prints its usage" "yes" \
-     "$([ "$(node "$SG/ee/install/cli.mjs" --help 2>&1 | grep -c 'ghostfleet-cli')" -ge 1 ] && echo yes || echo no)"
+  # `install --help`, not a bare `--help`: the installer reads its first word as the command,
+  # so a bare flag is an install, which on macOS refuses with a text that also names
+  # ghostfleet-cli and on Linux runs the prerequisite check. A row matching the name passed on
+  # one and failed on the other for the same code. The line matched is one only USAGE prints.
+  is "ee/install/cli.mjs install --help, through the link, prints its usage" "yes" \
+     "$([ "$(node "$SG/ee/install/cli.mjs" install --help 2>&1 | grep -c '^  npx ghostfleet-cli uninstall ')" -ge 1 ] && echo yes || echo no)"
   is "test/helpers/shard-plan.mjs names, through the link, lists the suite's groups (this one among them)" "yes" \
      "$([ "$(node "$SG/test/helpers/shard-plan.mjs" names </dev/null 2>&1 | grep -cF 'a command reached through a symlinked install runs')" -ge 1 ] && echo yes || echo no)"
   is "fleet-project get acme-api, from ~/.local/bin's link, shows the real account, not ?" \
