@@ -41493,6 +41493,21 @@ else
   skip "Ghosts keeper" "node or tmux missing"
 fi
 
+group "Ghosts: a restart's idle look reads the box with attributes, so a dim placeholder is not typing"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GIL="$(mktemp -d "$TEST_RUNS.$$.gil.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-idle-look-check.mjs" > "$GIL/rows" 2> "$GIL/err"
+  is "idle-look helper exits cleanly" "0" "$?"
+  is "idle-look helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GIL/rows")" -ge 8 ] && echo yes || echo "no: $(wc -l < "$GIL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIL/rows"
+  rm -rf "$GIL"
+else
+  skip "Ghosts idle look" "node or tmux missing"
+fi
+
 # ── Ghosts across a pairing: one screen, both machines' ghosts ──
 # Two real fleet-serves on loopback, paired (laptop and vm), each with its own HOME, serve.json,
 # audit log and scratch ghosts fleet; the phone talks to the laptop. What it holds:
