@@ -23,6 +23,7 @@
 // IT REPORTS THE PLACE AND NEVER THE NAME. A guard that prints what it found publishes
 // the thing it exists to suppress, into a CI log that is as public as the repository. The
 // author knows which word it is the moment they are told which line.
+import { isMain } from '../../lib/is-main.mjs';
 import { candidates, digest, DENY } from './name-sweep.mjs';
 
 // Lines, because a location has to be actionable: "the body" is a thing to re-read and
@@ -41,9 +42,7 @@ export function scanText(title, body, deny = DENY) {
   return at;
 }
 
-const IS_MAIN = !!process.argv[1] &&
-  import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href;
-if (IS_MAIN) {
+if (isMain(import.meta.url)) {
   if (process.argv.includes('--selftest')) {
     const US = '\x1f';
     const rows = [];

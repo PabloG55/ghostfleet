@@ -8,6 +8,7 @@
 // The features and the rule they share are lib/experimental.mjs; the settings page
 // (`,` on the Projects screen) flips the same switches through this command, and
 // `fleet-jarvis enable|disable` are aliases of it.
+import { isMain } from '../lib/is-main.mjs';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as X from '../lib/experimental.mjs';
@@ -48,6 +49,4 @@ async function main() {
     default: die(`unknown command '${cmd}' (fleet-experimental --help)`, 2);
   }
 }
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main().catch((e) => die(String((e && e.stack) || e)));
+if (isMain(import.meta.url)) main().catch((e) => die(String((e && e.stack) || e)));

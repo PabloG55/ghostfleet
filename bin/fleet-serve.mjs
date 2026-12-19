@@ -32,6 +32,7 @@
 // stricter — there are two such places, /api/auth/register and the passkey set.
 //
 // Zero dependencies, node builtins only — that is what ghostfleet is.
+import { isMain } from '../lib/is-main.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
@@ -7935,6 +7936,4 @@ async function main() {
 
 // Importable for the test suite (classifyAddr / assertBindable / cborDecode) without
 // starting a server: only a direct run gets a main().
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });

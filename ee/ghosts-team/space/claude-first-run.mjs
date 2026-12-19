@@ -14,6 +14,7 @@
 // hasCompletedOnboarding to true, and a theme only where there is none. A file that does not parse
 // as an object is left exactly as it is: writing over it would lose a login to fix a flag. The new
 // file is written beside the old one and renamed over it, at 0600, so nothing reads half a file.
+import { isMain } from '../../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -38,8 +39,7 @@ export function completeFirstRun(file) {
   return { changed: true };
 }
 
-const direct = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url).pathname);
-if (direct) {
+if (isMain(import.meta.url)) {
   const file = process.argv[2];
   if (!file) { console.error('usage: claude-first-run.mjs <.claude.json>'); process.exit(2); }
   const r = completeFirstRun(file);
