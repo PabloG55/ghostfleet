@@ -56,7 +56,7 @@ namespace GhostScreen
             MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_ABSOLUTE = 0x8000, MOUSEEVENTF_VIRTUALDESK = 0x4000;
         public const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
         public const int WM_MOUSEMOVE = 0x200, WM_KEYDOWN_LL = 0x100, WM_SYSKEYDOWN_LL = 0x104;
-        public const uint WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, WM_GETTEXTLENGTH = 0x000E,
+        public const uint WM_ACTIVATE = 0x0006, WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, WM_GETTEXTLENGTH = 0x000E,
             WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102,
             WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205,
             BM_CLICK = 0x00F5, EM_SETSEL = 0x00B1, EM_REPLACESEL = 0x00C2, SMTO_ABORTIFHUNG = 0x2;
@@ -113,6 +113,7 @@ namespace GhostScreen
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeoutS(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -980,6 +981,16 @@ namespace GhostScreen
             IntPtr top = WindowArg(req, false);
             AutomationElement el;
             if (top == IntPtr.Zero) el = AutomationElement.FocusedElement;
+            else if (Chromium(top))
+            {
+                // A Chromium page's fields have no window of their own, and its thread has no focus window
+                // while it is behind; the one it has in front is the page's, whose element is the page
+                // and not the field, and a press with the person's hands that put the focus there took
+                // it out of the field. UI Automation says which element has the keyboard's focus in the
+                // page, in front or behind.
+                el = FocusedIn(top);
+                if (el == null) throw new Problem("not-found", "nothing in that window has the keyboard's focus: say the field by its name");
+            }
             else
             {
                 IntPtr f = ThreadFocus(top);
@@ -1003,6 +1014,15 @@ namespace GhostScreen
             IntPtr w = TopWindowOf(el);
             if (w != IntPtr.Zero) d["window"] = WindowInfo(w);
             return d;
+        }
+
+        // The element that has the keyboard's focus inside a window: the deepest that says so, since the
+        // page and the frames around a field may say so too.
+        static AutomationElement FocusedIn(IntPtr top)
+        {
+            AutomationElementCollection all = AutomationElement.FromHandle(top).FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
+            return all.Count == 0 ? null : all[all.Count - 1];
         }
 
         // -- windows --
@@ -1075,23 +1095,63 @@ namespace GhostScreen
             if (route == "select" && own0 == "True") return Result("done", "it was already selected", false);
             if ((route == "value" || route == "settext") && Bool(req, "replace") && own0 != null && !password && own0 == Str(req, "text"))
                 return Result("done", "it already held that", false);
-            string snap0 = Snapshot(top);
+            // KEYS IN A CHROMIUM WINDOW are judged by the field they went to. Telling the window it is
+            // active (ChromiumKeys) fires the page's own focus and blur, and an app may answer those by
+            // changing what it shows (an unread count in its title, its thread's focus window), which is
+            // not the key: so the focus window is left out of the comparison, and an Enter into a field
+            // whose text can be read counts only when that text changed.
+            bool chromium = route == "keys" && Chromium(top);
+            string field0 = route == "keys" && HasEnter(Strings(req, "keys")) ? FieldNow(el, password) : null;
+            if (field0 == Gone) field0 = null;
+            string snap0 = Snapshot(top, !chromium);
             IntPtr fg0 = Native.GetForegroundWindow();
             string why;
-            if (!Deliver(route, el, top, req, password, own0, out why)) return Result("none", why, false);
+            if (!Deliver(route, el, top, req, password, own0, out why)) return Keyed(Result("none", why, false), chromium, null);
             int[] waits = new int[] { 150, 250, 400 };
             string verdict = null;
             foreach (int ms in waits)
             {
                 Thread.Sleep(ms);
-                verdict = Effect(route, el, top, req, password, own0, snap0);
+                if (chromium && field0 != null)
+                {
+                    string now = FieldNow(el, password);
+                    verdict = now != null && now != field0 ? "done" : null;
+                }
+                else verdict = Effect(route, el, top, req, password, own0, snap0, !chromium);
                 if (verdict != null) break;
             }
             bool moved = Native.GetForegroundWindow() != fg0;
-            if (verdict != null) return Result(verdict, verdict == "unclear" ? "it changed, but not as asked" : "", moved);
+            object stayed = field0 != null ? Stayed(field0, FieldNow(el, password)) : null;
+            if (verdict != null) return Keyed(Result(verdict, verdict == "unclear" ? "it changed, but not as asked" : "", moved), chromium, stayed);
             // A state that can be read and did not move: the app refused it.
             if (own0 != null) return Result("none", RouteWords(route) + " was taken, and nothing it changes changed", moved);
-            return Result("unclear", "", moved);
+            return Keyed(Result("unclear", "", moved), chromium, null);
+        }
+        // What a keys answer adds: how it went, in a Chromium window, and after an Enter whether the
+        // field still holds its text.
+        static Dictionary<string, object> Keyed(Dictionary<string, object> d, bool chromium, object stayed)
+        {
+            if (chromium) d["how"] = "WM_ACTIVATE, then WM_KEYDOWN/WM_KEYUP";
+            if (stayed != null) d["stayed"] = stayed;
+            return d;
+        }
+        // A field's text now, or Gone when the field is no longer there (an app that draws a new box
+        // after sending): a change all the same. Null when it cannot be read.
+        const string Gone = "\u0000gone";
+        static string FieldNow(AutomationElement el, bool password)
+        {
+            try { return FieldText(el, password); }
+            catch (ElementNotAvailableException) { return Gone; }
+            catch (InvalidOperationException) { return null; }
+        }
+        // After an Enter: whether the field still holds what was in it, untouched or with a line break
+        // added, which a field that sends on Enter does not. Null when that cannot be told.
+        static object Stayed(string before, string after)
+        {
+            if (before == null || after == null || after == Gone) return null;
+            string b = before.Replace("\r\n", "\n").TrimEnd(), a = after.Replace("\r\n", "\n").TrimEnd();
+            if (b.Length == 0) return null;
+            return a.StartsWith(b, StringComparison.Ordinal);
         }
         static Dictionary<string, object> Result(string result, string why, bool focusMoved)
         {
@@ -1162,7 +1222,7 @@ namespace GhostScreen
         // What the program shows, as one string to compare: its windows (a dialog that opened, a
         // window that closed), the window's title and its own focus, and up to 300 of its elements'
         // names, states and values. Kept in memory for the comparison and never sent anywhere.
-        static string Snapshot(IntPtr top)
+        static string Snapshot(IntPtr top, bool focus)
         {
             StringBuilder sb = new StringBuilder();
             uint pid;
@@ -1179,7 +1239,7 @@ namespace GhostScreen
             GC.KeepAlive(each);
             wins.Sort();
             foreach (long w in wins) sb.Append(w).Append(',');
-            sb.Append('|').Append(WindowText(top)).Append('|').Append(ThreadFocus(top).ToInt64());
+            sb.Append('|').Append(WindowText(top)).Append('|').Append(focus ? ThreadFocus(top).ToInt64() : 0);
             AutomationProperty[] props = new AutomationProperty[] {
                 AutomationElement.NameProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty,
                 TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty, ExpandCollapsePattern.ExpandCollapseStateProperty,
@@ -1221,7 +1281,7 @@ namespace GhostScreen
             }
             catch { return ""; }
         }
-        static string Effect(string route, AutomationElement el, IntPtr top, Dictionary<string, object> req, bool password, string own0, string snap0)
+        static string Effect(string route, AutomationElement el, IntPtr top, Dictionary<string, object> req, bool password, string own0, string snap0, bool focus)
         {
             if (own0 != null)
             {
@@ -1231,7 +1291,7 @@ namespace GhostScreen
                 if (route == "value" || route == "settext") return TookText(req, own0, own1, password) ? "done" : "unclear";
                 return "done";
             }
-            return Snapshot(top) != snap0 ? "done" : null;
+            return Snapshot(top, focus) != snap0 ? "done" : null;
         }
         // Whether the field now holds what was typed: the whole of it when it replaced, or what was
         // there with the text added (a password field: by length).
@@ -1415,10 +1475,11 @@ namespace GhostScreen
                 }
                 case "keys":
                 {
+                    List<string> keys = Strings(req, "keys");
+                    if (Chromium(top)) return ChromiumKeys(el, top, keys, out why);
                     IntPtr h = new IntPtr(c.NativeWindowHandle);
                     if (h == IntPtr.Zero) h = ThreadFocus(top);
                     if (h == IntPtr.Zero) { why = "there is no window to send the keys to"; return false; }
-                    List<string> keys = Strings(req, "keys");
                     foreach (string k in keys)
                     {
                         int vk;
@@ -1439,6 +1500,72 @@ namespace GhostScreen
             }
             if (err != null) { why = err.GetType().Name == "ElementNotEnabledException" ? "it is disabled" : err.Message; return false; }
             return true;
+        }
+        // A Chromium window: a browser's, or an app built on one (Electron). Its pages draw their own
+        // fields, with no window of their own, inside one top-level of this class.
+        static bool Chromium(IntPtr top)
+        {
+            if (top == IntPtr.Zero) return false;
+            StringBuilder sb = new StringBuilder(64);
+            Native.GetClassName(top, sb, sb.Capacity);
+            return sb.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal);
+        }
+        // KEYS TO A CHROMIUM WINDOW BEHIND THE PERSON'S. Chromium hands a key to its page only while its
+        // widget is active, and it learns that from WM_ACTIVATE, not from the real foreground: so the
+        // window is told it is active, the keys are posted, and it is told it is not. Measured on
+        // windows-latest, in a browser's app window and in an Electron one, half and wholly covered:
+        // every KEYDOWN/CHAR/KEYUP without it did nothing (posted or sent, to the top-level or to its
+        // Chrome_RenderWidgetHostHWND, any scan code, extended or repeat bit, and its thread has no
+        // focus window to post to while it is behind); with it, Enter sent the page's message, and the
+        // person's window kept the foreground and stayed above it with the cursor still. UI Automation's
+        // SetFocus, Invoke and SetValue on the page each brought the app to the front instead.
+        //   THE KEYS GO WHERE THE PAGE'S FOCUS IS, so only to the field the guard was shown when it has
+        // that focus: putting the focus there from here is one of the ways that brings the app forward,
+        // and anywhere else the key would land on something the guard never saw.
+        //   No WM_CHAR: Chromium's own loop makes it from the KEYDOWN, as for a real key, and a second one
+        // is a second line break. Its own handling of WM_ACTIVATE is a task it posts to itself, so the
+        // keys wait ActivateMs for it, and the WM_ACTIVATE that says inactive is posted behind them, to
+        // be taken after them: it always goes, since a window left believing it is active is sent no
+        // WM_ACTIVATE when the person really comes back to it, and takes no key from them.
+        const int ActivateMs = 80;
+        static bool ChromiumKeys(AutomationElement el, IntPtr top, List<string> keys, out string why)
+        {
+            why = "";
+            List<int> vks = new List<int>();
+            foreach (string k in keys)
+            {
+                int vk;
+                if (k.IndexOf('+') >= 0 || !VK.TryGetValue(k.Trim(), out vk)) { why = k + " cannot be sent as a message"; return false; }
+                vks.Add(vk);
+            }
+            bool focused;
+            try { focused = el.Current.HasKeyboardFocus; }
+            catch (ElementNotAvailableException) { why = "it is no longer there"; return false; }
+            if (!focused)
+            { why = "it does not have the focus in its window, so the keys would go to something else, and putting the focus on it from here brings the app to the front"; return false; }
+            IntPtr fg = Native.GetForegroundWindow(), res;
+            bool behind = fg != top;
+            if (behind)
+            {
+                if (Native.SendMessageTimeoutI(top, Native.WM_ACTIVATE, new IntPtr(1) /* WA_ACTIVE */, fg, Native.SMTO_ABORTIFHUNG, 2000, out res) == IntPtr.Zero)
+                { why = Refused("it did not answer"); return false; }
+                Thread.Sleep(ActivateMs);
+            }
+            string failed = null;
+            foreach (int vk in vks)
+            {
+                uint bits = 1u | (Native.MapVirtualKey((uint)vk, 0) << 16) | (Extended(vk) ? 1u << 24 : 0u);
+                if (!Post(top, Native.WM_KEYDOWN, vk, new IntPtr(unchecked((int)bits))) || !Post(top, Native.WM_KEYUP, vk, new IntPtr(unchecked((int)(bits | 0xC0000000u)))))
+                { failed = Refused("Windows did not take the message"); break; }
+            }
+            if (behind) Post(top, Native.WM_ACTIVATE, 0 /* WA_INACTIVE */, fg);
+            if (failed != null) { why = failed; return false; }
+            return true;
+        }
+        static bool HasEnter(List<string> keys)
+        {
+            foreach (string k in keys) if (string.Equals(k.Trim(), "enter", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
         static int CharOf(int vk)
         {
@@ -1534,6 +1661,10 @@ namespace GhostScreen
             int quiet = Int(req, "quietMs", 1500);
             Probe();
             if (top != IntPtr.Zero) Bring(top);
+            // THE KEYS GO INTO THE FIELD THE GUARD WAS SHOWN: the focus is put there first, and read back.
+            // A window brought forward gives its focus back to its page by a task of its own, so it is
+            // read a few times before it counts as somewhere else.
+            AutomationElement field = null;
             if (expect.Length > 0)
             {
                 AutomationElement f = AutomationElement.FocusedElement;
@@ -1542,10 +1673,15 @@ namespace GhostScreen
                     AutomationElement el = FindByRuntimeId(top, expect);
                     if (el == null) throw new Problem("gone", "that field is no longer there: look again");
                     try { el.SetFocus(); } catch { }
-                    Thread.Sleep(60);
-                    f = AutomationElement.FocusedElement;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Thread.Sleep(60);
+                        f = AutomationElement.FocusedElement;
+                        if (f != null && RuntimeId(f) == expect) break;
+                    }
                     if (f == null || RuntimeId(f) != expect) throw new Problem("changed", "the focus could not be put on that field, so nothing was typed");
                 }
+                field = f;
             }
             long f0 = Interlocked.Read(ref Watch.Fought);
             string text = Str(req, "text");
@@ -1565,12 +1701,34 @@ namespace GhostScreen
                 seq.Add(down); seq.Add(up);
                 Send(seq);
             }
+            // An Enter is read by what it did to the field: a field that sends on Enter is emptied by it.
+            string held = null;
+            bool secret = false;
+            if (field != null && HasEnter(keys))
+            {
+                try { secret = field.Current.IsPassword; } catch (ElementNotAvailableException) { }
+                if (text.Length > 0) Thread.Sleep(100);
+                held = FieldNow(field, secret);
+            }
             for (int j = 0; j < keys.Count; j++)
             {
                 Quiet(text.Length, j, quiet, f0, replaced);
                 Chord(keys[j]);
             }
             Dictionary<string, object> d = new Dictionary<string, object>();
+            if (held != null && held != Gone)
+            {
+                // Read until it changes, as a press in the background is: an app may empty its box only
+                // once its own round trip is back, and a box read too soon would say it never sent.
+                object stayed = null;
+                foreach (int ms in new int[] { 150, 250, 400, 600 })
+                {
+                    Thread.Sleep(ms);
+                    stayed = Stayed(held, FieldNow(field, secret));
+                    if (!(stayed is bool) || !(bool)stayed) break;
+                }
+                if (stayed != null) d["stayed"] = stayed;
+            }
             d["typed"] = text.Length;
             d["keys"] = keys.Count;
             d["fought"] = Interlocked.Read(ref Watch.Fought) - f0;

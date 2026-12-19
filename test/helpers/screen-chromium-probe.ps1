@@ -53,6 +53,7 @@ namespace ChatProbe
         [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] i, int cb);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
     }
 
     public static class Probe
@@ -147,16 +148,25 @@ namespace ChatProbe
             return c.ControlType.ProgrammaticName.Replace("ControlType.", "") + " \"" + c.Name + "\", framework " + (c.FrameworkId == "" ? "(none)" : c.FrameworkId)
                 + ", own window " + c.NativeWindowHandle + ", keyboard focus " + c.HasKeyboardFocus + ", patterns " + string.Join(" ", names.ToArray());
         }
-        static string Reset()
+        // "reset": Enter sends; "plain": Enter is the editor's own line break.
+        static string Reset(string id)
         {
-            string how = Invoke(ById("reset", 5000));
+            string how = Invoke(ById(id, 5000));
+            string snd = id == "plain" ? "0" : "1";
             for (int t = 0; t < 4000; t += 100)
             {
                 Dictionary<string, string> s = State();
-                if (Get(s, "box") == "\"hola\"" && Get(s, "kd") == "0:" && Get(s, "act") == "1") return how;
+                if (Get(s, "box") == "\"hola\"" && Get(s, "kd") == "0:" && Get(s, "act") == "1" && Get(s, "snd") == snd) return how;
                 Thread.Sleep(100);
             }
             return (how.Length > 0 ? how + "; " : "") + "the page did not reset: " + Text(Top);
+        }
+        // The person's window is still ABOVE the app: in front is not enough, since a window can be
+        // raised over another without taking the foreground, and the person would see it.
+        static bool Below(IntPtr top)
+        {
+            for (IntPtr h = N.GetWindow(Cov, 2 /* GW_HWNDNEXT */); h != IntPtr.Zero; h = N.GetWindow(h, 2)) if (h == top) return true;
+            return false;
         }
 
         // -- the person's mouse and keyboard, for the hands rows and to put their window back in front --
@@ -199,34 +209,92 @@ namespace ChatProbe
         }
 
         public delegate string Act();
-        static string Trial(string way, bool hands, Act act)
+        class Outcome { public bool Sent, Ready, Kept; public Dictionary<string, string> S0, S1; public string Note, ResetNote; }
+        // One delivery from the page's own Reset: "Ready" is the person's window in front and above the
+        // app before it; "Kept" is that still so after, and the cursor where it was.
+        static Outcome Once(string resetId, Act act)
         {
-            string reset = Reset();
+            Outcome o = new Outcome();
+            o.ResetNote = Reset(resetId);
             Front(Cov);
             Thread.Sleep(200);
             IntPtr fg0 = N.GetForegroundWindow();
             N.POINT c0; N.GetCursorPos(out c0);
-            Dictionary<string, string> s0 = State();
-            string note;
-            try { note = act(); } catch (Exception e) { note = "threw " + e.GetType().Name + ": " + e.Message; }
+            bool below0 = Below(Top);
+            o.S0 = State();
+            try { o.Note = act(); } catch (Exception e) { o.Note = "threw " + e.GetType().Name + ": " + e.Message; }
             Thread.Sleep(900);
-            Dictionary<string, string> s1 = State();
+            o.S1 = State();
             IntPtr fg1 = N.GetForegroundWindow();
             N.POINT c1; N.GetCursorPos(out c1);
             int n0, n1;
-            int.TryParse(Get(s0, "sent"), out n0);
-            int.TryParse(Get(s1, "sent"), out n1);
-            bool kept = fg0 == Cov && fg1 == Cov && c0.x == c1.x && c0.y == c1.y;
-            string at = "vis " + Get(s0, "vis") + ", focus " + Get(s0, "foc") + ", box focused " + Get(s0, "act");
-            List<string> notes = new List<string>();
-            if (reset.Length > 0) notes.Add("reset: " + reset);
-            if (!string.IsNullOrEmpty(note)) notes.Add(note);
-            if (fg0 != Cov) notes.Add("the person's window was not in front before");
-            string row = "| " + Cell(way) + " | " + (n1 > n0 ? "**sent** (" + Cell(Get(s1, "via")) + ")" : "no") + " | " + Cell(Get(s1, "kd")) + " | " + Cell(Get(s1, "kp"))
-                + " | " + Cell(Get(s1, "in")) + " | " + Cell(Get(s1, "box")) + " | " + (hands ? "hands" : kept ? "yes" : "**NO**") + " | " + at + " | " + Cell(string.Join("; ", notes.ToArray())) + " |";
+            int.TryParse(Get(o.S0, "sent"), out n0);
+            int.TryParse(Get(o.S1, "sent"), out n1);
+            o.Sent = n1 > n0;
+            o.Ready = fg0 == Cov && below0;
+            o.Kept = o.Ready && fg1 == Cov && Below(Top) && c0.x == c1.x && c0.y == c1.y;
             Front(Cov);
             Thread.Sleep(200);
-            return row;
+            return o;
+        }
+        static string Trial(string way, bool hands, Act act)
+        {
+            Outcome o = Once("reset", act);
+            string at = "vis " + Get(o.S0, "vis") + ", focus " + Get(o.S0, "foc") + ", box focused " + Get(o.S0, "act");
+            List<string> notes = new List<string>();
+            if (o.ResetNote.Length > 0) notes.Add("reset: " + o.ResetNote);
+            if (!string.IsNullOrEmpty(o.Note)) notes.Add(o.Note);
+            if (!o.Ready) notes.Add("the person's window was not in front of it before");
+            return "| " + Cell(way) + " | " + (o.Sent ? "**sent** (" + Cell(Get(o.S1, "via")) + ")" : "no") + " | " + Cell(Get(o.S1, "kd")) + " | " + Cell(Get(o.S1, "kp"))
+                + " | " + Cell(Get(o.S1, "in")) + " | " + Cell(Get(o.S1, "box")) + " | " + (hands ? "hands" : o.Kept ? "yes" : "**NO**") + " | " + at + " | " + Cell(string.Join("; ", notes.ToArray())) + " |";
+        }
+        // The same delivery `times` times: how often it sent, how often the person's window stayed in
+        // front and above with the cursor still, how many line breaks went into the box, and the last
+        // run's keydowns and box.
+        static string Repeat(string way, int times, string resetId, Act act)
+        {
+            int sent = 0, kept = 0, ready = 0, nl = 0;
+            Dictionary<string, string> last = null;
+            List<string> notes = new List<string>();
+            for (int i = 0; i < times; i++)
+            {
+                Outcome o = Once(resetId, act);
+                string extra = (o.ResetNote.Length > 0 ? "reset: " + o.ResetNote : "") + (string.IsNullOrEmpty(o.Note) ? "" : o.Note);
+                if (extra.Length > 0 && !notes.Contains(extra)) notes.Add(extra);
+                if (!o.Ready) { if (!notes.Contains("not in front before")) notes.Add("not in front before"); continue; }
+                ready++;
+                if (o.Sent) sent++;
+                if (o.Kept) kept++;
+                int n; if (int.TryParse(Get(o.S1, "nl"), out n)) nl += n;
+                last = o.S1;
+            }
+            return "| " + Cell(way) + " | " + sent + " of " + ready + " | " + kept + " of " + ready + " | " + nl + " | " + (last == null ? "" : Cell(Get(last, "kd")) + " | " + Cell(Get(last, "kp")) + " | " + Cell(Get(last, "box")))
+                + " | " + Cell(string.Join("; ", notes.ToArray())) + " |";
+        }
+        // THE WINDOW TOLD IT IS ACTIVE, the keys, and told it is not. Chromium routes a key to the page only
+        // while its widget is active, and it learns that from WM_ACTIVATE alone: nothing about the real
+        // foreground changes. Its own handling of WM_ACTIVATE runs as a task it posts to itself, so when
+        // the keys and the "inactive" go is what these rows vary:
+        //   A    activate sent; keys posted; 500 ms; inactive sent (the first table's row)
+        //   D    activate sent; keys posted; inactive posted behind them, so taken after them
+        //   D80  as D, with 80 ms after the activate for its task to run
+        //   B    all four posted          C  all four sent
+        static string Behind(int[] vks, bool withChar, string how)
+        {
+            IntPtr fg = N.GetForegroundWindow();
+            uint other = unchecked((uint)fg.ToInt64());
+            bool ok = Msg(Top, N.WM_ACTIVATE, 1 /* WA_ACTIVE */, other, how == "B");
+            if (how == "D80") Thread.Sleep(80);
+            foreach (int vk in vks)
+            {
+                uint b = 1u | ((uint)N.MapVirtualKey((uint)vk, 0) << 16);
+                ok = Msg(Top, N.WM_KEYDOWN, vk, b, how != "C") && ok;
+                if (withChar) ok = Msg(Top, N.WM_CHAR, vk, b, how != "C") && ok;
+                ok = Msg(Top, N.WM_KEYUP, vk, b | 0xC0000000u, how != "C") && ok;
+            }
+            if (how == "A") Thread.Sleep(500);
+            ok = Msg(Top, N.WM_ACTIVATE, 0 /* WA_INACTIVE */, other, how != "A" && how != "C") && ok;
+            return ok ? "" : "Windows did not take a message (error " + Marshal.GetLastWin32Error() + ")";
         }
 
         public static List<string> Measure(IntPtr top, IntPtr cover, string layout)
@@ -245,7 +313,7 @@ namespace ChatProbe
             string version = "";
             try { Process p = Process.GetProcessById((int)pid); version = p.ProcessName + " " + p.MainModule.FileVersionInfo.ProductVersion; } catch (Exception e) { version = "(version: " + e.Message + ")"; }
             N.RECT wr; N.GetWindowRect(top, out wr);
-            Reset();
+            Reset("reset");
             rows.Add("**" + layout + "** - " + version + "; window " + Class(top) + " at " + wr.Left + "," + wr.Top + " " + (wr.Right - wr.Left) + "x" + (wr.Bottom - wr.Top)
                 + "; its child windows: " + (kids.Count == 0 ? "none" : string.Join(", ", kids.ToArray())) + "; its thread's focus window: " + Class(F) + (F == top ? " (the top-level itself)" : F == R && R != IntPtr.Zero ? " (the RenderWidgetHostHWND)" : "")
                 + "; in front: " + Class(N.GetForegroundWindow()) + " \"" + Text(N.GetForegroundWindow()) + "\"");
@@ -320,6 +388,22 @@ namespace ChatProbe
                 Input(KeyIn(0x0D, false), KeyIn(0x0D, true));
                 return r;
             }));
+            int[] enter = new int[] { 0x0D }, back = new int[] { 0x08 };
+            rows.Add("");
+            rows.Add("Activated by message, ten times each:");
+            rows.Add("");
+            rows.Add("| way | sent | person's window kept in front and above, cursor still | line breaks into the box, all runs | keydowns (last run) | keypress (last run) | box after (last run) | notes |");
+            rows.Add("|---|---|---|---|---|---|---|---|");
+            rows.Add(Repeat("A: WM_ACTIVATE sent, KEYDOWN + KEYUP posted, 500 ms, WM_ACTIVATE (inactive) sent", 10, "reset", delegate { return Behind(enter, false, "A"); }));
+            rows.Add(Repeat("D: WM_ACTIVATE sent, KEYDOWN + KEYUP posted, WM_ACTIVATE (inactive) posted behind them", 10, "reset", delegate { return Behind(enter, false, "D"); }));
+            rows.Add(Repeat("D80: as D, 80 ms after the WM_ACTIVATE", 10, "reset", delegate { return Behind(enter, false, "D80"); }));
+            rows.Add(Repeat("B: all four posted", 10, "reset", delegate { return Behind(enter, false, "B"); }));
+            rows.Add(Repeat("C: all four sent (SendMessage)", 10, "reset", delegate { return Behind(enter, false, "C"); }));
+            rows.Add(Repeat("D80 with WM_CHAR posted too", 3, "reset", delegate { return Behind(enter, true, "D80"); }));
+            rows.Add(Repeat("D80, on a page that does not catch Enter (one line break is what a real Enter makes)", 3, "plain", delegate { return Behind(enter, false, "D80"); }));
+            rows.Add(Repeat("D80 with WM_CHAR posted too, on a page that does not catch Enter", 3, "plain", delegate { return Behind(enter, true, "D80"); }));
+            rows.Add(Repeat("A, on a page that does not catch Enter", 3, "plain", delegate { return Behind(enter, false, "A"); }));
+            rows.Add(Repeat("D80, Backspace (\"hola\" should be \"hol\")", 3, "reset", delegate { return Behind(back, false, "D80"); }));
             return rows;
         }
         public static void Move(IntPtr top, int x, int y, int w, int h)
