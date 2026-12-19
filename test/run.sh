@@ -1183,12 +1183,30 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   # The suite is the map, so no size cap may skip it: past 3 MiB it once read as "not in this
   # tree" and CI's plan job died before any shard ran. Both readers, the working tree and a
   # commit's, take the padded suite here; the pad is comment lines after the epilogue.
-  afpad() { head -c 3300000 /dev/zero | tr '\0' '#' | fold -w 100 >> "$AF/test/run.sh"; }
+  afpad() { head -c 3300000 /dev/zero | tr '\0' '#' | fold -w 100 >> "$AF/${1:-test/run.sh}"; }
   is "the selector reads a working-tree suite past its text cap" "1 2 3 4 5 6 7|whole" \
      "$(afs sh -c 'head -c 3300000 /dev/zero | tr "\0" "#" | fold -w 100 >> test/run.sh')"
+  # ...and ONLY the suite: the rows above pass just as well with the cap gone altogether. So ask
+  # the reader itself, with the suite and a command both padded past the cap: the suite must
+  # come back as text, the command as none, and the small file beside them as text (the control
+  # that says the reader read anything at all). Before the exemption this was "null null text";
+  # with no cap it is "text text text".
+  afcap() {   # [rev]: text or null, as readTree gives it, for the suite, bin/counter, bin/bell
+    ( cd "$AF" && node --input-type=module -e '
+        const { pathToFileURL } = await import("node:url");
+        const { readTree } = await import(pathToFileURL(process.cwd() + "/test/helpers/affected.mjs"));
+        const t = readTree(process.argv[1] || null);
+        console.log(["test/run.sh", "bin/counter", "bin/bell"].map((f) => (t.get(f) == null ? "null" : "text")).join(" "));
+      ' "${1:-}" 2>&1 )
+  }
+  afpad && afpad bin/counter
+  is "...and of the working tree's files past the cap, it reads the suite alone" "text null text" "$(afcap)"
+  git -C "$AF" checkout -q -- .
   afpad && git -C "$AF" -c user.name=t -c user.email=t@t commit -qam pad
   is "the selector reads a committed suite past its text cap" "1 2|part" "$(afs true)"
-  git -C "$AF" reset -q --hard HEAD~1
+  afpad bin/counter && git -C "$AF" -c user.name=t -c user.email=t@t commit -qam pad2
+  is "...and of a commit's files past the cap, it reads the suite alone" "text null text" "$(afcap HEAD)"
+  git -C "$AF" reset -q --hard HEAD~2
   # The tables that hold it to the real suite: every smoke name one group, every FULL path in
   # the tree, the smoke set inside its budget, and no group the map reads as reaching nothing.
   is "the selector covers this suite"        "0" "$(env -u CF_PLAN node "$ROOT/test/helpers/affected.mjs" check >/dev/null 2>&1; echo $?)"
