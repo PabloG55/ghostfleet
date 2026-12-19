@@ -1849,6 +1849,10 @@ namespace GhostScreen
             Native.INPUT k = new Native.INPUT();
             k.type = Native.INPUT_KEYBOARD;
             k.U.ki.wVk = (ushort)vk;
+            // The key's scan code too, as a keyboard sends it: Chromium makes a page's KeyboardEvent.code
+            // out of the scan code alone, and without one its code is empty (measured: an Enter that read
+            // "Enter" by key and "" by code), so a page that asks which key by code never sees it.
+            k.U.ki.wScan = (ushort)Native.MapVirtualKey((uint)vk, 0);
             k.U.ki.dwFlags = (up ? Native.KEYEVENTF_KEYUP : 0) | (Extended(vk) ? Native.KEYEVENTF_EXTENDEDKEY : 0);
             k.U.ki.dwExtraInfo = Native.MARK;
             return k;

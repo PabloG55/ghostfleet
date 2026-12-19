@@ -70,12 +70,16 @@ const PER = {
   backspace: 'partly covered: Backspace in the background takes one character and sends nothing',
   plain: 'partly covered: where Enter is the editor\'s line break it makes one, and the ghost is told the text is still in the box and not to ask the person',
   elsewhere: 'partly covered: with the page\'s focus on another element, Enter is not sent there: the background says why, and the owner is asked for the person\'s hands',
-  hands: 'partly covered: allowed once, the person\'s keyboard puts the focus back in the box the guard was shown and sends; the answer hands nothing back',
+  hands: 'partly covered: allowed once, the person\'s keyboard puts the focus back in the box the guard was shown and sends with one Enter a page reads by key and by code; the answer hands nothing back',
   handsStayed: 'partly covered: with the hands already allowed, an Enter that is a line break is said to have left the text in the box, and nobody is asked again',
   wholeOpen: 'wholly covered: the person\'s window has the foreground and is over all of the app, whose page is hidden',
   wholeRefused: 'wholly covered: no key is sent from behind, the helper says the window cannot be seen, the owner is asked once for the person\'s hands, and nothing reaches the page',
-  wholeHands: 'wholly covered, allowed once: brought forward, the focus the page had moved away is put back in the box the guard was shown, and it sends; the answer hands nothing back',
+  wholeHands: 'wholly covered, allowed once: brought forward, the focus the page had moved away is put back in the box the guard was shown, and one Enter sends; the answer hands nothing back',
 };
+// One Enter, as the page saw it (screen-chat.html's kd): its key and its code both Enter, at the box,
+// trusted, with the page's document focused. Without a scan code the person's keyboard gave an Enter
+// whose code was empty, which a page that asks for e.code === 'Enter' never sends on.
+const HANDS_KEY = 'Enter/Enter/bF';
 const ROWS = [...Object.values(ROW), ...targets.flatMap(t => Object.values(PER).map(r => `${t.label}: ${r}`))];
 // What was measured on the way, beside the rows: said in the summary, never a failure by itself.
 const measured = [];
@@ -332,8 +336,8 @@ async function one(T, helper, ops, mv) {
   const box = await helper.request('resolve', { name: 'Message', window: TITLE });
   const g1 = await call('type', enter);
   await until(() => page.sent.length === 3, 5000);
-  is(R.hands, [false, true, 3, 'keydown', '', 'box', [box.target?.runtimeId], false, 1],
-     [!!g1.isError, /with the person's mouse and keyboard \(allowed once by the owner\)/.test(text(g1)), page.sent.length, page.via, page.box, page.focus,
+  is(R.hands, [false, true, 3, 'keydown', '', 'box', [HANDS_KEY], [box.target?.runtimeId], false, 1],
+     [!!g1.isError, /with the person's mouse and keyboard \(allowed once by the owner\)/.test(text(g1)), page.sent.length, page.via, page.box, page.focus, page.kd,
       opsSince(n, 'type').map(o => o.expect), /themselves|yourself|press it/i.test(text(g1)), handsAsked(a)], `${text(g1)} / ${JSON.stringify(page)}`);
 
   // ── allowed already: a line break is said so, and nobody is asked ──
@@ -379,9 +383,9 @@ async function one(T, helper, ops, mv) {
   a = asked.length;
   const x2 = await call('type', enter);
   await until(() => page.sent.length === sent0 + 1, 5000);
-  is(R.wholeHands, [false, true, sent0 + 1, 'keydown', '', 'box', true, false, 1],
+  is(R.wholeHands, [false, true, sent0 + 1, 'keydown', '', 'box', [HANDS_KEY], false, 1],
      [!!x2.isError, /with the person's mouse and keyboard \(allowed once by the owner\)/.test(text(x2)), page.sent.length, page.via, page.box, page.focus,
-      page.kd.length > 0 && page.kd.every(k => k.startsWith('Enter/Enter/b')), /themselves|yourself|press it/i.test(text(x2)), handsAsked(a)], `${text(x2)} / ${JSON.stringify(page)}`);
+      page.kd, /themselves|yourself|press it/i.test(text(x2)), handsAsked(a)], `${text(x2)} / ${JSON.stringify(page)}`);
   await call('done', {});
   screen.close();
   return null;
