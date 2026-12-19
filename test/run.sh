@@ -33924,6 +33924,44 @@ while IFS=$'\x1f' read -r label want got; do
 done < "$CST/rows"
 rm -rf "${CST:?}"
 
+# ── answering one message ────────────────────────────────────────────────────────────────
+# "A button to answer one specific message, to give the answer its context": the owner could only
+# write after the whole conversation, and "yes, that one" left the agent guessing which. Now any
+# message, the agent's or the owner's, can be answered: swiped to the right on a phone, its Reply
+# button at a desk (hover, or focus and Enter), in a ghost's chat and a session's alike. The strip
+# over the box says which; what is sent carries the quote in front of the words, in plain words in
+# the owner's language (web/ui/reply.js writes the format down); the message as sent shows a card
+# of what it answers that takes the chat back to it. test/helpers/chat-reply-check.mjs pins the
+# format by hand, reads it back in both languages, refuses what only looks like a reply, and cuts a
+# long quote at a word; then drives the real client over web/fixtures at 390 and 360 with touch and
+# at 1280, in en and es, in both chats. Watched red with the quote left out of what is sent, the
+# body read back as the quote, a leading quote mark or ">" let in, and a quote cut mid-word.
+# The desk is a Chrome of its own, launched with a mouse. When one Chrome had touch turned off for
+# the desk, a Linux runner, which has no pointing device, read it as (hover: none), and the four
+# hover rows went red there and nowhere else. The check says why at the top.
+# A swipe that comes down while the chat still coasts from a flick arrives uncancelable from its
+# first event, and the chat had read that as the browser's scroll and dropped a real swipe: red one
+# run in eight on a macOS runner, where the row's fixed pauses ended before the coast did. The
+# product now decides such a touch by its direction, and the row waits for the chat at rest.
+# The row for that swipe is n/a, never a pass, where the machine cannot make the coast: no touch of
+# six landed uncancelable on a message. It says what each touchstart reported. A runner that sent
+# the flick's lift 80ms late flung nothing, which is why the flick now says when its events happened.
+group "chat reply: a swipe or a Reply button answers one message, sent with its quote"
+CRP="$(mktemp -d "$TEST_RUNS.$$.chatreply.XXXXXX")"
+node "$ROOT/test/helpers/chat-reply-check.mjs" "$ROOT/web" > "$CRP/rows" 2> "$CRP/err"; rc=$?
+is "chat-reply-check ran" "0" "$rc"
+if grep -q '^#SKIP' "$CRP/rows" 2>/dev/null; then
+  skip "chat reply drawn" "no chrome to render it in"     # the format's rows below still run
+else
+  cr_n="$(grep -c "$US" "$CRP/rows" || true)"
+  is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
+fi
+while IFS=$'\x1f' read -r label want got; do
+  [ -z "$label" ] || [ "$label" = '#SKIP' ] && continue
+  if [ "$label" = '#NA' ]; then na "$want" "$got"; else is "$label" "$want" "$got"; fi
+done < "$CRP/rows"
+rm -rf "${CRP:?}"
+
 group "a fleet runs under its own profile, whoever started its server"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
    && command -v git >/dev/null 2>&1; then
