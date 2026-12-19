@@ -13462,6 +13462,117 @@ else
   skip "fleet-clean locked worktrees" "git missing"
 fi
 
+# ── 4a10b. nobody's tree is removed from under them, whichever fleet they are ─
+# Every remover used to ask "is a session standing here?" of its OWN tmux socket only. Two
+# fleets on one machine working one repo keep their worktrees side by side, so a sweep from
+# one of them saw the other's live worktrees as session-less — and, being clean and pushed,
+# removed every one of them in the same second while their sessions were mid-turn. The
+# answer now comes from lib/occupants.mjs, asked of the machine: a pane on ANY socket in
+# tmux's socket dir (this run's own TMUX_TMPDIR, so the live fleet is never read), or any
+# process whose cwd is inside, failing closed when processes cannot be listed.
+#   Both directions on purpose: a gate that keeps everything passes every "kept" row, so
+# a clean, pushed, empty tree must still go, and the same tree must go again once the
+# thing standing in it has left.
+group "no removal pulls a tree out from under anyone, whichever fleet"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  OC="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$OC/fleet"
+  git init -q --bare -b main "$OC/origin.git" 2>/dev/null
+  git init -q -b main "$OC/repo" 2>/dev/null
+  git -C "$OC/repo" config user.email t@t; git -C "$OC/repo" config user.name t
+  : > "$OC/repo/f"; git -C "$OC/repo" add f; git -C "$OC/repo" commit -qm init 2>/dev/null
+  git -C "$OC/repo" remote add origin "$OC/origin.git"; git -C "$OC/repo" push -q -u origin main 2>/dev/null
+  oc_wt() {                        # a clean, fully pushed worktree: removable by every gate but this one
+    git -C "$OC/repo" worktree add -q "$OC/$1" -b "$1" 2>/dev/null
+    git -C "$OC/$1" push -q -u origin "$1" 2>/dev/null
+  }
+  for w in acme-web billing-svc toolbox; do oc_wt "$w"; done
+  # Fleet A sweeps; fleet B is the other fleet, with a session standing in acme-web. Both
+  # are servers in THIS run's socket dir, so the check reads them and nothing else.
+  tmux -L cfoccA kill-server 2>/dev/null; tmux -L cfoccB kill-server 2>/dev/null
+  tmux -L cfoccA new-session -d -s master -c "$OC/repo" 'sleep 300' 2>/dev/null
+  tmux -L cfoccB new-session -d -s chat-reply -c "$OC/acme-web" 'sleep 300' 2>/dev/null
+  # No pane anywhere for billing-svc: a process outside tmux, as a plain terminal would be.
+  ( cd "$OC/billing-svc" && exec sleep 300 ) & OC_BG=$!
+  sleep 0.6
+  oc_clean() { ( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-clean" -s cfoccA "$@" 2>&1 ); }
+  have() { [ -d "$OC/$1" ] && echo 1 || echo 0; }
+
+  # the grid's x/f gate and fleet-worktrees' free list, asked BEFORE anything is removed, so
+  # they are compared on the same three trees the sweep is about to judge
+  gate() { node "$ROOT/bin/fleet-grid.mjs" cfoccA --wt-remove-gate "$OC/$1" 2>/dev/null; }
+  g_web="$(gate acme-web)"; g_bill="$(gate billing-svc)"; g_tool="$(gate toolbox)"
+  free="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-worktrees" -s cfoccA --free 2>/dev/null | cut -f1 | sed 's#.*/##' | sort | tr '\n' ' ')"
+  tbl="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-worktrees" -s cfoccA 2>/dev/null)"
+  is "grid gate: another fleet's pane is named"   "1" "$(grep -c "session 'chat-reply' on fleet cfoccB" <<< "$g_web" || true)"
+  is "grid gate: a process outside tmux is named" "1" "$(grep -c "a process (pid $OC_BG, sleep) has its cwd here" <<< "$g_bill" || true)"
+  is "grid gate: nobody there lets it through"    "ok" "$g_tool"
+  is "fleet-worktrees --free: the same answer"    "toolbox " "$free"
+  is "...its table says who, not FREE"            "1" "$(grep -cE "^acme-web .*cfoccB:chat-re.* in use " <<< "$tbl" || true)"
+  is "...and why, in full, below it"              "1" "$(grep -c "acme-web — live: session 'chat-reply' on fleet cfoccB" <<< "$tbl" || true)"
+  json="$(CLAUDE_FLEET_DIR="$OC/fleet" CLAUDE_FLEET_ROOT="$OC" CLAUDE_FLEET_SCOPE=repo CLAUDE_CONFIG_DIR="$OC/cfg" \
+          node "$ROOT/bin/fleet-grid.mjs" cfoccA --json 2>/dev/null \
+          | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).free_worktrees.map(w=>require("path").basename(w.path)).sort().join(" ")))' 2>/dev/null)"
+  is "the grid's FREE cards: the same answer"     "toolbox" "$json"
+
+  # THE INCIDENT: a sweep from fleet A, a session of fleet B standing in acme-web
+  out="$(oc_clean --go)"
+  is "sweep keeps the other fleet's live tree"    "1" "$(have acme-web)"
+  is "...and names who and where"                 "1" "$(grep -c "keep acme-web — live: session 'chat-reply' on fleet cfoccB" <<< "$out" || true)"
+  is "a process with its cwd there: kept"         "1" "$(have billing-svc)"
+  is "...naming the pid and the program"          "1" "$(grep -c "keep billing-svc — a process (pid $OC_BG, sleep) has its cwd here" <<< "$out" || true)"
+  is "nobody there, clean and pushed: removed"    "0" "$(have toolbox)"
+  # --only is fleet-stop --reclaim and the phone's remove; --force skips the WORK gates only
+  out="$(oc_clean --only "$OC/acme-web" --go --force)"
+  is "--only --force still keeps it"              "1" "$(have acme-web)"
+  is "...and says it is the other fleet's"        "1" "$(grep -c "on fleet cfoccB" <<< "$out" || true)"
+  out="$(oc_clean --only "$OC/acme-web" --go)"
+  is "--only alone keeps it too"                  "1" "$(have acme-web)"
+  # FAIL CLOSED: the process list cannot be read, so nobody is NOT assumed. Pointing the
+  # check at an lsof and a /proc that do not exist runs the real failure branch on either OS.
+  oc_wt scratch
+  out="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" FLEET_OCCUPANTS_LSOF="$OC/no/lsof" FLEET_OCCUPANTS_PROC="$OC/no/proc" \
+          "$ROOT/bin/fleet-clean" -s cfoccA --only "$OC/scratch" --go 2>&1 )"
+  is "process check broken: kept"                 "1" "$(have scratch)"
+  is "...and the reason says so"                  "1" "$(grep -c "keep scratch — could not check for processes standing here" <<< "$out" || true)"
+  is "grid gate fails closed the same way"        "1" "$(FLEET_OCCUPANTS_LSOF="$OC/no/lsof" FLEET_OCCUPANTS_PROC="$OC/no/proc" gate scratch | grep -c 'could not check' || true)"
+  # ...and the same tree with the check working goes, so it was the failure that kept it
+  oc_clean --only "$OC/scratch" --go >/dev/null
+  is "...and with the check working it goes"      "0" "$(have scratch)"
+  # The other direction for both occupants: once they have left, the trees go.
+  kill "$OC_BG" 2>/dev/null; wait "$OC_BG" 2>/dev/null
+  tmux -L cfoccB kill-server 2>/dev/null; sleep 0.3
+  oc_clean --go >/dev/null
+  is "once everyone has left, both go"            "00" "$(have acme-web)$(have billing-svc)"
+
+  # ANOTHER FLEET'S WORKTREE WITH NOBODY IN IT RIGHT NOW (an asleep session has no pane and
+  # no process): fleet-spawn's manifest is the record, for fleets sharing this fleet dir. The
+  # sweep keeps it; naming it with --only is a decision and still removes it.
+  oc_wt acme-api
+  printf '%s\tacme-api\t-\t-\n' "$OC/acme-api" > "$OC/fleet/cfoccB.manifest.tsv"
+  out="$(oc_clean --go)"
+  is "sweep keeps a tree another fleet's manifest holds" "1" "$(have acme-api)"
+  is "...saying whose"                            "1" "$(grep -c "keep acme-api — belongs to fleet cfoccB" <<< "$out" || true)"
+  oc_clean --only "$OC/acme-api" --go >/dev/null
+  is "...while --only on it removes it"           "0" "$(have acme-api)"
+
+  # fleet-spawn --reuse hands a tree out (and with --branch resets it --hard): a pane of
+  # another fleet in it refuses the reuse, by the same answer.
+  oc_wt acme-web-2
+  tmux -L cfoccB new-session -d -s chat-reply -c "$OC/acme-web-2" 'sleep 300' 2>/dev/null; sleep 0.4
+  mkdir -p "$OC/home" "$OC/ok"; printf '#!/usr/bin/env bash\nsleep 60\n' > "$OC/ok/agent-here"; chmod +x "$OC/ok/agent-here"
+  out="$( cd "$OC/repo" && HOME="$OC/home" env -u TMUX CLAUDE_FLEET_SOCK=cfoccA CLAUDE_FLEET_DIR="$OC/fleet" \
+          CLAUDE_FLEET_SLOTS="$OC/slots" PATH="$OC/ok:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" w9 --reuse acme-web-2 2>&1; echo "rc=$?" )"
+  is "--reuse of another fleet's tree: refused"   "1" "$(grep -c 'rc=1' <<< "$out" || true)"
+  is "...naming the other fleet's session"        "1" "$(grep -c "in use — live: session 'chat-reply' on fleet cfoccB" <<< "$out" || true)"
+  is "...and no session was started for it"       "0" "$(tmux -L cfoccA list-sessions -F '#{session_name}' 2>/dev/null | grep -cx w9 || true)"
+
+  tmux -L cfoccA kill-server 2>/dev/null; tmux -L cfoccB kill-server 2>/dev/null
+  kill "$OC_BG" 2>/dev/null
+  rm -rf "$OC"
+else
+  skip "removal across fleets" "git, tmux or node missing"
+fi
+
 # ── 4a11. a session's display label ──────────────────────────────────────────
 # The card can be titled something a human chose ("PR 1184 retry work") while the tmux
 # session keeps its name. That separation is the whole point: fleet-rename exists to keep
@@ -32916,7 +33027,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
