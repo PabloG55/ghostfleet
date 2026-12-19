@@ -522,6 +522,13 @@ export default {
   'chat.speakOff': 'Turn voice mode off',
   'chat.speakStop': 'Stop',
   'chat.voiceNote': 'Voice note',
+  // Answering one message (session.jsx Chat, reply.js). What goes to the agent is reply.js's own.
+  'chat.reply': 'Reply',
+  'chat.replyTo': 'Reply to {who}',
+  'chat.replyToMine': 'Reply to your message',
+  'chat.replyingTo': 'Replying to',
+  'chat.replyCancel': 'Cancel the reply',
+  'chat.inReplyTo': 'In reply to',
   'chat.noteHold': 'Voice note: hold to record',
   'chat.noteTip': 'Hold to record, release to send',
   'chat.noteRecording': 'Recording a voice note',

@@ -72,10 +72,12 @@ function seenOf(page) {
 //   A VOICE NOTE (`voice`) is posted with no words: it is in the chat, in its place in the order,
 // while the machine hears it, and its run fills them in (fill) before it sends them. Not `note`:
 // that is fleet-read's field, the terminal's hint the chat must never print (pwa-check).
-export function post(key, { message, after = false, page, voice = false, secs = 0 }, run) {
+//   `reply` is the message a VOICE NOTE answers (reply.js), kept with it until its words are heard
+// and the reply is written in front of them; a typed message already carries its reply in `message`.
+export function post(key, { message, after = false, page, voice = false, secs = 0, reply = null }, run) {
   const id = `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   if (voice) noted.add(id);
-  put(key, [...outbox(key), { id, message, after, at: Date.now(), state: 'sending', ...(voice ? { voice, secs } : {}), ...seenOf(page) }]);
+  put(key, [...outbox(key), { id, message, after, at: Date.now(), state: 'sending', ...(voice ? { voice, secs } : {}), ...(reply ? { reply } : {}), ...seenOf(page) }]);
   return { id, done: deliver(key, id, run) };
 }
 export const fill = (key, id, message) => patch(key, id, { message });
