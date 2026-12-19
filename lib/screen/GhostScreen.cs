@@ -114,6 +114,12 @@ namespace GhostScreen
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeI(IntPtr hwnd, int attr, out int value, int size);
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeR(IntPtr hwnd, int attr, out RECT value, int size);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+        [DllImport("gdi32.dll")] public static extern int CombineRgn(IntPtr dest, IntPtr a, IntPtr b, int mode);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeoutS(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1510,6 +1516,53 @@ namespace GhostScreen
             Native.GetClassName(top, sb, sb.Capacity);
             return sb.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal);
         }
+        // WHETHER ANY OF A WINDOW CAN BE SEEN. Chromium stops drawing a window that others cover wholly,
+        // and the page in it then tells UI Automation nothing new: measured on windows-latest, in a
+        // browser's app window and in Electron, a focus the page moved to another element and a text it
+        // set in its box were not in the tree after six seconds, after a look at the window, or while the
+        // window was told it was active; and a page nothing had read before it was covered had no fields
+        // in its tree at all. Once any of it showed again, the tree caught up within 60 ms.
+        //   So this answers as Chromium does, and errs toward covered: the window's frame as Windows draws
+        // it, on the screens, less every visible window above it, each counted at its whole rectangle,
+        // invisible borders and all. A window this calls seen is one Chromium draws.
+        static bool Unseen(IntPtr top)
+        {
+            if (!Native.IsWindowVisible(top) || Native.IsIconic(top)) return true;
+            int cloaked;
+            if (Native.DwmGetWindowAttributeI(top, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return true;
+            Native.RECT f;
+            if (Native.DwmGetWindowAttributeR(top, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out f, Marshal.SizeOf(typeof(Native.RECT))) != 0
+                && !Native.GetWindowRect(top, out f)) return true;
+            const int NULLREGION = 1, RGN_OR = 2, RGN_DIFF = 4;
+            IntPtr seen = Native.CreateRectRgn(0, 0, 0, 0);
+            int kind = NULLREGION;
+            try
+            {
+                foreach (Screen sc in Screen.AllScreens)
+                {
+                    Rectangle b = sc.Bounds;
+                    int l = Math.Max(f.Left, b.Left), t = Math.Max(f.Top, b.Top), r = Math.Min(f.Right, b.Right), btm = Math.Min(f.Bottom, b.Bottom);
+                    if (l >= r || t >= btm) continue;
+                    IntPtr part = Native.CreateRectRgn(l, t, r, btm);
+                    kind = Native.CombineRgn(seen, seen, part, RGN_OR);
+                    Native.DeleteObject(part);
+                }
+                for (IntPtr h = Native.GetWindow(top, 3 /* GW_HWNDPREV */); h != IntPtr.Zero && kind > NULLREGION; h = Native.GetWindow(h, 3))
+                {
+                    if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) continue;
+                    int c;
+                    if (Native.DwmGetWindowAttributeI(h, 14, out c, 4) == 0 && c != 0) continue;
+                    Native.RECT w;
+                    if (!Native.GetWindowRect(h, out w) || w.Right <= w.Left || w.Bottom <= w.Top) continue;
+                    IntPtr over = Native.CreateRectRgn(w.Left, w.Top, w.Right, w.Bottom);
+                    kind = Native.CombineRgn(seen, seen, over, RGN_DIFF);
+                    Native.DeleteObject(over);
+                }
+            }
+            finally { Native.DeleteObject(seen); }
+            // ERROR (0) too: what cannot be worked out is not counted as seen.
+            return kind <= NULLREGION;
+        }
         // KEYS TO A CHROMIUM WINDOW BEHIND THE PERSON'S. Chromium hands a key to its page only while its
         // widget is active, and it learns that from WM_ACTIVATE, not from the real foreground: so the
         // window is told it is active, the keys are posted, and it is told it is not. Measured on
@@ -1521,13 +1574,15 @@ namespace GhostScreen
         // SetFocus, Invoke and SetValue on the page each brought the app to the front instead.
         //   THE KEYS GO WHERE THE PAGE'S FOCUS IS, so only to the field the guard was shown when it has
         // that focus: putting the focus there from here is one of the ways that brings the app forward,
-        // and anywhere else the key would land on something the guard never saw.
+        // and anywhere else the key would land on something the guard never saw. And only while some of
+        // the window can be seen (Unseen): a wholly covered page's tree says where its focus was when it
+        // was last drawn, and a key sent on that went, measured, to a button the guard was never shown.
         //   No WM_CHAR: Chromium's own loop makes it from the KEYDOWN, as for a real key, and a second one
         // is a second line break. Its own handling of WM_ACTIVATE is a task it posts to itself, so the
         // keys wait ActivateMs for it, and the WM_ACTIVATE that says inactive is posted behind them, to
         // be taken after them: it always goes, since a window left believing it is active is sent no
         // WM_ACTIVATE when the person really comes back to it, and takes no key from them.
-        const int ActivateMs = 80;
+        const int ActivateMs = 80, ChromiumCatchUpMs = 300;
         static bool ChromiumKeys(AutomationElement el, IntPtr top, List<string> keys, out string why)
         {
             why = "";
@@ -1537,6 +1592,11 @@ namespace GhostScreen
                 int vk;
                 if (k.IndexOf('+') >= 0 || !VK.TryGetValue(k.Trim(), out vk)) { why = k + " cannot be sent as a message"; return false; }
                 vks.Add(vk);
+            }
+            if (Unseen(top))
+            {
+                why = "the window is wholly covered, and an app built on Chromium tells other programs nothing new about a window nobody can see, so where the keys would land, and whether they did anything, cannot be read from here";
+                return false;
             }
             bool focused;
             try { focused = el.Current.HasKeyboardFocus; }
@@ -1661,6 +1721,10 @@ namespace GhostScreen
             int quiet = Int(req, "quietMs", 1500);
             Probe();
             if (top != IntPtr.Zero) Bring(top);
+            // A Chromium window that was wholly covered has had a tree that stopped where the page was last
+            // drawn (Unseen): brought forward, the page draws again and its tree catches up, measured within
+            // 60 ms. Until then the focus it reports may be somewhere the page's focus no longer is.
+            if (top != IntPtr.Zero && Chromium(top)) Thread.Sleep(ChromiumCatchUpMs);
             // THE KEYS GO INTO THE FIELD THE GUARD WAS SHOWN: the focus is put there first, and read back.
             // A window brought forward gives its focus back to its page by a task of its own, so it is
             // read a few times before it counts as somewhere else.
