@@ -181,6 +181,30 @@ if [ "$TOOL" = AskUserQuestion ]; then
   exit 0
 fi
 
+# ── the other machine is not where SendMessage looks (mcp/fleet-remote.mjs) ─────────────
+# STEERED, NEVER REFUSED. Claude Code's SendMessage and ListAgents see the Claude sessions on THIS
+# machine; a session on the machine this one is paired with is reached with the fleet's own tools
+# and an address, fleet_send with project '<name>@<machine>'. Measured: a session had a finished
+# file for a session on the paired machine, listed agents, found only local ones, was told Remote
+# Control was off, and gave up — with the fleet's path one call away and nothing saying so. Not a
+# deny: SendMessage is how a local asker gets its answer (fleet-send --reply-to), and a guard that
+# cannot tell the two apart must not stand in front of either. So the call goes ahead, as it
+# would, and the model is handed the other way beside it (PreToolUse additionalContext). Only on
+# a machine that HAS a pairing, read from the pairing file the daemon keeps: on one with none there
+# is nowhere else to point, and the sentence would be noise on every reply.
+if [ "$TOOL" = SendMessage ] || [ "$TOOL" = ListAgents ]; then
+  _pf="$(dirname "${GHOSTFLEET_SERVE_CONFIG:-$HOME/.config/ghostfleet/serve.json}")/serve-peers.json"
+  [ -s "$_pf" ] || exit 0
+  _pm="$(jq -r '[(.peers // [])[] | select((.key // "") != "") | "\(.key)" + (if (.label // "") != "" and .label != .key then " (\(.label))" else "" end)] | join(", ")' "$_pf" 2>/dev/null)"
+  [ -n "$_pm" ] || exit 0
+  jq -cn --arg m "$_pm" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext:
+    ("ghostfleet: this machine is paired with \($m). SendMessage and ListAgents reach Claude sessions on THIS machine only. "
+     + "A session on the paired machine is reached with the fleet tools and an address: fleet_send with project \"<name>@<machine>\" and its session (fleet_projects lists those projects, with a MACHINE column; fleet_list on the same address lists its sessions). "
+     + "A file for it goes with fleet_send_file (same address, the absolute path here); it lands on that machine and the session is told where. "
+     + "If a send is refused as switched off, the command to allow it is typed on THAT machine, and the refusal names it.")}}'
+  exit 0
+fi
+
 case "$TOOL" in EnterWorktree|Agent|Task) ;; Bash|mcp__*__merge_pull_request) MERGE=1 ;; *) exit 0 ;; esac
 
 # ── a held PR does not go in ────────────────────────────────────────────────

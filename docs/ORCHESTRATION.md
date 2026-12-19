@@ -462,9 +462,17 @@ events show up in `fleet-inbox`. Opt out with `CLAUDE_FLEET_GOVERNOR=off`, watch
 ### The other machine — `<project>@<machine>`
 
 With two machines paired (`fleet-serve pair`, [mobile.md](mobile.md#several-machines-one-app-fleet-serve-pair)),
-a lead on one can work the other. Seven MCP tools take an address in `project`, the same
+a lead on one can work the other. Eight MCP tools take an address in `project`, the same
 `<name>@<machine>` the phone's screens use. A bare name always means this machine, so every call
 that worked before pairing means exactly what it did.
+
+**This is the only way to the other machine.** Claude Code's own `SendMessage` and `ListAgents`
+see the Claude sessions on the machine they run on and nothing else, so a session that looks for
+the other machine's sessions there finds none and concludes they are unreachable. On a paired
+machine the fleet's PreToolUse guard puts a line beside each of those calls naming the address and
+the tools below. It never refuses them: `SendMessage` is how a local asker gets its answer. A tool
+call that finds no such project, or no such session, on this machine says the same thing when the
+machine is paired.
 
 | tool | across | needs the switch |
 |---|---|---|
@@ -472,6 +480,7 @@ that worked before pairing means exactly what it did.
 | `fleet_list`, `fleet_read` | that machine's fleet and conversations | no |
 | `fleet_inbox` | that machine's new items, **read without marking them seen**, so its own lead still gets them | no |
 | `fleet_send`, `fleet_interrupt` | to a session there; with `reply_to`, its answer comes back to the session that asked | yes |
+| `fleet_send_file` | a file from this machine, stored there, and the session told its path (below) | yes |
 | `fleet_spawn` | a new worker in a project that machine registers and shares, in a new worktree of its own checkout | yes |
 
 A worked example. A lead in `acme-api` on the laptop needs the `toolbox` fleet on the vm:
@@ -481,10 +490,13 @@ fleet_projects                                                  # … toolbox@vm
 fleet_read  { project: "toolbox@vm", session: "search-index" }  # on vm (toolbox@vm): …its last message
 fleet_send  { project: "toolbox@vm", session: "search-index",
               prompt: "rebuild the index with the new tokenizer", why: "acme-api search ranks stale docs" }
-# → error: vm refused fleet_send: fleet_send from a session on 'laptop' is switched off on 'vm': its
-#   sessions may read here, not act. To let them send, interrupt and spawn, run on 'vm' (this
-#   machine): fleet-serve pair --agents on laptop
+# → error: vm has sessions from this machine switched off: they may read there, not act. Nothing
+#   ran. To allow it, type this ON vm (the other machine, not here): fleet-serve pair --agents on laptop
 ```
+
+The refusal used to end "run on 'vm' (this machine)": written on the vm and read on the laptop,
+where "this machine" is the one place the command does nothing. It now names the machine to type
+it on and says it is not the reader's.
 
 and once the owner has run that line **on the vm**:
 
@@ -502,6 +514,23 @@ pairs` shows it as `act` or `read`. Reads never need it. A refusal names the swi
 and the command, never a bare 403. The same switch also lets the laptop's Settings turn on a
 connected app's sign-in switch on the vm, with a passkey touched for it on the laptop
 (docs/CONNECT.md §11); no session's tools can reach that one.
+
+**A file crosses too, up to 6 MB.** `fleet_send_file { project: "toolbox@vm", session:
+"search-index", path: "/abs/path/report.xlsx", prompt: "check the totals in this" }`, or from a
+shell `fleet-send-file toolbox@vm search-index ./report.xlsx check the totals in this`. The file is
+read on this machine and goes over the same signed hop, to the route the phone's photos take
+(`/api/attach`, as a file rather than a photo: stored as sent, never converted). The vm keeps it in
+that session's file store, `<fleet dir>/attach/cf-toolbox.search-index/files/<random>.<ext>`, under
+the same per-session quota the Telegram channel's files have, and then sends the session your
+prompt with a line naming that path. The name it had here is quoted in the message and never used
+as a path there. The cap is a photo's because the file rides a photo's hop: one signed request,
+read whole on the receiving side before its signature can be checked, with base64 adding a
+third. Raising it for files would raise it for every photo a phone sends. Over 6 MB is refused
+before a byte is read, with what to do instead (compress, split, or git). It needs the same switch
+as a send. If the file lands and the send that names it is refused, the error gives the path, so
+the file is not lost: a `fleet_send` naming it is all that is left. Both machines audit it: this
+one the `fleet_send_file` and the send, the vm an `attach` naming the session that asked. For a
+session on this machine there is nothing to copy, and the tool says to `fleet_send` it the path.
 
 **What does not cross, by name.** Every other tool given an address is refused before anything is
 signed, and the other machine refuses it again if something else asks: stopping, renaming,
