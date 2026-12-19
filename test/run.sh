@@ -27705,7 +27705,7 @@ if command -v node >/dev/null 2>&1; then
   is "it carries no address, organization, token, login id, home path or unlisted profile" "0 of 7 accounts" \
      "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|hidden|'"$UA" "$UA/on.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.reduce((n, p) => n + p.accounts.length, 0)) } catch { console.log(0) }' "$UA/on.json") accounts"
   is "...and no key beyond the ones named" \
-     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,workers" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,lacks,last_read,left,models,name,ok,pct,pin,profile,profiles,ran,read,resets,resets_at,seven_day,stale,state,threshold,unsaved,until,until_at,untried,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/on.json")"
   # ── profiles NOT set up for switching: one account each, read from its sessions' records ──
@@ -27732,7 +27732,7 @@ if command -v node >/dev/null 2>&1; then
   is "no address, organization, token or login in the bytes of the answer, of the profiles that carry a decoy" "0 of 2 profiles" \
      "$(grep -cE 'decoy|DECOY|Decoy|"id"|id-[0-9a-f]|@|sk-ant|email|'"$UA" "$UA/singles.json" || true) of $(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).profiles.filter(p => p.single).length) } catch { console.log(0) }' "$UA/singles.json") profiles"
   is "...and no key beyond the ones named, the single's own among them" \
-     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,left,name,ok,pct,pin,profile,profiles,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,workers" \
+     "account,accounts,active,at,day,enabled,exhausted,five_hour,fix,kind,lacks,last_read,left,models,name,ok,pct,pin,profile,profiles,ran,read,resets,resets_at,seven_day,single,stale,state,threshold,unsaved,until,until_at,untried,workers" \
      "$(node -e 'try { const k = new Set(), walk = v => { if (v && typeof v === "object") for (const [x, y] of Object.entries(v)) { if (!Array.isArray(v)) k.add(x); walk(y) } };
         walk(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))); console.log([...k].sort().join(",")) } catch { console.log("unparsed") }' "$UA/singles.json")"
   # The paired machine answers with its own list; the sheet gets this machine's profiles first, then
@@ -34641,7 +34641,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
      "$(grep -c 'parking ALL' <<< "$out" || true) $(grep -c 'budget 99%' <<< "$out" || true)"
   ax "$ROOT/bin/fleet-experimental" disable accounts >/dev/null
   out="$(gov)"
-  is "accounts off: the governor's own ceiling, exactly as before" "1" "$(grep -c 'budget 99% >= 98% -> parking ALL' <<< "$out" || true)"
+  is "accounts off: the governor's own ceiling, on the accounts line (one line for spent)" "1" "$(grep -c 'budget 99% >= 97% -> parking ALL' <<< "$out" || true)"
   # ── the launch says which login it started on, only with the switch on ──────────
   printf '#!/bin/sh\nexit 0\n' > "$AC/stub/claude"; chmod +x "$AC/stub/claude"
   here() { ax env CLAUDE_FLEET_DIR="$AW/fleet" CLAUDE_CONFIG_DIR="$AW" CLAUDE_FLEET_SOCK="$ASOCK" CLAUDE_FLEET_FRESH=1 \
@@ -34772,12 +34772,45 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   is "planner: a by-hand 'use' holds past two hours, and the earlier week wins once 'auto' hands it back" "backup backup backup main" \
      "$r $(ptick $((T + 2*H + 120)))"
   is "planner: ...and list says it is held, and how to hand it back" "yes" \
-     "$(grep -q "on 'backup' by hand — held there until it reaches the threshold or runs out (fleet-accounts auto work hands it back to the planner)" <<< "$out" && echo yes || echo "no: $out")"
+     "$(grep -q "on 'backup' by hand — held there: left only while it is spent, and gone back to once it has room (fleet-accounts auto work hands it back to the planner)" <<< "$out" && echo yes || echo "no: $out")"
   # A guard rather than a change (the code before also left an account at its limit): the
   # pin is a preference, so the account it holds still gives way when it runs out.
   CLK=$((T + 3*H)) px "$ROOT/bin/fleet-accounts" use work backup >/dev/null
   prec 99 $((T + 4*H)) 30 $((T + 100*H)) $((T + 3*H + 60))
   is "planner: ...but a pinned account at its limit is still left" "main" "$(ptick $((T + 3*H + 120)))"
+
+  # ── A STICKY PIN: left only while it is spent, said in the inbox, and gone back to ──
+  # The owner pins an account — often for a model the others lack — and the first time it ran
+  # out the pin was dropped (swapIn: "a by-hand choice ends when it is left"), so the planner
+  # never came back and spent whatever expired first, onto an account the work could not run
+  # on. A live fleet socket here so the notices land in its inbox, which is what is read.
+  # WATCHED GOING RED on staging's code: the pin read `none` once left, no inbox line named it,
+  # and the profile stayed on main after backup's window reset. The hysteresis row went red with
+  # lineFor() returning the bare threshold: backup at 93 in the window that tripped was "room".
+  TMUX_TMPDIR="$PC_TMUX" tmux -L "$PSOCK" new-session -d -s master -x 120 -y 30 'sleep 600'
+  PINBOX="$PW/fleet/$PSOCK.inbox"
+  fresh main backup
+  CLK=$T px "$ROOT/bin/fleet-accounts" use work backup >/dev/null
+  prec 99 $((T + H)) 30 $((T + 100*H)) $((T + 60))
+  r="$(ptick $((T + 120)))"
+  is "pin: a pinned account at its limit is left — and the pin is kept" "main backup" "$r $(pst '.pin.account // "none"')"
+  is "pin: ...and the fleet's inbox says it stays pinned and will be gone back to" "1" \
+     "$(grep -c "switched from backup to main (5h at 99%) — 'backup' stays pinned: back on it once it has room" "$PINBOX" 2>/dev/null || true)"
+  out="$(CLK=$((T + 300)) px "$ROOT/bin/fleet-accounts" list work)"
+  is "pin: ...and list says where it is pinned while it is away" "yes" \
+     "$(grep -q "pinned to 'backup' by hand, which is spent — on 'main' until it has room, then back" <<< "$out" && echo yes || echo "no: $out")"
+  # The session ended (its record gone) and backup's figure fell to 93 in the SAME window: under
+  # the line, but not the resume gap under it, so the pin is not gone back to yet.
+  rm -f "$PW/fleet/eeeeeeee-0000-4000-8000-000000000001.json"
+  pset '.accounts.backup.usage.five_hour.pct = 93'
+  is "pin: 93 in the window that tripped is still spent (the resume gap), so it stays on main" "main" "$(ptick $((T + 600)))"
+  is "pin: once backup's window resets, the profile goes back to it, and says so" "backup 1" \
+     "$(ptick $((T + H + 60))) $(grep -c "switched from main to backup (back on backup, pinned by hand: it has room again)" "$PINBOX" 2>/dev/null || true)"
+  # Ended by the owner, and only by the owner: excluding the pinned account un-chooses it.
+  CLK=$((T + H + 120)) px "$ROOT/bin/fleet-accounts" exclude work backup >/dev/null
+  is "pin: excluding the pinned account ends the pin" "none" "$(pst '.pin.account // "none"')"
+  CLK=$((T + H + 130)) px "$ROOT/bin/fleet-accounts" include work backup >/dev/null
+  TMUX_TMPDIR="$PC_TMUX" tmux -L "$PSOCK" kill-server 2>/dev/null
 
   # ── an organization that has turned Claude Code off is BLOCKED, not NEEDS-LOGIN ──
   fresh main backup
@@ -35157,7 +35190,7 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   is "models: ...but it is the last resort, not never: with nothing else it is used, and the line names who cannot run" "backup 1" \
      "$(ptick $((T + 60))) $(logn 'switched from main to backup (5h at 98%) — backup cannot run fable: w1, w2 are on it')"
   out="$(CLK=$((T + 120)) fa list work)"
-  is "models: ...and list says what it lacks" "yes" "$(grep -q 'lacks fable' <<< "$(grep -A1 -E '^ +\* backup ' <<< "$out")" && echo yes || echo "no: $out")"
+  is "models: ...and list says what it lacks" "yes" "$(grep -q 'REFUSED fable' <<< "$(grep -A2 -E '^ +\* backup ' <<< "$out")" && echo yes || echo "no: $out")"
   # Learned from the refusal itself: the binary's sentence names the model.
   fresh2 main=alice backup=bob spare=carol
   rd spare 20 $((T + 90*H)) $((T - H))
@@ -35457,6 +35490,72 @@ else
 fi
 
 # ── fleet-mod reload: onto the mod, touching only what is idle and empty ─────
+# ── which account is which, and one line for "spent" ─────────────────────────────
+# `fleet-accounts list` printed `5h —  7d —` for an account whose sessions' records carried
+# its figures, because it showed only what a governor tick had folded into accounts.json — and
+# a profile no tick folds for (one account left in rotation, a governor not running) never got
+# any. describe() now folds the live records itself, into a copy, as the tick would; and each
+# row says which models a turn on it ran, which it was refused, and how old its last reading is.
+#   ONE LINE: the governor's own ceiling was 98/90 while the engine's was its threshold (97, or
+# what `fleet-accounts threshold` set), and the engine resumed on the same line it parked on. A
+# resumed fleet went back over within the minute. Now the governor reads the engine's line and
+# resume gap, and a window that crossed the line counts as over until it is the gap under it.
+# WATCHED GOING RED on staging's code: the list row read `5h —`; the models line was absent;
+# trip() did not exist and a 96 in a tripped window read as room; the governor started at
+# `pause-all>=98%, resume<90%` whatever the threshold file said.
+group "accounts: the figures are the records', and one line says spent"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  FG="$(cd "$(mktemp -d "$TEST_RUNS.$$.figs.XXXXXX")" && pwd -P)"; FH="$FG/home"
+  mkdir -p "$FH/.claude/fleet" "$FH/.config/ghostfleet" "$FG/src/acme-api" "$FG/kc" "$FG/tr" "$FG/x"
+  printf 'acme-api\t%s\twork\n' "$FG/src/acme-api" > "$FH/.config/ghostfleet/projects"
+  echo on > "$FG/x/accounts.enabled"
+  FNOW="$(date +%s)"
+  # main live for two hours, backup before it; NOTHING folded into the state yet.
+  jq -n --argjson now "$FNOW" '{order:["main","backup"], active:"main",
+      history:[{account:"backup",from:($now-90000)},{account:"main",from:($now-7200)}],
+      accounts:{main:{id:"id-a"}, backup:{id:"id-b", without:[{model:"fable",at:1}]}}}' > "$FH/.claude/fleet/accounts.json"
+  printf '{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"model":"claude-opus-5-5","content":[]}}\n' > "$FG/tr/w1.jsonl"
+  jq -n --argjson now "$FNOW" --arg tr "$FG/tr/w1.jsonl" '{session_id:"fig-w1", sock:"cf-acme-api", slot:"w1", transcript:$tr,
+      usage:{at:($now-300), limits:{five_hour:{pct:41,resets:($now+7200)}, seven_day:{pct:63,resets:($now+300000)}}}}' > "$FH/.claude/fleet/fig-w1.json"
+  cp "$FH/.claude/fleet/accounts.json" "$FG/before.json"
+  fx() { env -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_PROFILE HOME="$FH" CLAUDE_FLEET_EXPERIMENTAL_DIR="$FG/x" \
+           FAKE_KEYCHAIN="$FG/kc" CLAUDE_FLEET_LOGIN_STORE=keychain CLAUDE_FLEET_SECURITY="$ROOT/test/helpers/fake-security.mjs" \
+           CLAUDE_FLEET_PROFILE_API=http://127.0.0.1:9 "$@" 2>&1; }
+  out="$(fx node "$ROOT/bin/fleet-accounts.mjs" list)"
+  is "list: main's figures come from its session's record, with their age" "yes" \
+     "$(grep -qE '^  \* main +5h +41% \(resets [^,]+, read 5m ago\) +7d +63%' <<< "$out" && echo yes || echo "no: $out")"
+  is "list: ...and describing saved nothing (accounts.json byte for byte)" "same" \
+     "$(cmp -s "$FG/before.json" "$FH/.claude/fleet/accounts.json" && echo same || echo changed)"
+  is "list: each account says what it ran, what it was refused, and its last reading" "main=ran opus|backup=REFUSED fable" \
+     "$(awk '/^  [* ] [a-z]/{n=($1=="*")?$2:$1} /models:/{ if (n=="main" && /ran opus/ && /last reading 5m ago/) m="main=ran opus"; if (n=="backup" && /REFUSED fable/ && /last reading never/) b="backup=REFUSED fable" } END{print m"|"b}' <<< "$out")"
+  # The phone's payload is the same describe(): it carries the models and the age too.
+  is "describe(): the phone's row carries models and last_read" "opus|fable|5m ago" \
+     "$(fx node --input-type=module -e "const A = await import('$ROOT/lib/accounts.mjs'); const d = A.describe('work');
+        const m = d.accounts.find(a => a.name === 'main'), b = d.accounts.find(a => a.name === 'backup');
+        console.log([m.models.ran.join(), b.models.lacks.join(), m.last_read].join('|'))")"
+  # Hysteresis, on the engine's own functions: 97 trips the 5h window; 96 in that SAME window
+  # is still over (it has not fallen the gap); 91 is under; the next window at 96 is room.
+  is "one line: a tripped window stays over until it is the gap under the line" "over over room room 97/92" \
+     "$(fx node --input-type=module -e "const A = await import('$ROOT/lib/accounts.mjs'); const now = $FNOW, R = now + 3600;
+        const st = { accounts: { a: { usage: { five_hour: { pct: 97, resets: R, at: now } } } } }, a = st.accounts.a, say = () => A.overBy(a, 97, now) ? 'over' : 'room';
+        const out = []; A.trip(st, 97, now); out.push(say());
+        a.usage.five_hour.pct = 96; A.trip(st, 97, now); out.push(say());
+        a.usage.five_hour.pct = 91; A.trip(st, 97, now); out.push(say());
+        a.usage.five_hour = { pct: 96, resets: R + 18000, at: now }; A.trip(st, 97, now); out.push(say());
+        out.push(A.threshold() + '/' + A.resumeLine()); console.log(out.join(' '))")"
+  # The governor's ceiling is the same line: the default, then whatever the threshold file says
+  # — read every tick, so no restart is needed — and an explicit flag still wins.
+  fgov() { fx env CLAUDE_FLEET_DIR="$FG/gov" "$ROOT/bin/fleet-governor" -s cf-figs-none --once --no-resource --dry-run "$@" | grep -o 'pause-all>=[0-9]*%, resume<[0-9]*%'; }
+  mkdir -p "$FG/gov"
+  is "governor: its ceiling is the accounts line and its gap" "pause-all>=97%, resume<92%" "$(fgov)"
+  echo 99 > "$FG/x/accounts.threshold"
+  is "governor: ...and moves with fleet-accounts threshold" "pause-all>=99%, resume<94%" "$(fgov)"
+  is "governor: ...while an explicit --pause-at still wins" "pause-all>=95%, resume<90%" "$(fgov --pause-at 95)"
+  rm -f "$FG/x/accounts.threshold"
+else
+  skip "accounts figures and line" "node or jq missing"
+fi
+
 # A running Claude keeps the plugins it started with, so `fleet-mod install` reached only
 # sessions started after it. `fleet-mod reload` types /reload-plugins into the idle ones
 # (or, for a Claude too old to run mods, restarts them by id), and calls it done only when

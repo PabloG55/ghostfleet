@@ -24,8 +24,11 @@
 // organization in use, and is never made onto an account last read over 6h ago (`stale` in
 // the list) — that one is only a failover. A failover tries the same organization first (a
 // session moved to another loses its earlier thinking), and an account lacking a model a
-// running session uses last of all. A choice by hand — `use`, or a /login — holds until that
-// account reaches the threshold or runs out, or until `auto`.
+// running session uses last of all. A choice by hand — `use`, or a /login — is a PIN: the
+// profile leaves it only while it is spent (at the threshold, or out), says so in the inbox,
+// and goes back to it once it has room; it ends with `use` of another, `exclude`, or `auto`.
+// The threshold is the one line for "spent" everywhere, the governor's own ceiling included,
+// and a window that crossed it counts as spent until it is 5 points under it or resets.
 // Who a login is comes from its token (the provider's own profile request), never from
 // .claude.json: a /login is filed under the account it answers as, or saved as a new slot.
 // Figures come only from real turns on the login in use, so an inactive account's are as old
@@ -79,6 +82,14 @@ function fmtWin(w, label) {
   if (!w) return `${label} —`.padEnd(44);
   return `${label} ${String(w.pct).padStart(3)}% (resets ${w.resets_at}, read ${w.read})`.padEnd(44);
 }
+// `ran opus, sonnet · refused fable · untried haiku`: what a turn on it has shown, never a guess.
+function modelsLine(m) {
+  if (!m) return 'models unknown';
+  const parts = [m.ran.length ? `ran ${m.ran.join(', ')}` : 'ran nothing yet',
+                 m.lacks.length ? `REFUSED ${m.lacks.join(', ')}` : '',
+                 m.untried.length ? `untried ${m.untried.join(', ')}` : ''].filter(Boolean);
+  return `models: ${parts.join(' · ')}`;
+}
 async function list(only) {
   const thr = A.threshold();
   const profs = only ? [prof(only)] : A.profiles();
@@ -90,15 +101,18 @@ async function list(only) {
     console.log(`\n${p}  (${cfgFor(p).replace(process.env.HOME || '\0', '~')})${d.unsaved ? '  — ON A LOGIN IT CANNOT IDENTIFY, failover paused until it can' : d.exhausted ? `  — ALL EXHAUSTED${d.exhausted.until_at ? ' until ' + d.exhausted.until_at : ''}, ${A.WORKERS[d.exhausted.workers] || A.WORKERS.paused}` : ''}`);
     if (!d.accounts.length) { console.log('  (no accounts)'); continue; }
     if (d.accounts.length < 2) console.log('  one account: nothing to fail over to yet — add another');
-    if (d.pin) console.log(`  on '${d.pin.account}' by hand — held there until it reaches the threshold or runs out (fleet-accounts auto ${p} hands it back to the planner)`);
+    if (d.pin && d.pin.away) console.log(`  pinned to '${d.pin.account}' by hand, which is spent — on '${d.active}' until it has room, then back (fleet-accounts auto ${p} ends the pin)`);
+    else if (d.pin) console.log(`  on '${d.pin.account}' by hand — held there: left only while it is spent, and gone back to once it has room (fleet-accounts auto ${p} hands it back to the planner)`);
     const w = Math.max(...d.accounts.map(a => a.name.length));
     for (const a of d.accounts) {
       console.log(`  ${a.active ? '*' : ' '} ${a.name.padEnd(w)}  ${fmtWin(a.five_hour, '5h')} ${fmtWin(a.seven_day, '7d')} ${a.state}${a.active && a.state !== 'active' ? ' (active)' : ''}`);
       if (a.fix) console.log(`    ${a.fix}`);
-      const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers, a.without.length ? `lacks ${a.without.join(', ')}` : '',
+      const more = [a.org ? `org ${a.org}` : 'org unknown', a.answers,
                     a.auto ? 'saved from a /login (fleet-accounts add names it)' : '',
                     a.projects && a.projects.length ? `used by project ${a.projects.join(', ')} (fleet-project set <p> account default gives it back)` : ''].filter(Boolean);
       console.log(`      ${more.join(' · ')}`);
+      // Which account is which: what it has run and been refused, and how old its last word is.
+      console.log(`      ${modelsLine(a.models)} · last reading ${a.last_read}`);
     }
   }
 }
@@ -146,7 +160,7 @@ async function main() {
       const p = prof(a1); if (!a2) die('use needs <profile> <name>', 2);
       let r; try { r = await A.use(p, a2); } catch (e) { die(e.message); }
       if (!r) die('another fleet-accounts is holding the profile — try again in a moment');
-      const held = `held there until it reaches the threshold or runs out (fleet-accounts auto ${p} hands it back to the planner)`;
+      const held = `held there: left only while it is spent, and gone back to once it has room (fleet-accounts auto ${p} hands it back to the planner)`;
       if (r.made) console.log(`${p}: the login the config dir held is no slot's — saved as '${r.made}' first, so it is not lost`);
       if (r.wasOut) console.log(`${p}/${a2} hit its ${r.wasOut.why} (Claude said until ${A.hhmm(r.wasOut.until)}) — using it anyway, by hand; a turn refused at the limit again marks it out and moves on`);
       if (r.same) return console.log(`${p} is already on '${a2}' — ${held}`);
