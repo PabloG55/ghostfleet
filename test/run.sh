@@ -25999,6 +25999,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node --input-type=module -e "
     import * as W from '$ROOT/lib/web-term.mjs';
     import crypto from 'node:crypto';
+    import { EventEmitter } from 'node:events';
     const US = '\x1f', out = [];
     const is = (n, w, g) => out.push(n + US + JSON.stringify(w) + US + JSON.stringify(g));
     // RFC 6455 §1.3's own example key.
@@ -26029,6 +26030,24 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
     const rp = W.repaint(st, ['top'], ['normal']).toString();
     is('...and the repaint restores the alternate screen and the modes', true, /normal.*\x1b\[\?1049h.*top/s.test(rp) && rp.includes('\x1b[?1003h') && rp.includes('\x1b[?1006h') && rp.includes('\x1b[?1h') && rp.endsWith('\x1b[3;5H'));
     is('term wire: a malformed state is refused, not guessed', null, W.parseState('garbage'));
+    // THE SNAPSHOT, THEN WHAT CAME AFTER IT. One read carrying output from before the capture,
+    // the three answers, and output from after them: the shape that lost neovim 0.13's
+    // directory listing (lib/web-term.mjs attach). tmux is scripted, so the race lands the
+    // same way every time; on a live pane it needed a slow runner to land at all.
+    const fake = () => { const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+      p.lines = []; p.stdin = { write: (l) => p.lines.push(l), on() {}, end() {} }; p.pid = 1; return p; };
+    let proc = null; const got = [];
+    const cc = new W.ControlClient({ sockArgs: ['-L', 'x'], session: 's', run: () => (proc = fake()),
+      onOutput: (b) => got.push(b.toString().includes('SNAP') ? 'repaint' : b.toString()) });
+    cc.command('refresh-client -C 80x24').catch(() => {});      // still unanswered when attach asks
+    const attached = cc.attach();
+    is('term attach: the state and both screens are asked on ONE line, so no output falls between', 3, (proc.lines[1] || '').split(' ; ').length);
+    proc.stdout.emit('data', Buffer.from(['%begin 1 1 1', '%end 1 1 1', '%output %1 OLD',
+      '%begin 1 2 1', '%1 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 1 2', '%end 1 2 1', '%begin 1 3 1', 'SNAP', '%end 1 3 1',
+      '%begin 1 4 1', '%end 1 4 1', '%output %1 NEW', '%output %9 OTHER', ''].join('\n')));
+    await attached;
+    proc.stdout.emit('data', Buffer.from('%output %1 LIVE\n'));
+    is('term attach: the repaint, then only what the pane wrote after it, then the live output', 'repaint NEW LIVE', got.join(' '));
     console.log(out.join('\n'));
   " > "$WT/wire" 2> "$WT/wire.err"
   is "term wire: the checks ran"             ""   "$(head -2 "$WT/wire.err" | tr '\n' ' ' | sed 's/ *$//')"

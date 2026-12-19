@@ -55,7 +55,7 @@ import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
 import * as A from '../lib/accounts.mjs';
 import * as X from '../lib/experimental.mjs';
 import * as shots from '../lib/shots.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
@@ -6549,12 +6549,8 @@ function termBridge(sock, t, ip) {
   ctl({ t: 'hello', project: t.project, session: t.session, idle: termIdle() });
   (async () => {
     await cc.resize(t.cols, t.rows);
-    const st = parseState((await cc.command(`display-message -p "${STATE_FORMAT}"`))[0]);
-    if (!st) throw new Error('tmux did not describe the pane');
-    const visible = await cc.command(`capture-pane -p -e -t ${st.pane}`);
-    const normal = st.alt ? await cc.command(`capture-pane -p -e -a -q -t ${st.pane}`) : null;
-    cc.follow(st.pane);
-    write(OP.binary, repaint(st, visible, normal));
+    // The screen as of one instant, then what the pane wrote after it (lib/web-term.mjs attach).
+    const st = await cc.attach();
     ready = true;
     ctl({ t: 'ready', pane: st.pane });
   })().catch((e) => b.end(1011, `could not attach: ${String(e.message || e).slice(0, 100)}`));
