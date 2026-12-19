@@ -1,10 +1,10 @@
 name: suite-shard
 
-# ONE PLATFORM'S SUITE, AS SHARDS. test.yml calls this once per OS. It is a called workflow
-# rather than a matrix over os × shard because the required checks are per OS — `test
-# (ubuntu-latest)` and `test (macos-latest)` — and an aggregator can only `needs:` a whole
-# job. One job holding both platforms' shards would make each aggregator wait for, and
-# answer for, the other platform's.
+# ONE LEG'S SUITE, AS SHARDS. test.yml calls this once per runner label (ubuntu-latest,
+# ubuntu-24.04, macos-latest). It is a called workflow rather than a matrix over os × shard
+# because the checks are per leg, `test (<label>)`, and an aggregator can only `needs:` a
+# whole job. One job holding every leg's shards would make each aggregator wait for, and
+# answer for, the other legs' shards.
 #
 # WHY SHARDS. The suite was one `./test/run.sh` step of 32 minutes on Linux and 36 on macOS
 # (staging run 41161159898), and that step was all of the job. Its groups already run apart
@@ -84,9 +84,11 @@ jobs:
       # missing tool is refused by the suite's own skip rule. Neither image ships it.
       # --no-install-recommends keeps the apt side to the codecs it needs.
       #   neovim too, because the editor tab's drag-to-copy is only proven by a real nvim
-      # taking a real drag. The two legs differ on purpose: apt's is 0.9, which has no
-      # getregion and runs lib/nvim-copy-on-select.lua's yank fallback, and Homebrew's is
-      # current. CLAUDE_FLEET_EDITOR above still says vi, so nothing else starts using it.
+      # taking a real drag. The legs differ on purpose: Ubuntu 24.04's apt nvim is 0.9, which
+      # has no getregion and runs lib/nvim-copy-on-select.lua's yank fallback, while 26.04's
+      # apt nvim (0.11, on ubuntu-latest since December 2026) and Homebrew's have getregion.
+      # So the fallback is proven on the 24.04 leg alone. CLAUDE_FLEET_EDITOR above still
+      # says vi, so nothing else starts using it.
       #   EVERY SHARD INSTALLS ALL FOUR. Which groups need which tool is, again, the plan's to
       # decide, and a shard that skipped a tool it turned out to need would skip rows, not fail.
       - name: Prepare Linux package cache
@@ -157,13 +159,17 @@ jobs:
       # A platform difference in the suite shows up as a red assertion that never
       # mentions the platform. These lines are what makes such a leg diagnosable.
       #
-      # `tmux -V` earned its place: this leg opened with 125 failures that were not about
-      # Linux at all. Ubuntu 24.04's apt tmux is 3.4 and Homebrew's is 3.7b, and tmux
+      # `tmux -V` earned its place: the Linux leg opened with 125 failures that were not
+      # about Linux at all. Ubuntu 24.04's apt tmux is 3.4 and Homebrew's is 3.7b, and tmux
       # <= 3.5 vis-escapes command output, which broke every `-F` record ghostfleet
-      # parsed. Put tmux 3.4 on a Mac's PATH and the same suite fails the same way. So
-      # read this line FIRST when a leg is red and the other one is green — and do not
-      # "fix" a red leg by installing a newer tmux here: a stock distro tmux is the
-      # thing being tested.
+      # parsed. Put tmux 3.4 on a Mac's PATH and the same suite fails the same way.
+      #   WHICH LEG RUNS WHICH tmux; the label does not say. ubuntu-24.04 runs 3.4, which
+      # escapes. ubuntu-latest has run 3.6, which does not, since it moved to Ubuntu 26.04 in
+      # December 2026. macos-latest runs Homebrew's current build. Nothing here fails when an
+      # image moves its tmux; the version shows in this step and nowhere else.
+      # So read this line FIRST when one leg is red and the others are green, and do not
+      # "fix" a red leg by installing a newer tmux here: a stock distro tmux is the thing
+      # being tested, and the 24.04 leg exists only to keep the old one under test.
       - name: Versions
         run: |
           bash --version | head -1
