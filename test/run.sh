@@ -36851,8 +36851,11 @@ STUB
      "$(exlaunch "$EX/install/bin/claude-here" master CLAUDE_FLEET_RESUME="$M")"
   # ...and the next one written that way. Everything the fleet runs from its install, asked
   # of the line that decides "am I the program": argv[1] must be realpath'd before it is
-  # compared, because import.meta.url already is.
+  # compared, because import.meta.url already is. lib/is-main.mjs is where that comparison now
+  # lives for every file, so it is the one file not asked (the smoke group "no file asks
+  # whether it is the script being run by itself" sweeps the whole tree for the inline form).
   exbad="$(cd "$ROOT" && git ls-files -- 'bin/*.mjs' 'lib/*.mjs' 'mcp/*.mjs' 'hooks/*.mjs' 'mods/*.mjs' 'scripts/*.mjs' \
+     | grep -vxF lib/is-main.mjs \
      | xargs grep -n 'process\.argv\[1\]' 2>/dev/null | grep 'import\.meta' \
      | grep -vE 'realpathSync\(process\.argv\[1\]\)|real\(process\.argv\[1\]\)')"
   is "X1: every installed .mjs compares a realpath'd argv[1] with import.meta.url" "" "$exbad"
