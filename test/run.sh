@@ -20805,6 +20805,8 @@ if command -v tmux >/dev/null 2>&1; then
   is "...on a fresh conversation, in the fleet named by -s" "CLAUDE_FLEET_FRESH=1 CLAUDE_FLEET_SOCK=cfgas" \
      "$(tmux -L cfgas show-environment -t '=steady-heron' 2>/dev/null | grep -E '^CLAUDE_FLEET_(FRESH|SOCK)=' | sort | paste -sd' ' -)"
   is "...and it says so"                           "yes" "$(fahas "started 'steady-heron'" "$out")"
+  is "...marked a ghost, which is how the hook keeps its popup quiet" "yes" \
+     "$([ -f "$FA/home/.claude/fleet/cfgas.steady-heron.ghost" ] && echo yes || echo no)"
 
   out="$(fa -s cfgas --as steady-heron "$FA/steady-heron")"; rc=$?
   is "the same name again is refused, not numbered" "1:steady-heron" "$rc:$(fas)"
@@ -42402,6 +42404,50 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$WI/rows"
 [ -s "$WI/err" ] && is "windows installer helper wrote nothing to stderr" "" "$(head -c 400 "$WI/err")"
 rm -rf "$WI"
+
+# ── a ghost's turns never raise the terminal's desktop popup ─────────────────
+# A person who only uses the Ghosts app got a "Windows PowerShell" toast saying "Claude — done"
+# with a keyboard chord for a grid they never opened. The mark is <sock>.<slot>.ghost, which
+# bin/fleet-companion --as leaves; the hook reads it. Both directions, on both popup paths: the
+# desktop one (osascript, or notify-send) and the WSL toast. `command -v` is hidden for the
+# tools that would win ahead of powershell.exe by an exported function, so the WSL branch is reached on a Mac too.
+group "a ghost never raises the desktop popup, a fleet session still does"
+if command -v jq >/dev/null 2>&1; then
+  GP="$(mktemp -d "$TEST_RUNS.$$.ghostpop.XXXXXX")"
+  mkdir -p "$GP/stub" "$GP/home" "$GP/fleet"
+  for t in osascript notify-send powershell.exe; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$t" "$GP" > "$GP/stub/$t"; chmod +x "$GP/stub/$t"
+  done
+  echo "Linux version 5.15 microsoft-standard-WSL2" > "$GP/wsl-version"
+  : > "$GP/fleet/cf-gp.gw.ghost"                       # the mark a ghost session carries
+  gpfire() {   # $1=slot $2=event $3=message  [$4=wsl]
+    : > "$GP/calls"
+    if [ "${4:-}" = wsl ]; then
+      printf '{"hook_event_name":"%s","session_id":"s-%s","cwd":"%s","message":"%s"}' "$2" "$1" "$GP/home" "$3" \
+        | env -u TMUX -u TMUX_PANE HOME="$GP/home" PATH="$GP/stub:$PATH" CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_SOCK=cf-gp \
+              CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_PROC_VERSION="$GP/wsl-version" \
+              BASH_FUNC_command%%='() { case "$2" in osascript|notify-send) return 1;; esac; builtin command "$@"; }' \
+              "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+    else
+      printf '{"hook_event_name":"%s","session_id":"s-%s","cwd":"%s","message":"%s"}' "$2" "$1" "$GP/home" "$3" \
+        | env -u TMUX -u TMUX_PANE HOME="$GP/home" PATH="$GP/stub:$PATH" CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_SOCK=cf-gp \
+              CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_KNOW=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+    fi
+    sleep 1                                              # the popup is a detached background call
+    sed 's/ .*//' "$GP/calls" | tr '\n' ' ' | sed 's/ $//'
+  }
+  is "fleet worker, done -> the desktop popup"            "osascript" "$(gpfire w1 Stop '')"
+  is "ghost, done -> no popup"                            ""          "$(gpfire gw Stop '')"
+  is "fleet worker, needs you -> the desktop popup"       "osascript" "$(gpfire w1 Notification 'Claude needs your permission to use Bash')"
+  is "ghost, needs you -> no popup"                       ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash')"
+  is "WSL, fleet worker, done -> the Windows toast"       "powershell.exe" "$(gpfire w1 Stop '' wsl)"
+  is "WSL, ghost, done -> no toast"                       ""          "$(gpfire gw Stop '' wsl)"
+  is "WSL, ghost, needs you -> no toast"                  ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash' wsl)"
+  is "the ghost still records its status (the last turn needed it)" "need-you"     "$(jq -r .status "$GP/fleet/s-gw.json" 2>/dev/null)"
+  rm -rf "${GP:?}"
+else
+  skip "ghost popup" "jq not installed"
+fi
 
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the
