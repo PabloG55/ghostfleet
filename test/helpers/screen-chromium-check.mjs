@@ -63,6 +63,8 @@ const PER = {
   handsStayed: 'with the hands already allowed, an Enter that is a line break is said to have left the text in the box, and nobody is asked again',
 };
 const ROWS = [...Object.values(ROW), ...targets.flatMap(t => Object.values(PER).map(r => `${t.label}: ${r}`))];
+// What was measured on the way, beside the rows: said in the summary, never a failure by itself.
+const measured = [];
 const results = new Map();
 function is(name, want, got, note) {
   if (!ROWS.includes(name)) throw new Error(`a row nobody declared: ${name}`);
@@ -164,10 +166,42 @@ async function one(T, helper, ops) {
   if (!await setUp(true)) return `the page did not reset: ${JSON.stringify(page)}`;
   const chat = await until(async () => ((await helper.request('windows')).windows || []).find(x => (x.title || '').startsWith(TITLE)), 20000);
   if (!chat) return 'no window\'s title has the chat page\'s';
-  fs.rmSync(path.join(tmp, 'cover-ready.txt'), { force: true });
-  cover = spawn('powershell.exe', [...PS, path.join(H, 'screen-standin.ps1'), '-Out', tmp, '-Cover'], { stdio: ['ignore', 'pipe', 'pipe'] });
-  if (!await until(() => fs.existsSync(path.join(tmp, 'cover-ready.txt')), 60000)) return 'the covering window did not open';
-  await wait(800);
+  const coverUp = async () => {
+    fs.rmSync(path.join(tmp, 'cover-ready.txt'), { force: true });
+    cover = spawn('powershell.exe', [...PS, path.join(H, 'screen-standin.ps1'), '-Out', tmp, '-Cover'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (!await until(() => fs.existsSync(path.join(tmp, 'cover-ready.txt')), 60000)) return false;
+    await wait(800);
+    return true;
+  };
+  // A CHROMIUM PAGE BUILDS ITS ACCESSIBILITY TREE WHEN SOMETHING FIRST ASKS FOR IT. The probe asked
+  // while part of the page was showing; a person's chat app may have been covered since before the
+  // ghost first looked. So the page is covered before anything reads it, and how long its box takes
+  // to be found is measured; then it is uncovered, read while it shows, and covered again, the way
+  // the probe had it, and the rows run from there.
+  const findBox = async (ms) => {
+    const t0 = Date.now();
+    const r = await until(async () => { const x = await helper.request('resolve', { name: 'Message', window: TITLE }); return x.ok ? x : null; }, ms);
+    return r ? Date.now() - t0 : null;
+  };
+  const treeOf = async () => {
+    const t = await helper.request('tree', { window: TITLE, depth: 12, max: 60 });
+    return t.ok ? (t.elements || []).map(e => `${'  '.repeat(e.depth || 0)}${e.type} "${e.name || ''}"`).join('\n') : t.text;
+  };
+  if (!await coverUp()) return 'the covering window did not open';
+  const hiddenMs = await findBox(15000);
+  measured.push(`${T.label}: covered before anything read it, its box was ${hiddenMs === null ? 'NOT found in 15 s' : `found after ${hiddenMs} ms`}`
+    + (hiddenMs === null ? `; what the window showed:\n${await treeOf()}` : ''));
+  if (hiddenMs === null) {
+    kill(cover); cover = null;
+    await wait(1500);
+    const shownMs = await findBox(15000);
+    measured.push(`${T.label}: uncovered, its box was ${shownMs === null ? 'NOT found in 15 s either' : `found after ${shownMs} ms`}`
+      + (shownMs === null ? `; what the window showed:\n${await treeOf()}` : ''));
+    if (shownMs === null) return 'the page\'s message box cannot be found, covered or not';
+    if (!await coverUp()) return 'the covering window did not open again';
+    const againMs = await findBox(15000);
+    measured.push(`${T.label}: covered again after that, its box was ${againMs === null ? 'NOT found in 15 s' : `found after ${againMs} ms`}`);
+  }
   const cw = ((await helper.request('windows')).windows || []).find(x => x.title === COVER) || {};
   const centre = [chat.rect[0] + Math.round(chat.rect[2] / 2), chat.rect[1] + Math.round(chat.rect[3] / 2)];
   const st0 = await state();
@@ -273,11 +307,13 @@ function report(stopped) {
     md.push(`| ${mark === 'ok' ? '✅' : mark === 'FAIL' ? '❌' : '⏹ not run'} | ${name.replace(/\|/g, '\\|')} |`);
   }
   if (stopped) lines.push(`stopped early: ${stopped}`);
+  if (measured.length) lines.push('measured on the way:', ...measured.map(m => `  ${m.replace(/\n/g, '\n    ')}`));
   if (real?.err?.trim()) lines.push(`helper stderr: ${real.err.trim().slice(-1500)}`);
   lines.push(`${ROWS.length} rows, ${bad} failed or not run`);
   console.log(lines.join('\n'));
   if (process.env.GITHUB_STEP_SUMMARY) {
-    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Enter in a chat app built on Chromium, behind the person's window\n\n${stopped ? `Stopped early: ${stopped}\n\n` : ''}${md.join('\n')}\n`); } catch {}
+    const notes = measured.length ? `\nMeasured on the way:\n\n${measured.map(m => `- ${m.split('\n')[0]}${m.includes('\n') ? `\n\n\`\`\`\n${m.split('\n').slice(1).join('\n')}\n\`\`\`` : ''}`).join('\n')}\n` : '';
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Enter in a chat app built on Chromium, behind the person's window\n\n${stopped ? `Stopped early: ${stopped}\n\n` : ''}${md.join('\n')}\n${notes}`); } catch {}
   }
   try { real?.close(); } catch {}
   kill(cover); kill(app);
