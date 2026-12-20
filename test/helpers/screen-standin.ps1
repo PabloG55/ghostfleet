@@ -12,11 +12,136 @@
 #
 # -Cover opens a second window instead: one flat colour over the stand-in, in front, the way the
 # person's own work would be while the ghost works behind it.
-param([Parameter(Mandatory = $true)][string]$Out, [switch]$Cover)
+#
+# -Twins opens windows that share a title, each kind a person could meet, and writes their handles to
+# twins.json: "Stand-in messages" three times (shown; shown and then cloaked, as DWM keeps a Store app's
+# content while the app is suspended; never shown), "Stand-in messages - archive" beside them, three
+# real "Stand-in notes" (the third minimized) whose Guardar writes notes-<n>.txt, and two frames of the
+# class a Store app is drawn in (ApplicationFrameWindow): "Stand-in store app" and "Stand-in paused app".
+# -Content, in a second process as a Store app's content is, opens that content (Windows.UI.Core.CoreWindow)
+# and writes content.json: in the first frame, as its child with a button "Abrir"; at the top level under
+# the same title, shown, as an app's content can be for a moment beside its frame; and at the top level
+# under the second frame's title, cloaked, as a suspended app's is. -Minimize minimizes one window.
+param([Parameter(Mandatory = $true)][string]$Out, [switch]$Cover, [switch]$Twins, [switch]$Content, [long]$Frame = 0, [long]$Minimize = 0)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+
+if ($Twins -or $Content -or $Minimize) {
+  # Windows of a class that is not a Windows Forms one, made the way any program makes a window.
+  Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class StandinWindows
+{
+    public delegate IntPtr WndProc(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WNDCLASSEX { public uint cbSize; public uint style; public WndProc lpfnWndProc; public int cbClsExtra; public int cbWndExtra; public IntPtr hInstance; public IntPtr hIcon; public IntPtr hCursor; public IntPtr hbrBackground; public string lpszMenuName; public string lpszClassName; public IntPtr hIconSm; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern ushort RegisterClassEx(ref WNDCLASSEX c);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateWindowEx(uint ex, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    // Unicode, as the class and the window are: the default (DefWindowProcA) reads a wide title as an
+    // ANSI one and stops at its first character, and the window was called "S".
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr DefWindowProc(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string n);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    // Kept for as long as the windows live: a delegate the collector took would leave Windows calling nothing.
+    static readonly WndProc proc = Default;
+    static readonly Dictionary<string, bool> made = new Dictionary<string, bool>();
+    static IntPtr Default(IntPtr h, uint m, IntPtr w, IntPtr l) { return DefWindowProc(h, m, w, l); }
+    public static IntPtr Make(string cls, string title, uint style, int x, int y, int w, int h, long parent)
+    {
+        IntPtr inst = GetModuleHandle(null);
+        if (cls != "BUTTON" && !made.ContainsKey(cls))
+        {
+            WNDCLASSEX c = new WNDCLASSEX();
+            c.cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEX));
+            c.lpfnWndProc = proc;
+            c.hInstance = inst;
+            c.hbrBackground = new IntPtr(6);   // COLOR_WINDOW + 1
+            c.lpszClassName = cls;
+            if (RegisterClassEx(ref c) == 0) throw new Exception("RegisterClassEx " + cls + ": " + Marshal.GetLastWin32Error());
+            made[cls] = true;
+        }
+        IntPtr hw = CreateWindowEx(0, cls, title, style, x, y, w, h, new IntPtr(parent), IntPtr.Zero, inst, IntPtr.Zero);
+        if (hw == IntPtr.Zero) throw new Exception("CreateWindowEx " + cls + ": " + Marshal.GetLastWin32Error());
+        return hw;
+    }
+    // DWMWA_CLOAK: a program may cloak its own top-level window, and DWM then draws it nowhere.
+    public static int Cloak(IntPtr h) { int on = 1; return DwmSetWindowAttribute(h, 13, ref on, 4); }
+    public static bool Minimize(long h) { return ShowWindowAsync(new IntPtr(h), 6 /* SW_MINIMIZE */); }
+}
+'@
+}
+$WS_TOP = 0x10CF0000     # WS_OVERLAPPEDWINDOW | WS_VISIBLE
+$WS_KID = 0x50000000     # WS_CHILD | WS_VISIBLE
+
+if ($Minimize) { [void][StandinWindows]::Minimize($Minimize); return }
+
+if ($Twins) {
+  function Win([string]$title, [int]$x, [int]$y, [int]$w, [int]$h) {
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = $title
+    $f.StartPosition = 'Manual'
+    $f.Location = New-Object System.Drawing.Point($x, $y)
+    $f.Size = New-Object System.Drawing.Size($w, $h)
+    return $f
+  }
+  $messages = Win 'Stand-in messages' 20 470 300 140
+  $messages.Show()
+  $cloaked = Win 'Stand-in messages' 340 470 300 140
+  $cloaked.Show()
+  $hidden = Win 'Stand-in messages' 20 470 300 140
+  $hiddenHandle = $hidden.Handle        # made, never shown
+  $archive = Win 'Stand-in messages - archive' 20 620 300 120
+  $archive.Show()
+  $notes = @()
+  foreach ($n in 1..3) {
+    $f = Win 'Stand-in notes' 560 (40 + ($n - 1) * 220) 380 200
+    $g = New-Object System.Windows.Forms.Button
+    $g.Text = 'Guardar'
+    $g.Location = New-Object System.Drawing.Point(16, 16)
+    $g.Size = New-Object System.Drawing.Size(110, 36)
+    $file = Join-Path $Out ('notes-' + $n + '.txt')
+    $g.Add_Click({ [System.IO.File]::WriteAllText($file, ('notes-' + $n)) }.GetNewClosure())
+    $f.Controls.Add($g)
+    $e = New-Object System.Windows.Forms.Button
+    $e.Text = 'Emitir'
+    $e.Location = New-Object System.Drawing.Point(140, 16)
+    $e.Size = New-Object System.Drawing.Size(110, 36)
+    $e.Add_Click({ [System.IO.File]::WriteAllText((Join-Path $Out 'notes-emitted.txt'), 'emitted') })
+    $f.Controls.Add($e)
+    if ($n -eq 3) { $f.WindowState = 'Minimized' }
+    $f.Show()
+    $notes += $f
+  }
+  $store = [StandinWindows]::Make('ApplicationFrameWindow', 'Stand-in store app', $WS_TOP, 40, 40, 460, 260, 0)
+  $paused = [StandinWindows]::Make('ApplicationFrameWindow', 'Stand-in paused app', $WS_TOP, 40, 320, 400, 200, 0)
+  [System.Windows.Forms.Application]::DoEvents()
+  $cloakedBy = [StandinWindows]::Cloak($cloaked.Handle)
+  [System.Windows.Forms.Application]::DoEvents()
+  $j = '{"pid":' + $PID + ',"messages":' + $messages.Handle.ToInt64() + ',"cloaked":' + $cloaked.Handle.ToInt64() + ',"cloakHr":' + $cloakedBy +
+       ',"hidden":' + $hiddenHandle.ToInt64() + ',"archive":' + $archive.Handle.ToInt64() +
+       ',"notes":[' + (($notes | ForEach-Object { $_.Handle.ToInt64() }) -join ',') + '],"frame":' + $store.ToInt64() + ',"paused":' + $paused.ToInt64() + '}'
+  [System.IO.File]::WriteAllText((Join-Path $Out 'twins.json'), $j)
+  [System.Windows.Forms.Application]::Run()
+  return
+}
+
+if ($Content) {
+  $child = [StandinWindows]::Make('Windows.UI.Core.CoreWindow', 'Stand-in store app', $WS_KID, 0, 0, 440, 220, $Frame)
+  $null = [StandinWindows]::Make('BUTTON', 'Abrir', $WS_KID, 16, 16, 110, 36, $child.ToInt64())
+  $top = [StandinWindows]::Make('Windows.UI.Core.CoreWindow', 'Stand-in store app', $WS_TOP, 520, 620, 200, 100, 0)
+  $sleeping = [StandinWindows]::Make('Windows.UI.Core.CoreWindow', 'Stand-in paused app', $WS_TOP, 40, 320, 400, 200, 0)
+  $hr = [StandinWindows]::Cloak($sleeping)
+  [System.Windows.Forms.Application]::DoEvents()
+  [System.IO.File]::WriteAllText((Join-Path $Out 'content.json'),
+    ('{"pid":' + $PID + ',"child":' + $child.ToInt64() + ',"top":' + $top.ToInt64() + ',"sleeping":' + $sleeping.ToInt64() + ',"cloakHr":' + $hr + '}'))
+  [System.Windows.Forms.Application]::Run()
+  return
+}
 
 if ($Cover) {
   $c = New-Object System.Windows.Forms.Form

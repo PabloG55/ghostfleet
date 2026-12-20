@@ -66,6 +66,7 @@ const PER = {
   held: 'partly covered: Enter in its message box is held as one whose effect cannot be read, exactly as before, and nothing reaches the page',
   sent: 'partly covered: with Unknown switched off, Enter by the box\'s name sends the message in the background, judged done: one keydown at the box, and the box is empty',
   kept: 'partly covered: … the person\'s window kept the foreground and stayed over the app, the cursor never moved, and nobody was asked for their hands',
+  found: 'partly covered: the windows tool lists the app once, by the handle the Enter went to, and its title finds that same window: the filter on which windows a person could use did not move where the keys go',
   byWindow: 'partly covered: Enter into what has the focus in the window: the guard is shown the box, not the window, and it sends',
   backspace: 'partly covered: Backspace in the background takes one character and sends nothing',
   plain: 'partly covered: where Enter is the editor\'s line break it makes one, and the ghost is told the text is still in the box and not to ask the person',
@@ -298,6 +299,13 @@ async function one(T, helper, ops, mv) {
      [!!s1.isError, text(s1).startsWith(`Pressed enter in "Message" in "${chat.title}" in the background, by message WM_ACTIVATE`), unclear(s1), page.sent, page.via, page.box,
       page.kd.filter(k => k.startsWith('Enter/Enter/b')).length, text(s1).includes(S.STAYED)], `${text(s1)} / ${JSON.stringify(page)}`);
   is(R.kept, [still, [], 0], [k1, opsSince(n, 'click', 'type'), handsAsked(a)], JSON.stringify(opsSince(n, 'bg')));
+  // THE WINDOW THE KEYS WENT TO is the one a title finds and the windows list gives: the send path takes
+  // the handle resolve reads off the field, and the lookup by title must name that window and no other.
+  const sentTo = opsSince(n, 'bg').at(-1)?.handle;
+  const listed = text(await call('windows', {}));
+  const mine = listed.split('\n').filter(l => l.includes(`"${chat.title}"`));
+  const byTitle = await helper.request('focus', { window: TITLE });
+  is(R.found, [chat.handle, 1, true, chat.handle], [sentTo, mine.length, !!mine[0]?.includes(`handle ${sentTo}:`), byTitle.window?.handle], `${listed} / ${byTitle.text || ''}`);
 
   // ── by window: the field that has the focus, as the guard is shown it ──
   if (!await setUp(true)) return 'the page did not reset';
