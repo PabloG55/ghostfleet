@@ -351,10 +351,13 @@ async function main() {
   const every = await helper.request('windows', { all: true });
   const raw1 = (h) => (every.windows || []).find(x => x.handle === h) || {};
   const kind = (h, ...keys) => { const x = raw1(h); return keys.map(k => x[k]); };
-  is(R.twinsAre, [[true, false], [true, true], [false], ['ApplicationFrameWindow', ct.child, ct.pid], ['Windows.UI.Core.CoreWindow', true, false, ct.pid],
-                  ['ApplicationFrameWindow', 0], ['Windows.UI.Core.CoreWindow', true, true, ct.pid]],
-     [kind(tw.messages, 'visible', 'cloaked'), kind(tw.cloaked, 'visible', 'cloaked'), kind(tw.hidden, 'visible'), kind(tw.frame, 'className', 'child', 'childPid'),
-      kind(ct.top, 'className', 'visible', 'cloaked', 'pid'), kind(tw.paused, 'className', 'child'), kind(ct.sleeping, 'className', 'visible', 'cloaked', 'pid')],
+  // Each by its own window text too: a stand-in window whose title came out wrong is a premise that
+  // failed, not a lookup that did.
+  const SA = 'Stand-in store app', SP = 'Stand-in paused app';
+  is(R.twinsAre, [[true, false], [true, true], [false], ['ApplicationFrameWindow', SA, true, false, ct.child, ct.pid], ['Windows.UI.Core.CoreWindow', SA, true, false, ct.pid],
+                  ['ApplicationFrameWindow', SP, true, false, 0], ['Windows.UI.Core.CoreWindow', SP, true, true, ct.pid]],
+     [kind(tw.messages, 'visible', 'cloaked'), kind(tw.cloaked, 'visible', 'cloaked'), kind(tw.hidden, 'visible'), kind(tw.frame, 'className', 'text', 'visible', 'cloaked', 'child', 'childPid'),
+      kind(ct.top, 'className', 'text', 'visible', 'cloaked', 'pid'), kind(tw.paused, 'className', 'text', 'visible', 'cloaked', 'child'), kind(ct.sleeping, 'className', 'text', 'visible', 'cloaked', 'pid')],
      JSON.stringify({ tw, ct, error: every.error, text: every.text }));
 
   const listed = text(await call('windows', {}));
