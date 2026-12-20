@@ -1566,6 +1566,18 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                     {card.sched ? <span class="chip-sched"><Icon name="clock" /> {hhmm(card.sched.at)} · “{String(card.sched.msg || '').slice(0, 60)}”</span> : null}
                     {card.switching ? <span class="tag agent switching">{t('sess.switchingTo', { to: card.switching })}</span> : null}
                   </div>) : null}
+                {/* Tell me when this PR is merged, green or closed (lib/pr-watch.mjs): one push and a
+                    line in the lead's inbox, then the watch is gone. */}
+                {card && card.pr && fleet.watchPr ? <>
+                  {['merged', 'green', 'closed'].map(w => (
+                    <button key={w} class="menu-watch" onClick={async () => {
+                      setMenu(false);
+                      try {
+                        const r = await fleet.watchPr(project, card.pr, w);
+                        toast(t(r && r.existed ? 'watch.already' : 'watch.set', { pr: card.pr, when: t(`watch.${w}`) }), 'good');
+                      } catch (e) { toast(String((e && e.body && e.body.text) || (e && e.message) || e), 'bad'); }
+                    }}><Icon name="bell" /> {t('watch.ask', { pr: card.pr, when: t(`watch.${w}`) })}</button>))}
+                </> : null}
                 {/* ...and the rest of what this session is about, beside it: what it left listening,
                     running or booted (DetailsModal), on a desk and a phone alike. */}
                 {card && fleet.ports ? <button onClick={() => { setMenu(false); setDetailsOpen(true); }}><Icon name="list" /> {t('sess.details')}</button> : null}

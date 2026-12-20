@@ -688,6 +688,19 @@ export async function getSince() {
   return j && j.card ? { ...j.card, at, since: at - (Number(j.card.away) || 7200) } : null;
 }
 
+// ── PR watches (lib/pr-watch.mjs) ──────────────────────────────────────────────
+// A tap on a PR asks for one push when it is merged, goes green or is closed. The daemon resolves
+// the repository from the project's checkout, so the client sends a project and a number. Fixture
+// mode has no GitHub to ask: it lists none and says so on a tap (autoPost's own refusal).
+export async function getWatches() {
+  if ((await ready()).mode !== 'server') return [];
+  try { const j = await get('/api/watches'); return Array.isArray(j && j.watches) ? j.watches : []; }
+  catch (e) { if (e && (e.status === 404 || e.status === 403)) return []; throw e; }
+}
+export async function watchPr(project, pr, when) {
+  return autoPost('watch_pr', '/api/watches', { project, pr: String(pr), when });
+}
+
 export async function getWaiting() {
   if ((await ready()).mode === 'server') {
     try { return await get('/api/waiting'); }

@@ -61,6 +61,8 @@ export const adapterExtras = {
   waiting: api.getWaiting,
   // since-you-left (web/ui/since.jsx): the card for an absence, or null
   since: api.getSince,
+  watches: api.getWatches,
+  watchPr: api.watchPr,
   reviews: api.getShots,
   review: api.getShotsRun,
   saveReview: api.postShotsVerdict,

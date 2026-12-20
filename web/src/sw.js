@@ -800,6 +800,14 @@ function pushText(d) {
   const named = Array.isArray(d.sessions) ? d.sessions.filter(x => x && x.project && x.session) : [];
   // A MASTER HOLDING AN ITEM FOR THE OWNER (fleet-serve waitingEvents): one event per project, so
   // `n` counts projects. Named by project, because "master" is every fleet's lead's name.
+  // A PR watch that fired (lib/pr-watch.mjs): the number and what it came to, both from an enum.
+  if (d.kind === 'watch' && d.watch && typeof d.watch === 'object') {
+    const w = d.watch, pr = Number.isInteger(w.pr) && w.pr > 0 ? `PR #${w.pr}` : 'A pull request';
+    const SAID = { merged: 'is merged', closed: 'was closed without merging', green: 'is green', red: 'went red' };
+    const what = SAID[w.outcome] || 'changed';
+    const asked = w.when && w.when !== w.outcome && !(w.when === 'closed' && w.outcome === 'merged') ? `you were waiting for ${w.when}` : 'that was the one you were waiting for';
+    return { title: `${pr} ${what}`, body: typeof w.project === 'string' && w.project ? `${w.project} · ${asked}` : asked };
+  }
   if (d.kind === 'waiting') {
     return n === 1
       ? { title: named.length === 1 ? `${named[0].project} is waiting on you` : 'a master is waiting on you', body: 'open to answer it' }
