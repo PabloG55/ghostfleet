@@ -14606,6 +14606,43 @@ else
   skip "cross-profile reply-to" "tmux missing"
 fi
 
+# A PROCESS A HOOK LEAVES RUNNING MUST NOT STAND IN THE WORKER'S TREE. The hook is started in
+# the session's cwd, and a detached sleeper inherits it: the gathered-DONE sleeper then sat in
+# the worker's worktree for the whole quiet window (600s, up to 3x), and fleet-stop --reclaim
+# refused to remove the tree for a live `sleep` it could name and nobody could explain. The
+# fix is at the spawn (each detached process starts from "/"), so fleet-occupants must still
+# report every real occupant: the second half of the row asks it about a process that IS
+# standing there.
+group "a detached hook process does not hold the worker's worktree"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  HS="$(mktemp -d "$TEST_RUNS.$$.hs.XXXXXX")"; HSF="$HS/fleet"; HSW="$HS/worktrees/api-fix"; HSS=cfhookcwd
+  mkdir -p "$HSF" "$HSW" "$HS/home"
+  tmux -u -L "$HSS" -f /dev/null new-session -d -s master -c "$HS" 'sleep 300' 2>/dev/null
+  # the quiet window is long, so the gather sleeper is still alive when we look
+  jq -nc --arg cwd "$HSW" '{hook_event_name:"Stop",session_id:"hs1",cwd:$cwd,transcript_path:""}' \
+    | ( cd "$HSW" && env -u TMUX -u TMUX_PANE HOME="$HS/home" CLAUDE_FLEET_DIR="$HSF" CLAUDE_FLEET_SOCK="$HSS" \
+          CLAUDE_FLEET_SLOT=api-fix CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_NOTIFY_LEAD=1 \
+          CLAUDE_FLEET_NOTIFY_QUIET=600 CLAUDE_FLEET_NOTIFY_TICK=1 "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1 )
+  wait_for 10 "the gather sleeper's pid file" '[ -s "$HSF/$HSS.notify.gather.pid" ]' || true
+  HSP="$(cat "$HSF/$HSS.notify.gather.pid" 2>/dev/null)"
+  case "$HSP" in ''|*[!0-9]*) HSP="" ;; esac
+  is "the real Stop arms the gather sleeper" "1" "$([ -n "$HSP" ] && kill -0 "$HSP" 2>/dev/null && echo 1 || echo 0)"
+  # every process the run left, in this tree or out of it: none may have its cwd in the worktree
+  HSO="$(node "$ROOT/bin/fleet-occupants.mjs" "$HSW" 2>&1)"; HSRC=$?
+  is "...and nothing it left running stands in the worktree" "0" "$HSRC"
+  [ "$HSRC" = 0 ] || printf '    %s\n' "$HSO"
+  # the other direction: a process that really is in the tree is still named
+  ( cd "$HSW" && exec sleep 300 ) & HSQ=$!
+  wait_for 5 "the stand-in's cwd" 'node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; [ $? = 1 ]' || true
+  node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; HSRC2=$?
+  is "...while a process that is standing there is still reported" "1" "$HSRC2"
+  kill "$HSQ" 2>/dev/null; [ -n "$HSP" ] && kill "$HSP" 2>/dev/null
+  tmux -L "$HSS" kill-server 2>/dev/null
+  rm -rf "$HS"
+else
+  skip "a detached hook process does not hold the worker's worktree" "tmux, jq or node missing"
+fi
+
 group "reply relay (hook routing)"
 if command -v jq >/dev/null 2>&1; then
   T="$(mktemp -d)"; RF="$T/resp/fleet"; AF="$T/ask/fleet"; mkdir -p "$RF" "$AF"
