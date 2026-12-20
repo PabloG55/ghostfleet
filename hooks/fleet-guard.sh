@@ -121,7 +121,7 @@ case "$input" in
         *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
       esac ;;
     esac
-    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*) ;; *) exit 0 ;; esac ;;
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*|*.rules*|*.role*) ;; *) exit 0 ;; esac ;;
   *) [ -e "$HOLDS" ] && HOLD=1 ;;
 esac
 MERGE=0
@@ -369,9 +369,19 @@ merges_a_pr() {                        # the Bash command on stdin merges a pull
 # A SETTING, NOT A HARD BLOCK: "workers can merge" (lib/boundary.sh), off by default, on per
 # project or for one sub-master session. And a worker may not flip it — for itself or a
 # sibling — because a boundary the bounded session can lift is the brief again.
+#   THE STANDING RULES AND ROLES (lib/roles.sh) are the same kind of line: what every worker of the
+# project is told, and the role a session was spawned in — a worker that drops "never merge #N"
+# from the rules, or marks itself a read-only verifier so the ledger stops asking it for proof,
+# has lifted its own boundary. The CHANGING forms only: `fleet-project rules <p>` and `role <p>
+# <r>` with no verb (or show) are reads, and so is a cat of the files. Matched by the fleet's
+# socket prefix (cf-), so a `user.role` in somebody's code is not a rules file.
 changes_a_boundary() {                 # the Bash command on stdin writes a boundary setting
   what_runs | tr '\n\t' '  ' | grep -Eq \
     -e '(^|[^[:alnum:]_.-])fleet-project[[:space:]]+set([[:space:]]|$)' \
+    -e '(^|[^[:alnum:]_.-])fleet-project[[:space:]]+rules[[:space:]]([^|;&]*[[:space:]])?(edit|add|rm|clear)([[:space:]]|$)' \
+    -e '(^|[^[:alnum:]_.-])fleet-project[[:space:]]+role[[:space:]]([^|;&]*[[:space:]])?(edit|set|default|unset)([[:space:]]|$)' \
+    -e '(^|[[:space:];&|(])(rm|mv|cp|tee|touch|ln|truncate|unlink|sed|perl)[[:space:]][^|;&]*cf-[[:alnum:]._-]*\.(rules|role|role-[[:alnum:]]+)([^[:alnum:]_-]|$)' \
+    -e '>[[:space:]]*[^[:space:]|;&]*cf-[[:alnum:]._-]*\.(rules|role|role-[[:alnum:]]+)([^[:alnum:]_-]|$)' \
     -e '\.(workers-merge|agents-approve|review-gate)(-off)?([^[:alnum:]_-]|$)' \
     -e '\.reviews(/|[^[:alnum:]_-]|$)'
 }
@@ -526,7 +536,9 @@ if [ "$MERGE" = 1 ]; then
     { echo "ghostfleet: a worker does not change its own boundaries."
       echo "  \"workers can merge\", \"agents can approve tool calls\" and \"review gate\" are set by the lead"
       echo "  (from the main checkout) or a human (the grid's , page) — never by a session in a linked"
-      echo "  worktree, which is the session they bound. Ask the lead if your task needs one."; } >&2
+      echo "  worktree, which is the session they bound. So are the project's standing rules and role"
+      echo "  texts (fleet-project rules / role) and the role a session was spawned in: read them freely,"
+      echo "  change them never. Ask the lead if your task needs one."; } >&2
     exit 2
   fi
   if command -v boundary_on >/dev/null 2>&1 && boundary_on workers-merge "$_bdir" "$_bsock" "$_bsess"; then

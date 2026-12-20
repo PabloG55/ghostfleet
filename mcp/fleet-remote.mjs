@@ -58,7 +58,7 @@ const CROSS = {
   fleet_send:      { carry: ['session', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
   fleet_inbox:     { carry: ['all'] },
   fleet_interrupt: { carry: ['session'], write: true },
-  fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'force_new'], write: true, slow: true,
+  fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'force_new'], write: true, slow: true,
                      no: { reuse: 'a worker started from another machine gets a new worktree of its project\'s own checkout there; naming a folder on that machine stays with that machine' } },
 };
 export const CROSSING = Object.keys(CROSS);
