@@ -24,6 +24,7 @@
 // suite holds hundreds of heredocs of JS and prose whose apostrophes would flip a cross-line state
 // and blind the sweep for pages at a time.
 import fs from 'node:fs';
+import { isMain } from '../../lib/is-main.mjs';
 
 // Replace the inside of every quoted span with `x` (keeping the quotes, so `wait "$p"` still has
 // an argument) and drop an unquoted comment.
@@ -77,7 +78,7 @@ export function sweep(text) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const files = process.argv.slice(2);
   if (!files.length) { console.error('usage: bare-wait-sweep.mjs <file>...'); process.exit(2); }
   for (const f of files) {
