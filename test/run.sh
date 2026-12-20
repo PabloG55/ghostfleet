@@ -14693,8 +14693,11 @@ fi
 # a name that does not exist (which is what a session with no peer name looks like).
 group "reply relay (a direct answer replaces the row)"
 if command -v jq >/dev/null 2>&1; then
-  # the shipped detector, lifted out of the hook — change it there and these go red
-  eval "$(sed -n '/^_peer_answered() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
+  # the shipped detector, lifted out of the hook — change it there and these go red — with the
+  # line reader it reads the turn through
+  for f in _turn_lines _peer_answered; do
+    eval "$(sed -n '/^'"$f"'() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
+  done
   OK="$FIX/reply-sendmessage-ok.jsonl"              # → cftest/receiver, {"success":true}
   NO="$FIX/reply-sendmessage-failed.jsonl"          # → a name nothing answers, success:false
   NO_TU="$(sed -n 1p "$NO")"; NO_TR="$(sed -n 2p "$NO")"
@@ -14777,6 +14780,27 @@ if command -v jq >/dev/null 2>&1; then
   fire Stop
   is "a stale offset falls back"        "12" \
      "$(awk -F'\t' 'NR==1{print $4}' "$asked" 2>/dev/null | sed 's/[[:space:]]*$//')"
+  # A SESSION RUN AS A BACKGROUND JOB writes its final message to the transcript only after
+  # the Stop hooks return, so the file at Stop has nothing of it, or this turn's text from
+  # before a tool call. The Stop's own last_assistant_message carries it, and is the answer.
+  fires() {                     # a Stop carrying $1 as its last_assistant_message
+    jq -nc --arg d "$T" --arg tr "$TRF" --arg s "$1" \
+       '{hook_event_name:"Stop",session_id:"sid1",cwd:$d,transcript_path:$tr,message:"",last_assistant_message:$s}' \
+    | env -u TMUX CLAUDE_FLEET_DIR="$RF" CLAUDE_FLEET_SOCK=cf-resp CLAUDE_FLEET_SLOT=w1 \
+          CLAUDE_FLEET_NOTIFIER=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  detail() { awk -F'\t' 'NR==1{print $4}' "$asked" 2>/dev/null | sed 's/[[:space:]]*$//'; }
+  mkturn; fires "12"
+  is "an answer the transcript does not have yet is relayed from the Stop" "12" "$(detail)"
+  mkturn '{"type":"assistant","message":{"content":[{"type":"text","text":"Let me add them up first."}]}}' "$NO_TU" "$NO_TR"
+  fires "12"
+  is "...and never this turn's text from before a tool call" "12" "$(detail)"
+  # The excerpt is the last line of the final block either way: from the field, the line the
+  # transcript would have given once it caught up.
+  last2='{"type":"assistant","message":{"content":[{"type":"text","text":"Added them up.\n\n12"}]}}'
+  mkturn "$last2"; fires $'Added them up.\n\n12'; a="$(detail)"
+  mkturn "$last2"; fire Stop
+  is "...the same excerpt the caught-up transcript gives" "12|12" "$a|$(detail)"
   # Arming is what records the offset, and it must be the transcript's CURRENT length —
   # an empty marker (what older code wrote) means "unknown", which relays.
   printf 'a\nb\nc\n' > "$TRF"
@@ -37913,6 +37937,62 @@ if command -v jq >/dev/null 2>&1 && MH="$(mktemp -d)" && [ -d "$MH" ]; then
   is "...a :checkout entry says where"                  "1" "$(grep -cF "$(cd "$MH/acme-api" && pwd -P)/" <<< "$c" || true)"
   is "...and with no :scratch entry there is no promise of one" "0" "$(grep -cF "$MF/telegram/cf-acme-api.master/" <<< "$c" || true)"
   mfire Stop >/dev/null
+
+  # ── THE ANSWER IS THE STOP'S FINAL TEXT, MADE WHOLE WHEN THE TRANSCRIPT HAS CAUGHT UP ──
+  # A session that runs as a background job writes its final message to the transcript only
+  # after the Stop hooks have returned, so at its Stop the file holds nothing of it, or this
+  # turn's text from before a tool call. The Stop's last_assistant_message is that final text,
+  # its last block only. The address and its arming are built by hand, as fleet-send and the
+  # prompt hook leave them (armed at line 1: the turn before is that line); what lands in the
+  # outbox is what the phone is sent.
+  MD="$MH/tgchan"; MTR="$MH/t.jsonl"; MRT="$MF/cf-acme-api.master.reply-to"; mkdir -p "$MD"
+  mtext() { jq -nc --arg id "$1" --arg t "$2" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$t}]}}'; }
+  mtool() { jq -nc --arg id "$1" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"tool_use",id:"tu-1",name:"Bash",input:{command:"gh run list"}}]}}'
+            printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-1","content":"completed success"}]}}'; }
+  mturn() { mtext msg_0 'the answer to the turn before' > "$MTR"
+            printf '%s\n' '{"type":"user","message":{"role":"user","content":"[telegram] is acme-web green"}}' >> "$MTR"
+            local l; for l in "$@"; do printf '%s\n' "$l" >> "$MTR"; done
+            printf 'telegram\037m51\037%s\n' "$MD" > "$MRT"; printf '1\n' > "$MRT.armed"; rm -rf "$MD/outbox"; }
+  # $1, when given, is the Stop's last_assistant_message; with no $1 the payload has none.
+  mstop() { jq -nc --arg d "$MH" --arg tr "$MTR" --arg s "${1-}" --argjson has "$([ $# -ge 1 ] && echo true || echo false)" \
+              '{hook_event_name:"Stop",session_id:"tgm-1",cwd:$d,transcript_path:$tr}
+               + (if $has then {last_assistant_message:$s} else {} end)' \
+            | env -u TMUX -u TMUX_PANE HOME="$MH" CLAUDE_CONFIG_DIR="$MH/.claude" CLAUDE_FLEET_DIR="$MF" \
+                  CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off \
+                  bash "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+  msent() { jq -r '.text' "$MD"/outbox/*.json 2>/dev/null; }
+  # (1) nothing of the final message in the file yet: the Stop's text is the answer
+  mturn; mstop 'acme-web is green: 412 passed.'
+  is "an answer the transcript does not have yet is sent from the Stop" "acme-web is green: 412 passed." "$(msent)"
+  # (2) this turn's text from before a tool call is in the file, the final message is not
+  mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)"
+  mstop 'acme-web is green.'
+  is "...and never this turn's text from before a tool call" "acme-web is green." "$(msent)"
+  # ...not even text that ENDS with the answer: a phone's answer is often one word or a number,
+  # so an earlier line closing on the same words is no coincidence. The field is one block, so
+  # a file that has caught up holds it as the last line of its message, exactly.
+  mturn "$(mtext msg_1 'Checking the total: 12')" "$(mtool msg_1)"
+  mstop '12'
+  is "...nor earlier text that merely ends with the same words" "12" "$(msent)"
+  # (3) the file has caught up with a final message of two text blocks: both go, as before
+  mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)" \
+        "$(mtext msg_2 'acme-web is green.')" "$(mtext msg_2 'Two flaky rows reran clean.')"
+  mstop 'Two flaky rows reran clean.'
+  is "a final message the file has caught up with is sent whole, every block" "acme-web is green.
+
+Two flaky rows reran clean." "$(msent)"
+  # (4) no last_assistant_message (an older Claude Code, a bridge that builds its own payload):
+  # the transcript is all there is, read as it always was. Blanks in the field are no answer.
+  mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)" \
+        "$(mtext msg_2 'acme-web is green.')" "$(mtext msg_2 'Two flaky rows reran clean.')"
+  mstop
+  is "without the field the transcript's final message is sent, whole" "acme-web is green.
+
+Two flaky rows reran clean." "$(msent)"
+  mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)" "$(mtext msg_2 'acme-web is green.')"
+  mstop '
+  '
+  is "...and so it is when the field holds only blanks" "acme-web is green." "$(msent)"
   tgclean "$MH"
 else
   skip "a Telegram turn is marked at its prompt and unmarked at its end" "jq missing, or mktemp not available"
@@ -38465,10 +38545,18 @@ while :; do
                   done; printf 'END-OF-HEFTY-ANSWER')" ;;
     *) a="answer to: ${p%%$'\n'*}" ;;
   esac
-  jq -nc --arg a "$a" --arg id "msg_$n" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"
+  # "flushes-late" ends the way a session run as a background job does: its text from before
+  # a tool call is in the transcript, the final message reaches the file only after the Stop
+  # hooks have returned, and the Stop carries it as last_assistant_message.
+  late=""; case "$p" in *flushes-late*) late="$a"
+    jq -nc --arg id "msg_${n}a" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:"Let me look at the acme-web CI first."}]}}' >> "$TR" ;; esac
+  tell() { jq -nc --arg a "$a" --arg id "msg_$n" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"; }
+  [ -n "$late" ] || tell
   frame idle
-  jq -nc --arg tr "$TR" --arg d "$PWD" '{hook_event_name:"Stop",session_id:"tg-1",cwd:$d,transcript_path:$tr}' \
+  jq -nc --arg tr "$TR" --arg d "$PWD" --arg s "$late" \
+     '{hook_event_name:"Stop",session_id:"tg-1",cwd:$d,transcript_path:$tr} + (if $s != "" then {last_assistant_message:$s} else {} end)' \
     | "$HOOK" >/dev/null 2>&1
+  [ -z "$late" ] || tell
   : > "$L/stop.$n"
 done
 AGENT
@@ -39104,6 +39192,14 @@ SPEAK
      "$(grep -q '^transcribe:  whisper.cpp on this machine (model.bin, no VAD model' <<< "$(TGC status)" && echo yes || echo no)"
   TGW_BIN=''; TGW_MODEL=''; TGW_VAD=''; tgrestart
 
+  # ── An answer the transcript gets only after the Stop ──────────────────────
+  # A session run as a background job: at its Stop the file holds its text from before a tool
+  # call and not the final message, which the Stop itself carries (the agent's flushes-late).
+  tgpost _push "$(tgmsg 261 4242 'flushes-late: is acme-web green')"
+  tgturn
+  is "an answer written after the Stop reaches him, from the Stop" "answer to: [telegram] flushes-late: is acme-web green" "$(reply_chunks 261)"
+  is "...and never the turn's text from before its tool call" "0" "$(tgsent | grep -c 'Let me look at the acme-web CI first' || true)"
+
   # ── The token, in everything a sender controls ─────────────────────────────
   # Built from the file and posted from a file: on an argument, the suite's own curl and jq would
   # be what the process sampler catches.
@@ -39178,7 +39274,8 @@ frame() { printf '\033[2J\033[H'
           printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
 ev() { jq -nc --arg e "$1" --arg s "$SID" --arg tr "$TR" --arg d "$PWD" --arg x "${2:-}" \
          '{hook_event_name:$e,session_id:$s,cwd:$d,transcript_path:$tr}
-          + (if $e == "UserPromptSubmit" then {prompt:$x} elif $e == "Notification" then {message:$x} else {} end)' \
+          + (if $e == "UserPromptSubmit" then {prompt:$x} elif $e == "Notification" then {message:$x}
+             elif $e == "Stop" and $x != "" then {last_assistant_message:$x} else {} end)' \
        | "$HOOK" >/dev/null 2>&1; }
 n=0
 while :; do
@@ -39211,10 +39308,18 @@ while :; do
     done
     frame busy ;;
   esac
-  jq -nc --arg a "answer to: ${p%%$'\n'*}" --arg id "msg_${SID}_$n" \
-     '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"
+  # "flushes-late" ends as a session run as a background job does: its text from before a tool
+  # call is in the transcript, the final message reaches the file only after the Stop hooks
+  # have returned, and the Stop carries it as last_assistant_message.
+  a="answer to: ${p%%$'\n'*}"; late=""
+  case "$p" in *flushes-late*) late="$a"
+    jq -nc --arg id "msg_${SID}_${n}a" '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:"Let me look at the acme-web deploy first."}]}}' >> "$TR" ;; esac
+  tell() { jq -nc --arg a "$a" --arg id "msg_${SID}_$n" \
+             '{type:"assistant",message:{id:$id,role:"assistant",content:[{type:"text",text:$a}]}}' >> "$TR"; }
+  [ -n "$late" ] || tell
   frame idle
-  ev Stop
+  ev Stop "$late"
+  [ -z "$late" ] || tell
   : > "$L/stop.$n"
 done
 AGENT
@@ -39314,6 +39419,17 @@ AGENT
      "$(yn grep -qF 'reach the owner as a voice note' "$P2"):$(tail -n 1 "$P2" 2>/dev/null)"
   get a "/api/connect/turns/$ID2" >/dev/null
   is "...and its answer carries no audio field"          '["created_at","text"]' "$(body '.turn.reply | keys | tojson')"
+
+  # ── an answer the transcript gets only after the Stop ──
+  # A session run as a background job: at its Stop the file holds its text from before a tool
+  # call and not the final message, which the Stop itself carries (the agent's flushes-late).
+  # A token of its own, so the history and hour rows below count the turns they always did.
+  CTD mint acme-app cf-personal-acme-api master personal "$CT/tok.l" > "$CT/id.l"; tokfile l
+  st="$(post l "$(msg m-late 'flushes-late: is the acme-web deploy done')")"; IDL="$(body .turn.id)"
+  settled l "$IDL"
+  is "an answer written after the Stop is the reply, from the Stop, not the text before its tool call" \
+     "answered|answer to: [app:acme-app $IDL] flushes-late: is the acme-web deploy done" \
+     "$(body '.turn.state + "|" + .turn.reply.text')"
 
   # ── the mark the guard holds the turn to: there while it runs, gone after its Stop ──
   MK="$FF/cf-personal-acme-api.master.app"

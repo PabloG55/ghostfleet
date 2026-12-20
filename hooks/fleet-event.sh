@@ -665,14 +665,90 @@ _bg_running() {
   return 0
 }
 
+# ── THE TURN'S FINAL MESSAGE IS THE STOP'S, NOT THE TRANSCRIPT'S ─────────────────
+# Three Stops hand somebody the turn's final message: a Telegram reply and a connected app's
+# reply, both whole, and a peer's relayed answer, an excerpt. They read it off the transcript,
+# and the transcript is not where it reliably is at Stop time. A session that runs as a
+# background job (CLAUDE_JOB_DIR set, no $TMUX, its hooks run by the daemon-hosted process)
+# writes the final message to the file only AFTER the Stop hooks return. Watched at 20 ms on a
+# live turn: the answer was stamped three seconds before the file moved past the line before
+# it, and then it landed in one write with the Stop's hook_success, stop_hook_summary and
+# turn_duration. So the scan found no text this turn, retried five times for nothing (no wait
+# inside the hook can see a write that comes after it), and the phone was told the turn ended
+# without a message. A turn that wrote a line of text before a tool call had THAT flushed, and
+# the scan sent it: the wrong message rather than none.
+#   The Stop's own `last_assistant_message` carries the final text whatever the file says, so
+# when it is there it is the answer. It is only the message's FINAL TEXT BLOCK
+# (hooks/fleet-observe.sh), and a message's text blocks are separate lines of the transcript,
+# so the file is read ONCE, to recover the whole message, and what it gives is used only when
+# the LAST LINE of its last message IS that block, whitespace aside. Equal, not a suffix of the
+# whole: a phone's answer is often one word or a number, and a line written before a tool call
+# that closes on the same words ("Checking the total: 12", then "12") would have gone out in its
+# place. Anything else means the file has not caught up, and the block alone goes; were the
+# field ever to carry every block, the match fails and what goes is still the whole message.
+# With no such field (an older Claude Code; the cursor and agy
+# bridges, which build the payload themselves) the transcript is all there is, retried as
+# before. The codex bridge passes codex's field through and writes the same text into the
+# transcript it hands this hook, so the two agree there.
+#
+# This turn's transcript lines: those after line $1, or the last 400 when $1 is empty
+# (unknown), of the file $2 (the transcript when there is none). sed, not `tail -n +N`: BSD
+# tail walks to line N a line at a time, measured at 0.7 s on a 67 MB transcript against
+# sed's 0.02 s, and a Stop hook runs on the session's path.
+_turn_lines() {
+  local f="${2:-$TRANSCRIPT}"
+  if [ -n "$1" ]; then sed -n "$(( $1 + 1 )),\$p" "$f" 2>/dev/null
+  else tail -n 400 "$f" 2>/dev/null; fi
+}
+# The last message of this turn that has text in it: its lines grouped by message id, as a
+# JSON array of each line's text (one text block a line). Nothing when the turn has none.
+_turn_last_blocks() {
+  _turn_lines "$1" \
+    | jq -Rc 'fromjson? // empty | select(.type == "assistant")
+              | { id: (.message.id // ""),
+                  t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
+              | select(.t | test("\\S"))' 2>/dev/null \
+    | jq -sc 'if length == 0 then empty
+              else (last.id) as $i
+                | (if $i == "" then [last] else map(select(.id == $i)) end)
+                | map(.t) end' 2>/dev/null
+}
+# The Stop's final text block, or nothing (no field, or only blanks in it).
+_stop_said() {
+  local s
+  s="$(printf '%s' "$input" | jq -r '.last_assistant_message // "" | strings' 2>/dev/null)"
+  case "$s" in *[![:space:]]*) printf '%s' "$s" ;; esac
+}
+# $1 = the line this turn starts at, or empty. The turn's final message, whole.
+_turn_answer() {
+  local said blocks last ls ss txt _try
+  said="$(_stop_said)"
+  if [ -n "$said" ]; then
+    blocks="$(_turn_last_blocks "$1")"
+    last="$(jq -r '.[-1] // empty' <<< "$blocks" 2>/dev/null)"
+    ls="$(printf '%s' "$last" | tr -d '[:space:]')"; ss="$(printf '%s' "$said" | tr -d '[:space:]')"
+    if [ "$ls" = "$ss" ]; then
+      jq -r 'join("\n\n")' <<< "$blocks" 2>/dev/null
+    else
+      printf '%s' "$said"
+    fi
+    return 0
+  fi
+  for _try in 1 2 3 4 5; do
+    txt="$(_turn_last_blocks "$1" | jq -r 'join("\n\n")' 2>/dev/null)"
+    [ -n "$txt" ] && break
+    sleep 0.2
+  done
+  printf '%s' "$txt"
+}
+
 # A CONNECTED APP'S TURN IS OVER (see its mark, in the prompt block below): its answer, or
 # why there is none, goes where lib/connect-turns.mjs reads it, and the mark goes with it.
 # $1 is the failure to record, or empty on a Stop, when the turn's FINAL message is the
 # answer: whole, not the 220-character excerpt an inbox row carries. Read the way the
-# Telegram reply is read below, and for the same reasons: scoped to the transcript after
-# this turn's own prompt, so an earlier turn's message cannot be taken for it; grouped by
-# message id, because one message's text blocks are separate lines there; and retried,
-# because the final message can land in the same second the Stop hook runs. A turn with no
+# Telegram reply is read below (_turn_answer): the Stop's own final text first, and the
+# transcript after this turn's own prompt only to make it whole, so neither an earlier turn's
+# message nor this turn's text before a tool call can be taken for it. A turn with no
 # armed record was never this app's to answer (a forged prefix): its mark goes, nothing more.
 #   TWO ENDS ARE NOT ANSWERS (docs/CONNECT.md, MCP sign-in). A run that asked an MCP server to
 # sign in is HELD: the PostToolUse capture left .app.held beside the mark, the app is being
@@ -681,7 +757,7 @@ _bg_running() {
 # finished (<turn>.authed), so the server re-runs the held turn and never takes the step's
 # last message for its answer.
 _app_end() {
-  local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n _try _from
+  local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n
   if [ -f "$m.armed" ]; then
     IFS=$'\x1f' read -r a_start a_turn a_dir a_extra < "$m.armed" 2>/dev/null
     case "$a_start" in ''|*[!0-9]*) a_start="" ;; esac
@@ -698,20 +774,9 @@ _app_end() {
     elif [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [ -z "$a_extra" ] && [ ! -f "$m.held" ] \
        && case "${a_dir:-}" in /?*) [ -d "$a_dir" ] ;; *) false ;; esac; then
       if [ -z "$1" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
-        for _try in 1 2 3 4 5; do
-          if [ -n "$a_start" ]; then _from="+$(( a_start + 1 ))"; else _from="-400"; fi
-          a_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-            | jq -Rc 'fromjson? // empty | select(.type == "assistant")
-                      | { id: (.message.id // ""),
-                          t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
-                      | select(.t | test("\\S"))' 2>/dev/null \
-            | jq -sr 'if length == 0 then empty
-                      else (last.id) as $i
-                        | (if $i == "" then [last] else map(select(.id == $i)) end)
-                        | map(.t) | join("\n\n") end' 2>/dev/null)"
-          [ -n "$a_txt" ] && break
-          sleep 0.2
-        done
+        a_txt="$(_turn_answer "$a_start")"
+      elif [ -z "$1" ]; then
+        a_txt="$(_stop_said)"          # no transcript to make it whole: the Stop's own words
       fi
       if [ -n "$a_txt" ]; then
         jq -n --arg t "$a_txt" --argjson at "$now" '{state: "answered", text: $t, at: $at}'
@@ -1628,7 +1693,7 @@ _peer_answered() {              # $1=transcript $2=line this turn starts at $3=a
   # `.content` of a tool_result is an ARRAY of blocks, and `tostring` on it JSON-escapes
   # the payload's own quotes ("success" becomes \"success\") — which is exactly how the
   # first version of this matched nothing at all. Join the text blocks instead.
-  n="$(tail -n "+$(( from + 1 ))" "$tr" 2>/dev/null | jq -s --arg to "$to" '
+  n="$(_turn_lines "$from" "$tr" | jq -s --arg to "$to" '
         ([ .[] | select(.type=="assistant") | (.message.content // [])
            | if type=="array" then .[] else empty end
            | select(.type=="tool_use" and .name=="SendMessage" and ((.input.to // "") == $to))
@@ -2141,9 +2206,10 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       # and a wake's one line, and not flattened — a phone shows paragraphs and lists, and
       # the daemon turns the markdown into what Telegram renders. Nor is there a peer to
       # SendMessage, a row or a wake: the daemon sends what lands in <dir>/outbox/.
-      #   Scoped to this turn and retried for the same reason as the excerpt (the final
-      # message can land in the transcript in the same second the Stop hook runs), and
-      # grouped by message id, because one message's text blocks are separate lines there.
+      #   The Stop's own final text, made whole from the transcript when the transcript has
+      # caught up with it (_turn_answer): a background job's final message reaches the file
+      # only after this hook, so the file alone answered with nothing, or with this turn's
+      # text from before a tool call. Scoped to this turn, so an earlier turn's never.
       r_start="$(head -n 1 "$rt.armed" 2>/dev/null | tr -d '[:space:]')"
       case "$r_start" in ''|*[!0-9]*) r_start="" ;; esac
       if [ -n "$r_start" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
@@ -2154,20 +2220,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       r_txt=""
       if [ "$EVENT" = "Stop" ]; then
         r_ev="answered"
-        for _try in 1 2 3 4 5; do
-          if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-          r_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-            | jq -Rc 'fromjson? // empty | select(.type == "assistant")
-                      | { id: (.message.id // ""),
-                          t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
-                      | select(.t | test("\\S"))' 2>/dev/null \
-            | jq -sr 'if length == 0 then empty
-                      else (last.id) as $i
-                        | (if $i == "" then [last] else map(select(.id == $i)) end)
-                        | map(.t) | join("\n\n") end' 2>/dev/null)"
-          [ -n "$r_txt" ] && break
-          sleep 0.2
-        done
+        r_txt="$(_turn_answer "$r_start")"
       else
         r_ev="asks"; r_txt="$NEED_DETAIL"
       fi
@@ -2184,8 +2237,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       # is stale and is dropped. Spoken if any message it answers was spoken.
       r_held=""
       if [ "$EVENT" = "Stop" ] && [ -s "$rt.fold" ] && mv "$rt.fold" "$rt.fold.$$" 2>/dev/null; then
-        if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-        _fi="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null | jq -Rn --rawfile f "$rt.fold.$$" '
+        _fi="$(_turn_lines "$r_start" | jq -Rn --rawfile f "$rt.fold.$$" '
                  def flat: (if type == "string" then . elif type == "array" then map(.text? // "") | join("") else "" end) | gsub("\\s"; "");
                  [inputs | fromjson? // empty | select(.type == "attachment") | .attachment | objects
                   | select(.type == "queued_command") | .prompt | flat] as $q
@@ -2284,15 +2336,24 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
           # impossible (nothing from an earlier turn is in range); the retry is what turns the
           # racy case from "(no text)" back into the real answer. Bounded, and never reached
           # unless somebody is owed an answer this relay still has to carry.
-          for _try in 1 2 3 4 5; do
-            if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-            r_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-              | jq -r 'select(.type=="assistant") | (.message.content // [])
-                       | map(select(.type=="text")|.text) | join(" ")' 2>/dev/null \
-              | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
-            [ -n "$r_txt" ] && break
-            sleep 0.2
-          done
+          #   ...and the retry cannot win against a background job, whose final message reaches
+          # the file only after this hook has returned (_turn_answer), so the Stop's own final
+          # text comes first. The excerpt is the last line of the final text block, and that
+          # block is exactly what the field carries: the transcript has nothing to add to it,
+          # so with the field it is not read at all.
+          r_txt="$(_stop_said)"
+          if [ -n "$r_txt" ]; then
+            r_txt="$(printf '%s\n' "$r_txt" | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
+          else
+            for _try in 1 2 3 4 5; do
+              r_txt="$(_turn_lines "$r_start" \
+                | jq -r 'select(.type=="assistant") | (.message.content // [])
+                         | map(select(.type=="text")|.text) | join(" ")' 2>/dev/null \
+                | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
+              [ -n "$r_txt" ] && break
+              sleep 0.2
+            done
+          fi
         else
           r_ev="asks"; r_txt="$NEED_DETAIL"
         fi
