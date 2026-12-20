@@ -26,6 +26,34 @@ const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return 0; } 
 const readFrom = (f, at) => { try { return fs.readFileSync(f).subarray(at).toString('utf8'); } catch { return ''; } };
 const tail = (s) => s.trim().split('\n').slice(-6).join(' | ') || 'its log is empty';
 
+// A CHILD THAT HAS EXITED HAS ALREADY SAID SO, ONCE. `exit` is emitted a single time, so a stop
+// that subscribes to it after the child is gone waits for ever. That is what three relay test files
+// did: a daemon that died while starting failed the setup, the teardown then waited on an `exit`
+// that had already fired, the relay stub it would have closed next kept the process alive, and
+// `node --test` waited on that process until the job's 45-minute limit took the whole shard, with
+// no line of output to say which file or why. exitCode/signalCode are set before `exit` is emitted,
+// so they say whether it has been.
+export const exited = (child) => child.exitCode !== null || child.signalCode !== null;
+
+// SIGTERM, then SIGKILL after `ms`; resolves once the child has exited, at once if it already had.
+export function stopChild(child, ms = 8000) {
+  return new Promise((resolve) => {
+    if (!child || exited(child)) return resolve();
+    child.once('exit', () => resolve());
+    child.kill('SIGTERM');
+    setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, ms).unref();
+  });
+}
+
+// For a wait on a daemon to answer: throws, with the end of its log, once it has exited, so a
+// daemon that died at start fails the wait at once and says why, instead of being polled until the
+// deadline. `logs`: the file or files it writes to.
+export function stillRunning(child, logs, what = 'fleet-serve') {
+  if (!exited(child)) return;
+  const said = [].concat(logs).map((f) => readFrom(f, 0)).join('\n');
+  throw new Error(`${what} exited ${child.exitCode ?? child.signalCode} before it answered: ${tail(said)}`);
+}
+
 // configure(port): write the config that names the port. start(port, out): spawn the server with
 // `out` as its stdout and stderr, and return the child. up(port): true once it answers. log: the file
 // the server writes to, which this opens, for appending, so a later try never empties an earlier

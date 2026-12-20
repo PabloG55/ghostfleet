@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { startRouter } from '../helpers/relay-router.mjs';
 import { TestPhone, PhoneError } from '../helpers/relay-phone.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
+import { stopChild, stillRunning } from '../helpers/serve-up.mjs';
 import * as PEERS from '../../lib/peers.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { createRequire } from 'node:module';
@@ -78,13 +79,17 @@ async function startDaemon(tag) {
   const out = fs.openSync(path.join(D, `serve.${tag}.log`), 'w');
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', out, out] });
   daemonLog = path.join(D, `serve.${tag}.log`);
-  await until('the daemon to answer', async () => (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
-  await until('the relay link to come up', () => status()?.state === 'up' && status()?.pid === daemon.pid, 10000);
+  // Each wait ends as soon as the daemon has exited, with what it said (serve-up.mjs says why).
+  await until('the daemon to answer', async () => {
+    stillRunning(daemon, daemonLog);
+    return (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200;
+  }, 15000);
+  await until('the relay link to come up', () => { stillRunning(daemon, daemonLog); return status()?.state === 'up' && status()?.pid === daemon.pid; }, 10000);
 }
 async function stopDaemon() {
   if (!daemon) return;
   const d = daemon; daemon = null;
-  await new Promise((res) => { d.once('exit', res); d.kill('SIGTERM'); setTimeout(() => { try { d.kill('SIGKILL'); } catch {} }, 8000).unref(); });
+  await stopChild(d);                       // at once for a daemon that has already exited
 }
 
 // The browser at http://localhost:<port>, exactly: the shape local trust is given to.
