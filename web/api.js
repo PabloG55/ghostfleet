@@ -1251,7 +1251,8 @@ export async function getAutomations() {
   if ((await ready()).mode !== 'server') { const e = new Error('/api/automations → HTTP 404'); e.status = 404; throw e; }
   return get('/api/automations');
 }
-async function autoPost(kind, path, body, assertion = null) {
+// `signal` lets a caller that stopped waiting let the request go (claude-signin.jsx says why).
+async function autoPost(kind, path, body, assertion = null, { signal } = {}) {
   if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
   if (!haveAccess()) throw new AuthError('no live session token');
   const sent = token;
@@ -1260,6 +1261,7 @@ async function autoPost(kind, path, body, assertion = null) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`,
                ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
     body: JSON.stringify(body || {}),
+    ...(signal ? { signal } : {}),
   }).catch((e) => { if (e.status === 401 || e.status === 403) refused(sent); throw e; });
   record(kind, body && (body.id || body.slug || (body.automation && body.automation.name) || (body.ghost && body.ghost.name)) || '', 'ok');
   return r;
@@ -1470,14 +1472,14 @@ export async function getClaudeAccount() {
 }
 // A refusal carries its reason (`json.reason`, lib/ghosts.mjs openSignin), and the sheet says it in
 // words: so a fixture's refusal carries its JSON too, as the daemon's does through authFetch.
-export async function openClaudeSignin() {
+export async function openClaudeSignin({ signal } = {}) {
   if ((await ready()).mode !== 'server') {
-    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store' });
+    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store', ...(signal ? { signal } : {}) });
     const j = await r.json().catch(() => null);
     if (!r.ok) throw Object.assign(new OfflineError((j && j.text) || 'fixture claude-signin.json is not available'), { status: r.status, json: j });
     return j;
   }
-  return ghostVerb('signin', {});
+  return autoPost('ghost_signin', '/api/ghosts/signin', {}, null, { signal });
 }
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────

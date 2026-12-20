@@ -83,12 +83,23 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
   const [why, setWhy] = useState('');
   const [already, setAlready] = useState(false);
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; if (input.current) input.current.value = ''; }, []);
+  // A CLOSED SHEET LETS ITS START GO. The start can take up to SIGNIN_WAIT on the machine (45 s), and
+  // a request still out when the phone's connection drops is one the relay page asks the machine
+  // about, waiting for its answer (web/relay/src/loader.js recheck; the machine answers once the run
+  // has finished). Put off with Later, the start stayed out for the rest of those 45 s, so a message
+  // sent meanwhile and caught by a drop showed "Checking whether … got it" until the sign-in nobody
+  // was looking at had finished too. Aborted, it is let go: the machine finishes it all the same, and
+  // the next sheet joins it (openSignin, one at a time) or starts again.
+  const going = useRef(null);
+  useEffect(() => () => { live.current = false; going.current?.abort(); if (input.current) input.current.value = ''; }, []);
   const begin = async () => {
     setSt('starting'); setWhy(''); setOpened(false); setTyped(false); setRec(null);
     if (input.current) input.current.value = '';
+    going.current?.abort();
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    going.current = ctl;
     try {
-      const r = await fleet.openClaudeSignin();
+      const r = await fleet.openClaudeSignin(ctl ? { signal: ctl.signal } : {});
       if (!live.current) return;
       if (r && r.signedIn) { setAlready(true); setSt('done'); return; }
       if (!r || !safeUrl(r.url) || !r.id) throw new Error('no sign-in');
