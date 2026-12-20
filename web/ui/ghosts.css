@@ -164,6 +164,14 @@
 .ghost-mac .ghost-mac-n svg { width: 14px; height: 14px; }
 .ghost-mac .ghost-mac-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--white); }
 .ghost-mac .ghost-mac-text .small { font-size: 12.5px; line-height: 1.35; }
+/* What the step is for, and under it the help for a switch that is on and still reads Off, share one
+   cell: the cell is as tall as the taller of the two from the start, so the help landing moves
+   nothing, and it is a line of its own words in the row it belongs to. */
+.ghost-mac .ghost-mac-sub { display: grid; }
+.ghost-mac .ghost-mac-sub > span { grid-area: 1 / 1; }
+.ghost-mac .ghost-mac-sub > span[aria-hidden] { visibility: hidden; }
+.ghost-mac .ghost-mac-sub:has(.ghost-mac-stuck[data-stuck]) > .muted { visibility: hidden; }
+.ghost-mac .ghost-mac-stuck { color: var(--white); }
 .ghost-mac .ghost-mac-state { flex: none; display: grid; justify-items: end; align-items: center; }
 .ghost-mac .ghost-mac-state > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .ghost-mac .ghost-mac-state > span[aria-hidden] { visibility: hidden; }
