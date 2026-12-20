@@ -652,9 +652,21 @@ try {
   is('...CLAUDE.md says to answer in Spanish whatever a tool, a note or a card is in', [true, true, false],
      [/^always in Spanish: /.test(talk()), /whatever language a tool result, a note or a card is in/.test(talk()), /they write in/.test(talk())]);
   is('...and a ghost that is up is asked to restart for it, as for a new role', ['language'], meta('sage-crane')?.reload?.why);
+  // Looks until sage-crane's own restart has come: every ghost that is up waits for this ask too, one
+  // restart a look and two idle looks each, and a ghost's look reads idle only once its session has
+  // drawn its box, which is real time (18 looks locally, and more on a slower runner: a count of looks
+  // ran out first on one). So it waits on the clock, not on a count. When it does not come, the row
+  // says who WAS restarted and what each ghost still holds, since "[]" alone
+  // names nothing.
+  const craneRestarted = async (why) => {
+    const ticks = [];
+    for (const end = Date.now() + 60000; Date.now() < end && !ofCrane(ticks).length;) { ticks.push(...await keep3(5)); await sleep(100); }
+    const held = Object.fromEntries(sessions().filter(x => meta(x)).map(x => [x, meta(x)?.reload?.why || null]));
+    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: [why], drain: true }],
+       ofCrane(ticks).length ? ofCrane(ticks) : { looks: ticks.length, restarted: ticks.map(d => `${d.slug}:${d.reloaded ?? d.signin ?? d.reload ?? '-'}`), stillHeld: held });
+  };
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
-  { const ticks = []; for (let i = 0; i < 24 && !ofCrane(ticks).length; i++) ticks.push(...await keep3(5));
-    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['language'], drain: true }], ofCrane(ticks)); }
+  await craneRestarted('language');
   const ar2 = audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'sage-crane').at(-1);
   is('...and the restart is audited as the language', true, /the language of the owner's app/.test(ar2?.output || ''));
   const again = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
@@ -666,8 +678,7 @@ try {
   const en2 = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en' }, deps });
   is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
-  { const ticks = []; for (let i = 0; i < 24 && !ofCrane(ticks).length; i++) ticks.push(...await keep3(5));
-    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: ['language'], drain: true }], ofCrane(ticks)); }
+  await craneRestarted('language');
   const MD2 = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
   const blockOf = (lang) => MD2.ghostBlock({ name: 'Sage Crane', slug: 'sage-crane', role: 'x', about: 'y', lang });
   is('the instructions for es, en and unknown say Spanish, English and the old rule', [true, true, true],
