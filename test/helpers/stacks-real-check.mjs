@@ -1,6 +1,7 @@
 // The committed phone client, with its real sidebar, skin and bundled fonts.
 // Fixtures have no tmux: only the terminal capability/transport is stubbed, on the
 // mounted adapter. Every other call still uses the phone's fixture backend.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
@@ -86,4 +87,4 @@ export async function realStackChecks(shots = '', web = WEB) {
   } finally {await b?.close();server.close();}
   return rows;
 }
-if(process.argv[1]===new URL(import.meta.url).pathname) console.log((await realStackChecks(process.argv[2], process.argv[3])).join('\n'));
+if (isMain(import.meta.url)) console.log((await realStackChecks(process.argv[2], process.argv[3])).join('\n'));

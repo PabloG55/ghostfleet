@@ -17,8 +17,9 @@ and what is still owed, see [FLOW-AUDIT-2026-11.md](FLOW-AUDIT-2026-11.md).
 
 `fleet-secret` works identically for Claude, Codex and any other fleet agent. It does
 not depend on Ghosts mode. It runs locally through the owner's existing
-fleet-serve and authenticated phone/desktop screens, in the personal profile only.
-The work profile at `~/.claude` is refused. `CLAUDE_FLEET_DIR` (or
+fleet-serve and authenticated phone/desktop screens, in every profile, `~/.claude`
+included, unless the owner turned keys off for that profile from their own terminal
+(`fleet-secret keys off`, see [Keys, per profile](ghosts/browser.md#6-sign-ins)). `CLAUDE_FLEET_DIR` (or
 `CLAUDE_CONFIG_DIR/fleet`) selects the profile; without either, the default is
 `~/.claude-personal/fleet`. Install the new command with `./install.sh` after review,
 then restart fleet-serve so it loads the new API.
@@ -442,9 +443,21 @@ is readable by whoever is holding the phone; anonymous reduces it to a count.
 ### Photos from the phone, and who deletes them
 
 The camera in the composer uploads the **original** bytes and this machine converts them —
-`sips` on macOS, else `heif-convert`, else `magick`. On a machine with none of the three a
-JPEG or a PNG is stored as it is; a **HEIC is refused**, naming all three, because an
-iPhone's default format is not something an agent can read.
+`sips` on macOS, else libheif's `heif-dec` (`heif-convert` under its old name), else `magick`.
+On a machine with none of them a JPEG or a PNG is stored as it is; a **HEIC is refused**,
+because an iPhone's default format is not something an agent can read, and the refusal names
+what to run here.
+
+On Linux that is `fleet-attach heic --install`, and the installer offers it (Enter means yes;
+never under `--yes`, never with nobody at the terminal). It installs the distribution's own
+libheif with apt-get, dnf or pacman, through `sudo` when you are not root, and prints the
+command before running it. The **HEVC decoder is a separate package** on most distributions,
+and an iPhone photo is HEVC: Ubuntu's `libheif-examples` alone gives a `heif-dec` that refuses
+it, so apt installs `libheif-plugin-libde265` beside it. Fedora's own libheif has no HEVC
+decoder at all, so dnf is used only with RPM Fusion enabled (`libheif-freeworld`). On openSUSE
+the decoder is only in Packman, and the command says so instead of running zypper. A
+`heif-dec` that lists no HEIC decoder is not counted as a converter. `fleet-attach heic` says
+where this machine stands.
 
 Bytes land under the fleet dir, keyed the way every other per-session file is:
 

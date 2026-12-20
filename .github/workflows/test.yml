@@ -3,7 +3,8 @@ name: test
 # The suite is the only thing standing between this repo and the class of bug it
 # exists to catch — silent ones, where the code keeps running and answers wrong.
 # Until now it ran when somebody remembered. Now it runs on every push to an
-# integration branch and every pull request, on both supported platforms.
+# integration branch and every pull request, on both supported platforms, and on two
+# Linux releases because they ship tmux builds that print differently (shards-ubuntu-2404).
 #
 # BOTH BRANCHES, because a green PR does not prove a green branch. Required checks
 # are deliberately not `strict` (a PR does not have to be rebased onto the tip before
@@ -76,10 +77,33 @@ jobs:
       shards: ${{ needs.plan.outputs.shards-macos }}
       plan: ${{ needs.plan.outputs.groups }}
 
+  # LINUX TWICE, BECAUSE "LINUX" IS NOT ONE tmux. The Linux leg was added to run a stock
+  # distro tmux, and on Ubuntu 24.04 that is 3.4: one of the builds that vis-escape command
+  # output (CLAUDE.md, the `\x1f` entry), and the reason the leg opened with 125 failures.
+  # In December 2026 ubuntu-latest moved to Ubuntu 26.04, whose apt tmux is 3.6, which does not
+  # escape. Every leg then ran a tmux >= 3.6, and a return to the <= 3.5 behaviour would have
+  # passed every row on all of them except the one group that runs the code through
+  # test/helpers/tmux-vis35.mjs. 24.04 is an LTS supported until 2029 and is
+  # what a server is likely to run; 26.04 is what a fresh install gets. Both are real users,
+  # so both are legs. The runner label is pinned here, and must not drift to whatever is
+  # newest: it stands for the old tmux.
+  #   It reuses the plan's ubuntu shard count, because a shard is balanced by its platform's
+  # timing table and both Linux legs pack by test/shard-times.tsv.
+  shards-ubuntu-2404:
+    name: shards (ubuntu-24.04)
+    needs: plan
+    uses: ./.github/workflows/suite-shard.yml
+    with:
+      os: ubuntu-24.04
+      shards: ${{ needs.plan.outputs.shards-ubuntu }}
+      plan: ${{ needs.plan.outputs.groups }}
+
   # ── the checks branch protection requires ───────────────────────────────────
   # Protection requires `test (ubuntu-latest)` and `test (macos-latest)`, the names the old
-  # one-job-per-platform matrix reported. These two jobs carry those names and stand for their
-  # platform's shards; protection is unchanged.
+  # one-job-per-platform matrix reported. These jobs carry those names and stand for their
+  # leg's shards, and protection reads them by those exact names, so renaming one silently
+  # drops it from the gate. `test (ubuntu-24.04)` is the same verdict for the third leg, so a
+  # red 3.4 shard turns red under one name exactly as the other legs' shards do.
   #   if: always(), AND THAT IS LOAD-BEARING. Without it a failed shard SKIPS the job that
   # needs it, and GitHub counts a skipped required check as passed — a red shard would merge.
   # With it the job always runs and test/helpers/shard-verdict.sh decides: red unless the plan
@@ -149,6 +173,35 @@ jobs:
           CF_PLAN: ${{ needs.plan.outputs.groups }}
         run: test/helpers/shard-verdict.sh macos-latest "$RESULT" "$RUNNER_TEMP/ran"
 
+  test-ubuntu-2404:
+    name: test (ubuntu-24.04)
+    needs: [plan, shards-ubuntu-2404]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # continue-on-error: no record at all is the verdict's to report, by shard, not a
+      # download error's.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: groups-run-ubuntu-24.04-*
+          path: ${{ runner.temp }}/ran
+      - name: Every shard passed, and together they ran every group of the plan once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.shards-ubuntu-2404.result }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CF_PLAN: ${{ needs.plan.outputs.groups }}
+        run: test/helpers/shard-verdict.sh ubuntu-24.04 "$RESULT" "$RUNNER_TEMP/ran"
+
   # ── the half CI cannot do, said honestly ────────────────────────────────────
   # The job above proves the COMMIT. The thing that actually broke was not the commit:
   # four PRs merged, nobody ran cf-sync, and ~/.local/libexec/ghostfleet went on serving
@@ -169,8 +222,9 @@ jobs:
   # need `pull-requests: write` on a workflow that otherwise only ever reads.
   # The summary is attached to the run you are already looking at when you check the merge.
   #
-  # needs: both platforms' verdicts, so a red suite produces no reminder — being told to
-  # deploy a commit whose suite just failed is the one thing this must not say. It is also why
+  # needs: every leg's verdict, so a red suite produces no reminder — being told to
+  # deploy a commit whose suite just failed is the one thing this must not say. A red 24.04
+  # leg is a red suite, whatever protection lists as required. It is also why
   # this is a separate job and not a step in a shard: there it would run once per shard and
   # write the same paragraph eight times.
   #
@@ -181,7 +235,7 @@ jobs:
   # attention. The branch is named in the summary so the two cannot be confused.
   sync-reminder:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
-    needs: [test-ubuntu, test-macos]
+    needs: [test-ubuntu, test-macos, test-ubuntu-2404]
     runs-on: ubuntu-latest
     steps:
       - name: Remind that the runtime is a separate thing

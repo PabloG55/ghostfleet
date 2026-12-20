@@ -49,6 +49,7 @@
 // THE SMOKE SET ALWAYS RUNS: the sweeps that read the whole tree or the whole suite, and the few
 // seconds-long groups that catch a broad break. It is a table, so `check` holds it to the file:
 // every name in it must be a group, and the set must stay seconds long.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -73,6 +74,7 @@ export const SMOKE = [
   'syntax',                                                         // every script parses
   "no tracked file carries this machine's home path",              // a sweep over every tracked file
   'nothing a checkout makes for itself is tracked',                 // the same
+  'no file asks whether it is the script being run by itself',      // the isMain sweep, over every tracked script
 ];
 // The smoke set's budget on the slower platform's table: it runs on every PR, twice.
 const SMOKE_BUDGET_S = 60;
@@ -127,7 +129,12 @@ const git = (args, opts = {}) => {
   return r.status === 0 ? r.stdout : null;
 };
 const BINARY = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wav|mp3|mp4|webm|pdf|zip|gz|tgz)$/i;
+// The cap is for the tree's other files, which only need reading when they are the kind a group
+// can reach. The suite is never one of those: it IS the map, and every plan starts by reading it.
+// Capped like the rest, the commit that took test/run.sh past 3 MiB made analyse() die "not in
+// this tree", so CI's plan job exited 2 before any shard ran and every PR and staging went red.
 const TEXT_MAX = 3 << 20;
+const capped = (f, size) => f !== SUITE && !(size <= TEXT_MAX);
 
 // The files of a tree and their text: the working tree (tracked, plus new files git does not
 // ignore, so an uncommitted helper counts), or a commit, read through one cat-file.
@@ -140,7 +147,7 @@ export function readTree(rev = null) {
       try {
         const st = fs.statSync(path.join(ROOT, f));
         if (!st.isFile()) continue;
-        if (!BINARY.test(f) && st.size <= TEXT_MAX) text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+        if (!BINARY.test(f) && !capped(f, st.size)) text = fs.readFileSync(path.join(ROOT, f), 'utf8');
       } catch { continue; }                     // deleted in the working tree, not yet staged
       files.set(f, text && text.includes('\0') ? null : text);
     }
@@ -157,7 +164,7 @@ export function readTree(rev = null) {
     const size = Number(head.split(' ')[2]);
     const body = out.slice(nl + 1, nl + 1 + size);
     at = nl + 1 + size + 1;
-    if (/ missing$/.test(head) || !(size <= TEXT_MAX) || body.includes(0)) continue;
+    if (/ missing$/.test(head) || capped(f, size) || body.includes(0)) continue;
     files.set(f, body.toString('utf8'));
   }
   return files;
@@ -755,4 +762,4 @@ function ci() {
   if (sum) fs.appendFileSync(sum, '### the plan\n\n```\n' + lines.join('\n') + '\n```\n');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (isMain(import.meta.url)) main(process.argv.slice(2));

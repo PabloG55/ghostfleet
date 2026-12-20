@@ -23,6 +23,7 @@
 //     resolves is `import(new URL('<literal>', import.meta.url)…)`, which is how a file gets
 //     reached by path while reading as a plain URL; it is resolved like a relative specifier.
 // Node builtins only.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isBuiltin } from 'node:module';
@@ -215,7 +216,7 @@ export function sweep(root) {
   return rows;
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const list = args[0] === '--list';
   const root = list ? args[1] : args[0];

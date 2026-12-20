@@ -24,6 +24,9 @@ import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
 import { permissionOption } from './permission-labels.js';
 import { stepLabel, liveLine } from './steps.js';
+import { replyTo, withReply, parseReply, plainOf, quotes } from './reply.js';
+import { useChatDrop } from './filedrop.js';
+import { prepare, whyKey } from './attach-prep.js';
 
 // Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
 // A recognised option shows only the plain sentence: Claude's own line carries key hints and
@@ -45,7 +48,12 @@ function answerLabel(prompt, label) {
   return key ? t(key) : label;
 }
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
-function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
+// `said`: why the last answer did not go in, in the page's words (SessionView `refused`), drawn in
+// the card under the answers rather than in a toast, which on a phone lay over the first of them.
+function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null, said = '' }) {
+  // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
+  // no answer under the finger about to press it again.
+  const saidLine = <p class="ask-said err" role="status" aria-live="polite">{said}</p>;
   // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
   // number key was what this card drew: two buttons that sent "1" and "2" into a prompt that
   // ignores digits. No key is offered instead of the right one, because none may be sent from
@@ -76,6 +84,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
             );
           })}
         </div>
+        {saidLine}
         <p class="muted small">{t('sess.checkCmd')}</p>
       </div>
     );
@@ -109,6 +118,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
           ))}
         </div>
       )}
+      {saidLine}
     </div>
   );
 }
@@ -155,13 +165,38 @@ function Terminal({ pane }) {
 }
 
 // The words of a message of the owner's: markers where its files went (marks.js), and under them
-// the pictures this device still holds, numbered the same, each opening the viewer.
-function ownWords(text, cls, onView) {
-  const pics = refsIn(text).map(r => ({ ...r, src: previewOf(r.path) })).filter(r => r.src);
-  return [<p key="words" class={cls}>{shownText(text)}</p>,
+// the pictures this device still holds, numbered the same, each opening the viewer. A REPLY
+// (reply.js) is drawn as one: `quote(reply)` is the card of what it answers, above the words, and
+// the words are what was typed, never the quote written in front of them for the agent.
+function ownWords(text, cls, onView, quote = null) {
+  const r = quote ? parseReply(text) : null;
+  const words = r ? r.body : text;
+  const pics = refsIn(words).map(r => ({ ...r, src: previewOf(r.path) })).filter(r => r.src);
+  return [r ? <Fragment key="quote">{quote(r)}</Fragment> : null, <p key="words" class={cls}>{shownText(words)}</p>,
     pics.length ? <div key="pics" class="msg-imgs">{pics.map(p => (
       <button key={p.path} type="button" class="msg-img" aria-label={t('img.view', { num: p.num })} onClick={() => onView({ src: p.src, num: p.num })}>
         <img src={p.src} alt="" /><span class="att-n" aria-hidden="true">{p.num}</span></button>))}</div> : null];
+}
+
+// WHAT A REPLY ANSWERS, at the top of the owner's bubble: who said it and its first line. With the
+// original loaded (`onGo`) it is a button that takes the chat to it; without, the same card and
+// nothing to press, since there is nowhere to go.
+function QuoteCard({ who, quote, onGo = null, ai = false }) {
+  const inner = <><span class="sr">{t('chat.inReplyTo')} </span><b class="quote-who">{who}</b><span class="quote-text">{quote}</span></>;
+  const cls = `quote${ai ? ' ai' : ''}`;
+  return onGo
+    ? <button type="button" class={cls} onClick={(e) => { e.stopPropagation(); onGo(); }}>{inner}</button>
+    : <div class={cls}>{inner}</div>;
+}
+
+// ONE MESSAGE'S REPLY BUTTON, in its header row beside the time: shown at a desk while the message
+// is hovered, or when the keyboard reaches it; on a touch screen it is there for a screen reader
+// and a keyboard, and a finger swipes the message instead (Chat). Its name says whose message.
+function ReplyBtn({ label, onClick }) {
+  return (
+    <button type="button" class="reply-btn" aria-label={label} onClick={onClick}>
+      <Icon name="reply" /><span class="reply-word" aria-hidden="true">{t('chat.reply')}</span></button>
+  );
 }
 
 // A message's key: when it was said, by whom, and which of that pair it is. Not its index — a page
@@ -182,10 +217,13 @@ const ENTER_MS = 600;
 // A voice note's mark, beside the time: on the note while it is heard and sent, and on the server's
 // copy that takes its place, so confirming it moves nothing.
 const noteMark = () => <span class="note-mark" title={t('chat.voiceNote')}><Icon name="mic" label={t('chat.voiceNote')} /></span>;
-function mine(item, who, onRetry, onView, hold = true) {
+// `rx` is the chat's reply kit: `quote(reply)` draws a reply's card and `btn(k)` this row's Reply
+// button, the same two the server's copy will have, so the copy taking its place moves nothing.
+function mine(item, who, onRetry, onView, hold = true, rx = null) {
   const failed = item.state === 'failed';
   // Its words are not back yet: the bubble says it is being heard (a shimmer while it is, still when
-  // it could not be), and how long it is. The words take the line's place when they arrive.
+  // it could not be), and how long it is. The words take the line's place when they arrive. A note
+  // that answers a message shows what it answers from the start (outbox.js `reply`).
   const unheard = item.voice && !item.message;
   return (
     <div key={item.id} data-k={item.id} class={`msg me${item.state === 'sending' ? ' sending' : ''}${failed ? ' failed' : ''}${item.voice ? ' note' : ''}${Date.now() - item.at < ENTER_MS ? ' enter' : ''}`}>
@@ -194,10 +232,12 @@ function mine(item, who, onRetry, onView, hold = true) {
           <button type="button" class="link-btn retry" onClick={() => onRetry(item.id)}>{t('sess.retry')}</button></>
           : <>{who}{item.voice ? noteMark() : null}<span class="when">{item.state === 'sending' ? t(unheard ? 'chat.noteHearing' : 'sess.sending') : sinceTs(Math.floor(item.at / 1000))}</span></>}
         {hold ? <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span> : null}
+        {rx && !unheard ? rx.btn(item.id) : null}
       </div>
       <div class="bubble">{unheard
-        ? <p key="wait" class={`plain note-wait${failed ? '' : ' shimmer'}`}><Icon name="mic" /> {t('chat.voiceNote')} · {mmss((item.secs || 0) * 1000)}</p>
-        : ownWords(item.message, `plain${item.voice ? ' note-words' : ''}`, onView)}</div>
+        ? [item.reply && rx ? <Fragment key="quote">{rx.quote(item.reply)}</Fragment> : null,
+          <p key="wait" class={`plain note-wait${failed ? '' : ' shimmer'}`}><Icon name="mic" /> {t('chat.voiceNote')} · {mmss((item.secs || 0) * 1000)}</p>]
+        : ownWords(item.message, `plain${item.voice ? ' note-words' : ''}`, onView, rx ? rx.quote : null)}</div>
     </div>
   );
 }
@@ -290,6 +330,16 @@ const OLDER_NEAR_PX = 240;
 // terminal that scrolls sideways on purpose. A finger only (a mouse drag there is selecting text),
 // never from the left edge (iOS's own back gesture starts there), and more across than down.
 const SWIPE_NEXT = 60, EDGE = 24;
+// A MESSAGE SWIPED TO THE RIGHT IS ANSWERED (a phone's way to reply; a desk's is the Reply button).
+// The row follows the finger, and the reply arrow comes up in the room it leaves; let go past
+// REPLY_AT and the reply starts, with a short buzz where the platform has one. Past it the row
+// drags, and stops at REPLY_MAX. Which way the finger is going is decided on its first AXIS_PX:
+// across and to the right is a reply and the chat does not scroll for it; anything else is left to
+// the scroll (or to the swipe to the next session), and the reply does not start for that touch at
+// all. Not from the left EDGE, which is iOS's back gesture, and not on a code block or a table that
+// scrolls sideways, whose own scroll it is. Touch events, not pointer events: only a touchmove can
+// be cancelled before the browser takes the touch for a scroll.
+const REPLY_AT = 56, REPLY_MAX = 84, AXIS_PX = 8;
 
 // A TAP ON THE CONVERSATION PUTS THE KEYBOARD AWAY, as a chat app does. Only a tap that is not for
 // something: not a control or a link, and not one that has left words selected. iOS keeps a field
@@ -310,8 +360,10 @@ function dropKeyboard(e) {
 // their time (`at`, seconds), each a whole row of its own (a ghost's question box, ghosts.jsx), and
 // `hideMsg` leaves out a message one of them already shows.
 // `onSteps(steps)` opens one answer's steps (StepsSheet), from the "N steps" link on it.
+// `onReply(message, k, who)` starts a reply to one message (SessionView's strip; reply.js): `k` is
+// its row, `who` the name it is drawn under.
 function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView,
-               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null }) {
+               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -384,6 +436,155 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       else if (own) carry = own;
     }
   }
+  // ── REPLIES (reply.js) ────────────────────────────────────────────────────────────────────────
+  // Every message drawn can be answered, the owner's and the agent's alike, by its row's key.
+  const drawnKeys = new Set(rows.map(([k]) => k));
+  const replyable = new Map();
+  for (const [k, m] of rows) if (m.role === 'user' || m.role === 'assistant') if (!events.has(k)) replyable.set(keyOf(k), m);
+  for (const it of waiting) if (it.message) replyable.set(it.id, { role: 'user', text: it.message });
+  const nameOf = (m) => (m.role === 'user' ? author(m) || t('sess.you') : speaker || 'Claude');
+  const pickReply = (k) => { const m = replyable.get(k); if (m && onReply) onReply(m, k, nameOf(m)); };
+  const lastPick = useRef(pickReply); lastPick.current = pickReply;
+  const canReply = useRef(replyable); canReply.current = replyable;
+  const replyBtn = (k) => {
+    const m = replyable.get(k);
+    if (!m || !onReply) return null;
+    return <ReplyBtn label={m.role === 'user' ? t('chat.replyToMine') : t('chat.replyTo', { who: speaker || 'Claude' })} onClick={() => pickReply(k)} />;
+  };
+  // A REPLY'S CARD GOES TO WHAT IT ANSWERS: the latest message drawn before it, of the side it
+  // quotes, whose words begin with the quote. Text, because the transcript has no ids to point at;
+  // the quote is the original's own start, so the match is exact rather than near.
+  const plainCache = new Map();
+  const posOf = new Map(all.map(([k], i) => [k, i]));
+  const originOf = (r, before) => {
+    const role = r.who === 'me' ? 'user' : 'assistant';
+    for (let j = before - 1; j >= 0; j--) {
+      const [k, m] = all[j];
+      if (m.role !== role || !drawnKeys.has(k) || events.has(k)) continue;
+      if (!plainCache.has(k)) plainCache.set(k, plainOf(m));
+      if (quotes(r.quote, plainCache.get(k))) return [keyOf(k), m];
+    }
+    return null;
+  };
+  // ...and there it is lit for a moment, where the chat puts it: in the middle of the box, scrolled
+  // by the chat's own box, never by the page (scrollIntoView would move every scroller above it).
+  const goTo = (k) => {
+    const box = ref.current, el = box && [...box.children].find(c => c.dataset.k === k);
+    if (!el) return;
+    const top = box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - Math.max(12, (box.clientHeight - el.offsetHeight) / 2);
+    box.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
+    el.removeAttribute('data-lit'); void el.offsetWidth; el.setAttribute('data-lit', '');
+    clearTimeout(el.__lit); el.__lit = setTimeout(() => el.removeAttribute('data-lit'), 1600);
+  };
+  const quoteAt = (before) => (r) => {
+    const o = originOf(r, before);
+    const who = r.who === 'me' ? (o && author(o[1])) || t('sess.you') : speaker || 'Claude';
+    return <QuoteCard who={who} quote={r.quote} ai={r.who === 'ai'} onGo={o ? () => goTo(o[0]) : null} />;
+  };
+  const rx = onReply ? { btn: replyBtn, quote: quoteAt(all.length) } : null;
+  // THE SWIPE ITSELF: on the chat's box, for whichever message the finger is on (REPLY_AT above).
+  // Moved by hand, frame by frame, outside the draw: a re-render per pixel would redraw the chat.
+  // `swiped` is the arrow the row leaves behind it.
+  const swiped = useRef(null);
+  const rs = useRef(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || !onReply) return undefined;
+    const sideways = (n, row) => {
+      for (; n && n !== row; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+      }
+      return false;
+    };
+    const touchOf = (e, s) => [...e.changedTouches].find(x => x.identifier === s.id);
+    const cue = (s, d) => {
+      const c = swiped.current;
+      if (!c) return;
+      const p = Math.min(1, Math.max(0, (d - 16) / (REPLY_AT - 16)));
+      c.style.opacity = String(p);
+      c.style.transform = `scale(${0.6 + 0.4 * p})`;
+      c.toggleAttribute('data-armed', d >= REPLY_AT);
+    };
+    const begin = (s) => {
+      const c = swiped.current, b = s.row.querySelector('.bubble') || s.row;
+      if (c) {
+        // The arrow sits in the room the row leaves, level with the middle of the bubble's part on
+        // screen. `.chat` is the offset parent of both (ui.css), so these are the box's own lengths.
+        const mid = Math.min(Math.max(b.offsetTop + b.offsetHeight / 2, box.scrollTop + 24), box.scrollTop + box.clientHeight - 24);
+        c.style.top = `${Math.round(mid - 12)}px`;
+        c.style.left = `${s.row.offsetLeft + 6}px`;
+      }
+      s.row.setAttribute('data-swipe', 'on');
+      // ...and the swipe to the next session (`up`, below) is not this touch's.
+      swipe.current = null;
+    };
+    const release = (s) => {
+      s.row.setAttribute('data-swipe', 'back');
+      s.row.style.transform = '';
+      cue(s, 0);
+      setTimeout(() => { if (s.row.getAttribute('data-swipe') === 'back') s.row.removeAttribute('data-swipe'); }, 300);
+    };
+    const start = (e) => {
+      if (rs.current?.phase === 'on') release(rs.current);
+      rs.current = null;
+      if (e.touches.length !== 1) return;
+      const tch = e.touches[0];
+      const row = e.target.closest?.('.msg[data-k]');
+      if (!row || row.parentElement !== box || tch.clientX <= EDGE || !canReply.current.has(row.dataset.k)) return;
+      if (e.target.closest('textarea, input, select, [contenteditable]') || sideways(e.target, row)) return;
+      rs.current = { id: tch.identifier, x: tch.clientX, y: tch.clientY, row, k: row.dataset.k, phase: 'wait', d: 0, armed: false, held: e.cancelable };
+    };
+    const move = (e) => {
+      const s = rs.current;
+      if (!s || s.phase === 'off') return;
+      const tch = touchOf(e, s);
+      if (!tch) return;
+      const dx = tch.clientX - s.x, dy = tch.clientY - s.y;
+      if (s.phase === 'wait') {
+        if (Math.abs(dx) < AXIS_PX && Math.abs(dy) < AXIS_PX) return;
+        // Across, to the right, and still ours to stop. A touch the browser has started scrolling
+        // stops being cancelable partway, and is its own. One that was never cancelable, not even
+        // its touchstart, came down on a chat still coasting from a fling. Chrome sends every
+        // event of that touch uncancelable, so being uncancelable says nothing about whose the
+        // touch is, and its direction alone decides. Refusing it dropped the swipe a person makes
+        // right after a flick, measured: all six events of a swipe right after a fling arrived
+        // uncancelable, and 40ms later, with the chat at rest, the same swipe arrived cancelable.
+        if (dx <= 0 || Math.abs(dx) < Math.abs(dy) * 1.5 || (s.held && !e.cancelable)) { s.phase = 'off'; return; }
+        s.phase = 'on';
+        begin(s);
+      }
+      if (e.cancelable) e.preventDefault();
+      const d = Math.max(0, dx);
+      s.d = d <= REPLY_AT ? d : Math.min(REPLY_MAX, REPLY_AT + (d - REPLY_AT) * 0.35);
+      s.row.style.transform = `translateX(${s.d}px)`;
+      const armed = s.d >= REPLY_AT;
+      if (armed && !s.armed) { try { navigator.vibrate?.(10); } catch {} }
+      s.armed = armed;
+      cue(s, s.d);
+    };
+    const end = (e) => {
+      const s = rs.current;
+      if (!s || !touchOf(e, s)) return;
+      rs.current = null;
+      if (s.phase !== 'on') return;
+      release(s);
+      // A reply let go of: no click after it (a tap on the chat would put the keyboard away, and
+      // the reply has just put the caret in the box), and the reply starts.
+      if (e.type === 'touchend' && s.armed) { if (e.cancelable) e.preventDefault(); lastPick.current(s.k); }
+    };
+    box.addEventListener('touchstart', start, { passive: true });
+    box.addEventListener('touchmove', move, { passive: false });
+    box.addEventListener('touchend', end, { passive: false });
+    box.addEventListener('touchcancel', end, { passive: true });
+    return () => {
+      if (rs.current?.phase === 'on') release(rs.current);
+      rs.current = null;
+      box.removeEventListener('touchstart', start);
+      box.removeEventListener('touchmove', move);
+      box.removeEventListener('touchend', end);
+      box.removeEventListener('touchcancel', end);
+    };
+  }, [!!onReply]);
   const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
   const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
@@ -558,6 +759,9 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
            }
            nearTop(n);
          }}>
+      {/* The reply arrow a swiped message leaves behind it (the swipe, above). First, so every row
+          is drawn over it; placed and shown only while a finger is swiping. */}
+      {onReply ? <span class="reply-cue" ref={swiped} aria-hidden="true"><Icon name="reply" size={24} /></span> : null}
       {page.next_before
         ? (older.busy ? <p class="older muted center" role="status">{t('chat.olderLoading')}</p>
           : older.err ? <div class="older center"><span class="muted">{t('chat.olderFailed', { why: older.err })}</span>
@@ -607,24 +811,25 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
               {steps && onSteps && !(steps.open && liveTurn)
                 ? <button type="button" class="steps-link" aria-label={t('steps.see', { n: steps.n })}
                           onClick={() => onSteps(steps)}>{t('steps.count', { n: steps.n })}</button> : null}
-              {simple ? null : <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.role === 'user' ? shownText(m.text) : m.text)} />}
+              {simple ? null : <ReadBtn on={reading === `${scope}:${k}`} onClick={() => toggleRead(`${scope}:${k}`, m.role === 'user' ? shownText(parseReply(m.text)?.body ?? m.text) : m.text)} />}
+              {replyBtn(keyOf(k))}
             </div>
-            <div class="bubble">{m.role === 'user' ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? ' note-words' : ''}`, onView) : <Markdown text={m.text} />}</div>
+            <div class="bubble">{m.role === 'user' ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? ' note-words' : ''}`, onView, onReply ? quoteAt(posOf.get(k)) : null) : <Markdown text={m.text} />}</div>
           </div>
         );
         const own = after.get(keyOf(k));
-        return own ? [row, ...own.map(it => mine(it, who, onRetry, onView, !simple))] : [row];
+        return own ? [row, ...own.map(it => mine(it, who, onRetry, onView, !simple, rx))] : [row];
       }).flat(),
       ...pend.map((q, i) => {
         const k = `q:${q.at}:${String(q.text || '').replace(/\s+/g, ' ').trim()}`;
         return (
           <div key={alias.get(k) || `q${i}`} class="msg me pending">
             <div class="who">{t('sess.queuedMsg')}{simple ? null : <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>}</div>
-            <div class="bubble">{ownWords(q.text, 'plain', onView)}</div>
+            <div class="bubble">{ownWords(q.text, 'plain', onView, rx ? rx.quote : null)}</div>
           </div>
         );
       }),
-      ...atEnd.map(it => mine(it, who, onRetry, onView, !simple))]}
+      ...atEnd.map(it => mine(it, who, onRetry, onView, !simple, rx))]}
       <Thinking ship={ship} line={line} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
     </div>
   );
@@ -898,7 +1103,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     keepDraft(dkey, draftText(dkey), next);
     if (mounted.current) setFilesState(next);
   };
-  const [drag, setDrag] = useState(false);
+  const root = useRef(null);
+  // Pictures this browser cannot draw (HEIC outside Safari) are the file tile, not a broken image.
+  const [undrawn, setUndrawn] = useState(() => new Set());
+  const [failed, setFailed] = useState(null);
+  const sources = useRef(new Map());
   const picker = useRef(null);
   const typing = useRef(!!draft);
   const composer = useRef(null);
@@ -917,6 +1126,30 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const putCaret = useRef(null);
   const [viewing, setViewing] = useState(null);
   const [stepsOpen, setStepsOpen] = useState(null);   // one answer's steps (StepsSheet)
+  // THE MESSAGE BEING ANSWERED (reply.js): picked in the chat, shown over the box, written in front
+  // of the next message sent and cleared by it. Picking another replaces it; ✕ and Esc let it go.
+  // The caret goes to the box, as a chat app's does, so the answer can be typed at once.
+  const [reply, setReply] = useState(null);
+  const replyId = useRef(`reply-${Math.random().toString(36).slice(2, 8)}`).current;
+  const pickReply = (m, k, who) => {
+    setReply({ ...replyTo(m, k), name: who });
+    composer.current?.focus({ preventScroll: true });
+  };
+  // A reply belongs to its chat: a view handed another session lets it go.
+  useEffect(() => () => setReply(null), [dkey]);
+  useEffect(() => {
+    if (!reply) return undefined;
+    // Esc anywhere but another field or an open layer: a list (select.jsx) takes its own Esc
+    // first, and a sheet or dialog (ui.jsx Modal) closes on it without saying so, so its Esc is
+    // read here as the sheet's whenever one is up.
+    const key = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('.scrim')) return;
+      if (e.target !== composer.current && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
+      e.preventDefault(); setReply(null);
+    };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [!!reply]);
   const noteSel = () => { const n = composer.current; if (n) sel.current = [n.selectionStart, n.selectionEnd]; };
   const caretNow = () => {
     const n = composer.current;
@@ -1017,7 +1250,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const quota = useRequest(`quota:${project}/${name}`, card ? (st === 'limit' ? String(card.limit_at || 'limit') : null) : undefined, available && !prompt);
   const canAnswer = !fleet.canAnswer || fleet.canAnswer(project);
   const [typedAnswer, setTypedAnswer] = useState('');
-  useEffect(() => { setTypedAnswer(''); }, [prompt?.fingerprint]);
+  // Why the last answer did not go in (refused, below): kept for the prompt it was about only.
+  const [answerSaid, setAnswerSaid] = useState('');
+  useEffect(() => { setTypedAnswer(''); setAnswerSaid(''); }, [prompt?.fingerprint]);
   const answering = useRef(false);
 
   // A wake that failed, whether it was Wake or a send that had to wake it first (fleet-send wakes
@@ -1039,6 +1274,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const refused = (tool, e) => {
     if (e.body?.changed) { toast(t('sess.changed'), 'bad'); pane.reload(); }
     else if (tool === 'fleet_wake' || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
+    // AN ANSWER THAT DID NOT GO IN is said in the page's words, in the card it was given in
+    // (PromptCard `said`), and the answers are offered again (busy ends with this call).
+    // fleet-answer's own sentence is about arrows, Enter and a session name, in English, under a
+    // sheet that asked in Spanish; the server marks the one case worth telling apart, a menu that
+    // did not move to the answer (`unmoved`), and the rest is that it did not reach Claude. The
+    // pane is read again, so the card shows what Claude shows now.
+    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : 'sess.answerRefused')); pane.reload(); }
     else toast(e.message, 'bad');
   };
   // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and
@@ -1076,18 +1318,22 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       catch (e) { if (!e.shown) toast(t('voice.transcribeFailed', { why: e.message }), 'bad'); return null; }
       forgetNoteAudio(it.id);
       if (!text) { discard(dkey, it.id); toast(t('chat.noteEmpty'), ''); return {}; }
+      // A note that answers a message goes as a reply too, once there are words to put it in front of.
+      text = withReply(it.reply, text);
       fill(dkey, it.id, text);
     }
     return sender(text, false)();
   };
   const sendNote = ({ wav, secs }) => {
-    const sent = post(dkey, { message: '', voice: true, secs, page: tr.page }, noteRun);
+    const sent = post(dkey, { message: '', voice: true, secs, page: tr.page, reply: reply ? { who: reply.who, quote: reply.quote } : null }, noteRun);
     keepNoteAudio(sent.id, wav);
+    setReply(null);
     sentAt.current = Date.now(); setSends(n => n + 1);
   };
   const answer = async (text, noEnter) => {
     if (!canAnswer || answering.current || !prompt) return;
     answering.current = true;
+    setAnswerSaid('');
     try {
       const r = await act('fleet_answer', { text, no_enter: noEnter, expect: prompt.fingerprint });
       if (r) request.close();
@@ -1122,8 +1368,25 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const composerRow = useRef(null);
   const note = useVoiceNote({ row: composerRow, onSend: sendNote, voiceOn: speakMode.on, onVoiceOff: speakMode.toggle });
   useEffect(() => () => stopRead(scope), [scope]);
+  // One upload, and again for "Try again". A picture the server may refuse by type is converted
+  // here first when this browser can read it (attach-prep.js).
+  const upload = async (id, f) => {
+    const { file, converted } = await prepare(f);
+    if (converted) {
+      const again = URL.createObjectURL(file);
+      setFiles(x => x.map(y => { if (y.id === id && y.preview) URL.revokeObjectURL(y.preview); return y.id === id ? { ...y, name: file.name, preview: again } : y; }));
+      setUndrawn(u => { const n = new Set(u); n.delete(id); return n; });
+    }
+    fleet.attach(project, name, file)
+      .then(r => { const p = draftFiles(dkey).find(y => y.id === id)?.preview; if (p) keepPreview(r.path, p); setFiles(x => x.map(y => y.id === id ? { ...y, state: 'ok', path: r.path, why: '' } : y)); })
+      .catch(e => {
+        const why = t(whyKey(e), { n: Math.round(fleet.attachMaxMb || 6) });
+        setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why, raw: String(e && e.message || '') } : y));
+        toast(why, 'bad');
+      });
+  };
   // Each file goes up as soon as it is picked, so "Send" only sends the words that name them.
-  const addFiles = (list, from = caretNow()) => {
+  function addFiles(list, from = caretNow()) {
     const picked = [...(list || [])].slice(0, Math.max(0, fleet.attachPerMessage - files.length));
     if (list?.length > picked.length) toast(t('sess.maxFiles', { n: fleet.attachPerMessage }), '');
     if (!picked.length) return;
@@ -1139,20 +1402,22 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
       const put = insertMark(text, start, end, mark);
       text = put.text; start = end = put.caret;
       setFiles(x => [...x, { id, name: f.name || t('sess.pasted'), size: f.size, state: 'up', preview, mark }]);
-      fleet.attach(project, name, f)
-        .then(r => { if (preview) keepPreview(r.path, preview); setFiles(x => x.map(y => y.id === id ? { ...y, state: 'ok', path: r.path } : y)); })
-        .catch(e => setFiles(x => x.map(y => y.id === id ? { ...y, state: 'err', why: e.message } : y)));
+      sources.current.set(id, f);
+      upload(id, f);
     }
     sel.current = [start, end];
     putCaret.current = { at: start, focus: from.focused };
     typing.current = true;
     setDraft(text);
-  };
+  }
+  // The whole chat takes a drop, not only the composer (filedrop.js).
+  useChatDrop(root, { onFiles: addFiles, text: () => t('sess.dropOver'), enabled: () => !tool });
   // A picture that went up is the chat's to draw (marks.js), so only one that did not is let go.
   const dropFile = (id) => {
     const f = draftFiles(dkey).find(y => y.id === id);
     if (!f) return;
     if (f.preview && f.state !== 'ok') URL.revokeObjectURL(f.preview);
+    sources.current.delete(id);
     setFiles(x => x.filter(y => y.id !== id));
     const cut = removeMark(draftText(dkey), f.mark);
     if (cut.at < 0) return;
@@ -1181,14 +1446,16 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     if (uploading) return;
     // Each file's path where its marker stands (marks.js). It opens with "[", never with the "/"
     // that would read as a slash command.
-    const message = compose(draft, files);
-    if (!message) return;
+    const typed = compose(draft, files);
+    if (!typed) return;
+    // A reply carries the message it answers in front of the words (reply.js), and is used up.
+    const message = withReply(reply, typed);
     // The box empties and the message is in the chat now; from here the outbox holds the words.
     typing.current = false;
     deliver(message, after);
     for (const f of files) if (f.preview && f.state !== 'ok') URL.revokeObjectURL(f.preview);
     sel.current = null;
-    sentDraft(dkey); setDraftState(''); setLost(0); setFilesState([]);
+    sentDraft(dkey); setDraftState(''); setLost(0); setFilesState([]); setReply(null);
   };
 
   const stop = (reclaim) => setConfirm({
@@ -1208,7 +1475,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const thinking = !prompt && !['limit', 'asleep', 'lost', 'need-you'].includes(st)
     && (st === 'working' || st === 'starting' || pending.some(i => i.state === 'sending' || (i.state === 'sent' && Date.now() - i.at < 15000)));
   return (
-    <section class="session">
+    <section class="session" ref={root}>
       {/* `simple` (a ghost's chat): no header row at all. A ghost is not paused, has no More (its
           details are ports and processes, and removing one is in its Edit), and its state and its
           one control, Stop while it works, are in its own header (ghosts.jsx GhostChat), beside its
@@ -1340,9 +1607,18 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         </div>
       </Modal> : null}
 
+      {failed && files.find(f => f.id === failed) ? (() => { const f = files.find(y => y.id === failed); return (
+        <Modal sheet title={t('sess.up.title')} onClose={() => setFailed(null)}>
+          <div class="modal-body"><p class="att-why-text"><b>{f.name}</b></p><p>{f.why}</p></div>
+          <footer>
+            <Btn kind="danger" onClick={() => { setFailed(null); dropFile(f.id); }}>{t('sess.up.remove')}</Btn>
+            <Btn kind="primary" onClick={() => { setFailed(null); setFiles(x => x.map(y => y.id === f.id ? { ...y, state: 'up' } : y)); upload(f.id, sources.current.get(f.id) || f); }}>{t('sess.up.retry')}</Btn>
+          </footer>
+        </Modal>); })() : null}
+
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
         <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer}
-                    ghost={simple ? speaker : null} />
+                    ghost={simple ? speaker : null} said={answerSaid} />
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 
@@ -1361,14 +1637,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
                     onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing}
-                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} />)
+                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
-      {!tool && <form class={`composer${drag ? ' drag' : ''}`} onSubmit={(e) => { e.preventDefault(); sendDraft(); }}
-            onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDrag(true); } }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer.files); } }}>
+      {!tool && <form class="composer" onSubmit={(e) => { e.preventDefault(); sendDraft(); }}>
         {lost ? (
           <p class="att-lost" role="status">{t('sess.filesLost', { n: lost })}{' '}
             <button type="button" class="link-btn" onClick={() => { seenLost(dkey); setLost(0); }}>{t('common.ok')}</button></p>
@@ -1376,21 +1649,40 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         {files.length ? (
           <div class="att-list">
             {files.map(f => (
-              <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name}>
-                {f.preview
+              <span key={f.id} class={`att att-${f.state}`} title={f.why || f.path || f.name} data-refused={f.raw || undefined}>
+                {f.state === 'err'
+                  ? <button type="button" class="att-view att-why" aria-haspopup="dialog" aria-label={`${f.name}: ${f.why}`} onClick={() => setFailed(f.id)}>
+                      {f.preview && !undrawn.has(f.id)
+                        ? <img src={f.preview} alt="" onError={() => setUndrawn(u => new Set(u).add(f.id))} />
+                        : <i class="att-ico"><Icon name="file" size={24} /></i>}
+                    </button>
+                  : f.preview && !undrawn.has(f.id)
                   ? <button type="button" class="att-view" aria-label={t('img.view', { num: numberOf(f.mark) })}
-                            onClick={() => setViewing({ src: f.preview, num: numberOf(f.mark) })}><img src={f.preview} alt="" /></button>
+                            onClick={() => setViewing({ src: f.preview, num: numberOf(f.mark) })}><img src={f.preview} alt="" onError={() => setUndrawn(u => new Set(u).add(f.id))} /></button>
                   : <i class="att-ico"><Icon name="file" size={24} /></i>}
                 {numberOf(f.mark) ? <span class="att-n" aria-hidden="true">{numberOf(f.mark)}</span> : null}
                 {/* A picture says what it is: its name and size are noise beside it. A file
-                    cannot, so it keeps a short name. Uploading and a failed upload are drawn on
-                    the tile (ui.css), and said to a screen reader. */}
-                {f.preview ? null : <span class="att-name">{f.name}</span>}
-                {f.state === 'ok' ? null : <small class={f.preview ? 'sr' : ''}>{f.state === 'up' ? t('sess.uploading') : t('sess.notUploaded')}</small>}
-                {f.preview && f.state === 'err' ? <i class="att-warn" aria-hidden="true"><Icon name="warning" /></i> : null}
+                    cannot (nor can a picture this browser cannot draw), so it keeps a short name.
+                    Uploading and a failed upload are drawn on the tile (ui.css), and said to a
+                    screen reader; a failed one opens its reason on a tap. */}
+                {f.preview && !undrawn.has(f.id) ? null : <span class="att-name">{f.name}</span>}
+                {f.state === 'ok' ? null : <small class={f.preview && !undrawn.has(f.id) ? 'sr' : ''}>{f.state === 'up' ? t('sess.uploading') : t('sess.notUploaded')}</small>}
+                {f.preview && !undrawn.has(f.id) && f.state === 'err' ? <i class="att-warn" aria-hidden="true"><Icon name="warning" /></i> : null}
                 <button type="button" class="att-x" aria-label={t('sess.remove', { name: f.name })} onClick={() => dropFile(f.id)}><Icon name="close" /></button>
               </span>
             ))}
+          </div>
+        ) : null}
+        {/* THE MESSAGE BEING ANSWERED, right over the box: whose it is and its start on one line,
+            and ✕. The owner opened it, so it takes its room in the bar rather than covering the
+            chat; sending puts it away again. The box names it to a screen reader. */}
+        {reply ? (
+          <div class={`reply-strip${reply.who === 'ai' ? ' ai' : ''}`}>
+            <span class="reply-ico" aria-hidden="true"><Icon name="reply" size={24} /></span>
+            <p class="reply-what" id={replyId}><span class="sr">{t('chat.replyingTo')} </span><b class="quote-who">{reply.name}</b>
+              <span class="quote-text">{reply.quote}</span></p>
+            <button type="button" class="reply-x" aria-label={t('chat.replyCancel')} title={t('chat.replyCancel')}
+                    onMouseDown={(e) => e.preventDefault()} onClick={() => { setReply(null); composer.current?.focus({ preventScroll: true }); }}><Icon name="close" /></button>
           </div>
         ) : null}
         <div class="composer-row" ref={composerRow}>
@@ -1398,16 +1690,16 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
                   onClick={() => picker.current?.click()} title={t('sess.attach')} aria-label={t('sess.attach')}><Icon name="clip" size={24} /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.currentTarget.files, attachFrom.current || caretNow()); attachFrom.current = null; e.currentTarget.value = ''; }} />
           <div class={`composer-input${(prompt && !held) || st === 'limit' ? ' has-request' : ''}`}>
-          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={drag ? t('sess.drop') : hint}
+          <textarea ref={composer} rows={embedded ? 1 : 2} value={draft} placeholder={hint} aria-describedby={reply ? replyId : undefined}
                     onFocus={() => setComposerFocused(true)} onBlur={() => { noteSel(); setComposerFocused(false); }} onSelect={noteSel}
                     onInput={(e) => { setDraft(e.currentTarget.value); typing.current = !!e.currentTarget.value;
                       if (document.activeElement === composer.current) composerKey(); }}
                     onPaste={(e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
                     onKeyDown={(e) => {
                       composerKey();
-                      // Esc leaves the box. ⏎ sends with a keyboard and is a new line on a phone's
-                      // on-screen one, never mid-composition (keys.js sendsOnEnter).
-                      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.currentTarget.blur(); }
+                      // Esc lets a reply go, and then leaves the box. ⏎ sends with a keyboard and is
+                      // a new line on a phone's on-screen one, never mid-composition (keys.js sendsOnEnter).
+                      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); if (reply) setReply(null); else e.currentTarget.blur(); }
                       else if (held && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); showRequest(); }
                       else if (sendsOnEnter(e)) { e.preventDefault(); sendDraft(); }
                     }} />

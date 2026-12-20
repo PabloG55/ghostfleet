@@ -121,6 +121,11 @@ sid="$(env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" ${_prof:+CLAUDE
   tmux -L "$SOCK" ${CONF_F[@]+"${CONF_F[@]}"} new-session -d -P -F '#{session_id}' -s "$name" -c "$DIR" \
   -e "CLAUDE_CONFIG_DIR=$CFG_DIR" -e "CLAUDE_FLEET_DIR=$FDIR" ${PROF_E[@]+"${PROF_E[@]}"} -e "CLAUDE_FLEET_SOCK=$SOCK" \
   ${FRESH[@]+"${FRESH[@]}"} ${NOBYPASS_E[@]+"${NOBYPASS_E[@]}"} "exec agent-here \"$name\"")" || { echo "fleet-companion: failed to start session" >&2; exit 1; }
+# A ghost (--as) is marked, so the event hook knows it speaks in the Ghosts app and never raises
+# the terminal's desktop popup: a file beside the session's other markers rather than an env var,
+# because fleet-restart and a wake rebuild the pane from the record and drop a launcher's env.
+# fleet-stop sweeps it with the rest. The sign-in pane is a ghost's too: nobody reads a shell toast.
+[ -n "$AS" ] && : > "$FDIR/$SOCK.$name.ghost" 2>/dev/null
 [ -f "$FLEET_ENV" ] && command -v node >/dev/null 2>&1 \
   && node "$FLEET_ENV" heal "$SOCK" 2>/dev/null | sed 's/^/fleet-companion: /' >&2
 

@@ -689,7 +689,7 @@ export function plan(name, a = {}) {
       if (!['list', 'explain', 'answer'].includes(verb)) return { kind: 'fail', ...fail(`fleet_ledger: verb must be list, explain or answer, not '${verb}'`) };
       // fleet-ledger reads its session as the first bare word, so a name that is a flag or one
       // of its verbs would be read as that instead: refused rather than reinterpreted.
-      if (!/^[A-Za-z0-9][A-Za-z0-9._~-]{0,63}$/.test(String(a.session)) || ['list', 'all', 'clear', 'close', 'drop', 'add', 'explain', 'answer', 'drop-carried'].includes(String(a.session)))
+      if (!/^[A-Za-z0-9][A-Za-z0-9._~-]{0,63}$/.test(String(a.session)) || ['list', 'all', 'clear', 'close', 'drop', 'add', 'explain', 'answer', 'ask', 'drop-carried'].includes(String(a.session)))
         return { kind: 'fail', ...fail(`fleet_ledger: '${String(a.session).slice(0, 64)}' is not a session name`) };
       const args = [String(a.session), verb];
       if (verb !== 'list') {
@@ -699,7 +699,10 @@ export function plan(name, a = {}) {
       if (verb === 'answer') {
         if (!a.text && !a.option) return { kind: 'fail', ...fail('fleet_ledger: answer needs text or option') };
         if (a.option) args.push('--option', String(a.option));
-        args.push('--', String(a.text || ''));
+        // The ledger's half only, as this tool has always said: its callers send the answer
+        // themselves first (the phone sends the owner's words through fleet_send), and
+        // fleet-ledger answer, which now tells the session too, would tell it twice.
+        args.push('--no-send', '--', String(a.text || ''));
       }
       return run('fleet-ledger', args, t);
     }

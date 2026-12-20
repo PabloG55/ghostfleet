@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const labels = ['request is pending then saved without a plaintext trace', 'decline and timeout have distinct exits',
   'store is encrypted and private', 'run injects and masks both streams across chunks',
   'no command or API returns values', 'invalid names are refused', 'forget deletes by name',
-  'an answered request cannot overwrite a saved value', 'work profile and other fleet directories cannot use the secret',
+  'an answered request cannot overwrite a saved value', 'another fleet directory cannot use the secret, and ~/.claude keeps a store of its own: a request there is asked, not refused',
   'a secret ask bypasses the keyboard hold without a value in its push'];
 const results = new Map(labels.map(x => [x, false]));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-secrets-'));
@@ -76,7 +76,11 @@ try {
     const other = path.join(dir, 'other-fleet'), work = path.join(dir, '.claude/fleet');
     const attempt = target => spawnSync(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), 'run', 'ACME_API_KEY', '--', 'true'], { env: { ...env, CLAUDE_FLEET_DIR: target }, encoding: 'utf8' });
     const workRequest = spawnSync(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), 'request', 'ACME_API_KEY', 'Access acme-api', '--timeout', '0.1'], { env: { ...env, CLAUDE_FLEET_DIR: work }, encoding: 'utf8' });
-    results.set(labels[8], attempt(other).status === 2 && attempt(work).status === 2 && workRequest.status === 2 && !fs.existsSync(work));
+    // ~/.claude keeps keys by default (lib/secrets.mjs, KEYS, PER PROFILE): the value saved under
+    // ~/.claude-personal is not in its store, and a request there is left pending for the owner (5),
+    // where it was refused (2) while ~/.claude was refused by default.
+    results.set(labels[8], attempt(other).status === 2 && attempt(work).status === 2 && workRequest.status === 5 && /^pending ACME_API_KEY:/.test(workRequest.stdout)
+      && fs.existsSync(path.join(work, 'secret-requests')) && !/turned off/.test(workRequest.stderr));
     const d = ask('DECLINE_KEY'); const dr = await waitAsk('DECLINE_KEY');
     await api('POST', '/api/secrets/answer', { id: dr.id, decline: true });
     const declined = await d.done; const t = await ask('TIMEOUT_KEY', '2', '0.2').done;

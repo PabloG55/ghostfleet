@@ -150,7 +150,10 @@ if (phase === 'push') {
 
 if (phase === 'verbs') {
   await a.enroll(base, arg);
-  const fresh = (purpose) => a.fresh(base, purpose);
+  // EACH TOUCHED FOR ITS OWN ROUTE (bin/fleet-serve.mjs verbPurpose): the tool and what it acts on,
+  // as the phone names it (web/src/adapter.js act). One touched for anything else is a 400.
+  const fresh = (tool, args) => a.fresh(base, `${tool} ${args.session || args.name || args.path || ''}`.trim());
+  const dv = async (tool, args) => a.verb(base, tool, args, await fresh(tool, args));
 
   row('project.missing', await a.verb(base, 'fleet_list', {}));
   row('project.unknown', await a.verb(base, 'fleet_list', { project: 'nope' }));
@@ -172,9 +175,9 @@ if (phase === 'verbs') {
   // Destructive: a fresh assertion at the moment of action, enforced on the tool name.
   row('spawn.noAssertion', await a.verb(base, 'fleet_spawn', { project: 'demo', name: 'api-9' }));
   row('spawn.badAssertion', await a.verb(base, 'fleet_spawn', { project: 'demo', name: 'api-9' },
-      { ...(await fresh('spawn')), signature: Buffer.alloc(70).toString('base64url') }));
-  row('spawn.ok', await a.verb(base, 'fleet_spawn', { project: 'demo', name: 'api-9' }, await fresh('spawn')));
-  row('rename.ok', await a.verb(base, 'fleet_rename', { project: 'demo', session: 'w1', new_name: 'w2' }, await fresh('rename')));
+      { ...(await fresh('fleet_spawn', { name: 'api-9' })), signature: Buffer.alloc(70).toString('base64url') }));
+  row('spawn.ok', await dv('fleet_spawn', { project: 'demo', name: 'api-9' }));
+  row('rename.ok', await dv('fleet_rename', { project: 'demo', session: 'w1', new_name: 'w2' }));
   // Stricter than web/api.js's DESTRUCTIVE set, on purpose: these two arrive unsigned
   // from that client and are refused, naming why.
   row('wtRemove.noAssertion', await a.verb(base, 'fleet_worktree_remove', { project: 'demo', path: '/x/api-6' }));
@@ -182,17 +185,17 @@ if (phase === 'verbs') {
   // An assertion signed by ANOTHER enrolled client is not this session's confirmation.
   const other = new Authenticator({ rpId: new URL(base).hostname, origin: base });
   other._base = base;
-  row('spawn.othersAssertion', await a.verb(base, 'fleet_spawn', { project: 'demo', name: 'api-X' }, await other.signChallenge({ purpose: 'spawn' })));
+  row('spawn.othersAssertion', await a.verb(base, 'fleet_spawn', { project: 'demo', name: 'api-X' }, await other.signChallenge({ purpose: 'fleet_spawn api-X' })));
 
   // `f = remove anyway` — its own step, after a refusal it is answering, and one refusal
   // buys exactly one force.
-  row('force.beforeRefusal', await a.verb(base, 'fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }, await fresh('force')));
-  row('remove.declined', await a.verb(base, 'fleet_worktree_remove', { project: 'demo', path: '/x/api-6' }, await fresh('remove')));
-  row('force.ok', await a.verb(base, 'fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }, await fresh('force')));
-  row('force.twice', await a.verb(base, 'fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }, await fresh('force')));
+  row('force.beforeRefusal', await dv('fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }));
+  row('remove.declined', await dv('fleet_worktree_remove', { project: 'demo', path: '/x/api-6' }));
+  row('force.ok', await dv('fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }));
+  row('force.twice', await dv('fleet_worktree_remove', { project: 'demo', path: '/x/api-6', force: true }));
   // the same two-step on a session's own worktree
-  row('reclaim.declined', await a.verb(base, 'fleet_stop', { project: 'demo', session: 'w1', reclaim: true }, await fresh('stop')));
-  row('reclaimForce.ok', await a.verb(base, 'fleet_stop', { project: 'demo', session: 'w1', reclaim: true, force: true }, await fresh('force')));
+  row('reclaim.declined', await dv('fleet_stop', { project: 'demo', session: 'w1', reclaim: true }));
+  row('reclaimForce.ok', await dv('fleet_stop', { project: 'demo', session: 'w1', reclaim: true, force: true }));
 
   // THE LEAD IS NOT A WORKER. It only became nameable from here when it gained a card
   // (docs/mobile.md §4), and `reclaim` on it would aim fleet-clean at the repo's own main
@@ -200,12 +203,12 @@ if (phase === 'verbs') {
   // refusal itself and not a missing fingerprint — and they are LAST so the force chain
   // above keeps the sequence it is asserting on. run.sh checks the other half: the stubs
   // record every command that ran, and neither fleet-stop nor fleet-rename is among them.
-  row('lead.stop', await a.verb(base, 'fleet_stop', { project: 'demo', session: 'master' }, await fresh('stop')));
-  row('lead.reclaim', await a.verb(base, 'fleet_stop', { project: 'demo', session: 'master', reclaim: true }, await fresh('stop')));
-  row('lead.rename', await a.verb(base, 'fleet_rename', { project: 'demo', session: 'master', new_name: 'lead' }, await fresh('rename')));
+  row('lead.stop', await dv('fleet_stop', { project: 'demo', session: 'master' }));
+  row('lead.reclaim', await dv('fleet_stop', { project: 'demo', session: 'master', reclaim: true }));
+  row('lead.rename', await dv('fleet_rename', { project: 'demo', session: 'master', new_name: 'lead' }));
   // ...and the other direction on the guard itself: a session whose name merely CONTAINS
   // it is an ordinary worker. A prefix match here would refuse real sessions.
-  row('nearLead.stop', await a.verb(base, 'fleet_stop', { project: 'demo', session: 'master-card' }, await fresh('stop')));
+  row('nearLead.stop', await dv('fleet_stop', { project: 'demo', session: 'master-card' }));
 
   // PARK is a worker verb too — bin/fleet-governor already excludes master from what it
   // parks, because a fleet whose lead is off dispatches nothing. It needs no passkey, so
@@ -263,7 +266,7 @@ if (phase === 'jarvis') {
   // A YES WITHOUT A FINGERPRINT is the case the passkey is for: a phone in someone else's
   // hand with a live token must not be able to let Jarvis merge.
   row('confirm.yesNoPasskey', await a.api(base, 'POST', '/api/jarvis/confirm', { id: ids[0] || 'X', answer: 'yes' }));
-  const fresh = await a.fresh(base, 'jarvis-yes');
+  const fresh = await a.fresh(base, `jarvis yes ${ids[0] || 'X'}`);
   row('confirm.yes', await a.api(base, 'POST', '/api/jarvis/confirm', { id: ids[0] || 'X', answer: 'yes' },
                                   { headers: { 'x-fleet-assertion': JSON.stringify(fresh) } }));
   row('confirm.no', await a.api(base, 'POST', '/api/jarvis/confirm', { id: ids[1] || 'X', answer: 'no' }));
@@ -335,15 +338,15 @@ if (phase === 'automations') {
   const spawn = { name: 'nightly check', enabled: true, trigger: daily,
     steps: [{ action: 'spawn', project: 'demo', name: 'nightly', prompt: 'run the checks' }] };
   row('save.spawnNoKey', await save(spawn));
-  row('save.spawnForged', await save(spawn, await a.signChallenge({ purpose: 'automation nightly check', tamper: { signature: Buffer.alloc(64) } })));
-  const keyed = await save(spawn, await a.fresh(base, 'automation nightly check'));
+  row('save.spawnForged', await save(spawn, await a.signChallenge({ purpose: 'save automation', tamper: { signature: Buffer.alloc(64) } })));
+  const keyed = await save(spawn, await a.fresh(base, 'save automation'));
   row('save.spawnKey', keyed);
   row('save.spawnOff', await save({ ...spawn, name: 'nightly, later', enabled: false }));
   const runKeyed = (assertion = null) => a.api(base, 'POST', '/api/automations/run', { id: keyed.json?.automation?.id || 'NOPE' },
     assertion ? { headers: { 'x-fleet-assertion': JSON.stringify(assertion) } } : {});
   row('run.spawnNoKey', await runKeyed());
-  row('run.spawnForged', await runKeyed(await a.signChallenge({ purpose: 'run nightly check', tamper: { signature: Buffer.alloc(64) } })));
-  row('run.spawn', await runKeyed(await a.fresh(base, 'run nightly check')));
+  row('run.spawnForged', await runKeyed(await a.signChallenge({ purpose: 'run automation', tamper: { signature: Buffer.alloc(64) } })));
+  row('run.spawn', await runKeyed(await a.fresh(base, 'run automation')));
   row('draft', await a.api(base, 'POST', '/api/automations/draft', { messages: [{ role: 'user', text: 'every weekday at nine, say good morning' }] }));
   row('draft.empty', await a.api(base, 'POST', '/api/automations/draft', { messages: [] }));
   row('list.full', await a.api(base, 'GET', '/api/automations'));

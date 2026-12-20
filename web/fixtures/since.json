@@ -1,0 +1,78 @@
+{
+ "ok": true,
+ "card": {
+  "counts": {
+   "waiting": 3,
+   "blocked": 1,
+   "merged": 1,
+   "finished": 3
+  },
+  "waits": 3,
+  "lines": [
+   {
+    "kind": "waiting",
+    "project": "acme-web",
+    "session": "master",
+    "item": "12",
+    "text": "acme-web asks: Should the cache fix ship before the release, or wait for the next one?",
+    "href": "#/queue"
+   },
+   {
+    "kind": "waiting",
+    "pr": 31,
+    "repo": "acme/billing-svc",
+    "text": "PR #31 (acme/billing-svc) is held until you release it: wait for the invoice numbers to be checked",
+    "href": "https://github.com/acme/billing-svc/pull/31"
+   },
+   {
+    "kind": "waiting",
+    "project": "acme-api",
+    "session": "rate-limit",
+    "text": "acme-api/rate-limit needs your OK: Bash(npm publish --dry-run) — allow?",
+    "href": "#/p/acme-api/s/rate-limit"
+   },
+   {
+    "kind": "blocked",
+    "project": "acme-api",
+    "session": "docs-pass",
+    "text": "acme-api/docs-pass was stopped by the machine, not by anyone",
+    "href": "#/p/acme-api/s/docs-pass"
+   },
+   {
+    "kind": "merged",
+    "project": "acme-api",
+    "pr": 12,
+    "repo": "acme/acme-api",
+    "text": "PR #12 merged in acme-api (api-fix)",
+    "href": "https://github.com/acme/acme-api/pull/12"
+   },
+   {
+    "kind": "finished",
+    "project": "toolbox",
+    "session": "kpi-report",
+    "ts": 1999997800,
+    "text": "toolbox/kpi-report finished: report written to docs/kpi.md",
+    "href": "#/p/toolbox/s/kpi-report"
+   },
+   {
+    "kind": "finished",
+    "project": "acme-api",
+    "session": "cache-keys",
+    "ts": 1999995800,
+    "text": "acme-api/cache-keys finished: opened PR #14, CI green",
+    "href": "#/p/acme-api/s/cache-keys"
+   },
+   {
+    "kind": "finished",
+    "project": "acme-api",
+    "session": "api-fix",
+    "ts": 1999993400,
+    "text": "acme-api/api-fix finished: READY to merge — review passed (PR #12)",
+    "href": "#/p/acme-api/s/api-fix"
+   }
+  ],
+  "more": 0,
+  "head": "Since you left (2h ago): 3 wait on you · 1 blocked · 1 merged · 3 finished",
+  "away": 7200
+ }
+}

@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
 import { launch, serveDir } from '../../lib/browser.mjs';
 
 const US = '\x1f';
@@ -24,7 +25,7 @@ const done = (code = 0) => { console.log(rows.join('\n')); process.exit(code); }
 setTimeout(() => { is('a stalled browser is let go', 'yes', 'no: browser-stall itself ran past 120s'); done(1); }, 120000).unref();
 
 const CALL_MS = 2000;
-let b = null, r = null, srv = null, webdir = '';
+let b = null, r = null, srv = null, webdir = '', firstTmp = '';
 try {
   try { b = await launch({ width: 400, height: 300, callMs: CALL_MS }); }
   catch (e) {
@@ -80,6 +81,34 @@ try {
   let plain = '';
   try { await r.evaluate(() => { for (;;) {} }); plain = 'it answered'; } catch (e) { plain = String(e.message); }
   is('a launch that did not ask for a retry gets none', 'Runtime.evaluate: no answer from Chrome in 2s|0', plain + '|' + (r.retries || []).length);
+  await r.close(); r = null;
+
+  // ── a launch whose FIRST TAB never opens ───────────────────────────────────────────
+  // launch() starts Chrome and then opens a tab in it. A call of that opening left unanswered
+  // threw out of launch() with Chrome still running: the caller was handed no close(), and
+  // Chrome's child handle and socket kept the caller's process alive for good, its finally run
+  // and its rows printed. Asked of a child process of its own, because "it ends by itself" is the
+  // claim, and with a 0ms deadline, so the opening's first call cannot be answered in time. Its
+  // own TMPDIR makes its profile, and every process on it, findable by that path alone.
+  firstTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-stall-first-'));
+  const lib = new URL('../../lib/browser.mjs', import.meta.url).href;
+  const child = spawn(process.execPath, ['--input-type=module', '-e',
+    `const { launch } = await import(${JSON.stringify(lib)}); try { await launch({ width: 400, height: 300, callMs: 0 }); console.log('it launched'); } catch (e) { console.log(String(e.message)); }`],
+    { env: { ...process.env, TMPDIR: firstTmp + path.sep }, stdio: ['ignore', 'pipe', 'ignore'] });
+  let said = ''; child.stdout.on('data', (d) => { said += d; });
+  const exited = (ms) => new Promise((res) => {
+    if (child.exitCode !== null || child.signalCode !== null) { res(true); return; }
+    const t = setTimeout(() => res(false), ms); child.once('exit', () => { clearTimeout(t); res(true); });
+  });
+  const ended = await exited(20000);
+  // Counted BEFORE anything below ends the child, so a browser it left is still there to count.
+  const onProfile = () => execFileSync('ps', ['-A', '-ww', '-o', 'command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(path.join(firstTmp, 'gf-browser-'))).length;
+  const left = onProfile(), profiles = fs.readdirSync(firstTmp);
+  // A child that did not end is ended through launch()'s own signal handler, which takes its browser with it.
+  if (!ended) { child.kill('SIGTERM'); await exited(8000); }
+  is('a launch whose first tab never opens throws, naming the call', 'Target.createTarget: no answer from Chrome in 0s', said.split('\n')[0]);
+  is('...and its caller ends by itself, with no browser left on that profile and no profile left', 'yes|0|[]',
+     `${ended ? 'yes' : 'no: still running 20s later'}|${left}|${JSON.stringify(profiles)}`);
 } catch (e) {
   is('browser-stall ran', 'yes', `no: ${String((e && e.message) || e)}`);
 } finally {
@@ -87,5 +116,6 @@ try {
   if (r) { try { await r.close(); } catch {} }
   if (srv) srv.close();
   if (webdir) { try { fs.rmSync(webdir, { recursive: true, force: true }); } catch {} }
+  if (firstTmp) { try { fs.rmSync(firstTmp, { recursive: true, force: true }); } catch {} }
 }
 done(0);

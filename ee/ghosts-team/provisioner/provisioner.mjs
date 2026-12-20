@@ -13,6 +13,7 @@
 // caller that believes it can pass an image, a path or a flag should find out at once rather
 // than have it silently dropped. Every call, refused ones included, writes exactly one audit
 // line BEFORE the answer goes out, so a crash between the two leaves the line, not the answer.
+import { isMain } from '../../../lib/is-main.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -229,7 +230,7 @@ export async function listen(cfg, prov) {
   return server;
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/provisioner.mjs')) {
+if (isMain(import.meta.url)) {
   const i = process.argv.indexOf('--config');
   if (i < 0 || !process.argv[i + 1]) { console.error('usage: provisioner.mjs --config <file>'); process.exit(2); }
   try {

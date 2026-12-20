@@ -17,7 +17,12 @@ function layout({ withInstaller }) {
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.copyFileSync(path.join(repo, 'bin', 'npx-install.mjs'), path.join(dir, 'bin', 'npx-install.mjs'));
   fs.writeFileSync(path.join(dir, 'install.sh'), 'printf "install.sh got: [%s]\\n" "$*"\n');
-  if (withInstaller) fs.cpSync(path.join(repo, 'ee', 'install'), path.join(dir, 'ee', 'install'), { recursive: true });
+  if (withInstaller) {
+    fs.cpSync(path.join(repo, 'ee', 'install'), path.join(dir, 'ee', 'install'), { recursive: true });
+    // cli.mjs asks lib/is-main.mjs whether it is the script being run; the package always ships lib/.
+    fs.mkdirSync(path.join(dir, 'lib'));
+    fs.copyFileSync(path.join(repo, 'lib', 'is-main.mjs'), path.join(dir, 'lib', 'is-main.mjs'));
+  }
   return dir;
 }
 const run = (dir, args) => spawnSync(process.execPath, [path.join(dir, 'bin', 'npx-install.mjs'), ...args], { encoding: 'utf8' });

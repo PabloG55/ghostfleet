@@ -17,6 +17,14 @@
 //      list is redrawn as you type: redrawing the card would take the focus and the keyboard.
 //   4. CONSENT, in a sheet (a dialog at a desk): what the app may do, then Allow. The server
 //      issues the code and says where to send the browser; Cancel goes back with access_denied.
+//      ON THIS COMPUTER'S OWN ADDRESS, ONCE A PASSKEY IS SET UP, ALLOW TAKES ONE TOUCHED FOR IT
+//      (fleet-serve gateWindow, 'connect-app'): the code goes to whoever asked for it and becomes a
+//      bearer that works off this machine, and any program of the owner's reaches this address with
+//      no sign-in at all. The picker says so (`passkey`), and the sheet says it before the tap. The
+//      challenge is fetched when the sheet opens and the sensor is reached inside the tap, as the
+//      unlock does (passkey.js freshNow), with any key the server can verify here (anyKey, as step
+//      2). `enrol`: there is none it can verify here, so the sheet says how this computer makes
+//      one, and Allow stays off. A session's Allow sends no passkey: its sign-in was one.
 // Plain DOM, no framework: the page is the skin's card and rows (phone.css) and nothing else,
 // and every word in it is set as text, never as markup.
 import * as api from './api.js';
@@ -213,32 +221,53 @@ function picker() {
 // ── 4. consent ─────────────────────────────────────────────────────────────
 // byKey: opened with Enter from the field. The focus then rests on the sheet and not on Allow, so
 // a second Enter, or one held down, authorizes nothing.
+const PURPOSE = 'connect-app';
 function consent(s, byKey = false) {
   const scope = (st.data.hosts || []).find(x => x.key === s.host)?.consent || { mcp: [], read: [], skills: [] };
   const list = (a) => (a && a.length ? a.join(', ') : t('connect.page.nothing'));
-  let err = null, busy = false;
+  let err = null, busy = false, needs = st.data.passkey === PURPOSE;
+  const none = needs && !!st.data.enrol;
   const close = () => { removeEventListener('keydown', esc); scrim.remove(); if (byKey) field()?.focus(); };
   const esc = (e) => { if (e.key === 'Escape' && !busy) close(); };
+  // What the sheet says about the passkey, above the buttons: nothing, that Allow asks for it, or
+  // (none) how this computer makes one, with the command on its own line to copy.
+  const said = () => (none ? [h('p', null, t('connect.page.passkeyNone')), h('pre', { class: 'pair-cmd' }, h('code', null, st.data.enrol))]
+    : needs ? [h('p', null, pk.available() ? t('connect.page.passkeyAsk') : pk.unavailableReason())] : []);
+  const ready = () => { if (needs && !none && pk.available()) pk.prepareFresh().catch(() => {}); };
   const allow = btn(t('connect.page.allow'), 'primary', async () => {
-    if (busy) return;
-    busy = true; allow.disabled = true; back.disabled = true; err.textContent = '';
+    if (busy || none) return;
+    err.textContent = '';
+    let touched = null;
+    if (needs) {
+      // Synchronously inside the tap: a round trip first would spend the tap's activation.
+      touched = pk.freshNow(PURPOSE, { anyKey: true });
+    }
+    busy = true; allow.disabled = true; back.disabled = true;
     try {
+      const assertion = touched ? await touched : null;
       const j = await api.connectGrant({ client_id: params.get('client_id'), redirect_uri: params.get('redirect_uri'),
         response_type: params.get('response_type'), code_challenge: params.get('code_challenge'),
         code_challenge_method: params.get('code_challenge_method'), state: params.get('state'),
-        agent: { host: s.host, sock: s.sock, session: s.session } });
+        agent: { host: s.host, sock: s.sock, session: s.session } }, assertion);
       close();
       leave(j.redirect);
     } catch (e) {
       if (e instanceof api.AuthError) { close(); return signIn(); }
-      busy = false; allow.disabled = false; back.disabled = false; err.textContent = String(e.message || e);
+      busy = false; allow.disabled = false; back.disabled = false;
+      // A passkey set up after the picker was drawn: the next tap asks for it.
+      if (e && e.status === 428 && e.why === 'enrolled' && !needs) { needs = true; note.replaceChildren(...said()); ready(); err.textContent = t('connect.page.passkeyAgain'); return; }
+      const name = (e && e.name) || '';
+      err.textContent = name === 'NotAllowedError' || name === 'AbortError' ? t('connect.page.passkeyMissed')
+        : name === 'NotReady' ? t('connect.page.passkeyGetting') : String(e.message || e);
     }
-  });
+  }, none || (needs && !pk.available()) ? { disabled: true } : {});
   const back = btn(t('connect.page.back'), 'ghost', () => { if (!busy) close(); });
   err = h('p', { class: 'err', role: 'alert' });
+  const note = h('div', { class: 'connect-passkey' }, said());
+  ready();
   const title = t('connect.page.consentTitle', { name: appName(), session: s.session });
   const box = h('div', { class: 'modal sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
-    h('header', null, h('h2', null, title)),
+    h('header', null, h('h2', null, t('connect.page.consentTitle', { name: appName(), session: s.session.replace(/-/g, '‑') }))),
     h('div', { class: 'modal-body' },
       h('p', null, t('connect.page.consentBody', { name: appName(), session: s.session })),
       h('p', { class: 'muted small' }, where(s)),
@@ -246,12 +275,12 @@ function consent(s, byKey = false) {
         h('dt', null, t('connect.page.tools')), h('dd', null, list(scope.mcp)),
         h('dt', null, t('connect.page.reads')), h('dd', null, list(scope.read)),
         scope.skills?.length ? [h('dt', null, t('connect.page.skills')), h('dd', null, list(scope.skills))] : null),
-      err),
+      note, err),
     h('footer', null, back, allow));
   const scrim = h('div', { class: 'scrim sheet-scrim', onmousedown: (e) => { if (e.target === scrim && !busy) close(); } }, box);
   document.body.append(scrim);
   addEventListener('keydown', esc);
-  (byKey ? box : allow).focus();
+  (byKey || allow.disabled ? box : allow).focus();
 }
 
 function leave(to) {

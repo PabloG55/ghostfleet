@@ -163,7 +163,21 @@ proxy = http.createServer((req, res) => {
 }
 
 // One enrolment window at a time: a code is taken and used before the next is asked for.
-const code = (h, id) => (h.cli('enroll', id).out.match(/[A-Z0-9]{5}-[A-Z0-9]{5}/) || [''])[0];
+// What `fleet-serve enroll` said when it printed no code is kept, for the row that uses it.
+const noCode = {};
+const code = (h, id) => {
+  const r = h.cli('enroll', id);
+  const m = r.out.match(/[A-Z0-9]{5}-[A-Z0-9]{5}/);
+  if (!m) noCode[id] = `exit ${r.code}: ${r.out.replace(/\s+/g, ' ').trim().slice(0, 160)}`;
+  return m ? m[0] : '';
+};
+// AN ENROLMENT'S ANSWER, as a row reports it: the status alone when it worked, and what the daemon
+// said when it did not. A Linux run once reported all three enrolments as a bare 403 and nothing
+// else, and a 403 here has more causes than a run can tell apart from its status: the register's
+// own refusals (enrolRefusal: wrong, closed, used, expired, enrolled), an Origin or a Host this
+// listener does not answer to, and a code the terminal never printed.
+const enrolled = (r, id) => r.status === 200 ? 200
+  : `${r.status} ${r.json?.reason || ''} ${String(r.json?.text || r.text || '').replace(/\s+/g, ' ').slice(0, 160)}${noCode[id] ? ` · no code: ${noCode[id]}` : ''}`.replace(/ +/g, ' ').trim();
 if (!(await start(MAC)) || !(await start(VM))) {
   is('both daemons come up', 'up', `down: ${fs.readFileSync(MAC.log, 'utf8').slice(0, 300)} | ${fs.readFileSync(VM.log, 'utf8').slice(0, 300)}`);
   await finish(1);
@@ -174,8 +188,8 @@ is('startup: the two hosts pair', 0, VM.cli('pair', MAC.base, pcode, '--as', 'ma
 // ── the daemon half ──
 const pv = new Authenticator({ rpId: 'localhost', origin: VM.base });
 const po = new Authenticator({ rpId: 'localhost', origin: VM.base });
-is('startup: a phone enrols', 200, (await pv.enroll(VM.base, code(VM, 'phone'))).status);
-is('...and another device', 200, (await po.enroll(VM.base, code(VM, 'other'))).status);
+is('startup: a phone enrols', 200, enrolled(await pv.enroll(VM.base, code(VM, 'phone')), 'phone'));
+is('...and another device', 200, enrolled(await po.enroll(VM.base, code(VM, 'other')), 'other'));
 
 fs.rmSync(VM.runs, { force: true });
 for (let i = 0; i < 3; i++) await pv.api(VM.base, 'GET', '/api/projects?rollup=0');
@@ -203,7 +217,7 @@ is('...a revoke drops the key with the passkey', 'revoked, no key', other ? `${o
 // ── the browser half ──
 const cBrowser = code(VM, 'browser');
 const pb = new Authenticator({ rpId: 'localhost', origin: PXBASE });
-is('startup: the browser\'s passkey enrols', 200, (await pb.enroll(PXBASE, cBrowser)).status);
+is('startup: the browser\'s passkey enrols', 200, enrolled(await pb.enroll(PXBASE, cBrowser), 'browser'));
 try {
   browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
 } catch (e) {

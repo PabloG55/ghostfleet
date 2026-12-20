@@ -7,6 +7,7 @@
 // slots: the phone has no people, so its slots draw nothing.
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { SecretSettings } from './secrets.jsx';
+import { SmsSettings } from './ghost-logins.jsx';
 import { PhonePair } from './phonepair.jsx';
 import { ConnectSettings } from './connect.jsx';
 import { useKept, BackLink } from './back.jsx';
@@ -309,7 +310,7 @@ function SettingsIndex({ body }) {
   );
 }
 
-export function Settings() {
+export function Settings({ rest = [] }) {
   const fleet = useFleet();
   const s = fleet.settings || {};
   const people = useSlot('settingsPeople');
@@ -337,6 +338,9 @@ export function Settings() {
           {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
           {people()}
           {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+          {/* Codes by text, set up once for every ghost's sign-ins (ghost-logins.jsx SmsSettings):
+              a setting of this machine's, so in Simple mode too, wherever it has ghosts. */}
+          {typeof fleet.ghostVerb === 'function' ? <SmsSettings rest={rest} /> : null}
           {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
           {/* Workers are a Ghostfleet thing: someone who chose only their ghosts has none to be told about. */}
           {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push}

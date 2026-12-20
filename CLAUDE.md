@@ -166,6 +166,17 @@ prefer proof over assertion:
   separators behave identically and an assertion about this would otherwise pass either
   way. Do NOT "just un-escape it": `VIS_NOSLASH` means a backslash is not doubled, so a
   literal `\037` in the data is indistinguishable from an escaped `0x1f`.
+  **CI keeps both sides of that line under test, and a runner label does not say which
+  tmux it runs.** `ubuntu-24.04` is stock apt tmux 3.4, which escapes. `ubuntu-latest`
+  moved to Ubuntu 26.04 in December 2026, and its apt tmux is 3.6, which does not.
+  `macos-latest` is Homebrew's 3.7b. From that move until the 24.04 leg was added, no leg
+  ran a tmux that escapes, so a regression to the ≤ 3.5 behaviour would have passed every
+  row on every leg except the `tmux-vis35` group's. 24.04 is an LTS supported until 2029
+  and is what a server is likely to run; 26.04 is what a fresh install gets. That is why
+  both legs exist. A red 24.04 leg next to a green `ubuntu-latest` is most likely this
+  entry, or another tool that leg keeps old (jq 1.7, nvim 0.9). Either way the fix belongs
+  in the code. Do not install a newer tmux on that leg. Read the leg's Versions step before
+  anything else.
 - **…and all of that is what tmux prints to a UTF-8 client. Every read passes `-u`.** A
   client that is not inside tmux and finds no UTF-8 in `LC_ALL`, `LC_CTYPE` or `LANG` gets
   `utf8_sanitize()` on top: a tab, and every byte of a non-ASCII character, comes back as

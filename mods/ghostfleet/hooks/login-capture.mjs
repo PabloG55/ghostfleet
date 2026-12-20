@@ -38,7 +38,10 @@ export function captureLogin(input, env = process.env) {
   return login;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Both sides realpath'd: node resolves the main module through symlinks and argv[1] does not
+// (lib/slot-claim.mjs has what that cost).
+const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && isMain()) {
   let raw = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', d => { raw += d; if (raw.length > 1024 * 1024) process.exit(0); });

@@ -164,6 +164,14 @@
 .ghost-mac .ghost-mac-n svg { width: 14px; height: 14px; }
 .ghost-mac .ghost-mac-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--white); }
 .ghost-mac .ghost-mac-text .small { font-size: 12.5px; line-height: 1.35; }
+/* What the step is for, and under it the help for a switch that is on and still reads Off, share one
+   cell: the cell is as tall as the taller of the two from the start, so the help landing moves
+   nothing, and it is a line of its own words in the row it belongs to. */
+.ghost-mac .ghost-mac-sub { display: grid; }
+.ghost-mac .ghost-mac-sub > span { grid-area: 1 / 1; }
+.ghost-mac .ghost-mac-sub > span[aria-hidden] { visibility: hidden; }
+.ghost-mac .ghost-mac-sub:has(.ghost-mac-stuck[data-stuck]) > .muted { visibility: hidden; }
+.ghost-mac .ghost-mac-stuck { color: var(--white); }
 .ghost-mac .ghost-mac-state { flex: none; display: grid; justify-items: end; align-items: center; }
 .ghost-mac .ghost-mac-state > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .ghost-mac .ghost-mac-state > span[aria-hidden] { visibility: hidden; }
@@ -330,12 +338,18 @@
   border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); }
 .ghost-chat .ghost-hold li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ghost-chat .ghost-hold-what { color: var(--white); overflow-wrap: anywhere; }
-.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+/* A site name moves to the next line whole, and breaks only after a dot when it is longer than a line
+   (ghost-logins.jsx Site says why). The card's lines and the sign-in sheet's both draw it. */
+.ghost-site { display: inline-block; }
+/* text-wrap: pretty, so a hint's last line is never one word alone ("aquí." under a Spanish hint at 360). */
+.ghost-chat .ghost-hold-why { font-size: 12.5px; line-height: 1.35; color: var(--dim); text-wrap: pretty; }
 /* Equal thirds where each label fits one, and never narrower than its label on one line: a third
    of a 393 phone was 94px, "Allow once" with a button's padding 99, and it broke in two beside two
    answers that did not. At 320 no padding lets three equal thirds hold it, so there the longer
    label takes what it needs and the other two share the rest; the three keep one height. */
 .ghost-chat .ghost-hold-answers { display: grid; grid-template-columns: repeat(3, minmax(max-content, 1fr)); }
+/* A hold that could reach the browsers' sign-ins has no Always (ghosts.jsx HoldCard): its two answers share the row in halves. */
+.ghost-chat .ghost-hold-answers.two { grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
 .ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; padding-inline: 8px; justify-content: center; text-align: center; white-space: nowrap; }
 .ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
 .ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }
@@ -391,3 +405,110 @@
 .ghosts .ghost-roster-head.is-gated .ghost-roster-acts { display: contents; }
 .ghosts .ghost-roster-head.is-gated .btn.is-blocked { margin-left: auto; }
 .ghosts-only .side-foot > .nav { flex: 1 1 auto; min-height: 44px; }
+
+/* ── Use a browser and its sign-ins (ghost-logins.jsx) ──
+ * The switch joins Use the screen's group under Use this computer: the screen's separator turns to a
+ * hairline when the browser follows it, and the sign-ins row, last of the group, takes the line that
+ * sets the group apart from the four. Shut (no browser on this machine), its switch is dimmed as the
+ * screen's is and a tap says what to install. */
+.ghost-form .ghost-screen:has(+ .ghost-browser) { border-bottom-color: var(--hair); }
+.ghost-form .ghost-browser.is-shut .switch { opacity: .45; }
+/* Its window row (on) and the line saying what off means share one cell and only one is seen, so the
+   cell is the taller's height at every width and the switch moves no row under it. */
+.ghost-form .ghost-browser-cell { display: grid; border-bottom: 1px solid var(--hair); }
+.ghost-form .ghost-browser-cell > * { grid-area: 1 / 1; min-width: 0; }
+.ghost-form .ghost-browser-cell > [aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-browser-win { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; }
+.ghost-form .ghost-browser-off { align-self: center; margin: 0; padding: 8px 0; font-size: 12.5px; line-height: 1.35; }
+.ghost-form .btn.ghost-win { flex: none; min-height: 36px; }
+.ghost-form .ghost-signins-open { width: 100%; margin: 0; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: inherit; text-align: start; font: inherit; }
+.ghost-form :is(.ghost-signins-open, .ghost-signin-row) > svg { flex: none; color: var(--dim); }
+.ghost-elsewhere .ghost-browser-said { margin: 0; overflow-wrap: anywhere; }
+
+/* Sign-ins: the Edit form's shell and its rows. A row is its name over the site and who it signs in
+   as, with how its code comes as a small tag at its end; the whole row is the target. */
+.ghost-form :is(.ghost-signins-lead, .ghost-sms-lead, .ghost-field-hint, .ghost-code-none, .ghost-signin-userref) { margin: 0; }
+.ghost-form .ghost-field-hint { font-size: 12.5px; line-height: 1.35; }
+.ghost-form .ghost-signin-list { border-top: 1px solid var(--hair); }
+.ghost-form .ghost-signin-list li { padding: 0; }
+.ghost-form .ghost-signin-row { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0;
+  background: transparent; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ghost-form .ghost-signin-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ghost-form .ghost-signin-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-form .ghost-signin-text .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-form .ghost-signin-label { color: var(--white); }
+.ghost-form .ghost-signin-warn { color: var(--yellow); }
+.ghost-form .tag.ghost-code-tag { flex: none; margin-left: 0; font-family: inherit; font-size: 12px; padding: 1px 6px; }
+.ghost-form .ghost-signins-empty { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+.ghost-form .ghost-signins-empty p { margin: 0; max-width: 60ch; }
+.ghost-form .ghost-signins-none { color: var(--white); }
+.ghost-form .ghost-signins-failed { display: flex; align-items: center; gap: 12px; }
+.ghost-form .ghost-signins-failed p { margin: 0; }
+
+/* One sign-in's sheet: fields as the rest of Edit's, each its name over its box. A secret is where
+   it is kept (a segment) over the one box for that place; the boxes for each place share one cell
+   and only one is seen, as does the line under them (its hint, what is wrong, or that a password
+   manager is not set up, with the button that sets it up), so a choice or a mistake moves nothing. */
+.ghost-form fieldset.field { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ghost-form fieldset.field > legend { padding: 0; margin-bottom: .3em; }
+.ghost-form :is(.ghost-signin-field > label, fieldset.field > legend) > span { font-size: 12.5px; color: var(--dim); font-weight: 500; }
+.ghost-form .ghost-signin-field input, .ghost-form .ghost-secret input { width: 100%; min-width: 0; min-height: var(--form-target); border-color: var(--form-edge); padding: 8px 12px; }
+.ghost-form :is(.ghost-ref, .ghost-mono) { font-family: var(--mono); font-size: 13px; }
+.ghost-form :is(.ghost-kept, .ghost-code-pick) { width: 100%; }
+.ghost-form :is(.ghost-kept, .ghost-code-pick) button { min-height: 36px; padding: 4px 6px; }
+.ghost-form .ghost-kept { margin-bottom: 8px; }
+.ghost-form :is(.ghost-secret-where, .ghost-secret-cell, .ghost-field-line) { display: grid; }
+.ghost-form :is(.ghost-secret-where, .ghost-secret-cell, .ghost-field-line) > * { grid-area: 1 / 1; min-width: 0; }
+.ghost-form :is(.ghost-secret-where, .ghost-secret-cell, .ghost-field-line) > [aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-secret-cell > div { display: flex; align-items: center; gap: 8px; }
+.ghost-form .ghost-secret-type .btn { flex: none; min-height: var(--form-target); }
+.ghost-form .ghost-secret-saved { min-height: var(--form-target); }
+.ghost-form .ghost-secret-saved .small { min-width: 0; }
+.ghost-form .ghost-secret-done { display: inline-flex; align-items: center; gap: 6px; color: var(--white); }
+.ghost-form :is(.ghost-secret-done, .ghost-signin-ok, .ghost-sms-fda) svg { flex: none; width: 14px; height: 14px; color: var(--green); }
+.ghost-form .ghost-field-line { margin-top: 2px; font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+.ghost-form .ghost-secret .ghost-field-line { min-height: 32px; margin-top: 4px; }
+.ghost-form .ghost-secret .ghost-field-line > * { align-self: center; }
+.ghost-form .ghost-field-setup { display: flex; align-items: center; gap: 8px; color: var(--yellow); }
+.ghost-form .ghost-field-setup > span { flex: 1 1 auto; min-width: 0; }
+.ghost-form .ghost-field-setup .btn { flex: none; }
+.ghost-form .ghost-imap-row { display: grid; grid-template-columns: minmax(0, 1fr) 6.5em; gap: var(--form-gap); }
+.ghost-form .ghost-advanced-open { display: flex; align-items: center; gap: 12px; }
+/* The one line under a texted code's sender (ghost-logins.jsx SmsLine): the way to Settings → SMS
+   codes, or the words that they are set up. One cell, a finger's height whichever shows, and the
+   same height while neither does, so the answer to the read moves nothing under it. */
+/* flex: none, because the body is a column that shrinks its items to fit, and an explicit min-height
+   lets it squeeze the line to that height with a wrapped wording spilling out under it. */
+.ghost-form .ghost-sms-line { flex: none; display: grid; align-items: center; min-height: var(--form-target); margin-top: -6px; font-size: 13px; line-height: 1.35; }
+.ghost-form .ghost-sms-line > * { grid-area: 1 / 1; min-width: 0; }
+.ghost-form .ghost-sms-line > [aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-sms-line > .link { justify-self: start; min-height: var(--form-target); font: inherit; text-align: left; }
+/* The login page a sign-in learned: one line under its site, its Forget beside it. */
+.ghost-form .ghost-signin-login { display: flex; align-items: center; gap: 12px; margin-top: -4px; }
+.ghost-form .ghost-signin-login > span { min-width: 0; overflow-wrap: anywhere; }
+.ghost-form .ghost-signin-login .btn { flex: none; }
+.ghost-form .btn.ghost-more { gap: 6px; padding-left: 0; padding-right: 0; background: transparent; border-color: transparent; color: var(--cyan); }
+.ghost-form .ghost-signin-edit .btn.ghost-rm { align-self: flex-start; margin-top: 6px; }
+.ghost-form > footer .ghost-signin-why { min-width: 0; margin: 0; font-size: 13px; line-height: 1.3; color: var(--dim); }
+.ghost-form > footer .ghost-signin-why.err { color: var(--red); }
+.ghost-form .ghost-signin-ok { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Codes by text: the iPhone first (its key, made here and shown once), then the keys made, then on a
+   Mac its own Messages. A part's heading is the form's quiet heading, and the parts are spaced, not
+   boxed. */
+.ghost-form .ghost-sms-part { display: flex; flex-direction: column; gap: 8px; }
+.ghost-form .ghost-sms-part + .ghost-sms-part { padding-top: 12px; border-top: 1px solid var(--hair); }
+.ghost-form .btn.ghost-sms-make { align-self: flex-start; }
+.ghost-form .ghost-sms-keys { border-top: 1px solid var(--hair); }
+.ghost-form .ghost-sms-fda { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--dim); line-height: 1.4; }
+.ghost-form .ghost-sms-fda svg { margin-top: 2px; color: var(--yellow); }
+.ghost-form .ghost-sms-fda.is-ok svg { color: var(--green); }
+/* The key, once: the warning first, then the address and the key, each with Copy, then the steps. */
+.ghost-form .ghost-sms-once { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--white); line-height: 1.45; }
+.ghost-form .ghost-sms-once svg { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--yellow); }
+.ghost-form .ghost-sms-value { display: flex; flex-direction: column; gap: 4px; }
+.ghost-form .ghost-sms-value-row { display: flex; align-items: center; gap: 8px; }
+.ghost-form .ghost-sms-value-row .btn { flex: none; min-height: 36px; }
+.ghost-form .ghost-sms-code { flex: 1 1 auto; min-width: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.ghost-form .ghost-sms-then { margin: 4px 0 0; color: var(--white); }
+.ghost-form .ghost-sms-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 1.4em; line-height: 1.45; }

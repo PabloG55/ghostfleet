@@ -18,6 +18,11 @@
 // could lie: a menu that is NOT the consent, with the same two labels, keeps Claude's words; and a
 // consent whose options come in the other order translates each label where it is, so «Sí, acepto»
 // is on the option Claude calls "Yes, I accept" and sends that option's number, 1.
+// And the answer itself: both answers can be pressed when the card opens (on a fresh machine they
+// stayed busy behind a start that was waiting for them: bin/fleet-serve.mjs answerLane), and an
+// answer that was refused comes back as a line in the page's language, with the card still open
+// and both answers offered again: a menu that did not move to it (the daemon's `unmoved`), or any
+// other refusal. The fixture refuses one when gf.fixture.answerRefusal says how (web/api.js).
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<variant>-<width>-<lang>.png), if anywhere.
 import './isolated.mjs';
@@ -76,10 +81,11 @@ try {
     const until = async (fn, ...a) => { for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); } return null; };
     // A clean page each time: save() restores the last screen, and the language is read once, at
     // load. Resolves once the chat's dialog is open and still.
-    const open = async (W, lang, route, stub = '') => {
+    const open = async (W, lang, route, stub = '', refusal = '') => {
       await b.call('Page.navigate', { url: srv.base + '/' });
       await until(() => document.readyState === 'complete');
-      await b.evaluate((l, s) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('gfw.lang', l); if (s) localStorage.setItem('bcc.stub', s); return true; }, lang, stub);
+      await b.evaluate((l, s, n) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('gfw.lang', l); if (s) localStorage.setItem('bcc.stub', s);
+        if (n) localStorage.setItem('gf.fixture.answerRefusal', n); return true; }, lang, stub, refusal);
       await b.call('Page.navigate', { url: srv.base + '/' });
       const lock = esc(W['lock.bypass']);
       await until((r) => [...document.querySelectorAll('.auth-card button')].some(e => new RegExp(r, 'i').test(e.textContent)), lock);
@@ -115,7 +121,7 @@ try {
             const s = getComputedStyle(o), q = o.getBoundingClientRect();
             return { look: [o.className, s.backgroundColor, s.color, s.borderTopWidth, s.borderTopStyle, s.borderTopColor, s.fontWeight, s.fontSize,
                             s.boxShadow, s.outlineStyle, Math.round(q.width), Math.round(q.height)].join(' '),
-                     lit: document.activeElement === o || o.matches(':focus-visible') || o.getAttribute('aria-selected') === 'true',
+                     lit: document.activeElement === o || o.matches(':focus-visible') || o.getAttribute('aria-selected') === 'true', on: !o.disabled,
                      seen: q.top >= 0 && q.bottom <= innerHeight && q.left >= 0 && q.right <= innerWidth, label: o.textContent.trim() };
           });
           return { sheet: Math.abs(r.bottom - innerHeight) < 2 && Math.abs(r.width - innerWidth) < 2,
@@ -128,6 +134,7 @@ try {
         is(`${n}: ...with the link to read more`, [W['sess.bypass.more'], DOCS], m.link);
         is(`${n}: ...over both answers, in the page's language and on screen`, [W['sess.bypass.no'], W['sess.bypass.yes'], true],
            [...m.opts.map(o => o.label.replace(/^\d+\s*/, '')), m.opts.every(o => o.seen)]);
+        is(`${n}: ...both of which can be pressed`, [true, true], m.opts.map(o => o.on));
         is(`${n}: ...which carry the same weight, and neither is lit`, 'the same',
            m.opts.length === 2 && m.opts[0].look === m.opts[1].look && !m.opts.some(o => o.lit) ? 'the same' : m.opts.map(o => `${o.look}${o.lit ? ' (lit)' : ''}`).join(' | '));
         if (shots) {
@@ -148,6 +155,33 @@ try {
     if (swapped) {
       is(`${ne}: ...each label translated where it is`, [es['sess.bypass.yes'], es['sess.bypass.no']], await labels());
       is(`${ne}: ...and ${es['sess.bypass.yes']} sends that option's number, 1`, ['1', true, 'consent-swapped'], await tap(es['sess.bypass.yes']));
+    }
+    // A REFUSED ANSWER, in Spanish, where English would show: the line is the page's, never
+    // fleet-answer's sentence; the card stays open on the same consent; both answers come back.
+    for (const [refusal, key] of [['unmoved', 'sess.answerUnmoved'], ['refused', 'sess.answerRefused']]) {
+      const rn = `${ne}, an answer the fixture refuses (${refusal})`;
+      const up = await open(es, 'es', VARIANTS[1].route, '', refusal);
+      is(`${rn}: the consent opens`, true, up);
+      if (!up) continue;
+      // Where everything in the card stands, before and after: the line has its room already.
+      const place = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog], [role=dialog] .ask-q, [role=dialog] .ask a, [role=dialog] .ask .opt')]
+        .map(e => Math.round(e.getBoundingClientRect().top)).join(' '));
+      const before = await place();
+      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.textContent.trim().replace(/^\d+\s*/, '') === l)?.click(); return true; }, es['sess.bypass.yes']);
+      // The first line that appears, and where: in the card, or in a toast (which goes by itself).
+      const line = await until(() => { const c = document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim();
+        const toast = [...document.querySelectorAll('.toast')].map(x => x.textContent.trim()).filter(Boolean).join(' | ');
+        return c ? `in the card: ${c}` : toast ? `in a toast: ${toast}` : null; });
+      const after = await until(() => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')]; return o.length === 2 && o.every(x => !x.disabled) ? o.length : 0; });
+      is(`${rn}: says it in the card, in the page's words`, `in the card: ${es[key]}`, line || 'no line');
+      is(`${rn}: ...with none of fleet-answer's words`, false, /fleet-answer|Enter was NOT|is not selected|no pane/i.test(line || ''));
+      is(`${rn}: ...and the card is still open, both answers offered again`, 2, after || 0);
+      is(`${rn}: ...and nothing in it moved`, before, await place());
+      if (shots) {
+        await sleep(300);
+        const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
+      }
     }
     is(`${w}: no page error`, '', errors.join(' | '));
     await b.close(); b = null;

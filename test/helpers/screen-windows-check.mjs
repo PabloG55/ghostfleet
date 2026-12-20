@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -66,6 +66,16 @@ const R = {
   bgEsc: 'in the background the person\'s Esc is theirs: nothing stops',
   minimized: 'a minimized app is opened again behind the others, not brought to the front',
   typing: 'while the person types the helper types nothing and says how long to wait; 1.5 s after their last key it types',
+  twinsAre: 'windows that share a title are open, and are what they are meant to be as Windows itself has them: a shown, a cloaked and a never-shown "Stand-in messages"; two frames of a Store app\'s class, the first hosting its content as a child, that content also at the top level under its title, and the second frame\'s content at the top level, cloaked',
+  twinOne: 'a cloaked and a hidden twin of a window are not windows a person could use: the windows tool lists "Stand-in messages" once, by the shown one\'s handle, and its title finds that one',
+  exact: 'a whole title beats a part of one: beside "Stand-in messages - archive", "Stand-in messages" finds the window called that, and "messages - archive" the other',
+  twinHandle: 'the cloaked and the hidden twin\'s handles are refused as no window\'s, by the helper and by the ghost\'s tool, and nothing is read in them',
+  frameOne: 'a Store app\'s frame and the content it hosts are one window, even with that content also at the top level under its title: the frame, listed once and found by its title, carrying the content\'s program',
+  framePaused: 'a frame whose content sits at the top level, cloaked, under its title (a suspended Store app) is one window too, carrying the content\'s program',
+  framePress: 'a press inside a Store app\'s content is shown to the guard as that one window: the frame\'s handle and title, the content\'s program',
+  ambiguous: 'two real windows with one title, asked for by that title: nothing is chosen and nothing pressed; the ghost is told each one by its handle, with its program, size, place, whether it is minimized and which is in front',
+  byHandle: 'a handle picks one: Guardar in the second "Stand-in notes", by its handle, is pressed in the background in that window only, the answer names the handle, and the window in front and the cursor stay',
+  handleHeld: 'Emitir in a window chosen by its handle is held as one that issues exactly as by its title: the guard is shown the same window and the same press, one fingerprint, and nothing is pressed or written',
   done: 'done: the screen is the person\'s again, and the banner is gone',
   exit: 'closing its stdin ends the helper, and its hooks with it',
 };
@@ -102,7 +112,9 @@ const fit = (w, h, max = 1568) => { const s = Math.min(1, max / Math.max(w, h));
 const text = (r) => (r?.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
 const near = (a, b) => !!a && !!b && Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1;
 
-let app = null, cover = null, real = null, exitCode = null;
+let app = null, cover = null, twins = null, content = null, real = null, exitCode = null;
+// What was measured on the way, beside the rows: said in the summary, never a failure by itself.
+const measured = [];
 const hardStop = setTimeout(() => { report('it did not finish in 10 minutes'); }, 10 * 60000);
 const standin = (extra) => spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
   path.join(ROOT, 'test/helpers/screen-standin.ps1'), '-Out', OUT, ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -324,6 +336,93 @@ async function main() {
   const ty2 = await helper.request('type', { text: '7', expect: monto.target?.runtimeId, handle: w.handle, quietMs: S.QUIET_MS });
   is(R.typing, [false, 'typing', 0, true, true, 1], [ty1.ok, ty1.error, ty1.sent, ty1.waitMs > 0 && ty1.waitMs <= 1500, ty2.ok, ty2.typed], JSON.stringify({ ty1, ty2 }));
 
+  // ── windows that share a title ──
+  // A Store app's frame and the content it hosts read as two windows with one title, and so do a
+  // window and its cloaked or never-shown twin; two real windows with one title are two windows. The
+  // stand-in makes each, and the first row asks Windows itself which is which before any row trusts it.
+  twins = standin(['-Twins']);
+  const json = (n) => { try { return JSON.parse(file(n)); } catch { return null; } };
+  const tw = await until(() => json('twins.json'), 60000);
+  if (!tw) return 'the windows that share a title did not open';
+  content = standin(['-Content', '-Frame', String(tw.frame)]);
+  const ct = await until(() => json('content.json'), 60000);
+  if (!ct) return 'the Store app\'s content did not open';
+  await wait(800);
+  const every = await helper.request('windows', { all: true });
+  const raw1 = (h) => (every.windows || []).find(x => x.handle === h) || {};
+  const kind = (h, ...keys) => { const x = raw1(h); return keys.map(k => x[k]); };
+  // Each by its own window text too: a stand-in window whose title came out wrong is a premise that
+  // failed, not a lookup that did.
+  const SA = 'Stand-in store app', SP = 'Stand-in paused app';
+  is(R.twinsAre, [[true, false], [true, true], [false], ['ApplicationFrameWindow', SA, true, false, ct.child, ct.pid], ['Windows.UI.Core.CoreWindow', SA, true, false, ct.pid],
+                  ['ApplicationFrameWindow', SP, true, false, 0], ['Windows.UI.Core.CoreWindow', SP, true, true, ct.pid]],
+     [kind(tw.messages, 'visible', 'cloaked'), kind(tw.cloaked, 'visible', 'cloaked'), kind(tw.hidden, 'visible'), kind(tw.frame, 'className', 'text', 'visible', 'cloaked', 'child', 'childPid'),
+      kind(ct.top, 'className', 'text', 'visible', 'cloaked', 'pid'), kind(tw.paused, 'className', 'text', 'visible', 'cloaked', 'child'), kind(ct.sleeping, 'className', 'text', 'visible', 'cloaked', 'pid')],
+     JSON.stringify({ tw, ct, error: every.error, text: every.text }));
+
+  const listed = text(await call('windows', {}));
+  fs.writeFileSync(path.join(SHOTS, 'windows.txt'), `${listed}\n`);
+  const linesOf = (t) => listed.split('\n').filter(l => l.includes(`"${t}"`));
+  const fm = await helper.request('focus', { window: 'Stand-in messages' });
+  is(R.twinOne, [1, true, true, tw.messages], [linesOf('Stand-in messages').length, !!linesOf('Stand-in messages')[0]?.includes(`handle ${tw.messages}:`), fm.ok, fm.window?.handle],
+     `${listed} / ${fm.text || ''}`);
+  const fa = await helper.request('focus', { window: 'messages - archive' });
+  is(R.exact, [tw.messages, tw.archive], [fm.window?.handle, fa.window?.handle], `${fm.text || ''} / ${fa.text || ''}`);
+  const n8 = ops.length;
+  const hc = await helper.request('look', { handle: tw.cloaked });
+  const hh = await helper.request('tree', { handle: tw.hidden });
+  const tc = await call('tree', { handle: tw.cloaked });
+  is(R.twinHandle, [false, 'gone', false, 'gone', true, true, []],
+     [hc.ok, hc.error, hh.ok, hh.error, !!tc.isError, /no window open now has the handle/.test(text(tc)), opsSince(n8 + 2, 'tree', 'look')], text(tc));
+
+  const ws1 = (await helper.request('windows')).windows || [];
+  const named = (t) => ws1.filter(x => x.title === t);
+  const fs1 = await helper.request('focus', { window: 'Stand-in store app' });
+  is(R.frameOne, [[tw.frame], ct.pid, tw.frame, ct.pid],
+     [named('Stand-in store app').map(x => x.handle), named('Stand-in store app')[0]?.pid, fs1.window?.handle, fs1.window?.pid], `${fs1.text || ''} / ${JSON.stringify(named('Stand-in store app'))}`);
+  const fp1 = await helper.request('focus', { window: 'Stand-in paused app' });
+  is(R.framePaused, [[tw.paused], ct.pid, tw.paused, ct.pid],
+     [named('Stand-in paused app').map(x => x.handle), named('Stand-in paused app')[0]?.pid, fp1.window?.handle, fp1.window?.pid], `${fp1.text || ''} / ${JSON.stringify(named('Stand-in paused app'))}`);
+  const ab = await helper.request('resolve', { name: 'Abrir', window: 'Stand-in store app' });
+  is(R.framePress, [true, 'Button', tw.frame, 'Stand-in store app', ct.pid], [ab.ok, ab.target?.type, ab.window?.handle, ab.window?.title, ab.window?.pid], ab.text);
+
+  // Two real windows with one title: the ghost chooses, never the helper.
+  const n9 = ops.length;
+  const am = await call('click', { name: 'Guardar', window: 'Stand-in notes' });
+  const amRaw = await helper.request('focus', { window: 'Stand-in notes' });
+  const each = (amRaw.windows || []).filter(x => x && typeof x === 'object');
+  const placed = (x) => Array.isArray(x.rect) && x.rect[2] > 0 && x.rect[3] > 0 && x.rect[0] > -1000 && x.rect[1] > -1000;
+  is(R.ambiguous, [true, 'ambiguous', [...tw.notes].sort((a, b) => a - b), true, [false, false, true], true, true, [], [null, null, null]],
+     [!!am.isError, amRaw.error, each.map(x => x.handle).sort((a, b) => a - b), each.every(x => x.process === 'powershell' && placed(x) && typeof x.front === 'boolean'),
+      tw.notes.map(h => each.find(x => x.handle === h)?.minimized), tw.notes.every(h => text(am).includes(`handle ${h}:`)), /minimized/.test(text(am)),
+      opsSince(n9, 'bg', 'click', 'type'), [1, 2, 3].map(i => file(`notes-${i}.txt`))], `${text(am)} / ${JSON.stringify(amRaw)}`);
+  const second = tw.notes[1];
+  const sB = await state();
+  const n10 = ops.length;
+  const gb = await call('click', { name: 'Guardar', handle: second });
+  const wrote = await until(() => file('notes-2.txt'));
+  await wait(800);
+  const sA = await state();
+  is(R.byHandle, [false, 'notes-2', null, null, true, second, true, true, []],
+     [!!gb.isError, wrote, file('notes-1.txt'), file('notes-3.txt'), text(gb).includes(`in "Stand-in notes" (handle ${second}) in the background`),
+      opsSince(n10, 'resolve')[0]?.handle, sA.foreground === sB.foreground, near(sA.cursor, sB.cursor), opsSince(n10, 'click', 'type')],
+     `${text(gb)} / ${JSON.stringify({ before: sB.foreground, after: sA.foreground })}`);
+  gone('emitted.txt');
+  const n11 = ops.length, a11 = asked.length;
+  const eT = await call('click', { name: 'Emitir', window: TITLE });
+  const eH = await call('click', { name: 'Emitir', handle: w.handle });
+  await wait(1000);
+  const presses = asked.slice(a11).filter(x => x.req.action === 'click');
+  const [qT, qH] = [presses[0]?.req || {}, presses[1]?.req || {}];
+  const fp = (q) => GG.screenFingerprint(GG.screenAct(q), q);
+  is(R.handleHeld, [true, true, ['issue'], ['issue'], [TITLE, w.handle], true, true, [], null],
+     [!!eT.isError, !!eH.isError, presses[0]?.reasons, presses[1]?.reasons, opsSince(n11, 'resolve').map(o => o.handle || o.window),
+      JSON.stringify([qT.window, qT.target]) === JSON.stringify([qH.window, qH.target]), fp(qT) === fp(qH), opsSince(n11, 'bg', 'click', 'type'), file('emitted.txt')],
+     JSON.stringify({ qT, qH, eT: text(eT), eH: text(eH) }));
+
+  // ── a real Store app, MEASURED and not asserted ──
+  await storeApp(helper);
+
   // ── done, and the end of a session ──
   const dn = await call('done', {});
   const st5 = await state();
@@ -334,6 +433,35 @@ async function main() {
   exitCode = await Promise.race([ended, wait(10000).then(() => 'still running after 10 s')]);
   is(R.exit, 0, exitCode);
   return null;
+}
+
+// A STORE APP THIS RUNNER HAS (Settings, where there is one), opened and then minimized: which of its
+// windows Windows has (frame or content, cloaked, hidden), and what the windows list and a title find,
+// so the twin the stand-in makes is checked against the real one instead of assumed. Said in the
+// summary; it asserts nothing, since a runner image may have no Store app at all.
+async function storeApp(helper) {
+  const looks = async () => (((await helper.request('windows', { all: true })).windows) || [])
+    .filter(x => x.className === 'ApplicationFrameWindow' || x.className === 'Windows.UI.Core.CoreWindow');
+  const before = new Set((await looks()).map(x => x.handle));
+  spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Start-Process ms-settings:'], { stdio: 'ignore', timeout: 20000 });
+  const frame = await until(async () => (await looks()).find(x => x.className === 'ApplicationFrameWindow' && x.usable && x.text && !before.has(x.handle)), 30000);
+  if (!frame) { measured.push('A Store app: Settings did not open a frame within 30 s, so there was nothing to measure'); return; }
+  const say = async (when) => {
+    const all = (await looks()).filter(x => x.text === frame.text);
+    const list = (((await helper.request('windows')).windows) || []).filter(x => x.title === frame.text);
+    const t = await helper.request('tree', { window: frame.text, depth: 0, max: 1 });
+    measured.push(`A Store app ("${frame.text}"), ${when}: Windows has ${all.map(x => `${x.className} ${x.handle} (${x.process} ${x.pid}; ${x.visible ? 'visible' : 'hidden'}, ${x.cloaked ? 'cloaked' : 'not cloaked'}${x.minimized ? ', minimized' : ''}${x.child ? `; hosts ${x.child} of ${x.childPid}` : ''}; ${x.usable ? 'usable' : 'not usable'})`).join(', ')}`
+      + `. The windows list has it ${list.length} time${list.length === 1 ? '' : 's'}${list.length ? ` (${list.map(x => `${x.handle}, ${x.process} ${x.pid}`).join('; ')})` : ''}`
+      + `, and its title finds ${t.ok ? `${t.window.handle} (${t.window.process} ${t.window.pid})` : `nothing: ${t.error} ${t.text}`}.`);
+  };
+  await wait(2000);
+  await say('open');
+  spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'test/helpers/screen-standin.ps1'), '-Out', OUT, '-Minimize', String(frame.handle)], { stdio: 'ignore', timeout: 60000 });
+  await wait(3000);
+  await say('minimized');
+  // Its own process, never the frame host's: that one draws every Store app's frame.
+  const own = (await looks()).find(x => x.text === frame.text && x.className === 'Windows.UI.Core.CoreWindow')?.pid || frame.childPid;
+  if (own && own !== frame.pid) spawnSync('taskkill.exe', ['/PID', String(own), '/F'], { stdio: 'ignore' });
 }
 
 let reported = false;
@@ -353,14 +481,15 @@ function report(stopped) {
     md.push(`| ${mark === 'ok' ? '✅' : mark === 'FAIL' ? '❌' : '⏹ not run'} | ${name.replace(/\|/g, '\\|')} |`);
   }
   if (stopped) lines.push(`stopped early: ${stopped}`);
+  for (const m of measured) lines.push(`measured: ${m}`);
   if (real?.err?.trim()) lines.push(`helper stderr: ${real.err.trim().slice(-1500)}`);
   lines.push(`${ROWS.length} rows, ${bad} failed or not run`);
   console.log(lines.join('\n'));
   if (process.env.GITHUB_STEP_SUMMARY) {
-    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### A ghost's screen on Windows\n\n${stopped ? `Stopped early: ${stopped}\n\n` : ''}${md.join('\n')}\n`); } catch {}
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### A ghost's screen on Windows\n\n${stopped ? `Stopped early: ${stopped}\n\n` : ''}${md.join('\n')}\n${measured.length ? `\n#### Measured\n\n${measured.map(m => `- ${m}`).join('\n')}\n` : ''}`); } catch {}
   }
   try { real?.close(); } catch {}
-  for (const p of [app, cover]) { try { if (p && p.exitCode === null) p.kill(); } catch {} }
+  for (const p of [app, cover, twins, content]) { try { if (p && p.exitCode === null) p.kill(); } catch {} }
   process.exitCode = bad ? 1 : 0;
   setTimeout(() => process.exit(bad ? 1 : 0), 4000).unref();
 }

@@ -21,6 +21,7 @@
 // function: ee/team/server/proxy.mjs, right to left over the trusted proxies), and only when the
 // operator said there is a proxy. Otherwise every client would be one address, and 16 sockets
 // from anyone would lock everyone out.
+import { isMain } from '../../lib/is-main.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -406,7 +407,7 @@ export function parseArgs(argv, env = process.env) {
   return o;
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { process.stderr.write(`${e.message}\n${USAGE}\n`); process.exit(2); }
   if (o.help) { process.stdout.write(USAGE + '\n'); process.exit(0); }

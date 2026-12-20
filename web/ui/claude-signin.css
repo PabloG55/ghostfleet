@@ -22,12 +22,14 @@
 /* A link drawn as a button: the global link underline is not a button's. */
 .cs-act a.btn { text-decoration: none; }
 .cs-paste input { flex: 1 1 12em; min-width: 0; }
-.cs-status { margin: 0; min-height: 1.4em; display: flex; align-items: center; gap: 8px; }
+/* Two lines kept for it from the start: a reason runs to two on a phone, and a failure that took a
+   second line would push the footer from under the thumb that was about to press Try again. */
+.cs-status { margin: 0; line-height: 1.4; min-height: 2.8em; display: flex; align-items: flex-start; gap: 8px; }
 .cs-status.cs-ok { color: var(--green); font-weight: 600; }
 .cs-status:empty { visibility: hidden; }
 /* A wait with no number to say is a bar that moves; with reduced motion it is a still bar, and the
    wait itself is the words beside it. */
-.cs-wait { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--panel2); overflow: hidden; }
+.cs-wait { flex: none; margin-top: calc(.7em - 2px); width: 48px; height: 4px; border-radius: 2px; background: var(--panel2); overflow: hidden; }
 .cs-wait i { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--cyan); animation: cs-wait 1.6s ease-in-out infinite; }
 @keyframes cs-wait { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 @media (prefers-reduced-motion: reduce) { .cs-wait i { animation: none; width: 100%; opacity: .45; } }

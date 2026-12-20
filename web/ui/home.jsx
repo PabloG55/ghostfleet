@@ -13,12 +13,16 @@
 // scrim is placed in and stack it under the bar, so a sheet drawn inside covered the sea alone.
 import { Sea } from './sea.jsx';
 import { Proposals } from './assistant.jsx';
+import { SinceYouLeft } from './since.jsx';
 
+// SINCE YOU LEFT (since.jsx) is drawn over the sea, beside it like the proposals and for the same
+// reason, and only after an absence: the first thing an owner coming back wants is what happened.
 export function Home({ projects, hosts }) {
   return (
     <div class="page home sea-page">
       <Sea projects={projects} hosts={hosts} />
       <Proposals compact />
+      <SinceYouLeft />
     </div>
   );
 }

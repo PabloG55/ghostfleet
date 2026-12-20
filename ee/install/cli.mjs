@@ -5,6 +5,7 @@
 //
 // main() takes its machine as an argument (io.sys, io.platform, io.ask …) so the suite can run
 // every path of it against a temp dir and a fake Docker; run as a script it gets the real one.
+import { isMain } from '../../lib/is-main.mjs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawnSync } from 'node:child_process';
@@ -212,6 +213,6 @@ async function uninstall({ sys, out, err, dryRun, confirm, keepData }) {
   return left.length || failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { console.error(e?.stack || String(e)); process.exit(1); });
 }
