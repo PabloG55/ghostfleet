@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A heavy job waits its turn, and a hung one is noticed.** `fleet-lease suite -- ./test/run.sh`
+(also `dev`, `port` and `db`) admits a job only when a slot is free and the machine is under the
+load and memory limits in `~/.config/ghostfleet/leases.conf`. Until then the job says what it is
+waiting for and its place in line. The lease is a kernel lock, so it is freed however the job
+exits, `kill -9` included. A leased job that prints nothing and uses no CPU for ten minutes is
+reported in its lead's inbox as `HUNG`, and it is killed only under `--kill-on-hang`.
+
 **The memory reads what a row says, and an account is a boundary.** Who may read an event used to
 be its project's setting alone. A plain fact from a private project now reaches every project of
 the same profile unmarked. A line about the owner's own affairs (immigration, personal money,

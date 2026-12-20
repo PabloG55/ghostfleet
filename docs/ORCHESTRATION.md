@@ -58,6 +58,8 @@ which is what keeps a long-running or restarted lead from getting lost:
 | the checkout's **dev-stack slot** | `fleet-slot of <path>` · `fleet-slot list` |
 | what a session **left running** (ports, containers, simulators), and how each was tied to it | `fleet-ports` · `fleet-ports -s <socket> <session>` — read only; `--cached` prints the governor's last scan (every 5 minutes) without starting one. A session's **Details** on the web client shows the same, and a done or asleep session that still holds something is flagged there ("Ready — still listening on :5173", in its header chip's word) and nowhere on a card |
 | **stop one thing** a session left | `fleet-ports stop :5173` · `fleet-ports stop <pid>` · `fleet-ports stop <container>` · `fleet-ports stop <simulator UDID or name>` — one item, never a pattern: TERM to the pid the scan captured after re-reading its start time and command, `docker stop <id>`, or `xcrun simctl shutdown <udid>`. Exit 0 stopped, 1 still running, 3 refused. `fleet-ports stop --kill <pid>` only after a TERM from here left that same process running. Refused: another profile's, the work profile's, an agent's own socket, and anything not tied to a session or project of this profile. Nothing is restarted. Details on the desktop at localhost offers the same per row, behind a modal; the phone and a paired host never can |
+| run a **heavy job** (a suite, a gate, a dev server) without overloading the machine | `fleet-lease suite -- ./test/run.sh` · kinds `suite` (or `gate`), `dev`, `port`, `db` — waits its turn and says why on stderr; [details](#leases--a-heavy-job-waits-its-turn) |
+| who **holds** a lease, who **waits**, and the machine's load | `fleet-lease list` |
 
 ### Nested leads — a worker can run its own workers
 
@@ -342,6 +344,61 @@ where the child-scan can hand slot 0 to a different product. Name it explicitly,
 ~/.config/ghostfleet/primaries
 myrepo	/Users/me/work/myrepo
 ```
+
+### Leases — a heavy job waits its turn
+
+A machine shared by a fleet runs out before anyone decides it should. Leads took to writing
+"only start if load < 15 and 25 GB free" into briefs, and each worker enforced it with its own
+`ps | awk` loop. Wrap the job instead:
+
+```bash
+fleet-lease suite -- ./test/run.sh             # a suite or gate run: 2 at once by default
+fleet-lease dev -- pnpm dev                    # a dev server: 6 at once
+fleet-lease port -- ./serve.sh                 # $FLEET_LEASE_PORT is a port nothing else holds
+fleet-lease db -- ./migrate.sh                 # $FLEET_LEASE_SLOT names the database
+```
+
+**One queue per kind, for the whole machine, first come first served.** A job at the front
+starts when a slot is free and, for `suite` and `dev`, when the 1-minute load is under the
+limit and enough memory is free. `port` and `db` are allocations and never wait on load.
+Until then the job says on stderr what it is waiting for and its place in line:
+
+```
+fleet-lease: waiting for a suite lease — 2nd in line, behind `./test/run.sh` (worker-3 in acme-api, 4m)
+fleet-lease: waiting for a suite lease — first in line; load 17.2 ≥ 15 (the machine's limit)
+```
+
+**The lease is the kernel's.** It is a `flock` held by a small sidecar tied to the job's
+runner by a pipe, so it is freed however the runner exits, `kill -9` included. Nothing
+checks liveness by reading the process table. If the runner is killed under its job, the
+job's process group is stopped too, so it cannot keep loading the machine without a lease.
+
+**The limits belong to the machine, not to the brief.** They live in
+`~/.config/ghostfleet/leases.conf` and are read on every check, so an edit also applies to
+jobs that are already waiting:
+
+```
+load-max 15      # default: the number of CPUs
+free-gb 25       # default: a tenth of memory, at least 2
+suite.max 2      # per kind; also dev.max, port.max, db.max
+port.base 4700
+hang-after 10m   # the watchdog's default
+```
+
+`--max`, `--load-max`, `--free-gb` and `--no-gate` change one job's limits. With `--no-wait`,
+a job that cannot start at once exits 75 instead of queueing.
+
+**The watchdog.** A leased job that prints nothing and uses less than one CPU-second for
+`--hang-after` (default 10m) is reported in its lead's inbox as `HUNG`, with its command and
+how long it has been idle. A sub-lead's worker reports to that sub-lead, the same way its
+`done` does. Both signals are needed: a compile can be silent for minutes and still be
+working, and a bare `wait` on a stuck child prints nothing and uses no CPU. The job is
+killed only when it was started with `--kill-on-hang`, which exits 124, as `timeout(1)`
+does.
+
+The job runs in its own process group, and the interrupts and terminations sent to
+`fleet-lease` are forwarded to that group. When the terminal is its stdin, the job gets
+`/dev/null` instead, because a leased job is a batch job.
 
 ### `.ghostfleet/post-create` — the repo sets its own worktree up
 
