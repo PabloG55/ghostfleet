@@ -78,6 +78,7 @@ namespace GhostScreen
         [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
         [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
         [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+        [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length; public int flags; public int showCmd; public POINT ptMinPosition; public POINT ptMaxPosition; public RECT rcNormalPosition; }
 
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool UnhookWindowsHookEx(IntPtr hhk);
@@ -115,6 +116,9 @@ namespace GhostScreen
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT p);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeI(IntPtr hwnd, int attr, out int value, int size);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeR(IntPtr hwnd, int attr, out RECT value, int size);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
@@ -486,7 +490,7 @@ namespace GhostScreen
                 case "tree": return Tree(req);
                 case "resolve": return Resolve(req);
                 case "focused": return Focused(req);
-                case "windows": return Windows();
+                case "windows": return Windows(req);
                 case "focus": return Focus(req);
                 case "bg": return Bg(req);
                 case "click": return Click(req);
@@ -805,23 +809,167 @@ namespace GhostScreen
             Native.GetWindowText(h, sb, sb.Capacity);
             return sb.ToString();
         }
+        // A window as the ghost, the guard and the audit know it. A Store app's frame speaks for the app
+        // it hosts (FrameContent): every frame belongs to one system process, so by its own an Always
+        // for "this program" given in one Store app would be given in all of them. A minimized window's
+        // place is where it opens to (in work-area coordinates), not the far corner Windows parks it in.
         static Dictionary<string, object> WindowInfo(IntPtr hwnd)
         {
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["handle"] = hwnd.ToInt64();
-            string title = "";
-            try { title = AutomationElement.FromHandle(hwnd).Current.Name ?? ""; } catch { }
-            d["title"] = title;
+            d["title"] = Title(hwnd);
+            IntPtr content = ClassOf(hwnd) == FrameClass ? FrameContent(hwnd) : IntPtr.Zero;
             uint pid;
-            Native.GetWindowThreadProcessId(hwnd, out pid);
+            Native.GetWindowThreadProcessId(content != IntPtr.Zero ? content : hwnd, out pid);
             d["pid"] = (long)pid;
             string proc = "";
             try { proc = Process.GetProcessById((int)pid).ProcessName; } catch { }
             d["process"] = proc;
+            bool minimized = Native.IsIconic(hwnd);
             Native.RECT wr;
-            if (Native.GetWindowRect(hwnd, out wr)) d["rect"] = new object[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top };
-            d["minimized"] = Native.IsIconic(hwnd);
+            bool placed = false;
+            if (minimized)
+            {
+                Native.WINDOWPLACEMENT p = new Native.WINDOWPLACEMENT();
+                p.length = Marshal.SizeOf(typeof(Native.WINDOWPLACEMENT));
+                if (Native.GetWindowPlacement(hwnd, ref p)) { wr = p.rcNormalPosition; placed = true; }
+                else wr = new Native.RECT();
+            }
+            else placed = Native.GetWindowRect(hwnd, out wr);
+            if (placed) d["rect"] = new object[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top };
+            d["minimized"] = minimized;
             return d;
+        }
+
+        // -- the windows a person could use --
+        // ONE FILTER, for the windows list and for a window asked for by its title or by its handle, so
+        // the ghost is never offered, and cannot pick, a window the person does not see: not one its
+        // program keeps hidden, not one DWM keeps cloaked, not one with no size, and not a child. A
+        // Store app showed why: a chat app from the Store was asked for by its title and answered, twice,
+        // that two windows had that name, while the person saw one. Such an app is drawn in a frame of
+        // the system's (ApplicationFrameWindow) around a content window of its own (CoreWindow); while
+        // the app runs, the content is a child of the frame, and while it is suspended or minimized it
+        // sits at the top level, cloaked, under the frame's title.
+        //   A FRAME AND THE CONTENT IT HOSTS ARE ONE WINDOW, and the one kept is the frame: it is what the
+        // person sees, moves and brings forward, so it is what the guard is shown and what is focused. A
+        // content window that is at the top level and NOT cloaked beside its frame (as it can be for a
+        // moment, while an app comes back) is folded into the frame the same way.
+        const string FrameClass = "ApplicationFrameWindow", ContentClass = "Windows.UI.Core.CoreWindow";
+        static string ClassOf(IntPtr h)
+        {
+            StringBuilder sb = new StringBuilder(256);
+            Native.GetClassName(h, sb, sb.Capacity);
+            return sb.ToString();
+        }
+        static bool Cloaked(IntPtr h)
+        {
+            int c;
+            return Native.DwmGetWindowAttributeI(h, 14 /* DWMWA_CLOAKED */, out c, 4) == 0 && c != 0;
+        }
+        // A minimized window is one: the person can open it from the taskbar, and look opens it behind.
+        static bool Usable(IntPtr h)
+        {
+            if (h == IntPtr.Zero || !Native.IsWindow(h) || !Native.IsWindowVisible(h)) return false;
+            if (Native.GetAncestor(h, 2 /* GA_ROOT */) != h || Cloaked(h)) return false;
+            Native.RECT r;
+            return Native.GetWindowRect(h, out r) && r.Right > r.Left && r.Bottom > r.Top;
+        }
+        // A window's title as UI Automation says it, which is what the guard has always been shown; its
+        // window text when UI Automation says nothing.
+        static string Title(IntPtr h)
+        {
+            string n = "";
+            try { n = AutomationElement.FromHandle(h).Current.Name ?? ""; } catch { }
+            return n.Length > 0 ? n : WindowText(h);
+        }
+        // The content window a frame hosts: its child while the app runs, or the content at the top level
+        // with the frame's title while it is suspended. Zero when there is none.
+        static IntPtr FrameContent(IntPtr frame)
+        {
+            IntPtr c = Native.FindWindowEx(frame, IntPtr.Zero, ContentClass, null);
+            if (c != IntPtr.Zero) return c;
+            string t = WindowText(frame);
+            return t.Length == 0 ? IntPtr.Zero : Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, ContentClass, t);
+        }
+        static uint PidOf(IntPtr h)
+        {
+            uint pid;
+            Native.GetWindowThreadProcessId(h, out pid);
+            return pid;
+        }
+        // Every window a person could use, front to back, with its title; none without one (the banner
+        // has none, so it is never offered).
+        static List<KeyValuePair<IntPtr, string>> UsableWindows()
+        {
+            List<IntPtr> all = new List<IntPtr>();
+            Native.EnumWindowsProc each = delegate (IntPtr h, IntPtr l) { all.Add(h); return true; };
+            Native.EnumWindows(each, IntPtr.Zero);
+            GC.KeepAlive(each);
+            List<KeyValuePair<IntPtr, string>> found = new List<KeyValuePair<IntPtr, string>>();
+            Dictionary<string, bool> hosts = new Dictionary<string, bool>();
+            foreach (IntPtr h in all)
+            {
+                if (!Usable(h)) continue;
+                string t = Title(h);
+                if (t.Length == 0) continue;
+                found.Add(new KeyValuePair<IntPtr, string>(h, t));
+                if (ClassOf(h) != FrameClass) continue;
+                IntPtr c = FrameContent(h);
+                if (c != IntPtr.Zero) hosts[PidOf(c) + "\u0000" + t] = true;
+            }
+            // The fold: a content window whose own app's frame, under the same title, is in the list.
+            found.RemoveAll(delegate (KeyValuePair<IntPtr, string> w)
+            {
+                return ClassOf(w.Key) == ContentClass && hosts.ContainsKey(PidOf(w.Key) + "\u0000" + w.Value);
+            });
+            return found;
+        }
+
+        // EVERY top-level window with a title or of a Store app's two classes, as Windows has it, usable or
+        // not: what the self-test reads to know which twin a window is (frame or content, cloaked, hidden)
+        // instead of assuming it. For the self-test only: it lists windows the ghost is never offered.
+        static Dictionary<string, object> AllWindows()
+        {
+            if (!selfTest) throw new Problem("bad-request", "every window is for the self-test only");
+            List<IntPtr> all = new List<IntPtr>();
+            Native.EnumWindowsProc each = delegate (IntPtr h, IntPtr l) { all.Add(h); return true; };
+            Native.EnumWindows(each, IntPtr.Zero);
+            GC.KeepAlive(each);
+            Dictionary<long, bool> usable = new Dictionary<long, bool>();
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) usable[w.Key.ToInt64()] = true;
+            List<object> list = new List<object>();
+            foreach (IntPtr h in all)
+            {
+                string cls = ClassOf(h), text = WindowText(h);
+                bool store = cls == FrameClass || cls == ContentClass;
+                if (text.Length == 0 && !store) continue;
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["handle"] = h.ToInt64();
+                d["className"] = cls;
+                d["text"] = text;
+                d["visible"] = Native.IsWindowVisible(h);
+                d["cloaked"] = Cloaked(h);
+                d["minimized"] = Native.IsIconic(h);
+                uint pid = PidOf(h);
+                d["pid"] = (long)pid;
+                string proc = "";
+                try { proc = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                d["process"] = proc;
+                Native.RECT r;
+                if (Native.GetWindowRect(h, out r)) d["rect"] = new object[] { r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top };
+                d["usable"] = usable.ContainsKey(h.ToInt64());
+                if (cls == FrameClass)
+                {
+                    IntPtr child = Native.FindWindowEx(h, IntPtr.Zero, ContentClass, null);
+                    d["child"] = child.ToInt64();
+                    if (child != IntPtr.Zero) d["childPid"] = (long)PidOf(child);
+                }
+                list.Add(d);
+            }
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["windows"] = list.ToArray();
+            o["foreground"] = Native.GetForegroundWindow().ToInt64();
+            return o;
         }
         // The window that has the keyboard's focus inside a program's own thread. Every thread keeps
         // its own, in front or not, so this is the field a person would type into on going back there,
@@ -835,28 +983,46 @@ namespace GhostScreen
             return tid != 0 && Native.GetGUIThreadInfo(tid, ref gi) ? gi.hwndFocus : IntPtr.Zero;
         }
 
-        // A window by its handle or by words in its title; `need` refuses none.
+        // A window by its handle or by words in its title, among the windows a person could use
+        // (UsableWindows); with neither, `need` is the window in front.
+        //   BY TITLE, the whole title beats a part of it: "Notes" is the window called that, and not also
+        // "Notes - archive" beside it. TWO WINDOWS THAT ARE BOTH REAL ARE NEVER CHOSEN BETWEEN HERE: the
+        // answer gives each one, by its handle and what would tell them apart, for the ghost to choose and
+        // to say which it chose.
+        //   BY HANDLE, only one the windows list would show now: a handle is a number, and one the ghost
+        // kept from before may be a window that closed, or one no person could use.
         static IntPtr WindowArg(Dictionary<string, object> req, bool need)
         {
             long h = Long(req, "handle", 0);
-            if (h != 0) return new IntPtr(h);
+            if (h != 0)
+            {
+                foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) if (w.Key.ToInt64() == h) return w.Key;
+                throw new Problem("gone", "no window open now has the handle " + h + ": list the windows again");
+            }
             string title = Str(req, "window");
             if (title.Length == 0) return need ? Native.GetForegroundWindow() : IntPtr.Zero;
-            List<IntPtr> found = new List<IntPtr>();
-            List<string> names = new List<string>();
-            foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+            string whole = title.Trim();
+            List<IntPtr> exact = new List<IntPtr>(), part = new List<IntPtr>();
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows())
             {
-                string n = w.Current.Name ?? "";
-                if (n.IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0 && w.Current.NativeWindowHandle != 0)
-                {
-                    found.Add(new IntPtr(w.Current.NativeWindowHandle)); names.Add(n);
-                }
+                if (string.Equals(w.Value.Trim(), whole, StringComparison.OrdinalIgnoreCase)) exact.Add(w.Key);
+                else if (w.Value.IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0) part.Add(w.Key);
             }
+            List<IntPtr> found = exact.Count > 0 ? exact : part;
             if (found.Count == 1) return found[0];
             if (found.Count == 0) throw new Problem("no-window", "no window's title has \"" + title + "\" in it");
+            IntPtr fg = Native.GetForegroundWindow();
+            List<object> each = new List<object>();
+            foreach (IntPtr w in found)
+            {
+                Dictionary<string, object> d = WindowInfo(w);
+                d["front"] = w == fg;
+                each.Add(d);
+            }
             Dictionary<string, object> extra = new Dictionary<string, object>();
-            extra["windows"] = names.ToArray();
-            throw new Problem("ambiguous", "more than one window's title has \"" + title + "\" in it", extra);
+            extra["windows"] = each.ToArray();
+            throw new Problem("ambiguous", exact.Count > 0 ? found.Count + " windows are called \"" + whole + "\""
+                : "more than one window's title has \"" + title + "\" in it", extra);
         }
 
         // -- tree --
@@ -1032,16 +1198,13 @@ namespace GhostScreen
         }
 
         // -- windows --
-        static Dictionary<string, object> Windows()
+        // The windows a person could use (UsableWindows), front to back: the same ones a title or a handle
+        // can name. `all`, for the self-test only, is every window, usable or not (AllWindows).
+        static Dictionary<string, object> Windows(Dictionary<string, object> req)
         {
+            if (Bool(req, "all")) return AllWindows();
             List<object> list = new List<object>();
-            foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
-            {
-                int h = w.Current.NativeWindowHandle;
-                if (h == 0 || !Native.IsWindowVisible(new IntPtr(h))) continue;
-                if (string.IsNullOrEmpty(w.Current.Name)) continue;
-                list.Add(WindowInfo(new IntPtr(h)));
-            }
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) list.Add(WindowInfo(w.Key));
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["windows"] = list.ToArray();
             d["foreground"] = Native.GetForegroundWindow().ToInt64();
