@@ -265,6 +265,12 @@ try {
 
       // ── a lead: the same link, and one step said in the singular ──
       await open('/p/acme-api/s/master', lang);
+      // Its OWN answers, not just an answer: open() returns at the first answer bubble drawn, and the
+      // page draws empty ones before this session's file arrives. The worker and the ghost above each
+      // wait on a live row only their own file makes; the lead has none. Measured: with this session's
+      // file held back 1.5 s, every lead row read two empty bubbles and failed, as a slow runner did.
+      const leadKeys = expectLinks('session-acme-api-master.json', lang).map(([k]) => k);
+      for (let i = 0; i < 100 && !(await links()).some(([k]) => leadKeys.includes(k)); i++) await sleep(100);
       const ll = linkRows(await links(), 'session-acme-api-master.json', lang);
       is(`${tag}: a lead's answers carry the link where they had steps, "${translate(lang, 'steps.count', { n: 1 })}" for one`,
          [ll.want, true], [ll.got, ll.want.some(([, l]) => l === translate(lang, 'steps.count', { n: 1 }))]);
