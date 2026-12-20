@@ -48,7 +48,12 @@ function answerLabel(prompt, label) {
   return key ? t(key) : label;
 }
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
-function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
+// `said`: why the last answer did not go in, in the page's words (SessionView `refused`), drawn in
+// the card under the answers rather than in a toast, which on a phone lay over the first of them.
+function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null, said = '' }) {
+  // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
+  // no answer under the finger about to press it again.
+  const saidLine = <p class="ask-said err" role="status" aria-live="polite">{said}</p>;
   // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
   // number key was what this card drew: two buttons that sent "1" and "2" into a prompt that
   // ignores digits. No key is offered instead of the right one, because none may be sent from
@@ -79,6 +84,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
             );
           })}
         </div>
+        {saidLine}
         <p class="muted small">{t('sess.checkCmd')}</p>
       </div>
     );
@@ -112,6 +118,7 @@ function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null }) {
           ))}
         </div>
       )}
+      {saidLine}
     </div>
   );
 }
@@ -1243,7 +1250,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const quota = useRequest(`quota:${project}/${name}`, card ? (st === 'limit' ? String(card.limit_at || 'limit') : null) : undefined, available && !prompt);
   const canAnswer = !fleet.canAnswer || fleet.canAnswer(project);
   const [typedAnswer, setTypedAnswer] = useState('');
-  useEffect(() => { setTypedAnswer(''); }, [prompt?.fingerprint]);
+  // Why the last answer did not go in (refused, below): kept for the prompt it was about only.
+  const [answerSaid, setAnswerSaid] = useState('');
+  useEffect(() => { setTypedAnswer(''); setAnswerSaid(''); }, [prompt?.fingerprint]);
   const answering = useRef(false);
 
   // A wake that failed, whether it was Wake or a send that had to wake it first (fleet-send wakes
@@ -1265,6 +1274,13 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const refused = (tool, e) => {
     if (e.body?.changed) { toast(t('sess.changed'), 'bad'); pane.reload(); }
     else if (tool === 'fleet_wake' || ASLEEP_FAILED.test(e.message)) wk.fail(project, name, e.message, refresh);
+    // AN ANSWER THAT DID NOT GO IN is said in the page's words, in the card it was given in
+    // (PromptCard `said`), and the answers are offered again (busy ends with this call).
+    // fleet-answer's own sentence is about arrows, Enter and a session name, in English, under a
+    // sheet that asked in Spanish; the server marks the one case worth telling apart, a menu that
+    // did not move to the answer (`unmoved`), and the rest is that it did not reach Claude. The
+    // pane is read again, so the card shows what Claude shows now.
+    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : 'sess.answerRefused')); pane.reload(); }
     else toast(e.message, 'bad');
   };
   // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and
@@ -1317,6 +1333,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const answer = async (text, noEnter) => {
     if (!canAnswer || answering.current || !prompt) return;
     answering.current = true;
+    setAnswerSaid('');
     try {
       const r = await act('fleet_answer', { text, no_enter: noEnter, expect: prompt.fingerprint });
       if (r) request.close();
@@ -1601,7 +1618,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
 
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
         <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer}
-                    ghost={simple ? speaker : null} />
+                    ghost={simple ? speaker : null} said={answerSaid} />
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 
