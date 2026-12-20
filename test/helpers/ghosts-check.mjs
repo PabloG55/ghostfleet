@@ -2455,7 +2455,46 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [[null, null], k2?.panel], [(k2b?.steps || []).map(x => x.help), k2b?.panel]);
       await browser.evaluate(() => window.dispatchEvent(new Event('focus')));
       await until(async () => (await mac())?.steps?.[1]?.help !== null, 4000);
-      await macShots('mac-setup-stuck', MAC_WIN);
+      // THE PICTURES THE HELP IS JUDGED BY (GHOSTS_MAC_SHOTS only): the same step before and after the
+      // help lands, in each language at each width, with the heights of its row, the panel and
+      // everything below it written beside each picture. A reload loses what he pressed, so each
+      // language opens the sheet fresh, shoots it, presses Open, comes back, and shoots it again.
+      if (MAC_SHOTS) {
+        fs.mkdirSync(MAC_SHOTS, { recursive: true });
+        await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+        const heights = {};
+        for (const lang of ['en', 'es']) {
+          await browser.evaluate((l) => { if (l === 'es') localStorage.setItem('gfw.lang', 'es'); else localStorage.removeItem('gfw.lang'); location.reload(); }, lang);
+          await sleep(600); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+          await reopen(MAC_WIN);
+          const take = async (phase) => {
+            for (const [w, h, mobile, scale] of [[390, 844, true, 2], [1440, 900, false, 1]]) {
+              await browser.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scale, mobile });
+              await sleep(700);
+              const k = await mac();
+              heights[`${lang}-${w}-${phase}`] = { help: (k?.steps || []).map(x => x.help), rows: (k?.steps || []).map(x => x.h), panel: k?.panel, tops: k?.tops };
+              const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+              fs.writeFileSync(path.join(MAC_SHOTS, `${lang}-${w}-mac-setup-${phase}.png`), Buffer.from(data, 'base64'));
+            }
+          };
+          await take('1-before-help');
+          await browser.evaluate(() => { window.__macHold = 0; });
+          await stepBtn('recording');
+          await until(async () => (await mac())?.steps?.[1]?.button?.live === true, 8000);
+          await browser.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await until(async () => (await mac())?.steps?.[1]?.help != null, 8000);
+          await atRest();
+          // The toast that says System Settings is open lands over the foot of a phone's sheet; the
+          // picture is of the sheet, so it is taken once the toast has gone.
+          await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+          await take('2-after-help');
+          await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        }
+        fs.writeFileSync(path.join(MAC_SHOTS, 'heights.json'), JSON.stringify(heights, null, 1));
+        await browser.evaluate(() => { localStorage.removeItem('gfw.lang'); location.reload(); }); await sleep(600);
+        await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+        await reopen(MAC_WIN);
+      }
       await macShots('mac-setup-one-on', MAC_WIN);
       // ...the page being seen again, the same way.
       r0 = await afterPoll();
