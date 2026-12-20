@@ -64,6 +64,7 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
+import * as PA from '../lib/permission-asks.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -1197,6 +1198,10 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // ever read. Said as what happened to the message, with fleet-send's reason after it.
   const undelivered = tool === 'fleet_send' && typeof out === 'object' && !out.isError && out.code !== 0;
   if (undelivered) text = undeliveredText(args.session, text);
+  // AN ANSWER, TAKEN OR REFUSED, MEANS THE PANE MOVED: its dialog was answered, or it was not the one
+  // the tap named. The asks card (fleetAsks) re-reads a pane only when its status record changes, so
+  // without this the card would go on showing what was just answered, or the dialog the tap missed.
+  if (tool === 'fleet_answer' && t) askCache.delete(`${t.sock}/${args.session}`);
   if (tool === 'fleet_answer' && /^fleet-answer: the prompt changed/m.test(text))
     return { status: 409, json: { ok: false, changed: true, text: text.replace(/^fleet-answer: /, '') } };
   // A WAKE THAT DID NOT WAKE IS A FAILURE, for the send's reason. fleet-hibernate exits 1
@@ -1822,7 +1827,9 @@ function hostRefused(req, c) {
 // travel are matched against NAME_OK first. The sender never opens a transcript — its
 // whole input is the status files the hook writes, and those hold a status word, not
 // prose.
-const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting']);
+const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission']);
+// A permission dialog's tool, as lib/permission-asks.mjs toolKind() words it: an enum, never the label.
+const TOOL_KINDS = new Set(['command', 'edit', 'fetch', 'mcp', 'tool']);
 // Deliberately narrow, and deliberately NOT a sanitiser: a name that does not look like
 // a name is dropped rather than trimmed into one. Project names come from the projects
 // file (a space is legal in a folder name) and session names from fleet-rename, which
@@ -2005,6 +2012,9 @@ export function pushPayload(events, detail) {
   // Projects screen), wherever the app was left: the answer is a reply to the item, not
   // whatever session happened to be on screen.
   else if (events.length && events.every(e => e.kind === 'waiting' || e.login)) out.open = 'waiting';
+  // A push that is only about permission dialogs opens the first page, where their card is: each
+  // one is answered there with Approve or Deny (web/ui/asks.jsx), whatever screen the app was on.
+  else if (events.length && events.every(e => e.kind === 'permission')) out.open = 'asks';
   // AN ACCOUNT NOTICE (fleet-accounts) is the one kind that is not about a session: which
   // profile moved to which login, or ran out until when. Same rule as the rest — every key
   // literal, every name through NAME_OK, numbers as numbers — so web/sw.js composes the
@@ -2032,7 +2042,8 @@ export function pushPayload(events, detail) {
     for (const e of events.slice(0, 4)) {
       const project = safeName(e.project), session = safeName(e.session);
       if (project && session) sessions.push({ project, session, kind: PUSH_KINDS.has(e.kind) ? e.kind : 'answer',
-        ...(e.login && safeName(e.server) ? { server: safeName(e.server) } : {}) });
+        ...(e.login && safeName(e.server) ? { server: safeName(e.server) } : {}),
+        ...(e.kind === 'permission' && TOOL_KINDS.has(e.tool) ? { tool: e.tool } : {}) });
     }
     if (sessions.length) out.sessions = sessions;
   }
@@ -2204,7 +2215,10 @@ export function pushEvents(rows) {
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
   if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
-  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;   // account, waiting
+  // account, waiting — and `permission`, A WORKER'S TOOL CALL, which the switch must never filter:
+  // the switch exists because a worker's block is usually its lead's to clear, and a tool call is
+  // the one block no lead may clear (bin/fleet-answer refuses an agent's approving key).
+  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;
   return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
 }
 // The fleet's answer to "is this session a worker", for one tick. `parents(sock)` is the set of
@@ -2445,6 +2459,21 @@ const waitingSeen = new Map();    // sock -> the waiting keys at the last scan
 function shownToPhone() {
   const jHide = jarvis.enabled() ? null : jarvis.readMarkerFile();
   return projects().filter(t => !(jHide && t.name === jHide.name && t.profile === jHide.profile));
+}
+
+// ── PERMISSION DIALOGS, fleet-wide (lib/permission-asks.mjs) ──────────────────
+// Every tool call a session is waiting on a human for, across the projects `list` names, read off
+// the need-you panes with the same detector and the same capture /api/pane serves the phone — so a
+// card's fingerprint is the one fleet-answer --expect compares against, and an Approve from the card
+// lands only on the dialog the card showed. One cache for the push and the route: a scan every three
+// seconds and an open card polling beside it capture a need-you pane once per record change between them.
+const askCache = new Map();
+const askSeen = new Map();
+export async function fleetAsks(list = shownToPhone(), rows = scanFleet()) {
+  const bySock = new Map(list.map(t => [t.sock, t]));
+  const projectOf = new Map(list.map(t => [t.sock, t.name]));
+  return PA.collectAsks(rows, { projectOf, cache: askCache, now: now(),
+    capture: async (sock, slot) => { const t = bySock.get(sock); if (!t) return null; const r = await paneCapture(t, slot, 0); return r.error ? null : r.pane; } });
 }
 
 // ── the Claude accounts each listed profile runs on (fleet-accounts) ─────────
@@ -2799,7 +2828,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushLastSent.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2810,6 +2839,10 @@ async function pushTick() {
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
+  // ONE PUSH PER DIALOG (PA.askEvents): a session showing a permission dialog it was not showing at
+  // the last scan. Its need-you above is the same moment, and for a worker it is usually filtered
+  // out by the device's workers switch; this one never is (isWorkerEvent).
+  try { fresh.push(...PA.askEvents(await fleetAsks(shownToPhone(), rows), askSeen)); } catch (e) { log('push: asks failed:', e.message); }
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -5544,6 +5577,19 @@ async function api(req, res, url, ip) {
   if (p === '/api/presence' && req.method === 'GET') {
     const a = presenceAnswer(await localPresence());
     return send(res, 200, { idle: a.idle, locked: a.locked });
+  }
+
+  // PERMISSION DIALOGS (lib/permission-asks.mjs): every tool call a session is waiting on the owner
+  // to approve, for the card on the first page (web/ui/asks.jsx). Each carries the dialog as /api/pane
+  // serves it, fingerprint included, and is answered through /api/verb fleet_answer like the chat's
+  // own card: fleet-answer re-reads the pane and refuses a tap whose dialog is no longer there.
+  //   NOT A PAIRING READ, and not a session's: fleet_answer does not cross a pairing (PAIR_VERBS),
+  // so a card shown to another machine would offer buttons it cannot press, and an agent has no
+  // business holding a list of what it may not approve.
+  if (p === '/api/asks' && req.method === 'GET') {
+    if (req.client.pair || req.client.agent) return send(res, 403, { ok: false, text: 'the permission dialogs are answered on this machine\'s own devices only' });
+    const asks = await fleetAsks(shownTo(req));
+    return send(res, 200, { ok: true, at: now(), asks: asks.map(a => ({ project: a.project, session: a.session, since: a.since, prompt: a.prompt })) });
   }
 
   // SINCE YOU LEFT (lib/since-you-left.mjs): asked by the app when it opens or comes back on

@@ -14,15 +14,19 @@
 import { Sea } from './sea.jsx';
 import { Proposals } from './assistant.jsx';
 import { SinceYouLeft } from './since.jsx';
+import { Asks } from './asks.jsx';
 
 // SINCE YOU LEFT (since.jsx) is drawn over the sea, beside it like the proposals and for the same
 // reason, and only after an absence: the first thing an owner coming back wants is what happened.
+// THE PERMISSION DIALOGS (asks.jsx) sit at the bottom of the same page, whenever there are any: a
+// tool call waits on nobody but the owner, and a push about one opens this page (web/src/sw.js).
 export function Home({ projects, hosts }) {
   return (
     <div class="page home sea-page">
       <Sea projects={projects} hosts={hosts} />
       <Proposals compact />
       <SinceYouLeft />
+      <Asks />
     </div>
   );
 }

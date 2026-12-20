@@ -1441,6 +1441,21 @@ LAN-only and does not help from a café.
 > a lead answering a moment after a worker finished still reaches the device that said no to
 > workers. `fleet-serve push` shows each subscription's setting.
 >
+> **A permission dialog reaches every device, workers switch or not.** A worker stopped on
+> "Do you want to proceed?" waits for a person: no lead may approve another session's tool
+> call (`bin/fleet-answer`). So the daemon reads the pane of every `need-you` session with the
+> one detector (`lib/permission-dialog.mjs`), keeps the tool calls (never an MCP sign-in, a
+> question picker or a limit notice: `lib/permission-asks.mjs`), and sends ONE push per dialog,
+> kind `permission`, keyed by its fingerprint — the same dialog on the next scan is none, a new
+> one on the same session is news. The payload names the session and the tool as an enum word
+> (`command`, `edit`, `fetch`, `mcp`, `tool`), never the command: that is on the card the tap
+> opens, `GET /api/asks` on the first page (`web/ui/asks.jsx`), which draws each dialog with the
+> chat's own card. Approve and Deny are `fleet_answer` with the dialog's fingerprint, so a tap
+> whose dialog was answered at the desk or replaced since is refused (409, nothing typed) and
+> the card is read again. The list is not a pairing read and a session's tools cannot reach it:
+> `fleet_answer` does not cross a pairing, and an agent has no business holding the list of what
+> it may not approve.
+>
 > Native Claude Code push (below) is still worth having and is not replaced by this: it
 > fires on the permission prompts inside ONE session, and this says which of thirty
 > sessions to open.

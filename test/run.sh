@@ -27771,6 +27771,105 @@ else
   skip "since you left" "node or curl missing"
 fi
 
+# ── PERMISSION DIALOGS ON THE PHONE: one card per dialog, one push per dialog, a stale tap refused ──
+# THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
+# sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again
+# when their record changes, one push per dialog, a payload with the tool as an enum word and no
+# command, the workers switch not swallowing it, and no paired session reaching the list or the answer.
+# THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
+# the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
+# need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
+# 409 with nothing typed, and the push for a dialog that appeared rings once over several scans.
+# Watched red: with the debounce taken out of askEvents (a push every scan), with need-you no longer
+# required (a working pane captured and listed), with a sign-in counted as an ask, with Claude's tool
+# label sent in the payload, with `permission` filtered by the workers switch, and with the cache not
+# dropped after an answer (the answered dialog stayed on the card).
+group "permission dialogs reach the phone: a card, one push per dialog, Approve answers it, a stale tap is refused"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  PK="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/asks-check.mjs" > "$PK/out" 2> "$PK/err"
+  is "asks-check ran"                "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$PK/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$PK/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/out"
+
+  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo"
+  printf 'off\n' > "$PK/home/.config/ghostfleet/local-trust"
+  printf 'acme-api\t%s\twork\n' "$PK/repo" > "$PK/home/.config/ghostfleet/projects"
+  printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
+  cat > "$PK/replay.sh" <<'SH'
+#!/bin/sh
+clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+SH
+  chmod +x "$PK/replay.sh"
+  pk_pane() { tmux -L cf-acme-api new-session -d -s "$1" -x 100 -y 30 "$PK/replay.sh $ROOT/test/fixtures/$2" 2>/dev/null; }
+  pk_status() {   # $1=slot $2=status — atomically, as hooks/fleet-event.sh writes one
+    printf '{"session_id":"%s","sock":"cf-acme-api","slot":"%s","status":"%s","ts":%s}\n' "$1" "$1" "$2" "$(date +%s)" > "$PK/home/.claude/fleet/.$1.tmp"
+    mv -f "$PK/home/.claude/fleet/.$1.tmp" "$PK/home/.claude/fleet/$1.json"; }
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  pk_pane d1 claude-permission-bash.txt          # need-you, a dialog: listed, approved
+  pk_pane d2 claude-permission-bash.txt          # working, a dialog: never read
+  pk_pane d3 claude-idle.txt                     # need-you, no dialog: not listed
+  pk_pane d4 claude-permission-bash.txt          # need-you, a dialog that is replaced before the tap
+  pk_status d2 working; pk_status d3 need-you; pk_status d4 need-you
+  PKPORT="$(free_port)"; PKPORT="${PKPORT:-18921}"; PKOK="$(free_port)"; PKOK="${PKOK:-18922}"
+  PKBASE="http://localhost:$PKPORT"
+  pk() { env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u TMUX_PANE \
+         GHOSTFLEET_SERVE_CONFIG="$PK/serve.json" GHOSTFLEET_SERVE_AUDIT="$PK/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 HOME="$PK/home" TMUX= CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_GHOSTS_KEEP=off \
+         GHOSTFLEET_AT_MAC_FILE="$PK/atmac.json" node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" "$@"; }
+  pk init --bind 127.0.0.1 --port "$PKPORT" >/dev/null 2>&1
+  : > "$PK/ok.jsonl"
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$PKOK" --status 201 --sub "$PK/sub.json" --out "$PK/ok.jsonl" > "$PK/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$PK/sub.json" ]' || true
+  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and its
+  # dialog must reach this device all the same.
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"pocket",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$PK/serve.json" "$PK/sub.json"
+  pk > "$PK/serve.log" 2>&1 &
+  PK_PID=$!; SERVE_PIDS="${SERVE_PIDS:-} $PK_PID"; sv_reg "$PK_PID"
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "$PKBASE/healthz" >/dev/null 2>&1'; then
+    bad "the asks daemon comes up" "listening on $PKPORT" "$(tr '\n' ' ' < "$PK/serve.log" | cut -c1-160)"
+  else
+    sleep 2                                      # the first scans: a baseline, d4's open dialog rings nothing
+    pk_n() { grep -c '"kind":"permission"' "$PK/ok.jsonl" 2>/dev/null || true; }
+    is "a dialog already open when the daemon started: no push"        "0" "$(pk_n)"
+    pk_status d1 need-you                        # ...and now a worker stops on one
+    wait_for 15 "the dialog's push" '[ "$(pk_n)" -ge 1 ]' || true
+    sleep 4                                      # four more scans, each free to push again
+    is "a worker stops on a dialog: ONE push over several scans, workers off" "1" "$(pk_n)"
+    pk_p="$(grep '"kind":"permission"' "$PK/ok.jsonl" | head -1)"
+    is "...decrypted: the session, the tool as a word, the first page" '{"kind":"permission","open":"asks","sessions":[{"project":"acme-api","session":"d1","kind":"permission","tool":"command"}]}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify({kind:p.kind,open:p.open,sessions:p.sessions}))' "$pk_p")"
+    is "...and not the command itself"                                "0" "$(grep -c 'git log\|notes.txt' <<< "$pk_p" || true)"
+    node "$ROOT/test/helpers/asks-probe.mjs" "$PKBASE" "$(pk enroll asks-probe | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')" cf-acme-api \
+      "$ROOT/test/fixtures" "$PK/replay.sh" > "$PK/probe" 2> "$PK/probe.err"
+    is "asks-probe ran"                  "0" "$?"
+    is "...and produced its checks"      "yes" "$([ "$(wc -l < "$PK/probe")" -ge 10 ] && echo yes || echo "no: $(wc -l < "$PK/probe") rows; $(head -c 200 "$PK/probe.err")")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$PK/probe"
+    # AN AGENT'S CALL IS REFUSED: the MCP's fleet_answer, as a lead would make it, on the dialog d4
+    # now shows. It may decline; the yes is refused and the pane keeps its dialog.
+    pk_mcp="$(env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR HOME="$PK/home" TMUX= node --input-type=module -e "
+      import { callToolAsync } from '$ROOT/mcp/fleet-dispatch.mjs';
+      const r = await callToolAsync('fleet_answer', { project: 'acme-api', session: 'd4', text: '1' }, { timeout: 30000 });
+      console.log(typeof r === 'string' ? r : r.text);" 2>&1)"
+    is "an agent's fleet_answer on the dialog is refused"             "1" "$(grep -c 'REFUSED' <<< "$pk_mcp" || true)"
+    is "...and the dialog is still waiting for the owner"             "0" "$(tmux -L cf-acme-api capture-pane -p -t d4 2>/dev/null | grep -c ANSWERED || true)"
+  fi
+  kill "$PK_PID" 2>/dev/null; wait "$PK_PID" 2>/dev/null
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "${PK:?}"
+else
+  skip "permission dialogs reach the phone" "tmux, node or curl missing"
+fi
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not

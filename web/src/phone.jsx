@@ -33,7 +33,7 @@ import '../ui/connect.css';
 // A notification's way in (sw.js opens the app on one of these, or posts it to an open window).
 // The old screens' names, mapped to the pages that have their content now. Read once at boot and
 // spent after the unlock, never instead of it.
-const WAYS_IN = { '#jarvis': '/', '#waiting': '/queue', '#reviews': '/reviews' };
+const WAYS_IN = { '#jarvis': '/', '#waiting': '/queue', '#reviews': '/reviews', '#asks': '/' };
 let wantPlace = WAYS_IN[location.hash] || null;
 if (wantPlace) { try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch {} }
 // A LINK IS THE OTHER THING THAT SAYS WHERE TO GO: an address naming a place (a link opened, a desk
@@ -195,7 +195,7 @@ if (!api.bridged() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
   push.askShellVersion();
   navigator.serviceWorker.addEventListener('message', (ev) => {
-    const to = ev?.data?.open === 'jarvis' ? '/' : ev?.data?.open === 'waiting' ? '/queue' : null;
+    const to = ev?.data?.open === 'jarvis' || ev?.data?.open === 'asks' ? '/' : ev?.data?.open === 'waiting' ? '/queue' : null;
     if (to) { if (api.haveAccess()) go(to); else wantPlace = to; }
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => {

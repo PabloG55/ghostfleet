@@ -688,6 +688,22 @@ export async function getSince() {
   return j && j.card ? { ...j.card, at, since: at - (Number(j.card.away) || 7200) } : null;
 }
 
+// PERMISSION DIALOGS (fleet-serve /api/asks, lib/permission-asks.mjs): every tool call a session
+// is waiting on the owner to approve, oldest first, each with its dialog as /api/pane serves it
+// (fingerprint included). An answer is fleet_answer through verb(), like the chat's own card. A
+// daemon older than the route answers 404, which is "none", not a broken first page. The fixture
+// stores ages (`since_ago`) so "waiting 4m" stays 4m whenever the demo is run.
+export async function getAsks() {
+  if ((await ready()).mode === 'server') {
+    try { const j = await get('/api/asks'); return Array.isArray(j && j.asks) ? j.asks : []; }
+    catch (e) { if (e && (e.status === 404 || e.status === 403)) return []; throw e; }
+  }
+  let j;
+  try { j = await fixture('asks.json'); } catch { return []; }
+  const at = Math.floor(Date.now() / 1000);
+  return (j && Array.isArray(j.asks) ? j.asks : []).map(a => ({ ...a, since: at - (Number(a.since_ago) || 60) }));
+}
+
 export async function getWaiting() {
   if ((await ready()).mode === 'server') {
     try { return await get('/api/waiting'); }
