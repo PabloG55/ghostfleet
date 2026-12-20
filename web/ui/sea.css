@@ -350,7 +350,14 @@
   max-width: 560px; max-height: 62%; overflow: auto; padding: 10px 12px 4px; background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--red) 50%, var(--line)); border-radius: var(--r);
   box-shadow: 0 6px 24px color-mix(in srgb, var(--gf-abyss) 60%, transparent); }
-.asks-head h2 { margin: 0 0 6px; font: 600 15px/1.3 var(--sans); color: var(--white); }
+.asks-card.folded { padding-bottom: 10px; }
+.asks-fold { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 32px; margin: 0; padding: 0; border: 0;
+  background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.asks-fold:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.asks-head h2 { flex: none; margin: 0 0 6px; font: 600 15px/1.3 var(--sans); color: var(--white); }
+.asks-card.folded .asks-head h2 { margin: 0; }
+.asks-first { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.4 var(--sans); }
+.asks-chev { flex: none; margin-left: auto; color: var(--fg); }
 .asks-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .asks-item + .asks-item { border-top: 1px solid var(--line); padding-top: 10px; }
 .asks-who { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font: 13px/1.4 var(--sans); min-width: 0; }

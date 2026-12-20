@@ -12,7 +12,14 @@
 // tap whose dialog was answered, replaced or timed out since: the card then says so, and the list
 // is read again, so what is on screen is what the pane shows now.
 //   An adapter without `asks` (the team app) draws nothing.
-import { useState } from 'preact/hooks';
+//
+// FOLDED UNTIL ASKED: one line at the foot of the sea, "2 waiting for your OK · api-fix: Bash command",
+// and a tap opens the cards. Open, it is up to 62% of the page tall and as wide as a reading column,
+// and the sea under it is where a fleet's boats sit once the map comes in close: drawn open on every
+// visit it covered them, and a pointer moved onto a boat landed on the card. It opens by itself when
+// the app was opened FOR it (the permission push, web/src/phone.jsx calls openAsks), which is the one
+// time it is certainly what the owner came for.
+import { useState, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, toast } from './ui.jsx';
 import { PromptCard } from './session.jsx';
@@ -25,6 +32,10 @@ const keyOf = (a) => `${a.project}/${a.session}/${a.prompt.fingerprint}`;
 // saying why nothing was sent has to stay beside it, or the card changes under the thumb unexplained.
 const whoOf = (a) => `${a.project}/${a.session}`;
 
+let wantOpen = false;
+const OPEN_EVENT = 'fleet-asks-open';
+export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} }
+
 export function Asks() {
   const fleet = useFleet();
   const has = typeof fleet.asks === 'function';
@@ -32,6 +43,12 @@ export function Asks() {
   const [busy, setBusy] = useState('');
   const [said, setSaid] = useState({});
   const [gone, setGone] = useState(() => new Set());
+  const [open, setOpen] = useState(() => { const w = wantOpen; wantOpen = false; return w; });
+  useEffect(() => {
+    const f = () => { wantOpen = false; setOpen(true); };
+    addEventListener(OPEN_EVENT, f);
+    return () => removeEventListener(OPEN_EVENT, f);
+  }, []);
   if (!has) return null;
   const asks = (Array.isArray(data) ? data : []).filter(a => a && a.prompt && !gone.has(keyOf(a)));
   if (!asks.length) return null;
@@ -50,10 +67,17 @@ export function Asks() {
       setSaid(s => ({ ...s, [whoOf(a)]: t(e && e.body && e.body.changed ? 'asks.changed' : 'sess.answerRefused') }));
     } finally { setBusy(''); reload(); }
   };
+  const first = asks[0];
   return (
-    <section class="asks-card" aria-label={t('asks.title', { n: asks.length })}>
-      <header class="asks-head"><h2>{t('asks.title', { n: asks.length })}</h2></header>
-      <ul class="asks-list">
+    <section class={`asks-card${open ? '' : ' folded'}`} aria-label={t('asks.title', { n: asks.length })}>
+      <header class="asks-head">
+        <button type="button" class="asks-fold" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(o => !o)}>
+          <h2>{t('asks.title', { n: asks.length })}</h2>
+          {open ? null : <span class="asks-first muted">{first.session}: {first.prompt.tool || t('asks.tool')}</span>}
+          <span class="asks-chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        </button>
+      </header>
+      {open ? <ul class="asks-list">
         {asks.map(a => {
           const k = keyOf(a);
           return (
@@ -67,7 +91,7 @@ export function Asks() {
             </li>
           );
         })}
-      </ul>
+      </ul> : null}
     </section>
   );
 }

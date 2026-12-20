@@ -1961,6 +1961,7 @@ export default {
   // PERMISSION DIALOGS (asks.jsx): tool calls waiting on the owner, on the first page
   'asks.title': '{n} waiting for your OK',
   'asks.waiting': 'waiting {span}',
+  'asks.tool': 'a tool call',
   'asks.sent': 'Answered {session}.',
   'asks.changed': 'That request is no longer on its screen, so nothing was sent. Here is what it shows now.',
 };
