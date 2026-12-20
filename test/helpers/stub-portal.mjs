@@ -93,16 +93,21 @@ import crypto from 'node:crypto';
 // THE SUITE'S WAY THROUGH a ghost's browser, which reaches no port of this machine
 // (lib/ghost-net.mjs STUB_ENV): ports reserved before anything that reads them starts (the browser's
 // tool, fleet-serve's guard), and handed to each stand-in site in turn.
+//   A RESERVED PORT IS ONE STILL HELD. These were closed as soon as they were picked and bound
+// again by start() later, and in between the port was anybody's: a connection this machine made
+// in the meantime can be given it as its own end, and start() then died on EADDRINUSE, unhandled,
+// taking its helper's run with it (seen once, on a Linux runner). So each reserving server stays
+// listening, and start() takes it over as it is: the port is never let go.
 const reserved = [];
 export async function reserveStubPorts(n = 4) {
   for (let i = 0; i < n; i++) {
     const s = http.createServer();
     await new Promise(r => s.listen(0, '127.0.0.1', r));
-    reserved.push(s.address().port);
-    await new Promise(r => s.close(r));
+    s.unref();                      // held, not served: one never taken keeps nobody's process alive
+    reserved.push(s);
   }
-  process.env.GHOSTFLEET_BROWSER_STUB_PORTS = reserved.join(',');
-  return reserved.slice();
+  process.env.GHOSTFLEET_BROWSER_STUB_PORTS = reserved.map(s => s.address().port).join(',');
+  return reserved.map(s => s.address().port);
 }
 
 const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
@@ -141,7 +146,8 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   let flipWaiting = [], flipAsked = false, flipDone = null;
   const flipped = new Promise(r => { flipDone = r; });
   const cookie = (req, name) => { const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || ''); return m ? m[1] : ''; };
-  const server = http.createServer((req, res) => {
+  const server = reserved.shift()?.ref() || http.createServer();
+  server.on('request', (req, res) => {
     const u = new URL(req.url, 'http://x');
     const send = (status, html, headers = {}) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(html); };
     const go = (to, headers = {}) => { res.writeHead(303, { Location: to, ...headers }); res.end(); };
@@ -502,7 +508,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     }
     send(404, page('Not here', '<h1>Not here</h1>'));
   });
-  await new Promise(r => server.listen(reserved.shift() || 0, '127.0.0.1', r));
+  if (!server.listening) await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,

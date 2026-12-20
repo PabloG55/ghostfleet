@@ -2,6 +2,8 @@
 // test/helpers/push-probe.mjs — a fake push service, so the suite can prove a real push.
 //
 //     node push-probe.mjs --port N --sub FILE --out FILE [--status 201] [--body TEXT]
+//   --port 0 lets the system choose, and the subscription it writes names the port it got: a
+//   caller that picks a port, closes it and hands it over can find it taken by then.
 //
 // It stands in for web.push.apple.com: it mints a subscription (P-256 key pair + a
 // 16-byte auth secret), writes it to --sub for the test to POST at fleet-serve, answers
@@ -27,14 +29,14 @@ import http from 'node:http';
 
 const argv = process.argv.slice(2);
 const flag = (n, d = null) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
-const PORT = Number(flag('--port', 0));
+const PORT = flag('--port') === null ? NaN : Number(flag('--port'));
 const SUB_FILE = flag('--sub');
 const OUT = flag('--out');
 const STATUS = Number(flag('--status', 201));
 // What a real service says when it refuses — Apple's is {"reason":"BadJwtToken"} for a
 // VAPID token it will not accept — so a test can ask whether the sender kept the reason.
 const BODY = flag('--body', '');
-if (!PORT || !SUB_FILE || !OUT) {
+if (!Number.isInteger(PORT) || PORT < 0 || !SUB_FILE || !OUT) {
   console.error('usage: push-probe.mjs --port N --sub FILE --out FILE [--status 201]');
   process.exit(2);
 }
@@ -43,7 +45,7 @@ if (!PORT || !SUB_FILE || !OUT) {
 const ua = crypto.createECDH('prime256v1'); ua.generateKeys();
 const authSecret = crypto.randomBytes(16);
 const subscription = {
-  endpoint: `http://127.0.0.1:${PORT}/push/fake-endpoint`,
+  endpoint: '',                       // named once listening: with --port 0 only then is the port known
   keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: authSecret.toString('base64url') },
 };
 
@@ -127,6 +129,7 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   // The subscription file is the READY SIGNAL as well as the payload: the test waits for
   // it rather than sleeping, so a slow start cannot look like a push that never came.
+  subscription.endpoint = `http://127.0.0.1:${server.address().port}/push/fake-endpoint`;
   fs.writeFileSync(SUB_FILE, JSON.stringify(subscription, null, 2) + '\n');
   console.log(`push-probe: listening on ${subscription.endpoint} answering ${STATUS}`);
 });

@@ -46,6 +46,7 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
+import { serveUp } from './serve-up.mjs';
 import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 import { makeCa, startImap, message } from './imap-stub.mjs';
 
@@ -192,11 +193,14 @@ fs.writeFileSync(path.join(RT, 'bin', 'fleet-send'), `#!/bin/sh\nprintf '%s\\n' 
 fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `console.log(JSON.stringify({ project: process.argv[2], cards: [], free_worktrees: [], sessions: [],
   counts: { need_you: 0, working: 0, ready: 0, parked: 0, lost: 0, total: 0 } }));\n`);
 
-const free = async () => { const s = net.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; };
-const port = await free(), pushPort = await free();
-const base = `http://localhost:${port}`, api127 = `http://127.0.0.1:${port}`;
-fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 400, challenge: 400 },
-  push: { scan: 1, debounce: 0, quiet_after_poll: 0, at_mac_idle: 0 } }));
+// The server's port is set once it answers: test/helpers/serve-up.mjs says why it is not simply
+// picked and handed over. Until then nothing below is called.
+let port = 0, base = '', api127 = '';
+const configure = (p) => {
+  port = p; base = `http://localhost:${p}`; api127 = `http://127.0.0.1:${p}`;
+  fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port: p, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 400, challenge: 400 },
+    push: { scan: 1, debounce: 0, quiet_after_poll: 0, at_mac_idle: 0 } }));
+};
 const api = (method, route, body, headers = {}) => request(api127, method, route, { body, headers: { host: `localhost:${port}`, origin: base, ...headers } });
 const post = (verb, body) => api('POST', `/api/ghosts/${verb}`, body);
 const ghostOf = async (slug) => (((await api('GET', '/api/ghosts')).json || {}).ghosts || []).find(g => g.slug === slug) || null;
@@ -219,17 +223,17 @@ try {
   const ca = makeCa(path.join(tmp, 'ca'));
   env.GHOSTFLEET_IMAP_CA = ca.ca;
   imap = await startImap({ key: ca.key, cert: ca.cert, user: USER, password: IMAP_PW, messages: [] });
-  const log = fs.openSync(SLOG, 'a');
-  server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log], cwd: tmp });
-  fs.closeSync(log);
-  let up = false;
-  for (let n = 0; n < 150 && !up; n++) { try { up = (await api('GET', '/healthz')).status === 200; } catch {} if (!up) await pause(100); }
-  if (!up) throw new Error('the throwaway fleet-serve never answered');
+  await serveUp({
+    log: SLOG, configure,
+    start: (p, out) => (server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', out, out], cwd: tmp })),
+    up: async () => (await api('GET', '/healthz')).status === 200,
+  });
 
   // A phone, enrolled, subscribed to push at the stand-in service, which writes down every push it
   // decrypts: the push outbox.
   const plog = fs.openSync(path.join(tmp, 'push-probe.log'), 'a');
-  pushP = spawn(process.execPath, [path.join(HERE, 'push-probe.mjs'), '--port', String(pushPort), '--sub', PUSHSUB, '--out', PUSHED], { stdio: ['ignore', plog, plog] });
+  // --port 0: the probe binds whatever port it is given by the system and names it in PUSHSUB.
+  pushP = spawn(process.execPath, [path.join(HERE, 'push-probe.mjs'), '--port', '0', '--sub', PUSHSUB, '--out', PUSHED], { stdio: ['ignore', plog, plog] });
   fs.closeSync(plog);
   kids.push(pushP);
   for (let n = 0; n < 80 && !fs.existsSync(PUSHSUB); n++) await pause(100);
