@@ -49,6 +49,7 @@
 // THE SMOKE SET ALWAYS RUNS: the sweeps that read the whole tree or the whole suite, and the few
 // seconds-long groups that catch a broad break. It is a table, so `check` holds it to the file:
 // every name in it must be a group, and the set must stay seconds long.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -73,6 +74,7 @@ export const SMOKE = [
   'syntax',                                                         // every script parses
   "no tracked file carries this machine's home path",              // a sweep over every tracked file
   'nothing a checkout makes for itself is tracked',                 // the same
+  'no file asks whether it is the script being run by itself',      // the isMain sweep, over every tracked script
 ];
 // The smoke set's budget on the slower platform's table: it runs on every PR, twice.
 const SMOKE_BUDGET_S = 60;
@@ -760,4 +762,4 @@ function ci() {
   if (sum) fs.appendFileSync(sum, '### the plan\n\n```\n' + lines.join('\n') + '\n```\n');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (isMain(import.meta.url)) main(process.argv.slice(2));

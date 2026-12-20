@@ -1124,6 +1124,8 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   AF="$(mktemp -d "$TEST_RUNS.$$.affected.XXXXXX")"
   mkdir -p "$AF/test/helpers" "$AF/bin" "$AF/lib" "$AF/docs" "$AF/.github/workflows"
   cp "$ROOT/test/helpers/affected.mjs" "$ROOT/test/helpers/shard-plan.mjs" "$AF/test/helpers/"
+  # ...and the one lib module they import, the guard that says whether each is being run.
+  cp "$ROOT/lib/is-main.mjs" "$AF/lib/"
   # Line by line, not a heredoc: a `group` line at column 0 of THIS file would be one of this
   # suite's own groups (see the shards group above).
   printf '%s\n' '#!/usr/bin/env bash' 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' \
@@ -12372,6 +12374,120 @@ is "no tracked symlink points outside the repo" "" "${abs_links# }"
 probe="$(mktemp -d)"; ln -s /tmp "$probe/l"
 t="$(readlink "$probe/l")"; case "$t" in /*) caught=yes ;; *) caught=no ;; esac
 is "...an absolute symlink is what it catches"  "yes" "$caught"; rm -rf "$probe"
+
+group "no file asks whether it is the script being run by itself"
+# EVERY LIBRARY THAT IS ALSO A COMMAND asks "was I run, or imported?", and each used to answer
+# it inline, about forty different spellings of one comparison. Half compared argv[1] as the
+# caller spelled it with import.meta.url, which node has already resolved through every
+# symlink, so through any linked directory (~/.local/bin's links into the runtime, /tmp on
+# macOS, a home directory that became a link to the real one after an account rename) the
+# answer was "imported", the command block never ran, and the process exited 0 having printed
+# nothing. A shell caller reads that as an empty answer. lib/is-main.mjs is now the one place
+# the answer is worked out; this sweep keeps a new file from writing it inline again.
+#   It reads every tracked script for process.argv[1] within three lines of import.meta.url,
+# the shape every one of the forty had, on one line or split over two.
+#   KEPT AS IT IS, and why: mods/ghostfleet/hooks/login-capture.mjs. A mod's hook imports
+# nothing outside the mod (the mod-imports group holds it to that), so it cannot reach lib/,
+# and its own guard already compares real paths on both sides.
+if command -v node >/dev/null 2>&1; then
+  IMS="$(mktemp -d "$TEST_RUNS.$$.ismain.XXXXXX")"
+  cat > "$IMS/sweep.mjs" <<'SWEEP'
+import fs from 'node:fs';
+import path from 'node:path';
+const [root, ...files] = process.argv.slice(2);
+const KEEP = new Set(['lib/is-main.mjs', 'mods/ghostfleet/hooks/login-capture.mjs']);
+for (const f of files) {
+  if (KEEP.has(f) || !/\.(m|c)?[jt]s$/.test(f)) continue;
+  let lines; try { lines = fs.readFileSync(path.join(root, f), 'utf8').split('\n'); } catch { continue; }
+  lines.forEach((l, i) => {
+    if (!/process\.argv\[1\]/.test(l)) return;
+    const near = lines.slice(Math.max(0, i - 3), i + 4).join('\n');
+    if (/import\.meta\.url/.test(near)) console.log(`${f}:${i + 1}`);
+  });
+}
+SWEEP
+  found="$(git -C "$ROOT" ls-files -z | xargs -0 node "$IMS/sweep.mjs" "$ROOT")"
+  is "no tracked script compares argv[1] with import.meta.url itself (lib/is-main.mjs does)" "" "$found"
+  # ...and it can fail: the shapes it replaced, inline and split, are what it reports.
+  mkdir -p "$IMS/probe"
+  printf '%s\n' "if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();" > "$IMS/probe/one.mjs"
+  printf '%s\n' 'const IS_MAIN = !!process.argv[1] &&' '  pathToFileURL(process.argv[1]).href === import.meta.url;' > "$IMS/probe/two.mjs"
+  printf '%s\n' "if (isMain(import.meta.url)) main();" > "$IMS/probe/ok.mjs"
+  is "...an inline comparison and one split over two lines are what it reports" "one.mjs:1 two.mjs:1 two.mjs:2" \
+     "$(node "$IMS/sweep.mjs" "$IMS/probe" one.mjs two.mjs ok.mjs | tr '\n' ' ' | sed 's/ $//')"
+
+  # THE HELPER ITSELF, both ways: yes when the file is the script (by its own path, through a
+  # linked directory, and under a directory with a space in its name, which a guard reading
+  # `new URL(…).pathname` never matched because a pathname keeps %20), no when it is imported,
+  # and no, rather than a throw, under `node -e … <text>`, where argv[1] is not a path at all.
+  mkdir -p "$IMS/real dir"; ln -s "real dir" "$IMS/link"
+  printf '%s\n' "import { isMain } from '$ROOT/lib/is-main.mjs';" "console.log(isMain(import.meta.url) ? 'main' : 'imported');" > "$IMS/real dir/who.mjs"
+  is "isMain: the script by its real path, under a directory with a space in its name" "main" "$(node "$IMS/real dir/who.mjs")"
+  is "isMain: the same script through a symlinked directory" "main" "$(node "$IMS/link/who.mjs")"
+  is "isMain: the same file imported by another script" "imported" \
+     "$(node --input-type=module -e "await import('$IMS/link/who.mjs')" "$IMS/link/who.mjs-not")"
+  is "isMain: under node -e with a word for argv[1], no and no throw" "imported" \
+     "$(node --input-type=module -e "await import('$IMS/real dir/who.mjs')" 'not a path' 2>&1)"
+  rm -rf "${IMS:?}"
+else
+  skip "no file asks whether it is the script being run by itself" "node missing"
+fi
+
+group "a command reached through a symlinked install runs, and says so"
+# AN INSTALL REACHED THROUGH A LINK: the runtime under a home directory that is itself a
+# symlink to the real one, as it is after an account rename (/home/old -> /home/new, with
+# ~/.local/bin's links still spelled the old way). node loads the real file and argv[1] keeps
+# the link, so a guard comparing the two as spelled never ran its command: setting a project's
+# account printed "fleet-project: " and changed nothing, exit 0, and `get` showed `account ?`.
+# Run here through exactly that layout: a copy of the runtime under real/, reached only
+# through link -> real, and a bin/ of links into it.
+#   WATCHED GOING RED on staging's code before lib/is-main.mjs: the installer and the shard
+# planner printed nothing through the link; and with lib/accounts.mjs as it was before it
+# compared real paths, the first row printed nothing and the get row showed `?`, the exact
+# symptom above.
+#   The last rows hold fleet-project to what it does when its helper prints nothing at all:
+# that is never an answer from lib/accounts.mjs, so it is an error that says the helper did not
+# run, not a blank line under exit 0.
+if command -v node >/dev/null 2>&1; then
+  SYM="$(cd "$(mktemp -d "$TEST_RUNS.$$.symlinked.XXXXXX")" && pwd -P)"
+  SG="$SYM/link/libexec/ghostfleet"
+  mkdir -p "$SYM/real/libexec/ghostfleet" "$SYM/home/.config/ghostfleet" "$SYM/home/.local/bin" "$SYM/src/acme-api"
+  for d in bin lib ee test; do cp -R "$ROOT/$d" "$SYM/real/libexec/ghostfleet/"; done
+  ln -s real "$SYM/link"
+  ln -s "$SG/bin/fleet-project" "$SYM/home/.local/bin/fleet-project"
+  printf 'acme-api\t%s\twork\n' "$SYM/src/acme-api" > "$SYM/home/.config/ghostfleet/projects"
+  sx() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR \
+           -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_EXPERIMENTAL_DIR HOME="$SYM/home" "$@"; }
+  sfp() { sx "$SYM/home/.local/bin/fleet-project" "$@"; }
+  is "lib/accounts.mjs project-get, run through the linked directory, answers" "default" \
+     "$(sx node "$SG/lib/accounts.mjs" project-get cf-acme-api | cut -f1)"
+  # `install --help`, not a bare `--help`: the installer reads its first word as the command,
+  # so a bare flag is an install, which on macOS refuses with a text that also names
+  # ghostfleet-cli and on Linux runs the prerequisite check. A row matching the name passed on
+  # one and failed on the other for the same code. The line matched is one only USAGE prints.
+  is "ee/install/cli.mjs install --help, through the link, prints its usage" "yes" \
+     "$([ "$(node "$SG/ee/install/cli.mjs" install --help 2>&1 | grep -c '^  npx ghostfleet-cli uninstall ')" -ge 1 ] && echo yes || echo no)"
+  is "test/helpers/shard-plan.mjs names, through the link, lists the suite's groups (this one among them)" "yes" \
+     "$([ "$(node "$SG/test/helpers/shard-plan.mjs" names </dev/null 2>&1 | grep -cF 'a command reached through a symlinked install runs')" -ge 1 ] && echo yes || echo no)"
+  is "fleet-project get acme-api, from ~/.local/bin's link, shows the real account, not ?" \
+     "account default (the profile's login)" \
+     "$(sfp get acme-api 2>&1 | awk '$1 == "account" { $1 = $1; print }')"
+  out="$(sfp set acme-api account default 2>&1)"
+  is "setting acme-api's account to default, from the same link, says what it did" "yes" \
+     "$(grep -q "^fleet-project: 'acme-api'" <<< "$out" && echo yes || echo "no: $out")"
+
+  # SILENCE IS AN ERROR: a stand-in for a helper whose command block never runs.
+  printf '%s\n' 'process.exit(0);' > "$SYM/real/libexec/ghostfleet/lib/accounts.mjs"
+  out="$(sfp set acme-api account default 2>&1)"; rc=$?
+  is "a set whose helper printed nothing fails, and says the helper did not run" "1 yes" \
+     "$rc $(grep -q 'NOT set.*never ran' <<< "$out" && echo yes || echo no)"
+  out="$(sfp get acme-api 2>&1)"; rc=$?
+  is "...and so does get, with the account row saying the same" "1 yes" \
+     "$rc $(grep -qE '^account +\? +\(lib/accounts.mjs printed nothing .*never ran' <<< "$out" && echo yes || echo no)"
+  rm -rf "${SYM:?}"
+else
+  skip "a command reached through a symlinked install runs, and says so" "node missing"
+fi
 
 group "the pre-push hook refuses to publish a withheld name"
 # WHY A HOOK IS TESTED AT ALL, and why the suite could not have caught what it catches.
@@ -24962,7 +25078,7 @@ printf '{"name":"x","private":true,"scripts":{"build":"exit 0"}}\n' > "$CB/good/
 # and the checker that came with it. cf-sync asks that checker of every client it stages, so a
 # stand-in phone.js would be refused — which is the next rows' point, not this one's.
 cp -R "$ROOT/web" "$CB/good/"
-cp "$ROOT/lib/client-build.mjs" "$CB/good/lib/"
+cp "$ROOT/lib/client-build.mjs" "$ROOT/lib/is-main.mjs" "$CB/good/lib/"
 out_ok="$(CLAUDE_FLEET_HOME="$CB/rt3" "$ROOT/bin/cf-sync" "$CB/good" 2>&1)"; rc_ok=$?
 is "a buildable source builds and syncs"  "0"   "$rc_ok"
 is "...and says it is building"           "1"   "$([ "$(printf '%s' "$out_ok" | grep -c 'building the phone client')" -ge 1 ] && echo 1 || echo 0)"
@@ -36777,8 +36893,11 @@ STUB
      "$(exlaunch "$EX/install/bin/claude-here" master CLAUDE_FLEET_RESUME="$M")"
   # ...and the next one written that way. Everything the fleet runs from its install, asked
   # of the line that decides "am I the program": argv[1] must be realpath'd before it is
-  # compared, because import.meta.url already is.
+  # compared, because import.meta.url already is. lib/is-main.mjs is where that comparison now
+  # lives for every file, so it is the one file not asked (the smoke group "no file asks
+  # whether it is the script being run by itself" sweeps the whole tree for the inline form).
   exbad="$(cd "$ROOT" && git ls-files -- 'bin/*.mjs' 'lib/*.mjs' 'mcp/*.mjs' 'hooks/*.mjs' 'mods/*.mjs' 'scripts/*.mjs' \
+     | grep -vxF lib/is-main.mjs \
      | xargs grep -n 'process\.argv\[1\]' 2>/dev/null | grep 'import\.meta' \
      | grep -vE 'realpathSync\(process\.argv\[1\]\)|real\(process\.argv\[1\]\)')"
   is "X1: every installed .mjs compares a realpath'd argv[1] with import.meta.url" "" "$exbad"

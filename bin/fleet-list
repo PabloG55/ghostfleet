@@ -297,7 +297,9 @@ while IFS= read -r name; do
   case "$st:$name:${_ag:-claude}" in parked:*|dead:*|*:_*|*:"$SELF":*|*:claude|*:shell) ;; *)
     if [ -f "$LIB_DIR/pane-limit.mjs" ] && command -v node >/dev/null 2>&1; then
       _lpane="$(tmux -u -L "$SOCK" capture-pane -p -t "$name" 2>/dev/null)"
-      if _lat="$(node "$LIB_DIR/pane-limit.mjs" "${_ag:-claude}" <<< "$_lpane" 2>/dev/null)"; then
+      # A limit always comes with its reset time: exit 0 with nothing printed is the helper not
+      # having run (lib/is-main.mjs), and it must not mark every row as limited.
+      if _lat="$(node "$LIB_DIR/pane-limit.mjs" "${_ag:-claude}" <<< "$_lpane" 2>/dev/null)" && [ -n "$_lat" ]; then
         st="limit"; mark="resets $_lat"
       fi
     fi ;;
