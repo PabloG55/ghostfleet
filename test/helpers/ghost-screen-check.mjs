@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -150,6 +150,8 @@ is('a ghost cannot write who may use the screen', 'deny',
    G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.SCREEN_FILE), content: '{}' }, {}, ctx).verdict);
 is('… nor who may use this computer', 'deny',
    G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.COMPUTER_FILE), content: '{}' }, {}, ctx).verdict);
+is('… nor the language it is held to answer in', 'deny',
+   G.decide('Write', { file_path: path.join(tmp, 'ghosts', G.LANG_FILE), content: 'en' }, {}, ctx).verdict);
 // …nor turn it on through fleet-ghost: with its session cleared from its environment the server
 // would take it for the owner, so the command is refused before it runs, with every switch off too.
 const allOff = { switches: { message: false, data: false, money: false, host: false } };
@@ -181,7 +183,7 @@ is('… and for a shortcut a field takes as editing, which holds nothing on its 
    'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to press Ctrl+A in "Cliente"',
    M.actPlain(firstAct(G.screenDecide(hands({ action: 'type', target: field('Cliente'), window: W, keys: ['ctrl+a'], length: 0 }), {}))));
 is('told no, the ghost says in one line what it could not do and does not try another way', true,
-   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
+   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line, in the owner's language, what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
 const md = M.claudeMd({ name: 'Steady Heron', screen: true });
 is('the ghost\'s CLAUDE.md says the screen works in the background, how to retry, and what an Esc means', [true, true, true, true, false],
    [/Everything is done in the background first/.test(md), /nothingHappened: true/.test(md), /"paused: the person pressed Esc"/.test(md), /asks? the owner for their mouse and keyboard/.test(md),
@@ -481,6 +483,169 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   s.close();
 }
 {
+  // KEYS INTO A CHROMIUM WINDOW go another way, and the helper names it; after an Enter it reads the
+  // field again. A chat app built on Chromium once took a background Enter as a line break and the
+  // ghost told the person to press Enter: text still in the field after Enter says it did not send,
+  // and points the ghost at the window, never at the person.
+  const how = 'WM_ACTIVATE, then WM_KEYDOWN/WM_KEYUP';
+  const bgKeys = (stayed) => scripted({ bg: (a) => (a.route === 'keys' ? { ok: true, result: 'done', how, ...(stayed === undefined ? {} : { stayed }) } : null) });
+  let s = new Screen({ helper: bgKeys(true), check: checker().check });
+  const kept = words(await s.call('type', { name: 'Cliente', keys: ['enter'] }));
+  is('an Enter the helper sent its own way is said so, and one that left the text in the field says it did not send it, and not to ask the person',
+     [true, true], [kept.startsWith(`Pressed enter in "Cliente" in "W" in the background, by message ${how}.`), kept.endsWith(STAYED)]);
+  s.close();
+  const plainly = [];
+  for (const stayed of [false, undefined]) {
+    s = new Screen({ helper: bgKeys(stayed), check: checker().check });
+    plainly.push(words(await s.call('type', { name: 'Cliente', keys: ['enter'] })).includes(STAYED));
+    s.close();
+  }
+  is('… and one that emptied the field, or whose field could not be read, says nothing more', [false, false], plainly);
+  // With the person's hands: the field the guard was shown, then the same reading.
+  const once = () => checker(() => ({ verdict: 'allow', by: 'once' }));
+  let h = scripted({ type: () => ({ ok: true, stayed: true }) });
+  s = new Screen({ helper: h, check: once().check });
+  const hk = words(await s.call('type', { name: 'Cliente', keys: ['enter'] }));
+  is('with the person\'s keyboard too: an Enter into the field the guard was shown, and text still in it says it did not send',
+     [true, true, true], [/with the person's mouse and keyboard \(allowed once by the owner\)\./.test(hk), hk.includes(STAYED), h.args.find(x => x.op === 'type')?.expect === '2']);
+  s.close();
+  h = scripted({ type: () => ({ ok: false, error: 'changed', text: 'the focus could not be put on that field, so nothing was typed' }) });
+  s = new Screen({ helper: h, check: once().check });
+  const lost = await s.call('type', { name: 'Cliente', keys: ['enter'] });
+  is('a press the person\'s hands were given for and that failed is not handed back to them', [true, true],
+     [lost.isError === true, words(lost) === `the focus could not be put on that field, so nothing was typed${NO_HAND_BACK}`]);
+  s.close();
+  // … but an Esc is the person taking their screen back, and that answer stands as it is.
+  h = scripted({ type: () => { h.esc(); return { ok: false, error: 'paused' }; } });
+  s = new Screen({ helper: h, check: once().check });
+  is('… while a press their Esc stopped says only that', PAUSED, words(await s.call('type', { name: 'Cliente', keys: ['enter'] })));
+  s.close();
+}
+{
+  // WINDOWS THAT SHARE A TITLE. A Store app's frame and its content once read as two windows with one
+  // title and the ghost gave up, while the person saw one; the helper now offers only windows a person
+  // could use (the windows-latest job holds that on a real desktop). Two REAL windows with one title are
+  // still two: the ghost is told each by its handle and chooses, and the tools take the handle.
+  const N = 'Stand-in notes';
+  const A = { handle: 11, title: N, process: 'acme-web', pid: 501, rect: [80, 420, 376, 239], minimized: false };
+  const B = { handle: 22, title: N, process: 'acme-web', pid: 502, rect: [560, 420, 376, 239], minimized: false };
+  const C = { handle: 33, title: N, process: 'acme-web', pid: 503, rect: [200, 200, 376, 239], minimized: true };
+  const INV = { handle: 7, title: 'Stand-in invoices', process: 'powershell', pid: 500, rect: [120, 140, 436, 339], minimized: false };
+  const ALL = [INV, A, B, C];
+  // Windows' helper: by that title, which ones (each with what tells them apart); by handle, that one.
+  const twin = (names) => {
+    const pick = (a) => {
+      if (a.handle) return ALL.find(w => w.handle === a.handle) || 'gone';
+      if (a.window === N) return null;
+      // No window at all is the one in front, as the helper reads it.
+      return a.window ? INV : B;
+    };
+    const amb = () => ({ ok: false, error: 'ambiguous', text: `3 windows are called "${N}"`, windows: names ? [N, N, N] : [A, B, C].map(w => ({ ...w, front: w.handle === 22 })) });
+    const at = (a, f) => { const w = pick(a); if (w === 'gone') return { ok: false, error: 'gone', text: 'no window open now has that handle' }; return w ? f(w) : amb(); };
+    const target = (a) => (a.name === 'Emitir' ? { name: 'Emitir', type: 'Button', enabled: true, runtimeId: '5' } : a.name === 'Cliente' || !a.name ? { name: 'Cliente', type: 'Edit', editable: true, enabled: true, runtimeId: '2' }
+      : { name: a.name, type: 'Button', enabled: true, runtimeId: '1' });
+    return scripted({
+      routes: { invoke: 'done', settext: 'done', keys: 'done' },
+      windows: () => ({ ok: true, windows: ALL, foreground: 22 }),
+      focus: (a) => at(a, w => ({ ok: true, window: w, foreground: false, restored: false })),
+      look: (a) => (a.x !== undefined ? null : at(a, w => ({ ok: true, png: 'iVBORw0KGgo=', width: 10, height: 10, origin: [w.rect[0], w.rect[1]], scale: 1, window: w }))),
+      tree: (a) => at(a, w => ({ ok: true, window: w, elements: [{ depth: 0, name: w.title, type: 'Window' }, { depth: 1, name: 'Guardar', type: 'Button', enabled: true }] })),
+      resolve: (a) => (a.x !== undefined ? { ok: true, target: target({ name: 'Guardar' }), point: [a.x, a.y], window: ALL.find(w => w.handle === a.handle) || INV }
+        : at(a, w => ({ ok: true, target: target(a), point: [5, 5], window: w }))),
+      focused: (a) => at(a, w => ({ ok: true, target: target({}), window: w })),
+    });
+  };
+  // The guard as the server runs it: screenDecide on every press, held or allowed.
+  const judge = () => {
+    const asked = [];
+    const check = async (req) => { asked.push(req); if (req.did) return { verdict: 'allow' }; const d = G.screenDecide(req, {}); return d.verdict === 'allow' ? { verdict: 'allow' } : { verdict: 'hold', reason: `HELD: ${d.acts[0].reasons.join(',')}. Ask the owner.` }; };
+    return { asked, check };
+  };
+  const sentArgs = (h, op) => h.args.filter(x => x.op === op).map(({ op: _o, ...rest }) => rest);
+
+  let h = twin(), j = judge(), s = new Screen({ helper: h, check: j.check });
+  const list = words(await s.call('windows'));
+  is('the windows tool gives each window its handle, its program, its size and place, minimized, and which is in front',
+     [true, true, true, true],
+     [list.includes(`- handle 22: "${N}" (acme-web), 376×239 at 560,420 — in front`), list.includes(`- handle 33: "${N}" (acme-web, minimized), 376×239 at 200,200`),
+      list.includes('- handle 7: "Stand-in invoices" (powershell), 436×339 at 120,140'), /share a title: say which one with its handle/.test(list)]);
+  s.close();
+
+  // By a title two real windows share: each tool answers which, and nothing is chosen or pressed.
+  const by = { focus: {}, look: {}, tree: {}, click: { name: 'Guardar' }, type: { name: 'Cliente', text: 'x' } };
+  const told = [];
+  h = twin(); j = judge(); s = new Screen({ helper: h, check: j.check });
+  for (const [tool, extra] of Object.entries(by)) {
+    const r = await s.call(tool, { ...extra, window: N });
+    const t = words(r);
+    told.push([tool, r.isError === true, [11, 22, 33].every(n => t.includes(`handle ${n}: "${N}"`)), t.includes('— in front'), /minimized/.test(t), /handle set to the one you mean/.test(t)]);
+  }
+  is('two real windows with one title, by that title: focus, look, tree, click and type each list them by handle, program, place, minimized and in front, say to choose by handle, and press nothing',
+     [...Object.keys(by).map(t => [t, true, true, true, true, true]), [], []],
+     [...told, h.sent.filter(x => x.startsWith('bg:') || x === 'click' || x === 'type'), j.asked.filter(q => q.action === 'click' || q.action === 'type')]);
+  s.close();
+
+  // A handle picks one: every tool sends the helper that handle, never a title.
+  h = twin(); j = judge(); s = new Screen({ helper: h, check: j.check });
+  const picked = [];
+  for (const [tool, extra] of Object.entries(by)) picked.push([tool, (await s.call(tool, { ...extra, handle: 22 })).isError === true]);
+  is('a handle picks one: focus, look, tree, click and type each work in the window with that handle', Object.keys(by).map(t => [t, false]), picked);
+  is('… and the helper is sent that handle and no title, for each', [[{ handle: 22 }], [{ handle: 22 }], [{ handle: 22 }], [22, undefined], [22, undefined]],
+     [sentArgs(h, 'focus').map(a => ({ handle: a.handle, ...(a.window !== undefined ? { window: a.window } : {}) })),
+      sentArgs(h, 'look').map(a => ({ handle: a.handle, ...(a.window !== undefined ? { window: a.window } : {}) })),
+      sentArgs(h, 'tree').map(a => ({ handle: a.handle, ...(a.window !== undefined ? { window: a.window } : {}) })),
+      [sentArgs(h, 'resolve')[0]?.handle, sentArgs(h, 'resolve')[0]?.window], [sentArgs(h, 'resolve')[1]?.handle, sentArgs(h, 'resolve')[1]?.window]]);
+  is('… the banner names the window by its title', [N], [...new Set(sentArgs(h, 'watch').map(a => a.where).filter(Boolean))]);
+  is('… a look, a read, tells the guard the window\'s own title and program', { title: N, process: 'acme-web' }, j.asked.find(q => q.action === 'look')?.window);
+  const said = words(await s.call('click', { name: 'Guardar', handle: 22 }));
+  is('… and the answer says which window, by its handle, so the ghost can say which it chose', true, said.startsWith(`Clicked "Guardar" in "${N}" (handle 22) in the background`));
+  s.close();
+
+  // THE GUARD asks about a press in a window chosen by handle exactly as by a title only that window has.
+  const ask = async (args) => {
+    const hh = twin(), jj = judge(), ss = new Screen({ helper: hh, check: jj.check });
+    const r = await ss.call('click', { name: 'Emitir', ...args });
+    ss.close();
+    const q = jj.asked.find(x => x.action === 'click') || {};
+    return { held: r.isError === true && /^HELD: issue/.test(words(r)), window: q.window, target: q.target, fp: G.screenFingerprint(G.screenAct(q), q), pressed: hh.sent.filter(x => x.startsWith('bg:')) };
+  };
+  const byTitle = await ask({ window: 'Stand-in invoices' }), byHandle = await ask({ handle: 7 });
+  is('Emitir in a window chosen by handle is held as by its title: the same window, the same press, one fingerprint, and nothing pressed',
+     [true, true, true, true, [], []],
+     [byTitle.held, byHandle.held, JSON.stringify([byTitle.window, byTitle.target]) === JSON.stringify([byHandle.window, byHandle.target]), byTitle.fp === byHandle.fp, byTitle.pressed, byHandle.pressed]);
+
+  // A handle no window has now is refused before the guard is asked or anything is read in a window.
+  h = twin(); j = judge(); s = new Screen({ helper: h, check: j.check });
+  const stale = await s.call('click', { name: 'Guardar', handle: 99 });
+  is('a handle no window has now is refused before the guard is asked or any window is read', [true, true, [], []],
+     [stale.isError === true, /no window open now has the handle 99/.test(words(stale)), j.asked, h.sent.filter(x => ['resolve', 'focused', 'look', 'tree', 'focus'].includes(x))]);
+  const odd = await s.call('look', { handle: 'twenty-two' });
+  is('… and so is a handle that is not a whole number', [true, true], [odd.isError === true, /a handle is the number the windows tool gives/.test(words(odd))]);
+  const clash = await s.call('focus', { handle: 22, window: 'invoices' });
+  is('… and a handle and a title that name different windows', [true, true], [clash.isError === true, /does not have "invoices" in it/.test(words(clash))]);
+  s.close();
+
+  // Typing with a handle and no field: into what has the focus in that window.
+  h = twin(); j = judge(); s = new Screen({ helper: h, check: j.check });
+  const ty = await s.call('type', { handle: 33, text: 'hola' });
+  is('type with a handle and no field types into what has the focus in that window', [false, [{ handle: 33 }], true],
+     [ty.isError === true, sentArgs(h, 'focused').map(a => ({ handle: a.handle, ...(a.window !== undefined ? { window: a.window } : {}) })), words(ty).includes(`into "Cliente" in "${N}" (handle 33)`)]);
+  // A point is a point of the last look, in the window it was of.
+  await s.call('look', { handle: 11 });
+  const elsewhere = await s.call('click', { x: 3, y: 3, handle: 22 });
+  const here = await s.call('click', { x: 3, y: 3, handle: 11 });
+  is('a point is a point of the last look: with another window\'s handle it is refused, with that window\'s it is found there', [true, false, 11],
+     [elsewhere.isError === true, here.isError === true, sentArgs(h, 'resolve').filter(a => a.x !== undefined).at(-1)?.handle]);
+  s.close();
+
+  // A Mac's helper names the windows only: the rest comes from the windows list.
+  h = twin(true); j = judge(); s = new Screen({ helper: h, check: j.check });
+  const mac = words(await s.call('focus', { window: N }));
+  is('a helper that names the windows that share a title, and nothing more, is answered from the windows list, by handle', true,
+     [11, 22, 33].every(n => mac.includes(`handle ${n}: "${N}"`)) && !mac.includes('Stand-in invoices'));
+  s.close();
+}
+{
   // ESC: with the person's mouse in use, one Esc ends it at once, until their next message.
   const turn = path.join(tmp, 'turn-esc');
   const h = scripted(), c = checker(() => ({ verdict: 'allow', by: 'once' }));
@@ -703,6 +868,11 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const tools = Object.fromEntries((list.result?.tools || []).map(t => [t.name, Object.keys(t.inputSchema?.properties || {})]));
   is('type takes a field by its name and a window, and click and type take nothingHappened', [true, true, true, true],
      [tools.type?.includes('name'), tools.type?.includes('window'), tools.type?.includes('nothingHappened'), tools.click?.includes('nothingHappened')]);
+  const schema = Object.fromEntries((list.result?.tools || []).map(t => [t.name, t.inputSchema || {}]));
+  is('focus, look, tree, click and type take a window\'s handle beside its title, as an integer, and focus needs one or the other, not the title',
+     [['focus', 'integer', false], ['look', 'integer', false], ['tree', 'integer', false], ['click', 'integer', false], ['type', 'integer', false], true],
+     [...['focus', 'look', 'tree', 'click', 'type'].map(t => [t, schema[t]?.properties?.handle?.type, (schema[t]?.required || []).includes('window')]),
+      /handle/.test((list.result?.tools || []).find(t => t.name === 'windows')?.description || '')]);
 
   const look = await m.call('look', { window: 'Stand-in' });
   is('look answers with the picture of the window', 'image', look.content?.[0]?.type);

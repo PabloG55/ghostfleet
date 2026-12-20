@@ -11,6 +11,7 @@
 // It also copies tokens.css into manual.html (between the tokens:begin/end markers),
 // because the manual has to be ONE page that opens on its own.
 
+import { isMain } from '../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,7 +139,7 @@ export function injectTokens(html, css) {
   return html.replace(TOKENS_RE, (_, a, b) => a + css + b);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   fs.mkdirSync(OUT, { recursive: true });
   for (const [file, body] of Object.entries(variants(shipRows()))) {
     fs.writeFileSync(path.join(OUT, file), body);

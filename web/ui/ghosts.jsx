@@ -59,10 +59,15 @@ const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.sta
   : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' || status === 'reloading' ? t('ghosts.restarting')
   : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
   : status === 'signin' ? t('ghosts.needsSignin')
+  : status === 'idle' ? t('ghosts.idle')
   : (STATUS[status] || STATUS.unknown).label);
 // A restart to load a change, as its chat line says it: coming, under way, done (GhostChat).
 const RELOAD_LINES = ['ghosts.event.reloadSoon', 'ghosts.event.reloading', 'ghosts.event.reloaded'];
-const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
+// A ghost that is up with nothing to do is waiting for its owner, not idle: «Inactiva» read as broken.
+// It says the same word as a ghost that finished its turn, and wears that one's colour, so the roster
+// never has "Ready" and "Idle" side by side; the hint under the word is what tells them apart.
+const statusHint = (status) => (status === 'idle' ? t('ghosts.idle.hint') : status === 'ready' ? STATUS.ready.hint : undefined);
+const statusColor = (status) => (status === 'idle' ? STATUS.ready.color : status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
 
 // ── ROOM FOR ANOTHER GHOST (lib/ghost-capacity.mjs) ──────────────────────────────────────────
 // No count: memory decides. The roster's foot says what the ghosts use and what is left, in the
@@ -270,7 +275,7 @@ function DrawerList({ close, id }) {
        onClick={(e) => { e.preventDefault(); close(); fleet.go(route(idOf(g))); }}>
       <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
       <span class="grow ellipsis ghost-nav-name">{g.name}</span>
-      <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>
+      <span class={`ghost-st small c-${statusColor(stateOf(g))}`} title={statusHint(stateOf(g))}>{statusWord(stateOf(g), g)}</span>
     </a>
   );
   return (
@@ -512,7 +517,7 @@ export function Ghosts({ id, signin = null }) {
         <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
         <span class="ghost-row-text">
           <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
-          <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
+          <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`} title={statusHint(stateOf(g))}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
           {/* What it is for, one line: a name says who, and this says why you would open it. */}
           <span class="ghost-row-role muted">{g.about}</span>
         </span>
@@ -725,7 +730,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
             {g.guard?.computer ? <span class="ghost-computer-badge">{t('ghosts.computer.on')}</span> : null}</h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
-          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status, g)}</span>
+          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`} title={statusHint(status)}>{statusWord(status, g)}</span>
             {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined}
                                aria-haspopup={control[0] === 'signin' ? 'dialog' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
             <span class="ghost-role muted">{g.about}</span></p>
@@ -1455,6 +1460,14 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
   const mac = st.mac || {};
   const owner = !!fleet.ghostScreenHere && !!fleet.ghostVerb;
   const [busy, setBusy] = useState('');
+  // The help under a step that still reads Off: he pressed its Open, left, came back, and the Mac
+  // read after he came back still says Off. The switch itself cannot be read here (the list lives
+  // in a database a user program cannot open), so this is the only sign a row he turned on is an
+  // old one, from a program made earlier with the same id, which macOS does not count for this one.
+  const [stuck, setStuck] = useState([]);
+  const opened = useRef(new Set());   // steps whose Open he pressed this time the sheet has been up
+  const comeBack = useRef(false);     // he has come back since: the next read is the one that counts
+  const wasStale = useRef(false);     // the helper was made from an older source when the sheet saw it
   const said = useRef(onState); said.current = onState;
   useEffect(() => {
     if (!owner) return undefined;
@@ -1467,20 +1480,31 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
       if (document.visibilityState === 'hidden') return;
       if (asking) { again = true; return; }
       asking = true; again = false;
-      try { const r = await fleet.ghostScreenHere(); if (live && r && typeof r.here === 'string') said.current({ here: r.here, mac: r.mac || null }); }
+      // Only a read that went out after he came back counts as "still Off after coming back": the
+      // slow read every few seconds, sent while he was away in System Settings, must not.
+      const back = comeBack.current; comeBack.current = false;
+      try {
+        const r = await fleet.ghostScreenHere();
+        if (live && r && typeof r.here === 'string') {
+          said.current({ here: r.here, mac: r.mac || null });
+          if (back) setStuck([...opened.current]);
+        }
+      }
       catch {} finally { asking = false; }
       if (again && live) read();
     };
+    const returned = () => { if (opened.current.size) comeBack.current = true; read(); };
     read();
     const every = setInterval(read, MAC_POLL);
-    addEventListener('focus', read); document.addEventListener('visibilitychange', read);
-    return () => { live = false; clearInterval(every); removeEventListener('focus', read); document.removeEventListener('visibilitychange', read); };
+    addEventListener('focus', returned); document.addEventListener('visibilitychange', returned);
+    return () => { live = false; clearInterval(every); removeEventListener('focus', returned); document.removeEventListener('visibilitychange', returned); };
   }, [owner]);
   const on = (k) => mac[k] === true;
   const both = st.here === 'ok' && on('accessibility') && on('recording');
   const next = MAC_STEPS.find(k => !on(k));
   const open = async (which) => {
     if (busy || !owner) return;
+    opened.current.add(which); setStuck(x => x.filter(k => k !== which));   // pressed again: say nothing until he is back again
     setBusy(which);
     try {
       const r = await fleet.ghostVerb('screen-setup', { open: which });
@@ -1489,7 +1513,8 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
     } catch (x) { toast(x.message || String(x), 'bad'); }
     finally { setBusy(''); }
   };
-  const last = both ? 'done' : mac.built !== 'current' ? 'first' : 'back';
+  if (mac.built === 'stale') wasStale.current = true;
+  const last = both ? 'done' : wasStale.current ? 'stale' : mac.built !== 'current' ? 'first' : 'back';
   return (
     <Modal sheet title={t('ghosts.screen.macSetup.title')} onClose={onClose}>
       <div class="modal-body ghost-elsewhere ghost-mac">
@@ -1498,7 +1523,10 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
           {MAC_STEPS.map((k, i) => (
             <li key={k} class={`ghost-mac-step${on(k) ? ' is-on' : ''}`} data-step={k} data-on={on(k) ? 'true' : 'false'}>
               <span class="ghost-mac-n" aria-hidden="true">{on(k) ? <Icon name="check" /> : i + 1}</span>
-              <span class="ghost-mac-text"><span>{t(`ghosts.screen.macSetup.${k}`)}</span><span class="muted small">{t(`ghosts.screen.macSetup.${k}.what`)}</span></span>
+              <span class="ghost-mac-text"><span>{t(`ghosts.screen.macSetup.${k}`)}</span><span class="ghost-mac-sub small">
+                <span class="muted">{t(`ghosts.screen.macSetup.${k}.what`)}</span>
+                <span class="ghost-mac-stuck" data-stuck={stuck.includes(k) && !on(k) ? 'true' : undefined} aria-hidden={!(stuck.includes(k) && !on(k)) || undefined}>{t('ghosts.screen.macSetup.stuck')}</span>
+              </span></span>
               <span class="ghost-mac-state">
                 <span class="ghost-mac-on" aria-hidden={!on(k) || undefined}>{t('ghosts.screen.macSetup.on')}</span>
                 <span class="ghost-mac-off" aria-hidden={on(k) || undefined}>
@@ -1515,7 +1543,7 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
           ))}
         </ol>
         <p class="ghost-mac-last" aria-live="polite">
-          {['first', 'back', 'done'].map(k => (
+          {['first', 'stale', 'back', 'done'].map(k => (
             <span key={k} class={`ghost-mac-${k}`} aria-hidden={k !== last || undefined}>
               {k === 'done' ? <><Icon name="check" /><span>{t('ghosts.screen.macSetup.done', { name: g.name })}</span></> : t(`ghosts.screen.macSetup.${k}`)}
             </span>

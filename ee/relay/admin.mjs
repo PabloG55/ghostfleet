@@ -23,6 +23,7 @@
 // machine within 24 hours, and a copy of the relay's files cannot (§5.1). The running relay
 // reads every change here within a second: a disabled or removed machine's live link is cut
 // then, not at its next sign-in.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as S from './store.mjs';
@@ -153,7 +154,7 @@ export function run(argv, { env = process.env, out = (s) => process.stdout.write
   return cmd ? 2 : 0;
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try { process.exit(run(process.argv.slice(2))); }
   catch (e) { process.stderr.write(`relay-admin: ${e.message}\n`); process.exit(1); }
 }

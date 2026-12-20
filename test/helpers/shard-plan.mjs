@@ -39,6 +39,7 @@
 // somewhere sensible and the next refresh measures it. Longest unit first onto the lightest
 // shard, ties to the lower number — deterministic, so every shard computes the same plan
 // without talking to the others, and the coverage check can recompute it.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -198,7 +199,7 @@ function readRan(file) {
 }
 
 // Run as a command, not when imported: test/helpers/affected.mjs reads the same segmentation.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (isMain(import.meta.url)) main(process.argv.slice(2));
 
 function main([cmd, ...args]) {
 const shardArgs = () => {

@@ -36,6 +36,7 @@
 //   - whatever still gets through: the run ends by comparing the ids in the owner's real connect
 //     store with the ones it had at the start (`ids`, `new`). Ids only — a token's value is never
 //     in the store, and the hash of it that is never leaves this process.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,6 +86,8 @@ export const STORES = [
   { env: 'GFW_PIPER_CACHE', rel: '.cache/ghostfleet-web/speech' },
   // The suite's own choice since before this list: no holds, and nowhere a write could make one.
   { env: 'FLEET_HOLDS_FILE', rel: '.config/ghostfleet/holds.json', ask: ['lib/hold.mjs', 'holdsFile'] },
+  // When the owner last typed, on the web and in the grid (since you left).
+  { env: 'FLEET_PRESENCE_FILE', rel: '.config/ghostfleet/presence.json', ask: ['lib/since-you-left.mjs', 'presenceFile'] },
 ];
 // AN AGENT'S OWN PROFILE: not ghostfleet's, written by it all the same. Moved by HOME like the
 // rest; NOT pointed into the run for eng(), which needs the caller's own to be logged in.
@@ -326,8 +329,7 @@ export function ids(dir) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const isMain = (() => { try { return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
-if (isMain) {
+if (isMain(import.meta.url)) {
   const rows = (r) => r.forEach(([n, w, g]) => process.stdout.write(`${n}${US}${w}${US}${g}\n`));
   if (cmd === 'env' && rest[0]) process.stdout.write(envFor(rest[0]).join('\n') + '\n');
   else if (cmd === 'resolve') for (const r of await resolve()) process.stdout.write(r.join('\t') + '\n');

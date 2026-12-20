@@ -14,6 +14,9 @@ const saved = () => { try { return normLang(localStorage.getItem(KEY)); } catch 
 // so the phone never shows a page in one language holding a client in the other. A choice saved in
 // this machine's settings still comes first: that one the person made, and the page's is a guess.
 const framed = () => { try { return normLang(globalThis.gfBridge?.boot?.lang); } catch { return null; } };
+// Whether the page's language is one the person chose (Settings) and not one guessed for them, so a
+// caller that tells another place can say which (web/src/adapter-extras.js).
+export const langIsChoice = () => !!saved() && saved() === cur;
 let cur = saved() || framed() || pickLang(typeof navigator !== 'undefined' ? navigator.language : '');
 setLangSource(() => cur);
 if (typeof document !== 'undefined') document.documentElement.lang = cur;

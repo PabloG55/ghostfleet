@@ -62,11 +62,18 @@ export function SigninSteps({ items, at, H = 'h3' }) {
 }
 // Only an https page goes behind Open; anything else draws the step without its link.
 const safeUrl = (u) => (/^https:\/\//.test(String(u || '')) ? u : null);
+// WHY IT DID NOT OPEN, in the person's words. Every refusal of the sign-in says which it is
+// (lib/ghosts.mjs openSignin, `reason`): one line each, and the generic one for anything else,
+// a daemon from before the reasons included. What Claude was showing stays in the refusal's text
+// and its audit row, for whoever reads those: it is no line for the person.
+const FAILED = { 'no-start': 'claudeSignin.failedStart', 'other-screen': 'claudeSignin.failedScreen',
+  elsewhere: 'claudeSignin.failedElsewhere', slow: 'claudeSignin.failedSlow' };
 
 // ── the sheet ──────────────────────────────────────────────────────────────────────────────────
 // state: 'starting' (Claude coming up for the sign-in), 'code' (its page to open, the code to
 // paste), 'sending', 'checking' (the code is in; waiting for Claude to read signed in), 'done',
 // 'failed'. One primary at a time: Open until it is opened, then Finish, then Done.
+const ACCOUNT_POLL = 4000;
 export function ClaudeSigninSheet({ name = null, onClose }) {
   const fleet = useFleet(), input = useRef(null);
   const [st, setSt] = useState('starting');
@@ -76,19 +83,49 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
   const [why, setWhy] = useState('');
   const [already, setAlready] = useState(false);
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; if (input.current) input.current.value = ''; }, []);
+  // A CLOSED SHEET LETS ITS START GO. The start can take up to SIGNIN_WAIT on the machine (45 s), and
+  // a request still out when the phone's connection drops is one the relay page asks the machine
+  // about, waiting for its answer (web/relay/src/loader.js recheck; the machine answers once the run
+  // has finished). Put off with Later, the start stayed out for the rest of those 45 s, so a message
+  // sent meanwhile and caught by a drop showed "Checking whether … got it" until the sign-in nobody
+  // was looking at had finished too. Aborted, it is let go: the machine finishes it all the same, and
+  // the next sheet joins it (openSignin, one at a time) or starts again.
+  const going = useRef(null);
+  useEffect(() => () => { live.current = false; going.current?.abort(); if (input.current) input.current.value = ''; }, []);
   const begin = async () => {
     setSt('starting'); setWhy(''); setOpened(false); setTyped(false); setRec(null);
     if (input.current) input.current.value = '';
+    going.current?.abort();
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    going.current = ctl;
     try {
-      const r = await fleet.openClaudeSignin();
+      const r = await fleet.openClaudeSignin(ctl ? { signal: ctl.signal } : {});
       if (!live.current) return;
       if (r && r.signedIn) { setAlready(true); setSt('done'); return; }
       if (!r || !safeUrl(r.url) || !r.id) throw new Error('no sign-in');
       setRec(r); setSt('code');
-    } catch { if (live.current) { setWhy(t('claudeSignin.failedOpen')); setSt('failed'); } }
+    } catch (e) { if (live.current) { setWhy(t(FAILED[e?.json?.reason] || 'claudeSignin.failedOpen')); setSt('failed'); } }
   };
   useEffect(() => { begin(); }, []);
+  // SIGNED IN SOMEWHERE ELSE. Claude opens a browser of its own as its sign-in starts (measured: its
+  // opener is called once for each one), and where that browser is the person's, signing in there
+  // finishes Claude's sign-in with no code at all, while this sheet goes on showing a code to paste,
+  // or a failure. So while it waits for a code or shows a failure it keeps asking, and says done
+  // once Claude reads signed in.
+  useEffect(() => {
+    if ((st !== 'code' && st !== 'failed') || !fleet.claudeAccount) return undefined;
+    let on = true;
+    (async () => {
+      while (on) {
+        await new Promise(res => setTimeout(res, ACCOUNT_POLL));
+        if (!on) return;
+        let a = null;
+        try { a = await fleet.claudeAccount(); } catch { a = null; }
+        if (on && live.current && a && a.signedIn === true) { setSt('done'); return; }
+      }
+    })();
+    return () => { on = false; };
+  }, [st]);
   // Signed in as Claude itself says (true, false, or null where nothing here can say). An accepted
   // code is read again for a while, since Claude exchanges it after it is typed; a refused one is
   // read once, for the finish that landed as its pane was ended, and says so at once otherwise.
@@ -129,7 +166,10 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
   const status = st === 'starting' ? t('claudeSignin.starting')
     : st === 'sending' || st === 'checking' ? t('claudeSignin.checking')
     : done ? (already ? t('claudeSignin.already') : name ? t('claudeSignin.doneGhost', { name }) : t('claudeSignin.doneAll'))
-    : st === 'failed' ? why : '';
+    : st === 'failed' ? why
+    // Signed in with a plain `claude` on a Mac, which the ghosts' Claude does not read (otherSignin,
+    // lib/ghosts.mjs plainClaudeSignedIn): why it asks again, where nothing else is said.
+    : st === 'code' && rec?.otherSignin ? t('claudeSignin.ownSignin') : '';
   const items = [
     { title: t('claudeSignin.step1'), body: <>
       <p class="muted">{t('claudeSignin.step1Say')}</p>
@@ -137,7 +177,7 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
         {url && !done ? (
           <a class={`btn${at === 0 ? ' primary' : ''}`} href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
              onClick={() => setOpened(true)} onAuxClick={() => setOpened(true)}>{opened ? t('claudeSignin.openAgain') : t('claudeSignin.open')}</a>
-        ) : <button type="button" class={`btn${at === 0 && !done ? ' primary' : ''}`} disabled>{t('claudeSignin.open')}</button>}
+        ) : <button type="button" class={`btn${at === 0 && !done && st !== 'failed' ? ' primary' : ''}`} disabled>{t('claudeSignin.open')}</button>}
       </div>
     </> },
     { title: t('claudeSignin.step2'), body: <p class="muted">{t('claudeSignin.step2Say')}</p> },

@@ -35,6 +35,7 @@ import { matchIndices, stepMatch, matchSpan } from '../lib/grid-search.mjs';
 import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-limit.mjs';
 import { accountLoginReason } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
+import { occupants } from '../lib/occupants.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
 // group runs a COPY of this file from a temp directory, where a static import of ../lib
 // resolves to nothing and the whole control plane fails to load. A grid that cannot start
@@ -42,6 +43,10 @@ import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 // and everything else as before. cf-sync stages lib/ beside bin/, so the real install has it.
 let lostSessions = () => [], serverStart = () => 0, profileDirs = (own) => [own];
 try { ({ lostSessions, serverStart, profileDirs } = await import(new URL('../lib/fleet-scan.mjs', import.meta.url))); } catch {}
+// SINCE YOU LEFT (lib/since-you-left.mjs), loaded for the same reason: a copy of this file with no
+// ../lib draws no card and everything else as before.
+let SYL = null;
+try { SYL = await import(new URL('../lib/since-you-left.mjs', import.meta.url)); } catch {}
 
 const HOME = os.homedir();
 // Everything is scoped to one Claude config dir (= one account/profile).
@@ -1845,14 +1850,55 @@ function freeWorktrees() {
   const all = worktreesOf(repo);
   if (all.length < 2) return [];
   const liveCwds = tmuxList().map(s => s.cwd).filter(Boolean);
-  return all
-    .filter(w => w.path !== repo && !liveCwds.some(c => c === w.path || c.startsWith(w.path + '/')))
+  const cands = all.filter(w => w.path !== repo && !liveCwds.some(c => c === w.path || c.startsWith(w.path + '/')));
+  // ...AND NOBODY ELSE IS IN IT EITHER. tmuxList() is this fleet's socket; a session of
+  // another fleet working the same repo, or a process outside tmux, is invisible to it, so
+  // such a tree used to be drawn as a FREE card that ⏎ would start a second session in and x
+  // would delete. lib/occupants.mjs asks the whole machine; free mode leaves tabs out, as
+  // fleet-worktrees does.
+  const taken = occupiedFree(cands.map(w => w.path));
+  return cands
+    .filter(w => !taken.has(w.path))
     // `removing` rides along with the row rather than being looked up by each renderer,
     // so the card, --json and --plain cannot disagree about which worktree is busy. A
     // worktree mid-removal stays IN this list: git still lists it until the removal
     // finishes, and dropping it here would make the card vanish and reappear — or, worse,
     // read "· FREE" while its files are being deleted.
     .map(w => ({ path: w.path, branch: w.branch, task: manifestTask(w.path), removing: isRemoving(w.path) }));
+}
+
+// One process listing costs a few hundred milliseconds and buildItems() runs four times a
+// second, so the TUI keeps the last answer for a few seconds and refreshes it in the
+// background through bin/fleet-occupants.mjs (the same module's answer). The FIRST answer
+// for a set of trees is asked synchronously — before it there is nothing to draw from, and
+// drawing them FREE until told otherwise is the lie this exists to stop. --plain and --json
+// are one read each, so they always take that first, synchronous path.
+const OCC_CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fleet-occupants.mjs');
+const OCC_TTL_MS = 3000;
+let occCache = { key: '', at: 0, taken: null, inflight: false };
+function occupiedFree(paths) {
+  if (!paths.length) return new Map();
+  const key = paths.join('\n');
+  if (occCache.key !== key || !occCache.taken) {
+    const taken = new Map();
+    for (const r of occupants(paths, { free: true })) taken.set(r.path, r.reason);
+    occCache = { key, at: Date.now(), taken, inflight: false };
+    return taken;
+  }
+  if (Date.now() - occCache.at > OCC_TTL_MS && !occCache.inflight) {
+    occCache.inflight = true;
+    execFile(process.execPath, [OCC_CLI, '--free', '--', ...paths], { encoding: 'utf8', timeout: 20000 }, (err, so) => {
+      const code = err ? err.code : 0;
+      const taken = new Map();
+      if (code === 0 || code === 1) {
+        for (const line of `${so || ''}`.split('\n')) { const f = line.split('\t'); if (f[0]) taken.set(f[0], f[3] || 'in use'); }
+      } else {
+        for (const p of paths) taken.set(p, 'could not run the occupancy check');   // fail closed
+      }
+      if (occCache.key === key) occCache = { key, at: Date.now(), taken, inflight: false };
+    });
+  }
+  return occCache.taken;
 }
 
 // ── worktrees: create · remove ────────────────────────────────────────────
@@ -2042,10 +2088,32 @@ function isRemoving(wtPath) {
 // git reports that entry as `prunable`, and worktreesOf() prunes exactly then. Re-running a
 // removal whose directory is already gone also succeeds silently (measured, git 2.55). So
 // the worst case is one stale entry and one stale marker, both cleared by the next read.
+// THE GATE x AND f BOTH PASS, asked fresh at the moment of removal rather than read from the
+// card: the card's FREE was this fleet's opinion a moment ago, and the question is whether
+// ANYONE — another fleet's session, a process outside tmux — is standing in the tree now.
+// lib/occupants.mjs, through its CLI so the TUI keeps answering keys while lsof runs. Not in
+// free mode: a tab's shell would lose its cwd as surely as a worker would. `kept` is how the
+// caller tells this refusal from git's: forcing past git is a keystroke (`f`), forcing past
+// this is not on offer, so it must not reopen the prompt in force mode.
+//   `--wt-remove-gate <path>` at the bottom of this file runs exactly this, for the suite.
+function removeGate(wtPath, done) {
+  execFile(process.execPath, [OCC_CLI, '--', wtPath], { encoding: 'utf8', timeout: 20000 }, (err, so) => {
+    const code = err ? err.code : 0;
+    if (code === 0) return done(null);
+    if (code === 1) return done(`${so || ''}`.split('\n')[0].split('\t')[3] || 'someone is standing in it');
+    done(`could not run the occupancy check (${err && (err.code ?? err.message)}), so it is kept`);
+  });
+}
 function beginRemoveWorktree(wtPath, force, done) {
   const repo = mainRepo();
   if (!repo) return done({ ok: false, msg: 'no git checkout found for this project' });
   markRemoving(wtPath, force);
+  removeGate(wtPath, (why) => {
+    if (why) { clearRemoving(wtPath); return done({ ok: false, kept: true, msg: `keep ${path.basename(wtPath)} — ${why}` }); }
+    runRemoveWorktree(repo, wtPath, force, done);
+  });
+}
+function runRemoveWorktree(repo, wtPath, force, done) {
   const gitArgv = ['git', '-C', repo, 'worktree', 'remove', ...(force ? ['--force'] : []), wtPath];
   const opts = { encoding: 'utf8', detached: true };
   const finished = (err, _so, se) => {
@@ -2119,6 +2187,16 @@ let agentSel = 0;            // selection on the agent screen (only shown if >1 
 // Resuming an already-known worktree needs no naming step — that's only for the
 // explicit "+ new session" flow. Attach straight in with the worktree's own name.
 function freeWtChoice(w) { return `new${US}${w.path}${US}${path.basename(w.path)}`; }
+// Opening a FREE card hands the tree out, so it is asked again now rather than trusted from
+// a card drawn up to a few seconds ago (occupiedFree's cache). null = refused, said on the
+// message line.
+function freeWtOpen(w) {
+  const r = occupants([w.path], { free: true })[0];
+  if (!r) return freeWtChoice(w);
+  wtRmMsg = `'${path.basename(w.path)}' is in use — ${r.reason}`;
+  occCache.at = 0;                       // and redraw the cards from a fresh answer
+  return null;
+}
 let confirmKill = null;      // session name awaiting kill confirmation
 // R: the lost cards to reopen, in the order the grid draws them, while the ask is up.
 // Taken when R is pressed and not re-read on y, so what is reopened is what was asked about.
@@ -2273,6 +2351,60 @@ function buildItems() {
 
 function cols() { return Math.max(1, Math.floor(W() / (CW + 3))); }
 
+// ── SINCE YOU LEFT: the card at the top of the grid after an absence ───────────────────────
+// The grid is one of the owner's two surfaces (lib/since-you-left.mjs): its own keystrokes, and a
+// keystroke into any fleet pane (tmux's client_activity), say the owner is here. A return is the
+// grid opening, or a key reaching it, when neither has happened for the away threshold.
+//   THE KEY THAT WAKES IT IS NOT ACTED ON. It is how the owner said "I'm back", and acting on it
+// too would make the first thing they see a session they attached to by accident — Enter would
+// leave the grid before the card was drawn. So the first key shows the card and does nothing else,
+// as a screen saver's does; every key after it is the grid's, and Esc puts the card away.
+//   THE TMUX READING IS SAMPLED, NOT ASKED AT THE KEY. A grid drawn inside a tmux pane moves that
+// client's activity on the very keystroke being judged, so asking then would always answer "here".
+// A reading taken by the timer before the key cannot contain it; a minute's staleness cannot move
+// a thirty-minute answer.
+//   THE CARD ITSELF is the module's CLI, run asynchronously: it reads every fleet's files and asks
+// tmux about each, and the grid must not freeze while it does.
+let sinceCard = null, sinceTmux = 0, sinceTmuxAt = 0;
+function sinceSampleTmux(force = false) {
+  if (!SYL || (!force && Date.now() - sinceTmuxAt < 60000)) return;
+  sinceTmuxAt = Date.now();
+  const socks = [...new Set([SOCK, ...ALL_PROJECTS.map(t => t.sock)])];
+  sinceTmux = SYL.tmuxActivity(socks);
+}
+function sinceCheck(why) {
+  if (!SYL) return false;
+  const r = SYL.checkReturn('grid', { extra: sinceTmux });
+  if (why === 'key') SYL.markTyped('grid');     // an open is not typing; a re-exec opens too
+  if (!r.back) return false;
+  sinceCard = { since: r.since, loading: true, why };
+  execFile(process.execPath, [fileURLToPath(new URL('../lib/since-you-left.mjs', import.meta.url)), 'card', '--since', String(r.since), '--json'],
+    { encoding: 'utf8', timeout: 30000, maxBuffer: 4 << 20 }, (err, stdout) => {
+      if (!sinceCard || sinceCard.since !== r.since) return;
+      try { sinceCard = { ...JSON.parse(stdout), since: r.since }; } catch { sinceCard = { since: r.since, failed: String((err && err.message) || 'no answer').split('\n')[0] }; }
+      if (mode === 'grid') render();
+    });
+  return true;
+}
+const SINCE_MARK = { waiting: ['!', 'yellow'], blocked: ['×', 'red'], merged: ['⇡', 'cyan'], finished: ['✓', 'green'] };
+// A line that is a link (a PR) is an OSC 8 hyperlink: a terminal that knows them opens it on a
+// click, and one that does not prints the text alone.
+const osc8 = (href, text) => (/^https:\/\//.test(href || '') ? `\x1b]8;;${href}\x1b\\${text}\x1b]8;;\x1b\\` : text);
+function sinceLines() {
+  if (!sinceCard) return '';
+  const w = Math.max(30, W() - 4);
+  const hint = `${C.dim}  esc dismisses${C.reset}`;
+  if (sinceCard.loading) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — reading what happened…${C.reset}${hint}\x1b[K\n\x1b[K\n`;
+  if (sinceCard.failed) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — could not be read: ${clip(sinceCard.failed, w - 40)}${C.reset}${hint}\x1b[K\n\x1b[K\n`;
+  let b = ` ${C.yellow}${C.bold}${clip(sinceCard.head || 'Since you left', w - 16)}${C.reset}${hint}\x1b[K\n`;
+  for (const l of sinceCard.lines || []) {
+    const [m, col] = SINCE_MARK[l.kind] || ['·', 'dim'];
+    b += `   ${C[col] || ''}${m}${C.reset} ${osc8(l.href, clip(l.text, w - 4))}\x1b[K\n`;
+  }
+  if (sinceCard.more > 0) b += `   ${C.dim}… and ${sinceCard.more} more${C.reset}\x1b[K\n`;
+  return b + '\x1b[K\n';
+}
+
 function renderGrid() {
   // Counted by statusCounts() so the header, --plain and --json cannot disagree; limit
   // and interrupted are separate buckets there and never folded into ready.
@@ -2292,6 +2424,7 @@ function renderGrid() {
     `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
       (parked ? ` · ${C.grey}${parked} parked${C.reset}` : ''),
   ]) ?? (header + '\x1b[K\n');
+  buf += sinceLines();
   const killW = confirmKill ? cards.find(c => c.name === confirmKill)?.workers : null;
   if (confirmReopen)
     buf += `${C.yellow}${C.bold} reopen all ${confirmReopen.length} lost session${confirmReopen.length === 1 ? '' : 's'} in this fleet?${C.reset}` +
@@ -2880,7 +3013,7 @@ function openSelected() {
   const it = items[sel];
   if (it?.newCard) { checkouts = discoverCheckouts(); pickSel = 0; mode = 'picker'; return null; }
   if (it?.card) return cardChoice(it.card);
-  if (it?.freeWt) return freeWtChoice(it.freeWt);
+  if (it?.freeWt) return freeWtOpen(it.freeWt);
   return null;
 }
 function jumpKey(key) {
@@ -2954,10 +3087,16 @@ function onKey(key) {
         const it = items[sel];
         if (it?.newCard) { checkouts = discoverCheckouts(); pickSel = 0; pickFresh = false; mode = 'picker'; render(); }
         else if (it?.card) { const c = cardChoice(it.card); if (c) return finish(c); render(); }
-        else if (it?.freeWt) return finish(freeWtChoice(it.freeWt));
+        else if (it?.freeWt) { const c = freeWtOpen(it.freeWt); if (c) return finish(c); render(); }
       }
     }
     return;   // swallow other mouse events (release, scroll, non-grid modes, misses)
+  }
+  // SINCE YOU LEFT: the first key after an absence wakes the card and is not acted on (above);
+  // Esc puts a shown card away when nothing else on the screen is asking for one.
+  if (mode === 'grid' && sinceCheck('key')) { render(); return; }
+  if (mode === 'grid' && sinceCard && key === '\x1b' && srchQ == null && !confirmKill && !confirmWt && !confirmReopen && !gSettings && !jumpStage) {
+    sinceCard = null; render(); return;
   }
   if (mode === 'grid') {
     // The outcome of the last removal is cleared by the NEXT key, not by the poll — the
@@ -3021,7 +3160,8 @@ function onKey(key) {
           // always had — y, refusal, f — it just now arrives a second after the key.
           //   Not if another prompt has opened in the meantime: a modal that replaces the
           // one you are reading would take your keystroke for a different worktree.
-          if (!res.ok) {
+          if (!res.ok && res.kept) wtRmMsg = res.msg;      // somebody is in it: nothing to force
+          else if (!res.ok) {
             if (!confirmWt && !confirmKill && mode === 'grid' && !gSettings)
               confirmWt = { path: wt, branch: wtBranch, msg: res.msg, force: true };
             else
@@ -3120,7 +3260,7 @@ function onKey(key) {
     else if (key >= '1' && key <= '9') {              // insta-jump: digit -> that card
       const it = items[Number(key) - 1];
       if (it?.card) { sel = Number(key) - 1; const c = cardChoice(it.card); if (c) return finish(c); }
-      else if (it?.freeWt) { sel = Number(key) - 1; return finish(freeWtChoice(it.freeWt)); }
+      else if (it?.freeWt) { sel = Number(key) - 1; const c = freeWtOpen(it.freeWt); if (c) return finish(c); }
     }
     else if (key === '\x10' || key === 'Q') return finish('projects');  // ^P (or Q) -> Projects
                                                      // Q works even before zellij's Ctrl-p unbind applies
@@ -3464,6 +3604,21 @@ if (process.argv.includes('--wt-remove-msg')) {
   // written to be the last thing that happens; this one is not, so it exits synchronously.
   // One short line, so a partial write is not a concern the way it is for a 200KB payload.
   try { fs.writeSync(1, removeFailMsg(raw, wtPath) + '\n'); } catch {}
+  process.exit(0);
+}
+
+// ── the removal gate, without a TUI ──────────────────────────────────────────
+// `fleet-grid.mjs <sock> --wt-remove-gate <worktree-path>` runs removeGate() — the very
+// function x and f wait on before git is started — and prints its refusal, or `ok`. Same
+// reason as --wt-remove-msg: the keystroke cannot be driven by the suite, its gate can.
+// Exits from the callback, before the TUI bootstrap below can start (setInterval-free: the
+// only pending work is the child).
+if (process.argv.includes('--wt-remove-gate')) {
+  const wtPath = process.argv[process.argv.indexOf('--wt-remove-gate') + 1] || '';
+  await new Promise(res => removeGate(wtPath, (why) => {
+    try { fs.writeSync(1, (why || 'ok') + '\n'); } catch {}
+    res();
+  }));
   process.exit(0);
 }
 
@@ -5100,6 +5255,8 @@ if (SCREEN === 'projects') {
   process.stdin.on('data', keyReader(onKey));
   sweepRemovingMarkers();          // a previous grid may have left one behind (see above)
   buildItems();
+  // An OPEN is a return too (sinceCheck): the launcher typed into a shell is not a fleet pane.
+  sinceSampleTmux(true); sinceCheck('open');
   if (!checkJump()) render();
-  timer = setInterval(() => { if (mode === 'grid') { buildItems(); if (checkJump()) return; render(); } }, 1200);
+  timer = setInterval(() => { sinceSampleTmux(); if (mode === 'grid') { buildItems(); if (checkJump()) return; render(); } }, 1200);
 }

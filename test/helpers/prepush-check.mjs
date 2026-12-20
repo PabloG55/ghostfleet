@@ -52,6 +52,10 @@ try {
   is('the sweep copy could be seeded', 'true', String(sweep.includes(anchor)));
   sweep = sweep.replace(anchor, `${anchor}\n  '${digest(CANARY)}',   // injected by prepush-check`);
   fs.writeFileSync(path.join(src, 'test/helpers/name-sweep.mjs'), sweep);
+  // ...and the one lib module the sweep imports (its "am I the script being run" guard): without
+  // it the hook's import of the sweep throws, and every push in this repo is refused for that.
+  fs.mkdirSync(path.join(src, 'lib'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'lib/is-main.mjs'), path.join(src, 'lib/is-main.mjs'));
 
   fs.writeFileSync(path.join(src, 'README.md'), 'nothing withheld here\n');
   g(src, 'add', '-A'); g(src, 'commit', '-q', '-m', 'clean baseline');

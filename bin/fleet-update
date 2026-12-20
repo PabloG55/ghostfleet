@@ -41,16 +41,26 @@ PKG=ghostfleet-cli
 REGISTRY="${GHOSTFLEET_NPM_REGISTRY:-https://registry.npmjs.org}"
 
 # ── the npm cache ────────────────────────────────────────────────────────────
-# `<epoch>\t<version>` in ~/.config/ghostfleet/npm-latest. Written whole through a temp
+# `<epoch>\t<version>\t<released>` in ~/.config/ghostfleet/npm-latest (released = when npm
+# published that version, epoch seconds, empty when the registry would not say). Written whole through a temp
 # file, so the notice never reads half a line. A registry that does not answer inside the
 # timeout leaves the old cache alone: no answer is not an answer of "no newer version".
 if [ "${1:-}" = "--npm-refresh" ]; then
   mkdir -p "$CFG" 2>/dev/null
+  # `/latest` names the version; the package's whole entry has `time[<version>]`, when it was
+  # published — the half a build is compared against. The second is best effort: no date is a
+  # blank field, never a failed refresh.
   v="$(node -e '
     const ac = AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined;
-    fetch(process.argv[1] + "/" + process.argv[2] + "/latest", { signal: ac })
-      .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(j => { if (/^\d+\.\d+\.\d+/.test(j.version || "")) console.log(j.version); })
+    const get = (u) => fetch(u, { signal: ac }).then(r => r.ok ? r.json() : Promise.reject(r.status));
+    const base = process.argv[1] + "/" + process.argv[2];
+    get(base + "/latest")
+      .then(async (j) => {
+        if (!/^\d+\.\d+\.\d+/.test(j.version || "")) return;
+        let t = "";
+        try { const d = Date.parse(((await get(base)).time || {})[j.version]); if (d > 0) t = String(Math.floor(d / 1000)); } catch (e) {}
+        console.log(j.version + "\t" + t);
+      })
       .catch(() => {});' "$REGISTRY" "$PKG" 2>/dev/null)"
   [ -n "$v" ] || exit 1
   tmp="$CFG/.npm-latest.$$"
@@ -94,6 +104,42 @@ ver_gt() {
   awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, /[.-]/); split(b, y, /[.-]/)
     for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
 }
+
+# THE LATEST RELEASE, as the cache holds it: `latest` and `released` (epoch, maybe empty).
+npm_cached() { NPM_LATEST="$(cut -f2 "$CFG/npm-latest" 2>/dev/null)"; NPM_RELEASED="$(cut -f3 "$CFG/npm-latest" 2>/dev/null | tr -dc 0-9)"; }
+
+# IS THIS INSTALL ALREADY PAST WHAT NPM CALLS LATEST? A version number cannot say. The Windows
+# setup packs whatever commit it was built from, and staging carries the same x.y.z as the last
+# release for weeks, so "0.7.0 vs 0.7.0" read as "nothing newer" in the notice and as "run npx"
+# in the command — which installed the release over a month of staging fixes. A build that
+# records when its commit was made (.build, beside .version) is compared by date with when the
+# release was published. Returns 0 (and sets BUILD_NOTE) when the installed build is the newer:
+#   - a higher x.y.z than the release is, whatever its date;
+#   - the same x.y.z, stamped, and made after the release was published — or the release's date
+#     unknown, because "cannot tell" must not be an excuse to go backwards.
+# A lower x.y.z is older whatever the stamp says, and a clone is judged by git instead.
+build_is_newer() {                  # $1 installed version, $2 npm's latest, $3 released epoch
+  local cur="$1" latest="$2" rel="$3" b="" bdate=""
+  [ -n "$cur" ] && [ -n "$latest" ] || return 1
+  ver_gt "$latest" "$cur" && return 1
+  b="$(sed -n 1p "$HERE/.build" 2>/dev/null | tr -dc '0-9a-f' | cut -c1-12)"
+  bdate="$(sed -n 2p "$HERE/.build" 2>/dev/null | tr -dc 0-9)"
+  if ver_gt "$cur" "$latest"; then BUILD_NOTE="${b:-version $cur}"; return 0; fi
+  # same x.y.z from here: only a stamped build can claim to be past the release
+  [ -n "$b" ] || return 1
+  if [ -z "$rel" ] || [ -z "$bdate" ] || [ "$bdate" -gt "$rel" ]; then BUILD_NOTE="$b"; return 0; fi
+  return 1
+}
+# THE OTHER HALF: is npm's latest ahead of this install? A higher x.y.z, or the same x.y.z and a
+# stamped build made before the release was published (a setup built just before the release).
+release_is_newer() {                 # $1 installed version, $2 npm's latest, $3 released epoch
+  local bdate=""
+  ver_gt "$2" "$1" && return 0
+  ver_gt "$1" "$2" && return 1
+  bdate="$(sed -n 2p "$HERE/.build" 2>/dev/null | tr -dc 0-9)"
+  [ -n "$bdate" ] && [ -n "$3" ] && [ "$bdate" -lt "$3" ]
+}
+say_newer() { say "fleet-update: this build ($BUILD_NOTE) is newer than the latest release ($NPM_LATEST); nothing was installed. A newer setup is how it gets updated."; }
 
 # ── THE BUTTON'S RECORD ──────────────────────────────────────────────────────
 # fleet-serve starts this run and then dies under it (step 2 restarts the daemon), so what the
@@ -143,8 +189,9 @@ if [ "$CHECK" = 1 ]; then
   else
     kind=npm
     if "$src" --npm-refresh >/dev/null 2>&1; then
-      latest="$(cut -f2 "$CFG/npm-latest" 2>/dev/null)"
-      ver_gt "$latest" "$cur" && { avail=1; behind=1; }
+      npm_cached; latest="$NPM_LATEST"
+      # never offered when the install is already past the release: that is a downgrade
+      release_is_newer "$cur" "$latest" "$NPM_RELEASED" && ! build_is_newer "$cur" "$latest" "$NPM_RELEASED" && { avail=1; behind=1; }
     else why=fetch; fi
   fi
   printf 'kind=%s\ncurrent=%s\nlatest=%s\nbehind=%s\navailable=%s\nwhy=%s\nbranch=%s\ncommit=%s\nnext=%s\nchecked=%s\n' \
@@ -216,14 +263,21 @@ else
   # AN NPM INSTALL: the package IS the release. npx fetches the latest and runs its
   # install.sh, which stages it — and keeps a clone's source pointer if one is recorded.
   R_KIND=npm; R_FROM="$(cur_version)"
-  if [ -n "$REPORT" ]; then
-    # Asked first, so a registry that does not answer is "could not reach it" and npx is never
-    # started half-connected; and so an install that is already the latest is left alone.
-    "$src" --npm-refresh >/dev/null 2>&1 || { failed fetch; say "fleet-update: could not reach $REGISTRY; nothing was changed."; exit 1; }
-    latest="$(cut -f2 "$CFG/npm-latest" 2>/dev/null)"
-    ver_gt "$latest" "$R_FROM" || { R_PHASE=done; R_CODE=uptodate; R_TO="$R_FROM"; rep; say "fleet-update: $R_FROM is the latest."; exit 0; }
-    R_PHASE=install; rep
+  # Asked first, in both modes: so a registry that does not answer is "could not reach it" for the
+  # button, and an install that is already the latest — or PAST it — is left alone. The command
+  # typed by hand with no answer from the registry goes on to npx as it always has: somebody asked.
+  if "$src" --npm-refresh >/dev/null 2>&1; then
+    npm_cached
+    if build_is_newer "$R_FROM" "$NPM_LATEST" "$NPM_RELEASED"; then
+      R_PHASE=done; R_CODE=uptodate; R_TO="$R_FROM"; rep; say_newer; exit 0
+    fi
+    if [ -n "$REPORT" ] && ! release_is_newer "$R_FROM" "$NPM_LATEST" "$NPM_RELEASED"; then
+      R_PHASE=done; R_CODE=uptodate; R_TO="$R_FROM"; rep; say "fleet-update: $R_FROM is the latest."; exit 0
+    fi
+  elif [ -n "$REPORT" ]; then
+    failed fetch; say "fleet-update: could not reach $REGISTRY; nothing was changed."; exit 1
   fi
+  [ -n "$REPORT" ] && { R_PHASE=install; rep; }
   step "installing the latest $PKG from npm"
   npx -y "$PKG@latest" || { failed npm; say "fleet-update: npx $PKG@latest failed."; exit 1; }
   "$src" --npm-refresh >/dev/null 2>&1 || true     # so the notice stops saying so

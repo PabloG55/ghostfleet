@@ -32,6 +32,7 @@
 // stricter — there are two such places, /api/auth/register and the passkey set.
 //
 // Zero dependencies, node builtins only — that is what ghostfleet is.
+import { isMain } from '../lib/is-main.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
@@ -55,13 +56,14 @@ import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
 import * as A from '../lib/accounts.mjs';
 import * as X from '../lib/experimental.mjs';
 import * as shots from '../lib/shots.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
+import * as SYL from '../lib/since-you-left.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -871,7 +873,8 @@ const TOOLS_ALLOWED = {
   // reply_ticket is that lead's reply_to, as the one-use ticket its machine issued (runVerb,
   // lib/reply-tickets.mjs); only a session on a paired machine may carry one.
   fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway', 'reply_ticket'], write: true, subject: 'session' },
-  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session' },
+  // lane: an answer does not wait in the write queue (`answerLane`, below, says why).
+  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session', lane: 'answer' },
   fleet_pause:           { fields: ['project', 'session'],                     write: true, subject: 'session' },
   // The Escape the desk presses, and nothing else — the lead takes it too (see the planner).
   fleet_interrupt:       { fields: ['project', 'session'],                     write: true, subject: 'session' },
@@ -1025,6 +1028,18 @@ function buildArgs(tool, rawArgs, scope = null) {
 // is a class of bug that costs a checkout to discover. Reads stay parallel.
 let chain = Promise.resolve();
 const serialize = (fn) => (chain = chain.then(fn, fn));
+// AN ANSWER DOES NOT WAIT IN THAT QUEUE. A write can be waiting on the very prompt the answer is
+// for: a ghost's start holds the queue while fleet-companion waits up to half a minute for its
+// prompt, and on a machine where Claude has never run in bypass mode the first thing that session
+// shows is Claude's consent ("No, exit" / "Yes, I accept"). The answer to it queued behind that
+// start, so the sheet's buttons stayed busy for the whole wait, the start gave up on a prompt
+// nobody could answer, and only then did the answer reach the pane. Answers take a lane of their
+// own: one at a time among themselves, behind nothing else. What made writes one at a time does
+// not apply to them: an answer presses keys on one pane, and fleet-answer reads that pane again
+// immediately before it sends them (--expect), so an answer that lands after something else
+// changed the pane is refused as "the prompt changed", never typed into the wrong screen.
+let answerChain = Promise.resolve();
+const answerLane = (fn) => (answerChain = answerChain.then(fn, fn));
 
 // A removal the gates refused is what unlocks the force step, and nothing else is. Keyed
 // off the commands' OWN refusal lines — fleet-stop prints "kept <path>", fleet-clean
@@ -1277,6 +1292,12 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     return { status: 409, json: { ok: false, delivered: /already been typed into the session/.test(text), text: text.replace(/^fleet-send: /, '') } };
   if (tool === 'fleet_interrupt' && /could not interrupt|^fleet-pause: no session|^error:/m.test(text))
     return { status: 409, json: { ok: false, text: text.replace(/^fleet-pause: /, '') } };
+  // AN ANSWER THE MENU DID NOT TAKE: an unnumbered menu's arrows did not bring its selection to the
+  // option (bin/fleet-answer's exit 5), so no Enter was pressed and nothing was chosen. Marked, so
+  // the app says it in its own words and offers the answers again, instead of putting
+  // fleet-answer's sentence about arrows and Enter on the screen.
+  if (tool === 'fleet_answer' && /is not selected on .*Enter was NOT pressed/.test(text))
+    return { status: 409, json: { ok: false, unmoved: true, text: text.replace(/^fleet-answer: /gm, '') } };
   return { status: refused ? 400 : 200, json: { ok: !refused, text, ...(queued ? { queued } : {}), ...(into ? { into } : {}) } };
 }
 
@@ -2051,6 +2072,69 @@ function scanFleet() { return scanStatus(fleetDirs()); }
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
 const lastRead = new Map();       // client id -> when it last polled anything
 const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
+// The POSTs that are the owner typing on the web surface (lib/since-you-left.mjs): everything
+// but what a device does on its own — its push subscription, its sign-in, a connected app's
+// handshake — and the card's own read.
+const WEB_TYPED = (p) => !/^\/api\/(push|auth|connect|pair|since|lock)(\/|$)/.test(p);
+
+// ── SINCE YOU LEFT, ON THE PHONE: one push per absence ─────────────────────────
+// The owner has been away when nothing was typed on ANY surface — the web app, the grid, a
+// fleet pane, the Mac's own keyboard — for the away threshold (lib/since-you-left.mjs). When
+// that is so and something now waits on them (a master's for-you item, a held PR, a session
+// stopped on a prompt), ONE push goes, and no second one until they have been back: the
+// absence is named by the moment they were last active, and a push is recorded against it.
+// A phone that polled a moment ago is being looked at, so the absence is marked as seen
+// instead of rung. Nothing at all is said while the owner was never seen anywhere: with no
+// "when did they leave" there is no absence to be away for.
+//   PURE, so the suite can walk it: `idle` seconds since the owner was active, `pushed` when
+// the last since-push went, `readAt` the newest poll, `quiet` how recent a poll silences.
+export function sinceStep({ idle, away, waits, pushed = 0, now: t, readAt = 0, quiet = 30 }) {
+  if (!Number.isFinite(idle) || idle < away) return { send: false, why: 'here' };
+  const left = t - idle;
+  if (pushed >= left) return { send: false, why: 'told' };
+  if (!waits) return { send: false, why: 'nothing waits' };
+  if (readAt >= left && t - readAt < quiet) return { send: false, mark: true, why: 'looking' };
+  return { send: true, left };
+}
+let sinceLook = 0;                // when sincePush last asked the keyboards (at most once a minute)
+async function sincePush(subs, c) {
+  const p = SYL.readPresence();
+  const away = SYL.awaySecs();
+  // The file first: typing on the web or in the grid within the threshold settles it, and the
+  // keyboards (a Mac's HID, tmux, a paired host) are asked only when it does not.
+  //   At most once a minute, and the keyboards are read WITHOUT filling the hold's 5s caches.
+  // This runs on every tick, and the hold reads a cached value as current: a reading taken here
+  // a second before a keystroke was what the next tick's hold decided on, so an event raised
+  // while the owner typed went to the phone. An absence is 30 minutes; a minute's lag is nothing.
+  const fileIdle = SYL.ownerIdle({ p, now: now() });
+  // A return re-arms it, so the next absence is asked about on its first tick, not a minute in.
+  if (fileIdle < away) { sinceLook = 0; return; }
+  if (now() - sinceLook < 60) return;
+  sinceLook = now();
+  const readings = await presenceReadings({ keep: false });
+  const kb = readings.filter(r => Number.isFinite(r.idle) && !r.locked).map(r => r.idle);
+  const idle = Math.min(fileIdle, ...kb);
+  const readAt = Math.max(0, ...subs.map(s => lastRead.get(s.client) || 0));
+  const pre = sinceStep({ idle, away, waits: 1, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (!pre.send && !pre.mark) return;
+  const shown = shownToPhone();
+  const card = await SYL.gatherCard(now() - idle, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+  const step = sinceStep({ idle, away, waits: card.waits, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (step.mark) { SYL.markPushed(now()); log(`push: since — the phone is open, ${card.waits} waiting shown there`); return; }
+  if (!step.send) return;
+  SYL.markPushed(now());
+  sinceLook = 0;
+  const payload = { v: 1, kind: 'since', n: card.waits, at: now() };
+  for (const s of subs) {
+    let st;
+    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
+    catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
+    if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
+    if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
+    if (st >= 200 && st < 300) { log(`push: -> ${s.client} kind=since n=${card.waits} (away ${Math.round(idle / 60)}m)`); continue; }
+    log(`push: ${s.client} refused with HTTP ${st}`);
+  }
+}
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
 // answer for me" and "is blocked on me".
@@ -2410,7 +2494,7 @@ export function parseConsoleLocked(out) {
 const ioreg = (args) => new Promise((resolve) => {
   execFile('ioreg', args, { encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024 }, (e, out) => resolve(e ? '' : out));
 });
-async function readAtMac() {
+async function readAtMac({ keep = true } = {}) {
   const inj = process.env.GHOSTFLEET_AT_MAC_FILE;
   if (inj) {
     try { const j = JSON.parse(fs.readFileSync(inj, 'utf8')); return { idle: Number(j.idle), locked: !!j.locked }; }
@@ -2420,8 +2504,9 @@ async function readAtMac() {
   if (now() - macCache.at < AT_MAC_CACHE) return macCache.v;
   const [hid, root] = await Promise.all([ioreg(['-c', 'IOHIDSystem', '-r', '-k', 'HIDIdleTime', '-d', '1']), ioreg(['-n', 'Root', '-d', '1'])]);
   const idle = parseHidIdle(hid), locked = parseConsoleLocked(root);
-  macCache = { at: now(), v: idle == null ? null : { idle, locked: !!locked } };
-  return macCache.v;
+  const v = idle == null ? null : { idle, locked: !!locked };
+  if (keep) macCache = { at: now(), v };
+  return v;
 }
 // A reading that could not be taken is "not at the Mac": an unreadable sensor must fail
 // toward the old behaviour (a push), never toward silence.
@@ -2472,18 +2557,19 @@ const tmuxOut = (args) => new Promise((resolve) => {
 });
 // The fleet sockets, plus the stack's: a stack's panes attach to the fleets, so a key typed
 // there reaches the fleet's own client as well — but the stack's client is the one he holds.
-async function readTmuxPresence() {
+async function readTmuxPresence({ keep = true } = {}) {
   if (now() - tmuxCache.at < AT_MAC_CACHE) return tmuxCache.v;
   const socks = [...new Set([...sockProjects().keys(), STACK_SOCK])];
   const mine = new Set([...terms].map(b => b.pid).filter(Boolean));
   const outs = await Promise.all(socks.map(s => tmuxOut(['-u', '-L', s, 'list-clients', '-F', '#{client_pid}\t#{client_activity}'])));
   let newest = null;
   for (const o of outs) { const n = parseClientActivity(o, mine); if (n != null) newest = Math.max(newest ?? 0, n); }
-  tmuxCache = { at: now(), v: newest == null ? null : { idle: Math.max(0, now() - newest), locked: false } };
-  return tmuxCache.v;
+  const v = newest == null ? null : { idle: Math.max(0, now() - newest), locked: false };
+  if (keep) tmuxCache = { at: now(), v };
+  return v;
 }
-async function localPresence() {
-  const [mac, tmux] = await Promise.all([readAtMac(), readTmuxPresence()]);
+async function localPresence(o) {
+  const [mac, tmux] = await Promise.all([readAtMac(o), readTmuxPresence(o)]);
   return [mac && { source: 'mac', ...mac }, tmux && { source: 'tmux', ...tmux }].filter(Boolean);
 }
 // What /api/presence answers: the freshest unlocked reading; a locked screen only when that
@@ -2495,19 +2581,22 @@ export function presenceAnswer(readings) {
   if (ok.length) return { idle: Math.min(...ok.map(r => r.idle)), locked: true };
   return { idle: null, locked: null };
 }
-async function peerPresenceReadings(v = peers()) {
+async function peerPresenceReadings(v = peers(), { keep = true } = {}) {
   return (await Promise.all(v.peers.map(async (peer) => {
     const hit = peerPresence.get(peer.key);
     if (hit && now() - hit.at < AT_MAC_CACHE) return hit.v;
     const r = await callPeer(peer, { pathq: '/api/presence', timeout: PEER_PRESENCE_TIMEOUT }, { fan: true });
     const j = r.status === 200 && r.json ? r.json : null;
     const val = j && Number.isFinite(j.idle) ? { source: 'peer', label: peer.label, idle: j.idle, locked: !!j.locked } : null;
-    peerPresence.set(peer.key, { at: now(), v: val });
+    if (keep) peerPresence.set(peer.key, { at: now(), v: val });
     return val;
   }))).filter(Boolean);
 }
-async function presenceReadings() {
-  const [local, remote] = await Promise.all([localPresence(), peerPresenceReadings()]);
+// `keep: false` reads WITHOUT filling the caches — a fresh value is still served from them.
+// The caches exist for the hold, and a reading the hold did not ask for must not stand in for
+// one it will: see sincePush.
+async function presenceReadings({ keep = true } = {}) {
+  const [local, remote] = await Promise.all([localPresence({ keep }), peerPresenceReadings(undefined, { keep })]);
   return [...local, ...remote];
 }
 // One reading in the words serve.log uses. The HID one keeps its old wording exactly —
@@ -2725,6 +2814,8 @@ async function pushTick() {
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
+  // Beside the events, never instead of them: the absence's one push is its own decision.
+  try { await sincePush(subs, c); } catch (e) { log('push: since failed:', e.message); }
   if (!fresh.length && !pushHeld.length) return;
   // AT THE KEYBOARD: what would have been sent is held instead, and what was held goes when
   // he leaves (see holdStep). Read only when there is something to decide, and once per tick.
@@ -4679,6 +4770,10 @@ async function api(req, res, url, ip) {
     // and the decision has to be made HERE rather than in the service worker, because a
     // push the worker declines to show can cost the subscription (iOS).
     if (req.method === 'GET') lastRead.set(s.cl.id, now());
+    // ...AND WHEN DID THE OWNER LAST TYPE HERE: the web surface's half of "since you left"
+    // (lib/since-you-left.mjs). A change sent from the owner's own device is typing; a poll is
+    // not, and neither is the plumbing a device does by itself (a push subscription, a sign-in).
+    if (req.method === 'POST' && WEB_TYPED(p)) SYL.markTyped('web', now());
     if (!rateOk(req.method === 'POST' ? 'write' : 'read', `id:${s.cl.id}`, res))
       return send(res, 429, { ok: false, text: 'rate limited' });
   }
@@ -5393,6 +5488,9 @@ async function api(req, res, url, ip) {
       project: r.project, profile: r.profile, session: r.session, key: r.key, id: r.id,
       text: r.text, state: r.state, reason: r.reason, at: Math.floor(r.at / 1000), since: Math.floor(r.since / 1000),
       ...(r.n ? { n: r.n } : {}), ...(r.options ? { options: r.options } : {}), ...(r.explain ? { explain: r.explain } : {}),
+      // a decision card's own explanation and the option its asker recommends (ledger.js askOwner):
+      // named here or never sent, since this list copies each field it serves by name
+      ...(r.plain ? { plain: r.plain } : {}), ...(r.recommended ? { recommended: r.recommended } : {}),
       // where an item CARRIED from a stopped worker came from (ledger.js carryItems)
       ...(r.from ? { from: r.from, was: r.was, ...(r.note ? { note: r.note } : {}) } : {}) }))] }, await fan));
   }
@@ -5446,6 +5544,21 @@ async function api(req, res, url, ip) {
   if (p === '/api/presence' && req.method === 'GET') {
     const a = presenceAnswer(await localPresence());
     return send(res, 200, { idle: a.idle, locked: a.locked });
+  }
+
+  // SINCE YOU LEFT (lib/since-you-left.mjs): asked by the app when it opens or comes back on
+  // screen. A return — nothing typed here for the away threshold — answers the card for the
+  // time away and records that it was shown, so the same absence never answers a second one.
+  // Anything else answers `card: null`. Not a pairing read: a card is about the person at
+  // THIS device, and a paired host's owner has their own.
+  if (p === '/api/since' && req.method === 'GET') {
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'since-you-left is answered to the owner\'s own device only' });
+    const r = SYL.checkReturn('web', { now: now() });
+    if (!r.back) return send(res, 200, { ok: true, card: null });
+    const shown = shownToPhone();
+    const card = await SYL.gatherCard(r.since, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+    log(`since: a return after ${Math.round((now() - r.since) / 60)}m — ${card.head.replace(/^.*?: /, '')}`);
+    return send(res, 200, { ok: true, card });
   }
 
   if (p === '/api/inbox' && req.method === 'GET') {
@@ -5796,7 +5909,7 @@ async function api(req, res, url, ip) {
     const assertion = headerAssertion(req, c, verbPurpose(tool, body.args));
     if (assertion?.why === 'purpose') return send(res, 400, purposeRefusal(assertion));
     const go = () => runVerb({ tool, rawArgs: body.args, client: req.client, ip, session: req.session, assertion });
-    const r = v.write ? await serialize(go) : await go();
+    const r = v.lane === 'answer' ? await answerLane(go) : v.write ? await serialize(go) : await go();
     return send(res, r.status, r.json);
   }
 
@@ -6456,12 +6569,8 @@ function termBridge(sock, t, ip) {
   ctl({ t: 'hello', project: t.project, session: t.session, idle: termIdle() });
   (async () => {
     await cc.resize(t.cols, t.rows);
-    const st = parseState((await cc.command(`display-message -p "${STATE_FORMAT}"`))[0]);
-    if (!st) throw new Error('tmux did not describe the pane');
-    const visible = await cc.command(`capture-pane -p -e -t ${st.pane}`);
-    const normal = st.alt ? await cc.command(`capture-pane -p -e -a -q -t ${st.pane}`) : null;
-    cc.follow(st.pane);
-    write(OP.binary, repaint(st, visible, normal));
+    // The screen as of one instant, then what the pane wrote after it (lib/web-term.mjs attach).
+    const st = await cc.attach();
     ready = true;
     ctl({ t: 'ready', pane: st.pane });
   })().catch((e) => b.end(1011, `could not attach: ${String(e.message || e).slice(0, 100)}`));
@@ -7846,6 +7955,4 @@ async function main() {
 
 // Importable for the test suite (classifyAddr / assertBindable / cborDecode) without
 // starting a server: only a direct run gets a main().
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });

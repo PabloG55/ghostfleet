@@ -206,6 +206,10 @@ const LS = {
   // that a draft outlives a send that has not been answered yet is only testable with a
   // send that has not been answered yet.
   delay: 'gf.fixture.delay',
+  // How the fixture refuses an answer, as the daemon would: 'unmoved' (an unnumbered menu whose
+  // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
+  // 'refused' (any other refusal). Absent: answers go through.
+  answerRefusal: 'gf.fixture.answerRefusal',
   attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
@@ -670,6 +674,20 @@ async function rollup(project) {
 // sent in fixture mode turns its item `replied`, as the daemon's would once the master's
 // ledger read the message (ledger.js wakeWaiting); nothing closes it, since only a master can.
 const FIXTURE_EXPLAIN_MS = 2500;
+// SINCE YOU LEFT (fleet-serve /api/since, lib/since-you-left.mjs): the card for the time the
+// owner was away, answered once per absence, else null. In fixtures the card is the fixture's,
+// its window ending now, so the screen can be looked at without a fleet behind it.
+export async function getSince() {
+  if ((await ready()).mode === 'server') {
+    try { const j = await get('/api/since'); return j && j.card ? j.card : null; }
+    catch (e) { if (e && e.status === 404) return null; throw e; }
+  }
+  let j;
+  try { j = await fixture('since.json'); } catch { return null; }
+  const at = Math.floor(Date.now() / 1000);
+  return j && j.card ? { ...j.card, at, since: at - (Number(j.card.away) || 7200) } : null;
+}
+
 export async function getWaiting() {
   if ((await ready()).mode === 'server') {
     try { return await get('/api/waiting'); }
@@ -1233,7 +1251,8 @@ export async function getAutomations() {
   if ((await ready()).mode !== 'server') { const e = new Error('/api/automations → HTTP 404'); e.status = 404; throw e; }
   return get('/api/automations');
 }
-async function autoPost(kind, path, body, assertion = null) {
+// `signal` lets a caller that stopped waiting let the request go (claude-signin.jsx says why).
+async function autoPost(kind, path, body, assertion = null, { signal } = {}) {
   if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
   if (!haveAccess()) throw new AuthError('no live session token');
   const sent = token;
@@ -1242,6 +1261,7 @@ async function autoPost(kind, path, body, assertion = null) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`,
                ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
     body: JSON.stringify(body || {}),
+    ...(signal ? { signal } : {}),
   }).catch((e) => { if (e.status === 401 || e.status === 403) refused(sent); throw e; });
   record(kind, body && (body.id || body.slug || (body.automation && body.automation.name) || (body.ghost && body.ghost.name)) || '', 'ok');
   return r;
@@ -1450,9 +1470,16 @@ export async function getClaudeAccount() {
   try { return await get('/api/ghosts/claude'); }
   catch (e) { if (e?.status === 404) return { signedIn: null, waiting: [] }; throw e; }
 }
-export async function openClaudeSignin() {
-  if ((await ready()).mode !== 'server') return fixture('claude-signin.json');
-  return ghostVerb('signin', {});
+// A refusal carries its reason (`json.reason`, lib/ghosts.mjs openSignin), and the sheet says it in
+// words: so a fixture's refusal carries its JSON too, as the daemon's does through authFetch.
+export async function openClaudeSignin({ signal } = {}) {
+  if ((await ready()).mode !== 'server') {
+    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store', ...(signal ? { signal } : {}) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw Object.assign(new OfflineError((j && j.text) || 'fixture claude-signin.json is not available'), { status: r.status, json: j });
+    return j;
+  }
+  return autoPost('ghost_signin', '/api/ghosts/signin', {}, null, { signal });
 }
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────
@@ -2066,9 +2093,13 @@ function fixtureVerb(tool, a) {
       overlay.status.set(a.session, 'ready');
       return ok(`fleet-pause: interrupted '${a.session}' — its turn ended; the session is still running and takes work as before`);
     // Same rule as the daemon: an answer names the prompt it answers, or nothing is sent.
-    case 'fleet_answer':
+    case 'fleet_answer': {
       if (!a.expect) return { ok: false, text: 'the prompt changed: the pane you answered was not showing a prompt. Nothing was sent.' };
+      const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
+      if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
+      if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
+    }
     case 'fleet_stop':
       // The planner refuses the lead before it reaches a command (mcp/fleet-dispatch.mjs),
       // so fixture mode has to refuse it too — this backend stands in for the SERVER, and

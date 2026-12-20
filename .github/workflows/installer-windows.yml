@@ -70,12 +70,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
+          # What this package was built from, for `ghostfleet update`: an install from the .exe has no
+          # git, and its x.y.z equals the last release's for as long as staging runs ahead of main.
+          # Sha, then the commit's own epoch; cf-sync stages it beside .version.
+          printf '%s\n%s\n' "$(git rev-parse HEAD)" "$(git log -1 --format=%ct)" > .build
           npm pack --pack-destination "$OUT" --json > "$RUNNER_TEMP/pack.json"
           mv "$OUT/$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")" "$OUT/ghostfleet.tgz"
           # What the PC runs must be in it: the installer the package runs, and the phone client
           # that is built rather than committed (a pack without it serves a blank app).
           tar -tzf "$OUT/ghostfleet.tgz" > "$RUNNER_TEMP/files.txt"
-          for f in package/install.sh package/bin/npx-install.mjs package/bin/fleet-serve.mjs package/web/phone.js package/web/sw.js; do
+          for f in package/install.sh package/bin/npx-install.mjs package/bin/fleet-serve.mjs package/web/phone.js package/web/sw.js package/.build; do
             grep -qxF "$f" "$RUNNER_TEMP/files.txt" || { echo "::error::$f is not in the package"; exit 1; }
           done
           commit="$(git rev-parse HEAD)"

@@ -482,6 +482,10 @@ textarea { resize: vertical; }
 .opt:disabled { opacity: .5; }
 .modal .ask-opts { display: grid; grid-template-columns: minmax(0, 1fr); }
 .modal .ask-opts > .opt { width: 100%; }
+/* WHY AN ANSWER DID NOT GO IN, in the card under the answers (session.jsx PromptCard `said`). Two
+ * lines are kept for it, empty or not: a line that appeared there would push the answers up under
+ * the finger about to press one again. */
+.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; }
 
 .tabs { display: flex; gap: 2px; padding: 12px 22px 0; border-bottom: 1px solid var(--hair); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: .45em .9em; cursor: pointer; color: var(--dim); font-weight: 500; }
@@ -491,6 +495,10 @@ textarea { resize: vertical; }
  * and WebKit — the phone — has none, so the browser's is switched off and the one behaviour is the
  * same on both. */
 .chat { flex: 1 1 auto; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-anchor: none; }
+/* A message swiped to answer it slides right, into the box's own edge (session.jsx REPLY_AT): the
+   box clips it there rather than scrolling sideways for it, and is where the arrow it leaves is
+   placed from (.reply-cue). */
+.chat { position: relative; overflow-x: hidden; }
 .msg { display: flex; flex-direction: column; gap: 4px; max-width: min(820px, 92%); }
 .msg.me { align-self: flex-end; align-items: flex-end; }
 .who { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: .4em; }
@@ -568,6 +576,60 @@ textarea { resize: vertical; }
 .steps-list.real li > span { font-family: var(--mono); font-size: 12.5px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bubble .plain { margin: 0; white-space: pre-wrap; }
+/* ── ANSWERING ONE MESSAGE (session.jsx Chat, reply.js) ─────────────────────────────────────────
+   THE REPLY BUTTON rides in a message's header row, on its inner side (after the time on the
+   agent's, before the name on the owner's), so it never pushes the name off the bubble's edge. Its
+   room is kept, unseen, and the row's height is the read button's (same negative margin). At a
+   desk it shows while the message is hovered or holds the focus; on a touch screen a finger swipes
+   instead, and the button is for a screen reader or a keyboard, out of the way of the thumb. */
+.reply-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; margin: -6px -2px; padding: 0 6px;
+  border: 0; border-radius: var(--r); background: none; color: var(--dim); font: inherit; font-size: var(--gf-text-xs); cursor: pointer; opacity: 0; }
+.msg.me .who .reply-btn { order: -1; }
+.reply-btn:hover { color: var(--cyan); background: var(--panel2); }
+.reply-btn:focus-visible { opacity: 1; outline: 2px solid var(--cyan); outline-offset: 0; }
+.msg:focus-within .reply-btn { opacity: 1; }
+@media (hover: hover) { .msg:hover .reply-btn { opacity: 1; } }
+@media (hover: none) { .reply-btn:not(:focus-visible) { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); } }
+@media (prefers-reduced-motion: no-preference) { .reply-btn { transition: opacity var(--t-out) var(--ease-out), color var(--t-out) ease; } }
+/* THE SWIPE: the row follows the finger with nothing easing it, and goes home on its own curve when
+   let go. The arrow it uncovers is drawn under every row, grey until the swipe is far enough to
+   answer, then the brand's teal. */
+.chat > .msg[data-swipe=on] { transition: none; will-change: transform; }
+@media (prefers-reduced-motion: no-preference) { .chat > .msg[data-swipe=back] { transition: transform var(--t-in) var(--ease-out); } }
+.chat > .reply-cue { position: absolute; top: 0; left: 0; width: 24px; height: 24px; display: grid; place-items: center;
+  color: var(--dim); opacity: 0; pointer-events: none; transform-origin: center; }
+.chat > .reply-cue[data-armed] { color: var(--cyan); }
+/* WHAT A REPLY ANSWERS, at the top of the owner's bubble: a quiet block with the author over the
+   first line, an edge in the author's colour (the agent's: a ghost's own hull where it has one).
+   Pressed, the chat goes to the original and lights it (data-lit) for a moment. */
+.bubble .quote { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; margin: 0 0 .55em; padding: 4px 10px 5px 9px;
+  border: 0; border-left: 2px solid var(--cyan); border-radius: var(--r); background: color-mix(in srgb, var(--gf-abyss) 45%, transparent);
+  font: inherit; font-size: var(--gf-text-sm); line-height: 1.4; color: var(--fg); text-align: start; }
+.bubble .quote.ai { border-left-color: var(--hull, var(--cyan)); }
+.bubble button.quote { cursor: pointer; }
+.bubble button.quote:hover { background: color-mix(in srgb, var(--gf-abyss) 70%, transparent); }
+.bubble button.quote:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.quote-who { font-weight: 600; color: var(--cyan); }
+.quote.ai > .quote-who, .reply-strip.ai .quote-who { color: var(--hull, var(--cyan)); }
+.quote-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat > .msg[data-lit] .bubble { outline: 2px solid var(--cyan); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat > .msg[data-lit] .bubble { animation: lit 1.6s var(--ease-out) both; }
+  @keyframes lit { 0%, 50% { outline-color: var(--cyan); } 100% { outline-color: transparent; } }
+}
+/* THE MESSAGE BEING ANSWERED, over the composer's row and on its grid: the arrow in the attach
+   button's column, the quote over the box, ✕ in the send button's. No box of its own: the edge in
+   the author's colour is the whole of its frame. */
+.reply-strip { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.reply-strip > .reply-ico { flex: none; width: var(--tap); display: grid; place-items: center; color: var(--cyan); }
+.reply-strip .reply-what { flex: 1 1 auto; min-width: 0; margin: 0; padding: 2px 0 2px 10px; display: flex; flex-direction: column;
+  border-left: 2px solid var(--cyan); font-size: var(--gf-text-sm); line-height: 1.4; }
+.reply-strip.ai .reply-what { border-left-color: var(--hull, var(--cyan)); }
+.reply-strip .quote-text { color: var(--dim); }
+.reply-x { flex: none; width: var(--tap); height: 36px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: var(--r);
+  background: none; color: var(--dim); cursor: pointer; }
+.reply-x:hover { color: var(--fg); background: var(--panel2); }
+.reply-x:focus-visible { outline: 2px solid var(--cyan); outline-offset: 0; }
 /* THE CONVERSATION ON ITS WAY: its shape, without words (transcript.js). Three bubbles of a turn's
  * proportions, so the screen does not jump when the real ones land in their place. */
 .msg.skel .bubble.skel { height: 3.4em; width: min(460px, 72vw); opacity: .55; }

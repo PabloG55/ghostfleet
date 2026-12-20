@@ -335,6 +335,13 @@ fi
 ver="$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$REPO/package.json" 2>/dev/null | head -1)"
 if [ -n "$ver" ]; then printf '%s\n' "$ver" > "$DEST/.version"; else rm -f "$DEST/.version"; fi
 
+# WHAT THE PACKAGE WAS BUILT FROM, for an install that has no git to say: the Windows setup packs
+# a commit of staging whose x.y.z equals the last release's, and `ghostfleet update` compared
+# only the x.y.z. The pack carries `.build` (sha, then the commit's epoch); it is staged here
+# beside .version and for the same reason removed when absent — a release installed over such a
+# build must not go on claiming the build's date.
+if [ -s "$REPO/.build" ]; then cp "$REPO/.build" "$DEST/.build"; else rm -f "$DEST/.build"; fi
+
 # THE MEMORY HEARS ABOUT THIS DEPLOY FROM HERE, not from the turn that ran it. The fleet's
 # memory (docs/MEMORY.md) used to learn of a deploy by matching the command in a transcript
 # and naming the commit HEAD was at when the turn STOPPED. The usual deploy checks the

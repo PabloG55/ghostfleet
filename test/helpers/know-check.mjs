@@ -413,7 +413,7 @@ await section('ledger', async () => {
   const said = () => evs('decision').filter(e => /^s-qs\//.test(e.f.req || ''));
   flq('close', '1', 'PR #1190 merged');
   row('fleet-ledger close on a question records no decision of the owner\'s', '0 done', `${said().length} ${(evs('request.state', 'fleet-ledger').find(e => e.f.req === 's-qs/1') || { f: {} }).f.state}`);
-  flq('answer', '2', 'the pro tier');
+  flq('answer', '2', '--no-send', 'the pro tier');   // the decision it records, not the telling (decision cards)
   row('...while fleet-ledger answer records the owner\'s, with their words', '1 s-qs/2 the pro tier', `${said().length} ${(said()[0] || { f: {} }).f.req} ${(said()[0] || { f: {} }).f.answer}`);
   // the mod's path: what applyLedger hands the writer after each write
   run(WRITER, ['ledger', 'session=s-led', `fleet=${FL}`, 'via=mod'], { home: H, input: JSON.stringify([{ op: 'open', id: '2', text: 'Add a rate limit', source: 'user', state: 'open', t: Date.now() }]) });

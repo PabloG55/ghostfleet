@@ -34,6 +34,7 @@ const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids'), MODES = 
 const YOLOS = path.join(tmp, 'yolos');   // each start: its folder, and whether its launcher was told not to bypass
 const LOADED = path.join(tmp, 'loaded'), GOT = path.join(tmp, 'got'), CHAT = path.join(tmp, 'chat.sh');
 const MCPRUN = path.join(tmp, 'mcp-run.mjs'), TOOLS = path.join(tmp, 'tools'), TOOLLOG = path.join(tmp, 'tools.log');
+const TYPED = path.join(tmp, 'typed');   // what the cold sign-in stub (claude-cold-stub.mjs) was typed
 const FIX = path.join(root, 'test/fixtures/memory');
 
 for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
@@ -68,6 +69,8 @@ me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
   chat) exec bash '${CHAT}' ;;
+  cold*|spin) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
+  gone) exit 3 ;;
   signin|signin-exit|firstrun|loggedout)
     case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
@@ -131,9 +134,13 @@ done
 // it (2.1.336: loggedIn false, exit 1). Every question is written down with the config dir it was
 // asked about and whether it could update itself, which it must never be let do.
 const ACCOUNT = path.join(tmp, 'account.json'), ASKED = path.join(tmp, 'asked');
+// ...and asked with no config dir at all, a plain `claude` (lib/ghosts.mjs plainClaudeSignedIn): on
+// a Mac that one reads another Keychain entry, so it can be signed in while the ghosts' is not.
+const PLAIN = path.join(tmp, 'plain-account.json');
 fs.writeFileSync(path.join(RT, 'bin/claude'), `#!/bin/sh
 printf '%s %s %s\\n' "$*" "\${CLAUDE_CONFIG_DIR:-none}" "\${DISABLE_AUTOUPDATER:-unset}" >> '${ASKED}'
 [ "$1 $2 $3" = "auth status --json" ] || exit 2
+if [ -z "\${CLAUDE_CONFIG_DIR:-}" ] && [ -f '${PLAIN}' ]; then cat '${PLAIN}'; exit 0; fi
 if [ -f '${ACCOUNT}' ]; then cat '${ACCOUNT}'; grep -q '"loggedIn": true' '${ACCOUNT}' && exit 0; exit 1; fi
 printf '%s\\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'
 exit 1
@@ -505,13 +512,68 @@ try {
     const home = `${path.basename(GH)} `;
     let refused = null;
     try {
-      await G.openSignin({ account: async () => ({ signedIn: false }), wait: 1,
+      await G.openSignin({ account: async () => ({ signedIn: false }), wait: 100, deadline: 7000,
         login: async () => ({ json: { ok: false, text: 'session is not asking for an account sign-in' } }) });
-    } catch (e) { refused = e.status; }
+    } catch (e) { refused = e; }
     is('the sign-in\'s own pane starts Claude without bypassing permissions, and every ghost with the default',
        [[`${home}0`], []], [yolos().filter(l => l.startsWith(home)), yolos().filter(l => !l.startsWith(home) && !l.endsWith(' default'))]);
-    is('...and a pane up but asking nothing a sign-in answers is ended, so Try again starts a new one',
-       [409, false], [refused, sessions().includes(G.SIGNIN_PANE)]);
+    is('...and a pane up but settled on a screen that asks nothing a sign-in answers is ended, so Try again starts a new one',
+       [409, 'other-screen', false], [refused?.status, refused?.json?.reason, sessions().includes(G.SIGNIN_PANE)]);
+    // WHAT IT WAS ON, said in the refusal (and so in its audit row), and only that: at a ready prompt
+    // the conversation above it is nobody's business, so the stub's two lines of talk stay out.
+    is('...the refusal says what Claude was showing, and none of the conversation above its prompt',
+       [true, false], [/Claude is showing: at its prompt/.test(refused?.message || ''), /billing-svc|acme-api/.test(refused?.message || '')]);
+  }
+  // ── A COLD CLAUDE GETS TIME ──
+  // The sheet looked five times, a second apart, and ended a pane that was not asking yet, and its
+  // link reader gave /login six seconds: a machine's first Claude never made it, and each Try again
+  // started it cold again. This one draws NOTHING for 6 s (longer than fleet-companion is let wait
+  // for a composer here, 3 s, standing for its 30), then 2.1.332's signed-out prompt, and its link 7 s
+  // after Enter on the login-method chooser, in 2.1.332's boxed shape.
+  const typed = () => { try { return fs.readFileSync(TYPED, 'utf8').trim().split('\n'); } catch { return []; } };
+  const signinMode = (m) => mode(path.basename(GH), m);
+  const endSignin = () => spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', G.SIGNIN_PANE], { timeout: 10000 });
+  {
+    endSignin(); fs.rmSync(TYPED, { force: true });
+    signinMode('cold 6 7');
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+    const t0 = Date.now();
+    let got = null, err = null;
+    try { got = await G.openSignin({ account: async () => ({ signedIn: false }), plain: async () => true }); } catch (e) { err = e; }
+    delete process.env.CLAUDE_FLEET_START_TIMEOUT;
+    is('a cold Claude, blank for 6 s and its link 7 s behind its chooser, is waited for: the sheet gets 2.1.332\'s link',
+       [null, false, `https://claude.ai/oauth/authorize?${'a'.repeat(45)}`, G.SIGNIN_PANE, true],
+       [err ? `${err.status} ${err.json?.reason} ${err.message}` : null, got?.signedIn, got?.url, got?.session, got?.otherSignin]);
+    is('.../login typed once, at its prompt, and its chooser answered once', ['enter "/login" on start', 'enter "" on chooser'], typed());
+    is('...in the time it took, and not the whole deadline', true, Date.now() - t0 < 30000);
+    endSignin();
+  }
+  // STILL DRAWING AT THE DEADLINE: said as slow, and the pane is left where it is, so Try again goes
+  // on from there rather than from a cold start.
+  {
+    fs.rmSync(TYPED, { force: true });
+    signinMode('spin');
+    const n0 = startsOf(path.basename(GH)).length;
+    const tries = [];
+    for (let i = 0; i < 2; i++) {
+      try { await G.openSignin({ account: async () => ({ signedIn: false }), deadline: 3000 }); tries.push('opened'); }
+      catch (e) { tries.push(`${e.status} ${e.json?.reason}`); }
+    }
+    is('a Claude still drawing at the deadline is said as slow, twice, and nothing is typed into it', [['409 slow', '409 slow'], []], [tries, typed()]);
+    is('...its pane is left up, and Try again does not start it again', [true, 1], [sessions().includes(G.SIGNIN_PANE), startsOf(path.basename(GH)).length - n0]);
+    endSignin();
+  }
+  // CLAUDE DID NOT START: its process ended at once. Said as that, by its reason, through the route
+  // the sheet calls, with the audit row carrying the same words.
+  {
+    signinMode('gone');
+    const audited = [];
+    const r = await G.route({ method: 'POST', p: '/api/ghosts/signin', body: {}, deps: { account: async () => ({ signedIn: false }), signinWait: 4000,
+      audit: (row) => audited.push(row) } });
+    is('a Claude that closes at once is refused as not started, through the sheet\'s route', [409, 'no-start'], [r.status, r.json?.reason]);
+    is('...and its audit row says the same as its refusal', [true, false], [audited.some(a => a.verb === 'ghost_signin' && a.output === r.json?.text), audited.some(a => a.ok)]);
+    endSignin();
+    signinMode(null);
   }
   const askedOf = () => { try { return fs.readFileSync(ASKED, 'utf8').trim().split('\n'); } catch { return []; } };
   const heard = [];
@@ -526,6 +588,12 @@ try {
   is('while Claude says it is signed out, nobody waiting is started, and the sign-in\'s pane stays', [[], 0, 0, true],
      [await keepIn(700), waiting.filter(g => startsOf(g).length > was[g]).length, heard.length, sessions().includes(G.SIGNIN_PANE)]);
   is('...Claude was asked about the ghosts\' account, never let update itself', `auth status --json ${t.cfg} 1`, askedOf().at(-1));
+  // A plain `claude` signed in, the ghosts' not: asked with no config dir, and still never updating.
+  fs.writeFileSync(PLAIN, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
+  is('a plain claude\'s own sign-in is asked about with no config dir, never let update itself', [true, 'auth status --json none 1', false],
+     [await G.plainClaudeSignedIn(t), askedOf().at(-1), (await G.claudeAccount(t, { fresh: true })).signedIn]);
+  fs.rmSync(PLAIN, { force: true });
+  is('...and signed out, it says so', false, await G.plainClaudeSignedIn(t));
   for (const g of waiting) mode(g, null);   // what a Claude with an account draws
   fs.writeFileSync(ACCOUNT, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
   const mark = path.join(FLEET, `${SOCK}.${G.SIGNIN_PANE}.account-private`);
@@ -640,6 +708,84 @@ try {
   // A colour is on the screen only: nothing to restart for.
   await G.route({ method: 'POST', p: '/api/ghosts/edit', body: { slug: 'sage-crane', patch: { color: 'amber' } }, deps });
   is('a new colour restarts nothing', null, meta('sage-crane')?.reload ?? null);
+  // THE OWNER'S LANGUAGE. A turn resumed by a screen card's answer, a tool result or a note has
+  // English as its latest input, so "the language they write in" alone sent a Spanish conversation
+  // into English. The app's language is told to the ghosts (route `lang`) and named in every
+  // CLAUDE.md; a ghost that is up loads it by the same restart as a new role.
+  const MD = path.join(GH, 'sage-crane', 'CLAUDE.md');
+  const talk = () => (fs.readFileSync(MD, 'utf8').match(/Answer in plain, short words, (.*)/) || [])[1] || '';
+  is('the language is unknown to begin with: "the language they write in"', 'in the language they write in.', talk());
+  const sp = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
+  is('telling the ghosts the app is in Spanish is accepted', [200, 'es'], [sp.status, sp.json.lang]);
+  is('...CLAUDE.md says to answer in Spanish whatever a tool, a note or a card is in', [true, true, false],
+     [/^always in Spanish: /.test(talk()), /whatever language a tool result, a note or a card is in/.test(talk()), /they write in/.test(talk())]);
+  is('...and a ghost that is up is asked to restart for it, as for a new role', ['language'], meta('sage-crane')?.reload?.why);
+  // Looks until sage-crane's own restart has come: every ghost that is up waits for this ask too, one
+  // restart a look and two idle looks each, and a ghost's look reads idle only once its session has
+  // drawn its box, which is real time (18 looks locally, and more on a slower runner: a count of looks
+  // ran out first on one). So it waits on the clock, not on a count. When it does not come, the row
+  // says who WAS restarted and what each ghost still holds, since "[]" alone
+  // names nothing.
+  const craneRestarted = async (why) => {
+    const ticks = [];
+    for (const end = Date.now() + 60000; Date.now() < end && !ofCrane(ticks).length;) { ticks.push(...await keep3(5)); await sleep(100); }
+    const held = Object.fromEntries(sessions().filter(x => meta(x)).map(x => [x, meta(x)?.reload?.why || null]));
+    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: [why], drain: true }],
+       ofCrane(ticks).length ? ofCrane(ticks) : { looks: ticks.length, restarted: ticks.map(d => `${d.slug}:${d.reloaded ?? d.signin ?? d.reload ?? '-'}`), stillHeld: held });
+  };
+  // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
+  await craneRestarted('language');
+  const ar2 = audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'sage-crane').at(-1);
+  is('...and the restart is audited as the language', true, /the language of the owner's app/.test(ar2?.output || ''));
+  const again = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
+  is('the same language said again restarts nothing', [200, null], [again.status, meta('sage-crane')?.reload ?? null]);
+  const bad = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'fr' }, deps });
+  is('a language the app does not speak is refused, and changes nothing', [400, true], [bad.status, /^always in Spanish/.test(talk())]);
+  const byGhost = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en', by: { sock: SOCK, slot: 'sage-crane' } }, deps: { ...deps, caller: { sock: SOCK, slot: 'sage-crane' } } });
+  is('a ghost cannot choose the language it is held to', [403, true], [byGhost.status, /^always in Spanish/.test(talk())]);
+  const en2 = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en' }, deps });
+  is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
+  await craneRestarted('language');
+  // A CHOICE AND A GUESS. An owner who never picked a language still has an app in one (the
+  // browser's), and a desk browser in English beside a phone in Spanish must not flip every ghost
+  // between the two. The client says `guess: true` for a language it did not get from Settings.
+  const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/lang', body, deps });
+  const LF = path.join(GH, '.ghostfleet-lang');
+  fs.rmSync(LF, { force: true });
+  const g1 = await say({ lang: 'es', guess: true });
+  is('a guess, with no language known yet, is taken and asks for the restart', [200, true, ['language']],
+     [g1.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  await craneRestarted('language');
+  const g2 = await say({ lang: 'en', guess: true });
+  is('a guess after another guess changes nothing and asks for no restart', [200, true, null],
+     [g2.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+  const c1 = await say({ lang: 'en' });
+  is('a choice after a guess replaces it and asks for the restart', [200, true, ['language']],
+     [c1.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  await craneRestarted('language');
+  const g3 = await say({ lang: 'es', guess: true });
+  is('a guess after a choice changes nothing and asks for no restart', [200, true, null],
+     [g3.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+  fs.rmSync(LF, { force: true });
+  await say({ lang: 'es', guess: true });
+  await craneRestarted('language');
+  const c2 = await say({ lang: 'es' });
+  const g4 = await say({ lang: 'en', guess: true });
+  is('the same language chosen after it was guessed restarts nothing, and is then a choice a guess cannot move', [null, true, 'es'],
+     [meta('sage-crane')?.reload ?? null, /^always in Spanish: /.test(talk()), fs.readFileSync(LF, 'utf8').trim()]);
+  const MD2 = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
+  const blockOf = (lang) => MD2.ghostBlock({ name: 'Sage Crane', slug: 'sage-crane', role: 'x', about: 'y', lang });
+  is('the instructions for es, en and unknown say Spanish, English and the old rule', [true, true, true],
+     [/always in Spanish/.test(blockOf('es')), /always in English/.test(blockOf('en')), /in the language they write in\./.test(blockOf(undefined)) && !/always in/.test(blockOf(null))]);
+  // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
+  // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
+  // After a screen hold resumes its turn, the latest input is the note below, in English. The
+  // block it resumes under says Spanish whatever a note is in, and no note names a language of its own.
+  const heldAct = { acts: [{ kind: 'screen', action: 'click' }] };
+  is('a screen hold\'s three notes (once, always, no) name no language of their own', [false, false, false],
+     ['once', 'always', 'no'].map(k => /Spanish|English|Español/.test(MD2.holdNote(heldAct, k, []))));
+  is('the no-note has the ghost say it in the owner\'s language', true, /in the owner's language/.test(MD2.holdNote({ acts: [{ kind: 'program', program: 'mail' }] }, 'no', [])));
   // ── USE THIS COMPUTER OFF RESTARTS IT, AND ITS BROWSER'S TOOL BINDS ITS SOCKET ANEW ──
   // While Use this computer was on, the ghost could have put a listener of its own where its
   // browser's control socket is; the fill refuses a password or a code until that socket was bound

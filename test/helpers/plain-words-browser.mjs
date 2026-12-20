@@ -48,6 +48,12 @@ try {
           j.prompt.options = [...j.prompt.options, { n: j.prompt.options.length + 1, label: q.get('extra') }];
           return new Response(JSON.stringify(j), { status: 200 });
         });
+      if (u.includes('/fixtures/ghosts.json') && q.get('states') === '1')
+        return real(url, opts).then(r => r.json()).then(j => {
+          const [a, b, c] = j.ghosts, st = ['working', 'ready', 'idle', 'asleep'];
+          j.ghosts = [{ ...a, status: st[0] }, { ...b, status: st[1] }, { ...a, name: 'Calm Finch', slug: 'calm-finch', principal: false, status: st[2], color: 'amber' }, { ...c, status: st[3] }];
+          return new Response(JSON.stringify(j), { status: 200 });
+        });
       if (u.includes('/api/verb')) {
         const b = JSON.parse(opts.body);
         window.__calls.push({ tool: b.tool, text: b.args && b.args.text });
@@ -95,6 +101,27 @@ try {
       is(`${width} ${lang}: a fleet with projects is still asked`, [true, null], [old.chooser, old.kept]);
       is(`${width} ${lang}: ...and the two apps carry the plain names`, [W[lang]['mode.ghostfleet'], W[lang]['mode.ghosts']], old.opts);
       await shot(`${width}-${lang}-fleet-with-projects-chooser`);
+    }
+
+    // ── an idle ghost: up, nothing to do, waiting for its owner. Not «Inactiva»: that read as broken ──
+    for (const lang of ['en', 'es']) {
+      const L = W[lang];
+      await open('states=1', '/ghosts', lang);
+      await until(() => document.querySelectorAll('.ghost-row, .ghost-nav').length >= 3, 80);
+      await sleep(600);
+      const words = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-st')].map(e => [e.textContent, e.title]));
+      const roster = await words();
+      is(`${width} ${lang}: the idle ghost reads "${L['ghosts.idle']}" (with its hint), never the fleet's "${L['status.idle']}"`, true,
+         roster.some(([w, h]) => w === L['ghosts.idle'] && h === L['ghosts.idle.hint']) && !roster.some(([w]) => w === L['status.idle']));
+      is(`${width} ${lang}: ...and the ghost that finished its turn says the same word, so the roster never shows two near-ones`, true,
+         roster.some(([w, h]) => w === L['status.ready'] && h === L['status.ready.hint']) && L['ghosts.idle'] === L['status.ready']);
+      await shot(`${width}-${lang}-ghosts-roster-states`);
+      await open('states=1', '/ghosts/calm-finch', lang);
+      await until(() => !!document.querySelector('.ghost-head-line .ghost-st'), 80);
+      await sleep(600);
+      is(`${width} ${lang}: the chat header of an idle ghost says "${L['ghosts.idle']}"`, [L['ghosts.idle'], L['ghosts.idle.hint']],
+         await browser.evaluate(() => { const e = document.querySelector('.ghost-head-line .ghost-st'); return [e?.textContent, e?.title]; }));
+      await shot(`${width}-${lang}-ghost-chat-header-idle`);
     }
 
     // ── the permission card ──

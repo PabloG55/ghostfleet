@@ -46,6 +46,7 @@
 // OPEN PRs are included only when they are already known: fleet-merged --cached is pure
 // file I/O over the cache the grid keeps warm, and never a network call. A digest that
 // blocked on gh would be a digest that hangs on a train.
+import { isMain } from '../lib/is-main.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -254,6 +255,4 @@ function main() {
   process.stdout.write(JSON_OUT ? JSON.stringify(d) + '\n' : renderText(d));
 }
 
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main();
+if (isMain(import.meta.url)) main();

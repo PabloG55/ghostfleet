@@ -17,6 +17,7 @@
 // policy and no inline script, and the frame, the worker, the manifest, the icons and CNAME are
 // all there. The service worker's file list and version are written from the emitted bytes.
 
+import { isMain } from '../lib/is-main.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -164,10 +165,7 @@ export async function buildRelay({ out, origins: input, loopback = false, host =
   return { out, version, files: shell, policy: csp };
 }
 
-// Both sides realpath'd: node resolves the main module through symlinks, and argv[1] keeps
-// the caller's spelling (see lib/slot-claim.mjs's own guard for what that cost).
-const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
-if (process.argv[1] && isMain()) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
   try {
