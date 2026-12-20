@@ -12,6 +12,9 @@
 # ALL workers at once; when the window recovers below --resume (default: that line less the
 # resume gap, 92%) it resumes the ones IT parked (never a worker you paused by hand).
 #
+# A worker that stopped on a usage limit on its own (no park: Claude refused its turn) is sent
+# `continue` once that limit's reset has passed (limit_tick, lib/limit-resume.mjs), once per limit.
+#
 # TWO CEILINGS, AND THE MACHINE ONE GOES FIRST. Tokens are not the only shared pool a
 # wide fan-out drains: every worker runs tests on ONE laptop. On 2026-08-27 a fleet on
 # this box put 358 node processes and 269 GB of requested RSS against 64 GB of RAM; the
@@ -785,6 +788,31 @@ ports_tick() {
   return 0
 }
 
+# ── A WORKER STOPPED ON A USAGE LIMIT, SENT `continue` ONCE ITS RESET HAS PASSED ─────────
+# lib/limit-resume.mjs has the whole account: what counts as stopped on a limit, which reset, and
+# why a parked session (this governor's own, or the owner's) is never one of them. Per PROFILE,
+# like the ports tick and for the same reason: every fleet has a governor, so the first to find
+# the stamp stale does it for every fleet the profile records, and the rest read one stamp and do
+# arithmetic. A reset is a clock time; two minutes after it is soon enough, and a node per
+# governor per minute is not.
+LIMIT_EVERY="${CLAUDE_FLEET_LIMIT_EVERY:-120}"
+limit_tick() {
+  case "$LIMIT_EVERY" in ''|*[!0-9]*|0) return 0 ;; esac
+  [ -f "$LIB_DIR/limit-resume.mjs" ] || return 0
+  local at="" now=$(( GOV_STARTED + SECONDS )) out=""
+  if [ -n "${CLAUDE_FLEET_GOV_CLOCK:-}" ]; then read -r now 2>/dev/null < "$CLAUDE_FLEET_GOV_CLOCK" || now=$(( GOV_STARTED + SECONDS )); fi
+  read -r at 2>/dev/null < "$FLEET_DIR/limit-resume.at" || at=0
+  case "$at" in ''|*[!0-9]*) at=0 ;; esac
+  case "$now" in ''|*[!0-9]*) return 0 ;; esac
+  [ $(( now - at )) -ge "$LIMIT_EVERY" ] || return 0
+  command -v node >/dev/null 2>&1 || return 0
+  printf '%s\n' "$now" > "$FLEET_DIR/limit-resume.at" 2>/dev/null
+  # --bin: the fleet-send beside THIS governor, the one its own pause and resume come from.
+  out="$(node "$LIB_DIR/limit-resume.mjs" tick --dir "$FLEET_DIR" --bin "$BIN_DIR" $([ "$DRY" = 1 ] && echo --dry-run) 2>&1)"
+  [ -n "$out" ] && printf '%s\n' "$out" | while IFS= read -r line; do log "limit: $line"; done
+  return 0
+}
+
 modelabel="ACTIVE (parks all at ceiling)"; [ "$DRY" = 1 ] && modelabel="dry-run (no pausing)"
 reslabel="mem-level>=${MEM_LEVEL}, swap>=${SWAP_PCT}% with live memory pressure, procs>=${PROC_PCT}%"; [ "$RESOURCE" = 1 ] || reslabel="off"
 log "started on $SOCK — $modelabel — budget pause-all>=${PAUSE_AT}%, resume<${RESUME}%; resources ${reslabel}; interval ${INTERVAL}s"
@@ -796,6 +824,7 @@ if [ "$ONCE" = 1 ]; then
   ports_tick
   resource_tick || accounts_tick || tick
   threshold_tick
+  limit_tick
 else
   while true; do
     GOV_SESSIONS="$(tmux -u -L "$SOCK" list-sessions -F '#{session_name}:#{session_created}' 2>/dev/null)" || { log "fleet $SOCK is gone — governor exiting"; exit 0; }
@@ -804,6 +833,9 @@ else
     HIB_RAN=0
     resource_tick || accounts_tick || tick
     threshold_tick
+    # After the chain, never inside it: a ceiling that short-circuits the chain is about parking,
+    # and a worker this would wake is one nobody parked.
+    limit_tick
     # JARVIS'S FRESH START rides on ITS OWN fleet's governor — the one long-lived process
     # that is already alive exactly as long as Jarvis is, so the restart needs no daemon, cron
     # entry or launchd job of its own. Every other fleet's governor sees a socket that is not
