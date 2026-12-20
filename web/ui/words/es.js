@@ -1343,6 +1343,12 @@ export default {
   "claudeSignin.doneAll": "Claude tiene sesión iniciada. Tus ghosts ya pueden trabajar.",
   "claudeSignin.doneBtn": "Listo",
   "claudeSignin.failedOpen": "Claude no abrió su inicio de sesión. Vuelve a intentarlo en un momento.",
+  // Por qué no se abrió el inicio de sesión, una línea por cada razón de lib/ghosts.mjs openSignin.
+  "claudeSignin.failedStart": "Claude no arrancó en esta computadora. Vuelve a intentarlo en un momento.",
+  "claudeSignin.failedScreen": "Claude se abrió, pero no en su inicio de sesión. Vuelve a intentarlo y empezará de nuevo.",
+  "claudeSignin.failedElsewhere": "Ya se está terminando en otra pantalla. Termínalo ahí o vuelve a intentarlo en un momento.",
+  "claudeSignin.failedSlow": "Claude está tardando en arrancar. Vuelve a intentarlo y seguirá desde donde iba.",
+  "claudeSignin.ownSignin": "Claude ya tiene sesión en esta Mac, pero tus ghosts necesitan su propio inicio de sesión.",
   "claudeSignin.failedCode": "Ese código no funcionó. Abre Claude otra vez para obtener uno nuevo.",
   "claudeSignin.failedCheck": "Claude todavía no confirma la sesión. Vuelve a intentarlo.",
   "claudeSignin.later": "Más tarde",

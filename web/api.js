@@ -1464,8 +1464,15 @@ export async function getClaudeAccount() {
   try { return await get('/api/ghosts/claude'); }
   catch (e) { if (e?.status === 404) return { signedIn: null, waiting: [] }; throw e; }
 }
+// A refusal carries its reason (`json.reason`, lib/ghosts.mjs openSignin), and the sheet says it in
+// words: so a fixture's refusal carries its JSON too, as the daemon's does through authFetch.
 export async function openClaudeSignin() {
-  if ((await ready()).mode !== 'server') return fixture('claude-signin.json');
+  if ((await ready()).mode !== 'server') {
+    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store' });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw Object.assign(new OfflineError((j && j.text) || 'fixture claude-signin.json is not available'), { status: r.status, json: j });
+    return j;
+  }
   return ghostVerb('signin', {});
 }
 

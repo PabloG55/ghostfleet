@@ -1347,6 +1347,12 @@ export default {
   "claudeSignin.doneAll": "Claude is signed in. Your ghosts can work now.",
   "claudeSignin.doneBtn": "Done",
   "claudeSignin.failedOpen": "Claude didn't open its sign-in. Try again in a moment.",
+  // Why the sign-in did not open, one line per reason lib/ghosts.mjs openSignin gives (`reason`).
+  "claudeSignin.failedStart": "Claude didn't start on this computer. Try again in a moment.",
+  "claudeSignin.failedScreen": "Claude opened, but not on its sign-in. Try again and it starts over.",
+  "claudeSignin.failedElsewhere": "The sign-in is being finished on another screen. Finish it there, or try again in a moment.",
+  "claudeSignin.failedSlow": "Claude is taking a while to start. Try again and it carries on from where it got to.",
+  "claudeSignin.ownSignin": "Claude is signed in on this Mac, but your ghosts need a sign-in of their own.",
   "claudeSignin.failedCode": "That code didn't work. Open Claude again for a new one.",
   "claudeSignin.failedCheck": "Claude hasn't said it's signed in yet. Try again.",
   "claudeSignin.later": "Later",

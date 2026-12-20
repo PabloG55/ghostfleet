@@ -34,6 +34,7 @@ const STARTS = path.join(tmp, 'starts'), PIDS = path.join(tmp, 'pids'), MODES = 
 const YOLOS = path.join(tmp, 'yolos');   // each start: its folder, and whether its launcher was told not to bypass
 const LOADED = path.join(tmp, 'loaded'), GOT = path.join(tmp, 'got'), CHAT = path.join(tmp, 'chat.sh');
 const MCPRUN = path.join(tmp, 'mcp-run.mjs'), TOOLS = path.join(tmp, 'tools'), TOOLLOG = path.join(tmp, 'tools.log');
+const TYPED = path.join(tmp, 'typed');   // what the cold sign-in stub (claude-cold-stub.mjs) was typed
 const FIX = path.join(root, 'test/fixtures/memory');
 
 for (const d of ['bin', 'hooks', 'lib', 'mcp', 'mods', 'tmux']) fs.cpSync(path.join(src, d), path.join(RT, d), { recursive: true });
@@ -68,6 +69,8 @@ me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
   chat) exec bash '${CHAT}' ;;
+  cold*|spin) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
+  gone) exit 3 ;;
   signin|signin-exit|firstrun|loggedout)
     case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
@@ -131,9 +134,13 @@ done
 // it (2.1.336: loggedIn false, exit 1). Every question is written down with the config dir it was
 // asked about and whether it could update itself, which it must never be let do.
 const ACCOUNT = path.join(tmp, 'account.json'), ASKED = path.join(tmp, 'asked');
+// ...and asked with no config dir at all, a plain `claude` (lib/ghosts.mjs plainClaudeSignedIn): on
+// a Mac that one reads another Keychain entry, so it can be signed in while the ghosts' is not.
+const PLAIN = path.join(tmp, 'plain-account.json');
 fs.writeFileSync(path.join(RT, 'bin/claude'), `#!/bin/sh
 printf '%s %s %s\\n' "$*" "\${CLAUDE_CONFIG_DIR:-none}" "\${DISABLE_AUTOUPDATER:-unset}" >> '${ASKED}'
 [ "$1 $2 $3" = "auth status --json" ] || exit 2
+if [ -z "\${CLAUDE_CONFIG_DIR:-}" ] && [ -f '${PLAIN}' ]; then cat '${PLAIN}'; exit 0; fi
 if [ -f '${ACCOUNT}' ]; then cat '${ACCOUNT}'; grep -q '"loggedIn": true' '${ACCOUNT}' && exit 0; exit 1; fi
 printf '%s\\n' '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'
 exit 1
@@ -505,13 +512,68 @@ try {
     const home = `${path.basename(GH)} `;
     let refused = null;
     try {
-      await G.openSignin({ account: async () => ({ signedIn: false }), wait: 1,
+      await G.openSignin({ account: async () => ({ signedIn: false }), wait: 100, deadline: 7000,
         login: async () => ({ json: { ok: false, text: 'session is not asking for an account sign-in' } }) });
-    } catch (e) { refused = e.status; }
+    } catch (e) { refused = e; }
     is('the sign-in\'s own pane starts Claude without bypassing permissions, and every ghost with the default',
        [[`${home}0`], []], [yolos().filter(l => l.startsWith(home)), yolos().filter(l => !l.startsWith(home) && !l.endsWith(' default'))]);
-    is('...and a pane up but asking nothing a sign-in answers is ended, so Try again starts a new one',
-       [409, false], [refused, sessions().includes(G.SIGNIN_PANE)]);
+    is('...and a pane up but settled on a screen that asks nothing a sign-in answers is ended, so Try again starts a new one',
+       [409, 'other-screen', false], [refused?.status, refused?.json?.reason, sessions().includes(G.SIGNIN_PANE)]);
+    // WHAT IT WAS ON, said in the refusal (and so in its audit row), and only that: at a ready prompt
+    // the conversation above it is nobody's business, so the stub's two lines of talk stay out.
+    is('...the refusal says what Claude was showing, and none of the conversation above its prompt',
+       [true, false], [/Claude is showing: at its prompt/.test(refused?.message || ''), /billing-svc|acme-api/.test(refused?.message || '')]);
+  }
+  // ── A COLD CLAUDE GETS TIME ──
+  // The sheet looked five times, a second apart, and ended a pane that was not asking yet, and its
+  // link reader gave /login six seconds: a machine's first Claude never made it, and each Try again
+  // started it cold again. This one draws NOTHING for 6 s (longer than fleet-companion is let wait
+  // for a composer here, 3 s, standing for its 30), then 2.1.332's signed-out prompt, and its link 7 s
+  // after Enter on the login-method chooser, in 2.1.332's boxed shape.
+  const typed = () => { try { return fs.readFileSync(TYPED, 'utf8').trim().split('\n'); } catch { return []; } };
+  const signinMode = (m) => mode(path.basename(GH), m);
+  const endSignin = () => spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', G.SIGNIN_PANE], { timeout: 10000 });
+  {
+    endSignin(); fs.rmSync(TYPED, { force: true });
+    signinMode('cold 6 7');
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+    const t0 = Date.now();
+    let got = null, err = null;
+    try { got = await G.openSignin({ account: async () => ({ signedIn: false }), plain: async () => true }); } catch (e) { err = e; }
+    delete process.env.CLAUDE_FLEET_START_TIMEOUT;
+    is('a cold Claude, blank for 6 s and its link 7 s behind its chooser, is waited for: the sheet gets 2.1.332\'s link',
+       [null, false, `https://claude.ai/oauth/authorize?${'a'.repeat(45)}`, G.SIGNIN_PANE, true],
+       [err ? `${err.status} ${err.json?.reason} ${err.message}` : null, got?.signedIn, got?.url, got?.session, got?.otherSignin]);
+    is('.../login typed once, at its prompt, and its chooser answered once', ['enter "/login" on start', 'enter "" on chooser'], typed());
+    is('...in the time it took, and not the whole deadline', true, Date.now() - t0 < 30000);
+    endSignin();
+  }
+  // STILL DRAWING AT THE DEADLINE: said as slow, and the pane is left where it is, so Try again goes
+  // on from there rather than from a cold start.
+  {
+    fs.rmSync(TYPED, { force: true });
+    signinMode('spin');
+    const n0 = startsOf(path.basename(GH)).length;
+    const tries = [];
+    for (let i = 0; i < 2; i++) {
+      try { await G.openSignin({ account: async () => ({ signedIn: false }), deadline: 3000 }); tries.push('opened'); }
+      catch (e) { tries.push(`${e.status} ${e.json?.reason}`); }
+    }
+    is('a Claude still drawing at the deadline is said as slow, twice, and nothing is typed into it', [['409 slow', '409 slow'], []], [tries, typed()]);
+    is('...its pane is left up, and Try again does not start it again', [true, 1], [sessions().includes(G.SIGNIN_PANE), startsOf(path.basename(GH)).length - n0]);
+    endSignin();
+  }
+  // CLAUDE DID NOT START: its process ended at once. Said as that, by its reason, through the route
+  // the sheet calls, with the audit row carrying the same words.
+  {
+    signinMode('gone');
+    const audited = [];
+    const r = await G.route({ method: 'POST', p: '/api/ghosts/signin', body: {}, deps: { account: async () => ({ signedIn: false }), signinWait: 4000,
+      audit: (row) => audited.push(row) } });
+    is('a Claude that closes at once is refused as not started, through the sheet\'s route', [409, 'no-start'], [r.status, r.json?.reason]);
+    is('...and its audit row says the same as its refusal', [true, false], [audited.some(a => a.verb === 'ghost_signin' && a.output === r.json?.text), audited.some(a => a.ok)]);
+    endSignin();
+    signinMode(null);
   }
   const askedOf = () => { try { return fs.readFileSync(ASKED, 'utf8').trim().split('\n'); } catch { return []; } };
   const heard = [];
@@ -526,6 +588,12 @@ try {
   is('while Claude says it is signed out, nobody waiting is started, and the sign-in\'s pane stays', [[], 0, 0, true],
      [await keepIn(700), waiting.filter(g => startsOf(g).length > was[g]).length, heard.length, sessions().includes(G.SIGNIN_PANE)]);
   is('...Claude was asked about the ghosts\' account, never let update itself', `auth status --json ${t.cfg} 1`, askedOf().at(-1));
+  // A plain `claude` signed in, the ghosts' not: asked with no config dir, and still never updating.
+  fs.writeFileSync(PLAIN, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
+  is('a plain claude\'s own sign-in is asked about with no config dir, never let update itself', [true, 'auth status --json none 1', false],
+     [await G.plainClaudeSignedIn(t), askedOf().at(-1), (await G.claudeAccount(t, { fresh: true })).signedIn]);
+  fs.rmSync(PLAIN, { force: true });
+  is('...and signed out, it says so', false, await G.plainClaudeSignedIn(t));
   for (const g of waiting) mode(g, null);   // what a Claude with an account draws
   fs.writeFileSync(ACCOUNT, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
   const mark = path.join(FLEET, `${SOCK}.${G.SIGNIN_PANE}.account-private`);

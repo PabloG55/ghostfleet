@@ -27127,6 +27127,11 @@ else
 fi
 
 # ── MCP authorization from the phone, including the paired host ─────────────
+# Claude 2.1.332, the version the Windows installer pins, draws its sign-in link inside a box with
+# its paste prompt under it (claude-account-login-boxed-*): on a fresh install no reader saw it, and
+# the sheet waited out its 6 s for a link it could not see. Captured at 56, 80, 120 and 200 columns
+# beside 2.1.352's chooser and link, and a signed-in 2.1.332's first screen, which must read as no
+# sign-in at all. Watched red on staging's lib/account-login-shape.mjs (13 assertions).
 group "Claude account login detector: captures, both directions, both locales"
 for locale in C en_US.UTF-8; do
   out="$(LC_ALL="$locale" node "$ROOT/test/helpers/account-login-detector-check.mjs" 2>&1)"; rc=$?
@@ -27186,6 +27191,12 @@ rm -rf "${ACL:?}"
 # the done state names the ghost starting again; a refused code says so. Watched red on clients
 # built with the offered mark, the signed-out test, the early clear and the ghost's button each
 # taken out (8 rows, then the button row and the helper's exit).
+# WHY IT FAILED, IN WORDS: while Claude starts, the sheet says so with its bar; each refusal's
+# reason (no-start, other-screen, elsewhere, slow, and one it does not know) is its own plain line,
+# in Spanish and in English, inside the sheet, with nothing on the page moving; a Mac whose plain
+# `claude` is signed in is told its ghosts need a sign-in of their own; and a sign-in finished in
+# the browser Claude opens by itself, with no code pasted, is seen and said as done. Watched red on
+# staging's client (16: one old line for every reason, no own-sign-in line, done never seen).
 group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
 CSS_D="$(mktemp -d "$TEST_RUNS.$$.signin.XXXXXX")"
 node "$ROOT/test/helpers/claude-signin-check.mjs" "$ROOT/web" > "$CSS_D/rows" 2> "$CSS_D/err"; rc=$?
@@ -27193,7 +27204,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 57 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -41782,6 +41793,12 @@ fi
 # same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
 # loaded) is a new process whose socket was bound after the switch went off. Red with the off's
 # restart removed from setComputer (4).
+# The sign-in pane, on a stub Claude that draws real captures: a cold one (blank for 6 s, its link
+# 7 s behind its chooser) is waited for and gives the sheet 2.1.332's boxed link; one still drawing
+# at the deadline is said as slow and left up, and nothing is typed into it; one settled on a
+# screen no sign-in answers is ended, and the refusal says what it showed; a plain `claude` is asked
+# with no config dir, never let update itself. Watched red on staging's runtime (7, and then the
+# helper stops at the plain `claude` row, which staging has no function for).
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"
